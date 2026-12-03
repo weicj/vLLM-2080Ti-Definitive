@@ -17,7 +17,8 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-当前版本为 `v0.3.0`，分支为 `0.3.x`。
+当前版本为 `v0.3.1`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
+`vllm/vllm-openai:v0.34.0`。 [上游发行版](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
 
@@ -30,7 +31,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 本项目的运行时覆盖 NVIDIA Turing（SM75，CUDA 计算能力 7.5）全系列显卡。
 可按单卡显存和卡数选用已有实测的 Profile 作为起点。
 
-- **单卡 16 GiB** 包括 Tesla T10、Tesla T4 和 Quadro RTX 5000。按卡数参考 T10 的配置指南。[2 x T10](profiles/2xT10/README.zh-CN.md) · [4 x T10](profiles/4xT10/README.zh-CN.md)
+- **单卡 16 GiB** 包括 Tesla T10、Tesla T4 和 Quadro RTX 5000。按卡数参考 T10 的配置指南。[2 x T10](profiles/2xT10/README.zh-CN.md) · [4 x T10](profiles/4xT10/README.zh-CN.md) · [8 x T10](profiles/8xT10/README.zh-CN.md)
 - **单卡 24 GiB** 包括 TITAN RTX、Quadro RTX 6000 和 24 GiB 版 Tesla T40。双卡可参考 [2 x 2080 Ti Profile 指南](profiles/2x2080Ti/README.zh-CN.md)。
 
 | 指标 | 2 x 2080Ti 22G | 2 x T10 16G | 4 x T10 16G |
@@ -69,8 +70,27 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 x T10 16G | **2 x 512K** | 2 | 3398.49 / 444.66 | 3353.87 / 338.78 |
 | 4 x T10 16G | **4 x 250K** | 4 | 2966.63 / 653.72 | 2992.04 / 427.90 |
 
-吞吐按 prefill / decode 显示，单位为 tok/s。并发解码统计共同解码窗口内的总吞吐。
-以上数据均使用 DFlash2（`n=7`），在草稿持续高接受率的合成输入下测得。真实任务中
+### Qwen3.8 Flash Next
+
+#### 主力方案 · 8 × T10 NVFP4
+
+| 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 2281.28 / 263.47 | 1744.94 / 242.81 |
+| 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2174.59 / 504.40 | 1715.48 / 443.02 |
+
+#### GGUF 实验方案
+
+| 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | UD-Q2_0 GGUF | **1 x 262K** | 1 | 1196.30 / 161.95 | 1007.15 / 150.51 |
+| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 1 | 1233.53 / 146.46 | 1055.65 / 138.44 |
+| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 3 | 1217.15 / 202.51 | 1028.36 / 190.07 |
+
+### 测速说明
+
+本节吞吐按 prefill / decode 显示，单位为 tok/s。并发解码统计共同解码窗口内的总吞吐。
+所有表格均使用 DFlash2（`n=7`），在草稿持续高接受率的合成输入下测得。真实任务中
 草稿接受率下降时，解码吞吐可能低于表中结果。
 
 ## 🚀 构建与启动
@@ -83,9 +103,16 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
    ./build.sh
    ```
 
+   可通过国内 Docker 镜像加速拉取相同的官方底座。镜像按同一摘要锁定。
+   构建中的 GitHub 和 Python 包下载仍使用各自的来源。
+
+   ```bash
+   VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
+   ```
+
    Docker 构建使用官方镜像提供的 Torch 和 CUDA，
    [镜像配置](PROJECT_RELEASE.env) 用 digest 锁定官方 linux/amd64 镜像。
-   构建时应用 SM75 补丁、编译 FlashQLA，并在同一镜像中加入 Inkling 2 Mini 支持。
+   构建时应用 SM75 补丁、编译 FlashQLA，并在同一镜像中加入 Inkling 2 Mini 和 Qwen Flash Next 支持。
 
    构建镜像需要启用 BuildKit 的 Docker 和 Buildx 插件。运行镜像需要
    NVIDIA Container Toolkit 和兼容 CUDA 13.0 的 NVIDIA 驱动。
@@ -104,6 +131,9 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 交互式 launcher 可选择 target 与 DFlash draft 权重、应用 Profile、设置 GPU 和
 TP/PP 拓扑、选择启动模式与网络配置，并在启动时自动完成健康检查和 smoke 测试；
 也可以在菜单中停止已启动的服务。
+
+Qwen Flash Next 的 PLE 放置可在 **Profile → Edit current runtime parameters → PLE placement** 中切换。默认从 SSD 按需读取，
+减少锁页主存占用。选 `ram` 会将 PLE 表载入锁页主存。自动化可用 `--ple-placement ram`。
 
 ![0.2.x launcher.sh 交互式主菜单](docs/assets/launcher-main-menu.png)
 
@@ -141,7 +171,8 @@ reasoning 默认值由 launcher 统一管理。
 - 两张经 NVLink 连接的 RTX 2080 Ti 22 GB
 - 两张通过 PCIe 连接的 16 GiB Tesla T10（TP=2 Profile）
 - 四张通过 PCIe 连接的 16 GiB Tesla T10（TP=4 Profile）
-- NVIDIA Turing / SM75，已验证的 tensor parallel size 为 2 和 4
+- 八张通过 PCIe 连接的 16 GiB Tesla T10（TP=8 Profile）
+- NVIDIA Turing / SM75，已验证的 tensor parallel size 为 2、4 和 8
 
 其它 Turing 显卡仍需针对显存容量、PCIe/NVLink 拓扑、模型 head dimension、
 KV cache dtype 和 CUDA Graph 行为独立验证。

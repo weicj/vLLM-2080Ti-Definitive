@@ -1,0 +1,57 @@
+--- a/vllm_gguf_plugin/quantization/fused_moe.py
++++ b/vllm_gguf_plugin/quantization/fused_moe.py
+@@ -44,6 +44,10 @@
+     activation: str,
+     stage_w1: bool = False,
+     stage_w2: bool = False,
++    cache_w1: torch.Tensor | None = None,
++    tags_w1: torch.Tensor | None = None,
++    cache_w2: torch.Tensor | None = None,
++    tags_w2: torch.Tensor | None = None,
+ ) -> torch.Tensor:
+     activation_enum = MoEActivation.from_str(activation)
+ 
+@@ -130,10 +134,12 @@
+             compact_ids = torch.arange(
+                 selected.numel(), dtype=topk_ids.dtype, device=x.device
+             ).view_as(topk_ids)
++            from .gguf_expert_cache import stage_experts
++
+             if stage_w1:
+-                w1 = w1.index_select(0, selected)
++                w1 = stage_experts(w1, selected, cache_w1, tags_w1)
+             if stage_w2:
+-                w2 = w2.index_select(0, selected)
++                w2 = stage_experts(w2, selected, cache_w2, tags_w2)
+         else:
+             stage_w1 = stage_w2 = False
+         num_tokens, _ = x.shape
+@@ -193,6 +199,10 @@
+     activation: str,
+     stage_w1: bool = False,
+     stage_w2: bool = False,
++    cache_w1: torch.Tensor | None = None,
++    tags_w1: torch.Tensor | None = None,
++    cache_w2: torch.Tensor | None = None,
++    tags_w2: torch.Tensor | None = None,
+ ) -> torch.Tensor:
+     del w1, w2, topk_weights, topk_ids, weight_type, weight_type2, activation
+     return torch.empty_like(x)
+@@ -203,6 +213,7 @@
+         op_name="_fused_moe_gguf",
+         op_func=_fused_moe_gguf,
+         fake_impl=_fused_moe_gguf_fake,
++        mutates_args=["cache_w1", "tags_w1", "cache_w2", "tags_w2"],
+     )
+     fused_moe_gguf = torch.ops.vllm._fused_moe_gguf
+ except AttributeError as error:
+@@ -330,4 +341,8 @@
+             and getattr(layer.w13_weight, "_vllm_is_uva_offloaded", False),
+             getattr(self.quant_config, "flash_next_staged_expert_decode", False)
+             and getattr(layer.w2_weight, "_vllm_is_uva_offloaded", False),
+-        )
++            getattr(layer, "w13_weight_cache", None),
++            getattr(layer, "w13_weight_cache_tags", None),
++            getattr(layer, "w2_weight_cache", None),
++            getattr(layer, "w2_weight_cache_tags", None),
++        )

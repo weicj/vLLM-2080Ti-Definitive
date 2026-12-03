@@ -39,7 +39,7 @@ required_keys=(
 
 allowed_key() {
   case "$1" in
-    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|VLLM_KV_CACHE_LAYOUT|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 MESSAGE_TYPE|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN)
       return 0
@@ -106,6 +106,9 @@ expected_profiles=(
   4xT10/qwen38-27b/w8a16/dflash2-fp8kv-2x220K-text-only.env
   4xT10/qwen38-27b/w8a16/mtp4-fp8kv-2x262K-text-image.env
   4xT10/qwen38-27b/w8a16/mtp4-fp16kv-1x262K-text-image.env
+  4xT10/qwen38-flash-next/iq1-m-coder/dflash2-fp8kv-3x262K-text-image.env
+  4xT10/qwen38-flash-next/ud-q2-0/dflash2-fp8kv-1x262K-text-image.env
+  8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
 )
 mapfile -t expected_profiles < <(printf '%s\n' "${expected_profiles[@]}" | sort)
 
@@ -184,6 +187,14 @@ while IFS= read -r -d '' file; do
       profile_error "$rel" "$key must be a positive integer"
     fi
   done
+  kv_mib=$(read_profile_value "$file" KV_CACHE_MIB)
+  if [[ -n "$kv_mib" && ! "$kv_mib" =~ ^[1-9][0-9]*$ ]]; then
+    profile_error "$rel" "KV_CACHE_MIB must be a positive integer when present"
+  fi
+  if [[ "$rel" == */qwen38-flash-next/* && -z "$kv_mib" ]]; then
+    profile_error "$rel" "Flash Next profiles require KV_CACHE_MIB"
+  fi
+
   max_batched_tokens=$(read_profile_value "$file" MAX_BATCHED_TOKENS)
   if [[ -n "$max_batched_tokens" && ! "$max_batched_tokens" =~ ^[1-9][0-9]*$ ]]; then
     profile_error "$rel" "MAX_BATCHED_TOKENS must be a positive integer when present"
@@ -212,6 +223,10 @@ while IFS= read -r -d '' file; do
 
   speculative_method=$(read_profile_value "$file" SPECULATIVE_METHOD)
   speculative_tokens=$(read_profile_value "$file" SPECULATIVE_TOKENS)
+  if [[ "$PROFILE_DIR" == "$ROOT/profiles" && "$rel" == */qwen38-flash-next/* &&
+    ( "$speculative_method" != dflash || "$speculative_tokens" != 7 ) ]]; then
+    profile_error "$rel" "Flash Next profiles require DFlash2 with seven draft tokens"
+  fi
   profile_name=${rel##*/}
   if [[ "$profile_name" =~ mtp([0-9]+)- ]]; then
     mtp_label=${BASH_REMATCH[1]}
@@ -286,7 +301,7 @@ while IFS= read -r -d '' file; do
 done < <(find "$PROFILE_DIR" -type f -name '*.env' -print0 | sort -z)
 
 if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
-  mapfile -t actual_profiles < <(find "$PROFILE_DIR" -type f -name '*.env' -printf '%P\n' | sort)
+  mapfile -t actual_profiles < <(find "$PROFILE_DIR" -type f -name '*.env' ! -path "$PROFILE_DIR/local/*" -printf '%P\n' | sort)
   if (( ${#actual_profiles[@]} != ${#expected_profiles[@]} )); then
     profile_error "<profile-matrix>" "expected exactly ${#expected_profiles[@]} official profiles, found ${#actual_profiles[@]}"
   else

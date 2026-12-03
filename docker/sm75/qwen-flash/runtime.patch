@@ -1,0 +1,2900 @@
+--- a/vllm/model_executor/layers/fused_moe/routed_experts.py
++++ b/vllm/model_executor/layers/fused_moe/routed_experts.py
+@@ -187,6 +187,41 @@
+                 self.expert_map_manager.num_fused_shared_experts,
+             )
+ 
++        self._qwen_nvfp4_channel_shard = None
++        if (
++            type(self.quant_method).__name__ == "ModelOptNvFp4FusedMoE"
++            and self.quant_method.nvfp4_backend.name == "MARLIN"
++            and self.moe_config.tp_size in (4, 8)
++            and self.moe_config.intermediate_size_per_partition * self.moe_config.tp_size == 640
++            and self.moe_config.num_experts == 512
++            and self.moe_config.hidden_dim == 2560
++        ):
++            import re
++
++            layer_match = re.search(r"(?:^|\.)layers\.(\d+)\.mlp\.experts$", layer_name)
++            if layer_match is None:
++                raise RuntimeError(f"Unexpected Qwen expert layer name: {layer_name}")
++            layer_index = int(layer_match.group(1))
++            tp_size = self.moe_config.tp_size
++            group = layer_index % (tp_size // 2)
++            short = 128 if tp_size == 4 else 64
++            widths = tuple(
++                short + 64 if rank // 2 == group else short
++                for rank in range(tp_size)
++            )
++            assert sum(widths) == 640
++            rank = self.moe_config.tp_rank
++            width = widths[rank]
++            self._qwen_nvfp4_channel_shard = (sum(widths[:rank]), width)
++            self.moe_config.intermediate_size_per_partition = width
++            self.moe_config.intermediate_size_per_partition_unpadded = width
++            if layer_index in (0, 1, 2, 3, 24, 25):
++                print(
++                    f"{layer_name} rank {rank}: Marlin channel shard "
++                    f"{self._qwen_nvfp4_channel_shard}",
++                    flush=True,
++                )
++
+         # Round up hidden size and update moe_config.
+         # TODO: move roundup to _get_quant_method?
+         self.hidden_size, self.intermediate_size_per_partition = (
+@@ -567,6 +602,17 @@
+                     expert_data = expert_data.narrow(dim, 0, loaded_weight.shape[dim])
+         return expert_data
+ 
++    def _qwen_nvfp4_narrow_shard(
++        self, loaded_weight: torch.Tensor, shard_dim: int
++    ) -> torch.Tensor:
++        start, width = self._qwen_nvfp4_channel_shard
++        elements = loaded_weight.shape[shard_dim]
++        assert elements in (640, 320, 40), loaded_weight.shape
++        channels_per_element = 640 // elements
++        return loaded_weight.narrow(
++            shard_dim, start // channels_per_element, width // channels_per_element
++        )
++
+     def _load_w13(
+         self,
+         expert_data: torch.Tensor,
+@@ -576,6 +622,9 @@
+         tp_rank: int,
+         load_full: bool = False,
+     ):
++        if self._qwen_nvfp4_channel_shard and not load_full and loaded_weight.ndim > 0:
++            loaded_weight = self._qwen_nvfp4_narrow_shard(loaded_weight, shard_dim)
++            load_full = True
+         # Index the loaded weight for tp sharding.
+         # gate_up_proj: "MergedColumnParallel", so tp sharding on output_dim
+         if self.moe_config.is_act_and_mul:
+@@ -626,6 +675,9 @@
+         tp_rank: int,
+         load_full: bool = False,
+     ):
++        if self._qwen_nvfp4_channel_shard and not load_full and loaded_weight.ndim > 0:
++            loaded_weight = self._qwen_nvfp4_narrow_shard(loaded_weight, shard_dim)
++            load_full = True
+         # Index the loaded weight for tp sharding.
+         # down_proj: "RowParallel" so tp sharding on input_dim
+         # Padded TP weights have already been sliced by the grouped loader.
+--- a/vllm/model_executor/models/config.py
++++ b/vllm/model_executor/models/config.py
+@@ -1385,10 +1385,27 @@
+             "ngram",
+             "ngram_gpu",
+         }:
+-            raise NotImplementedError(
+-                "Qwen4Exp speculative decoding supports only its native MTP "
+-                "checkpoint and linear n-gram proposers"
+-            )
++            draft = spec_config.draft_model_config
++            wide_dflash2 = (
++                vllm_config.model_config.quantization,
++                parallel_config.tensor_parallel_size,
++            ) in {("modelopt_mixed", 8), ("gguf", 4)}
++            max_dflash2_tokens = 7 if wide_dflash2 else 3
++            supports_flash_next_dflash2 = (
++                spec_config.method == "dflash"
++                and vllm_config.model_config.quantization in {"modelopt_mixed", "gguf"}
++                and parallel_config.pipeline_parallel_size == 1
++                and not parallel_config.enable_hc_sp
++                and not parallel_config.use_sequence_parallel_moe
++                and draft is not None
++                and draft.architectures == ["DFlash2DraftModel"]
++                and spec_config.num_speculative_tokens <= max_dflash2_tokens
++            )
++            if not supports_flash_next_dflash2:
++                raise NotImplementedError(
++                    "Qwen4Exp speculative decoding requires native MTP, a linear "
++                    "n-gram proposer, or the Flash Next DFlash2 route"
++                )
+ 
+ 
+ class Qwen4ExpForCausalLMConfig(Qwen4ExpForConditionalGenerationConfig):
+--- a/vllm/model_executor/models/qwen3_dflash2.py
++++ b/vllm/model_executor/models/qwen3_dflash2.py
+@@ -8,6 +8,12 @@
+ from vllm.compilation.backends import set_model_tag
+ from vllm.compilation.decorators import support_torch_compile
+ from vllm.config import CacheConfig, VllmConfig
++from vllm.distributed import (
++    get_tensor_model_parallel_rank,
++    get_tensor_model_parallel_world_size,
++    tensor_model_parallel_all_reduce,
++)
++from vllm.model_executor.utils import set_weight_attrs
+ from vllm.model_executor.layers.linear import ReplicatedLinear
+ from vllm.logger import init_logger
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+@@ -362,6 +368,7 @@
+     NUM_STEPS: tl.constexpr,
+     TOP_K: tl.constexpr,
+     RANK: tl.constexpr,
++    ADD_UNARY: tl.constexpr,
+     BLOCK_K: tl.constexpr,
+     BLOCK_R: tl.constexpr,
+ ):
+@@ -400,9 +407,12 @@
+     )
+     weighted = predecessors.to(tl.float32) * hidden[None, :].to(tl.float32)
+     edges = tl.dot(weighted.to(successors.dtype), tl.trans(successors))
++    edges = edges.to(tl.float32)
++    if ADD_UNARY:
++        edges = unary[None, :].to(tl.float32) + edges
+     tl.store(
+         output_ptr + (position * TOP_K + k[:, None]) * TOP_K + k[None, :],
+-        unary[None, :].to(tl.float32) + edges.to(tl.float32),
++        edges,
+         mask=k_mask[:, None] & k_mask[None, :],
+     )
+ 
+@@ -419,6 +429,7 @@
+     unary_logits: torch.Tensor,
+     hidden: torch.Tensor,
+     anchor_token_ids: torch.Tensor,
++    add_unary: bool = True,
+ ) -> torch.Tensor:
+     output = _score_edges_output(candidate_ids)
+     num_reqs, steps, top_k = candidate_ids.shape
+@@ -438,6 +449,7 @@
+         NUM_STEPS=steps,
+         TOP_K=top_k,
+         RANK=rank,
++        ADD_UNARY=add_unary,
+         BLOCK_K=max(16, triton.next_power_of_2(top_k)),
+         BLOCK_R=max(16, triton.next_power_of_2(rank)),
+         num_warps=4,
+@@ -452,6 +464,7 @@
+     unary_logits: torch.Tensor,
+     hidden: torch.Tensor,
+     anchor_token_ids: torch.Tensor,
++    add_unary: bool = True,
+ ) -> torch.Tensor:
+     return _score_edges_output(candidate_ids)
+ 
+@@ -529,16 +542,37 @@
+         top_k: int,
+         params_dtype: torch.dtype,
+         prefix: str,
++        shard_codebooks: bool,
+     ) -> None:
+         super().__init__()
+         self.top_k = top_k
+         self.post_softcap: float | None = None
++        tp_size = get_tensor_model_parallel_world_size()
++        # Keep the original Triton dot path for ranks that cannot be sharded
++        # into full tensor-core fragments.
++        self.shard_codebooks = shard_codebooks and tp_size > 1 and rank % (16 * tp_size) == 0
++        self.local_rank_width = rank // tp_size if self.shard_codebooks else rank
++        self.feature_offset = (
++            get_tensor_model_parallel_rank() * self.local_rank_width
++            if self.shard_codebooks
++            else 0
++        )
+         self.predecessor_codebook = nn.Parameter(
+-            torch.empty(vocab_size, rank, dtype=params_dtype), requires_grad=False
++            torch.empty(vocab_size, self.local_rank_width, dtype=params_dtype),
++            requires_grad=False,
+         )
+         self.successor_codebook = nn.Parameter(
+-            torch.empty(vocab_size, rank, dtype=params_dtype), requires_grad=False
+-        )
++            torch.empty(vocab_size, self.local_rank_width, dtype=params_dtype),
++            requires_grad=False,
++        )
++        if self.shard_codebooks:
++            for codebook in (self.predecessor_codebook, self.successor_codebook):
++                set_weight_attrs(codebook, {"weight_loader": self.load_codebook_shard})
++            logger.info(
++                "DFlash2 selector TP-sharded codebooks: %d of %d features, %d bytes per GPU",
++                self.local_rank_width, rank,
++                2 * self.predecessor_codebook.numel() * self.predecessor_codebook.element_size(),
++            )
+         self.hidden_projection = ReplicatedLinear(
+             hidden_size,
+             rank,
+@@ -549,6 +583,12 @@
+             return_bias=False,
+         )
+ 
++    def load_codebook_shard(
++        self, parameter: nn.Parameter, loaded_weight: torch.Tensor
++    ) -> None:
++        local_weight = loaded_weight.narrow(1, self.feature_offset, self.local_rank_width)
++        parameter.data.copy_(local_weight)
++
+     def forward(
+         self,
+         candidate_ids: torch.Tensor,
+@@ -557,15 +597,29 @@
+         anchor_token_ids: torch.Tensor,
+     ) -> torch.Tensor:
+         hidden = self.hidden_projection(hidden_states)
+-        scores = _score_edges(
+-            self.predecessor_codebook,
+-            self.successor_codebook,
+-            candidate_ids,
+-            unary_logits,
+-            hidden,
+-            anchor_token_ids,
+-            self.top_k,
+-        )
++        if self.shard_codebooks:
++            local_hidden = hidden.narrow(-1, self.feature_offset, self.local_rank_width)
++            partial_edges = torch.ops.vllm.dflash2_score_edges(
++                self.predecessor_codebook,
++                self.successor_codebook,
++                candidate_ids,
++                unary_logits,
++                local_hidden,
++                anchor_token_ids,
++                False,
++            )
++            edges = tensor_model_parallel_all_reduce(partial_edges)
++            scores = unary_logits.float().unsqueeze(-2) + edges
++        else:
++            scores = _score_edges(
++                self.predecessor_codebook,
++                self.successor_codebook,
++                candidate_ids,
++                unary_logits,
++                hidden,
++                anchor_token_ids,
++                self.top_k,
++            )
+         if self.post_softcap is not None:
+             cap = self.post_softcap
+             scores = torch.tanh(scores / cap) * cap
+@@ -610,6 +664,8 @@
+                 top_k=int(draft_config["selector_top_k"]),
+                 params_dtype=vllm_config.model_config.dtype,
+                 prefix=maybe_prefix(prefix, "candidate_selector"),
++                shard_codebooks=vllm_config.model_config.architecture == "Qwen4ExpForConditionalGeneration"
++                and vllm_config.parallel_config.tensor_parallel_size == 8,
+             )
+ 
+     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
+--- a/vllm/model_executor/warmup/qwen4_exp_qsa_warmup.py
++++ b/vllm/model_executor/warmup/qwen4_exp_qsa_warmup.py
+@@ -70,8 +70,22 @@
+         block_table_for(owner.layer_name),
+         num_query_heads=owner.num_heads,
+         selection_width=indexer.output_width,
++        query_dtype=owner.activation_dtype,
++        dcp_world_size=owner.impl.dcp_world_size,
+     )
+     logger.info(
+         "Warmed up Qwen4Exp QSA sparse attention kernels: %s.",
+         attention_profiles,
+     )
++
++    if owner.impl.dcp_world_size > 1:
++        from vllm.models.qwen4_exp.nvidia.ops.qsa_dcp import (
++            warmup_qsa_localize_dcp_indices,
++        )
++
++        warmup_qsa_localize_dcp_indices(
++            selection_width=indexer.output_width,
++            dcp_world_size=owner.impl.dcp_world_size,
++            dcp_rank=owner.impl.dcp_rank,
++            cp_kv_cache_interleave_size=owner.impl.cp_kv_cache_interleave_size,
++        )
+--- a/vllm/models/qwen4_exp/common/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/common/qsa_indexer.py
+@@ -100,7 +100,7 @@
+     if not all(block_table.shape):
+         return torch.full_like(positions, PAD_SLOT_ID)
+     physical_blocks = block_table[safe_requests, safe_blocks].long()
+-    valid &= physical_blocks >= 0
++    valid &= physical_blocks > 0
+     slots = physical_blocks * block_size + positions.remainder(block_size)
+     return torch.where(valid, slots, PAD_SLOT_ID)
+ 
+@@ -207,7 +207,6 @@
+ def _build_qsa_metadata_kernel(
+     query_start_loc_ptr,
+     seq_lens_ptr,
+-    common_slot_mapping_ptr,
+     block_table_ptr,
+     token_to_req_ptr,
+     logical_positions_ptr,
+@@ -311,10 +310,8 @@
+             mask=valid,
+             other=-1,
+         )
+-        valid &= physical_block >= 0
+-        valid &= (
+-            tl.load(common_slot_mapping_ptr + token_idx, mask=mapped, other=-1) >= 0
+-        )
++        # The replicated index has its own block table. Block 0 is reserved.
++        valid &= physical_block > 0
+         slot = physical_block * storage_block_size + (
+             compressed_position % storage_block_size
+         )
+@@ -434,7 +431,6 @@
+     _build_qsa_metadata_kernel[(max(num_token_blocks, num_work_blocks, 1),)](
+         common_attn_metadata.query_start_loc,
+         common_attn_metadata.seq_lens,
+-        common_attn_metadata.slot_mapping,
+         block_table,
+         token_to_req,
+         logical_positions,
+@@ -524,9 +520,6 @@
+             storage_block_size,
+             compress_ratio,
+             slot_mapping_buffer,
+-        )
+-        slot_mapping.masked_fill_(
+-            common_attn_metadata.slot_mapping[:num_tokens] < 0, -1
+         )
+     if k_work_metadata_buffer is not None:
+         query_lens = (
+@@ -729,11 +722,20 @@
+             compress_ratio=self.compress_ratio,
+         )
+ 
++    def build_for_cudagraph_capture(
++        self, common_attn_metadata: CommonAttentionMetadata
++    ) -> QSAIndexerMetadata:
++        metadata = super().build_for_cudagraph_capture(common_attn_metadata)
++        # Capture does not populate the raw ring. Replay fills the real work.
++        if self.compress_ratio != 1:
++            metadata.k_work_metadata.fill_(-1)
++        return metadata
++
+ 
+ class QSAIndexerBackend(AttentionBackend):
+     """Key-only dummy backend for out-of-band QSA indexer cache operations."""
+ 
+-    supported_dtypes: ClassVar[list[torch.dtype]] = [torch.bfloat16]
++    supported_dtypes: ClassVar[list[torch.dtype]] = [torch.bfloat16, torch.float16]
+     # fp8 entries allow the optional e4m3 compressed indexer cache.
+     supported_kv_cache_dtypes: ClassVar[list[CacheDType]] = [
+         "auto",
+@@ -763,7 +765,7 @@
+ 
+ 
+ class _QSAIndexerCache(nn.Module, AttentionLayerBase):
+-    supports_dcp = False
++    supports_dcp = True
+ 
+     def __init__(
+         self,
+@@ -859,6 +861,7 @@
+         )
+         return CircularBufferSpec(
+             block_size=capacity,
++            dcp_sharded=False,
+             num_kv_heads=1,
+             head_size=self.head_size,
+             head_size_v=0,
+@@ -866,13 +869,20 @@
+         )
+ 
+ 
++class _QSACompressedKeySpec(MLAAttentionSpec):
++    @property
++    def has_independent_slot_mapping(self) -> bool:
++        return True
++
++
+ class QSACompressedKeyCache(_QSAIndexerCache):
+     """Normed, group-first-RoPE key at one row per complete group."""
+ 
+     def get_kv_cache_spec(self, vllm_config: VllmConfig) -> KVCacheSpec:
+-        del vllm_config
+-        return MLAAttentionSpec(
+-            block_size=self.cache_config.block_size,
++        dcp_size = vllm_config.parallel_config.decode_context_parallel_size
++        return _QSACompressedKeySpec(
++            block_size=self.cache_config.block_size * dcp_size,
++            dcp_sharded=dcp_size == 1,
+             num_kv_heads=1,
+             head_size=self.head_size,
+             dtype=self.dtype,
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -55,6 +55,7 @@
+     Qwen3VLMultiModalProcessor,
+     Qwen3VLProcessingInfo,
+ )
++from vllm.platforms import current_platform
+ from vllm.model_executor.models.utils import (
+     AutoWeightsLoader,
+     PPMissingLayer,
+@@ -272,7 +273,11 @@
+         hc_config = HyperConnectionConfig(
+             hc_count=config.hc_count,
+             hidden_size=config.hidden_size,
+-            params_dtype=torch.bfloat16,
++            params_dtype=(
++                vllm_config.model_config.dtype
++                if current_platform.get_device_capability() == (7, 5)
++                else torch.bfloat16
++            ),
+             hc_lowrank=config.hc_lowrank,
+             rms_norm_eps=config.rms_norm_eps,
+             hc_per_branch_norm=True,
+@@ -480,7 +485,11 @@
+             hc_config = HyperConnectionConfig(
+                 hc_count=config.hc_count,
+                 hidden_size=config.hidden_size,
+-                params_dtype=torch.bfloat16,
++                params_dtype=(
++                    vllm_config.model_config.dtype
++                    if current_platform.get_device_capability() == (7, 5)
++                    else torch.bfloat16
++                ),
+                 hc_lowrank=config.hc_lowrank,
+                 rms_norm_eps=config.rms_norm_eps,
+                 hc_per_branch_norm=True,
+@@ -567,6 +576,8 @@
+             hidden_states = intermediate_tensors["hidden_states"]
+ 
+         full_num_tokens = positions.shape[-1]
++        dflash_boundaries = getattr(self, '_dflash_aux_boundaries', ())
++        aux_hidden_states = []
+         block_output = None
+         injection = None
+         last_layer = None
+@@ -623,6 +634,17 @@
+                 injection = None
+                 hidden_states = hidden_states + deepstack_embed
+ 
++            if layer_idx + 1 in dflash_boundaries:
++                completed_output = hidden_states
++                if block_output is not None:
++                    completed_output = layer.mlp_hyper_connection.combine(
++                        hidden_states, block_output, injection
++                    )
++                averaged = completed_output.unflatten(
++                    -1, (self.config.hc_count, self.config.hidden_size)
++                ).mean(dim=-2)
++                aux_hidden_states.append(averaged)
++
+         if not get_pp_group().is_last_rank:
+             # PP transports one tensor, not the delayed HC tuple. Materialize
+             # with the HC module that produced the pending injection.
+@@ -663,6 +685,8 @@
+             # this tensor is needed by the final mixer regardless).
+             num_tokens = multi_hidden.shape[0]
+             self._mtp_hidden_buffer[:num_tokens].copy_(multi_hidden)
++        if dflash_boundaries:
++            return sample_hidden_states, aux_hidden_states
+         return sample_hidden_states
+ 
+     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+@@ -970,6 +994,15 @@
+     """Qwen3-VL vision tower backed by the Qwen4Exp language model."""
+ 
+     requires_raw_input_tokens = True
++    supports_eagle3 = True
++
++    def set_aux_hidden_state_layers(self, layers: tuple[int, ...]) -> None:
++        decoder = self.language_model.model
++        if decoder.use_hc_sequence_parallel or get_pp_group().world_size != 1:
++            raise ValueError("Flash Next DFlash2 capture requires PP1 and replicated HC streams")
++        if layers != (6, 16, 26, 36, 46):
++            raise ValueError(f"Unexpected Flash Next DFlash2 layer boundaries: {layers}")
++        decoder._dflash_aux_boundaries = layers
+ 
+     packed_modules_mapping = Qwen3_5ForConditionalGeneration.packed_modules_mapping | {
+         "qkv_proj": Qwen4ExpForCausalLM.packed_modules_mapping["qkv_proj"],
+--- a/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
++++ b/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
+@@ -6,6 +6,7 @@
+ import os
+ from collections.abc import Iterable
+ 
++import numpy as np
+ import torch
+ from torch import nn
+ from transformers import Qwen4ExpTextConfig
+@@ -19,6 +20,7 @@
+ from vllm.model_executor.layers.quantization.utils.fp8_utils import is_fp8
+ from vllm.model_executor.models.utils import AutoWeightsLoader
+ from vllm.models.common.ops.sequence_parallel import sp_reduce_scatter, sp_shard
++from vllm.triton_utils import tl, triton
+ from vllm.utils.gpu_sync_debug import gpu_sync_allowed
+ from vllm.utils.math_utils import round_up
+ 
+@@ -259,6 +261,111 @@
+ 
+     def finalize_prefetch(self, total_tokens: int) -> torch.Tensor:
+         raise RuntimeError("PLE disk offload does not support prefetch")
++
++
++@triton.jit
++def _decode_gguf_iq4_rows(packed, codebook, output, DIM: tl.constexpr,
++                         ROW_BYTES: tl.constexpr, BLOCK: tl.constexpr):
++    row = tl.program_id(0)
++    col = tl.arange(0, BLOCK)
++    valid = col < DIM
++    block = packed + row * ROW_BYTES + (col // 32) * 18
++    low = tl.load(block, valid, other=0).to(tl.uint16)
++    high = tl.load(block + 1, valid, other=0).to(tl.uint16)
++    scale = (low | (high << 8)).to(tl.float16, bitcast=True).to(tl.float32)
++    encoded = tl.load(block + 2 + col % 16, valid, other=0)
++    code = (encoded >> (4 * ((col % 32) // 16))) & 15
++    value = tl.load(codebook + code.to(tl.int32)).to(tl.float32)
++    tl.store(output + row * DIM + col, scale * value, valid)
++
++
++class Qwen4ExpGGUFPLEDiskEmbedding(Qwen4ExpPLEDiskOffloadEmbedding):
++    """Read packed IQ4_NL PLE from disk or a TP-sharded pinned host table."""
++
++    def __init__(
++        self, num_embeddings: int, embedding_dim: int, *, table: dict, pinned: bool,
++        params_dtype: torch.dtype, **kwargs,
++    ) -> None:
++        from gguf.quants import IQ4_NL
++
++        if embedding_dim % 32 or (table["rows"], table["dim"]) != (
++            num_embeddings, embedding_dim,
++        ):
++            raise ValueError("GGUF PLE table shape does not match the hash layout")
++        self._row_bytes = embedding_dim // 32 * 18
++        super().__init__(num_embeddings, embedding_dim, params_dtype=torch.uint8,
++                         **kwargs)
++        self._table = np.memmap(
++            table["file"], dtype=np.uint8, mode="r", offset=table["offset"],
++            shape=(num_embeddings, self._row_bytes),
++        )
++        self._table._mmap.madvise(mmap.MADV_RANDOM)
++        self._prefill_row_cache = None
++        self.pinned = pinned
++        if pinned:
++            from .gguf_ple_uva import pin_shard
++
++            tp = get_tp_group()
++            if get_etp_group().world_size != tp.world_size:
++                raise ValueError("Pinned GGUF PLE requires TP-only inputs")
++            self._table._mmap.madvise(mmap.MADV_SEQUENTIAL)
++            self._mapped_gguf_rows, self._first_gguf_row = pin_shard(
++                self._table, tp.rank_in_group, tp.world_size,
++            )
++        packed = self._planes["weight"][0]
++        self._iq4_output = torch.empty(
++            (*packed.shape[:2], embedding_dim), device=packed.device,
++            dtype=params_dtype,
++        )
++        self._iq4_codebook = torch.as_tensor(
++            IQ4_NL.kvalues, device=packed.device, dtype=torch.int16,
++        )
++
++    def allocate_embedding_weight(
++        self, num_embeddings: int, embedding_dim: int, dtype: torch.dtype,
++    ) -> torch.Tensor:
++        return torch.empty(0, self._row_bytes, dtype=torch.uint8)
++
++    def bind_file_shards(self) -> None:
++        # The config describes one complete mmap-backed GGUF table.
++        self._bound = True
++
++    def mapped_rows(self, ids: torch.Tensor) -> torch.Tensor:
++        from .gguf_ple_uva import decode_rows
++
++        output = self._iq4_output[:ids.shape[0]]
++        lookup = decode_rows(
++            self._mapped_gguf_rows, self._first_gguf_row, ids, self._iq4_codebook, output,
++        ).flatten(-2)
++        return get_tp_group().all_reduce(lookup)
++
++    def stage_rows(self, num_tokens: int) -> None:
++        ids = self._host_ids[:num_tokens].numpy()
++        if ids.size and (ids.min() < 0 or ids.max() >= self.org_vocab_size):
++            raise IndexError(f"PLE id out of range for {self.org_vocab_size} rows")
++        staging, host, _ = self._planes["weight"]
++        destination = host[:num_tokens].numpy()
++        if num_tokens >= 128 and os.environ.get("VLLM_QWEN_AUDIT_PLE_ROW_CACHE") == "1":
++            from .gguf_ple_gather import PackedRowCache
++
++            if self._prefill_row_cache is None:
++                self._prefill_row_cache = PackedRowCache(self._table, 128 << 20)
++            self._prefill_row_cache.read_into(
++                ids.ravel(), destination.reshape(-1, self._row_bytes)
++            )
++        else:
++            destination[...] = self._table[ids]
++        staging[:num_tokens].copy_(host[:num_tokens], non_blocking=True)
++
++    def staged_rows(self, num_tokens: int) -> torch.Tensor:
++        packed = self._planes["weight"][0]
++        output = self._iq4_output[:num_tokens]
++        if num_tokens:
++            _decode_gguf_iq4_rows[(num_tokens * packed.shape[1],)](
++                packed, self._iq4_codebook, output, self.embedding_dim,
++                self._row_bytes, triton.next_power_of_2(self.embedding_dim),
++            )
++        return output.flatten(-2)
+ 
+ 
+ class Qwen4ExpNGramEmbedding(nn.Module):
+@@ -388,6 +495,11 @@
+             )
+         self.head_dim = embedding_dim // self.ngram_heads
+         self.eos_token_id = int(config.eos_token_id)
++        table = getattr(config, "gguf_ple_table", None)
++        if table is not None:
++            if table["layer_ids"] != config.ple_layer_ids or len(config.ple_layer_ids) != 1:
++                raise ValueError("GGUF PLE table requires its single checkpoint layer")
++            self.eos_token_id = int(table["eos_token_id"])
+         self.unigram_vocab_size = int(config.vocab_size)
+         self.split_ngram_parts = int(getattr(config, "split_ngram_parts", 512))
+         if self.split_ngram_parts <= 0:
+@@ -399,6 +511,10 @@
+             seed=int(getattr(config, "seed", 1234)),
+             ple_dense_layer_id=ple_dense_layer_id,
+         )
++        if table is not None:
++            multipliers = table["layer_multipliers"]
++            if len(multipliers) != self.ngram_size:
++                raise ValueError("Invalid GGUF PLE hash multipliers")
+         self.register_buffer(
+             "layer_multipliers",
+             torch.tensor(multipliers, dtype=torch.long),
+@@ -410,6 +526,12 @@
+             ngram_heads=self.ngram_heads,
+             ple_dense_layer_id=ple_dense_layer_id,
+         )
++        if table is not None:
++            sizes = table["ngram_heads_vocab_sizes"]
++            offsets = table["ngram_heads_offsets"]
++            if len(sizes) != self.ngram_heads or len(offsets) != self.ngram_heads:
++                raise ValueError("Invalid GGUF PLE hash layout")
++            total_vocab_size = offsets[-1] + sizes[-1]
+         self.register_buffer(
+             "ngram_heads_vocab_sizes",
+             torch.tensor(sizes, dtype=torch.long),
+@@ -438,12 +560,17 @@
+             if engram_config is not None and engram_config.cpu_offload
+             else Qwen4ExpPLEDeviceEmbedding
+         )
++        if table is not None:
++            if engram_config is None or not (engram_config.disk_offload or engram_config.cpu_offload):
++                raise ValueError("Packed GGUF PLE requires disk or CPU offload")
++            embedding_cls = Qwen4ExpGGUFPLEDiskEmbedding
++            embedding_quant_method = Qwen4ExpPLEUnquantizedEmbeddingMethod()
+         # A TP reduce-scatter covers all vocabulary owners only when ETP=TP.
+         # Disk-offload ranks hold full rows, so they only shard tokens.
+         self.use_reduce_scatter = (
+             self.use_sequence_parallel
+             and get_etp_group().world_size == get_tp_group().world_size
+-            and embedding_cls is not Qwen4ExpPLEDiskOffloadEmbedding
++            and not issubclass(embedding_cls, Qwen4ExpPLEDiskOffloadEmbedding)
+         )
+         self.ngram_embedding = embedding_cls(
+             padded_vocab_size,
+@@ -456,6 +583,7 @@
+             max_total_tokens=max_total_tokens,
+             data_parallel_rank=data_parallel_rank,
+             reduce_results=not self.use_reduce_scatter,
++            **({"table": table, "pinned": not engram_config.disk_offload} if table is not None else {}),
+         )
+         if self.ngram_embedding.supports_prefetch:
+             # The side-stream lookup outlives eager-break args, whose
+@@ -609,6 +737,9 @@
+         if embedding.supports_prefetch:
+             # Prefetch contains full tokens even when hidden states are sharded.
+             embeddings = embedding.finalize_prefetch(total_tokens=input_ids.shape[0])
++        elif isinstance(embedding, Qwen4ExpGGUFPLEDiskEmbedding) and embedding.pinned:
++            ids = self.compute_ngram_ids(input_ids, query_start_loc, ngram_context)
++            embeddings = embedding.mapped_rows(ids)
+         elif isinstance(embedding, Qwen4ExpPLEDiskOffloadEmbedding):
+             embeddings = embedding.staged_rows(input_ids.shape[0])
+         else:
+@@ -741,6 +872,12 @@
+     The ids hash this step's tokens, which the previous step samples on the
+     GPU, so the host read has to wait for them.
+     """
++    modules = [
++        (module, embedding) for module, embedding in modules
++        if not isinstance(embedding, Qwen4ExpGGUFPLEDiskEmbedding) or not embedding.pinned
++    ]
++    if not modules:
++        return
+     num_tokens = input_ids.shape[0]
+     for module, embedding in modules:
+         ids = module.compute_ngram_ids(input_ids, query_start_loc, ngram_context)
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+@@ -56,6 +56,11 @@
+         return tile.to(tl.float16)
+     else:
+         return tile
++
++
++@lru_cache(maxsize=1)
++def _is_sm75() -> bool:
++    return current_platform.get_device_capability() == (7, 5)
+ 
+ 
+ @lru_cache(maxsize=1)
+@@ -108,6 +113,7 @@
+     HEAD_DIM: tl.constexpr,
+     NUM_QUERY_HEADS: tl.constexpr,
+     NUM_SPLITS: tl.constexpr,
++    RETURN_LSE: tl.constexpr,
+     NUM_TILES: tl.constexpr,
+     BLOCK_M: tl.constexpr,
+     BLOCK_N: tl.constexpr,
+@@ -230,18 +236,31 @@
+     )
+     output_mask = head_offsets[:, None] < GROUP_SIZE
+     if NUM_SPLITS == 1:
+-        # Preserve the unfused path's BF16 attention-output rounding before
+-        # applying the gate in FP32.
+-        normalized_output = normalized_output.to(output_ptr.dtype.element_ty)
+-        output_gate = tl.load(
+-            output_gate_ptr
+-            + row * stride_output_gate_row
+-            + (first_head + head_offsets[:, None]) * stride_output_gate_head
+-            + dim_offsets[None, :],
+-            mask=output_mask,
+-            other=0.0,
+-        ).to(tl.float32)
+-        normalized_output = normalized_output.to(tl.float32) * tl.sigmoid(output_gate)
++        if RETURN_LSE:
++            # In this path partial_lse_ptr points to the final DCP LSE.
++            lse = tl.where(
++                has_values,
++                max_value + tl.math.log2(tl.maximum(normalizer, 1.0e-20)),
++                -float("inf"),
++            )
++            tl.store(
++                partial_lse_ptr + row * NUM_QUERY_HEADS + first_head + head_offsets,
++                lse,
++                mask=head_offsets < GROUP_SIZE,
++            )
++        else:
++            # Preserve the unfused path's BF16 attention-output rounding before
++            # applying the gate in FP32.
++            normalized_output = normalized_output.to(output_ptr.dtype.element_ty)
++            output_gate = tl.load(
++                output_gate_ptr
++                + row * stride_output_gate_row
++                + (first_head + head_offsets[:, None]) * stride_output_gate_head
++                + dim_offsets[None, :],
++                mask=output_mask,
++                other=0.0,
++            ).to(tl.float32)
++            normalized_output = normalized_output.to(tl.float32) * tl.sigmoid(output_gate)
+         tl.store(
+             output_ptr
+             + row * stride_output_row
+@@ -283,10 +302,12 @@
+     stride_output_gate_row,
+     stride_output_gate_head,
+     num_rows,
++    out_lse_ptr,
+     HEAD_DIM: tl.constexpr,
+     NUM_QUERY_HEADS: tl.constexpr,
+     NUM_SPLITS: tl.constexpr,
+     BLOCK_SPLITS: tl.constexpr,
++    APPLY_GATE: tl.constexpr,
+ ) -> None:
+     row = tl.program_id(0)
+     head = tl.program_id(1)
+@@ -313,20 +334,25 @@
+     )
+     merged = tl.sum(partial_output * weights[:, None], axis=0)
+     merged = tl.where(denominator > 0, merged / denominator, 0.0)
+-    # Preserve the unfused path's BF16 attention-output rounding before
+-    # applying the gate in FP32.
+-    merged = merged.to(output_ptr.dtype.element_ty)
+-    output_gate = tl.load(
+-        output_gate_ptr
+-        + row * stride_output_gate_row
+-        + head * stride_output_gate_head
+-        + dim_offsets
+-    ).to(tl.float32)
+-    merged = merged.to(tl.float32) * tl.sigmoid(output_gate)
++    if APPLY_GATE:
++        # Match the unfused path's BF16 output before applying the gate.
++        merged = merged.to(output_ptr.dtype.element_ty)
++        output_gate = tl.load(
++            output_gate_ptr
++            + row * stride_output_gate_row
++            + head * stride_output_gate_head
++            + dim_offsets
++        ).to(tl.float32)
++        merged = merged.to(tl.float32) * tl.sigmoid(output_gate)
+     tl.store(
+         output_ptr + row * stride_output_row + head * stride_output_head + dim_offsets,
+         merged,
+     )
++    if not APPLY_GATE:
++        merged_lse = tl.where(
++            denominator > 0, lse_max + tl.math.log2(denominator), -float("inf")
++        )
++        tl.store(out_lse_ptr + row * NUM_QUERY_HEADS + head, merged_lse)
+ 
+ 
+ @triton.jit
+@@ -628,6 +654,14 @@
+         # Wider tiles measured faster for the byte-decode path on A100;
+         # unmeasured on sm_86, which keeps the table's tiles.
+         BLOCK_N, num_warps = 128, 4
++    if _is_sm75():
++        # Head dimension 256 with N64 needs more than 64 KiB per CTA on Turing.
++        BLOCK_N = 32
++        if use_prefill_config and base_programs > 2048:
++            num_warps = 2
++            if is_fp8:
++                # N16 uses 24 KiB instead of 40 KiB for Flash Next TP4.
++                BLOCK_N = 16
+     num_tiles = triton.cdiv(num_columns, BLOCK_N)
+     # Never more splits than tiles, never empty.
+     num_splits = min(target_splits, num_tiles)
+@@ -646,8 +680,9 @@
+     k_scale: float | None = None,
+     v_scale: float | None = None,
+     *,
+-    output_gate: torch.Tensor,
+-) -> torch.Tensor:
++    output_gate: torch.Tensor | None = None,
++    return_lse: bool = False,
++) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+     """Run sparse GQA directly over paged BF16 or FP8-e4m3 K/V caches.
+ 
+     An fp8 cache is a native e4m3 view on sm_89+ and the raw uint8 storage
+@@ -662,6 +697,8 @@
+     the expand kernel; never a token index). The kernel reads it as the
+     tile-loop bound. use_prefill_config only steers the top of the config table; see
+     _select_config.
++
++    With return_lse, returns FP32 ungated output and log2 LSE for a DCP merge.
+     """
+     if q.ndim != 3 or k_cache.ndim != 4 or v_cache.shape != k_cache.shape:
+         raise ValueError("QSA sparse attention received invalid Q/K/V shapes")
+@@ -679,9 +716,10 @@
+         raise ValueError("QSA sparse attention requires valid grouped-query heads")
+     head_dim = q.shape[2]
+     assert head_dim >= 16 and (head_dim & (head_dim - 1)) == 0
+-    assert q.dtype == torch.bfloat16
++    assert q.dtype in (torch.float16, torch.bfloat16)
+     assert k_cache.dtype == v_cache.dtype
+-    is_fp8 = k_cache.dtype != torch.bfloat16
++    is_fp8 = k_cache.dtype in (torch.uint8, torch.float8_e4m3fn)
++    assert is_fp8 or k_cache.dtype == q.dtype
+     if is_fp8:
+         assert k_scale is not None and v_scale is not None
+         # Host pre-multiply: fold the K dequant scale into the attention scale
+@@ -708,14 +746,28 @@
+     assert token_to_req.stride(0) == 1
+ 
+     if out is None:
+-        out = torch.empty_like(q)
++        out = torch.empty_like(q, dtype=torch.float32 if return_lse else q.dtype)
+     if out.shape != q.shape:
+         raise ValueError("QSA sparse output must match its query")
+-    assert out.dtype == q.dtype and out.device == q.device
++    assert out.dtype == (torch.float32 if return_lse else q.dtype)
++    assert out.device == q.device
+     assert out.stride(2) == 1
+-    assert output_gate.is_contiguous()
+-    output_gate_view = output_gate.view_as(q)
++    if return_lse:
++        if output_gate is not None:
++            raise ValueError(
++                "QSA return_lse leaves the gate to the caller; do not pass one"
++            )
++        output_gate_view = q
++    else:
++        if output_gate is None:
++            raise ValueError("QSA sparse attention requires an output gate")
++        assert output_gate.is_contiguous()
++        output_gate_view = output_gate.view_as(q)
+     if not q.shape[0]:
++        if return_lse:
++            return out, torch.empty(
++                (0, q.shape[1]), dtype=torch.float32, device=q.device
++            )
+         return out
+ 
+     group_size = q.shape[1] // k_cache.shape[2]
+@@ -725,10 +777,14 @@
+         q.shape[0], k_cache.shape[2], use_prefill_config, selection_width, is_fp8
+     )
+ 
+-    # Split=1 writes output directly and compiles out all workspace accesses.
++    out_lse = None
++    if return_lse:
++        out_lse = torch.empty(
++            (q.shape[0], q.shape[1]), dtype=torch.float32, device=q.device
++        )
+     if num_splits == 1:
+         partial_output = out
+-        partial_lse = out
++        partial_lse = out_lse if return_lse else out
+     else:
+         # FP32 partials preserve accuracy when merging independently normalized
+         # splits.
+@@ -779,6 +835,7 @@
+         HEAD_DIM=q.shape[2],
+         NUM_QUERY_HEADS=q.shape[1],
+         NUM_SPLITS=num_splits,
++        RETURN_LSE=return_lse,
+         NUM_TILES=num_tiles,
+         BLOCK_M=block_m,
+         BLOCK_N=block_n,
+@@ -786,7 +843,7 @@
+         num_stages=2,
+     )
+     if num_splits == 1:
+-        return out
++        return (out, out_lse) if return_lse else out
+ 
+     _qsa_merge_splitk_kernel[(q.shape[0], q.shape[1])](
+         partial_output,
+@@ -798,13 +855,17 @@
+         output_gate_view.stride(0),
+         output_gate_view.stride(1),
+         q.shape[0],
++        out_lse,
+         HEAD_DIM=q.shape[2],
+         NUM_QUERY_HEADS=q.shape[1],
+         NUM_SPLITS=num_splits,
+         BLOCK_SPLITS=triton.next_power_of_2(num_splits),
++        APPLY_GATE=not return_lse,
+         num_warps=2,
+         num_stages=1,
+     )
++    if return_lse:
++        return out, out_lse
+     return out
+ 
+ 
+@@ -814,6 +875,8 @@
+     *,
+     num_query_heads: int,
+     selection_width: int,
++    query_dtype: torch.dtype = torch.bfloat16,
++    dcp_world_size: int = 1,
+ ) -> tuple[tuple[int, int, int], ...]:
+     """Compile every production-reachable split-K/merge specialization."""
+     head_dim = kv_cache.shape[-1] // 2
+@@ -828,6 +891,8 @@
+     )
+     cache_dtype = fp8_dtype if is_fp8 else key_cache.dtype
+     num_kv_heads = key_cache.shape[2]
++    num_query_heads = num_query_heads * dcp_world_size
++    return_lse = dcp_world_size > 1
+     group_size = num_query_heads // num_kv_heads
+     block_m = triton.next_power_of_2(group_size)
+ 
+@@ -846,7 +911,7 @@
+     num_rows = 16
+     num_requests = 16
+     q_ptr = TritonWarmupTensor(
+-        torch.bfloat16, shape=(num_rows, num_query_heads, head_dim)
++        query_dtype, shape=(num_rows, num_query_heads, head_dim)
+     )
+     k_cache_ptr = TritonWarmupTensor(
+         cache_dtype,
+@@ -867,11 +932,17 @@
+     )
+     token_to_req_ptr = TritonWarmupTensor(torch.int32)
+     output_ptr = TritonWarmupTensor(
+-        torch.bfloat16, shape=(num_rows, num_query_heads, head_dim)
+-    )
+-    # The output gate is mandatory at runtime; warm the gated specialization.
++        torch.float32 if return_lse else query_dtype,
++        shape=(num_rows, num_query_heads, head_dim),
++    )
++    # DCP applies the gate after combining ranks.
+     output_gate_ptr = TritonWarmupTensor(
+-        torch.bfloat16, shape=(num_rows, num_query_heads, head_dim)
++        query_dtype, shape=(num_rows, num_query_heads, head_dim)
++    )
++    out_lse_ptr = (
++        TritonWarmupTensor(torch.float32, shape=(num_rows, num_query_heads))
++        if return_lse
++        else None
+     )
+     head_stride = head_dim
+     row_stride = num_query_heads * head_dim
+@@ -881,7 +952,7 @@
+     for block_n, warps, num_tiles, num_splits in sorted(profiles):
+         if num_splits == 1:
+             partial_output_ptr = output_ptr
+-            partial_lse_ptr = output_ptr
++            partial_lse_ptr = out_lse_ptr if return_lse else output_ptr
+         else:
+             partial_output_ptr = TritonWarmupTensor(
+                 torch.float32,
+@@ -927,6 +998,7 @@
+             HEAD_DIM=head_dim,
+             NUM_QUERY_HEADS=num_query_heads,
+             NUM_SPLITS=num_splits,
++            RETURN_LSE=return_lse,
+             NUM_TILES=num_tiles,
+             BLOCK_M=block_m,
+             BLOCK_N=block_n,
+@@ -945,10 +1017,12 @@
+                 row_stride,
+                 head_stride,
+                 num_rows,
++                out_lse_ptr,
+                 HEAD_DIM=head_dim,
+                 NUM_QUERY_HEADS=num_query_heads,
+                 NUM_SPLITS=num_splits,
+                 BLOCK_SPLITS=triton.next_power_of_2(num_splits),
++                APPLY_GATE=not return_lse,
+                 num_warps=2,
+                 num_stages=1,
+                 grid=(num_rows, num_query_heads),
+--- /dev/null
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_dcp.py
+@@ -0,0 +1,107 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""DCP ownership helpers for QSA selections."""
++
++import torch
++
++from vllm.model_executor.warmup.jit_warmup_triton_helper import TritonWarmupTensor
++from vllm.triton_utils import tl, triton
++
++
++@triton.jit(do_not_specialize=["num_rows"])
++def _qsa_localize_dcp_kernel(
++    src_ptr,
++    dst_ptr,
++    stride_src_row,
++    stride_dst_row,
++    num_rows,
++    WORLD: tl.constexpr,
++    RANK: tl.constexpr,
++    INTERLEAVE: tl.constexpr,
++    SELECTION_WIDTH: tl.constexpr,
++    BLOCK_W: tl.constexpr,
++) -> None:
++    row = tl.program_id(0)
++    if row >= num_rows:
++        return
++
++    src = src_ptr + row * stride_src_row
++    dst = dst_ptr + row * stride_dst_row
++    valid_count = tl.load(src + SELECTION_WIDTH)
++
++    columns = tl.arange(0, BLOCK_W)
++    in_range = columns < SELECTION_WIDTH
++    within_count = columns < valid_count
++    g = tl.load(src + columns, mask=in_range, other=-1)
++
++    owned = (g >= 0) & in_range & within_count & (((g // INTERLEAVE) % WORLD) == RANK)
++    local = (g // (WORLD * INTERLEAVE)) * INTERLEAVE + (g % INTERLEAVE)
++
++    dest = tl.cumsum(owned.to(tl.int32), axis=0) - 1
++    kept = tl.sum(owned.to(tl.int32), axis=0)
++
++    tl.store(dst + columns, -1, mask=in_range & (columns >= kept))
++    tl.store(dst + dest, local, mask=owned)
++    tl.store(dst + SELECTION_WIDTH, kept)
++
++
++def qsa_localize_dcp_indices(
++    packed_indices: torch.Tensor,
++    out: torch.Tensor,
++    dcp_world_size: int,
++    dcp_rank: int,
++    cp_kv_cache_interleave_size: int,
++) -> torch.Tensor:
++    """Copy the selection ids this rank owns into local slots."""
++    assert packed_indices.ndim == 2
++    assert out.shape == packed_indices.shape
++    assert out.dtype == packed_indices.dtype
++    rows, width_plus_count = packed_indices.shape
++    assert width_plus_count >= 2
++    assert 0 <= dcp_rank < dcp_world_size
++    assert cp_kv_cache_interleave_size > 0
++    if dcp_world_size <= 1:
++        out.copy_(packed_indices)
++        return out
++    if rows == 0:
++        return out
++
++    selection_width = width_plus_count - 1
++    _qsa_localize_dcp_kernel[(rows,)](
++        packed_indices,
++        out,
++        packed_indices.stride(0),
++        out.stride(0),
++        rows,
++        WORLD=dcp_world_size,
++        RANK=dcp_rank,
++        INTERLEAVE=cp_kv_cache_interleave_size,
++        SELECTION_WIDTH=selection_width,
++        BLOCK_W=triton.next_power_of_2(max(selection_width, 1)),
++    )
++    return out
++
++
++def warmup_qsa_localize_dcp_indices(
++    *,
++    selection_width: int,
++    dcp_world_size: int,
++    dcp_rank: int,
++    cp_kv_cache_interleave_size: int,
++) -> None:
++    """Warm the QSA DCP localization kernel."""
++    if dcp_world_size <= 1:
++        return
++    _qsa_localize_dcp_kernel.warmup(
++        TritonWarmupTensor(torch.int32, shape=(16, selection_width + 1)),
++        TritonWarmupTensor(torch.int32, shape=(16, selection_width + 1)),
++        selection_width + 1,
++        selection_width + 1,
++        16,
++        WORLD=dcp_world_size,
++        RANK=dcp_rank,
++        INTERLEAVE=cp_kv_cache_interleave_size,
++        SELECTION_WIDTH=selection_width,
++        BLOCK_W=triton.next_power_of_2(max(selection_width, 1)),
++        grid=(16,),
++    )
+--- a/vllm/models/qwen4_exp/nvidia/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa.py
+@@ -4,6 +4,7 @@
+ 
+ from __future__ import annotations
+ 
++import os
+ from collections.abc import Callable, Iterable
+ from typing import ClassVar, cast
+ 
+@@ -14,7 +15,11 @@
+ import vllm.envs as envs
+ from vllm import _custom_ops as ops
+ from vllm.compilation.breakable_cudagraph import eager_break_during_capture
+-from vllm.config import VllmConfig, get_current_vllm_config_or_none
++from vllm.config import (
++    VllmConfig,
++    get_current_vllm_config,
++    get_current_vllm_config_or_none,
++)
+ from vllm.config.cache import CacheDType
+ from vllm.distributed import get_tensor_model_parallel_world_size
+ from vllm.forward_context import get_forward_context
+@@ -47,6 +52,7 @@
+     AttentionType,
+     MultipleOf,
+ )
++from vllm.v1.attention.ops.dcp import CPTritonContext, cp_lse_ag_out_rs
+ from vllm.v1.kv_cache_interface import (
+     FullAttentionSpec,
+     KVCacheSpec,
+@@ -129,7 +135,7 @@
+ class Qwen4ExpQSABackend(AttentionBackend):
+     """FullAttentionSpec backend used by the merged QSA owner."""
+ 
+-    supported_dtypes: ClassVar[list[torch.dtype]] = [torch.bfloat16]
++    supported_dtypes: ClassVar[list[torch.dtype]] = [torch.bfloat16, torch.float16]
+     # fp8/fp8_e4m3: e4m3 bytes in a uint8 cache, written by reshape_and_cache
+     # with the layer's per-tensor scales and dequantized on load inside the QSA
+     # Triton kernel.
+@@ -172,6 +178,10 @@
+ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
+     """Run paged sparse GQA with the QSA Triton kernel."""
+ 
++    can_return_lse_for_decode = True
++    supports_dcp = True
++    lse_base_on_e = False
++
+     def __init__(
+         self,
+         num_heads: int,
+@@ -180,10 +190,18 @@
+         num_kv_heads: int,
+         kv_cache_dtype: str,
+     ) -> None:
+-        if self.dcp_world_size != 1:
+-            raise NotImplementedError(
+-                "Qwen4Exp QSA does not support decode context parallelism"
+-            )
++        self.cp_kv_cache_interleave_size = 1
++        self._dcp_combine_ctx = CPTritonContext()
++        if self.dcp_world_size > 1:
++            config = get_current_vllm_config()
++            self.cp_kv_cache_interleave_size = (
++                config.parallel_config.cp_kv_cache_interleave_size
++            )
++            if config.cache_config.block_size % self.cp_kv_cache_interleave_size:
++                raise NotImplementedError(
++                    "Qwen4Exp QSA DCP requires a block size divisible by "
++                    "cp_kv_cache_interleave_size"
++                )
+         if kv_cache_dtype not in ("auto", "bfloat16", "fp8", "fp8_e4m3"):
+             raise NotImplementedError(
+                 "Qwen4Exp QSA requires a BF16 or FP8-e4m3 main KV cache"
+@@ -226,6 +244,7 @@
+         token_to_req: torch.Tensor,
+         use_prefill_config: bool,
+         output_gate: torch.Tensor,
++        seq_lens: torch.Tensor | None = None,
+     ) -> torch.Tensor:
+         """Run sparse attention over the owner's indexer-selected K/V rows."""
+         num_tokens = attn_metadata.num_actual_tokens
+@@ -251,16 +270,32 @@
+             # other host-scale backends; folded into the kernel's scales.
+             k_scale = layer._k_scale_float
+             v_scale = layer._v_scale_float
+-        if query.dtype != torch.bfloat16 or key_cache.dtype not in (
+-            torch.bfloat16,
++        if query.dtype not in (torch.bfloat16, torch.float16) or key_cache.dtype not in (
++            query.dtype,
+             torch.float8_e4m3fn,
+             torch.uint8,
+         ):
+             raise NotImplementedError(
+-                "Qwen4Exp QSA requires BF16 Q and BF16 or FP8-e4m3 K/V"
++                "Qwen4Exp QSA requires K/V to match Q or use FP8 E4M3"
+             )
+ 
+         from .ops.qsa import qsa_sparse_paged_attention
++
++        if self.dcp_world_size > 1:
++            self._forward_qsa_dcp(
++                query[:num_tokens],
++                key_cache,
++                value_cache,
++                logical_indices,
++                attn_metadata.block_table,
++                token_to_req,
++                use_prefill_config,
++                output[:num_tokens],
++                output_gate[:num_tokens],
++                k_scale,
++                v_scale,
++            )
++            return output
+ 
+         qsa_sparse_paged_attention(
+             query[:num_tokens],
+@@ -277,11 +312,61 @@
+         )
+         return output
+ 
++    def _forward_qsa_dcp(
++        self,
++        query: torch.Tensor,
++        key_cache: torch.Tensor,
++        value_cache: torch.Tensor,
++        logical_indices: torch.Tensor,
++        block_table: torch.Tensor,
++        token_to_req: torch.Tensor,
++        use_prefill_config: bool,
++        output: torch.Tensor,
++        output_gate: torch.Tensor,
++        k_scale: float | None,
++        v_scale: float | None,
++    ) -> None:
++        from vllm.distributed.parallel_state import get_dcp_group
++
++        from .ops.qsa import qsa_sparse_paged_attention
++        from .ops.qsa_dcp import qsa_localize_dcp_indices
++
++        group = get_dcp_group()
++        local_indices = qsa_localize_dcp_indices(
++            logical_indices,
++            torch.empty_like(logical_indices),
++            self.dcp_world_size,
++            self.dcp_rank,
++            self.cp_kv_cache_interleave_size,
++        )
++        query_all_heads = group.all_gather(query.contiguous(), dim=1)
++        partial_out, partial_lse = qsa_sparse_paged_attention(
++            query_all_heads,
++            key_cache,
++            value_cache,
++            local_indices,
++            block_table,
++            token_to_req,
++            use_prefill_config,
++            k_scale=k_scale,
++            v_scale=v_scale,
++            return_lse=True,
++        )
++        # An empty shard emits zero output and -inf LSE.
++        merged = cp_lse_ag_out_rs(
++            partial_out,
++            partial_lse,
++            group,
++            ctx=self._dcp_combine_ctx,
++            is_lse_base_on_e=self.lse_base_on_e,
++        )
++        output.copy_(merged * torch.sigmoid(output_gate.view_as(merged).float()))
++
+ 
+ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
+     """Merged Qwen full-attention owner with a QSA indexer branch."""
+ 
+-    supports_dcp = False
++    supports_dcp = True
+ 
+     def __init__(
+         self,
+@@ -297,10 +382,18 @@
+         nn.Module.__init__(self)
+         cache_config = vllm_config.cache_config
+         model_config = vllm_config.model_config
++        self.page4_device_kv = not getattr(model_config.hf_text_config, "gguf_qsa_cpu_gib", 0)
+         if cache_config is None:
+             raise ValueError("Qwen4Exp QSA requires a paged KV cache")
+-        if model_config.dtype != torch.bfloat16:
+-            raise NotImplementedError("Qwen4Exp QSA currently requires BF16")
++        self.activation_dtype = model_config.dtype
++        fp16_sm75 = (
++            self.activation_dtype == torch.float16
++            and current_platform.get_device_capability() == (7, 5)
++        )
++        if self.activation_dtype != torch.bfloat16 and not fp16_sm75:
++            raise NotImplementedError("Qwen4Exp QSA requires BF16 or SM75 FP16")
++        if fp16_sm75 and cache_config.cache_dtype == "bfloat16":
++            raise NotImplementedError("SM75 QSA requires FP16 or FP8 E4M3 KV")
+         if cache_config.cache_dtype not in (
+             "auto",
+             "bfloat16",
+@@ -313,12 +406,9 @@
+         if getattr(quant_config, "kv_cache_scheme", None) is not None:
+             raise NotImplementedError("Qwen4Exp QSA does not support KV quantization")
+         parallel_config = vllm_config.parallel_config
+-        if (
+-            parallel_config.prefill_context_parallel_size > 1
+-            or parallel_config.decode_context_parallel_size > 1
+-        ):
++        if parallel_config.prefill_context_parallel_size > 1:
+             raise NotImplementedError(
+-                "Qwen4Exp QSA does not support context parallelism"
++                "Qwen4Exp QSA does not support prefill context parallelism"
+             )
+         if not getattr(config, "is_causal", True):
+             raise NotImplementedError("Qwen4Exp QSA requires causal decoder attention")
+@@ -409,9 +499,9 @@
+         self.kv_cache_torch_dtype = kv_cache_dtype_str_to_dtype(
+             self.kv_cache_dtype, model_config
+         )
+-        if self.kv_cache_torch_dtype not in (torch.bfloat16, torch.uint8):
++        if self.kv_cache_torch_dtype not in (self.activation_dtype, torch.uint8):
+             raise NotImplementedError(
+-                "Qwen4Exp QSA requires BF16 or FP8-e4m3 (uint8) cache storage"
++                "Qwen4Exp QSA requires matching or FP8 E4M3 cache storage"
+             )
+         self.kv_sharing_target_layer_name = None
+         self.kv_cache = torch.tensor([])
+@@ -438,7 +528,8 @@
+         # them take the separate kernels. The fused writer receives an fp8
+         # pointer, which Triton cannot lower below sm_89.
+         self.use_fused_qsa_prepare = (
+-            self.use_fused_qk_norm_rope_gate
++            not fp16_sm75
++            and self.use_fused_qk_norm_rope_gate
+             and self.indexer.use_fused_pre_indexer
+             and (
+                 self.kv_cache_torch_dtype != torch.uint8
+@@ -581,6 +672,7 @@
+             main_metadata,
+             output,
+             token_to_req=indexer_metadata.token_to_req,
++            seq_lens=indexer_metadata.seq_lens,
+             use_prefill_config=main_metadata.max_query_len > self._max_decode_query_len,
+             output_gate=output_gate,
+         )
+--- a/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
+@@ -14,6 +14,7 @@
+ from vllm.model_executor.layers.linear import ReplicatedLinear
+ from vllm.model_executor.layers.quantization import QuantizationConfig
+ from vllm.model_executor.layers.rotary_embedding.mrope import triton_mrope
++from vllm.platforms import current_platform
+ 
+ from ..common.qsa_indexer import (
+     QSACompressedKeyCache,
+@@ -108,8 +109,13 @@
+         super().__init__()
+         if vllm_config.cache_config is None:
+             raise ValueError("QSA requires a paged KV cache")
+-        if vllm_config.model_config.dtype != torch.bfloat16:
+-            raise NotImplementedError("Qwen4Exp QSA currently requires BF16")
++        activation_dtype = vllm_config.model_config.dtype
++        fp16_sm75 = (
++            activation_dtype == torch.float16
++            and current_platform.get_device_capability() == (7, 5)
++        )
++        if activation_dtype != torch.bfloat16 and not fp16_sm75:
++            raise NotImplementedError("Qwen4Exp QSA requires BF16 or SM75 FP16")
+ 
+         self.layer_id = int(layer_id)
+         self.index_n_heads = int(config.indexer_n_heads)
+@@ -150,9 +156,13 @@
+         # Plain e4m3 without scales: Q and the compressed K are RMSNormed
+         # before quantization, and the logits kernels dot fp8 x fp8 directly.
+         self.indexer_kv_dtype = vllm_config.attention_config.resolve_indexer_kv_dtype(
+-            "bf16"
+-        )
+-        if self.indexer_kv_dtype == "fp8":
++            "fp16" if fp16_sm75 else "bf16"
++        )
++        if fp16_sm75:
++            if self.indexer_kv_dtype != "fp16":
++                raise NotImplementedError("SM75 QSA indexer requires FP16 cache")
++            indexer_dtype = torch.float16
++        elif self.indexer_kv_dtype == "fp8":
+             indexer_dtype = torch.float8_e4m3fn
+         elif self.indexer_kv_dtype == "bf16":
+             indexer_dtype = torch.bfloat16
+@@ -164,7 +174,7 @@
+         self.indexer_dtype = indexer_dtype
+         self.raw_key_cache = QSARawKeyCache(
+             head_size=self.index_head_dim,
+-            dtype=torch.bfloat16,
++            dtype=activation_dtype,
+             cache_rope_positions=vllm_config.model_config.uses_mrope,
+             prefix=f"{cache_prefix}raw_key_cache",
+             cache_config=cache_config,
+--- a/vllm/platforms/interface.py
++++ b/vllm/platforms/interface.py
+@@ -1114,6 +1114,19 @@
+         attn_block_size = backend_block_alignment * cdiv(
+             attn_block_size, backend_block_alignment
+         )
++        # QSA stores speculative rows in a ring shared with the block table.
++        # Preserve both backend and Mamba alignment when widening the ring.
++        config = model_config.hf_text_config
++        ratio = getattr(config, "indexer_compress_ratio", None)
++        if getattr(config, "model_type", None) == "qwen4_exp_text" and ratio:
++            ring_size = ratio * cdiv(
++                ratio + vllm_config.num_speculative_tokens, ratio
++            )
++            if attn_block_size % ring_size:
++                alignment = lcm(
++                    backend_block_alignment, kernel_block_alignment_size, ring_size
++                )
++                attn_block_size = alignment * cdiv(attn_block_size, alignment)
+ 
+         if cache_config.block_size < attn_block_size:
+             cache_config.block_size = attn_block_size
+--- a/vllm/v1/core/kv_cache_coordinator.py
++++ b/vllm/v1/core/kv_cache_coordinator.py
+@@ -117,14 +117,27 @@
+         self.scheduler_block_size = scheduler_block_size
+         self.num_reprefillable_tokens = max(0, num_prefill_lookahead - 1)
+ 
+-        self.block_pool = BlockPool(
+-            num_gpu_blocks=kv_cache_config.num_blocks,
+-            enable_caching=enable_caching,
+-            hash_block_size=hash_block_size,
+-            enable_kv_cache_events=enable_kv_cache_events,
+-            metrics_collector=metrics_collector,
+-            num_hash_lookahead_tokens=num_hash_lookahead_tokens,
+-        )
++        def make_pool(capacity: int, gpu_block_limit: int = 0) -> BlockPool:
++            return BlockPool(
++                num_gpu_blocks=capacity,
++                enable_caching=enable_caching,
++                hash_block_size=hash_block_size,
++                enable_kv_cache_events=enable_kv_cache_events,
++                metrics_collector=metrics_collector,
++                num_hash_lookahead_tokens=num_hash_lookahead_tokens,
++                gpu_block_limit=gpu_block_limit,
++            )
++
++        capacities = kv_cache_config.num_blocks_per_group
++        if capacities is None:
++            self.block_pool = make_pool(
++                kv_cache_config.num_blocks, kv_cache_config.qsa_gpu_block_limit
++            )
++            self.block_pools = (self.block_pool,) * len(kv_cache_config.kv_cache_groups)
++        else:
++            assert not enable_caching and not enable_kv_cache_events
++            self.block_pools = tuple(make_pool(capacity) for capacity in capacities)
++            self.block_pool = self.block_pools[0]
+ 
+         # KV cache group indices that get the EAGLE last-block drop.
+         self.eagle_group_ids: set[int] = {
+@@ -163,7 +176,7 @@
+                 kv_cache_spec=kv_cache_group.kv_cache_spec,
+                 max_in_flight_tokens=max_in_flight_tokens,
+                 max_model_len=max_model_len,
+-                block_pool=self.block_pool,
++                block_pool=self.block_pools[i],
+                 role=kv_cache_group.role,
+                 enable_caching=enable_caching,
+                 kv_cache_group_id=i,
+@@ -202,7 +215,8 @@
+         num_tokens_main_model: int,
+         apply_admission_cap: bool = False,
+         prefill_end: int = 0,
+-    ) -> int:
++        check_group_limits: bool = False,
++    ) -> int | None:
+         """Get the number of device blocks needed to be allocated for the request.
+ 
+         Args:
+@@ -240,7 +254,7 @@
+             if isinstance(manager, CrossAttentionManager):
+                 # For cross-attention, we issue a single static allocation
+                 # of blocks based on the number of encoder input tokens.
+-                num_blocks_to_allocate += manager.get_num_blocks_to_allocate(
++                num_group_blocks = manager.get_num_blocks_to_allocate(
+                     request_id,
+                     num_encoder_tokens,
+                     [],
+@@ -250,7 +264,7 @@
+                     apply_admission_cap=apply_admission_cap,
+                 )
+             else:
+-                num_blocks_to_allocate += manager.get_num_blocks_to_allocate(
++                num_group_blocks = manager.get_num_blocks_to_allocate(
+                     request_id,
+                     num_tokens,
+                     new_computed_blocks[i],
+@@ -260,7 +274,19 @@
+                     apply_admission_cap=apply_admission_cap,
+                     prefill_end=prefill_end,
+                 )
++            if (
++                check_group_limits
++                and self.kv_cache_config.num_blocks_per_group is not None
++                and num_group_blocks > manager.block_pool.get_num_free_blocks()
++            ):
++                return None
++            num_blocks_to_allocate += num_group_blocks
+         return num_blocks_to_allocate
++
++    def get_num_free_blocks(self) -> int:
++        if self.kv_cache_config.num_blocks_per_group is None:
++            return self.block_pool.get_num_free_blocks()
++        return sum(pool.get_num_free_blocks() for pool in self.block_pools)
+ 
+     def allocate_new_computed_blocks(
+         self,
+--- a/vllm/v1/core/kv_cache_manager.py
++++ b/vllm/v1/core/kv_cache_manager.py
+@@ -233,6 +233,8 @@
+             The KV cache usage (between 0.0 and 1.0).
+ 
+         """
++        if self.kv_cache_config.num_blocks_per_group is not None:
++            return max(pool.get_usage() for pool in self.coordinator.block_pools)
+         return self.block_pool.get_usage()
+ 
+     def make_prefix_cache_stats(self) -> PrefixCacheStats | None:
+@@ -563,9 +565,12 @@
+                 num_tokens_main_model=full_num_tokens,
+                 apply_admission_cap=True,
+                 prefill_end=prefill_end,
++                check_group_limits=True,
+             )
++            if num_blocks_to_allocate is None:
++                return None
+             required_blocks = num_blocks_to_allocate + watermark_blocks
+-            if required_blocks > self.block_pool.get_num_free_blocks():
++            if required_blocks > self.coordinator.get_num_free_blocks():
+                 return None
+ 
+         num_tokens_main_model = total_computed_tokens + num_new_tokens
+@@ -598,11 +603,14 @@
+             num_local_computed_tokens=num_local_computed_tokens,
+             num_tokens_main_model=num_tokens_main_model,
+             prefill_end=prefill_end,
+-        )
++            check_group_limits=True,
++        )
++        if num_blocks_to_allocate is None:
++            return None
+ 
+         # Keep `reserved_blocks` free for other in-flight sequences, and an
+         # additional watermark of headroom for waiting/preempted admissions.
+-        available_blocks = self.block_pool.get_num_free_blocks() - reserved_blocks
++        available_blocks = self.coordinator.get_num_free_blocks() - reserved_blocks
+         required_blocks = num_blocks_to_allocate + watermark_blocks
+         if required_blocks > available_blocks:
+             # Cannot allocate new blocks
+@@ -855,8 +863,14 @@
+             truncated.append(list(group_blocks[:num_blocks]))
+         return self.create_kv_cache_blocks(tuple(truncated))
+ 
+-    def take_new_block_ids(self) -> list[int]:
+-        """Drain and return new attention block IDs for zeroing."""
++    def take_new_block_ids(self) -> list[int] | dict[int, list[int]]:
++        """Drain the new attention block IDs, with a pool ID when necessary."""
++        if self.kv_cache_config.num_blocks_per_group is not None:
++            return {
++                i: ids
++                for i, manager in enumerate(self.coordinator.single_type_managers)
++                if (ids := manager.take_new_block_ids())
++            }
+         ids: list[int] = []
+         for mgr in self.coordinator.single_type_managers:
+             ids.extend(mgr.take_new_block_ids())
+--- a/vllm/v1/core/kv_cache_planning.py
++++ b/vllm/v1/core/kv_cache_planning.py
+@@ -3,6 +3,7 @@
+ """KV cache planning: grouping, sizing, and memory-fit logic."""
+ 
+ import math
++import os
+ from collections import defaultdict
+ from collections.abc import Callable, Iterable, Sequence
+ from dataclasses import replace
+@@ -303,10 +304,66 @@
+     `available_memory` into `num_blocks`. Used to compute the effective KV cache
+     capacity once `num_gpu_blocks_override` is applied.
+     """
++    groups = [group for group in kv_cache_groups if not group.host_resident]
++    device_groups, _ = _split_qsa_placement(vllm_config, groups)
+     return _get_kv_cache_bytes_per_block(
+-        [group for group in kv_cache_groups if not group.host_resident],
+-        vllm_config.cache_config.get_resolved_kv_cache_layout(),
+-    )
++        device_groups, vllm_config.cache_config.get_resolved_kv_cache_layout()
++    )
++
++
++def _qsa_cpu_budget(vllm_config: VllmConfig) -> int:
++    if vllm_config.load_config.load_format != "qwen4exp_gguf":
++        return 0
++    text_config = vllm_config.model_config.hf_text_config
++    gib = float(getattr(text_config, "gguf_qsa_cpu_gib", 0))
++    if not math.isfinite(gib) or gib < 0:
++        raise ValueError("GGUF QSA CPU budget must be a finite nonnegative GiB value")
++    if gib == 0:
++        return 0
++    if (
++        not current_platform.is_cuda()
++        or current_platform.get_device_capability() != (7, 5)
++        or vllm_config.cache_config.enable_extensible_kv_cache
++        or vllm_config.attention_config.hisparse_config is not None
++        or vllm_config.kv_transfer_config is not None
++        or vllm_config.model_config.enable_sleep_mode
++    ):
++        raise ValueError(
++            "GGUF QSA CPU backing requires SM75, fixed KV allocation, "
++            "and disabled HiSparse, KV transfer and sleep mode"
++        )
++    return max(1, int(gib * 1024**3))
++
++
++def _qsa_gpu_budget(vllm_config: VllmConfig) -> int:
++    text_config = vllm_config.model_config.hf_text_config
++    return int(getattr(text_config, "gguf_qsa_gpu_mib", 0)) * 1024**2
++
++
++def _split_qsa_placement(
++    vllm_config: VllmConfig, groups: list[KVCacheGroupSpec]
++) -> tuple[list[KVCacheGroupSpec], list[KVCacheGroupSpec]]:
++    if not groups or not _qsa_cpu_budget(vllm_config):
++        return groups, []
++
++    # Qwen4ExpQSAAttention registers the main cache at this suffix.
++    # Index buffers and recurrent state retain device backing. These copies
++    # of the groups are only for placement; scheduler grouping is unchanged.
++    device_groups, cpu_groups = [], []
++    for group in groups:
++        cpu_layers = [
++            name for name in group.layer_names
++            if name.endswith(".self_attn.attn")
++            and isinstance(_get_per_layer_spec(group, name), FullAttentionSpec)
++        ]
++        device_layers = [name for name in group.layer_names if name not in cpu_layers]
++        if cpu_layers:
++            cpu_groups.append(replace(group, layer_names=cpu_layers))
++        if device_layers:
++            device_groups.append(replace(group, layer_names=device_layers))
++    if not device_groups or not cpu_groups:
++        raise ValueError("GGUF CPU backing requires both QSA and device cache layers")
++    return device_groups, cpu_groups
+ 
+ 
+ def _pool_bytes_per_block_from_builder(
+@@ -339,7 +396,9 @@
+     finally:
+         vllm_config.cache_config.num_gpu_blocks_override = saved_override
+     backing_sizes = {
+-        tensor.size for tensor in probe.kv_cache_tensors if not tensor.host_resident
++        tensor.size
++        for tensor in probe.kv_cache_tensors
++        if not tensor.host_resident and not tensor.cpu_mapped
+     }
+     if len(backing_sizes) != 1:
+         raise ValueError(
+@@ -734,11 +793,51 @@
+ 
+     layout = vllm_config.cache_config.get_resolved_kv_cache_layout()
+     validate_kv_cache_layout(layout, kv_cache_groups)
++    device_groups, cpu_groups = _split_qsa_placement(vllm_config, kv_cache_groups)
++    bytes_per_block = _get_kv_cache_bytes_per_block(device_groups, layout)
++    num_blocks = available_memory // bytes_per_block
++    num_blocks = may_override_num_blocks(vllm_config, num_blocks)
++
++    kv_cache_tensors = _place_cache_groups(device_groups, layout, num_blocks)
++    gpu_budget = 0
++    gpu_block_limit = 0
++    if cpu_groups:
++        gpu_budget = _qsa_gpu_budget(vllm_config)
++        if gpu_budget:
++            if not layout.is_block_outermost or vllm_config.cache_config.enable_prefix_caching:
++                raise ValueError("QSA KV spillover requires a block-outer layout and disabled prefix caching")
++            stride = _get_kv_cache_bytes_per_block(cpu_groups, layout)
++            # A page crossing the boundary counts as RAM-backed for priority.
++            gpu_block_limit = min(num_blocks, gpu_budget // stride)
++        kv_cache_tensors.extend(
++            _place_cache_groups(
++                cpu_groups, layout, num_blocks, cpu_mapped=True,
++                spill_gpu_bytes=gpu_budget,
++                spill_cpu_bytes=_qsa_cpu_budget(vllm_config),
++            )
++        )
++    return KVCacheConfig(
++        num_blocks=num_blocks,
++        kv_cache_tensors=kv_cache_tensors,
++        kv_cache_groups=kv_cache_groups,
++        qsa_gpu_block_limit=gpu_block_limit,
++        prefix_cache_retention_interval=(
++            vllm_config.cache_config.prefix_cache_retention_interval
++        ),
++    )
++
++
++def _place_cache_groups(
++    kv_cache_groups: list[KVCacheGroupSpec],
++    layout: KVCacheLayout,
++    num_blocks: int,
++    *,
++    cpu_mapped: bool = False,
++    spill_gpu_bytes: int = 0,
++    spill_cpu_bytes: int = 0,
++) -> list[KVCacheTensor]:
+     bytes_per_block = _get_kv_cache_bytes_per_block(kv_cache_groups, layout)
+     interleaved_block_stride = bytes_per_block if layout.is_block_outermost else None
+-
+-    num_blocks = available_memory // bytes_per_block
+-    num_blocks = may_override_num_blocks(vllm_config, num_blocks)
+     size = bytes_per_block * num_blocks
+ 
+     # Groups alias from byte 0. Spec regions are laid out differently:
+@@ -779,6 +878,9 @@
+                     layer_stride=layer_stride,
+                     block_stride=block_stride,
+                     offset=byte_offset,
++                    cpu_mapped=cpu_mapped,
++                    spill_gpu_bytes=spill_gpu_bytes,
++                    spill_cpu_bytes=spill_cpu_bytes,
+                 )
+             )
+             # Block-outer layers share each block; layer-outer ones own regions.
+@@ -786,14 +888,7 @@
+                 spec.page_size_bytes if layout.is_block_outermost else layer_stride
+             )
+ 
+-    return KVCacheConfig(
+-        num_blocks=num_blocks,
+-        kv_cache_tensors=kv_cache_tensors,
+-        kv_cache_groups=kv_cache_groups,
+-        prefix_cache_retention_interval=(
+-            vllm_config.cache_config.prefix_cache_retention_interval
+-        ),
+-    )
++    return kv_cache_tensors
+ 
+ 
+ def _promote_local_kv_cache_specs(
+@@ -990,12 +1085,13 @@
+     page_sizes = {spec.page_size_bytes for spec in kv_cache_spec.values()}
+     if not layout.is_block_outermost or len(page_sizes) <= 1:
+         return None
++    dcp_world_size = vllm_config.parallel_config.decode_context_parallel_size
+ 
+     buckets: list[dict[str, KVCacheSpec]] = []
+     for name, spec in kv_cache_spec.items():
+         for bucket in buckets:
+             candidate = {**bucket, name: spec}
+-            if UniformTypeKVCacheSpecs.is_uniform_type(candidate):
++            if UniformTypeKVCacheSpecs.is_uniform_type(candidate, dcp_world_size):
+                 bucket[name] = spec
+                 break
+         else:
+@@ -1003,7 +1099,7 @@
+ 
+     bucketed = []
+     for bucket in buckets:
+-        uniform_spec = UniformTypeKVCacheSpecs.from_specs(bucket)
++        uniform_spec = UniformTypeKVCacheSpecs.from_specs(bucket, dcp_world_size)
+         assert uniform_spec is not None
+         page_size_layers: dict[int, list[str]] = defaultdict(list)
+         for layer_name, layer_spec in bucket.items():
+@@ -1094,7 +1190,9 @@
+             group_layer_specs = {
+                 name: spec.kv_cache_specs[name] for name in group_layer_names
+             }
+-            group_spec = UniformTypeKVCacheSpecs.from_specs(group_layer_specs)
++            group_spec = UniformTypeKVCacheSpecs.from_specs(
++                group_layer_specs, dcp_world_size
++            )
+             assert group_spec is not None
+             groups.append(KVCacheGroupSpec(group_layer_names, group_spec))
+ 
+@@ -1200,7 +1298,9 @@
+         # most models. Allocate the same amount of memory for
+         # each layer.
+         return _get_kv_cache_groups_uniform_spec(kv_cache_spec)
+-    elif uniform_spec := UniformTypeKVCacheSpecs.from_specs(kv_cache_spec):
++    elif uniform_spec := UniformTypeKVCacheSpecs.from_specs(
++        kv_cache_spec, vllm_config.parallel_config.decode_context_parallel_size
++    ):
+         # All layers need the same number of token slots (e.g., all layers are
+         # full attention, or all layers are sliding window attention with the
+         # same window size). Put all layers into one group.
+@@ -1588,6 +1688,133 @@
+             )
+         )
+     return projected_groups
++
++
++def _get_compact_qsa_configs(
++    vllm_config: VllmConfig,
++    groups_per_worker: list[list[KVCacheGroupSpec]],
++    available_memory: list[int],
++) -> list[KVCacheConfig]:
++    """Allocate bounded state pages independently from persistent QSA history."""
++    cache = vllm_config.cache_config
++    parallel = vllm_config.parallel_config
++    scheduler = vllm_config.scheduler_config
++    layout = cache.get_resolved_kv_cache_layout()
++    if (
++        not current_platform.is_cuda()
++        or current_platform.get_device_capability() != (7, 5)
++        or vllm_config.model_config.quantization not in {"modelopt_mixed", "gguf"}
++        or vllm_config.model_config.architecture not in {
++            "Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLM",
++        }
++        or parallel.pipeline_parallel_size != 1
++        or os.environ.get("VLLM_USE_V2_MODEL_RUNNER") not in ("1", "true")
++        or not layout.is_block_outermost
++        or cache.enable_prefix_caching
++        or cache.enable_extensible_kv_cache
++        or cache.num_gpu_blocks_override is not None
++        or vllm_config.model_config.original_max_model_len == -1
++        or vllm_config.model_config.enable_sleep_mode
++        or vllm_config.attention_config.hisparse_config is not None
++        or vllm_config.kv_transfer_config is not None
++        or scheduler.watermark
++        or _qsa_cpu_budget(vllm_config)
++    ):
++        raise ValueError("Compact QSA KV requires the fixed, GPU-only SM75 route")
++
++    groups = groups_per_worker[0]
++    if not groups or any(rank_groups != groups for rank_groups in groups_per_worker):
++        raise ValueError("Compact QSA KV requires matching groups on all TP ranks")
++    validate_kv_cache_layout(layout, groups)
++    history_groups = [
++        i
++        for i, group in enumerate(groups)
++        if any(name.endswith(".self_attn.indexer.compressed_key_cache") for name in group.layer_names)
++    ]
++    if len(history_groups) != 1:
++        raise ValueError("Compact QSA KV expects exactly one main history group")
++    history = history_groups[0]
++    shared_stride = _get_kv_cache_bytes_per_block(groups, layout)
++    requested = [
++        cdiv(
++            group.kv_cache_spec.max_memory_usage_bytes(vllm_config),
++            group.kv_cache_spec.page_size_bytes,
++        )
++        for group in groups
++    ]
++    logger.info(
++        "Shared KV plan: stride %d; per-sequence blocks %s; spec types %s; layer counts %s; compact page bytes %s",
++        shared_stride, requested,
++        [type(group.kv_cache_spec).__name__ for group in groups],
++        [len(group.layer_names) for group in groups],
++        [_get_kv_cache_bytes_per_block([group], layout) for group in groups],
++    )
++    page_sizes = [_get_kv_cache_bytes_per_block([group], layout) for group in groups]
++    # Use each group's allocation limit, not its block table width. A sliding
++    # window keeps only its live pages even when the logical table is long.
++    capacities = [
++        1 + scheduler.max_num_seqs * cdiv(
++            group.kv_cache_spec.max_memory_usage_bytes(vllm_config),
++            group.kv_cache_spec.page_size_bytes,
++        )
++        for group in groups
++    ]
++    budget = min(available_memory)
++    alignment = math.lcm(*(
++        _get_per_layer_spec(group, name).get_block_stride_alignment()
++        for group in groups
++        for name in group.layer_names
++    ))
++
++    order = [i for i in range(len(groups)) if i != history] + [history]
++
++    def place() -> tuple[int, list[KVCacheTensor]]:
++        offset = 0
++        tensors = []
++        for i in order:
++            group, capacity, page_size = groups[i], capacities[i], page_sizes[i]
++            offset = round_up(offset, alignment)
++            tensors.extend(
++                replace(tensor, offset=tensor.offset + offset, group_num_blocks=capacity)
++                for tensor in _place_cache_groups([group], layout, capacity)
++            )
++            offset += capacity * page_size
++        return offset, tensors
++
++    required, _ = place()
++    if required > budget:
++        raise ValueError(
++            f"Compact QSA KV requires {format_gib(required)} GiB for "
++            f"{scheduler.max_num_seqs} full sequences, budget {format_gib(budget)} GiB"
++        )
++    # Place the history last so another history page never shifts other pools.
++    # The remaining budget can absorb unequal sequence lengths.
++    capacities[history] += (budget - required) // page_sizes[history]
++    total, tensors = place()
++    assert total <= budget
++    capacities_tuple = tuple(capacities)
++    logger.info(
++        "Compact QSA KV backing: %d bytes; page bytes %s; group block counts %s",
++        total, page_sizes, capacities_tuple,
++    )
++    # Global count is used only by legacy warmup and metrics as an aggregate.
++    num_blocks = sum(capacities) - len(capacities) + 1
++    configs = [
++        KVCacheConfig(
++            num_blocks=num_blocks,
++            kv_cache_tensors=[replace(tensor, size=total) for tensor in tensors],
++            kv_cache_groups=rank_groups,
++            kv_cache_layout=layout.name,
++            prefix_cache_retention_interval=cache.prefix_cache_retention_interval,
++            num_blocks_per_group=capacities_tuple,
++            kv_tp_replicas=kv_cache_groups_tp_replicas(
++                rank_groups, parallel.tensor_parallel_size,
++                parallel.decode_context_parallel_size,
++            ),
++        )
++        for rank_groups in groups_per_worker
++    ]
++    return configs
+ 
+ 
+ def get_kv_cache_configs(
+@@ -1642,6 +1869,11 @@
+     # that in `available_memory` here so auto-fit, the admission check, and
+     # the per-worker config builder all plan against the same effective
+     # capacity.
++    if os.environ.get("VLLM_QWEN_AUDIT_COMPACT_KV") == "1":
++        return _get_compact_qsa_configs(
++            vllm_config, projected_groups_per_worker, available_memory,
++        )
++
+     override = vllm_config.cache_config.num_gpu_blocks_override
+     if override is not None:
+         adjusted_memory: list[int] = []
+@@ -1658,6 +1890,32 @@
+                 override,
+             )
+             adjusted_memory.append(override * bytes_per_block)
++        available_memory = adjusted_memory
++
++    cpu_budget = _qsa_cpu_budget(vllm_config)
++    if cpu_budget:
++        gpu_budget = _qsa_gpu_budget(vllm_config)
++        if gpu_budget:
++            # The CUDA host allocation has a 2 MiB minimum granularity on SM75.
++            cpu_budget = cpu_budget // (2 * 1024**2) * (2 * 1024**2)
++        layout = vllm_config.cache_config.get_resolved_kv_cache_layout()
++        adjusted_memory = []
++        for groups, avail_mem in zip(projected_groups_per_worker, available_memory):
++            device_groups, cpu_groups = _split_qsa_placement(vllm_config, groups)
++            cpu_stride = _get_kv_cache_bytes_per_block(cpu_groups, layout)
++            if gpu_budget and gpu_budget < 2 * cpu_stride:
++                minimum_mib = 2 * cdiv(2 * cpu_stride, 2 * 1024**2)
++                raise ValueError(
++                    f"QSA GPU spillover requires at least {minimum_mib} MiB "
++                    "for the null block and one active block"
++                )
++            cpu_blocks = (cpu_budget + gpu_budget) // cpu_stride
++            if override is not None and override > cpu_blocks:
++                raise ValueError("KV block override exceeds the GGUF QSA CPU budget")
++            device_stride = _get_kv_cache_bytes_per_block(device_groups, layout)
++            if gpu_budget >= avail_mem:
++                raise ValueError("QSA GPU spillover reservation consumes the KV GPU budget")
++            adjusted_memory.append(min(avail_mem - gpu_budget, cpu_blocks * device_stride))
+         available_memory = adjusted_memory
+ 
+     # Reserve the null block BlockPool permanently holds back, so auto-fit and
+--- a/vllm/v1/core/kv_cache_utils.py
++++ b/vllm/v1/core/kv_cache_utils.py
+@@ -1094,6 +1094,18 @@
+ 
+     Host groups use a separate pool; the smaller concurrency limit applies.
+     """
++    if kv_cache_config.num_blocks_per_group is not None:
++        return min(
++            (capacity - 1) / cdiv(
++                group.kv_cache_spec.max_memory_usage_bytes(vllm_config),
++                group.kv_cache_spec.page_size_bytes,
++            )
++            for group, capacity in zip(
++                kv_cache_config.kv_cache_groups,
++                kv_cache_config.num_blocks_per_group,
++                strict=True,
++            )
++        )
+     num_blocks_per_request = 0
+     host_blocks_per_request = 0
+     for group in kv_cache_config.kv_cache_groups:
+@@ -1130,10 +1142,11 @@
+     cfg = copy.deepcopy(kv_cache_configs[0])
+     for group in cfg.kv_cache_groups:
+         if isinstance(group.kv_cache_spec, UniformTypeKVCacheSpecs):
+-            # All layers in the UniformTypeKVCacheSpecs have the same type,
+-            # so use an arbitrary one to initialize the scheduler.
++            # The sharded member sets the group's DCP block size.
++            specs = group.kv_cache_spec.kv_cache_specs.values()
+             group.kv_cache_spec = next(
+-                iter(group.kv_cache_spec.kv_cache_specs.values())
++                (spec for spec in specs if spec.dcp_sharded),
++                group.kv_cache_spec.first_spec,
+             )
+     return cfg
+ 
+--- a/vllm/v1/core/sched/output.py
++++ b/vllm/v1/core/sched/output.py
+@@ -289,7 +289,7 @@
+     # Block IDs freshly allocated from the pool during this scheduling step.
+     # The worker zeros the corresponding GPU memory before the blocks are used,
+     # preventing stale NaN/data from corrupting attention or SSM computation.
+-    new_block_ids_to_zero: list[int] | None = None
++    new_block_ids_to_zero: list[int] | dict[int, list[int]] | None = None
+ 
+     # CoW copies to apply after zeroing new blocks and before forward.
+     kv_cache_block_copies: list[KVCacheBlockCopy] | None = None
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -1842,7 +1842,7 @@
+     ) -> KVConnectorMetadata:
+         return connector.build_connector_meta(scheduler_output)
+ 
+-    def _get_new_block_ids_to_zero(self) -> list[int] | None:
++    def _get_new_block_ids_to_zero(self) -> list[int] | dict[int, list[int]] | None:
+         # Drain new attention block ids every step so the manager-side list
+         # does not grow unbounded; only kv-cache zeroing consumes them.
+         new_block_ids_to_zero = self.kv_cache_manager.take_new_block_ids()
+--- a/vllm/v1/kv_cache_interface.py
++++ b/vllm/v1/kv_cache_interface.py
+@@ -231,6 +231,11 @@
+     def prefix_replay_tokens(self) -> int:
+         """DeepSeek-V4.1 only: bounded replay. Currently only for DSV41 SWA."""
+         return 0
++
++    @property
++    def has_independent_slot_mapping(self) -> bool:
++        """Whether this cache builds its own token-to-slot mapping."""
++        return False
+ 
+     @property
+     def num_heads(self) -> int:
+@@ -1335,7 +1340,11 @@
+     def __post_init__(self):
+         super().__post_init__()
+         if self.kv_cache_specs:
+-            object.__setattr__(self, "dcp_sharded", self.first_spec.dcp_sharded)
++            object.__setattr__(
++                self,
++                "dcp_sharded",
++                any(spec.dcp_sharded for spec in self.kv_cache_specs.values()),
++            )
+ 
+     @property
+     def prefix_cacheable(self) -> bool:
+@@ -1380,28 +1389,58 @@
+         return next(iter(widths))
+ 
+     @classmethod
+-    def is_uniform_type(cls, kv_cache_specs: dict[str, KVCacheSpec]) -> bool:
++    def is_uniform_type(
++        cls,
++        kv_cache_specs: dict[str, KVCacheSpec],
++        dcp_world_size: int = 1,
++    ) -> bool:
+         """Whether all layers have the same type of KV cache spec.
++
++        Layers can mix sharded and replicated caches if they span the same
++        number of tokens and each replicated cache maps its own slots.
+ 
+         Uses the registry to determine grouping base classes, so custom specs
+         that inherit from FullAttentionSpec are treated as full attention.
+         """
+-        block_sizes = set(spec.block_size for spec in kv_cache_specs.values())
+-        if len(block_sizes) > 1:
+-            # Different block sizes, not uniform.
++        token_spans = {
++            spec.block_size * (dcp_world_size if spec.dcp_sharded else 1)
++            for spec in kv_cache_specs.values()
++        }
++        if len(token_spans) != 1:
+             return False
+         if len({spec.dcp_sharded for spec in kv_cache_specs.values()}) > 1:
+-            return False
++            if not all(
++                isinstance(spec, FullAttentionSpec) for spec in kv_cache_specs.values()
++            ):
++                return False
++            if not all(
++                spec.dcp_sharded or spec.has_independent_slot_mapping
++                for spec in kv_cache_specs.values()
++            ):
++                return False
++            alignments = {
++                spec.block_table_token_alignment for spec in kv_cache_specs.values()
++            }
++            if len(alignments) != 1:
++                return False
+         first_spec = next(iter(kv_cache_specs.values()))
+         return first_spec.is_uniform_with_collection(kv_cache_specs)
+ 
+     @classmethod
+-    def from_specs(cls, kv_cache_specs: dict[str, KVCacheSpec]) -> Self | None:
++    def from_specs(
++        cls,
++        kv_cache_specs: dict[str, KVCacheSpec],
++        dcp_world_size: int = 1,
++    ) -> Self | None:
+         """Return a SameTypeKVCacheSpecs object if all layers have the same type
+         of KV cache spec. Return None if not.
+         """
+-        if cls.is_uniform_type(kv_cache_specs):
+-            block_size = next(iter(kv_cache_specs.values())).block_size
++        if cls.is_uniform_type(kv_cache_specs, dcp_world_size):
++            representative = next(
++                (spec for spec in kv_cache_specs.values() if spec.dcp_sharded),
++                next(iter(kv_cache_specs.values())),
++            )
++            block_size = representative.block_size
+             return cls(block_size=block_size, kv_cache_specs=kv_cache_specs)
+         else:
+             return None
+@@ -1421,7 +1460,7 @@
+ 
+     @property
+     def uses_slot_mapping(self) -> bool:
+-        return self.first_spec.uses_slot_mapping
++        return any(spec.uses_slot_mapping for spec in self.kv_cache_specs.values())
+ 
+ 
+ def iter_layer_specs(kv_cache_spec: KVCacheSpec) -> Collection[KVCacheSpec]:
+@@ -1528,6 +1567,12 @@
+     block_stride: int
+     offset: int = 0  # byte offset of layers[0]'s block 0
+     host_resident: bool = False
++    # CUDA-mapped CPU backing using the regular scheduler block pool.
++    cpu_mapped: bool = False
++    spill_gpu_bytes: int = 0
++    spill_cpu_bytes: int = 0
++    # Explicit page count for a group with its own slice of the backing.
++    group_num_blocks: int | None = None
+ 
+ 
+ class KVCacheGroupRole(StrEnum):
+@@ -1590,6 +1635,12 @@
+     hisparse_shared_host_pool: bool = False
+     """Whether local TP ranks share one physical HiSparse host pool."""
+ 
++    num_blocks_per_group: tuple[int, ...] | None = None
++    """Independent block pool capacities, including each pool's null block."""
++
++    qsa_gpu_block_limit: int = 0
++    """Prefer block IDs below this limit while QSA has a GPU prefix."""
++
+     kv_tp_replicas: int = 1
+     """Consecutive TP ranks holding identical KV for every layer (1: none)."""
+ 
+@@ -1667,6 +1718,8 @@
+ 
+     def num_blocks_of(self, tensor: KVCacheTensor) -> int:
+         """Number of blocks addressable by the pool backing ``tensor``."""
++        if tensor.group_num_blocks is not None:
++            return tensor.group_num_blocks
+         if not tensor.host_resident:
+             return self.num_blocks
+         assert self.hisparse_host_num_blocks is not None
+--- a/vllm/v1/worker/gpu/attn_utils.py
++++ b/vllm/v1/worker/gpu/attn_utils.py
+@@ -203,7 +203,13 @@
+     device: torch.device,
+     active_layer_names: set[str] | None = None,
+     draft_layer_names: set[str] | None = None,
++    # Replicated layers in a DCP-sharded group can have larger blocks and
++    # narrower per-layer rows than the runner's shared block table.
++    block_table_widths: list[int] | None = None,
+ ) -> tuple[list[list[AttentionGroup]], AttentionCGSupportInfo, list[int]]:
++    if block_table_widths is not None:
++        assert len(block_table_widths) == len(kv_cache_config.kv_cache_groups)
++
+     # Phase 1: discover attention groups for each kv cache group.
+     attn_groups: list[list[AttentionGroup]] = []
+ 
+@@ -233,6 +239,11 @@
+ 
+         group_map: dict[tuple[tuple[str, str], KVCacheSpec, int], AttentionGroup] = {}
+         group_order: list[tuple[tuple[str, str], KVCacheSpec, int]] = []
++        block_table_width = (
++            block_table_widths[kv_cache_group_id]
++            if block_table_widths is not None
++            else None
++        )
+ 
+         for layer_name in layer_names:
+             attn_backend = attn_layers[layer_name].get_attn_backend()
+@@ -264,7 +275,11 @@
+             key = (attn_backend.full_cls_name(), layer_kv_cache_spec, num_heads_q)
+             if key not in group_map:
+                 group_map[key] = AttentionGroup(
+-                    attn_backend, [layer_name], layer_kv_cache_spec, kv_cache_group_id
++                    attn_backend,
++                    [layer_name],
++                    layer_kv_cache_spec,
++                    kv_cache_group_id,
++                    block_table_width=block_table_width,
+                 )
+                 group_order.append(key)
+             else:
+--- a/vllm/v1/worker/gpu/input_batch.py
++++ b/vllm/v1/worker/gpu/input_batch.py
+@@ -235,6 +235,7 @@
+     num_kv_blocks: int,
+     max_model_len: int,
+     input_block_tables: Sequence[torch.Tensor] | None = None,
++    num_blocks_per_group: tuple[int, ...] | None = None,
+ ) -> None:
+     """Give each dummy request context_len of context, for profiling step cost
+     and for DCP FULL cudagraph capture."""
+@@ -261,7 +262,10 @@
+     input_batch.positions.copy_(torch.from_numpy(local_pos + context_len))
+ 
+     seq_len = context_len + query_len
+-    for block_table, block_size in zip(input_block_tables, block_tables.block_sizes):
++    for i, (block_table, block_size) in enumerate(
++        zip(input_block_tables, block_tables.block_sizes)
++    ):
++        capacity = num_kv_blocks if num_blocks_per_group is None else num_blocks_per_group[i]
+         num_blocks = min(cdiv(seq_len, block_size), block_table.shape[1])
+         # Spans are disjoint until the pool runs out, then they wrap and share
+         # blocks: profiling only needs the reads to be realistic, not distinct.
+@@ -271,7 +275,7 @@
+                 dtype=block_table.dtype,
+                 device=block_table.device,
+             )
+-            % num_kv_blocks
++            % capacity
+         )
+         block_table[:num_reqs, :num_blocks] = block_ids.view(num_reqs, num_blocks)
+ 
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -603,11 +603,6 @@
+         if draft_model is not None:
+             with set_current_vllm_config(self.vllm_config):
+                 refresh_quantized_lm_heads(draft_model)
+-                # Drafts that precompute weights from the target's (e.g. a
+-                # folded LM head) re-derive them in place.
+-                refresh = getattr(draft_model, "refresh_derived_weights", None)
+-                if refresh is not None:
+-                    refresh()
+ 
+     def reload_weights(
+         self,
+@@ -692,7 +687,7 @@
+             layer_spec = (
+                 spec.first_spec if isinstance(spec, UniformTypeKVCacheSpecs) else spec
+             )
+-            slot_mapping_enabled.append(layer_spec.uses_slot_mapping)
++            slot_mapping_enabled.append(spec.uses_slot_mapping)
+             dcp_sharded.append(spec.dcp_sharded)
+             sliding_window_reach.append(
+                 layer_spec.num_retained_tokens
+@@ -735,6 +730,7 @@
+                 self.vllm_config,
+                 self.device,
+                 draft_layer_names=draft_attn_layer_names,
++                block_table_widths=max_num_blocks_per_group,
+             )
+         additional_attn_cg_support = self.model_state.get_additional_cg_support()
+         attn_cg_support = attn_cg_support.narrow(*additional_attn_cg_support)
+@@ -886,6 +882,7 @@
+             kernel_block_sizes=self.kernel_block_sizes,
+             static_forward_context=self.compilation_config.static_forward_context,
+             num_blocks=self.kv_cache_config.num_blocks,
++            num_blocks_per_group=self.kv_cache_config.num_blocks_per_group,
+         )
+ 
+     @torch.inference_mode()
+@@ -1991,6 +1988,7 @@
+                         num_blocks,
+                         self.max_model_len,
+                         input_block_tables=block_tables,
++                        num_blocks_per_group=self.kv_cache_config.num_blocks_per_group,
+                     )
+ 
+         if self.dcp_size > 1 and not (dummy_run and skip_attn_for_dummy_run):
+--- a/vllm/v1/worker/gpu/spec_decode/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/speculator.py
+@@ -402,6 +402,10 @@
+             self.attn_vllm_config,
+             self.device,
+             active_layer_names=self.draft_attn_layer_names,
++            # Draft KV writes use the target's tables and their row widths.
++            block_table_widths=[
++                table.shape[1] for table in block_tables.input_block_tables
++            ],
+         )
+         self.block_tables = block_tables
+         # The target model runner's buffers and attention groups. Draft
+--- a/vllm/v1/worker/gpu/warmup.py
++++ b/vllm/v1/worker/gpu/warmup.py
+@@ -82,6 +82,25 @@
+     )
+ 
+ 
++def _warmup_allocator(model_runner: GPUModelRunner):
++    capacities = model_runner.kv_cache_config.num_blocks_per_group
++    next_ids = [1] * (len(capacities) if capacities is not None else 1)
++
++    def allocate(counts: list[int]) -> tuple[list[int], ...]:
++        block_ids = []
++        for group_id, count in enumerate(counts):
++            pool = group_id if capacities is not None else 0
++            start = next_ids[pool]
++            stop = start + count
++            if capacities is not None:
++                assert stop <= capacities[pool], (pool, stop, capacities[pool])
++            block_ids.append(list(range(start, stop)))
++            next_ids[pool] = stop
++        return tuple(block_ids)
++
++    return allocate
++
++
+ def _warmup_token_ids(model_runner: GPUModelRunner, num_tokens: int) -> list[int]:
+     """Distinct-looking prompt token ids that stay within the vocabulary, which
+     can be smaller than a full-budget or full-length prompt."""
+@@ -270,13 +289,7 @@
+         return False
+     ensure_kv_cache_blocks(model_runner, 1 + required_blocks)
+ 
+-    next_block_id = 1
+-
+-    def _alloc_blocks(num_blocks: int) -> list[int]:
+-        nonlocal next_block_id
+-        block_ids = list(range(next_block_id, next_block_id + num_blocks))
+-        next_block_id += num_blocks
+-        return block_ids
++    allocate_blocks = _warmup_allocator(model_runner)
+ 
+     sampling_params = SamplingParams(
+         max_tokens=2,
+@@ -295,7 +308,7 @@
+             mm_features=[],
+             sampling_params=sampling_params,
+             pooling_params=None,
+-            block_ids=tuple(_alloc_blocks(n) for n in decode_prefill_block_counts),
++            block_ids=allocate_blocks(decode_prefill_block_counts),
+             num_computed_tokens=0,
+             lora_request=None,
+             prefill_token_ids=decode_token_ids,
+@@ -306,7 +319,7 @@
+     }
+     decode_prefill_output.total_num_scheduled_tokens = decode_prompt_len
+ 
+-    decode_new_blocks = tuple(_alloc_blocks(n) for n in decode_block_deltas)
++    decode_new_blocks = allocate_blocks(decode_block_deltas)
+     cached_decode_req = CachedRequestData.make_empty()
+     cached_decode_req.req_ids = [decode_req_id]
+     cached_decode_req.num_computed_tokens = [decode_prompt_len]
+@@ -344,7 +357,7 @@
+                 mm_features=[],
+                 sampling_params=prefill_sampling_params,
+                 pooling_params=None,
+-                block_ids=tuple(_alloc_blocks(n) for n in block_counts),
++                block_ids=allocate_blocks(block_counts),
+                 num_computed_tokens=0,
+                 lora_request=None,
+                 prefill_token_ids=prefill_token_ids,
+@@ -409,11 +422,7 @@
+         return False
+     ensure_kv_cache_blocks(model_runner, 1 + num_reqs * blocks_per_req)
+ 
+-    next_block_id = 1
+-
+-    def _alloc_blocks(num_blocks: int) -> list[int]:
+-        nonlocal next_block_id
+-        return list(range(next_block_id, next_block_id := next_block_id + num_blocks))
++    allocate_blocks = _warmup_allocator(model_runner)
+ 
+     req_ids = [f"_context_warmup_{i}_" for i in range(num_reqs)]
+     token_ids = _warmup_token_ids(model_runner, context_len + query_len)
+@@ -427,7 +436,7 @@
+             mm_features=[],
+             sampling_params=sampling_params,
+             pooling_params=None,
+-            block_ids=tuple(_alloc_blocks(n) for n in block_counts),
++            block_ids=allocate_blocks(block_counts),
+             num_computed_tokens=context_len,
+             lora_request=None,
+             prefill_token_ids=token_ids,
+@@ -658,11 +667,7 @@
+         pooling_params = None
+ 
+     # Assign distinct block IDs per request per group. 0 null block, start from 1.
+-    next_block_id = 1
+-
+-    def _alloc_blocks(num_blocks: int) -> list[int]:
+-        nonlocal next_block_id
+-        return list(range(next_block_id, next_block_id := next_block_id + num_blocks))
++    allocate_blocks = _warmup_allocator(model_runner)
+ 
+     # The KV-block zeroing kernel is driven by the scheduler's
+     # new_block_ids_to_zero, so none of the steps below reach it.
+@@ -679,7 +684,7 @@
+                 pooling_params,
+                 mm_features=warmup_mm_features,
+             ),
+-            block_ids=tuple(_alloc_blocks(n) for n in prefill_block_counts),
++            block_ids=allocate_blocks(prefill_block_counts),
+             prefill_token_ids=prompt_token_ids,
+         )
+         for i in range(num_reqs)
+@@ -737,7 +742,7 @@
+                     for spec, held in zip(kv_cache_specs, req_blocks[i])
+                 ]
+                 cached_req_data.new_block_ids.append(
+-                    tuple(_alloc_blocks(n) for n in deltas) if any(deltas) else None
++                    allocate_blocks(deltas) if any(deltas) else None
+                 )
+                 req_blocks[i] = [
+                     held + delta for held, delta in zip(req_blocks[i], deltas)
+--- a/vllm/v1/worker/utils.py
++++ b/vllm/v1/worker/utils.py
+@@ -19,7 +19,10 @@
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
+ from vllm.utils.mem_utils import MemorySnapshot, format_gib
+-from vllm.utils.torch_utils import async_tensor_h2d
++from vllm.utils.torch_utils import (
++    async_tensor_h2d,
++    get_accelerator_view_from_cpu_tensor,
++)
+ from vllm.v1.attention.backend import (
+     AttentionBackend,
+     AttentionMetadataBuilder,
+@@ -118,6 +121,7 @@
+         static_forward_context: dict[str, Any],
+         num_blocks: int,
+         runner_only_attn_layers: set[str] | None = None,
++        num_blocks_per_group: tuple[int, ...] | None = None,
+     ) -> None:
+         """Precompute the absolute-address table for the Triton zeroing kernel.
+ 
+@@ -138,9 +142,25 @@
+         Only AttentionSpec layers are processed; Mamba layers are skipped.
+         """
+         self.device = device
++        self._by_group: tuple[KVBlockZeroer, ...] = ()
+         self._meta: (
+             tuple[torch.Tensor, torch.Tensor, torch.Tensor, int, int, int] | None
+         ) = None
++
++        if num_blocks_per_group is not None:
++            groups = tuple(attn_groups_iter)
++            self._by_group = tuple(
++                KVBlockZeroer(
++                    device,
++                    (group for group in groups if group.kv_cache_group_id == i),
++                    kernel_block_sizes,
++                    static_forward_context,
++                    capacity,
++                    runner_only_attn_layers,
++                )
++                for i, capacity in enumerate(num_blocks_per_group)
++            )
++            return
+ 
+         if runner_only_attn_layers is None:
+             runner_only_attn_layers = set()
+@@ -229,8 +249,19 @@
+             len(seg_addrs),
+         )
+ 
+-    def zero_block_ids(self, block_ids: list[int]) -> None:
++    def zero_block_ids(self, block_ids: list[int] | dict[int, list[int]]) -> None:
+         """Zero the KV cache memory for the given block IDs."""
++        if self._by_group:
++            if isinstance(block_ids, dict):
++                for group_id, ids in block_ids.items():
++                    self._by_group[group_id].zero_block_ids(ids)
++            else:
++                # Shared ID lists are only used for the null page at warmup.
++                assert block_ids == [0]
++                for zeroer in self._by_group:
++                    zeroer.zero_block_ids(block_ids)
++            return
++        assert isinstance(block_ids, list)
+         if not block_ids or self._meta is None:
+             return
+         (
+@@ -258,12 +289,30 @@
+             self.zero_block_ids([0])
+ 
+ 
++def packed_kernel_blocks_are_mappable(
++    spec: KVCacheSpec, kernel_block_size: int, block_stride_bytes: int
++) -> bool:
++    """Whether packed manager blocks can be viewed as kernel blocks."""
++    kernel_rows = spec.get_num_kernel_states(kernel_block_size)
++    return (
++        spec.tokens_per_state > 1
++        and spec.num_heads == 1
++        and spec.block_size % kernel_block_size == 0
++        and kernel_rows > 0
++        # Every manager state must belong to a kernel page.
++        and spec.num_states == (spec.block_size // kernel_block_size) * kernel_rows
++        and block_stride_bytes % (kernel_rows * spec.state_content_size_bytes) == 0
++    )
++
++
+ @dataclass(eq=False)
+ class AttentionGroup:
+     backend: type[AttentionBackend]
+     layer_names: list[str]
+     kv_cache_spec: KVCacheSpec
+     kv_cache_group_id: int
++    # Row width the runner allocated for this group's block table, in manager blocks.
++    block_table_width: int | None = None
+     # Set when the backend needs blocks smaller than the KV cache manager's: its
+     # block tables and KV cache views then address kernel blocks, kernel block j
+     # of block b being b * kernel_block_stride + j. The stride is set when a
+@@ -306,10 +355,15 @@
+         builder_cls = self.backend.get_builder_cls()
+         builder_kwargs = {}
+         if builder_cls.requires_block_table_width or self.kernel_block_size is not None:
+-            max_num_blocks = self.kv_cache_spec.max_num_blocks_per_req(
+-                vllm_config, vllm_config.model_config.max_model_len
+-            )
+-            width = get_block_table_width(max_num_blocks, self.kv_cache_spec.block_size)
++            width = self.block_table_width
++            if width is None:
++                # Groups built outside init_attn_backend have no runner width.
++                max_num_blocks = self.kv_cache_spec.max_num_blocks_per_req(
++                    vllm_config, vllm_config.model_config.max_model_len
++                )
++                width = get_block_table_width(
++                    max_num_blocks, self.kv_cache_spec.block_size
++                )
+             if kernel_block_size is not None:
+                 width *= self.kv_cache_spec.block_size // kernel_block_size
+             if builder_cls.requires_block_table_width:
+@@ -379,6 +433,11 @@
+         blocks_per_kv_block = self.kv_cache_spec.block_size // self.kernel_block_size
+         rows, cols = block_table.shape
+         out = self.kernel_block_table[ubatch_idx, :rows, : cols * blocks_per_kv_block]
++        if out.shape[1] != cols * blocks_per_kv_block:
++            raise ValueError(
++                f"kernel block table row has {out.shape[1]} columns, "
++                f"needs {cols} x {blocks_per_kv_block}"
++            )
+         torch.add(
+             self.kernel_block_offsets,
+             block_table.unsqueeze(-1),
+@@ -394,13 +453,10 @@
+         kernel_rows = spec.get_num_kernel_states(self.kernel_block_size)
+         if kv_cache.shape[-2] == kernel_rows:
+             return kv_cache
+-        # Token and pooled caches are written through manager-block slot
+-        # mappings, so only compressed caches (written from their block table)
+-        # can be mapped.
+-        if (
+-            spec.tokens_per_state <= 1
+-            or kv_cache.shape[1] != 1
+-            or kv_cache.stride(0) % (kernel_rows * kv_cache.stride(-2))
++        # Only compressed caches written from their block table can use
++        # virtual kernel pages.
++        if not packed_kernel_blocks_are_mappable(
++            spec, self.kernel_block_size, kv_cache.stride(0) * kv_cache.element_size()
+         ):
+             raise ValueError(
+                 f"{self.backend.get_name()} needs {self.kernel_block_size}-token "
+@@ -413,6 +469,8 @@
+         # spans the other layers' pages between blocks (never addressing them),
+         # which ``view`` cannot express.
+         page_stride = kernel_rows * kv_cache.stride(-2)
++        if page_stride <= 0 or kv_cache.stride(0) % page_stride:
++            raise ValueError("Packed KV blocks must contain whole kernel pages")
+         self.kernel_block_stride = kv_cache.stride(0) // page_stride
+         num_pages = (kv_cache.shape[0] - 1) * self.kernel_block_stride + (
+             kv_cache.shape[-2] // kernel_rows
+@@ -563,9 +621,9 @@
+ ) -> dict[str, torch.Tensor]:
+     """Allocate the KV cache and view it as ``[B, H, N, C]`` per layer.
+ 
+-    Every KVCacheTensor places its layers in the same backing allocation: layer ``l`` of
+-    block ``b`` starts at ``offset + l * layer_stride + b * block_stride``. Cache
+-    groups overlay each other, so tensors may address the same bytes.
++    Within each backing allocation, layer ``l`` of block ``b`` starts at
++    ``offset + l * layer_stride + b * block_stride``. Cache groups overlay
++    each other within a backing, so tensors may address the same bytes.
+ 
+     allocate replaces the default zeroed backing allocation: it takes the
+     size in bytes and returns a one-byte-per-element tensor.
+@@ -573,28 +631,70 @@
+     if not kv_cache_config.kv_cache_tensors:
+         return {}
+ 
+-    sizes = {tensor.size for tensor in kv_cache_config.kv_cache_tensors}
+-    assert len(sizes) == 1, "KV cache tensors must share one backing allocation."
+-    raw_size = sizes.pop()
+-    if allocate is not None:
+-        buf = allocate(raw_size)
+-    else:
+-        buf = _allocate_kv_cache_buffer(raw_size, device)
++    sizes: dict[bool, int] = {}
++    for tensor in kv_cache_config.kv_cache_tensors:
++        size = sizes.setdefault(tensor.cpu_mapped, tensor.size)
++        assert size == tensor.size, "KV cache tensors in a backing must share its size."
++
++    spill = next((tensor for tensor in kv_cache_config.kv_cache_tensors
++                  if tensor.spill_gpu_bytes), None)
++    buffers: dict[bool, torch.Tensor] = {}
++    for cpu_mapped, size in sizes.items():
++        if cpu_mapped:
++            if allocate is not None:
++                raise ValueError("CPU-mapped KV requires the default allocator")
++            if spill is not None:
++                from .gguf_kv_spill import allocate_spill_cache
++
++                buffer, gpu_bytes, cpu_bytes = allocate_spill_cache(
++                    size, spill.spill_gpu_bytes, spill.spill_cpu_bytes, device
++                )
++                buffers[cpu_mapped] = buffer
++                logger.info(
++                    "QSA active KV spillover: %.3f GiB device, %.3f GiB pinned CPU",
++                    gpu_bytes / 1024**3, cpu_bytes / 1024**3,
++                )
++                continue
++            host = torch.empty(size, dtype=torch.int8, device="cpu", pin_memory=True)
++            host.zero_()
++            buffers[cpu_mapped] = get_accelerator_view_from_cpu_tensor(host)
++            logger.info(
++                "QSA active KV uses %.3f GiB of pinned CPU memory", size / 1024**3
++            )
++        elif allocate is not None:
++            buffers[cpu_mapped] = allocate(size)
++        else:
++            buffers[cpu_mapped] = _allocate_kv_cache_buffer(size, device)
+ 
+     kv_caches: dict[str, torch.Tensor] = {}
+     for tensor in kv_cache_config.kv_cache_tensors:
++        buf = buffers[tensor.cpu_mapped]
+         group_id, spec = layer_spec_for_tensor(kv_cache_config, tensor)
+         if not spec.has_layer_views:
+             kv_caches.update((name, buf) for name in tensor.layers)
+             continue
+ 
++        kernel_block_size = layer_kernel_block_size(group_id, kernel_block_sizes)
++        if (
++            kernel_block_size is not None
++            and isinstance(spec, AttentionSpec)
++            and spec.page_size_padded is None
++            and spec.block_size > kernel_block_size
++            and spec.block_size % kernel_block_size == 0
++            and tensor.block_stride > spec.unpadded_page_size_bytes
++            and packed_kernel_blocks_are_mappable(
++                spec, kernel_block_size, tensor.block_stride
++            )
++        ):
++            # AttentionGroup maps kernel blocks after binding the packed page.
++            kernel_block_size = None
+         views = create_kv_cache_views(
+             buf,
+             spec,
+             kv_cache_config.num_blocks_of(tensor),
+             layout,
+             tensor,
+-            kernel_block_size=layer_kernel_block_size(group_id, kernel_block_sizes),
++            kernel_block_size=kernel_block_size,
+         )
+         kv_caches.update(zip(tensor.layers, views))
+     return kv_caches
+--- /dev/null
++++ b/vllm/models/qwen4_exp/nvidia/gguf_ple_gather.py
+@@ -0,0 +1,61 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Gather PLE rows concurrently so cold mmap faults can overlap."""
++
++from concurrent.futures import ThreadPoolExecutor
++from functools import lru_cache
++
++import numpy as np
++
++
++@lru_cache(maxsize=1)
++def _pool() -> ThreadPoolExecutor:
++    return ThreadPoolExecutor(max_workers=8, thread_name_prefix="ple")
++
++
++def gather_rows(mapping: np.memmap, ids: np.ndarray) -> np.ndarray:
++    """Preserve lookup order and duplicates while issuing bounded parallel reads."""
++    if ids.size < 256:
++        return mapping[ids]
++    result = np.empty((ids.size, mapping.shape[1]), dtype=mapping.dtype)
++
++    def gather_range(start: int, stop: int) -> None:
++        result[start:stop] = mapping[ids[start:stop]]
++
++    rows_per_task = (ids.size + 7) // 8
++    tasks = [
++        _pool().submit(gather_range, start, min(start + rows_per_task, ids.size))
++        for start in range(0, ids.size, rows_per_task)
++    ]
++    for task in tasks:
++        task.result()
++    return result
++
++
++class PackedRowCache:
++    """Bounded cache for the immutable packed rows of one GGUF PLE table."""
++
++    def __init__(self, mapping: np.memmap, cache_bytes: int) -> None:
++        self._mapping = mapping
++        row_bytes = mapping.shape[1] * mapping.dtype.itemsize
++        num_slots = cache_bytes // (row_bytes + np.dtype(np.int64).itemsize)
++        if num_slots == 0:
++            raise ValueError("Cache budget must fit at least one packed row and tag")
++        self._tags = np.full(num_slots, -1, dtype=np.int64)
++        self._rows = np.empty((num_slots, mapping.shape[1]), dtype=mapping.dtype)
++
++    def read_into(self, ids: np.ndarray, output: np.ndarray) -> None:
++        slots = ids % len(self._tags)
++        hits = self._tags[slots] == ids
++        output[hits] = self._rows[slots[hits]]
++        misses = ~hits
++        if misses.any():
++            missing_ids, inverse = np.unique(ids[misses], return_inverse=True)
++            rows = gather_rows(self._mapping, missing_ids)
++            output[misses] = rows[inverse]
++            # Fill each slot once. Other misses that collide still contribute
++            # their own rows to this batch's output.
++            cache_slots, first = np.unique(
++                missing_ids % len(self._tags), return_index=True
++            )
++            self._rows[cache_slots] = rows[first]
++            self._tags[cache_slots] = missing_ids[first]
+--- /dev/null
++++ b/vllm/models/qwen4_exp/nvidia/gguf_ple_uva.py
+@@ -0,0 +1,49 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Read packed IQ4_NL PLE shards from pinned host memory on the GPU."""
++
++import numpy as np
++import torch
++
++from vllm.triton_utils import tl, triton
++from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
++
++
++def pin_shard(table: np.ndarray, rank: int, rank_count: int):
++    rows, row_bytes = table.shape
++    start = rows * rank // rank_count
++    stop = rows * (rank + 1) // rank_count
++    host = torch.empty(
++        (stop - start, row_bytes), dtype=torch.uint8, device="cpu", pin_memory=True,
++    )
++    # The source is a read-only file mapping. Fill the pinned buffer directly.
++    np.copyto(host.numpy(), table[start:stop])
++    return get_accelerator_view_from_cpu_tensor(host), start
++
++
++@triton.jit
++def _decode_rows(table, ids, codebook, output, first_row, rows: tl.constexpr,
++                 width: tl.constexpr, row_bytes: tl.constexpr, block: tl.constexpr):
++    row = tl.program_id(0)
++    index = tl.load(ids + row).to(tl.int64) - first_row
++    col = tl.arange(0, block)
++    valid = (index >= 0) & (index < rows) & (col < width)
++    packed = table + index * row_bytes + (col // 32) * 18
++    low = tl.load(packed, valid, other=0).to(tl.uint16)
++    high = tl.load(packed + 1, valid, other=0).to(tl.uint16)
++    scale = (low | (high << 8)).to(tl.float16, bitcast=True).to(tl.float32)
++    encoded = tl.load(packed + 2 + col % 16, valid, other=0)
++    code = (encoded >> (4 * ((col % 32) // 16))) & 15
++    value = tl.load(codebook + code.to(tl.int32)).to(tl.float32)
++    tl.store(output + row * width + col, tl.where(valid, scale * value, 0), col < width)
++
++
++def decode_rows(table, first_row, ids, codebook, output):
++    assert ids.is_contiguous() and output.is_contiguous()
++    if ids.numel():
++        row_count, row_bytes = table.shape
++        width = output.shape[-1]
++        _decode_rows[(ids.numel(),)](
++            table, ids, codebook, output, first_row, row_count, width, row_bytes,
++            triton.next_power_of_2(width),
++        )
++    return output
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+@@ -402,13 +402,17 @@
+         num_queries, logits_width
+     )
+ 
+-    # tuned on GB300
+-    if k_cache.dtype == torch.float8_e4m3fn:
++    BLOCK_N = 64
++    K_TILES = 16
++    if current_platform.get_device_capability() == (7, 5):
++        # Bound shared memory for FP16 indexer Q/K on Turing.
++        TILE_R, STAGES, num_warps = 16, 1, 4
++        BLOCK_N = 32
++        K_TILES = 8
++    elif k_cache.dtype == torch.float8_e4m3fn:
+         TILE_R, STAGES, num_warps = 32, 2, 8
+     else:
+         TILE_R, STAGES, num_warps = 64, 2, 4
+-    BLOCK_N = 64
+-    K_TILES = 16
+     grid = (
+         page_table.shape[0],
+         triton.cdiv(min(num_queries, max_query_len), TILE_R),
+--- a/vllm/v1/core/block_pool.py
++++ b/vllm/v1/core/block_pool.py
+@@ -135,10 +135,12 @@
+         metrics_collector: KVCacheMetricsCollector | None = None,
+         num_hash_lookahead_tokens: int = 0,
+         medium: str = MEDIUM_GPU,
++        gpu_block_limit: int = 0,
+     ):
+         assert isinstance(num_gpu_blocks, int) and num_gpu_blocks > 0
+         self.num_gpu_blocks = num_gpu_blocks
+         self.medium = medium
++        self.gpu_block_limit = gpu_block_limit
+         self.enable_caching = enable_caching
+         self.hash_block_size = hash_block_size
+         self.num_hash_lookahead_tokens = num_hash_lookahead_tokens
+@@ -823,7 +825,10 @@
+                 continue
+             block.ref_cnt -= 1
+             if block.ref_cnt == 0:
+-                if block.block_hash is None or not self.enable_caching or evict_first:
++                if self.gpu_block_limit and block.block_id >= self.gpu_block_limit:
++                    # Reuse free GPU pages before any RAM-backed pages.
++                    blocks_to_evict_last.append(block)
++                elif block.block_hash is None or not self.enable_caching or evict_first:
+                     # LIFO reuse of non-cached blocks for better GPU locality,
+                     # and of cached ones when asked to evict them first.
+                     blocks_to_evict_first.append(block)

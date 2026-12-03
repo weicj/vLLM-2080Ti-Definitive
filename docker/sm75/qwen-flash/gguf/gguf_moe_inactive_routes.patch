@@ -1,0 +1,45 @@
+--- a/vllm_gguf_plugin/quantization/fused_moe.py
++++ b/vllm_gguf_plugin/quantization/fused_moe.py
+@@ -52,6 +52,11 @@
+ 
+     from vllm.model_executor.layers.fused_moe.fused_moe import moe_align_block_size
+ 
++    # The vLLM router uses -1 for a route that has no expert. CUDA MMVQ
++    # takes a flat array of expert indices and does not handle sentinels.
++    num_experts = w1.shape[0]
++    inactive_routes = (topk_ids < 0) | (topk_ids >= num_experts)
++    topk_ids = topk_ids.masked_fill(inactive_routes, 0)
+     out_hidden_states = torch.empty_like(x)
+     if (
+         weight_type2 in MMQ_QUANT_TYPES
+@@ -92,6 +97,7 @@
+         out = out.reshape(num_tokens, top_k, w2.shape[1]).mul_(
+             topk_weights.view(num_tokens, top_k, 1)
+         )
++        out.masked_fill_(inactive_routes.unsqueeze(-1), 0)
+         ops.moe_sum(out, out_hidden_states)
+     elif weight_type2 in MMVQ_QUANT_TYPES and weight_type in MMVQ_QUANT_TYPES:
+         num_tokens, _ = x.shape
+@@ -107,6 +113,7 @@
+         out = out.reshape(num_tokens, top_k, w2.shape[1]).mul_(
+             topk_weights.view(num_tokens, top_k, 1)
+         )
++        out.masked_fill_(inactive_routes.unsqueeze(-1), 0)
+         ops.moe_sum(out, out_hidden_states)
+     else:
+         from . import fused_mul_mat_gguf as fused_mul_mat_gguf_op
+@@ -119,12 +126,13 @@
+         for tok, (w, idx) in enumerate(zip(topk_weights, topk_ids)):
+             inp = x[tok].reshape((1,) + x.shape[1:])
+             current_hidden_state = None
+-            for ww, ii in zip(w, idx):
++            for ww, ii, inactive in zip(w, idx, inactive_routes[tok]):
+                 out = fused_mul_mat_gguf_op(inp, w1[ii], weight_type)
+                 out = act(out)
+                 current_state = fused_mul_mat_gguf_op(out, w2[ii], weight_type2).mul_(
+                     ww
+                 )
++                current_state.masked_fill_(inactive, 0)
+                 if current_hidden_state is None:
+                     current_hidden_state = current_state
+                 else:

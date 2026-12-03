@@ -2,6 +2,21 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.1
+
+- Adds Qwen3.8 Flash Next profiles for eight T10s with NVFP4 and four T10s with
+  experimental UD-Q2_0 and ISTA GSQ-RCO Coder IQ1_M GGUF. All profiles use
+  DFlash2 with seven draft tokens, DCP=2, and FP8 KV. UD-Q2_0 offers one
+  262,144-token slot. IQ1_M offers three 262,144-token slots, and NVFP4
+  offers three 240,000-token slots.
+- Adds a launcher PLE placement setting for SSD direct reads and pinned host
+  memory. SSD is the default.
+- Adds experimental Flash Next GGUF options for QSA active KV in pinned RAM
+  or GPU-first overflow, routed-expert RAM placement, and GPU caching for
+  repeatedly routed experts during single-token decode.
+- Adds a Docker base-image mirror option that retains the official AMD64 digest.
+- Excludes `profiles/local` from the official profile matrix check.
+
 ## v0.3.0
 
 - Adds an experimental Docker runtime based on the official vLLM v0.34.0

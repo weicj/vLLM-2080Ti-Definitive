@@ -469,6 +469,8 @@ effective_speculative_tokens() {
 current_cudagraph_capture_label() {
   if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     printf 'custom\n'
+  elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
+    printf '%s requests (1–%s)\n' "$MAX_NUM_SEQS" "$MAX_NUM_SEQS"
   else
     printf 'upstream defaults\n'
   fi
@@ -478,7 +480,9 @@ docker_default_cudagraph_mode() {
   local tokens=${1:-$(effective_speculative_tokens)}
   local method=${2:-$(effective_speculative_method)}
 
-  if [[ "$MODE" == normal ]]; then
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
+    printf 'FULL_DECODE_ONLY'
+  elif [[ "$MODE" == normal ]]; then
     if [[ "$tokens" -gt 0 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
       printf 'PIECEWISE'
     fi
@@ -843,6 +847,7 @@ ROUTE_PROFILE_KEYS=(
   MODEL_VARIANT
   QUANTIZATION
   KV_CACHE_DTYPE
+  KV_CACHE_MIB
   VLLM_KV_CACHE_LAYOUT
   ENABLE_YARN
   MAX_MODEL_LEN
@@ -862,6 +867,7 @@ PROFILE_RESET_KEYS=(
   MODEL_VARIANT
   QUANTIZATION
   KV_CACHE_DTYPE
+  KV_CACHE_MIB
   VLLM_KV_CACHE_LAYOUT
   ENABLE_YARN
   MAX_MODEL_LEN
@@ -890,6 +896,13 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   PROFILE_DIR
   PROFILE
   PROFILE_FILE
+  PLE_PLACEMENT
+  GGUF_QSA_CPU_GIB
+  GGUF_QSA_GPU_MIB
+  GGUF_EXPERT_CPU_GIB
+  GGUF_EXPERT_CACHE_SLOTS
+  GGUF_FILE
+  GGUF_MM_PROJ
   MODE
   PORT
   SERVICE_SCOPE
@@ -989,6 +1002,14 @@ normalize_custom_all_reduce_mode() {
 current_custom_all_reduce_label() {
   local mode
 
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
+    if [[ "${NCCL_P2P_DISABLE:-0}" == 1 || "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" == 0 ]]; then
+      printf 'NCCL\n'
+    else
+      printf 'FlashInfer PCIe IPC with NCCL fallback\n'
+    fi
+    return 0
+  fi
   if docker_t10_220k_prefers_nccl; then
     printf 'NCCL (2x220K prefix cache)\n'
     return 0
@@ -1189,7 +1210,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|VLLM_KV_CACHE_LAYOUT|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
+MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE)
       return 0
@@ -1455,6 +1476,7 @@ save_manager_state() {
     printf 'TP_SIZE=%q\n' "${TP_SIZE:-}"
     printf 'PP_SIZE=%q\n' "${PP_SIZE:-}"
     printf 'QUANTIZATION=%q\n' "${QUANTIZATION:-}"
+    printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
     printf 'KV_CACHE_DTYPE=%q\n' "${KV_CACHE_DTYPE:-}"
     printf 'VLLM_KV_CACHE_LAYOUT=%q\n' "${VLLM_KV_CACHE_LAYOUT:-}"
     printf 'MAMBA_CACHE_MODE=%q\n' "${MAMBA_CACHE_MODE:-}"
@@ -1478,6 +1500,13 @@ save_manager_state() {
     printf 'SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=%q\n' "${SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:-0}"
     printf 'SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION=%q\n' "${SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:-0}"
     printf 'SPECULATIVE_DRAFT_SAMPLE_METHOD=%q\n' "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-greedy}"
+    printf 'PLE_PLACEMENT=%q\n' "${PLE_PLACEMENT:-ssd}"
+    printf 'GGUF_QSA_CPU_GIB=%q\n' "${GGUF_QSA_CPU_GIB:-0}"
+    printf 'GGUF_QSA_GPU_MIB=%q\n' "${GGUF_QSA_GPU_MIB:-0}"
+    printf 'GGUF_EXPERT_CPU_GIB=%q\n' "${GGUF_EXPERT_CPU_GIB:-0}"
+    printf 'GGUF_EXPERT_CACHE_SLOTS=%q\n' "${GGUF_EXPERT_CACHE_SLOTS:-0}"
+    printf 'GGUF_FILE=%q\n' "${GGUF_FILE:-}"
+    printf 'GGUF_MM_PROJ=%q\n' "${GGUF_MM_PROJ:-}"
     printf 'PER_REQUEST_SPEC_DECODE_METRICS=%q\n' "${PER_REQUEST_SPEC_DECODE_METRICS:-}"
     printf 'MESSAGE_TYPE=%q\n' "${MESSAGE_TYPE:-}"
     printf 'MM_LIMIT_JSON=%q\n' "${MM_LIMIT_JSON:-}"
@@ -1583,7 +1612,7 @@ profile_family_dir() {
   fi
   case "${MODEL_FAMILY:-}" in
     gemma*) echo gemma31b ;;
-    qwen4*) echo qwen38flashnext ;;
+    qwen4*) echo qwen38-flash-next ;;
     qwen35moe)
       if [[ "${MODEL_DIR,,} ${SERVED_NAME,,}" == *35b* ]]; then
         echo qwen36-35b
@@ -1686,7 +1715,7 @@ default_qwen_reasoning_parser_applies() {
   profile_l=${PROFILE:-}
   profile_l=${profile_l,,}
   case "${MODEL_FAMILY:-}" in
-    qwen35|qwen35moe)
+    qwen35|qwen35moe|qwen4)
       return 0
       ;;
   esac
@@ -1821,7 +1850,7 @@ current_tool_calling_label() {
 }
 
 current_prefix_cache_label() {
-  if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == "1" ]]; then
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == "1" ]]; then
     printf 'disabled'
   elif [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == "1" ]]; then
     printf 'enabled'
@@ -2242,6 +2271,7 @@ profile_summary() {
     PP_SIZE
     QUANTIZATION
     KV_CACHE_DTYPE
+    KV_CACHE_MIB
     VLLM_KV_CACHE_LAYOUT
     MAX_MODEL_LEN
     GPU_UTIL
@@ -2873,6 +2903,10 @@ Notes:
   - text+image requires a checkpoint that actually supports vision inputs.
   - text+image defaults to 64 images per prompt; set MM_IMAGE_LIMIT to change
     that bound. MM_LIMIT_JSON remains the advanced override.
+  - Qwen Flash Next PLE placement defaults to SSD direct reads.
+    Use --ple-placement ram to load PLE tables into pinned host memory.
+  - Experimental Flash Next GGUF supports --gguf-qsa-cpu-gib,
+    --gguf-qsa-gpu-mib, --gguf-expert-cpu-gib, and --gguf-expert-cache-slots.
   - Non-interactive mode accepts launcher keys as --lower-kebab-case VALUE.
   - Use --set KEY=VALUE for advanced envs such as VLLM_* or compiler paths.
   - Use --unset KEY to clear inherited profile/env values and fall back to
@@ -3208,6 +3242,7 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" MODEL_FAMILY "${MODEL_FAMILY:-}"
   write_profile_entry "$target_file.tmp" MODEL_VARIANT "${MODEL_VARIANT:-}"
   write_profile_entry "$target_file.tmp" QUANTIZATION "${QUANTIZATION:-}"
+  write_profile_entry "$target_file.tmp" KV_CACHE_MIB "${KV_CACHE_MIB:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
   write_profile_entry "$target_file.tmp" VLLM_KV_CACHE_LAYOUT "${VLLM_KV_CACHE_LAYOUT:-}"
   write_profile_entry "$target_file.tmp" MAX_MODEL_LEN "${MAX_MODEL_LEN:-}"
@@ -3781,7 +3816,6 @@ runtime_parameter_menu() {
   local quantization_value kv_value context_value gpu_util_value
   local batch_tokens_value max_sequences_value spec_decode_value spec_metrics_value message_type_value
   local template_value reasoning_value tool_calling_value prefix_cache_value disk_kv_value
-  local ple_placement_value
 
   while true; do
     model_family_value=$(menu_value "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}")
@@ -3830,8 +3864,48 @@ runtime_parameter_menu() {
       "Edit all fields"
       "Return"
     )
+    if [[ "${MODEL_FAMILY:-}" == qwen4 && "${MODEL_VARIANT:-}" == flash-next-gguf ]]; then
+      choices+=("GGUF first shard: ${GGUF_FILE:-unset}" "GGUF vision projector: ${GGUF_MM_PROJ:-unset}")
+      choices+=("GGUF QSA KV on RAM: ${GGUF_QSA_CPU_GIB:-0} GiB/GPU"
+        "GGUF QSA KV before spill: ${GGUF_QSA_GPU_MIB:-0} MiB/GPU"
+        "GGUF expert weights on RAM: ${GGUF_EXPERT_CPU_GIB:-0} GiB/GPU"
+        "GGUF hot expert slots: ${GGUF_EXPERT_CACHE_SLOTS:-0} per RAM-backed projection")
+    fi
+    if [[ "${MODEL_FAMILY:-}" == qwen4 ]]; then
+      choices=("PLE placement: ${PLE_PLACEMENT:-ssd}" "${choices[@]}")
+    fi
     selected=$(menu_select "Runtime parameter" "Return" "${choices[@]}") || return 0
     case "$selected" in
+      "GGUF first shard:"*)
+        GGUF_FILE=$(prompt_optional "First GGUF shard" "${GGUF_FILE:-}") || continue
+        save_manager_state
+        ;;
+      "GGUF vision projector:"*)
+        GGUF_MM_PROJ=$(prompt_optional "GGUF vision projector" "${GGUF_MM_PROJ:-}") || continue
+        save_manager_state
+        ;;
+      "GGUF QSA KV on RAM:"*)
+        GGUF_QSA_CPU_GIB=$(prompt_default "Locked RAM budget for QSA K/V per GPU in GiB (0 keeps it on GPU)" "${GGUF_QSA_CPU_GIB:-0}") || continue
+        save_manager_state
+        ;;
+      "GGUF QSA KV before spill:"*)
+        GGUF_QSA_GPU_MIB=$(prompt_default "GPU MiB reserved for QSA K/V before spilling to RAM (even number, 0 uses RAM only)" "${GGUF_QSA_GPU_MIB:-0}") || continue
+        save_manager_state
+        ;;
+      "GGUF expert weights on RAM:"*)
+        GGUF_EXPERT_CPU_GIB=$(prompt_default "Locked RAM budget for routed experts per GPU in GiB (0 keeps them on GPU)" "${GGUF_EXPERT_CPU_GIB:-0}") || continue
+        save_manager_state
+        ;;
+      "GGUF hot expert slots:"*)
+        GGUF_EXPERT_CACHE_SLOTS=$(prompt_default "GPU cache slots per RAM-backed expert projection (0 disables caching)" "${GGUF_EXPERT_CACHE_SLOTS:-0}") || continue
+        save_manager_state
+        ;;
+      "PLE placement:"*)
+        local placement
+        placement=$(menu_select "PLE placement (SSD direct read or pinned host RAM)" "${PLE_PLACEMENT:-ssd}" ssd ram) || continue
+        PLE_PLACEMENT=$placement
+        save_manager_state
+        ;;
       "Model architecture:"*)
         MODEL_FAMILY=$(prompt_default "Model architecture (qwen35/qwen35moe/qwen4/gemma4)" "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}") || continue
         save_manager_state
@@ -4615,17 +4689,21 @@ build_generated_speculative_config() {
 
   python3 - "$method" "$tokens" "${SPECULATIVE_MODEL:-}" \
     "${SPECULATIVE_DRAFT_TP_SIZE:-}" "${SPECULATIVE_MAX_MODEL_LEN:-}" \
-    "$backend" "${SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:-0}" "$use_local_argmax" "$kv_cache_dtype" "$draft_sample_method" <<'PY'
+    "$backend" "${SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:-0}" "$use_local_argmax" "$kv_cache_dtype" "$draft_sample_method" "${FLASH_NEXT_ROUTE:-}" "${TP_SIZE:-}" <<'PY'
 import json
 import sys
 
-method, tokens, model, draft_tp, max_model_len, backend, disable_padded, use_local_argmax, kv_cache_dtype, draft_sample_method = sys.argv[1:]
+method, tokens, model, draft_tp, max_model_len, backend, disable_padded, use_local_argmax, kv_cache_dtype, draft_sample_method, flash_next_route, tp = sys.argv[1:]
 
 cfg = {
     "method": method,
     "num_speculative_tokens": int(tokens),
 }
 if method == "dflash":
+    if flash_next_route:
+        cfg["draft_tensor_parallel_size"] = int(draft_tp or tp)
+        cfg["draft_decode_context_parallel_size"] = 1
+        cfg["draft_load_config"] = {"load_format": "safetensors"}
     if model:
         cfg["model"] = model
     if draft_tp:
@@ -4795,7 +4873,7 @@ apply_speculative_runtime_defaults() {
       set_derived_default SPECULATIVE_ATTENTION_BACKEND TRITON_ATTN
       set_derived_default SPECULATIVE_KV_CACHE_DTYPE float16
       set_derived_default PER_REQUEST_SPEC_DECODE_METRICS detailed
-      if [[ "${MAX_NUM_SEQS:-1}" =~ ^[1-9][0-9]*$ ]] && (( MAX_NUM_SEQS > 1 )); then
+      if [[ "${MAX_NUM_SEQS:-1}" =~ ^[1-9][0-9]*$ ]] && (( MAX_NUM_SEQS > 1 )) && [[ -z "${FLASH_NEXT_ROUTE:-}" ]]; then
         if [[ "${TP_SIZE:-1}" =~ ^[1-9][0-9]*$ ]] && (( TP_SIZE >= 4 )); then
           set_derived_default LONG_PREFILL_TOKEN_THRESHOLD 512
         else
@@ -4864,7 +4942,35 @@ build_args() {
     --max-num-batched-tokens "$MAX_BATCHED_TOKENS"
   )
 
-  if [[ "${MODEL_FAMILY:-}" == inkling2 ]] ||
+  if [[ "$MODEL_FAMILY" == qwen4 && "$QWEN_FLASH_HAS_PLE" == 1 ]]; then
+    case "${PLE_PLACEMENT:-ssd}" in
+      ssd) VLLM_ARGS+=(--engram-config '{"disk_offload":true}') ;;
+      ram) VLLM_ARGS+=(--engram-config '{"cpu_offload":true,"disk_offload":false}') ;;
+    esac
+  fi
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
+    local dcp_size=2
+    if [[ "$FLASH_NEXT_ROUTE" == gguf && "$TP_SIZE" == 2 ]]; then
+      dcp_size=1
+    fi
+    VLLM_ARGS+=(
+      --decode-context-parallel-size "$dcp_size"
+      --kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))"
+      --disable-custom-all-reduce
+      --mm-processor-cache-gb 0
+      --mm-processor-kwargs '{"size":{"shortest_edge":50176,"longest_edge":50176}}'
+    )
+    if [[ "$FLASH_NEXT_ROUTE" == nvfp4 ]]; then
+      VLLM_ARGS+=(--moe-backend marlin)
+    else
+      VLLM_ARGS+=(--gguf-file "$GGUF_FILE" --gguf-mm-proj "$GGUF_MM_PROJ")
+      VLLM_ARGS+=(--gguf-qsa-cpu-gib "${GGUF_QSA_CPU_GIB:-0}"
+        --gguf-qsa-gpu-mib "${GGUF_QSA_GPU_MIB:-0}"
+        --gguf-expert-cpu-gib "${GGUF_EXPERT_CPU_GIB:-0}"
+        --gguf-expert-cache-slots "${GGUF_EXPERT_CACHE_SLOTS:-0}")
+    fi
+  fi
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == inkling2 ]] ||
      { [[ -z "${KV_DISK_CACHE_DIR:-}" ]] && is_docker_tp4_t10_qwen_profile; }; then
     VLLM_ARGS+=(--no-enable-extensible-kv-cache)
   fi
@@ -4881,11 +4987,11 @@ build_args() {
 
   [[ -n "${QUANTIZATION:-}" ]] && VLLM_ARGS+=(--quantization "$QUANTIZATION")
   [[ -n "${KV_CACHE_DTYPE:-}" ]] && VLLM_ARGS+=(--kv-cache-dtype "$KV_CACHE_DTYPE")
-  [[ -n "${MAMBA_CACHE_MODE:-}" ]] && VLLM_ARGS+=(--mamba-cache-mode "$MAMBA_CACHE_MODE")
+  [[ -z "${FLASH_NEXT_ROUTE:-}" && -n "${MAMBA_CACHE_MODE:-}" ]] && VLLM_ARGS+=(--mamba-cache-mode "$MAMBA_CACHE_MODE")
   [[ "${ENFORCE_EAGER:-0}" == "1" ]] && VLLM_ARGS+=(--enforce-eager)
   [[ "${NO_ASYNC_SCHEDULING:-0}" == "1" ]] && VLLM_ARGS+=(--no-async-scheduling)
   [[ "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}" == "1" ]] && VLLM_ARGS+=(--disable-hybrid-kv-cache-manager)
-  if [[ "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
     VLLM_ARGS+=(--no-enable-prefix-caching)
   elif [[ "${ENABLE_PREFIX_CACHING:-1}" == "1" ]]; then
     VLLM_ARGS+=(--enable-prefix-caching)
@@ -4952,7 +5058,11 @@ build_args() {
   fi
 
   local cudagraph_mode
-  if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" && "${MODE:-fast}" == fast && -z "${COMPILATION_CONFIG_JSON:-}" ]]; then
+    local sizes
+    sizes=$(seq -s, 1 "$MAX_NUM_SEQS")
+    VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"cudagraph_mode\":\"FULL_DECODE_ONLY\",\"decode_cudagraph_capture_request_sizes\":[$sizes]}")
+  elif [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     VLLM_ARGS+=(--compilation-config "$COMPILATION_CONFIG_JSON")
   else
     cudagraph_mode=$(docker_default_cudagraph_mode "$spec_tokens" "$spec_method")
@@ -4970,6 +5080,15 @@ run_performance_helper() {
     --entrypoint python3 "$VLLM_DOCKER_IMAGE" "$@"
 }
 
+flash_next_docker_entrypoint() {
+  SERVER_ENTRYPOINT=()
+  SERVER_COMMAND=()
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
+    SERVER_ENTRYPOINT=(--entrypoint python3)
+    SERVER_COMMAND=(-m vllm_sm75_flash_next)
+  fi
+}
+
 start_server_process() {
   local pid_file=$1 log_file=$2 container
   local -a detach=(nohup)
@@ -4977,11 +5096,12 @@ start_server_process() {
     detach+=(setsid)
   fi
   docker_server_options || return 1
+  flash_next_docker_entrypoint
   if [[ -e "${pid_file}.container" ]]; then
     docker_stop_service "$pid_file" || return 1
   fi
   container=$("$VLLM_DOCKER_COMMAND" create "${DOCKER_RUNTIME_OPTIONS[@]}" \
-    "$VLLM_DOCKER_IMAGE" "${VLLM_ARGS[@]}" 2>>"$log_file") || {
+    "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE" "${SERVER_COMMAND[@]}" "${VLLM_ARGS[@]}" 2>>"$log_file") || {
     tail -n 20 "$log_file" >&2
     return 1
   }
@@ -4995,8 +5115,9 @@ start_server_process() {
 }
 
 server_command_summary() {
-  printf '%q ' "$VLLM_DOCKER_COMMAND" run --network host "$VLLM_DOCKER_IMAGE"
-  printf '%q ' "${VLLM_ARGS[@]}"
+  flash_next_docker_entrypoint
+  printf '%q ' "$VLLM_DOCKER_COMMAND" run --network host "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE"
+  printf '%q ' "${SERVER_COMMAND[@]}" "${VLLM_ARGS[@]}"
 }
 
 startup_status_line() {
@@ -5817,6 +5938,71 @@ launch_server() {
   fi
 }
 
+prepare_flash_next_profile() {
+  FLASH_NEXT_ROUTE=""
+  [[ "$MODEL_FAMILY" == qwen4 ]] || return 0
+  local required_tp
+  case "${MODEL_VARIANT:-}" in
+    flash-next-nvfp4) FLASH_NEXT_ROUTE=nvfp4; required_tp=8 ;;
+    flash-next-gguf)
+      FLASH_NEXT_ROUTE=gguf
+      required_tp=4
+      [[ "$TP_SIZE" != 2 ]] || required_tp=2
+      ;;
+    *) return 0 ;;
+  esac
+  if [[ "$TP_SIZE" != "$required_tp" || "${PP_SIZE:-1}" != 1 ]]; then
+    echo "ERROR: This Flash Next profile requires TP$required_tp and PP1." >&2
+    return 1
+  fi
+  if [[ "$QWEN_FLASH_HAS_PLE" != 1 || ! "${KV_CACHE_MIB:-}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: Flash Next profiles require a local config.json with PLE and a fixed KV_CACHE_MIB budget." >&2
+    return 1
+  fi
+  if ! config_key_has_explicit_value MM_IMAGE_LIMIT && ! config_key_has_explicit_value MM_LIMIT_JSON; then
+    MM_IMAGE_LIMIT=1
+    MM_LIMIT_JSON=""
+  fi
+  if [[ "$FLASH_NEXT_ROUTE" == gguf ]]; then
+    local budget
+    for budget in "${GGUF_QSA_CPU_GIB:-0}" "${GGUF_EXPERT_CPU_GIB:-0}"; do
+      if [[ ! "$budget" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        echo "ERROR: GGUF RAM budgets must be nonnegative GiB values per GPU." >&2
+        return 1
+      fi
+    done
+    local qsa_gpu_mib=${GGUF_QSA_GPU_MIB:-0}
+    if [[ ! "$qsa_gpu_mib" =~ ^(0|[1-9][0-9]{0,6})$ ]] ||
+       ((qsa_gpu_mib % 2 != 0 || qsa_gpu_mib >= KV_CACHE_MIB)); then
+      echo "ERROR: GGUF QSA GPU MiB must be even and smaller than KV_CACHE_MIB." >&2
+      return 1
+    fi
+    if ((qsa_gpu_mib > 0)) && [[ "${GGUF_QSA_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
+      echo "ERROR: GGUF QSA GPU spillover needs a positive QSA RAM budget." >&2
+      return 1
+    fi
+    local expert_slots=${GGUF_EXPERT_CACHE_SLOTS:-0}
+    if [[ ! "$expert_slots" =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((expert_slots > 512)); then
+      echo "ERROR: GGUF expert cache slots must be an integer from 0 to 512." >&2
+      return 1
+    fi
+    if ((expert_slots > 0)) && [[ "${GGUF_EXPERT_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
+      echo "ERROR: GGUF expert caching requires a positive expert RAM budget." >&2
+      return 1
+    fi
+    if [[ "$TP_SIZE" == 2 && "${GGUF_EXPERT_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
+      echo "ERROR: Experimental Flash Next GGUF TP2 requires a routed-expert RAM budget." >&2
+      return 1
+    fi
+    if [[ ! -f "${GGUF_FILE:-}" || ! -f "${GGUF_MM_PROJ:-}" ]]; then
+      echo "ERROR: Set GGUF_FILE to the first GGUF shard and GGUF_MM_PROJ to the vision projector." >&2
+      return 1
+    fi
+    GGUF_FILE=$(realpath -e -- "$GGUF_FILE")
+    GGUF_MM_PROJ=$(realpath -e -- "$GGUF_MM_PROJ")
+  fi
+}
+
 prepare_runtime_defaults() {
   if [[ -z "${MODEL_DIR:-}" ]]; then
     echo "ERROR: MODEL_DIR is required. Choose item 1 first." >&2
@@ -5870,6 +6056,29 @@ prepare_runtime_defaults() {
       return 1
     fi
   fi
+  QWEN_FLASH_HAS_PLE=0
+  if [[ "$MODEL_FAMILY" == qwen4 ]]; then
+    case "${PLE_PLACEMENT:-ssd}" in
+      ssd|ram) ;;
+      *) echo "ERROR: PLE_PLACEMENT must be ssd or ram." >&2; return 1 ;;
+    esac
+    if python3 - "$MODEL_DIR/config.json" <<'PY_CONFIG'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+if not path.is_file():
+    raise SystemExit(1)
+with path.open() as f:
+    config = json.load(f)
+raise SystemExit(not config.get("text_config", config).get("ple_layer_ids"))
+PY_CONFIG
+    then
+      QWEN_FLASH_HAS_PLE=1
+    fi
+  fi
+  prepare_flash_next_profile || return 1
   PORT=${PORT:-8000}
   if config_key_has_override REASONING_BUDGET && [[ -n "${REASONING_BUDGET:-}" ]]; then
     echo "ERROR: Set thinking_token_budget per request in the Docker API." >&2
@@ -5921,7 +6130,18 @@ print_review() {
     clear >/dev/tty 2>/dev/null || true
   fi
   banner
-  local message_type=${MESSAGE_TYPE:-text-only}
+  local message_type=${MESSAGE_TYPE:-text-only} ple_label=n/a kv_budget=auto
+  if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
+    ple_label=${PLE_PLACEMENT:-ssd}
+  fi
+
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
+    kv_budget="$KV_CACHE_MIB MiB/GPU"
+    if [[ "$FLASH_NEXT_ROUTE" == gguf ]]; then
+      kv_budget+=", QSA GPU before spill ${GGUF_QSA_GPU_MIB:-0} MiB/GPU, QSA RAM ${GGUF_QSA_CPU_GIB:-0} GiB/GPU, expert RAM ${GGUF_EXPERT_CPU_GIB:-0} GiB/GPU"
+      kv_budget+=", hot expert slots ${GGUF_EXPERT_CACHE_SLOTS:-0}"
+    fi
+  fi
 
   cat <<EOF
 Launch summary:
@@ -5942,11 +6162,13 @@ Launch summary:
   TQ diagnostics:       $(current_tq_diagnostics_label)
   Prefix cache:         $(current_prefix_cache_label)
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}
+  PLE placement:        $ple_label
+  Fixed KV budget:      $kv_budget
   Checkpoint fingerprint: $([[ -n "${KV_DISK_CACHE_DIR:-}" ]] && printf '%s' "$DISK_KV_CHECKPOINT_FINGERPRINT" || printf 'n/a')
   CPU staging bytes:    $([[ -n "${KV_DISK_CACHE_DIR:-}" ]] && printf '%s' "$KV_DISK_CPU_BYTES" || printf 'n/a')
   Disk KV hash seed:    $([[ -n "${KV_DISK_CACHE_DIR:-}" ]] && printf '%s' "${PYTHONHASHSEED:-0}" || printf 'n/a')
   Custom all-reduce:    $(current_custom_all_reduce_label)
-  Mamba cache mode:     ${MAMBA_CACHE_MODE:-auto}
+  Mamba cache mode:     $([[ -n "${FLASH_NEXT_ROUTE:-}" ]] && printf 'default' || printf '%s' "${MAMBA_CACHE_MODE:-auto}")
   Context tokens:       $MAX_MODEL_LEN
   GPU util:             $GPU_UTIL
   Max batched tokens:   $MAX_BATCHED_TOKENS
@@ -6348,6 +6570,13 @@ run_start_flow() {
   START_TIMEOUT=${START_TIMEOUT:-900}
   print_review
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
+    if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
+      local host_arg=127.0.0.1
+      [[ "$SERVICE_SCOPE" == lan ]] && host_arg=0.0.0.0
+      build_args "$host_arg"
+      server_command_summary
+      echo
+    fi
     return 0
   fi
   launch_server

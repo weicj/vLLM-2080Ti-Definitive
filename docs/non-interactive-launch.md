@@ -32,6 +32,36 @@ correctness evidence.
 
 For browser clients hosted on a different origin, set `API_ALLOWED_ORIGINS` to a JSON list of origins when starting the service. For example, add `--set 'API_ALLOWED_ORIGINS=["https://weicj.github.io"]'` for LLM Speed Chat. Use the scheme, host and optional port, without a URL path. If the browser prompts for Local Network Access, grant it to the client site.
 
+
+## Qwen Flash Next PLE placement
+
+`--ple-placement ssd` (default) reads PLE rows on demand from the checkpoint.
+Linux may serve these reads from its page cache. `--ple-placement ram` loads
+the PLE table into pinned host memory. Set `PLE_PLACEMENT` to `ssd` or `ram`
+for the same behavior through the environment. Use `--print-config` to check
+the selected mode.
+
+## Experimental Flash Next GGUF host memory
+
+The Launcher runtime menu and CLI accept four options. All default to zero.
+
+| Option | Placement |
+| --- | --- |
+| `--gguf-qsa-cpu-gib` | Pinned RAM limit per GPU for active QSA K/V. A positive value moves the QSA K/V pool to RAM. Index pages, recurrent state, and draft KV stay on the GPU. |
+| `--gguf-qsa-gpu-mib` | With a positive QSA RAM limit, reserve this many MiB of the fixed KV GPU budget for QSA. Free GPU blocks are allocated first and subsequent blocks use pinned RAM. The reservation must be even. |
+| `--gguf-expert-cpu-gib` | Pinned RAM limit per GPU for complete routed-expert projection banks. CUDA stages the selected packed weights for single-token decode. |
+| `--gguf-expert-cache-slots` | GPU cache slots per RAM-backed expert projection. Repeatedly routed experts are promoted during single-token decode. Cold reads use the RAM backing. |
+
+A positive `--gguf-qsa-cpu-gib` moves only active QSA K/V to RAM. Set
+`--gguf-qsa-gpu-mib` as well to enable GPU-first overflow. Leave both at zero
+to keep all KV on the GPU.
+
+QSA overflow maps both memory regions at startup. Live blocks keep the same
+address until released and the scheduler reuses free GPU blocks first. The
+GPU reservation counts toward `--kv-cache-mib`. KV overflow requires CUDA
+host NUMA virtual memory support. Each device allocates its own host backing.
+Use `--print-config` to check the requested budgets before starting.
+
 ## Experimental SSD Prefix Cache
 
 The launcher can opt into vLLM's built-in `OffloadingConnector` with a CPU

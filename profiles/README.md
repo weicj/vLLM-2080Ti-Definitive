@@ -9,6 +9,7 @@ Select a hardware guide for model weights, Profile files, and benchmarks.
 - [2xT10](2xT10/README.md)
 - [4xT10](4xT10/README.md)
 - [2x2080Ti](2x2080Ti/README.md)
+- [8xT10](8xT10/README.md)
 
 `./launcher.sh` selects the model, GPU topology, port, chat template, reasoning,
 and mode. The default mode is `fast`. Use `MODEL_DIR` for target weights and
@@ -33,3 +34,6 @@ Use one `KEY=value` per line. Required fields are `MODEL_FAMILY`,
 
 Validate local Profiles with `bash tools/validate_profiles.sh`.
 The validator also lists supported optional fields. [Validator](../tools/validate_profiles.sh)
+
+Flash Next profiles set the fixed device KV budget with `KV_CACHE_MIB` per GPU.
+PLE placement is a launcher setting.

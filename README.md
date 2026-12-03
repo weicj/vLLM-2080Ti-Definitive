@@ -18,7 +18,8 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.0` on `0.3.x`.
+Current version is `v0.3.1` on branch `0.3.x`, based on the official
+vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
 and hardware profiles.
@@ -34,7 +35,7 @@ capability 7.5). Choose a tested Profile as a starting point based on VRAM
 per GPU and the number of cards.
 
 - **16 GiB per GPU** includes Tesla T10, Tesla T4, and Quadro RTX 5000. Use the
-  T10 Profile guide for your card count. [2 x T10](profiles/2xT10/README.md) · [4 x T10](profiles/4xT10/README.md)
+  T10 Profile guide for your card count. [2 x T10](profiles/2xT10/README.md) · [4 x T10](profiles/4xT10/README.md) · [8 x T10](profiles/8xT10/README.md)
 - **24 GiB per GPU** includes TITAN RTX, Quadro RTX 6000, and the 24 GiB Tesla T40.
   For a dual-GPU setup, start with the [2 x 2080 Ti Profile guide](profiles/2x2080Ti/README.md).
 
@@ -74,10 +75,29 @@ per GPU and the number of cards.
 | 4 x T10 16G | **2 x 512K** | 2 | 3398.49 / 444.66 | 3353.87 / 338.78 |
 | 4 x T10 16G | **4 x 250K** | 4 | 2966.63 / 653.72 | 2992.04 / 427.90 |
 
-Throughput is reported as prefill / decode in tok/s. Concurrent decode sums
-tokens generated during the shared decode window. All results use DFlash2
-(`n=7`) with synthetic inputs that sustain high draft acceptance. Decode throughput
-can be lower on real tasks with lower draft acceptance.
+### Qwen3.8 Flash Next
+
+#### Main deployment · NVFP4 on 8 × T10
+
+| Hardware | Weights | Context | Benchmark Concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 2281.28 / 263.47 | 1744.94 / 242.81 |
+| 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2174.59 / 504.40 | 1715.48 / 443.02 |
+
+#### Experimental GGUF
+
+| Hardware | Weights | Context | Benchmark Concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | UD-Q2_0 GGUF | **1 x 262K** | 1 | 1196.30 / 161.95 | 1007.15 / 150.51 |
+| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 1 | 1233.53 / 146.46 | 1055.65 / 138.44 |
+| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 3 | 1217.15 / 202.51 | 1028.36 / 190.07 |
+
+### Benchmark notes
+
+All tables in this section report prefill / decode in tok/s. Concurrent decode
+reports aggregate throughput over the shared decode window. All results use
+DFlash2 (`n=7`) with synthetic inputs that sustain high draft acceptance.
+Decode throughput can be lower on real tasks with lower draft acceptance.
 
 ## 🚀 Build And Launch
 
@@ -89,11 +109,19 @@ can be lower on real tasks with lower draft acceptance.
    ./build.sh
    ```
 
+   To fetch the same digest-pinned base through a Docker Hub mirror, set
+   `VLLM_DOCKER_MIRROR`. GitHub and Python package downloads use their own
+   sources.
+
+   ```bash
+   VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
+   ```
+
    The Docker build takes the Torch and CUDA stack from the upstream release
    image. The
    [image lock](PROJECT_RELEASE.env) pins the official linux/amd64 image by
    digest. The build applies the SM75 patches, compiles FlashQLA, and includes
-   Inkling 2 Mini support in the same image used for Qwen.
+   Inkling 2 Mini and Qwen Flash Next support.
 
    Building the image requires Docker with BuildKit and the Buildx plugin.
    Running it requires NVIDIA Container Toolkit and a host driver compatible
@@ -115,6 +143,11 @@ The interactive launcher selects target and DFlash draft checkpoints, applies a
 profile, configures GPU and TP/PP topology, chooses the launch mode and network
 settings, starts the service with health and smoke checks, and stops a running
 service.
+
+For Qwen Flash Next, choose **Profile → Edit current runtime parameters →
+PLE placement**. SSD mode reads rows on demand and reduces pinned host-memory
+use. Select `ram` to load PLE tables into pinned host memory, or use
+`--ple-placement ram` in automation.
 
 ![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
 
@@ -152,7 +185,8 @@ port, target and draft model paths, chat template, and reasoning defaults.
 - Two RTX 2080 Ti 22 GB GPUs connected by NVLink
 - Two 16 GiB Tesla T10 GPUs over PCIe (TP=2 profiles)
 - Four 16 GiB Tesla T10 GPUs over PCIe (TP=4 profiles)
-- NVIDIA Turing / SM75, with validated tensor parallel sizes 2 and 4
+- Eight 16 GiB Tesla T10 GPUs over PCIe (TP=8 profiles)
+- NVIDIA Turing / SM75, with validated tensor parallel sizes 2, 4 and 8
 
 Other Turing cards need independent validation for VRAM capacity, PCIe/NVLink
 topology, model head dimensions, KV-cache dtype, and CUDA Graph behavior.

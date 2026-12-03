@@ -1,0 +1,49 @@
+--- a/vllm_gguf_plugin/quantization/fused_moe.py
++++ b/vllm_gguf_plugin/quantization/fused_moe.py
+@@ -23,6 +23,7 @@
+ from vllm.utils.torch_utils import direct_register_custom_op
+ 
+ from .. import ops
++from .gguf_q2_compact import Q2_COMPACT, compact_down
+ from .params import (
+     GGUFUninitializedWeightParameter,
+     GGUFUninitializedWeightTypeParameter,
+@@ -61,8 +62,8 @@
+         and x.shape[0] >= 128
+         and torch.cuda.get_device_capability(x.device) == (7, 5)
+         and not torch.cuda.is_current_stream_capturing()
+-        and weight_type in (18, 21, 22, 23)
+-        and weight_type2 in (3, 20)
++        and weight_type in (16, 17, 18, 21, 22, 23)
++        and weight_type2 in (3, 20, Q2_COMPACT)
+     ):
+         from .gguf_grouped_prefill import grouped_prefill
+ 
+@@ -118,7 +119,10 @@
+         )
+         out.masked_fill_(inactive_routes.unsqueeze(-1), 0)
+         ops.moe_sum(out, out_hidden_states)
+-    elif weight_type2 in MMVQ_QUANT_TYPES and weight_type in MMVQ_QUANT_TYPES:
++    elif (
++        weight_type in MMVQ_QUANT_TYPES
++        and (weight_type2 in MMVQ_QUANT_TYPES or weight_type2 == Q2_COMPACT)
++    ):
+         if x.shape[0] == 1 and (stage_w1 or stage_w2):
+             # A captured step gathers only selected packed rows from host memory.
+             # Both projections retain the same flattened route ordering.
+@@ -141,9 +145,12 @@
+         out = ops.ggml_moe_a8_vec(x, w1, ids_w1, top_k, weight_type, N, num_tokens)
+         out = act(out)
+ 
+-        out = ops.ggml_moe_a8_vec(
+-            out, w2, ids_w2, 1, weight_type2, w2.shape[1], num_tokens * top_k
+-        )
++        if weight_type2 == Q2_COMPACT:
++            out = compact_down(out, w2, ids_w2)
++        else:
++            out = ops.ggml_moe_a8_vec(
++                out, w2, ids_w2, 1, weight_type2, w2.shape[1], num_tokens * top_k
++            )
+         out = out.reshape(num_tokens, top_k, w2.shape[1]).mul_(
+             topk_weights.view(num_tokens, top_k, 1)
+         )

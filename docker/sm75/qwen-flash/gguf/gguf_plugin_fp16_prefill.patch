@@ -1,0 +1,32 @@
+--- a/vllm_gguf_plugin/quantization/linear.py
++++ b/vllm_gguf_plugin/quantization/linear.py
+@@ -1,5 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++
++import os
+ 
+ import gguf
+ import torch
+@@ -45,6 +47,21 @@
+         return x @ weight.T
+     if x.shape[0] <= mmvq_safe and weight_type in MMVQ_QUANT_TYPES:
+         y = ops.ggml_mul_mat_vec_a8(weight, x, weight_type, weight.shape[0])
++    elif (
++        weight_type in MMQ_QUANT_TYPES
++        and x.shape[0] >= 128
++        and x.dtype == torch.float16
++        and x.is_cuda
++        and weight.shape[0] * x.shape[1] * x.element_size() <= 32 * 1024**2
++        and os.environ.get("VLLM_QWEN_AUDIT_GGUF_FP16_PREFILL") == "1"
++        and torch.cuda.get_device_capability(x.device) == (7, 5)
++        and not torch.cuda.is_current_stream_capturing()
++    ):
++        # Use a transient FP16 weight for Turing Tensor Core GEMM.
++        dense = ops.ggml_dequantize(
++            weight, weight_type, weight.shape[0], x.shape[1], x.dtype
++        )
++        y = x @ dense.T
+     elif weight_type in MMQ_QUANT_TYPES and not (
+         weight_type == WeightType.Q8_0
+         and x.shape[-1] % 128 != 0

@@ -1,0 +1,18 @@
+--- a/vllm_gguf_plugin/quantization/linear.py
++++ b/vllm_gguf_plugin/quantization/linear.py
+@@ -45,7 +45,14 @@
+         return x @ weight.T
+     if x.shape[0] <= mmvq_safe and weight_type in MMVQ_QUANT_TYPES:
+         y = ops.ggml_mul_mat_vec_a8(weight, x, weight_type, weight.shape[0])
+-    elif weight_type in MMQ_QUANT_TYPES:
++    elif weight_type in MMQ_QUANT_TYPES and not (
++        weight_type == WeightType.Q8_0
++        and x.shape[-1] % 128 != 0
++        and x.is_cuda
++        and torch.cuda.get_device_capability(x.device) == (7, 5)
++    ):
++        # The SM75 Q8_0 MMQ loader reads a full 128-column tile from W.
++        # A partial tile can take a scale past the end of the packed weight.
+         y = ops.ggml_mul_mat_a8(weight, x, weight_type, weight.shape[0])
+     elif weight_type in DEQUANT_TYPES:
+         block_size, type_size = gguf.GGML_QUANT_SIZES[weight_type]

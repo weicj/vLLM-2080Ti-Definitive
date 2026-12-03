@@ -21,6 +21,31 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 
 浏览器客户端与 API 来源不同时，启动服务时用 `API_ALLOWED_ORIGINS` 设置允许访问的来源列表。比如 LLM Speed Chat 可以加 `--set 'API_ALLOWED_ORIGINS=["https://weicj.github.io"]'`。每个来源填写协议、主机和可选端口，省略 URL 路径。浏览器提示访问本地网络时，请允许该网页访问。
 
+
+## Qwen Flash Next 的 PLE 放置
+
+`--ple-placement ssd` 为默认值，从权重文件按需读取 PLE 行，Linux 页缓存命中时会从缓存返回。
+`--ple-placement ram` 会把 PLE 表载入锁页主存。也可通过环境变量 `PLE_PLACEMENT`
+设置为 `ssd` 或 `ram`，用 `--print-config` 核对生效的选项。
+
+## Flash Next GGUF 实验性主存配置
+
+Launcher 运行参数菜单和 CLI 提供四个选项，默认均为 0。
+
+| 选项 | 放置方式 |
+| --- | --- |
+| `--gguf-qsa-cpu-gib` | 每卡活跃 QSA K/V 的锁页主存上限。设为正数将 QSA K/V 池放入主存。索引页、循环状态和草稿 KV 留在显存。 |
+| `--gguf-qsa-gpu-mib` | 当 QSA 主存预算大于 0 时，从固定 KV 显存预算中预留指定 MiB 给 QSA。优先分配空闲显存块，用完后分配主存块。预留值必须为偶数。 |
+| `--gguf-expert-cpu-gib` | 每卡路由专家的锁页主存上限。按整组量化专家投影放置，单 token 解码时将选中的权重搬到显存。 |
+| `--gguf-expert-cache-slots` | 每组主存专家投影的显存缓存槽数。单 token 解码时将重复路由到的专家放入显存缓存，冷读从主存取权重。 |
+
+部分回落只把活跃 QSA K/V 放到主存，设置正数的 `--gguf-qsa-cpu-gib` 即可。再设置
+正数的 `--gguf-qsa-gpu-mib` 可启用显存优先溢出。两项都设为 0 时，全部 KV 留在显存。
+
+QSA 溢出模式在启动时映射两段内存。活跃块释放前地址固定，调度器优先重用空闲显存块。显存预留计入
+`--kv-cache-mib`，该模式要求 CUDA 支持主机 NUMA 虚拟内存。每卡单独分配主存。启动前可用
+`--print-config` 检查各预算。
+
 ## 实验性 SSD 前缀缓存
 
 Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存层和文件系统层将已完成的前缀 KV 块写入磁盘，不需要常驻的独立缓存进程。目录必须位于持久化存储上；重启后保持模型路径、KV 精度、块布局和并行配置一致。CPU 暂存空间占用主机内存，不会增加 GPU KV 容量。每次启动前，launcher 会读取目标模型和本地草稿模型的全部文件，按内容摘要选择独立的磁盘命名空间。因此在原路径替换权重后不会读到旧 KV；代价是启动时额外完整读取一次检查点。旧命名空间需要手动清理以回收空间。切换到不兼容的运行时仍需清理缓存。磁盘缓存要求检查点位于本地目录；launcher 启动和服务运行期间不要修改检查点文件。

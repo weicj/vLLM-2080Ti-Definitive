@@ -56,6 +56,33 @@ docker_server_options() {
   local draft file cache_dir gpu_uuids gpu uuid layout spec_method
   local -a indices=() uuids=()
   docker_runtime_options || return 1
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
+    local compact_kv=1
+    if [[ "$FLASH_NEXT_ROUTE" == gguf && ! "${GGUF_QSA_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
+      compact_kv=0
+    fi
+    DOCKER_RUNTIME_OPTIONS+=(
+      --env VLLM_USE_V2_MODEL_RUNNER=1
+      --env VLLM_USE_FLASHINFER_SAMPLER=0
+      --env VLLM_WORKER_MULTIPROC_METHOD=spawn
+      --env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32
+      --env "VLLM_QWEN_AUDIT_COMPACT_KV=$compact_kv"
+      --env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+    )
+    if [[ "${NCCL_P2P_DISABLE:-0}" != 1 && ! -v VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
+    fi
+    if [[ "$FLASH_NEXT_ROUTE" == gguf ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN_AUDIT_COMPACT_Q2=1
+        --env VLLM_QWEN_AUDIT_GROUPED_PREFILL=1
+        --env VLLM_QWEN_AUDIT_GGUF_FP16_PREFILL=1
+        --env VLLM_QWEN_AUDIT_PLE_ROW_CACHE=1)
+      docker_runtime_mount "$(dirname -- "$GGUF_FILE")" readonly || return 1
+      if [[ "$(dirname -- "$GGUF_MM_PROJ")" != "$(dirname -- "$GGUF_FILE")" ]]; then
+        docker_runtime_mount "$GGUF_MM_PROJ" readonly || return 1
+      fi
+    fi
+  fi
   layout=${VLLM_KV_CACHE_LAYOUT:-}
   if [[ -z "$layout" ]]; then
     spec_method=$(effective_speculative_method)

@@ -45,7 +45,7 @@ ADD --checksum=sha256:3a61c82dfb35c386e125dd96354b8ee600df7788cf9874e7af8169cb87
 ADD --checksum=sha256:d4747cae223f81bb8d18bee766a5f41e67484a65bd665534fdbc8dc7adabd7c1 \
     https://files.pythonhosted.org/packages/53/b5/19eaeed76d26248b8fe9276d2f9a4346e250fd7d2cfb0784ae4929d7efcc/humming_kernels-0.1.20-cp310-abi3-manylinux_2_28_x86_64.whl /
 
-FROM runtime
+FROM runtime AS inkling-runtime
 LABEL io.github.weicj.vllm.inkling-source="https://github.com/vllm-project/vllm/tree/a289c722dd59a0e74bf77e005a7077676c320f5c" \
       io.github.weicj.vllm.inkling-sm75-source="https://github.com/lvb-s/vllm-inkling-sm75/tree/811e9b7f40fd9c6990a6b7ed2a1016ef050f0c36"
 
@@ -65,3 +65,28 @@ RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-dflash2.patch; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /inkling-sources/humming_kernels-*.whl; \
     python3 -m compileall -q "$site/vllm/models/inkling2"
+
+FROM scratch AS gguf-sources
+ADD --checksum=sha256:b4279f2919c30a98e523b5527c6c62367e66f23ca59486abacf8523c7f6ddbf0 \
+    https://codeload.github.com/vllm-project/vllm-gguf-plugin/tar.gz/497542d12327a67f806345438238ea702cadd824 /plugin.tar.gz
+
+FROM runtime AS gguf-wheel
+ARG MAX_JOBS
+RUN --mount=type=bind,from=gguf-sources,source=/plugin.tar.gz,target=/tmp/plugin.tar.gz \
+    set -eux; \
+    mkdir /tmp/gguf-plugin; \
+    tar -xf /tmp/plugin.tar.gz --strip-components=1 -C /tmp/gguf-plugin; \
+    TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" \
+        python3 -m pip wheel --no-deps --no-build-isolation -w /wheels /tmp/gguf-plugin
+
+FROM inkling-runtime
+LABEL io.github.weicj.vllm.gguf-plugin-source="https://github.com/vllm-project/vllm-gguf-plugin/tree/497542d12327a67f806345438238ea702cadd824"
+RUN --mount=type=bind,from=gguf-wheel,source=/wheels,target=/wheels \
+    --mount=type=bind,source=docker/sm75/qwen-flash,target=/flash-next \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /flash-next/runtime.patch; \
+    install -m 0644 /flash-next/serve.py "$site/vllm_sm75_flash_next.py"; \
+    install -m 0644 /flash-next/kv_spill.py "$site/vllm/v1/worker/gguf_kv_spill.py"; \
+    bash /flash-next/install-gguf.sh "$site" /wheels/*.whl; \
+    python3 -m compileall -q "$site/vllm/models/qwen4_exp" "$site/vllm_gguf_plugin" "$site/vllm_sm75_flash_next.py"

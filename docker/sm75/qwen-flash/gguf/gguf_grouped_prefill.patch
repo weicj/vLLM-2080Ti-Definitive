@@ -1,0 +1,33 @@
+--- a/vllm_gguf_plugin/quantization/fused_moe.py
++++ b/vllm_gguf_plugin/quantization/fused_moe.py
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
++import os
+ from functools import partial
+ 
+ import torch
+@@ -52,6 +53,22 @@
+ 
+     from vllm.model_executor.layers.fused_moe.fused_moe import moe_align_block_size
+ 
++    if (
++        os.environ.get("VLLM_QWEN_AUDIT_GROUPED_PREFILL") == "1"
++        and x.dtype == torch.float16
++        and x.shape[0] >= 128
++        and torch.cuda.get_device_capability(x.device) == (7, 5)
++        and not torch.cuda.is_current_stream_capturing()
++        and weight_type in (18, 21, 22, 23)
++        and weight_type2 in (3, 20)
++    ):
++        from .gguf_grouped_prefill import grouped_prefill
++
++        return grouped_prefill(
++            x, w1, w2, topk_weights, topk_ids,
++            weight_type, weight_type2, activation_enum,
++        )
++
+     # The vLLM router uses -1 for a route that has no expert. CUDA MMVQ
+     # takes a flat array of expert indices and does not handle sentinels.
+     num_experts = w1.shape[0]

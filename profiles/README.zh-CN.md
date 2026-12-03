@@ -9,6 +9,7 @@ Inkling 的 Profile 位于 `profiles/<硬件>/inkling-2-mini/<路线>.env`。
 - [2xT10](2xT10/README.zh-CN.md)
 - [4xT10](4xT10/README.zh-CN.md)
 - [2x2080Ti](2x2080Ti/README.zh-CN.md)
+- [8xT10](8xT10/README.zh-CN.md)
 
 通过 `./launcher.sh` 选择模型、GPU 拓扑、端口、聊天模板、思考设置和模式，默认模式为
 `fast`。主模型权重使用 `MODEL_DIR`，DFlash 草稿使用 `SPECULATIVE_MODEL`。
@@ -29,3 +30,5 @@ Inkling 的 Profile 位于 `profiles/<硬件>/inkling-2-mini/<路线>.env`。
 `SPECULATIVE_TOKENS`。[Profile 示例](2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env)
 
 运行 `bash tools/validate_profiles.sh` 校验本地 Profile。可选字段也由脚本列出。[校验脚本](../tools/validate_profiles.sh)
+
+Flash Next 的 `KV_CACHE_MIB` 表示每卡固定的显存 KV 预算。PLE 放置由 launcher 设置。

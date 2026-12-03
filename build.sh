@@ -26,6 +26,14 @@ source "$ROOT/tools/docker_runtime.sh"
 command -v "$VLLM_DOCKER_COMMAND" >/dev/null || fail "Docker is required for the container build."
 "$VLLM_DOCKER_COMMAND" info >/dev/null || fail "Docker daemon is unavailable."
 docker_base=${VLLM_DOCKER_BASE_IMAGE:-$DOCKER_BASE_IMAGE}
+if [[ -n "${VLLM_DOCKER_MIRROR:-}" ]]; then
+  [[ -z "${VLLM_DOCKER_BASE_IMAGE:-}" ]] || fail "Set only one of VLLM_DOCKER_MIRROR and VLLM_DOCKER_BASE_IMAGE."
+  [[ "$VLLM_DOCKER_MIRROR" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]+)?$ ]] ||
+    fail "VLLM_DOCKER_MIRROR must be a registry hostname with an optional port."
+  docker_base="$VLLM_DOCKER_MIRROR/vllm/vllm-openai@${DOCKER_BASE_IMAGE##*@}"
+  "$VLLM_DOCKER_COMMAND" pull --platform linux/amd64 "$docker_base" ||
+    fail "Could not pull the official image digest from $VLLM_DOCKER_MIRROR."
+fi
 printf '%s\n' "$PROJECT_NAME v$FORK_RELEASE" "Official base: $docker_base" "Runtime image: $VLLM_DOCKER_IMAGE"
 docker_context=$(mktemp -d)
 trap 'rm -rf -- "$docker_context"' EXIT

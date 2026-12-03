@@ -1,0 +1,63 @@
+--- a/vllm_gguf_plugin/quantization/fused_moe.py
++++ b/vllm_gguf_plugin/quantization/fused_moe.py
+@@ -41,6 +41,8 @@
+     weight_type: int,
+     weight_type2: int,
+     activation: str,
++    stage_w1: bool = False,
++    stage_w2: bool = False,
+ ) -> torch.Tensor:
+     activation_enum = MoEActivation.from_str(activation)
+ 
+@@ -117,15 +119,30 @@
+         out.masked_fill_(inactive_routes.unsqueeze(-1), 0)
+         ops.moe_sum(out, out_hidden_states)
+     elif weight_type2 in MMVQ_QUANT_TYPES and weight_type in MMVQ_QUANT_TYPES:
++        if x.shape[0] == 1 and (stage_w1 or stage_w2):
++            # A captured step gathers only selected packed rows from host memory.
++            # Both projections retain the same flattened route ordering.
++            selected = topk_ids.flatten()
++            compact_ids = torch.arange(
++                selected.numel(), dtype=topk_ids.dtype, device=x.device
++            ).view_as(topk_ids)
++            if stage_w1:
++                w1 = w1.index_select(0, selected)
++            if stage_w2:
++                w2 = w2.index_select(0, selected)
++        else:
++            stage_w1 = stage_w2 = False
+         num_tokens, _ = x.shape
+         E, N, _ = w1.shape
+         top_k = topk_ids.shape[1]
+ 
+-        out = ops.ggml_moe_a8_vec(x, w1, topk_ids, top_k, weight_type, N, num_tokens)
++        ids_w1 = compact_ids if stage_w1 else topk_ids
++        ids_w2 = compact_ids if stage_w2 else topk_ids
++        out = ops.ggml_moe_a8_vec(x, w1, ids_w1, top_k, weight_type, N, num_tokens)
+         out = act(out)
+ 
+         out = ops.ggml_moe_a8_vec(
+-            out, w2, topk_ids, 1, weight_type2, w2.shape[1], num_tokens * top_k
++            out, w2, ids_w2, 1, weight_type2, w2.shape[1], num_tokens * top_k
+         )
+         out = out.reshape(num_tokens, top_k, w2.shape[1]).mul_(
+             topk_weights.view(num_tokens, top_k, 1)
+@@ -167,6 +184,8 @@
+     weight_type: int,
+     weight_type2: int,
+     activation: str,
++    stage_w1: bool = False,
++    stage_w2: bool = False,
+ ) -> torch.Tensor:
+     del w1, w2, topk_weights, topk_ids, weight_type, weight_type2, activation
+     return torch.empty_like(x)
+@@ -300,4 +319,8 @@
+             layer.w13_weight_type.weight_type,
+             layer.w2_weight_type.weight_type,
+             layer.activation.value,
+-        )
++            getattr(self.quant_config, "flash_next_staged_expert_decode", False)
++            and getattr(layer.w13_weight, "_vllm_is_uva_offloaded", False),
++            getattr(self.quant_config, "flash_next_staged_expert_decode", False)
++            and getattr(layer.w2_weight, "_vllm_is_uva_offloaded", False),
++        )

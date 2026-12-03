@@ -1,0 +1,24 @@
+--- a/vllm_gguf_plugin/weights_adapter/qwen3_5.py
++++ b/vllm_gguf_plugin/weights_adapter/qwen3_5.py
+@@ -9,10 +9,9 @@
+ 
+ import gguf
+ import torch
++from transformers import Qwen3_5Config, Qwen3_5MoeConfig
+ from vllm.logger import init_logger
+ from vllm.model_executor.models.utils import WeightsMapper
+-from vllm.transformers_utils.configs.qwen3_5 import Qwen3_5Config
+-from vllm.transformers_utils.configs.qwen3_5_moe import Qwen3_5MoeConfig
+ 
+ from ..gguf_files import GGUFModelFiles
+ from ..gguf_utils import maybe_patch_hf_config_from_gguf
+--- a/vllm_gguf_plugin/plugin.py
++++ b/vllm_gguf_plugin/plugin.py
+@@ -146,3 +146,7 @@
+     _patch_engine_args()
+     _patch_speculator_probe()
+     _patch_diffusers_loader()
++
++    # Register in the engine and in each spawned worker.
++    from .gguf_qwen4exp_loader import Qwen4ExpGGUFLoader
++    register_model_loader("qwen4exp_gguf")(Qwen4ExpGGUFLoader)
