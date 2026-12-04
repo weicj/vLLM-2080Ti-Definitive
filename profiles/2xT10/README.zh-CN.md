@@ -2,6 +2,18 @@
 
 语言：[English](README.md) | 简体中文
 
+## Qwen4 35B-A3B
+
+权重 [NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [草稿隐藏状态参考](https://github.com/incoai/splash/pull/951)
+
+| Profile | 上下文 | 输入 | 启动 KV 容量 (token) | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x106K-text-image.env) | 1 × 106,496 | 图文 | 110,126 | 2126.93 / 310.06 | 1365.56 / 259.55 |
+
+实测环境为 2 × T10 16 GiB、同一 PCIe 交换芯片内 P2P、v0.3.3 Docker（官方 vLLM v0.34.0 底座）。全部使用 DFlash2（n=7）、主模型 FP8 KV、草稿 FP16 KV、Marlin、内存 Engram 和 FULL decode CUDA Graph。Prefill 批次为 2048 token。
+
+图像处理器将每张图缩放至最多 1,048,576 像素，使视觉编码器能在 16 GiB 显卡上运行。图像问答另用 1,600 × 1,600 的原图验证通过。吞吐采用纯文本续写，4K/128 取三轮中位数，32K/512 测一轮。上下文容量由启动时的 KV 池确认。
+
 ## Qwen3.8-27B-INT4
 
 权重 [RedHatAI/Qwen3.8-27B-INT4](https://huggingface.co/RedHatAI/Qwen3.8-27B-INT4)

@@ -1,0 +1,103 @@
+--- a/vllm/model_executor/models/config.py
++++ b/vllm/model_executor/models/config.py
+@@ -1401,10 +1401,25 @@
+                 and draft.architectures == ["DFlash2DraftModel"]
+                 and spec_config.num_speculative_tokens <= max_dflash2_tokens
+             )
+-            if not supports_flash_next_dflash2:
++            supports_qwen4_dflash2 = (
++                current_platform.is_cuda()
++                and current_platform.get_device_capability() == (7, 5)
++                and vllm_config.model_config.architecture
++                == "Qwen4MoeForConditionalGeneration"
++                and spec_config.method == "dflash"
++                and vllm_config.model_config.quantization in {"modelopt_mixed", "fp8"}
++                and parallel_config.pipeline_parallel_size == 1
++                and parallel_config.tensor_parallel_size in (2, 4)
++                and not parallel_config.enable_hc_sp
++                and not parallel_config.use_sequence_parallel_moe
++                and draft is not None
++                and draft.architectures == ["DFlash2DraftModel"]
++                and spec_config.num_speculative_tokens <= 7
++            )
++            if not (supports_flash_next_dflash2 or supports_qwen4_dflash2):
+                 raise NotImplementedError(
+                     "Qwen4Exp speculative decoding requires native MTP, a linear "
+-                    "n-gram proposer, or the Flash Next DFlash2 route"
++                    "n-gram proposer, or a supported DFlash2 route"
+                 )
+ 
+ 
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -301,6 +301,7 @@
+         input_ids: torch.Tensor | None,
+         query_start_loc: torch.Tensor | None,
+         ngram_context: torch.Tensor | None,
++        dflash_aux_states: list[torch.Tensor] | None = None,
+     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+         if prev_block_output is None:
+             assert prev_injection is None
+@@ -334,6 +335,8 @@
+         if self.use_hc_sequence_parallel:
+             # Positions retain the full token axis for both text and MRoPE inputs.
+             block_input = sp_all_gather(block_input)[: positions.shape[-1]]
++        if dflash_aux_states is not None:
++            dflash_aux_states.append(block_input)
+         if self.layer_type == "linear_attention":
+             attn_out = self.linear_attn(hidden_states=block_input)
+         elif self.layer_type in _QSA_LAYER_TYPES:
+@@ -576,8 +579,9 @@
+             hidden_states = intermediate_tensors["hidden_states"]
+ 
+         full_num_tokens = positions.shape[-1]
+-        dflash_boundaries = getattr(self, '_dflash_aux_boundaries', ())
+-        aux_hidden_states = []
++        dflash_boundaries = getattr(self, "_dflash_aux_boundaries", ())
++        dflash_next_mix = getattr(self, "_dflash_next_mix", False)
++        aux_hidden_states: list[torch.Tensor] = []
+         block_output = None
+         injection = None
+         last_layer = None
+@@ -607,6 +611,11 @@
+                 input_ids=input_ids,
+                 query_start_loc=query_start_loc,
+                 ngram_context=ngram_context,
++                dflash_aux_states=(
++                    aux_hidden_states
++                    if dflash_next_mix and layer_idx in dflash_boundaries
++                    else None
++                ),
+             )
+             if deepstack_input_embeds is not None and layer_idx < len(
+                 deepstack_input_embeds
+@@ -634,7 +643,7 @@
+                 injection = None
+                 hidden_states = hidden_states + deepstack_embed
+ 
+-            if layer_idx + 1 in dflash_boundaries:
++            if not dflash_next_mix and layer_idx + 1 in dflash_boundaries:
+                 completed_output = hidden_states
+                 if block_output is not None:
+                     completed_output = layer.mlp_hyper_connection.combine(
+@@ -999,10 +1008,17 @@
+     def set_aux_hidden_state_layers(self, layers: tuple[int, ...]) -> None:
+         decoder = self.language_model.model
+         if decoder.use_hc_sequence_parallel or get_pp_group().world_size != 1:
+-            raise ValueError("Flash Next DFlash2 capture requires PP1 and replicated HC streams")
+-        if layers != (6, 16, 26, 36, 46):
+-            raise ValueError(f"Unexpected Flash Next DFlash2 layer boundaries: {layers}")
++            raise ValueError("DFlash2 capture requires PP1 and replicated HC streams")
++        next_mix = (
++            self.model_config.architecture == "Qwen4MoeForConditionalGeneration"
++        )
++        # RadixArk's Qwen4 draft reads the next layer's attention input mix.
++        # vLLM has already converted the checkpoint ids to those layer indices.
++        expected_layers = (20, 24, 28, 32, 36) if next_mix else (6, 16, 26, 36, 46)
++        if layers != expected_layers:
++            raise ValueError(f"Unexpected DFlash2 layer boundaries: {layers}")
+         decoder._dflash_aux_boundaries = layers
++        decoder._dflash_next_mix = next_mix
+ 
+     packed_modules_mapping = Qwen3_5ForConditionalGeneration.packed_modules_mapping | {
+         "qkv_proj": Qwen4ExpForCausalLM.packed_modules_mapping["qkv_proj"],

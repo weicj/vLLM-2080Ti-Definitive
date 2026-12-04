@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.2` on branch `0.3.x`, based on the official
+Current version is `v0.3.3` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
@@ -55,53 +55,73 @@ per GPU and the number of cards.
 
 ## ⚡ Highlights
 
-### Qwen3.8-27B-NVFP4
+### Qwen4-35B-A3B
 
-| Hardware | Context | Test concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | **1 x 262K** | 1 | 1370.18 / 220.84 | 1264.66 / 209.35 |
-| 4 x T10 16G | **4 x 220K** | 1 | 1517.36 / 304.25 | 1424.45 / 275.50 |
-| 4 x T10 16G | **4 x 220K** | 4 | 1585.96 / 797.18 | 1540.44 / 711.94 |
+| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2 x T10 16G | NVFP4 | **1 x 106K** | 1 | 2126.93 / 310.06 | 1365.56 / 259.55 |
+| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 2972.17 / 288.58 | 1954.34 / 241.31 |
+| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 2736.74 / 509.95 | 2139.26 / 414.25 |
+| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 3414.53 / 567.05 | 2431.67 / 474.69 |
+| 4 x T10 16G | FP8 | **1 x 393K** | 1 | 2955.21 / 284.00 | 1984.18 / 240.50 |
+| 4 x T10 16G | FP8 | **2 x 151K** | 2 | 2793.90 / 465.06 | 2127.72 / 389.95 |
 
-### Inkling 2 Mini
+### Qwen3.8-27B
 
-| Hardware | Context | Test concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | **1 x 870K** | 1 | 2793.98 / 275.03 | 2580.39 / 207.40 |
-| 2 x 2080Ti 22G | **4 x 140K** | 4 | 2736.95 / 594.34 | 2427.26 / 369.16 |
-| 2 x T10 16G | **1 x 262K** | 1 | 2465.67 / 237.90 | 2418.85 / 174.58 |
-| 2 x T10 16G | **2 x 176K** | 2 | 2370.57 / 384.04 | 2108.90 / 238.03 |
-| 4 x T10 16G | **1 x 1M** | 1 | 3729.50 / 290.63 | 3480.09 / 232.84 |
-| 4 x T10 16G | **2 x 512K** | 2 | 3398.49 / 444.66 | 3353.87 / 338.78 |
-| 4 x T10 16G | **4 x 250K** | 4 | 2966.63 / 653.72 | 2992.04 / 427.90 |
+| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2 x 2080Ti 22G | NVFP4 | **1 x 262K** | 1 | 1370.18 / 220.84 | 1264.66 / 209.35 |
+| 4 x T10 16G | NVFP4 | **4 x 220K** | 1 | 1517.36 / 304.25 | 1424.45 / 275.50 |
+| 4 x T10 16G | NVFP4 | **4 x 220K** | 4 | 1585.96 / 797.18 | 1540.44 / 711.94 |
+| 4 x T10 16G | FP8 | **1 x 262K** | 1 | 1583.68 / 211.09 | 1466.17 / 210.14 |
+| 4 x T10 16G | FP8 | **1 x 240K** | 1 | 1584.73 / 209.94 | 1443.93 / 218.32 |
+| 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340.62 / 210.43 | 1427.11 / 208.97 |
+| 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670.08 / 385.06 | 1487.07 / 355.14 |
 
-### Qwen3.8 Flash Next
+### Qwen3.8-Flash-Next
 
-#### Main deployment · NVFP4 on 8 × T10
-
-| Hardware | Weights | Context | Benchmark Concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 2281.28 / 263.47 | 1744.94 / 242.81 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2174.59 / 504.40 | 1715.48 / 443.02 |
 
-#### Experimental GGUF
+### Inkling 2 Mini
 
-| Hardware | Weights | Context | Benchmark Concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **1 x 870K** | 1 | 2793.98 / 275.03 | 2580.39 / 207.40 |
+| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **4 x 140K** | 4 | 2736.95 / 594.34 | 2427.26 / 369.16 |
+| 2 x T10 16G | NVFP4 + MXFP8 | **1 x 262K** | 1 | 2465.67 / 237.90 | 2418.85 / 174.58 |
+| 2 x T10 16G | NVFP4 + MXFP8 | **2 x 176K** | 2 | 2370.57 / 384.04 | 2108.90 / 238.03 |
+| 4 x T10 16G | NVFP4 + MXFP8 | **1 x 1M** | 1 | 3729.50 / 290.63 | 3480.09 / 232.84 |
+| 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398.49 / 444.66 | 3353.87 / 338.78 |
+| 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966.63 / 653.72 | 2992.04 / 427.90 |
+
+### Experimental GGUF
+
+#### Qwen3.8-Flash-Next
+
+| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 4 x T10 16G | UD-Q2_0 GGUF | **1 x 262K** | 1 | 1196.30 / 161.95 | 1007.15 / 150.51 |
 | 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 1 | 1233.53 / 146.46 | 1055.65 / 138.44 |
 | 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 3 | 1217.15 / 202.51 | 1028.36 / 190.07 |
 
+#### DeepSeek V4.1 Flash 1017 Coder
+
+| Hardware | Weights | Context | Decoding | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | AR (default) | 1 | 1,085.71 / 40.31 | 956.38 / 37.86 |
+| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | DSpark `n=7` | 1 | 579.32 / 69.98 | 472.32 / 63.90 |
+
+[DeepSeek Profile](profiles/8xT10/deepseek-v41-flash-1017/README.md) · [Performance audit (Chinese)](docs/deepseek-v41-sm75-performance-audit.zh-CN.md)
+
 ### Benchmark notes
 
-All tables in this section report prefill / decode in tok/s. Concurrent decode
-reports aggregate throughput over the shared decode window. All results use
-DFlash2 (`n=7`) with synthetic inputs that sustain high draft acceptance.
-Decode throughput can be lower on real tasks with lower draft acceptance.
-
-### DeepSeek V4.1 Flash 1017 Coder GGUF
-
-The experimental native vLLM profile on 8 × T10 passed the **2 × 1M** startup capacity check, with benchmark prompts up to 32K. Single-stream 4K/128 prefill / decode measured **1,085.71 / 40.31 tok/s** with the default AR setup and **579.32 / 69.98 tok/s** with the experimental DSpark `n=7` setup. [DeepSeek Profile](profiles/8xT10/deepseek-v41-flash-1017/README.md) · [Performance audit (Chinese)](docs/deepseek-v41-sm75-performance-audit.zh-CN.md)
+Throughput is reported as prefill / decode in tok/s. Concurrent decode counts total throughput over the shared decode window.
+Qwen and Inkling use DFlash2 (`n=7`). DFlash2 and DSpark results use high-acceptance synthetic continuation inputs.
+Actual decode throughput depends on draft acceptance for the task.
+The experimental native vLLM DeepSeek profile passed the dual-stream 1M startup capacity check. Its benchmark prompts reached 32K.
 
 ## 🚀 Build And Launch
 
@@ -125,7 +145,7 @@ The experimental native vLLM profile on 8 × T10 passed the **2 × 1M** startup 
    image. The
    [image lock](PROJECT_RELEASE.env) pins the official linux/amd64 image by
    digest. The build applies the SM75 patches, compiles FlashQLA, and includes
-   Inkling 2 Mini, Qwen Flash Next, and DeepSeek V4.1 Coder support.
+   Qwen4 35B-A3B, Inkling 2 Mini, Qwen Flash Next, and DeepSeek V4.1 Coder support.
 
    Building the image requires Docker with BuildKit and the Buildx plugin.
    Running it requires NVIDIA Container Toolkit and a host driver compatible
@@ -148,10 +168,11 @@ profile, configures GPU and TP/PP topology, chooses the launch mode and network
 settings, starts the service with health and smoke checks, and stops a running
 service.
 
-For Qwen Flash Next, choose **Profile → Edit current runtime parameters →
-PLE placement**. SSD mode reads rows on demand and reduces pinned host-memory
-use. Select `ram` to load PLE tables into pinned host memory, or use
-`--ple-placement ram` in automation.
+Choose **Profile → Edit current runtime parameters → PLE placement** to set
+`auto`, `ram`, or `ssd`. Qwen4 35B-A3B defaults to `auto` and uses pinned
+RAM when the Engram table leaves at least 32 GiB of available system memory.
+It reads the table from SSD on demand when less memory is available. Qwen
+Flash Next defaults to SSD. Use `--ple-placement` for automated launches.
 
 ![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
 

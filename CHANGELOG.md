@@ -2,6 +2,23 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.3
+
+- Falls back to NCCL shared memory when a Docker launch cannot verify GPU peer
+  access within TP groups or between adjacent PP stages.
+- Adapts Qwen4 35B-A3B to the vLLM v0.34.0 Docker runtime, including native
+  chat rendering, reasoning, tool-call parsing, and FP16 execution on SM75
+  with NVFP4 or FP8 weights and Marlin.
+- Adds Qwen4 DFlash2/7 profiles for 2xT10 NVFP4 and 4xT10 NVFP4 or FP8.
+  They use FP8 target KV, FP16 draft KV, and capture the pre-attention
+  HyperConnection mix expected by the RadixArk draft.
+- The 4xT10 NVFP4 profiles size the startup KV pool for 1 × 1,048,576,
+  2 × 524,288, or 4 × 262,144 tokens. DCP=2 shards the long attention history.
+  The extensible KV cache preserves the packed layout when rebuilding layer views.
+- Adds automatic Qwen4 Engram placement. The launcher uses pinned RAM when
+  loading the table leaves at least 32 GiB available and supports explicit
+  RAM or SSD placement.
+
 ## v0.3.2
 
 - Adds an experimental native vLLM DeepSeek V4.1 Flash 1017 Coder IQ2_XXS GGUF

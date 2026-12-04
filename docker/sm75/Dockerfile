@@ -121,3 +121,11 @@ RUN --mount=type=bind,source=docker/sm75/deepseek-v41,target=/deepseek-v41 \
     python3 -m compileall -q "$site/vllm/models/deepseek_v41" \
         "$site/vllm_gguf_plugin/deepseek_v41_checkpoint.py" "$site/vllm_gguf_plugin/deepseek_v41_loader.py" \
         "$site/vllm_gguf_plugin/quantization/sm75_gate_up.py"
+
+# Qwen4 checkpoint registration from vllm/vllm-openai:qwen4 (f247de72).
+RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/checkpoint.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dflash2.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/kv-page-rebind.patch

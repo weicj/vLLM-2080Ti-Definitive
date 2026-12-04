@@ -2,6 +2,22 @@
 
 语言：[English](README.md) | 简体中文
 
+## Qwen4 35B-A3B
+
+权重 [NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [草稿隐藏状态参考](https://github.com/incoai/splash/pull/951)
+
+| Profile | 上下文 | 输入 | 启动 KV 容量 (token) | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 × 1,048,576 | 图文 | 1,468,006 | 2972.17 / 288.58 | 1954.34 / 241.31 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env) | 2 × 524,288 | 图文 | 1,339,632 | 2736.74 / 509.95 | 2139.26 / 414.25 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env) | 4 × 262,144 | 图文 | 1,106,645 | 3414.53 / 567.05 | 2431.67 / 474.69 |
+| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image.env) | 1 × 393,216 | 图文 | 420,649 | 2955.21 / 284.00 | 1984.18 / 240.50 |
+| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image.env) | 2 × 151,552 | 图文 | 308,614 | 2793.90 / 465.06 | 2127.72 / 389.95 |
+
+实测环境为 4 × T10 16 GiB、同一 PCIe 交换芯片内 P2P、v0.3.3 Docker（官方 vLLM v0.34.0 底座）。全部使用 DFlash2（n=7）、主模型 FP8 KV、草稿 FP16 KV、Marlin、内存 Engram 和 FULL decode CUDA Graph。Prefill 批次为 2048 token。四卡档启用 DCP=2。
+
+按表中路数并行发起纯文本续写请求。4K/128 取三轮中位数，32K/512 测一轮。上下文容量由启动时的 KV 池确认，吞吐测试最长为 32K 输入。
+
 ## Qwen3.8 Flash Next GGUF
 
 GGUF 支持仍处于实验阶段。Profile 使用 TP4 × PP1、DCP=2、FP8 E4M3 KV 和 DFlash2 七草稿。将原始模型的配置和 tokenizer 目录设为 `MODEL_DIR`，下载全部 GGUF 分片，并在交互菜单将 `GGUF_FILE` 指向首分片、`GGUF_MM_PROJ` 指向 BF16 视觉投影。 [UD-Q2_0](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/tree/main/UD-Q2_0) · [模型配置与 tokenizer](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) · [DFlash2 草稿](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [ISTA Coder IQ1_M 及视觉投影](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF/tree/bba88856f8c3c0c9e40e45f82d05e228b814ac43)

@@ -39,9 +39,9 @@ required_keys=(
 
 allowed_key() {
   case "$1" in
-    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-MESSAGE_TYPE|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN)
+MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN)
       return 0
       ;;
     *)
@@ -65,6 +65,7 @@ expected_profiles=(
   2xT10/qwen38-27b/w4a16/mtp3-tq4nc-2x220K-text-only.env
   2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-1x196K-text-image.env
   2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-2x155K-text-only.env
+  2xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x106K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-1x870K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-2x410K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-3x220K-text-image.env
@@ -108,6 +109,11 @@ expected_profiles=(
   4xT10/qwen38-27b/w8a16/mtp4-fp16kv-1x262K-text-image.env
   4xT10/qwen38-flash-next/iq1-m-coder/dflash2-fp8kv-3x262K-text-image.env
   4xT10/qwen38-flash-next/ud-q2-0/dflash2-fp8kv-1x262K-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image.env
   8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
   8xT10/deepseek-v41-flash-1017/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
 )

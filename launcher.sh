@@ -474,6 +474,8 @@ current_cudagraph_capture_label() {
   elif [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     local query_len=$(($(effective_speculative_tokens) + 1))
     printf 'PIECEWISE (%s tokens per request, up to %s requests)\n' "$query_len" "$MAX_NUM_SEQS"
+  elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$MODE" == fast ]]; then
+    printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
   elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
     printf '%s requests (1–%s)\n' "$MAX_NUM_SEQS" "$MAX_NUM_SEQS"
   else
@@ -485,7 +487,7 @@ docker_default_cudagraph_mode() {
   local tokens=${1:-$(effective_speculative_tokens)}
   local method=${2:-$(effective_speculative_method)}
 
-  if [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
+  if [[ "$MODE" == fast && ( -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == qwen4_moe ) ]]; then
     printf 'FULL_DECODE_ONLY'
   elif [[ "$MODE" == normal ]]; then
     if [[ "$tokens" -gt 0 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
@@ -854,6 +856,7 @@ ROUTE_PROFILE_KEYS=(
   KV_CACHE_DTYPE
   KV_CACHE_MIB
   VLLM_KV_CACHE_LAYOUT
+  DECODE_CONTEXT_PARALLEL_SIZE
   ENABLE_YARN
   MAX_MODEL_LEN
   GPU_UTIL
@@ -865,6 +868,7 @@ ROUTE_PROFILE_KEYS=(
   SPECULATIVE_TOKENS
   SPECULATIVE_DRAFT_SAMPLE_METHOD
   MESSAGE_TYPE
+  MM_PROCESSOR_KWARGS
 )
 
 PROFILE_RESET_KEYS=(
@@ -874,6 +878,7 @@ PROFILE_RESET_KEYS=(
   KV_CACHE_DTYPE
   KV_CACHE_MIB
   VLLM_KV_CACHE_LAYOUT
+  DECODE_CONTEXT_PARALLEL_SIZE
   ENABLE_YARN
   MAX_MODEL_LEN
   GPU_UTIL
@@ -885,6 +890,7 @@ PROFILE_RESET_KEYS=(
   SPECULATIVE_TOKENS
   SPECULATIVE_DRAFT_SAMPLE_METHOD
   MESSAGE_TYPE
+  MM_PROCESSOR_KWARGS
 )
 
 # Tracks the optional MODE value installed by the last profile. This lets a
@@ -1214,9 +1220,9 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
+MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE)
+SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS)
       return 0
       ;;
     *)
@@ -1475,6 +1481,7 @@ save_manager_state() {
     printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
     printf 'KV_CACHE_DTYPE=%q\n' "${KV_CACHE_DTYPE:-}"
     printf 'VLLM_KV_CACHE_LAYOUT=%q\n' "${VLLM_KV_CACHE_LAYOUT:-}"
+    printf 'DECODE_CONTEXT_PARALLEL_SIZE=%q\n' "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
     printf 'MAMBA_CACHE_MODE=%q\n' "${MAMBA_CACHE_MODE:-}"
     printf 'ENABLE_PREFIX_CACHING=%q\n' "${ENABLE_PREFIX_CACHING:-1}"
     printf 'KV_DISK_CACHE_DIR=%q\n' "${KV_DISK_CACHE_DIR:-}"
@@ -1496,7 +1503,7 @@ save_manager_state() {
     printf 'SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=%q\n' "${SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:-0}"
     printf 'SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION=%q\n' "${SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:-0}"
     printf 'SPECULATIVE_DRAFT_SAMPLE_METHOD=%q\n' "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-greedy}"
-    printf 'PLE_PLACEMENT=%q\n' "${PLE_PLACEMENT:-ssd}"
+    printf 'PLE_PLACEMENT=%q\n' "${PLE_PLACEMENT:-}"
     printf 'GGUF_QSA_CPU_GIB=%q\n' "${GGUF_QSA_CPU_GIB:-0}"
     printf 'GGUF_QSA_GPU_MIB=%q\n' "${GGUF_QSA_GPU_MIB:-0}"
     printf 'GGUF_EXPERT_CPU_GIB=%q\n' "${GGUF_EXPERT_CPU_GIB:-0}"
@@ -1507,6 +1514,7 @@ save_manager_state() {
     printf 'MESSAGE_TYPE=%q\n' "${MESSAGE_TYPE:-}"
     printf 'MM_LIMIT_JSON=%q\n' "${MM_LIMIT_JSON:-}"
     printf 'MM_IMAGE_LIMIT=%q\n' "${MM_IMAGE_LIMIT:-}"
+    printf 'MM_PROCESSOR_KWARGS=%q\n' "${MM_PROCESSOR_KWARGS:-}"
     printf 'LANGUAGE_MODEL_ONLY=%q\n' "${LANGUAGE_MODEL_ONLY:-}"
     printf 'SKIP_MM_PROFILING=%q\n' "${SKIP_MM_PROFILING:-}"
     printf 'HF_OVERRIDES_JSON=%q\n' "${HF_OVERRIDES_JSON:-}"
@@ -1608,7 +1616,8 @@ profile_family_dir() {
   fi
   case "${MODEL_FAMILY:-}" in
     gemma*) echo gemma31b ;;
-    qwen4*) echo qwen38-flash-next ;;
+    qwen4_moe) echo qwen4-35b-a3b ;;
+    qwen4) echo qwen38-flash-next ;;
     qwen35moe)
       if [[ "${MODEL_DIR,,} ${SERVED_NAME,,}" == *35b* ]]; then
         echo qwen36-35b
@@ -1739,14 +1748,17 @@ apply_family_reasoning_defaults() {
   if reasoning_parser_is_disabled; then
     return 0
   fi
-  if default_qwen_reasoning_parser_applies; then
+  if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
+    REASONING_PARSER=qwen4
+  elif default_qwen_reasoning_parser_applies; then
+    [[ "${REASONING_PARSER:-}" != qwen4 ]] || REASONING_PARSER=""
     REASONING_PARSER=${REASONING_PARSER:-qwen3}
   elif [[ "$MODEL_FAMILY" == inkling2 ]]; then
     REASONING_PARSER=inkling
   elif [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
     REASONING_PARSER=deepseek_v41
   elif [[ "${REASONING_PARSER:-}" == qwen3 || "${REASONING_PARSER:-}" == inkling ||
-          "${REASONING_PARSER:-}" == deepseek_v41 ]]; then
+          "${REASONING_PARSER:-}" == deepseek_v41 || "${REASONING_PARSER:-}" == qwen4 ]]; then
     REASONING_PARSER=""
   fi
 }
@@ -2285,6 +2297,7 @@ profile_summary() {
     KV_CACHE_DTYPE
     KV_CACHE_MIB
     VLLM_KV_CACHE_LAYOUT
+    DECODE_CONTEXT_PARALLEL_SIZE
     MAX_MODEL_LEN
     GPU_UTIL
     MAX_BATCHED_TOKENS
@@ -2305,6 +2318,7 @@ profile_summary() {
     CUSTOM_ALL_REDUCE_MODE
     MM_LIMIT_JSON
     MM_IMAGE_LIMIT
+    MM_PROCESSOR_KWARGS
     HF_OVERRIDES_JSON
   )
 
@@ -2907,7 +2921,7 @@ Notes:
   - Chat-template presets live under profiles/templates and are global launcher
     settings, not route-profile fields.
   - Model architecture is detected from config.json. Qwen profiles use qwen35,
-    qwen35moe, or qwen4 so presets can be filtered by runtime architecture.
+    qwen35moe, qwen4, or qwen4_moe so presets can be filtered by runtime architecture.
   - Tool-calling defaults are global launcher settings. Enable automatic tool
     choice only when a matching --tool-call-parser is selected. The launcher
     enables strict tool-output constraints for automatic tool choice.
@@ -2915,8 +2929,9 @@ Notes:
   - text+image requires a checkpoint that actually supports vision inputs.
   - text+image defaults to 64 images per prompt; set MM_IMAGE_LIMIT to change
     that bound. MM_LIMIT_JSON remains the advanced override.
-  - Qwen Flash Next PLE placement defaults to SSD direct reads.
-    Use --ple-placement ram to load PLE tables into pinned host memory.
+  - Qwen Flash Next defaults to SSD direct reads. Qwen4 35B-A3B defaults to
+    auto placement, using RAM when at least 32 GiB stays available. Set
+    --ple-placement to auto, ram, or ssd.
   - Experimental Flash Next GGUF supports --gguf-qsa-cpu-gib,
     --gguf-qsa-gpu-mib, --gguf-expert-cpu-gib, and --gguf-expert-cache-slots.
   - Non-interactive mode accepts launcher keys as --lower-kebab-case VALUE.
@@ -3265,6 +3280,7 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" KV_CACHE_MIB "${KV_CACHE_MIB:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
   write_profile_entry "$target_file.tmp" VLLM_KV_CACHE_LAYOUT "${VLLM_KV_CACHE_LAYOUT:-}"
+  write_profile_entry "$target_file.tmp" DECODE_CONTEXT_PARALLEL_SIZE "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
   write_profile_entry "$target_file.tmp" MAX_MODEL_LEN "${MAX_MODEL_LEN:-}"
   write_profile_entry "$target_file.tmp" GPU_UTIL "${GPU_UTIL:-}"
   write_profile_entry "$target_file.tmp" MAX_BATCHED_TOKENS "${MAX_BATCHED_TOKENS:-}"
@@ -3275,6 +3291,7 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" SPECULATIVE_TOKENS "$(effective_speculative_tokens)"
   write_profile_entry "$target_file.tmp" SPECULATIVE_DRAFT_SAMPLE_METHOD "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-}"
   write_profile_entry "$target_file.tmp" MESSAGE_TYPE "${MESSAGE_TYPE:-text-only}"
+  write_profile_entry "$target_file.tmp" MM_PROCESSOR_KWARGS "${MM_PROCESSOR_KWARGS:-}"
   mv "$target_file.tmp" "$target_file"
 
   PROFILE="$family_dir/user/${safe_name}.env"
@@ -3597,7 +3614,7 @@ edit_runtime_parameters() {
     echo
   fi
 
-  MODEL_FAMILY=$(prompt_default "Model architecture (qwen35/qwen35moe/qwen4/gemma4)" "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}") || return 0
+  MODEL_FAMILY=$(prompt_default "Model architecture (qwen35/qwen35moe/qwen4/qwen4_moe/gemma4)" "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}") || return 0
   MODEL_VARIANT=$(prompt_optional "Weight precision/profile variant" "${MODEL_VARIANT:-}") || return 0
   SERVED_NAME=$(prompt_default "Served model name" "${SERVED_NAME:-${MODEL_DIR:+$(basename "$MODEL_DIR")}}") || return 0
   QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || return 0
@@ -3906,8 +3923,8 @@ runtime_parameter_menu() {
     if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
       choices+=("GGUF first shard: ${GGUF_FILE:-unset}")
     fi
-    if [[ "${MODEL_FAMILY:-}" == qwen4 ]]; then
-      choices=("PLE placement: ${PLE_PLACEMENT:-ssd}" "${choices[@]}")
+    if [[ "${MODEL_FAMILY:-}" == qwen4 || "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
+      choices=("PLE placement: $(requested_ple_placement)" "${choices[@]}")
     fi
     selected=$(menu_select "Runtime parameter" "Return" "${choices[@]}") || return 0
     case "$selected" in
@@ -3937,12 +3954,12 @@ runtime_parameter_menu() {
         ;;
       "PLE placement:"*)
         local placement
-        placement=$(menu_select "PLE placement (SSD direct read or pinned host RAM)" "${PLE_PLACEMENT:-ssd}" ssd ram) || continue
+        placement=$(menu_select "PLE placement" "$(requested_ple_placement)" auto ram ssd) || continue
         PLE_PLACEMENT=$placement
         save_manager_state
         ;;
       "Model architecture:"*)
-        MODEL_FAMILY=$(prompt_default "Model architecture (qwen35/qwen35moe/qwen4/gemma4)" "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}") || continue
+        MODEL_FAMILY=$(prompt_default "Model architecture (qwen35/qwen35moe/qwen4/qwen4_moe/gemma4)" "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}") || continue
         save_manager_state
         ;;
       "Weight variant:"*)
@@ -4597,6 +4614,8 @@ normalized = " ".join(str(value).lower().replace("-", "_") for value in identifi
 
 if "deepseek_v41" in normalized or "deepseekv41" in normalized:
     print("deepseek_v41")
+elif "qwen4_moe" in normalized or "qwen4moe" in normalized:
+    print("qwen4_moe")
 elif "qwen4" in normalized:
     print("qwen4")
 elif "qwen3_5_moe" in normalized or "qwen3_5moe" in normalized:
@@ -4638,7 +4657,21 @@ guess_model_family() {
 
 guess_quantization() {
   local dir=${1,,}
-  if [[ "$dir" == *fp8* ]]; then
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && -r "$1/config.json" ]]; then
+    python3 - "$1/config.json" <<'PY_QUANT'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    config = json.load(stream)
+quant = config.get("quantization_config") or config.get("text_config", {}).get("quantization_config") or {}
+method = quant.get("quant_method")
+if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
+    method = "modelopt_mixed"
+if method in {"fp8", "modelopt", "modelopt_mixed"}:
+    print(method)
+PY_QUANT
+  elif [[ "$dir" == *fp8* ]]; then
     echo fp8
   elif [[ "$dir" == *gptq* ]]; then
     echo gptq_marlin
@@ -4963,6 +4996,7 @@ set_sm75_runtime_env() {
 build_args() {
   local host_arg=$1
   local custom_all_reduce_mode dtype=half
+  local mm_processor_kwargs=${MM_PROCESSOR_KWARGS:-}
   if [[ "$MODEL_FAMILY" == inkling2 ]]; then
     dtype=bfloat16
   fi
@@ -4996,11 +5030,17 @@ build_args() {
       VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
     fi
   fi
-  if [[ "$MODEL_FAMILY" == qwen4 && "$QWEN_FLASH_HAS_PLE" == 1 ]]; then
-    case "${PLE_PLACEMENT:-ssd}" in
+  if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
+    VLLM_ARGS+=(--trust-remote-code --moe-backend marlin --kernel-config.enable_jit_warmup=false)
+  fi
+  if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
+    case "$RESOLVED_PLE_PLACEMENT" in
       ssd) VLLM_ARGS+=(--engram-config '{"disk_offload":true}') ;;
       ram) VLLM_ARGS+=(--engram-config '{"cpu_offload":true,"disk_offload":false}') ;;
     esac
+  fi
+  if [[ -n "${DECODE_CONTEXT_PARALLEL_SIZE:-}" ]]; then
+    VLLM_ARGS+=(--decode-context-parallel-size "$DECODE_CONTEXT_PARALLEL_SIZE")
   fi
   if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
     local dcp_size=2
@@ -5011,8 +5051,8 @@ build_args() {
       --decode-context-parallel-size "$dcp_size"
       --kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))"
       --mm-processor-cache-gb 0
-      --mm-processor-kwargs '{"size":{"shortest_edge":50176,"longest_edge":50176}}'
     )
+    mm_processor_kwargs=${mm_processor_kwargs:-'{"size":{"shortest_edge":50176,"longest_edge":50176}}'}
     if [[ "$FLASH_NEXT_ROUTE" == nvfp4 ]]; then
       VLLM_ARGS+=(--moe-backend marlin)
     else
@@ -5023,7 +5063,8 @@ build_args() {
         --gguf-expert-cache-slots "${GGUF_EXPERT_CACHE_SLOTS:-0}")
     fi
   fi
-  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == inkling2 ]] ||
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == inkling2 ||
+        ( "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 ) ]] ||
      { [[ -z "${KV_DISK_CACHE_DIR:-}" ]] && is_docker_tp4_t10_qwen_profile; }; then
     VLLM_ARGS+=(--no-enable-extensible-kv-cache)
   fi
@@ -5082,6 +5123,9 @@ build_args() {
   elif [[ "$MODEL_FAMILY" == gemma* ]]; then
     VLLM_ARGS+=(--limit-mm-per-prompt '{"image":0,"video":0,"audio":0}')
   fi
+  if [[ -n "$mm_processor_kwargs" ]]; then
+    VLLM_ARGS+=(--mm-processor-kwargs "$mm_processor_kwargs")
+  fi
 
   if [[ "$MODEL_FAMILY" == qwen* && -z "${ADDITIONAL_CONFIG_JSON:-}" ]]; then
     VLLM_ARGS+=(--additional-config '{"gdn_prefill_backend":"flashqla_legacy"}')
@@ -5117,6 +5161,8 @@ build_args() {
     local sizes query_len=$((spec_tokens + 1))
     sizes=$(seq -s, "$query_len" "$query_len" "$((MAX_NUM_SEQS * query_len))")
     VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"use_breakable_cudagraph\":true,\"cudagraph_mode\":\"PIECEWISE\",\"cudagraph_capture_sizes\":[$sizes]}")
+  elif [[ "$MODEL_FAMILY" == qwen4_moe && "$MODE" == fast ]]; then
+    VLLM_ARGS+=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY"}')
   elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "${MODE:-fast}" == fast ]]; then
     local sizes
     sizes=$(seq -s, 1 "$MAX_NUM_SEQS")
@@ -6134,6 +6180,29 @@ prepare_deepseek_v41_profile() {
   KV_CACHE_DTYPE=nvfp4_ds_mla
 }
 
+requested_ple_placement() {
+  if [[ -n "${PLE_PLACEMENT:-}" ]]; then
+    printf '%s\n' "$PLE_PLACEMENT"
+  elif [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
+    printf 'auto\n'
+  else
+    printf 'ssd\n'
+  fi
+}
+
+qwen_checkpoint_has_ple() {
+  local model_dir=$1
+  [[ -n "$model_dir" && -r "$model_dir/config.json" ]] || return 1
+  python3 - "$model_dir/config.json" <<'PY_CONFIG'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    config = json.load(stream)
+raise SystemExit(not config.get("text_config", config).get("ple_layer_ids"))
+PY_CONFIG
+}
+
 prepare_runtime_defaults() {
   if [[ -z "${MODEL_DIR:-}" ]]; then
     echo "ERROR: MODEL_DIR is required. Choose item 1 first." >&2
@@ -6190,25 +6259,18 @@ prepare_runtime_defaults() {
     fi
   fi
   QWEN_FLASH_HAS_PLE=0
-  if [[ "$MODEL_FAMILY" == qwen4 ]]; then
-    case "${PLE_PLACEMENT:-ssd}" in
-      ssd|ram) ;;
-      *) echo "ERROR: PLE_PLACEMENT must be ssd or ram." >&2; return 1 ;;
+  RESOLVED_PLE_PLACEMENT=""
+  if [[ "$MODEL_FAMILY" == qwen4 || "$MODEL_FAMILY" == qwen4_moe ]]; then
+    RESOLVED_PLE_PLACEMENT=$(requested_ple_placement)
+    case "$RESOLVED_PLE_PLACEMENT" in
+      auto|ssd|ram) ;;
+      *) echo "ERROR: PLE_PLACEMENT must be auto, ssd or ram." >&2; return 1 ;;
     esac
-    if python3 - "$MODEL_DIR/config.json" <<'PY_CONFIG'
-import json
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-if not path.is_file():
-    raise SystemExit(1)
-with path.open() as f:
-    config = json.load(f)
-raise SystemExit(not config.get("text_config", config).get("ple_layer_ids"))
-PY_CONFIG
-    then
+    if qwen_checkpoint_has_ple "$MODEL_DIR"; then
       QWEN_FLASH_HAS_PLE=1
+      if [[ "$RESOLVED_PLE_PLACEMENT" == auto ]]; then
+        RESOLVED_PLE_PLACEMENT=$(python3 "$MANAGER_ROOT/tools/ple_placement.py" "$MODEL_DIR") || return 1
+      fi
     fi
   fi
   prepare_flash_next_profile || return 1
@@ -6239,7 +6301,12 @@ PY_CONFIG
   apply_family_reasoning_defaults
   if [[ "$ENABLE_AUTO_TOOL_CHOICE" == "1" ]]; then
     if ! config_key_has_explicit_value TOOL_CALL_PARSER; then
-      TOOL_CALL_PARSER=${TOOL_CALL_PARSER:-qwen3_xml}
+      if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
+        TOOL_CALL_PARSER=qwen4
+      else
+        [[ "${TOOL_CALL_PARSER:-}" != qwen4 ]] || TOOL_CALL_PARSER=""
+        TOOL_CALL_PARSER=${TOOL_CALL_PARSER:-qwen3_xml}
+      fi
     fi
     if ! config_key_has_explicit_value VLLM_ENFORCE_STRICT_TOOL_CALLING; then
       VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-1}
@@ -6248,6 +6315,14 @@ PY_CONFIG
   validate_mode_kv_policy
   validate_spec_decode_metrics
   validate_speculative_route || return 1
+  if [[ -n "${DECODE_CONTEXT_PARALLEL_SIZE:-}" ]]; then
+    if [[ "$DECODE_CONTEXT_PARALLEL_SIZE" != 2 || "$MODEL_FAMILY" != qwen4_moe ||
+          "$TP_SIZE" != 4 || "${PP_SIZE:-1}" != 1 || "${VLLM_KV_CACHE_LAYOUT:-}" != BLNHC ||
+          "${KV_CACHE_DTYPE:-}" != fp8 || "$(effective_speculative_method)" != dflash ]]; then
+      echo "ERROR: This context-parallel route requires Qwen4 DFlash2, FP8 KV, TP4 × PP1, DCP2, and BLNHC." >&2
+      return 1
+    fi
+  fi
   prepare_disk_kv_checkpoint_fingerprint || return 1
 }
 
@@ -6271,7 +6346,10 @@ print_review() {
     kv_budget="$KV_CACHE_MIB MiB/GPU"
   fi
   if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
-    ple_label=${PLE_PLACEMENT:-ssd}
+    ple_label=$RESOLVED_PLE_PLACEMENT
+    if [[ "$(requested_ple_placement)" == auto ]]; then
+      ple_label="auto ($ple_label)"
+    fi
   fi
 
   if [[ "${FLASH_NEXT_ROUTE:-}" == gguf ]]; then
@@ -6294,7 +6372,7 @@ Launch summary:
   Parallel layout:      TP${TP_SIZE} x PP${PP_SIZE:-1}
   TP/PP rank layout:    $(format_tp_rank_groups "${GPU_DEVICES:-$(detect_default_gpu_devices)}" "$TP_SIZE")
   KV precision:         ${KV_CACHE_DTYPE:-fp16}
-  KV page layout:       ${VLLM_KV_CACHE_LAYOUT:-auto}
+  KV page layout:       ${VLLM_KV_CACHE_LAYOUT:-auto}${DECODE_CONTEXT_PARALLEL_SIZE:+ (DCP=${DECODE_CONTEXT_PARALLEL_SIZE})}
   TQ diagnostics:       $(current_tq_diagnostics_label)
   Prefix cache:         $(current_prefix_cache_label)
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}

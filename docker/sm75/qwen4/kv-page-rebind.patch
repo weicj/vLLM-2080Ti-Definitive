@@ -1,0 +1,79 @@
+--- a/vllm/v1/worker/utils.py
++++ b/vllm/v1/worker/utils.py
+@@ -674,20 +674,9 @@
+             kv_caches.update((name, buf) for name in tensor.layers)
+             continue
+ 
+-        kernel_block_size = layer_kernel_block_size(group_id, kernel_block_sizes)
+-        if (
+-            kernel_block_size is not None
+-            and isinstance(spec, AttentionSpec)
+-            and spec.page_size_padded is None
+-            and spec.block_size > kernel_block_size
+-            and spec.block_size % kernel_block_size == 0
+-            and tensor.block_stride > spec.unpadded_page_size_bytes
+-            and packed_kernel_blocks_are_mappable(
+-                spec, kernel_block_size, tensor.block_stride
+-            )
+-        ):
+-            # AttentionGroup maps kernel blocks after binding the packed page.
+-            kernel_block_size = None
++        kernel_block_size = kv_cache_view_block_size(
++            spec, tensor, layer_kernel_block_size(group_id, kernel_block_sizes)
++        )
+         views = create_kv_cache_views(
+             buf,
+             spec,
+@@ -726,6 +715,26 @@
+     return kernel_block_size
+ 
+ 
++def kv_cache_view_block_size(
++    spec: KVCacheSpec, tensor: KVCacheTensor, kernel_block_size: int | None
++) -> int | None:
++    """Keep packed manager pages whole until the attention layer maps them."""
++    if (
++        kernel_block_size is not None
++        and isinstance(spec, AttentionSpec)
++        and spec.page_size_padded is None
++        and spec.block_size > kernel_block_size
++        and spec.block_size % kernel_block_size == 0
++        and tensor.block_stride > spec.unpadded_page_size_bytes
++        and packed_kernel_blocks_are_mappable(
++            spec, kernel_block_size, tensor.block_stride
++        )
++    ):
++        # AttentionGroup maps kernel blocks after binding the packed page.
++        return None
++    return kernel_block_size
++
++
+ def _allocate_kv_cache_buffer(raw_size: int, device: torch.device) -> torch.Tensor:
+     # wvSplitKrc's process-lifetime static workspaces
+     # (csrc/rocm/skinny_gemms_wvsplitkrc.cu) are created lazily on the first
+--- a/vllm/v1/worker/extensible_kv_cache.py
++++ b/vllm/v1/worker/extensible_kv_cache.py
+@@ -39,7 +39,11 @@
+ from vllm.v1.kv_cache_layout import KVCacheLayout
+ from vllm.v1.worker.gpu.attn_utils import bind_kv_caches
+ from vllm.v1.worker.gpu.kv_connector import get_kv_connector
+-from vllm.v1.worker.utils import layer_kernel_block_size, layer_spec_for_tensor
++from vllm.v1.worker.utils import (
++    kv_cache_view_block_size,
++    layer_kernel_block_size,
++    layer_spec_for_tensor,
++)
+ 
+ if TYPE_CHECKING:
+     from vllm.config import VllmConfig
+@@ -249,7 +253,9 @@
+                 raw_view = self.buffer.segment_view(0)
+                 kv_caches.update((name, raw_view) for name in tensor.layers)
+                 continue
+-            kernel_block_size = layer_kernel_block_size(group_id, kernel_block_sizes)
++            kernel_block_size = kv_cache_view_block_size(
++                spec, tensor, layer_kernel_block_size(group_id, kernel_block_sizes)
++            )
+             for layer_idx, layer_name in enumerate(tensor.layers):
+                 segment, offset = self._locate(
+                     tensor.offset + layer_idx * tensor.layer_stride

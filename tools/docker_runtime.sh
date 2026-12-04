@@ -94,6 +94,11 @@ docker_server_options() {
       fi
     fi
   fi
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 &&
+        ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
+    # Keep QSA's long-prefill scratch within the headroom of a 16 GiB GPU.
+    DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
+  fi
   if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     local shard_dir index shard resolved
     shard_dir=$(dirname -- "$GGUF_FILE")
@@ -188,10 +193,9 @@ docker_server_options() {
 }
 
 docker_check_gpu_peers() {
-  local tp=${TP_SIZE:-1} pp=${PP_SIZE:-1} log_file=$1 peer_status
+  local tp=${TP_SIZE:-1} pp=${PP_SIZE:-1} log_file=$1
   ((tp * pp > 1)) || return 0
 
-  DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SKIP_P2P_CHECK=0)
   if [[ "${NCCL_P2P_DISABLE:-0}" != 1 ]]; then
     echo "Checking GPU peer access for TP${tp} x PP${pp}..."
     if timeout 180 "$VLLM_DOCKER_COMMAND" run --rm -i "${DOCKER_RUNTIME_OPTIONS[@]}" \
@@ -206,44 +210,35 @@ tp, pp = map(int, sys.argv[1:])
 if torch.cuda.device_count() != tp * pp:
     raise RuntimeError("CUDA device count does not match the TP/PP layout")
 
-tp_pairs = []
-pp_pairs = []
+pairs = []
 for stage in range(pp):
     first = stage * tp
-    tp_pairs.extend(itertools.permutations(range(first, first + tp), 2))
+    pairs.extend(itertools.permutations(range(first, first + tp), 2))
     if stage + 1 < pp:
         for rank in range(first, first + tp):
-            pp_pairs.extend(((rank, rank + tp), (rank + tp, rank)))
+            pairs.extend(((rank, rank + tp), (rank + tp, rank)))
 
-failed_tp = [(src, dst) for src, dst in tp_pairs if not gpu_p2p_access_check(src, dst)]
-failed_pp = [(src, dst) for src, dst in pp_pairs if not gpu_p2p_access_check(src, dst)]
-if failed_tp:
-    print("Unavailable TP CUDA IPC pairs (local GPU indices):", failed_tp, flush=True)
-if failed_pp:
-    print("Unavailable PP CUDA IPC pairs (local GPU indices):", failed_pp, flush=True)
-if failed_tp:
-    sys.exit(1)
-if failed_pp:
-    sys.exit(2)
+# Reject unsupported links before vLLM fills its CUDA IPC cache for all GPUs.
+for check in (torch.cuda.can_device_access_peer, gpu_p2p_access_check):
+    failed = [(src, dst) for src, dst in pairs if not check(src, dst)]
+    if failed:
+        print(f"{check.__name__}: unavailable GPU pairs {failed}", flush=True)
+        sys.exit(1)
 print("GPU peer access verified for all TP and adjacent PP pairs.", flush=True)
 PY
     then
       return 0
-    else
-      peer_status=$?
     fi
-    if [[ "$peer_status" == 2 ]]; then
-      echo "Pipeline peer access check failed. Using NCCL shared memory and keeping TP custom all-reduce available."
-      DOCKER_RUNTIME_OPTIONS+=(--env NCCL_P2P_DISABLE=1 --env NCCL_SHM_DISABLE=0)
-      return 0
-    fi
-    echo "GPU peer access check failed. Using NCCL shared-memory transport."
+    echo "GPU peer access unavailable or unverified. Using NCCL shared-memory transport." | tee -a "$log_file"
   fi
+  # NCCL transport settings apply to the whole container. Disable the IPC
+  # collectives as well when any required TP or PP link fails verification.
   DOCKER_RUNTIME_OPTIONS+=(--env NCCL_P2P_DISABLE=1
     --env NCCL_SHM_DISABLE=0
     --env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0
     --env VLLM_ALLREDUCE_USE_FLASHINFER=0
-    --env VLLM_ALLREDUCE_USE_SYMM_MEM=0)
+    --env VLLM_ALLREDUCE_USE_SYMM_MEM=0
+    --env VLLM_USE_NCCL_SYMM_MEM=0)
   if [[ " ${VLLM_ARGS[*]} " != *" --disable-custom-all-reduce "* ]]; then
     VLLM_ARGS+=(--disable-custom-all-reduce)
   fi

@@ -2,6 +2,22 @@
 
 Language: English | [简体中文](README.zh-CN.md)
 
+## Qwen4 35B-A3B
+
+Weights [NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Draft capture reference](https://github.com/incoai/splash/pull/951)
+
+| Profile | Context | Inputs | Startup GPU KV tokens | 4K/128 Throughput | 32K/512 Throughput |
+| --- | ---: | --- | ---: | ---: | ---: |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 × 1,048,576 | text+image | 1,468,006 | 2972.17 / 288.58 | 1954.34 / 241.31 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env) | 2 × 524,288 | text+image | 1,339,632 | 2736.74 / 509.95 | 2139.26 / 414.25 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env) | 4 × 262,144 | text+image | 1,106,645 | 3414.53 / 567.05 | 2431.67 / 474.69 |
+| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image.env) | 1 × 393,216 | text+image | 420,649 | 2955.21 / 284.00 | 1984.18 / 240.50 |
+| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image.env) | 2 × 151,552 | text+image | 308,614 | 2793.90 / 465.06 | 2127.72 / 389.95 |
+
+Tested with 4 × T10 16 GiB, PCIe P2P under one switch, and v0.3.3 on the official vLLM v0.34.0 Docker base. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens. The four-GPU profiles use DCP=2.
+
+Text continuation tests use the listed concurrency, with a three-run median for 4K/128 and one run for 32K/512. Context capacity comes from the startup KV pool. Benchmarks use prompts up to 32K.
+
 ## Qwen3.8 Flash Next GGUF
 
 The experimental profiles use TP4 × PP1, DCP=2, FP8 E4M3 KV, and DFlash2 with seven draft tokens. Set `MODEL_DIR` to the original model's local config and tokenizer directory, `GGUF_FILE` to the first of the downloaded GGUF shards, and `GGUF_MM_PROJ` to the BF16 vision projector. Both GGUF paths are available in the interactive runtime menu. [UD-Q2_0](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/tree/main/UD-Q2_0) · [Model config and tokenizer](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [ISTA Coder IQ1_M and vision projector](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF/tree/bba88856f8c3c0c9e40e45f82d05e228b814ac43)
