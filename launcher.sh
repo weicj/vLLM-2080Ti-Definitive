@@ -460,15 +460,20 @@ effective_speculative_tokens() {
   fi
 
   case "$method" in
-    dflash) printf '7\n' ;;
+    dflash|dspark) printf '7\n' ;;
     mtp) printf '3\n' ;;
     *) printf '0\n' ;;
   esac
 }
 
 current_cudagraph_capture_label() {
-  if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
+  if [[ "${ENFORCE_EAGER:-0}" == 1 ]]; then
+    printf 'disabled\n'
+  elif [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     printf 'custom\n'
+  elif [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+    local query_len=$(($(effective_speculative_tokens) + 1))
+    printf 'PIECEWISE (%s tokens per request, up to %s requests)\n' "$query_len" "$MAX_NUM_SEQS"
   elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
     printf '%s requests (1–%s)\n' "$MAX_NUM_SEQS" "$MAX_NUM_SEQS"
   else
@@ -1000,8 +1005,25 @@ normalize_custom_all_reduce_mode() {
 }
 
 current_custom_all_reduce_label() {
-  local mode
+  local mode=""
 
+  if [[ -n "${CUSTOM_ALL_REDUCE_MODE:-}" ]]; then
+    mode=$(normalize_custom_all_reduce_mode "$CUSTOM_ALL_REDUCE_MODE") || {
+      printf 'invalid (%s)\n' "$CUSTOM_ALL_REDUCE_MODE"
+      return 0
+    }
+    if [[ "$mode" == off ]]; then
+      printf 'off\n'
+      return 0
+    fi
+  elif [[ "${DISABLE_CUSTOM_ALL_REDUCE:-0}" == 1 ]]; then
+    printf 'off (legacy setting)\n'
+    return 0
+  fi
+  if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+    printf 'auto (P2P check, NCCL fallback)\n'
+    return 0
+  fi
   if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
     if [[ "${NCCL_P2P_DISABLE:-0}" == 1 || "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" == 0 ]]; then
       printf 'NCCL\n'
@@ -1010,26 +1032,8 @@ current_custom_all_reduce_label() {
     fi
     return 0
   fi
-  if docker_t10_220k_prefers_nccl; then
-    printf 'NCCL (2x220K prefix cache)\n'
-    return 0
-  fi
-
-  if [[ -n "${CUSTOM_ALL_REDUCE_MODE:-}" ]]; then
-    mode=$(normalize_custom_all_reduce_mode "$CUSTOM_ALL_REDUCE_MODE") || {
-      printf 'invalid (%s)\n' "$CUSTOM_ALL_REDUCE_MODE"
-      return 0
-    }
-    if [[ "$mode" == "auto" ]]; then
-      printf 'auto (TP NVLink/XGMI + P2P)\n'
-    else
-      printf 'off\n'
-    fi
-    return 0
-  fi
-
-  if [[ "${DISABLE_CUSTOM_ALL_REDUCE:-0}" == "1" ]]; then
-    printf 'off (legacy setting)\n'
+  if [[ "$mode" == auto ]]; then
+    printf 'auto (TP NVLink/XGMI + P2P)\n'
   else
     printf 'auto (legacy default)\n'
   fi
@@ -1408,7 +1412,7 @@ resolve_profile_file() {
     printf '%s\n' "${renamed%.env}.env"
     return 0
   fi
-  [[ -n "${PROFILE_FILE:-}" ]] && printf '%s\n' "$PROFILE_FILE"
+  return 1
 }
 
 is_docker_tp4_t10_qwen_profile() {
@@ -1426,14 +1430,6 @@ docker_t10_220k_prefix_cache() {
   fi
   [[ "$profile_file" == "$PROFILE_DIR"/4xT10/@(qwen38-27b|qwen27b)/w8a16/dflash2-fp8kv-2x220K-text-only.env &&
      "$(current_prefix_cache_label)" == enabled ]]
-}
-
-docker_t10_220k_prefers_nccl() {
-  local mode=${CUSTOM_ALL_REDUCE_MODE:-}
-  [[ ! -v VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC &&
-     "${mode,,}" != off &&
-     "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ]] &&
-    is_docker_tp4_t10_qwen_profile && docker_t10_220k_prefix_cache
 }
 
 docker_profile_gpu_util() {
@@ -1622,6 +1618,7 @@ profile_family_dir() {
       ;;
     qwen35|qwen|"") echo qwen38-27b ;;
     inkling2) echo inkling-2-mini ;;
+    deepseek_v41) echo deepseek-v41-flash-1017 ;;
     *)
       printf '%s\n' "${MODEL_FAMILY//[^A-Za-z0-9_.-]/-}"
       ;;
@@ -1746,7 +1743,10 @@ apply_family_reasoning_defaults() {
     REASONING_PARSER=${REASONING_PARSER:-qwen3}
   elif [[ "$MODEL_FAMILY" == inkling2 ]]; then
     REASONING_PARSER=inkling
-  elif [[ "${REASONING_PARSER:-}" == qwen3 || "${REASONING_PARSER:-}" == inkling ]]; then
+  elif [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
+    REASONING_PARSER=deepseek_v41
+  elif [[ "${REASONING_PARSER:-}" == qwen3 || "${REASONING_PARSER:-}" == inkling ||
+          "${REASONING_PARSER:-}" == deepseek_v41 ]]; then
     REASONING_PARSER=""
   fi
 }
@@ -1754,9 +1754,11 @@ apply_family_reasoning_defaults() {
 apply_prefix_cache_defaults() {
   ENABLE_PREFIX_CACHING=$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")
   ENABLE_PROMPT_TOKENS_DETAILS=$(normalize_bool "${ENABLE_PROMPT_TOKENS_DETAILS:-1}")
-  DISABLE_PREFIX_CACHING=$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")
+  if [[ -n "${DISABLE_PREFIX_CACHING:-}" ]]; then
+    DISABLE_PREFIX_CACHING=$(normalize_bool "$DISABLE_PREFIX_CACHING")
+  fi
 
-  if [[ "$DISABLE_PREFIX_CACHING" == "1" ]]; then
+  if [[ "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
     ENABLE_PREFIX_CACHING=0
     return 0
   fi
@@ -1765,7 +1767,7 @@ apply_prefix_cache_defaults() {
     return 0
   fi
 
-  if [[ "$ENABLE_PREFIX_CACHING" == "1" && "$MODEL_FAMILY" == qwen* ]]; then
+  if [[ "$(current_prefix_cache_label)" == enabled && "$MODEL_FAMILY" == qwen* ]]; then
     MAMBA_CACHE_MODE=${MAMBA_CACHE_MODE:-align}
   elif [[ "${MAMBA_CACHE_MODE:-}" == "align" ]]; then
     # align is only injected as the Qwen prefix-cache default. Clear it when
@@ -1850,9 +1852,18 @@ current_tool_calling_label() {
 }
 
 current_prefix_cache_label() {
-  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == "1" ]]; then
+  if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ]]; then
     printf 'disabled'
-  elif [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == "1" ]]; then
+  elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+    # Keep these memory-sensitive routes opt-in. The menu records an
+    # explicit zero for DISABLE_PREFIX_CACHING when the user enables it.
+    if [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == 1 ]] &&
+       { [[ -n "${DISABLE_PREFIX_CACHING:-}" ]] || config_key_has_explicit_value ENABLE_PREFIX_CACHING; }; then
+      printf 'enabled'
+    else
+      printf 'disabled'
+    fi
+  elif [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == 1 ]]; then
     printf 'enabled'
   else
     printf 'auto'
@@ -1869,7 +1880,8 @@ validate_disk_kv_cache_config() {
     echo "ERROR: KV_DISK_CPU_BYTES must be a positive byte count." >&2
     return 1
   fi
-  if [[ "${DISABLE_PREFIX_CACHING:-0}" == "1" || "${ENABLE_PREFIX_CACHING:-1}" != "1" ]]; then
+  if [[ "${MODEL_FAMILY:-}" == deepseek_v41 || -n "${FLASH_NEXT_ROUTE:-}" ||
+        "$(current_prefix_cache_label)" != enabled ]]; then
     echo "ERROR: Disk KV cache requires prefix caching to be enabled." >&2
     return 1
   fi
@@ -3163,10 +3175,18 @@ select_gpu_devices_menu() {
 select_weight_dir() {
   local selected draft_model
   selected=$(select_model_path target "Target model checkpoint directory" "${MODEL_DIR:-}" 1) || return 0
+  MODEL_FAMILY=$(guess_model_family "$selected")
+  SERVED_NAME=$(basename "$selected")
+  if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
+    [[ "$selected" == "${MODEL_DIR:-}" ]] || GGUF_FILE=""
+    MODEL_DIR="$selected"
+    QUANTIZATION=""
+    SPECULATIVE_MODEL=""
+    save_manager_state
+    return 0
+  fi
   MODEL_DIR="$selected"
-  MODEL_FAMILY=$(guess_model_family "$MODEL_DIR")
   QUANTIZATION=$(guess_quantization "$MODEL_DIR")
-  SERVED_NAME=$(basename "$MODEL_DIR")
   draft_model=$(select_model_path draft "Draft model path or repo (DFlash only)" "${SPECULATIVE_MODEL:-}" 0) || return 0
   SPECULATIVE_MODEL="$draft_model"
   save_manager_state
@@ -3554,7 +3574,7 @@ edit_advanced_parameters() {
   NO_ASYNC_SCHEDULING=$(prompt_toggle01 "No async scheduling" "${NO_ASYNC_SCHEDULING:-0}") || return 0
   DISABLE_HYBRID_KV_CACHE_MANAGER=$(prompt_toggle01 "Disable hybrid KV cache manager" "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}") || return 0
   DISABLE_PREFIX_CACHING=$(prompt_toggle01 "Disable prefix caching" "${DISABLE_PREFIX_CACHING:-0}") || return 0
-  if [[ "$DISABLE_PREFIX_CACHING" == "1" ]]; then
+  if [[ "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
     ENABLE_PREFIX_CACHING=0
     KV_DISK_CACHE_DIR=""
     KV_DISK_CPU_BYTES=""
@@ -3759,8 +3779,12 @@ edit_speculative_decode_menu() {
   local current method_choice tokens default_tokens spec_json
   local draft_model draft_tp draft_max_model_len attention_backend kv_cache_dtype disable_padded use_local_argmax draft_sample_method
 
+  local -a methods=(disabled mtp dflash dflash2 raw-json)
+  if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+    methods=(disabled dspark raw-json)
+  fi
   current=$(current_speculative_label)
-  method_choice=$(menu_select "Spec decode" "$current" disabled mtp dflash dflash2 raw-json) || return 0
+  method_choice=$(menu_select "Spec decode" "$current" "${methods[@]}") || return 0
 
   case "$method_choice" in
     disabled)
@@ -3773,6 +3797,14 @@ edit_speculative_decode_menu() {
       fi
       tokens=$(prompt_default "MTP speculative tokens" "$default_tokens") || return 0
       configure_mtp_shortcut "$tokens"
+      ;;
+    dspark)
+      draft_model=$(select_model_path draft "Local DeepSeek DSpark checkpoint" "$(effective_speculative_model)" 2) || return 0
+      tokens=$(prompt_default "DSpark speculative tokens" "${SPECULATIVE_TOKENS:-7}") || return 0
+      clear_speculative_decode_settings
+      SPECULATIVE_METHOD=dspark
+      SPECULATIVE_MODEL=$draft_model
+      SPECULATIVE_TOKENS=$tokens
       ;;
     dflash|dflash2)
       default_tokens=$(effective_speculative_tokens)
@@ -3870,6 +3902,9 @@ runtime_parameter_menu() {
         "GGUF QSA KV before spill: ${GGUF_QSA_GPU_MIB:-0} MiB/GPU"
         "GGUF expert weights on RAM: ${GGUF_EXPERT_CPU_GIB:-0} GiB/GPU"
         "GGUF hot expert slots: ${GGUF_EXPERT_CACHE_SLOTS:-0} per RAM-backed projection")
+    fi
+    if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+      choices+=("GGUF first shard: ${GGUF_FILE:-unset}")
     fi
     if [[ "${MODEL_FAMILY:-}" == qwen4 ]]; then
       choices=("PLE placement: ${PLE_PLACEMENT:-ssd}" "${choices[@]}")
@@ -4560,7 +4595,9 @@ if isinstance(text_config, dict):
     identifiers.append(text_config.get("model_type", ""))
 normalized = " ".join(str(value).lower().replace("-", "_") for value in identifiers)
 
-if "qwen4" in normalized:
+if "deepseek_v41" in normalized or "deepseekv41" in normalized:
+    print("deepseek_v41")
+elif "qwen4" in normalized:
     print("qwen4")
 elif "qwen3_5_moe" in normalized or "qwen3_5moe" in normalized:
     print("qwen35moe")
@@ -4594,6 +4631,7 @@ guess_model_family() {
     *qwen3.5*|*qwen3_5*|*qwen35*|*qwen3.6*|*qwen36*) echo qwen35 ;;
     *gemma*) echo gemma4 ;;
     *inkling-2*|*inkling2*) echo inkling2 ;;
+    *deepseek*v4.1*|*deepseek*v41*) echo deepseek_v41 ;;
     *) echo qwen ;;
   esac
 }
@@ -4720,6 +4758,8 @@ if method == "dflash":
         cfg["disable_padded_drafter_batch"] = True
 elif method == "dspark":
     cfg["draft_sample_method"] = draft_sample_method
+    if model:
+        cfg["model"] = model
 if use_local_argmax in {"1", "true", "True", "yes", "on"}:
     cfg["use_local_argmax_reduction"] = True
 
@@ -4785,8 +4825,8 @@ validate_speculative_route() {
     mtp|dflash)
       ;;
     dspark)
-      if [[ "${MODEL_FAMILY:-}" != inkling2 ]]; then
-        echo "ERROR: the DSpark shortcut requires the Inkling 2 Mini Docker runtime." >&2
+      if [[ "${MODEL_FAMILY:-}" != inkling2 && "${MODEL_FAMILY:-}" != deepseek_v41 ]]; then
+        echo "ERROR: the DSpark shortcut requires Inkling 2 Mini or DeepSeek V4.1 Coder." >&2
         return 1
       fi
       ;;
@@ -4942,6 +4982,20 @@ build_args() {
     --max-num-batched-tokens "$MAX_BATCHED_TOKENS"
   )
 
+  if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
+    local loader_config
+    case "${DEEPSEEK_MARLIN:-1}" in
+      0|1) ;;
+      *) die "DEEPSEEK_MARLIN must be 0 or 1" ;;
+    esac
+    loader_config=$(python3 -c 'import json, sys; print(json.dumps({"gguf_file": sys.argv[1], "marlin": sys.argv[2] == "1"}))' \
+      "$GGUF_FILE" "${DEEPSEEK_MARLIN:-1}") || return 1
+    VLLM_ARGS+=(--enable-expert-parallel --load-format deepseek_v41_gguf
+      --model-loader-extra-config "$loader_config" --kernel-config.enable_jit_warmup=false)
+    if [[ -n "${KV_CACHE_MIB:-}" ]]; then
+      VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
+    fi
+  fi
   if [[ "$MODEL_FAMILY" == qwen4 && "$QWEN_FLASH_HAS_PLE" == 1 ]]; then
     case "${PLE_PLACEMENT:-ssd}" in
       ssd) VLLM_ARGS+=(--engram-config '{"disk_offload":true}') ;;
@@ -4956,7 +5010,6 @@ build_args() {
     VLLM_ARGS+=(
       --decode-context-parallel-size "$dcp_size"
       --kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))"
-      --disable-custom-all-reduce
       --mm-processor-cache-gb 0
       --mm-processor-kwargs '{"size":{"shortest_edge":50176,"longest_edge":50176}}'
     )
@@ -4987,29 +5040,29 @@ build_args() {
 
   [[ -n "${QUANTIZATION:-}" ]] && VLLM_ARGS+=(--quantization "$QUANTIZATION")
   [[ -n "${KV_CACHE_DTYPE:-}" ]] && VLLM_ARGS+=(--kv-cache-dtype "$KV_CACHE_DTYPE")
-  [[ -z "${FLASH_NEXT_ROUTE:-}" && -n "${MAMBA_CACHE_MODE:-}" ]] && VLLM_ARGS+=(--mamba-cache-mode "$MAMBA_CACHE_MODE")
+  [[ -n "${MAMBA_CACHE_MODE:-}" ]] && VLLM_ARGS+=(--mamba-cache-mode "$MAMBA_CACHE_MODE")
   [[ "${ENFORCE_EAGER:-0}" == "1" ]] && VLLM_ARGS+=(--enforce-eager)
   [[ "${NO_ASYNC_SCHEDULING:-0}" == "1" ]] && VLLM_ARGS+=(--no-async-scheduling)
   [[ "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}" == "1" ]] && VLLM_ARGS+=(--disable-hybrid-kv-cache-manager)
-  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
-    VLLM_ARGS+=(--no-enable-prefix-caching)
-  elif [[ "${ENABLE_PREFIX_CACHING:-1}" == "1" ]]; then
-    VLLM_ARGS+=(--enable-prefix-caching)
-  fi
+  case "$(current_prefix_cache_label)" in
+    disabled) VLLM_ARGS+=(--no-enable-prefix-caching) ;;
+    enabled)
+      VLLM_ARGS+=(--enable-prefix-caching)
+      if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
+        VLLM_ARGS+=(--no-swa-bounded-replay --prefix-cache-retention-interval "$MAX_BATCHED_TOKENS")
+      fi
+      ;;
+  esac
   if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
     VLLM_ARGS+=(--kv-transfer-config "$(disk_kv_transfer_config)")
   fi
   [[ "${ENABLE_PROMPT_TOKENS_DETAILS:-1}" == "1" ]] && VLLM_ARGS+=(--enable-prompt-tokens-details)
-  [[ "${LANGUAGE_MODEL_ONLY:-0}" == "1" ]] && VLLM_ARGS+=(--language-model-only)
+  [[ "$MODEL_FAMILY" == deepseek_v41 || "${LANGUAGE_MODEL_ONLY:-0}" == "1" ]] && VLLM_ARGS+=(--language-model-only)
   [[ "${SKIP_MM_PROFILING:-0}" == "1" ]] && VLLM_ARGS+=(--skip-mm-profiling)
   if [[ -n "${CUSTOM_ALL_REDUCE_MODE:-}" ]]; then
     custom_all_reduce_mode=$(normalize_custom_all_reduce_mode "$CUSTOM_ALL_REDUCE_MODE") || return 1
     [[ "$custom_all_reduce_mode" == "off" ]] && VLLM_ARGS+=(--disable-custom-all-reduce)
   elif [[ "${DISABLE_CUSTOM_ALL_REDUCE:-0}" == "1" ]]; then
-    VLLM_ARGS+=(--disable-custom-all-reduce)
-  fi
-  if docker_t10_220k_prefers_nccl; then
-    # Keep enough memory for prefill with the 2x220K prefix cache active.
     VLLM_ARGS+=(--disable-custom-all-reduce)
   fi
   [[ "${DISABLE_LOG_STATS:-0}" == "1" ]] && VLLM_ARGS+=(--disable-log-stats)
@@ -5058,12 +5111,16 @@ build_args() {
   fi
 
   local cudagraph_mode
-  if [[ -n "${FLASH_NEXT_ROUTE:-}" && "${MODE:-fast}" == fast && -z "${COMPILATION_CONFIG_JSON:-}" ]]; then
+  if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
+    VLLM_ARGS+=(--compilation-config "$COMPILATION_CONFIG_JSON")
+  elif [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
+    local sizes query_len=$((spec_tokens + 1))
+    sizes=$(seq -s, "$query_len" "$query_len" "$((MAX_NUM_SEQS * query_len))")
+    VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"use_breakable_cudagraph\":true,\"cudagraph_mode\":\"PIECEWISE\",\"cudagraph_capture_sizes\":[$sizes]}")
+  elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "${MODE:-fast}" == fast ]]; then
     local sizes
     sizes=$(seq -s, 1 "$MAX_NUM_SEQS")
     VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"cudagraph_mode\":\"FULL_DECODE_ONLY\",\"decode_cudagraph_capture_request_sizes\":[$sizes]}")
-  elif [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
-    VLLM_ARGS+=(--compilation-config "$COMPILATION_CONFIG_JSON")
   else
     cudagraph_mode=$(docker_default_cudagraph_mode "$spec_tokens" "$spec_method")
     if [[ -n "$cudagraph_mode" ]]; then
@@ -5100,6 +5157,7 @@ start_server_process() {
   if [[ -e "${pid_file}.container" ]]; then
     docker_stop_service "$pid_file" || return 1
   fi
+  docker_check_gpu_peers "$log_file" || return 1
   container=$("$VLLM_DOCKER_COMMAND" create "${DOCKER_RUNTIME_OPTIONS[@]}" \
     "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE" "${SERVER_COMMAND[@]}" "${VLLM_ARGS[@]}" 2>>"$log_file") || {
     tail -n 20 "$log_file" >&2
@@ -5503,7 +5561,7 @@ startup_performance_eligibility_reason() {
 }
 
 startup_performance_prefix_cache_label() {
-  if [[ "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
+  if [[ "$(current_prefix_cache_label)" == disabled ]]; then
     printf '%s\n' "prefix cache disabled"
   else
     printf '%s\n' "prefix cache enabled (unique benchmark prefixes)"
@@ -5512,12 +5570,17 @@ startup_performance_prefix_cache_label() {
 
 run_startup_performance_sample() {
   local helper=$1 url_host=$2 prompt_tokens=$3 generation_tokens=$4 label=$5 variant=$6
+  local -a timeout_args=()
+  if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
+    # Eager GGUF prefill may keep a 32K stream idle for several minutes.
+    timeout_args=(--read-timeout 1800)
+  fi
   run_performance_helper "$helper" \
     --model-dir "$MODEL_DIR" --served-name "$SERVED_NAME" \
     --base-url "http://${url_host}:${PORT}/v1" --endpoint completions \
     --prompt-tokens "$prompt_tokens" --gen-tokens "$generation_tokens" \
     --label "$label" --prompt-variant "$variant" --out /dev/null \
-    --ignore-eos --repeat-text " 1 2 3 4"
+    --ignore-eos --repeat-text " 1 2 3 4" "${timeout_args[@]}"
 }
 
 startup_performance_sample_values() {
@@ -5951,7 +6014,12 @@ prepare_flash_next_profile() {
       ;;
     *) return 0 ;;
   esac
-  if [[ "$TP_SIZE" != "$required_tp" || "${PP_SIZE:-1}" != 1 ]]; then
+  if [[ "$FLASH_NEXT_ROUTE" == gguf && "$TP_SIZE" == 2 && "${PP_SIZE:-1}" == 2 ]]; then
+    if [[ "$(effective_speculative_tokens)" != 0 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
+      echo "ERROR: Set speculative decoding to disabled for the Flash Next GGUF TP2 x PP2 route." >&2
+      return 1
+    fi
+  elif [[ "$TP_SIZE" != "$required_tp" || "${PP_SIZE:-1}" != 1 ]]; then
     echo "ERROR: This Flash Next profile requires TP$required_tp and PP1." >&2
     return 1
   fi
@@ -5964,6 +6032,11 @@ prepare_flash_next_profile() {
     MM_LIMIT_JSON=""
   fi
   if [[ "$FLASH_NEXT_ROUTE" == gguf ]]; then
+    if [[ "$(current_prefix_cache_label)" == enabled &&
+          ! "${GGUF_QSA_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
+      echo "ERROR: Flash Next GGUF prefix caching and QSA KV spillover cannot be combined." >&2
+      return 1
+    fi
     local budget
     for budget in "${GGUF_QSA_CPU_GIB:-0}" "${GGUF_EXPERT_CPU_GIB:-0}"; do
       if [[ ! "$budget" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
@@ -5990,7 +6063,8 @@ prepare_flash_next_profile() {
       echo "ERROR: GGUF expert caching requires a positive expert RAM budget." >&2
       return 1
     fi
-    if [[ "$TP_SIZE" == 2 && "${GGUF_EXPERT_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
+    if [[ "$TP_SIZE" == 2 && "${PP_SIZE:-1}" == 1 &&
+          "${GGUF_EXPERT_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
       echo "ERROR: Experimental Flash Next GGUF TP2 requires a routed-expert RAM budget." >&2
       return 1
     fi
@@ -6001,6 +6075,63 @@ prepare_flash_next_profile() {
     GGUF_FILE=$(realpath -e -- "$GGUF_FILE")
     GGUF_MM_PROJ=$(realpath -e -- "$GGUF_MM_PROJ")
   fi
+}
+
+prepare_deepseek_v41_profile() {
+  [[ "$MODEL_FAMILY" == deepseek_v41 ]] || return 0
+
+  if [[ "$TP_SIZE" != 8 || "${PP_SIZE:-1}" != 1 || "$MESSAGE_TYPE" != text-only ]]; then
+    echo "ERROR: DeepSeek V4.1 Coder GGUF requires TP8, PP1 and text-only mode." >&2
+    return 1
+  fi
+  local method draft
+  method=$(effective_speculative_method)
+  case "$method" in
+    none|"") ;;
+    dspark)
+      draft=$(effective_speculative_model)
+      if [[ ! -f "$draft/config.json" || ! -f "$draft/dspark.json" || ! -f "$draft/dspark.bin" ]]; then
+        echo "ERROR: Select a local DeepSeek DSpark checkpoint with config.json, dspark.json and dspark.bin." >&2
+        return 1
+      fi
+      ;;
+    *)
+      echo "ERROR: DeepSeek V4.1 Coder GGUF supports autoregressive decoding and DSpark." >&2
+      return 1
+      ;;
+  esac
+  if [[ -n "${KV_CACHE_MIB:-}" && ! "$KV_CACHE_MIB" =~ ^[1-9][0-9]{0,6}$ ]]; then
+    echo "ERROR: KV_CACHE_MIB must be a positive integer." >&2
+    return 1
+  fi
+  if [[ -n "${QUANTIZATION:-}" && "$QUANTIZATION" != none ]]; then
+    echo "ERROR: The DeepSeek V4.1 loader selects the checkpoint quantization." >&2
+    return 1
+  fi
+  if [[ -n "${KV_CACHE_DTYPE:-}" && "$KV_CACHE_DTYPE" != nvfp4_ds_mla ]]; then
+    echo "ERROR: DeepSeek V4.1 Coder GGUF requires KV_CACHE_DTYPE=nvfp4_ds_mla." >&2
+    return 1
+  fi
+  local suffix=-00001-of-00006.gguf index shard
+  if [[ -z "${GGUF_FILE:-}" ]]; then
+    GGUF_FILE=$(find -L "$MODEL_DIR" -maxdepth 2 -type f -name "*-IQ2_XXS$suffix" -print -quit)
+  fi
+  if [[ "${GGUF_FILE:-}" != *"$suffix" ]]; then
+    echo "ERROR: Select the DeepSeek Coder GGUF directory or set GGUF_FILE to its first shard." >&2
+    return 1
+  fi
+  local shard_dir
+  shard_dir=$(realpath -e -- "$(dirname -- "$GGUF_FILE")") || return 1
+  GGUF_FILE="$shard_dir/$(basename -- "$GGUF_FILE")"
+  for index in 00001 00002 00003 00004 00005 00006; do
+    shard=${GGUF_FILE%"$suffix"}-$index-of-00006.gguf
+    if [[ ! -f "$shard" ]]; then
+      echo "ERROR: Missing DeepSeek Coder GGUF shard: $shard" >&2
+      return 1
+    fi
+  done
+  QUANTIZATION=""
+  KV_CACHE_DTYPE=nvfp4_ds_mla
 }
 
 prepare_runtime_defaults() {
@@ -6023,7 +6154,9 @@ prepare_runtime_defaults() {
   TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
   GPU_DEVICES=${GPU_DEVICES:-$(detect_default_gpu_devices)}
   TP_SIZE=${TP_SIZE:-$(gpu_device_count "$GPU_DEVICES")}
-  QUANTIZATION=${QUANTIZATION:-$(guess_quantization "$MODEL_DIR")}
+  if [[ "$MODEL_FAMILY" != deepseek_v41 ]]; then
+    QUANTIZATION=${QUANTIZATION:-$(guess_quantization "$MODEL_DIR")}
+  fi
   MAX_MODEL_LEN=${MAX_MODEL_LEN:-$(default_context_tokens)}
   GPU_UTIL=${GPU_UTIL:-$(default_gpu_util)}
   MAX_BATCHED_TOKENS=${MAX_BATCHED_TOKENS:-2048}
@@ -6093,6 +6226,7 @@ PY_CONFIG
   normalize_mode
   SERVICE_SCOPE=${SERVICE_SCOPE:-local}
   normalize_message_type_defaults || return 1
+  prepare_deepseek_v41_profile || return 1
   derive_yarn_overrides || return 1
   apply_speculative_runtime_defaults
   apply_prefix_cache_defaults
@@ -6120,7 +6254,9 @@ PY_CONFIG
 collect_config_env() {
   local profile_file
   if profile_file=$(resolve_profile_file); then
-    apply_profile_overrides "$profile_file"
+    apply_profile_overrides "$profile_file" || die "Invalid profile: $profile_file"
+  elif [[ -n "${PROFILE_FILE:-}${PROFILE:-}" ]]; then
+    die "Profile not found: ${PROFILE_FILE:-$PROFILE}"
   fi
   prepare_runtime_defaults || die "Invalid runtime configuration."
 }
@@ -6131,16 +6267,16 @@ print_review() {
   fi
   banner
   local message_type=${MESSAGE_TYPE:-text-only} ple_label=n/a kv_budget=auto
+  if [[ -n "${KV_CACHE_MIB:-}" ]]; then
+    kv_budget="$KV_CACHE_MIB MiB/GPU"
+  fi
   if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
     ple_label=${PLE_PLACEMENT:-ssd}
   fi
 
-  if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
-    kv_budget="$KV_CACHE_MIB MiB/GPU"
-    if [[ "$FLASH_NEXT_ROUTE" == gguf ]]; then
-      kv_budget+=", QSA GPU before spill ${GGUF_QSA_GPU_MIB:-0} MiB/GPU, QSA RAM ${GGUF_QSA_CPU_GIB:-0} GiB/GPU, expert RAM ${GGUF_EXPERT_CPU_GIB:-0} GiB/GPU"
-      kv_budget+=", hot expert slots ${GGUF_EXPERT_CACHE_SLOTS:-0}"
-    fi
+  if [[ "${FLASH_NEXT_ROUTE:-}" == gguf ]]; then
+    kv_budget+=", QSA GPU before spill ${GGUF_QSA_GPU_MIB:-0} MiB/GPU, QSA RAM ${GGUF_QSA_CPU_GIB:-0} GiB/GPU, expert RAM ${GGUF_EXPERT_CPU_GIB:-0} GiB/GPU"
+    kv_budget+=", hot expert slots ${GGUF_EXPERT_CACHE_SLOTS:-0}"
   fi
 
   cat <<EOF
@@ -6570,7 +6706,7 @@ run_start_flow() {
   START_TIMEOUT=${START_TIMEOUT:-900}
   print_review
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
-    if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
+    if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 || "$MODEL_FAMILY" == deepseek_v41 ]]; then
       local host_arg=127.0.0.1
       [[ "$SERVICE_SCOPE" == lan ]] && host_arg=0.0.0.0
       build_args "$host_arg"

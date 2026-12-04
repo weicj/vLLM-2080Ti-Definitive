@@ -57,6 +57,33 @@ def _dequantize(
     ).view(count, rows, columns)
 
 
+@triton.jit
+def _clamped_swiglu(gate_up, output, rows, wide: tl.constexpr,
+                   limit: tl.constexpr, tile: tl.constexpr):
+    element = tl.program_id(0) * tile + tl.arange(0, tile)
+    row = element // wide
+    column = element % wide
+    offset = row * (2 * wide) + column
+    gate = tl.load(gate_up + offset, row < rows, 0).to(tl.float32)
+    up = tl.load(gate_up + offset + wide, row < rows, 0).to(tl.float32)
+    gate = tl.minimum(gate, limit).to(tl.float16).to(tl.float32)
+    up = tl.minimum(tl.maximum(up, -limit), limit).to(tl.float16).to(tl.float32)
+    sigmoid = tl.div_rn(gate, 1.0 + tl.extra.cuda.libdevice.exp(-gate))
+    activated = sigmoid.to(tl.float16).to(tl.float32)
+    tl.store(output + element, activated * up, row < rows)
+
+
+def clamped_swiglu(gate_up, limit):
+    hidden = gate_up.new_empty((*gate_up.shape[:-1], gate_up.shape[-1] // 2))
+    width = hidden.shape[-1]
+    tile = 256
+    _clamped_swiglu[(triton.cdiv(hidden.numel(), tile),)](
+        gate_up, hidden, hidden.numel() // width, width, limit, tile,
+        enable_fp_fusion=False,
+    )
+    return hidden
+
+
 def grouped_prefill(
     x: torch.Tensor,
     w13: torch.Tensor,
@@ -68,9 +95,11 @@ def grouped_prefill(
     activation: MoEActivation,
     *,
     experts_per_batch: int = 32,
+    swiglu_limit: float | None = None,
 ) -> torch.Tensor:
     if (
-        os.environ.get("VLLM_QWEN_GGUF_TURBOMIND_LIBRARY")
+        swiglu_limit is None
+        and os.environ.get("VLLM_QWEN_GGUF_TURBOMIND_LIBRARY")
         and activation == MoEActivation.SILU
         and x.shape == (4096, 2560)
         and w13.shape[:2] == (512, 320)
@@ -91,7 +120,8 @@ def grouped_prefill(
         )
 
     if (
-        os.environ.get("VLLM_QWEN_AUDIT_DEVICE_PREFILL") == "1"
+        swiglu_limit is None
+        and os.environ.get("VLLM_QWEN_AUDIT_DEVICE_PREFILL") == "1"
         and activation == MoEActivation.SILU
         and x.is_contiguous()
         and x.shape[0] == 4096
@@ -160,8 +190,11 @@ def grouped_prefill(
             inputs, _dequantize(w13, expert_ids, gate_type, width).transpose(1, 2)
         )
         del inputs
-        hidden = x.new_empty((*gate_up.shape[:-1], intermediate))
-        apply_moe_activation(activation, hidden.flatten(0, 1), gate_up.flatten(0, 1))
+        if swiglu_limit is None:
+            hidden = x.new_empty((*gate_up.shape[:-1], intermediate))
+            apply_moe_activation(activation, hidden.flatten(0, 1), gate_up.flatten(0, 1))
+        else:
+            hidden = clamped_swiglu(gate_up, swiglu_limit)
         del gate_up
         down = torch.bmm(
             hidden, _dequantize(w2, expert_ids, down_type, intermediate).transpose(1, 2)

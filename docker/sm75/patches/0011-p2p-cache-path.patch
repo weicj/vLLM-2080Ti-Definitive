@@ -1,0 +1,22 @@
+--- a/vllm/distributed/device_communicators/all_reduce_utils.py
++++ b/vllm/distributed/device_communicators/all_reduce_utils.py
+@@ -2,6 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
+ import ctypes
++import hashlib
+ import json
+ import os
+ import pickle
+@@ -366,8 +367,10 @@
+         cuda_visible_devices = envs.CUDA_VISIBLE_DEVICES
+         cache_key = cuda_visible_devices or ",".join(str(i) for i in range(num_dev))
+ 
++    # Bound the filename length even when CUDA_VISIBLE_DEVICES uses UUIDs.
++    cache_name = hashlib.sha256(cache_key.encode()).hexdigest()[:32]
+     path = os.path.join(
+-        envs.VLLM_CACHE_ROOT, f"gpu_p2p_access_cache_for_{cache_key}.json"
++        envs.VLLM_CACHE_ROOT, f"gpu_p2p_access_cache_for_{cache_name}.json"
+     )
+     os.makedirs(os.path.dirname(path), exist_ok=True)
+     from vllm.distributed.parallel_state import get_world_group

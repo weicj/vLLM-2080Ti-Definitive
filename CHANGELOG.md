@@ -2,6 +2,24 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.2
+
+- Adds an experimental native vLLM DeepSeek V4.1 Flash 1017 Coder IQ2_XXS GGUF
+  profile for 8 × T10 with TP8 + EP8, NVFP4/MXFP8/FP8 mixed KV, FP8 Marlin
+  projections, sparse MLA, and piecewise CUDA Graph. Startup validation confirmed
+  capacity for two 1,048,576-token sequences. The hardware guide records AR and
+  experimental DSpark `n=7` benchmarks with prompts up to 32K.
+- Restores the reference MXFP8 activation rounding before the grouped
+  attention output projection and adds the SM75 sparse MLA, Indexer, Engram,
+  grouped-prefill, and DeepSeek loader integration used by the profile.
+- Adds CUDA IPC P2P checks before multi-GPU startup. Failed TP checks fall back
+  to NCCL shared memory while preserving custom all-reduce where the topology
+  remains valid.
+- Fixes prefix-cache handling for DeepSeek, Inkling 2 Mini, and Qwen Flash
+  Next. Validates Qwen Flash Next GGUF with TP2 × PP2 on four T10s.
+- Documents the DeepSeek stage-level performance audit, cache validation, and
+  the distinction between runtime token checks and model/checkpoint quality.
+
 ## v0.3.1
 
 - Adds Qwen3.8 Flash Next profiles for eight T10s with NVFP4 and four T10s with

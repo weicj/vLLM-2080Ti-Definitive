@@ -1,0 +1,670 @@
+--- a/vllm/models/deepseek_v41/attention.py
++++ b/vllm/models/deepseek_v41/attention.py
+@@ -573,7 +573,8 @@
+             cache_config,
+             self.packed_kv_cache_dtype,
+         )
+-        self.kv_mxfp8 = _use_v41_mxfp8_kv_record()
++        sm75_kv_records = getattr(self, "uses_sm75_kv_records", False)
++        self.kv_mxfp8 = sm75_kv_records or _use_v41_mxfp8_kv_record()
+         self.swa_bytes_per_token = 528 if self.kv_mxfp8 else 584
+         # nvfp4_ds_mla keeps the MXFP8 sliding-window record and stores the
+         # compressed cache as NVFP4 (256 B of e2m1 pairs + 32 e4m3 scales).
+@@ -626,7 +627,7 @@
+             # cache, so the packed block has to hold whole rows of both.
+             packed_block_stride_alignment=(
+                 math.lcm(self.swa_bytes_per_token, self.compressed_bytes_per_token)
+-                if self.kv_mxfp8
++                if self.kv_mxfp8 and not sm75_kv_records
+                 else None
+             ),
+             bounded_replay=swa_bounded_replay,
+@@ -789,18 +790,21 @@
+                 assert swa_metadata.cache_positions is not None
+                 slot_mapping = swa_metadata.cache_slot_mapping
+                 cache_positions = swa_metadata.cache_positions
+-            torch.ops._C.fused_deepseek_v4_kv_rope_insert(
+-                cache_kv,
+-                cache,
+-                slot_mapping,
+-                cache_positions,
+-                self.rotary_emb.cos_sin_cache,
+-                self.swa_cache_layer.block_size,
+-                self._flashinfer_fp8_kv_scale
+-                if cache.dtype == torch.float8_e4m3fn
+-                else None,
+-                self.kv_mxfp8,
+-            )
++            if getattr(self, "uses_sm75_kv_records", False):
++                self._store_swa_kv(cache_kv, cache_positions, slot_mapping, swa_metadata.block_size)
++            else:
++                torch.ops._C.fused_deepseek_v4_kv_rope_insert(
++                    cache_kv,
++                    cache,
++                    slot_mapping,
++                    cache_positions,
++                    self.rotary_emb.cos_sin_cache,
++                    self.swa_cache_layer.block_size,
++                    self._flashinfer_fp8_kv_scale
++                    if cache.dtype == torch.float8_e4m3fn
++                    else None,
++                    self.kv_mxfp8,
++                )
+         if self.compressor is not None:
+             latent = self.compressor(kv_score, positions)
+             if self.use_pcp and latent is not None:
+@@ -1331,8 +1335,11 @@
+             "fp8_ds_mla",
+             "nvfp4_ds_mla",
+         )
++        sm75_kv_records = getattr(vllm_config.model_config.hf_config, "sm75_sparse_mla", False)
+         page_alignment = (
+-            576 if uses_fp8_ds_mla_layout and not _use_v41_mxfp8_kv_record() else 512
++            576
++            if uses_fp8_ds_mla_layout and not (sm75_kv_records or _use_v41_mxfp8_kv_record())
++            else 512
+         )
+         return MLAAttentionSpec(
+             block_size=self.cache_config.block_size,
+--- a/vllm/models/deepseek_v41/common/engram.py
++++ b/vllm/models/deepseek_v41/common/engram.py
+@@ -360,6 +360,7 @@
+         vllm_config: VllmConfig,
+         layout: EngramLayout,
+         swa_cache_module: nn.Module,
++        gguf_metadata=None,
+     ) -> None:
+         super().__init__()
+         self.layout = layout
+@@ -367,30 +368,44 @@
+         self.lookback_depth: int = layout.max_ngram_size - 1
+ 
+         model_config = vllm_config.model_config
+-        from transformers import AutoTokenizer
+-
+-        tokenizer = AutoTokenizer.from_pretrained(
+-            model_config.tokenizer,
+-            trust_remote_code=model_config.trust_remote_code,
+-            revision=model_config.revision,
+-        )
+-        token_map, vocab_size = build_compressed_token_map(tokenizer)
+-        if vocab_size != layout.compressed_vocab_size:
+-            raise ValueError(
+-                f"Compressed vocab size mismatch: built {vocab_size} from the "
+-                f"tokenizer, config expects {layout.compressed_vocab_size}; "
+-                "every hash multiplier derives from it, so the engram tables "
+-                "would be silently rehashed."
+-            )
+-        self.pad_id = token_map[layout.pad_token_id]
+-        multipliers = compute_hash_multipliers(
+-            layout.layer_ids, layout.max_ngram_size, vocab_size
+-        )
++        if gguf_metadata is None:
++            from transformers import AutoTokenizer
++
++            tokenizer = AutoTokenizer.from_pretrained(
++                model_config.tokenizer,
++                trust_remote_code=model_config.trust_remote_code,
++                revision=model_config.revision,
++            )
++            token_map, vocab_size = build_compressed_token_map(tokenizer)
++            if vocab_size != layout.compressed_vocab_size:
++                raise ValueError(
++                    f"Compressed vocab size mismatch: built {vocab_size} from the "
++                    f"tokenizer, config expects {layout.compressed_vocab_size}; "
++                    "every hash multiplier derives from it, so the engram tables "
++                    "would be silently rehashed."
++                )
++            self.pad_id = token_map[layout.pad_token_id]
++            multipliers = compute_hash_multipliers(
++                layout.layer_ids, layout.max_ngram_size, vocab_size
++            )
++        else:
++            token_map = gguf_metadata.token_map
++            vocab_size = int(token_map.max()) + 1
++            self.pad_id = int(token_map[gguf_metadata.pad_token])
++            multipliers = torch.tensor(gguf_metadata.multipliers)
++            primes = gguf_metadata.vocab_sizes
++            if primes.shape != tuple(layout.offsets.shape):
++                raise ValueError("Engram hash layout does not match the GGUF")
++            primes = primes.reshape(len(layout.layer_ids), layout.max_ngram_size - 1, layout.n_heads)
++            offsets = gguf_metadata.offsets - gguf_metadata.offsets[:, :1]
+         self.register_buffer(
+             "token_map", torch.tensor(token_map, dtype=torch.int32), persistent=False
+         )
+-        self.register_buffer("primes", torch.tensor(layout.primes), persistent=False)
+-        self.register_buffer("offsets", layout.offsets, persistent=False)
++        if gguf_metadata is None:
++            primes = layout.primes
++            offsets = layout.offsets
++        self.register_buffer("primes", torch.tensor(primes), persistent=False)
++        self.register_buffer("offsets", torch.as_tensor(offsets), persistent=False)
+         self.register_buffer("multipliers", multipliers, persistent=False)
+         logger.info(
+             "Built engram token map (%d -> %d ids) for layers %s",
+--- a/vllm/models/deepseek_v41/compressor.py
++++ b/vllm/models/deepseek_v41/compressor.py
+@@ -426,6 +426,14 @@
+         k_cache_metadata = cast(Any, attn_metadata[self.k_cache_prefix])
+         k_cache_layer = self._static_forward_context[self.k_cache_prefix]
+         kv_cache = k_cache_layer.kv_cache
++        if getattr(k_cache_layer, "sparse_indices_use_packed_block_span", True) is False:
++            from vllm.models.deepseek_v41.nvidia.sm75_attention import store_compressed_kv
++
++            store_compressed_kv(
++                latent, positions, rotary_emb, kv_cache,
++                k_cache_metadata.slot_mapping, self.compress_ratio,
++            )
++            return
+         # Plain-row per-tensor fp8 caches (FlashInfer) carry the layer's scale;
+         # fp8_ds_mla and bf16 rows need none.
+         fp8_scale = (
+--- a/vllm/models/deepseek_v41/nvidia/flashinfer_sparse.py
++++ b/vllm/models/deepseek_v41/nvidia/flashinfer_sparse.py
+@@ -410,8 +410,12 @@
+             else None
+         )
+         if cached_sparse is None:
+-            swa_block_span = packed_block_span(swa_k_cache)
+-            compressed_block_span = packed_block_span(compressed_kv_cache)
++            if getattr(self, "sparse_indices_use_packed_block_span", True):
++                swa_block_span = packed_block_span(swa_k_cache)
++                compressed_block_span = packed_block_span(compressed_kv_cache)
++            else:
++                swa_block_span = swa_metadata.block_size
++                compressed_block_span = compressed_block_size
+             sparse_indices, sparse_topk_lens = build_flashinfer_mixed_sparse_indices(
+                 decode_swa_indices,
+                 decode_compressed_indices,
+--- a/vllm/models/deepseek_v41/nvidia/model.py
++++ b/vllm/models/deepseek_v41/nvidia/model.py
+@@ -118,6 +118,7 @@
+     supports_mhc_all_reduce,
+     supports_mhc_overlap,
+ )
++from . import sm75_mhc
+ from .specialized_decode import specialized_decode_config
+ 
+ if typing.TYPE_CHECKING:
+@@ -210,6 +211,21 @@
+     FlashMLA path.
+     """
+     backend = vllm_config.attention_config.backend
++    if getattr(vllm_config.model_config.hf_config, "sm75_sparse_mla", False):
++        if (
++            not current_platform.is_device_capability(75)
++            or vllm_config.model_config.dtype != torch.float16
++            or vllm_config.parallel_config.prefill_context_parallel_size != 1
++            or vllm_config.parallel_config.decode_context_parallel_size != 1
++            or backend is not None
++        ):
++            raise ValueError(
++                "DeepSeek SM75 sparse MLA requires Turing, FP16, PCP=DCP=1, "
++                "and automatic backend selection"
++            )
++        from .sm75_attention import DeepseekV41SM75Attention
++
++        return DeepseekV41SM75Attention
+     if vllm_config.parallel_config.prefill_context_parallel_size > 1:
+         if backend not in (
+             None,
+@@ -343,6 +359,7 @@
+ 
+         config = vllm_config.model_config.hf_config
+         self.hidden_size = config.hidden_size
++        self.sm75_sparse_mla = getattr(config, "sm75_sparse_mla", False)
+         self.mhc_stream = mhc_stream
+         self.fuse_mhc_all_reduce = fuse_mhc_all_reduce
+         self.use_sequence_parallel = _use_sequence_parallel(vllm_config)
+@@ -351,7 +368,12 @@
+         if engram_layout is not None:
+             layer_id = extract_layer_index(prefix)
+             if layer_id in engram_layout.layer_ids:
+-                self.engram = Engram(
++                engram_cls = Engram
++                if getattr(config, "_sm75_engram_checkpoint", None) is not None:
++                    from .sm75_engram import DeepseekV41SM75Engram
++
++                    engram_cls = DeepseekV41SM75Engram
++                self.engram = engram_cls(
+                     config,
+                     vllm_config.quant_config,
+                     engram_layout,
+@@ -389,7 +411,11 @@
+         self.hc_sinkhorn_iters = config.hc_sinkhorn_iters
+         self.hc_eps = config.hc_eps
+         self.hc_post_alpha = 2.0
+-        if vllm_config.kernel_config.enable_jit_warmup and current_platform.is_cuda():
++        if (
++            vllm_config.kernel_config.enable_jit_warmup
++            and current_platform.is_cuda()
++            and not self.sm75_sparse_mla
++        ):
+             from vllm.model_executor.kernels.mhc.tilelang_kernels import (
+                 mhc_fused_post_pre_splits,
+             )
+@@ -534,6 +560,12 @@
+             if mhc_stream is not None
+             else mhc_pre_delayed_tilelang
+         )
++        mhc_shifted = mhc_shifted_post_pre
++        mhc_post = mhc_post_tilelang
++        if self.sm75_sparse_mla:
++            mhc_pre = sm75_mhc.mhc_pre
++            mhc_shifted = sm75_mhc.mhc_shifted_post_pre
++            mhc_post = sm75_mhc.mhc_post
+         # The reference collapses each sublayer's input with the *previous*
+         # sublayer's pre-mix: attention uses the pre-mix carried in (identity
+         # for the first layer), the FFN uses this layer's attention pre-mix.
+@@ -589,7 +621,7 @@
+             assert isinstance(x, torch.Tensor)
+             if self.fuse_mhc_all_reduce:
+                 x = tensor_model_parallel_all_reduce(x)
+-            previous_post = mhc_post_tilelang(x, residual, post_mix, res_mix)
++            previous_post = mhc_post(x, residual, post_mix, res_mix)
+             if capture_previous_aux:
+                 previous_aux = previous_post.mean(dim=1)
+             residual = self.engram(
+@@ -615,7 +647,7 @@
+         else:
+             # The collapse already reads the post-mapped streams, so the mean
+             # aux consumers want comes out of the same kernel.
+-            residual, post_mix, res_mix, x, attn_pre, aux = mhc_shifted_post_pre(
++            residual, post_mix, res_mix, x, attn_pre, aux = mhc_shifted(
+                 x,
+                 residual,
+                 post_mix,
+@@ -649,7 +681,7 @@
+ 
+         if mhc_stream is not None:
+             torch.cuda.current_stream().wait_stream(mhc_stream)
+-        residual, post_mix, res_mix, x, ffn_pre, _ = mhc_shifted_post_pre(
++        residual, post_mix, res_mix, x, ffn_pre, _ = mhc_shifted(
+             x,
+             residual,
+             post_mix,
+@@ -691,7 +723,10 @@
+         the rest of the layer; the replay batch then reruns its rows."""
+         # The replay batch rules out Engram and sequence parallel here.
+         assert self.engram is None and not self.use_sequence_parallel
+-        *_, x, _, _ = mhc_shifted_post_pre(
++        mhc_shifted = (
++            sm75_mhc.mhc_shifted_post_pre if self.sm75_sparse_mla else mhc_shifted_post_pre
++        )
++        *_, x, _, _ = mhc_shifted(
+             x,
+             residual,
+             post_mix,
+@@ -943,7 +978,12 @@
+                 )
+                 swa_cache_module = first_layer.attn.swa_cache_layer
+                 self.engram_hash = NgramHashState(
+-                    vllm_config, self.engram_layout, swa_cache_module
++                    vllm_config, self.engram_layout, swa_cache_module,
++                    gguf_metadata=(
++                        config._sm75_engram_checkpoint.engram_metadata
++                        if getattr(config, "_sm75_engram_checkpoint", None) is not None
++                        else None
++                    ),
+                 )
+                 self.engram_swa_prefix = swa_cache_module.prefix
+ 
+@@ -1180,7 +1220,12 @@
+         # mixes — the mix the reference applies via
+         # ``last_layer.hc_pre(h, pre_mix)`` (v4.1 has no learned hc_head).
+         assert pre_mix is not None
+-        hidden_states = hc_collapse_triton(hidden_states, pre_mix)
++        if getattr(self.config, "sm75_sparse_mla", False):
++            hidden_states = (
++                (hidden_states.float() * pre_mix.unsqueeze(-1)).sum(dim=1)
++            ).to(hidden_states.dtype)
++        else:
++            hidden_states = hc_collapse_triton(hidden_states, pre_mix)
+         hidden_states = self.norm(hidden_states)
+         if self.use_sequence_parallel and self._mtp_hidden_buffer is None:
+             # Without MTP, gather only the collapsed and normalized hidden states.
+@@ -1262,7 +1307,12 @@
+         # The last layer has no successor to fold its post into.
+         if self.fuse_mhc_all_reduce:
+             hidden_states = tensor_model_parallel_all_reduce(hidden_states)
+-        hidden_states = mhc_post_tilelang(hidden_states, residual, post_mix, res_mix)
++        mhc_post = (
++            sm75_mhc.mhc_post
++            if getattr(self.config, "sm75_sparse_mla", False)
++            else mhc_post_tilelang
++        )
++        hidden_states = mhc_post(hidden_states, residual, post_mix, res_mix)
+         if self.end_layer in self.aux_hidden_state_layers:
+             final_aux = hidden_states.mean(dim=1)
+             if self.use_sequence_parallel:
+--- a/vllm/v1/attention/backends/mla/indexer.py
++++ b/vllm/v1/attention/backends/mla/indexer.py
+@@ -1832,7 +1832,11 @@
+ 
+             # DeepGEMM is required for the paged MQA logits on CUDA devices
+             schedule_metadata = self.scheduler_metadata_buffer
+-            if current_platform.is_cuda() and has_deep_gemm():
++            if (
++                current_platform.is_cuda()
++                and has_deep_gemm()
++                and not getattr(self.vllm_config.model_config.hf_config, "sm75_sparse_mla", False)
++            ):
+                 metadata = get_paged_mqa_logits_metadata(
+                     seq_lens,
+                     self.kv_cache_spec.num_states,
+--- a/vllm_gguf_plugin/plugin.py
++++ b/vllm_gguf_plugin/plugin.py
+@@ -150,3 +150,7 @@
+     # Register in the engine and in each spawned worker.
+     from .gguf_qwen4exp_loader import Qwen4ExpGGUFLoader
+     register_model_loader("qwen4exp_gguf")(Qwen4ExpGGUFLoader)
++
++    from .deepseek_v41_loader import DeepseekV41GGUFLoader
++
++    register_model_loader("deepseek_v41_gguf")(DeepseekV41GGUFLoader)
+--- a/vllm_gguf_plugin/quantization/fused_moe.py
++++ b/vllm_gguf_plugin/quantization/fused_moe.py
+@@ -20,6 +20,7 @@
+     FusedMoEMethodBase,
+ )
+ from vllm.model_executor.utils import set_weight_attrs
++from vllm.triton_utils import tl, triton
+ from vllm.utils.torch_utils import direct_register_custom_op
+ 
+ from .. import ops
+@@ -31,6 +32,28 @@
+     _gguf_moe_weight_type_loader,
+ )
+ from .utils import MMQ_QUANT_TYPES, MMVQ_QUANT_TYPES, logger
++
++
++@triton.jit
++def _sum_weighted_routes(
++    values, weights, ids, out, D: tl.constexpr, K: tl.constexpr,
++    WEIGHT_STRIDE: tl.constexpr, ID_STRIDE: tl.constexpr, TILE: tl.constexpr,
++):
++    token = tl.program_id(0)
++    col = tl.program_id(1) * TILE + tl.arange(0, TILE)
++    total = tl.full((TILE,), 0, tl.float32)
++    for route in tl.static_range(K):
++        expert = tl.load(ids + token * ID_STRIDE + route)
++        weight = tl.load(weights + token * WEIGHT_STRIDE + route).to(tl.float32)
++        value = tl.load(
++            values + (token * K + route) * D + col,
++            (col < D) & (expert >= 0),
++            0,
++        ).to(tl.float32)
++        # Match FP16 route weighting before the ordered FP32 sum.
++        weighted = (value * weight).to(tl.float16).to(tl.float32)
++        total += tl.where(expert >= 0, weighted, 0.0)
++    tl.store(out + token * D + col, total, col < D)
+ 
+ 
+ def _fused_moe_gguf(
+@@ -48,10 +71,27 @@
+     tags_w1: torch.Tensor | None = None,
+     cache_w2: torch.Tensor | None = None,
+     tags_w2: torch.Tensor | None = None,
++    swiglu_limit: float | None = None,
+ ) -> torch.Tensor:
+     activation_enum = MoEActivation.from_str(activation)
+ 
++    tiny_sm75_decode = (
++        swiglu_limit is not None
++        and 0 < x.shape[0] <= 2
++        and x.dtype == torch.float16
++        and torch.cuda.get_device_capability(x.device) == (7, 5)
++    )
++
+     def act(inp: torch.Tensor):
++        if tiny_sm75_decode:
++            out = inp.new_empty((*inp.shape[:-1], inp.shape[-1] // 2))
++            torch.ops._C.silu_and_mul_with_clamp(out, inp, swiglu_limit, 1.0, 0.0)
++            return out
++        if swiglu_limit is not None:
++            gate, up = inp.chunk(2, dim=-1)
++            return torch.nn.functional.silu(gate.clamp(max=swiglu_limit)) * up.clamp(
++                -swiglu_limit, swiglu_limit
++            )
+         d = inp.shape[-1] // 2
+         output_shape = inp.shape[:-1] + (d,)
+         out = torch.empty(output_shape, dtype=inp.dtype, device=inp.device)
+@@ -61,7 +101,8 @@
+     from vllm.model_executor.layers.fused_moe.fused_moe import moe_align_block_size
+ 
+     if (
+-        os.environ.get("VLLM_QWEN_AUDIT_GROUPED_PREFILL") == "1"
++        swiglu_limit is None
++        and os.environ.get("VLLM_QWEN_AUDIT_GROUPED_PREFILL") == "1"
+         and x.dtype == torch.float16
+         and x.shape[0] >= 128
+         and torch.cuda.get_device_capability(x.device) == (7, 5)
+@@ -148,6 +189,9 @@
+ 
+         ids_w1 = compact_ids if stage_w1 else topk_ids
+         ids_w2 = compact_ids if stage_w2 else topk_ids
++        if swiglu_limit is not None and not (stage_w1 or stage_w2) and weight_type2 != Q2_COMPACT:
++            # The native MMVQ kernel skips inactive EP slots in both projections.
++            ids_w1 = ids_w2 = topk_ids.masked_fill(inactive_routes, -1)
+         out = ops.ggml_moe_a8_vec(x, w1, ids_w1, top_k, weight_type, N, num_tokens)
+         out = act(out)
+ 
+@@ -157,6 +201,20 @@
+             out = ops.ggml_moe_a8_vec(
+                 out, w2, ids_w2, 1, weight_type2, w2.shape[1], num_tokens * top_k
+             )
++        if (
++            tiny_sm75_decode
++            and not (stage_w1 or stage_w2)
++            and weight_type2 != Q2_COMPACT
++            and topk_weights.stride(1) == ids_w2.stride(1) == 1
++            and out.is_contiguous()
++        ):
++            d = w2.shape[1]
++            tile = 128
++            _sum_weighted_routes[(num_tokens, triton.cdiv(d, tile))](
++                out, topk_weights, ids_w2, out_hidden_states, d, top_k,
++                topk_weights.stride(0), ids_w2.stride(0), tile, num_warps=4,
++            )
++            return out_hidden_states
+         out = out.reshape(num_tokens, top_k, w2.shape[1]).mul_(
+             topk_weights.view(num_tokens, top_k, 1)
+         )
+@@ -203,6 +261,7 @@
+     tags_w1: torch.Tensor | None = None,
+     cache_w2: torch.Tensor | None = None,
+     tags_w2: torch.Tensor | None = None,
++    swiglu_limit: float | None = None,
+ ) -> torch.Tensor:
+     del w1, w2, topk_weights, topk_ids, weight_type, weight_type2, activation
+     return torch.empty_like(x)
+--- a/vllm/model_executor/layers/sparse_attn_indexer.py
++++ b/vllm/model_executor/layers/sparse_attn_indexer.py
+@@ -561,6 +561,7 @@
+     topk_backend: str = "auto",
+     logits_dtype: torch.dtype = torch.float32,
+     dcp_direct_topk_max_rows: int = 0,
++    sm75_deepseek_v41: bool = False,
+ ) -> torch.Tensor:
+     # careful! this will be None in dummy run
+     forward_context = get_forward_context()
+@@ -583,6 +584,12 @@
+         full_context=use_pcp or dcp_world_size == 1,
+         candidate_selection=candidate_blocks is not None,
+     )
++
++    if sm75_deepseek_v41:
++        from vllm.models.deepseek_v41.nvidia.sparse_mla_sm75 import (
++            index_scores,
++            sort_topk_indices,
++        )
+ 
+     # DeepSelect ranks BF16 decode logits directly; other top-k backends and
+     # the DCP merge read an FP32 copy.
+@@ -795,11 +802,23 @@
+                 gather_specs.extend(
+                     _gather_workspace_shapes(rows, head_dim, fp8_dtype, use_fp4_cache)
+                 )
+-        k_quant_full, k_scale_full, *gather_bufs = workspace_manager.get_simultaneous(
+-            values_spec,
+-            scales_spec,
+-            *gather_specs,
+-        )
++        if sm75_deepseek_v41:
++            # SM75 skips the indexer during profiling. Allocate prefill scratch
++            # for this batch without growing the workspace locked after capture.
++            assert not gather_specs
++            k_quant_full = torch.empty(
++                values_spec[0], dtype=values_spec[1], device=q_quant.device
++            )
++            k_scale_full = torch.empty(
++                scales_spec[0], dtype=scales_spec[1], device=q_quant.device
++            )
++            gather_bufs = []
++        else:
++            k_quant_full, k_scale_full, *gather_bufs = workspace_manager.get_simultaneous(
++                values_spec,
++                scales_spec,
++                *gather_specs,
++            )
+         # Under ShardQ the chunks index the shardq_gather_indices tokens.
+         prefill_q, prefill_q_scale, prefill_weights = q_quant, q_scale, weights
+         if (indices := prefill_metadata.shardq_gather_indices) is not None:
+@@ -911,22 +930,30 @@
+                         row_starts = cu_seqlen_ks[rows]
+                         row_ends = cu_seqlen_ke[rows]
+                     else:
+-                        q_scale_rows, chunk_weights = mqa_logits_mx_inputs(
+-                            q_slice_cast[rows],
+-                            q_scale_slice[rows] if q_scale_slice is not None else None,
+-                            prefill_weights[tokens],
+-                            logits_dtype,
+-                        )
+-                        row_ends = cu_seqlen_ke[rows] - cu_seqlen_ks[rows]
+-                        logits = fp8_fp4_mqa_logits(
+-                            (q_slice_cast[rows], q_scale_rows),
+-                            (k_quant_cast, k_scale_cast),
+-                            chunk_weights,
+-                            cu_seqlen_ks[rows],
+-                            cu_seqlen_ke[rows],
+-                            chunk.max_seqlen_k,
+-                            logits_dtype=logits_dtype,
+-                        )
++                        if sm75_deepseek_v41:
++                            logits = index_scores(
++                                q_slice_cast[rows], k_quant_cast, prefill_weights[tokens],
++                                cu_seqlen_ke[rows].contiguous(), chunk.max_seqlen_k,
++                                starts=cu_seqlen_ks[rows], scales=k_scale_cast,
++                            )
++                            row_ends = cu_seqlen_ke[rows] - cu_seqlen_ks[rows]
++                        else:
++                            q_scale_rows, chunk_weights = mqa_logits_mx_inputs(
++                                q_slice_cast[rows],
++                                q_scale_slice[rows] if q_scale_slice is not None else None,
++                                prefill_weights[tokens],
++                                logits_dtype,
++                            )
++                            row_ends = cu_seqlen_ke[rows] - cu_seqlen_ks[rows]
++                            logits = fp8_fp4_mqa_logits(
++                                (q_slice_cast[rows], q_scale_rows),
++                                (k_quant_cast, k_scale_cast),
++                                chunk_weights,
++                                cu_seqlen_ks[rows],
++                                cu_seqlen_ke[rows],
++                                chunk.max_seqlen_k,
++                                logits_dtype=logits_dtype,
++                            )
+                         # DeepSelect ranks the bf16 logits in place of their exact
+                         # fp32 copy; fp32 logits keep the per-row top-k.
+                         use_deep_select = (
+@@ -1121,6 +1148,13 @@
+                 decode_metadata.schedule_metadata,
+                 max_model_len,
+             )
++        elif sm75_deepseek_v41:
++            logits = index_scores(
++                padded_q_quant_cast.flatten(0, 1), kv_cache,
++                weights[:num_padded_tokens], seq_lens.reshape(-1).contiguous(),
++                attn_metadata_narrowed.max_seq_len,
++                block_table=decode_metadata.block_table, next_n=next_n,
++            )
+         else:
+             padded_q_scale, decode_weights = mqa_logits_mx_inputs(
+                 padded_q_quant_cast,
+@@ -1216,6 +1250,11 @@
+                 topk_indices
+             )
+ 
++    if sm75_deepseek_v41:
++        # The selector can emit the same set in different orders. Sparse
++        # softmax and value accumulation need a consistent order.
++        sort_topk_indices(topk_indices_buffer[: hidden_states.shape[0], :topk_tokens])
++
+     return topk_indices_buffer
+ 
+ 
+@@ -1249,6 +1288,7 @@
+     topk_backend: str = "auto",
+     logits_dtype: torch.dtype = torch.float32,
+     dcp_direct_topk_max_rows: int = 0,
++    sm75_deepseek_v41: bool = False,
+ ) -> torch.Tensor:
+     return topk_indices_buffer
+ 
+@@ -1319,6 +1359,12 @@
+         # than threading them through per-step metadata.
+         vllm_config = get_current_vllm_config()
+         parallel_config = vllm_config.parallel_config
++        self.sm75_deepseek_v41 = (
++            current_platform.is_device_capability(75)
++            and skip_k_cache_insert
++            and not use_fp4_cache
++            and getattr(vllm_config.model_config.hf_config, "sm75_sparse_mla", False)
++        )
+         self.topk_backend = vllm_config.kernel_config.sparse_indexer_topk_backend
+         self.logits_dtype = STR_DTYPE_TO_TORCH_DTYPE[
+             vllm_config.attention_config.resolve_indexer_logits_dtype("float32")
+@@ -1346,7 +1392,7 @@
+             )
+             if workspace is not None:
+                 self.dcp_direct_topk_max_rows = max_rows
+-        if current_platform.is_cuda() and not has_deep_gemm():
++        if current_platform.is_cuda() and not self.sm75_deepseek_v41 and not has_deep_gemm():
+             raise RuntimeError(
+                 "Sparse Attention Indexer CUDA op requires DeepGEMM support in "
+                 "the current vLLM environment."
+@@ -1440,6 +1486,7 @@
+             topk_backend=self.topk_backend,
+             logits_dtype=self.logits_dtype,
+             dcp_direct_topk_max_rows=self.dcp_direct_topk_max_rows,
++            sm75_deepseek_v41=self.sm75_deepseek_v41,
+         )
+ 
+    def forward_xpu(
+--- a/vllm/distributed/device_communicators/cuda_communicator.py
++++ b/vllm/distributed/device_communicators/cuda_communicator.py
+@@ -123,6 +123,12 @@
+ 
+         # cuMem graph buffers cannot be IPC-registered; capture copies them instead.
+         config = get_current_vllm_config_or_none()
++        self.sm75_deepseek_fp32_tp = (
++            unique_name.split(":")[0] == "tp"
++            and config is not None
++            and config.model_config is not None
++            and getattr(config.model_config.hf_config, "sm75_sparse_mla", False)
++        )
+         register = config is None or not config.use_cumem_cudagraph_pool
+ 
+         if use_torch_symm_mem and current_platform.is_cuda():
+@@ -389,6 +395,11 @@
+     def all_reduce(self, input_):
++        # FP16 NCCL reduction can round identical token rows differently
++        # when the collective assigns them different ring positions.
++        if self.sm75_deepseek_fp32_tp and input_.dtype == torch.float16:
++            return self.all_reduce(input_.float()).to(input_.dtype)
++
+         fi_ar_comm = self.fi_ar_comm
+         use_fi_ar = (
+             fi_ar_comm is not None
+             and not fi_ar_comm.disabled
+             and fi_ar_comm.should_use_fi_ar(input_)

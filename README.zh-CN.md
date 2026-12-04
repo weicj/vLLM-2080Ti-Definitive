@@ -17,7 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-当前版本为 `v0.3.1`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
+当前版本为 `v0.3.2`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
 `vllm/vllm-openai:v0.34.0`。 [上游发行版](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
@@ -93,6 +93,10 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 所有表格均使用 DFlash2（`n=7`），在草稿持续高接受率的合成输入下测得。真实任务中
 草稿接受率下降时，解码吞吐可能低于表中结果。
 
+### DeepSeek V4.1 Flash 1017 Coder GGUF
+
+8 × T10 的原生 vLLM 实验档通过 **2 × 1M** 启动容量检查，最长测速输入为 32K。单路 4K/128 使用默认 AR 时测得 **1,085.71 / 40.31 tok/s**，使用 DSpark `n=7` 实验配置时测得 **579.32 / 69.98 tok/s**。 [DeepSeek Profile](profiles/8xT10/deepseek-v41-flash-1017/README.zh-CN.md) · [性能审计](docs/deepseek-v41-sm75-performance-audit.zh-CN.md)
+
 ## 🚀 构建与启动
 
 1. 克隆 0.3.x 分支并构建 Docker 镜像。
@@ -112,7 +116,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
    Docker 构建使用官方镜像提供的 Torch 和 CUDA，
    [镜像配置](PROJECT_RELEASE.env) 用 digest 锁定官方 linux/amd64 镜像。
-   构建时应用 SM75 补丁、编译 FlashQLA，并在同一镜像中加入 Inkling 2 Mini 和 Qwen Flash Next 支持。
+   构建时应用 SM75 补丁、编译 FlashQLA，并在同一镜像中加入 Inkling 2 Mini、Qwen Flash Next 和 DeepSeek V4.1 Coder 支持。
 
    构建镜像需要启用 BuildKit 的 Docker 和 Buildx 插件。运行镜像需要
    NVIDIA Container Toolkit 和兼容 CUDA 13.0 的 NVIDIA 驱动。

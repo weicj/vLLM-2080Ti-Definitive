@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.1` on branch `0.3.x`, based on the official
+Current version is `v0.3.2` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
@@ -99,6 +99,10 @@ reports aggregate throughput over the shared decode window. All results use
 DFlash2 (`n=7`) with synthetic inputs that sustain high draft acceptance.
 Decode throughput can be lower on real tasks with lower draft acceptance.
 
+### DeepSeek V4.1 Flash 1017 Coder GGUF
+
+The experimental native vLLM profile on 8 × T10 passed the **2 × 1M** startup capacity check, with benchmark prompts up to 32K. Single-stream 4K/128 prefill / decode measured **1,085.71 / 40.31 tok/s** with the default AR setup and **579.32 / 69.98 tok/s** with the experimental DSpark `n=7` setup. [DeepSeek Profile](profiles/8xT10/deepseek-v41-flash-1017/README.md) · [Performance audit (Chinese)](docs/deepseek-v41-sm75-performance-audit.zh-CN.md)
+
 ## 🚀 Build And Launch
 
 1. Clone the 0.3.x branch and build the Docker image.
@@ -121,7 +125,7 @@ Decode throughput can be lower on real tasks with lower draft acceptance.
    image. The
    [image lock](PROJECT_RELEASE.env) pins the official linux/amd64 image by
    digest. The build applies the SM75 patches, compiles FlashQLA, and includes
-   Inkling 2 Mini and Qwen Flash Next support.
+   Inkling 2 Mini, Qwen Flash Next, and DeepSeek V4.1 Coder support.
 
    Building the image requires Docker with BuildKit and the Buildx plugin.
    Running it requires NVIDIA Container Toolkit and a host driver compatible

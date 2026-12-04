@@ -1,0 +1,225 @@
+--- a/vllm/models/deepseek_v41/nvidia/model.py
++++ b/vllm/models/deepseek_v41/nvidia/model.py
+@@ -562,6 +562,12 @@
+         )
+         mhc_shifted = mhc_shifted_post_pre
+         mhc_post = mhc_post_tilelang
++        sm75_capture = (
++            self.sm75_sparse_mla
++            and self.mhc_stream is not None
++            and 0 < positions.shape[0] <= 2
++            and torch.cuda.is_current_stream_capturing()
++        )
+         if self.sm75_sparse_mla:
+             mhc_pre = sm75_mhc.mhc_pre
+             mhc_shifted = sm75_mhc.mhc_shifted_post_pre
+@@ -645,6 +651,10 @@
+                 norm_eps=self.attn_norm.variance_epsilon,
+             )
+         else:
++            if sm75_capture and self.attn.indexer is None:
++                descriptor = get_forward_context().batch_descriptor
++                if descriptor is not None and descriptor.uniform:
++                    mhc_stream = self.mhc_stream
+             # The collapse already reads the post-mapped streams, so the mean
+             # aux consumers want comes out of the same kernel.
+             residual, post_mix, res_mix, x, attn_pre, aux = mhc_shifted(
+@@ -681,6 +691,8 @@
+ 
+         if mhc_stream is not None:
+             torch.cuda.current_stream().wait_stream(mhc_stream)
++        if sm75_capture:
++            mhc_stream = self.mhc_stream
+         residual, post_mix, res_mix, x, ffn_pre, _ = mhc_shifted(
+             x,
+             residual,
+@@ -809,6 +821,8 @@
+         self.fuse_mhc_all_reduce = mhc_stream is not None and supports_mhc_all_reduce(
+             vllm_config
+         )
++        if getattr(config, "sm75_sparse_mla", False) and not self.parallel_config.use_ubatching:
++            mhc_stream = torch.cuda.Stream()
+         if self.fuse_mhc_all_reduce:
+             init_mhc_all_reduce(vllm_config)
+ 
+@@ -1113,12 +1127,21 @@
+                     gathered_hashes = gather_engram_hashes(
+                         engram_hashes, dp_shared_memory=self.engram_dp_shared_memory
+                     )
+-                    for layer in islice(self.layers, self.start_layer, self.end_layer):
+-                        engram = getattr(layer, "engram", None)
+-                        if engram is not None:
+-                            engram.prepare_embeddings(
+-                                gathered_hashes[:, engram.layer_hash_index]
+-                            )
++                    if getattr(self.config, "sm75_sparse_mla", False) and 0 < gathered_hashes.shape[0] <= 2:
++                        from .sm75_engram import prepare_sm75_engram_decode
++
++                        engrams = tuple(
++                            layer.engram for layer in islice(self.layers, self.start_layer, self.end_layer)
++                            if getattr(layer, "engram", None) is not None
++                        )
++                        prepare_sm75_engram_decode(gathered_hashes, engrams)
++                    else:
++                        for layer in islice(self.layers, self.start_layer, self.end_layer):
++                            engram = getattr(layer, "engram", None)
++                            if engram is not None:
++                                engram.prepare_embeddings(
++                                    gathered_hashes[:, engram.layer_hash_index]
++                                )
+ 
+         full_num_tokens = positions.shape[0]
+         if self.use_sequence_parallel:
+--- a/vllm/v1/worker/gpu/cudagraph_utils.py
++++ b/vllm/v1/worker/gpu/cudagraph_utils.py
+@@ -286,6 +286,15 @@
+             desc, num_ubatches=num_ubatches, uniform_token_count=uniform_token_count
+         )
+ 
++    def sm75_piecewise_decode(self, desc: BatchExecutionDescriptor) -> bool:
++        return (
++            self.use_breakable_cg
++            and desc.cg_mode == CUDAGraphMode.PIECEWISE
++            and desc.uniform_token_count == 1
++            and desc.num_tokens in (1, 2)
++            and getattr(self.vllm_config.model_config.hf_config, "sm75_sparse_mla", False)
++        )
++
+     def _init_candidates(self) -> None:
+         """Build the descriptors to capture and the dispatch tables."""
+         if self.cudagraph_mode == CUDAGraphMode.NONE:
+@@ -328,6 +337,20 @@
+                         num_active_loras=num_active_loras,
+                     )
+                 )
++        elif self.use_breakable_cg and self.cudagraph_mode == CUDAGraphMode.PIECEWISE and (
++            getattr(self.vllm_config.model_config.hf_config, "sm75_sparse_mla", False)
++            and self.vllm_config.parallel_config.data_parallel_size == 1
++            and self.vllm_config.speculative_config is None
++        ):
++            for n, lora in product(prefill_sizes, self.lora_capture_cases):
++                if 0 < n <= min(2, self.max_num_reqs):
++                    decode_descs.append(BatchExecutionDescriptor(
++                        cg_mode=CUDAGraphMode.PIECEWISE,
++                        num_tokens=n,
++                        num_reqs=n,
++                        uniform_token_count=1,
++                        num_active_loras=lora,
++                    ))
+         elif capture_decode:
+             # Attention backends size CUDA graph buffers and pick graph-compatible
+             # paths by the recorded max (e.g. FA3 max_num_splits, FlashInfer's
+@@ -574,7 +597,24 @@
+         """
+         effective_loras = self._resolve_effective_loras(num_active_loras)
+         if self._graphs_captured and num_tokens > 0:
+-            candidates = self._candidates.get((num_tokens, effective_loras), [])
++            capture_tokens = num_tokens
++            spec = self.vllm_config.speculative_config
++            if (
++                max_query_len is not None
++                and max_query_len <= self.decode_query_len
++                and spec is not None
++                and spec.use_dspark()
++                and self.cudagraph_mode == CUDAGraphMode.PIECEWISE
++                and self.use_breakable_cg
++                and getattr(self.vllm_config.model_config.hf_config, "sm75_sparse_mla", False)
++            ):
++                # Keep the target verification batch shape for this request
++                # count when fewer drafts are available. SM75 kernels can
++                # round differently when the batch crosses a tile boundary.
++                capture_tokens = num_reqs * self.decode_query_len
++            candidates = self._candidates.get((capture_tokens, effective_loras), [])
++            if capture_tokens != num_tokens and not candidates:
++                candidates = self._candidates.get((num_tokens, effective_loras), [])
+             if uniform_token_count is not None:
+                 decode_descs = self._decode_descs.get(
+                     (uniform_token_count, effective_loras, num_ubatches), []
+@@ -800,7 +840,8 @@
+                 block_tables,
+                 attn_groups,
+                 kv_cache_config,
+-                full_cudagraph=desc.cg_mode == CUDAGraphMode.FULL,
++                full_cudagraph=(desc.cg_mode == CUDAGraphMode.FULL
++                                or self.sm75_piecewise_decode(desc)),
+                 max_query_len=desc.max_query_len or desc.uniform_token_count,
+                 pcp_manager=pcp_manager,
+             )
+@@ -814,8 +855,11 @@
+             def forward_fn(cg_mode: CUDAGraphMode) -> None:
+                 batch_descriptor = None
+                 if cg_mode == CUDAGraphMode.PIECEWISE:
++                    uniform = self.sm75_piecewise_decode(desc)
+                     batch_descriptor = BatchDescriptor(
+                         num_tokens=num_tokens,
++                        num_reqs=desc.num_reqs if uniform else None,
++                        uniform=uniform,
+                         num_active_loras=desc.num_active_loras,
+                     )
+                 with set_forward_context(
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -2005,6 +2005,10 @@
+                 num_reqs_padded=input_batch.num_reqs_after_padding,
+             )
+ 
++        sm75_decode_graph = (
++            self.cudagraph_manager is not None
++            and self.cudagraph_manager.sm75_piecewise_decode(batch_desc)
++        )
+         attn_metadata = None
+         slot_mappings_by_layer = None
+         ubatch_state: UBatchState | None = None
+@@ -2037,7 +2041,7 @@
+                 ]
+             attn_metadata = self.model_state.prepare_attn(
+                 input_batch,
+-                batch_desc.cg_mode,
++                CUDAGraphMode.FULL if sm75_decode_graph else batch_desc.cg_mode,
+                 block_tables,
+                 slot_mappings,
+                 attn_groups,
+@@ -2045,7 +2049,9 @@
+                 # FULL replay reads capture-time metadata buffers. Re-stage them
+                 # from the zeroed dummy block tables instead of retaining state
+                 # indices from the previous real batch.
+-                for_capture=dummy_run and batch_desc.cg_mode == CUDAGraphMode.FULL,
++                for_capture=dummy_run and (
++                    batch_desc.cg_mode == CUDAGraphMode.FULL or sm75_decode_graph
++                ),
+             )
+ 
+         input_ids = input_batch.input_ids
+@@ -2132,6 +2138,8 @@
+             # For piecewise and eager mode, just call model().
+             batch_descriptor = BatchDescriptor(
+                 num_tokens=input_batch.num_tokens_after_padding,
++                num_reqs=batch_desc.num_reqs if sm75_decode_graph else None,
++                uniform=sm75_decode_graph,
+                 num_active_loras=batch_desc.num_active_loras,
+             )
+ 
+--- a/vllm_gguf_plugin/quantization/fused_moe.py
++++ b/vllm_gguf_plugin/quantization/fused_moe.py
+@@ -192,8 +192,19 @@
+         if swiglu_limit is not None and not (stage_w1 or stage_w2) and weight_type2 != Q2_COMPACT:
+             # The native MMVQ kernel skips inactive EP slots in both projections.
+             ids_w1 = ids_w2 = topk_ids.masked_fill(inactive_routes, -1)
+-        out = ops.ggml_moe_a8_vec(x, w1, ids_w1, top_k, weight_type, N, num_tokens)
+-        out = act(out)
++        if (
++            tiny_sm75_decode and num_tokens == 1 and x.shape[1] == 5120
++            and N == 4608 and top_k == 6 and ids_w1.dtype == torch.int32
++            and weight_type in (16, 17, 29)
++            and not (stage_w1 or stage_w2)
++            and all(t.is_contiguous() for t in (x, w1, ids_w1))
++        ):
++            from .sm75_gate_up import gate_up
++
++            out = gate_up(x, w1, ids_w1, weight_type, N // 2, swiglu_limit)
++        else:
++            out = ops.ggml_moe_a8_vec(x, w1, ids_w1, top_k, weight_type, N, num_tokens)
++            out = act(out)
+ 
+         if weight_type2 == Q2_COMPACT:
+             out = compact_down(out, w2, ids_w2)

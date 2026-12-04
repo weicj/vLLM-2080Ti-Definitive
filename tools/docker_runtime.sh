@@ -57,8 +57,15 @@ docker_server_options() {
   local -a indices=() uuids=()
   docker_runtime_options || return 1
   if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
-    local compact_kv=1
-    if [[ "$FLASH_NEXT_ROUTE" == gguf && ! "${GGUF_QSA_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
+    local compact_kv=1 expandable_segments=True
+    if (( ${PP_SIZE:-1} > 1 )); then
+      compact_kv=0
+      # CUDA graph buffers must be exportable through the custom AR legacy
+      # CUDA IPC API. Expandable segments use VMM allocations.
+      expandable_segments=False
+    fi
+    if [[ "$(current_prefix_cache_label)" == enabled ]] ||
+       [[ "$FLASH_NEXT_ROUTE" == gguf && ! "${GGUF_QSA_CPU_GIB:-0}" =~ ^0+([.]0+)?$ ]]; then
       compact_kv=0
     fi
     DOCKER_RUNTIME_OPTIONS+=(
@@ -67,9 +74,13 @@ docker_server_options() {
       --env VLLM_WORKER_MULTIPROC_METHOD=spawn
       --env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32
       --env "VLLM_QWEN_AUDIT_COMPACT_KV=$compact_kv"
-      --env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+      --env "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:$expandable_segments"
+      --env "VLLM_ENGINE_READY_TIMEOUT_S=${VLLM_ENGINE_READY_TIMEOUT_S:-${START_TIMEOUT:-900}}"
     )
-    if [[ "${NCCL_P2P_DISABLE:-0}" != 1 && ! -v VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC ]]; then
+    if [[ "${NCCL_P2P_DISABLE:-0}" != 1 &&
+          "${CUSTOM_ALL_REDUCE_MODE:-}" != off &&
+          "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
+          ! -v VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC ]]; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
     fi
     if [[ "$FLASH_NEXT_ROUTE" == gguf ]]; then
@@ -81,6 +92,23 @@ docker_server_options() {
       if [[ "$(dirname -- "$GGUF_MM_PROJ")" != "$(dirname -- "$GGUF_FILE")" ]]; then
         docker_runtime_mount "$GGUF_MM_PROJ" readonly || return 1
       fi
+    fi
+  fi
+  if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+    local shard_dir index shard resolved
+    shard_dir=$(dirname -- "$GGUF_FILE")
+    docker_runtime_mount "$shard_dir" readonly || return 1
+    for index in 00001 00002 00003 00004 00005 00006; do
+      shard=${GGUF_FILE%-00001-of-00006.gguf}-$index-of-00006.gguf
+      resolved=$(realpath -e -- "$shard") || return 1
+      if [[ "$resolved" != "$shard_dir/"* ]]; then
+        docker_runtime_mount "$resolved" readonly || return 1
+      fi
+    done
+    DOCKER_RUNTIME_OPTIONS+=(--env OMP_NUM_THREADS=1 --env OPENBLAS_NUM_THREADS=1
+      --env VLLM_USE_FLASHINFER_SAMPLER=0)
+    if [[ ! -v NCCL_P2P_LEVEL && "${NCCL_P2P_DISABLE:-0}" != 1 ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env NCCL_P2P_LEVEL=PHB)
     fi
   fi
   layout=${VLLM_KV_CACHE_LAYOUT:-}
@@ -138,6 +166,16 @@ docker_server_options() {
   draft=$(effective_speculative_model)
   if [[ -n "$draft" && -d "$draft" && "$draft" != "$MODEL_DIR" ]]; then
     docker_runtime_mount "$draft" readonly || return 1
+    if [[ "${MODEL_FAMILY:-}" == deepseek_v41 && "$(effective_speculative_method)" == dspark ]]; then
+      local draft_root resolved_draft_file
+      draft_root=$(realpath -e -- "$draft") || return 1
+      for file in config.json dspark.json dspark.bin; do
+        resolved_draft_file=$(realpath -e -- "$draft/$file") || return 1
+        if [[ "$resolved_draft_file" != "$draft_root/"* ]]; then
+          docker_runtime_mount "$resolved_draft_file" readonly || return 1
+        fi
+      done
+    fi
   fi
   for file in "${CHAT_TEMPLATE_FILE:-}" "${TOOL_PARSER_PLUGIN:-}" "${GENERATION_CONFIG:-}"; do
     if [[ -n "$file" && -e "$file" ]]; then
@@ -146,6 +184,68 @@ docker_server_options() {
   done
   if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
     docker_runtime_mount "$KV_DISK_CACHE_DIR" || return 1
+  fi
+}
+
+docker_check_gpu_peers() {
+  local tp=${TP_SIZE:-1} pp=${PP_SIZE:-1} log_file=$1 peer_status
+  ((tp * pp > 1)) || return 0
+
+  DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SKIP_P2P_CHECK=0)
+  if [[ "${NCCL_P2P_DISABLE:-0}" != 1 ]]; then
+    echo "Checking GPU peer access for TP${tp} x PP${pp}..."
+    if timeout 180 "$VLLM_DOCKER_COMMAND" run --rm -i "${DOCKER_RUNTIME_OPTIONS[@]}" \
+        --entrypoint python3 "$VLLM_DOCKER_IMAGE" - "$tp" "$pp" >>"$log_file" 2>&1 <<'PY'
+import itertools
+import sys
+
+import torch
+from vllm.distributed.device_communicators.all_reduce_utils import gpu_p2p_access_check
+
+tp, pp = map(int, sys.argv[1:])
+if torch.cuda.device_count() != tp * pp:
+    raise RuntimeError("CUDA device count does not match the TP/PP layout")
+
+tp_pairs = []
+pp_pairs = []
+for stage in range(pp):
+    first = stage * tp
+    tp_pairs.extend(itertools.permutations(range(first, first + tp), 2))
+    if stage + 1 < pp:
+        for rank in range(first, first + tp):
+            pp_pairs.extend(((rank, rank + tp), (rank + tp, rank)))
+
+failed_tp = [(src, dst) for src, dst in tp_pairs if not gpu_p2p_access_check(src, dst)]
+failed_pp = [(src, dst) for src, dst in pp_pairs if not gpu_p2p_access_check(src, dst)]
+if failed_tp:
+    print("Unavailable TP CUDA IPC pairs (local GPU indices):", failed_tp, flush=True)
+if failed_pp:
+    print("Unavailable PP CUDA IPC pairs (local GPU indices):", failed_pp, flush=True)
+if failed_tp:
+    sys.exit(1)
+if failed_pp:
+    sys.exit(2)
+print("GPU peer access verified for all TP and adjacent PP pairs.", flush=True)
+PY
+    then
+      return 0
+    else
+      peer_status=$?
+    fi
+    if [[ "$peer_status" == 2 ]]; then
+      echo "Pipeline peer access check failed. Using NCCL shared memory and keeping TP custom all-reduce available."
+      DOCKER_RUNTIME_OPTIONS+=(--env NCCL_P2P_DISABLE=1 --env NCCL_SHM_DISABLE=0)
+      return 0
+    fi
+    echo "GPU peer access check failed. Using NCCL shared-memory transport."
+  fi
+  DOCKER_RUNTIME_OPTIONS+=(--env NCCL_P2P_DISABLE=1
+    --env NCCL_SHM_DISABLE=0
+    --env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0
+    --env VLLM_ALLREDUCE_USE_FLASHINFER=0
+    --env VLLM_ALLREDUCE_USE_SYMM_MEM=0)
+  if [[ " ${VLLM_ARGS[*]} " != *" --disable-custom-all-reduce "* ]]; then
+    VLLM_ARGS+=(--disable-custom-all-reduce)
   fi
 }
 

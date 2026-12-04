@@ -73,11 +73,23 @@ ADD --checksum=sha256:b4279f2919c30a98e523b5527c6c62367e66f23ca59486abacf8523c7f
 FROM runtime AS gguf-wheel
 ARG MAX_JOBS
 RUN --mount=type=bind,from=gguf-sources,source=/plugin.tar.gz,target=/tmp/plugin.tar.gz \
+    --mount=type=bind,source=docker/sm75/qwen-flash/gguf/gguf_mmvq_skip_inactive.patch,target=/tmp/gguf-mmvq.patch \
+    --mount=type=bind,source=docker/sm75/qwen-flash/gguf/gguf_sm75_iq2_dp4a.patch,target=/tmp/gguf-iq2-dp4a.patch \
     set -eux; \
     mkdir /tmp/gguf-plugin; \
     tar -xf /tmp/plugin.tar.gz --strip-components=1 -C /tmp/gguf-plugin; \
+    patch --directory=/tmp/gguf-plugin --strip=1 --batch --forward --fuzz=0 < /tmp/gguf-mmvq.patch; \
+    patch --directory=/tmp/gguf-plugin --strip=1 --batch --forward --fuzz=0 < /tmp/gguf-iq2-dp4a.patch; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" \
         python3 -m pip wheel --no-deps --no-build-isolation -w /wheels /tmp/gguf-plugin
+
+RUN --mount=type=bind,source=docker/sm75/deepseek-v41/sm75_gate_up.cu,target=/tmp/sm75_gate_up.cu \
+    set -eux; \
+    torch_include=$(python3 -c 'import importlib.util as u, pathlib as p; print(p.Path(u.find_spec("torch").origin).parent / "include")'); \
+    gguf_csrc=/tmp/gguf-plugin/vllm_gguf_plugin/csrc; \
+    nvcc -O3 -std=c++17 -arch=sm_75 -shared -Xcompiler -fPIC \
+        -I"$torch_include" -I"$gguf_csrc" -I"$gguf_csrc/gguf" \
+        /tmp/sm75_gate_up.cu -o /wheels/_sm75_gate_up.so
 
 FROM inkling-runtime
 LABEL io.github.weicj.vllm.gguf-plugin-source="https://github.com/vllm-project/vllm-gguf-plugin/tree/497542d12327a67f806345438238ea702cadd824"
@@ -90,3 +102,22 @@ RUN --mount=type=bind,from=gguf-wheel,source=/wheels,target=/wheels \
     install -m 0644 /flash-next/kv_spill.py "$site/vllm/v1/worker/gguf_kv_spill.py"; \
     bash /flash-next/install-gguf.sh "$site" /wheels/*.whl; \
     python3 -m compileall -q "$site/vllm/models/qwen4_exp" "$site/vllm_gguf_plugin" "$site/vllm_sm75_flash_next.py"
+
+RUN --mount=type=bind,source=docker/sm75/deepseek-v41,target=/deepseek-v41 \
+    --mount=type=bind,from=gguf-wheel,source=/wheels/_sm75_gate_up.so,target=/tmp/_sm75_gate_up.so \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /deepseek-v41/runtime.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /deepseek-v41/performance.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /deepseek-v41/prefix-cache.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /deepseek-v41/dspark.patch; \
+    install -m 0644 /deepseek-v41/checkpoint.py "$site/vllm_gguf_plugin/deepseek_v41_checkpoint.py"; \
+    install -m 0644 /deepseek-v41/loader.py "$site/vllm_gguf_plugin/deepseek_v41_loader.py"; \
+    install -m 0644 /deepseek-v41/sm75_gate_up.py "$site/vllm_gguf_plugin/quantization/sm75_gate_up.py"; \
+    install -m 0644 /tmp/_sm75_gate_up.so "$site/vllm_gguf_plugin/quantization/_sm75_gate_up.so"; \
+    for module in sm75_attention sm75_engram sm75_mhc sm75_rope sparse_mla_sm75 sparse_mla_prefill sparse_index_prefill sparse_index_decode; do \
+        install -m 0644 "/deepseek-v41/$module.py" "$site/vllm/models/deepseek_v41/nvidia/"; \
+    done; \
+    python3 -m compileall -q "$site/vllm/models/deepseek_v41" \
+        "$site/vllm_gguf_plugin/deepseek_v41_checkpoint.py" "$site/vllm_gguf_plugin/deepseek_v41_loader.py" \
+        "$site/vllm_gguf_plugin/quantization/sm75_gate_up.py"

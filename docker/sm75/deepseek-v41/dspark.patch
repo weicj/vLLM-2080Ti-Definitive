@@ -1,0 +1,80 @@
+--- a/vllm/models/deepseek_v41/nvidia/dspark.py
++++ b/vllm/models/deepseek_v41/nvidia/dspark.py
+@@ -61,6 +61,7 @@
+     maybe_init_gemm_rs,
+     prepare_mega_gate_routing_metadata,
+ )
++from . import sm75_mhc
+ from .ops.fused_markov import FusedMarkovSampler
+ 
+ logger = init_logger(__name__)
+@@ -250,13 +251,20 @@
+                 residual,
+                 mega_gate_metadata=mega_gate_metadata,
+             )
+-        hidden_states = mhc_post_tilelang(hidden_states, residual, post_mix, res_mix)
++        sm75 = getattr(self.config, "sm75_sparse_mla", False)
++        mhc_post = sm75_mhc.mhc_post if sm75 else mhc_post_tilelang
++        hidden_states = mhc_post(hidden_states, residual, post_mix, res_mix)
+         # Collapse the hc copies with the pre-mix from the last layer's FFN
+         # mixes — the mix the reference forward_head applies (hc_pre with the
+         # last block's ffn pre-mix). Return the PRE-norm head hidden;
+         # compute_logits applies self.norm.
+         assert pre_mix is not None
+-        hidden_states = hc_collapse_triton(hidden_states, pre_mix)
++        if sm75:
++            hidden_states = (
++                (hidden_states.float() * pre_mix.unsqueeze(-1)).sum(dim=1)
++            ).to(hidden_states.dtype)
++        else:
++            hidden_states = hc_collapse_triton(hidden_states, pre_mix)
+         if self.use_sequence_parallel:
+             hidden_states = sp_all_gather(hidden_states)[:full_num_tokens]
+         return hidden_states
+@@ -275,6 +283,9 @@
+     # swa_bytes_per_token once the sliding-window and compressed records can
+     # differ). block_size stays the layer's, so the op's size(1) check still
+     # cross-checks the two rather than restating the tensor.
++    if getattr(attn, "uses_sm75_kv_records", False):
++        attn._store_swa_kv(kv, positions, slot_mapping, attn.swa_cache_layer.block_size)
++        return
+     cache = attn.swa_cache_layer.kv_cache
+     torch.ops._C.fused_deepseek_v4_kv_rope_insert(
+         kv,
+@@ -520,6 +531,8 @@
+                     name = name.replace(
+                         ".ffn.gate.bias", ".ffn.gate.e_score_correction_bias"
+                     )
++                if name.endswith(".ffn.gate.bias_vl") and name not in params_dict:
++                    continue
+                 param = params_dict[name]
+                 weight_loader = getattr(param, "weight_loader", default_weight_loader)
+                 weight_loader(param, loaded_weight)
+--- a/vllm/v1/worker/gpu/spec_decode/dspark/utils.py
++++ b/vllm/v1/worker/gpu/spec_decode/dspark/utils.py
+@@ -116,10 +116,21 @@
+     # config is retained for DSpark's target-layer metadata, so we must override it.
+     draft_vllm_config.quant_config = get_draft_quant_config(vllm_config)
+ 
+-    with set_model_tag("dspark_head"):
+-        draft_model = get_model(
+-            vllm_config=draft_vllm_config, model_config=draft_model_config
+-        )
++    if (
++        draft_vllm_config.load_config.load_format == "deepseek_v41_gguf"
++        and "DSparkV41DraftModel" in draft_model_config.architectures
++    ):
++        from vllm_gguf_plugin.deepseek_v41_loader import DeepseekV41DSparkLoader
++
++        with set_model_tag("dspark_head"):
++            draft_model = DeepseekV41DSparkLoader(
++                draft_vllm_config.load_config
++            ).load_model(draft_vllm_config, draft_model_config)
++    else:
++        with set_model_tag("dspark_head"):
++            draft_model = get_model(
++                vllm_config=draft_vllm_config, model_config=draft_model_config
++            )
+ 
+     target_language_model = (
+         target_model.get_language_model()

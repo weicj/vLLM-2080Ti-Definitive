@@ -12,3 +12,7 @@ Each T10 has 16 GiB. Select TP8 × PP1 in the launcher. The text and image profi
 | [DFlash2 FP8, three text and image slots](qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 3 | 2174.59 / 504.40 | 1715.48 / 443.02 |
 
 Measured on the v0.3.1 Docker runtime with vLLM v0.34.0 and CUDA 13.0. Both concurrency levels used the same profile and text requests that continue the launcher's repeated `1 2 3 4` sequence. All outputs matched the expected token IDs. Throughput is in tok/s. For three simultaneous requests, prefill ends at the last first token and decode uses the shared decode window. At each concurrency, 4K/128 reports the median of three runs and 32K/512 reports one run. Context is the startup capacity.
+
+## DeepSeek V4.1 Flash 1017 Coder
+
+[Experimental DeepSeek V4.1 Flash 1017 Coder](deepseek-v41-flash-1017/README.md)

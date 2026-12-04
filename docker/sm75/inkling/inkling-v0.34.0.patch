@@ -113,6 +113,24 @@
          )
 
      def build_tok_params(self, model_config: ModelConfig) -> TokenizeParams:
+@@ -536,6 +537,9 @@
+     _grammar_from_parser: bool = PrivateAttr(default=False)
+     """CAUTION: Should only be set by the parser's adjust_request."""
+
++    _parser_bad_words: list[str] | None = PrivateAttr(default=None)
++    """Output tokens blocked by the model parser for this request."""
++
+     _parser_structured_outputs: StructuredOutputsParams | None = PrivateAttr(
+         default=None
+     )
+@@ -647,6 +651,7 @@
+             ),
+             structured_outputs=self.extract_structured_outputs(),
+             logit_bias=self.logit_bias,
++            bad_words=self._parser_bad_words,
+             thinking_token_budget=self.thinking_token_budget,
+             extra_args=extra_args,
+             skip_clone=True,  # Created fresh per request, safe to skip clone
 --- a/vllm/model_executor/layers/fused_moe/routed_experts_capturer.py
 +++ b/vllm/model_executor/layers/fused_moe/routed_experts_capturer.py
 @@ -45,7 +45,12 @@
@@ -545,7 +563,7 @@
  )
 
 
-@@ -228,6 +264,74 @@
+@@ -228,6 +264,87 @@
      ) -> None:
          kwargs.setdefault("parser_engine_config", inkling_config())
          super().__init__(tokenizer, tools, **kwargs)
@@ -553,6 +571,11 @@
 +        # Its prompts end between messages: the model opens its own turn.
 +        vocab = self.vocab
 +        self._is_inkling2 = CONTENT_XML in vocab and CONTENT_AUDIO_INPUT not in vocab
++        template_kwargs = kwargs.get("chat_template_kwargs") or {}
++        self._thinking_disabled = (
++            template_kwargs.get("enable_thinking") is False
++            or template_kwargs.get("reasoning_effort") == "none"
++        )
 +
 +    def adjust_request(
 +        self, request: ChatCompletionRequest | ResponsesRequest
@@ -566,6 +589,14 @@
 +        request = super().adjust_request(request)
 +        if not self._is_inkling2:
 +            return request
++        if self._thinking_disabled:
++            # Effort zero conditions the model but can still emit a thinking
++            # block. Mask its opening token so the answer has the full budget.
++            if isinstance(request, ChatCompletionRequest):
++                if CONTENT_THINKING not in request.bad_words:
++                    request.bad_words = [*request.bad_words, CONTENT_THINKING]
++            else:
++                request._parser_bad_words = [CONTENT_THINKING]
 +        structured_outputs = request.extract_structured_outputs()
 +        if structured_outputs is None or (
 +            structured_outputs.json is None and not structured_outputs.json_object
@@ -620,7 +651,7 @@
 
      def adjust_initial_state_from_prompt(self, prompt_token_ids: Sequence[int]) -> None:
          """Seed the initial parsing state from the prompt tail.
-@@ -259,11 +363,38 @@
+@@ -259,11 +376,38 @@
                  break
 
      def is_reasoning_end(self, input_ids: Sequence[int]) -> bool:
@@ -775,7 +806,7 @@
          self._render_async = make_async(self._render, executor=self._executor)
 
      def _render(
-@@ -106,21 +142,33 @@
+@@ -106,21 +142,37 @@
      ) -> list[int]:
          kwargs = params.chat_template_kwargs or {}
 
@@ -797,8 +828,12 @@
 +                    tools=kwargs.get("tools"),
 +                    tool_choice=params.tool_choice,
 +                    parallel_tool_calls=params.parallel_tool_calls,
-+                    reasoning_effort=_resolve_inkling2_reasoning_effort(
-+                        kwargs.get("reasoning_effort")
++                    reasoning_effort=(
++                        0.0
++                        if kwargs.get("enable_thinking") is False
++                        else _resolve_inkling2_reasoning_effort(
++                            kwargs.get("reasoning_effort")
++                        )
 +                    ),
 +                    continue_final_message=bool(kwargs.get("continue_final_message")),
 +                )
@@ -814,7 +849,7 @@
              )
          except ValueError:
              raise
-@@ -131,6 +179,12 @@
+@@ -131,6 +183,12 @@
              logger.exception("Error while rendering Inkling chat messages")
              raise ValueError(str(e)) from e
 

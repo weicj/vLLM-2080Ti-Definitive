@@ -109,6 +109,7 @@ expected_profiles=(
   4xT10/qwen38-flash-next/iq1-m-coder/dflash2-fp8kv-3x262K-text-image.env
   4xT10/qwen38-flash-next/ud-q2-0/dflash2-fp8kv-1x262K-text-image.env
   8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
+  8xT10/deepseek-v41-flash-1017/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
 )
 mapfile -t expected_profiles < <(printf '%s\n' "${expected_profiles[@]}" | sort)
 
@@ -160,7 +161,7 @@ while IFS= read -r -d '' file; do
 
   kv=$(read_profile_value "$file" KV_CACHE_DTYPE)
   case "$kv" in
-    float16|fp8|turboquant_4bit_nc|turboquant_k8v4) ;;
+    float16|fp8|nvfp4_ds_mla|turboquant_4bit_nc|turboquant_k8v4) ;;
     auto|default|"")
       profile_error "$rel" "KV_CACHE_DTYPE must explicitly name the stored KV precision"
       ;;
