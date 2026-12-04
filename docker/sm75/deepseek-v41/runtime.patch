@@ -640,7 +640,7 @@
 +            sm75_deepseek_v41=self.sm75_deepseek_v41,
          )
  
-    def forward_xpu(
+     def forward_xpu(
 --- a/vllm/distributed/device_communicators/cuda_communicator.py
 +++ b/vllm/distributed/device_communicators/cuda_communicator.py
 @@ -123,6 +123,12 @@
