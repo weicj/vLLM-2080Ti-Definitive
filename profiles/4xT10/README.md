@@ -22,7 +22,7 @@ Text continuation tests use the listed concurrency, with a three-run median for 
 
 The experimental profiles use TP4 × PP1, DCP=2, FP8 E4M3 KV, and DFlash2 with seven draft tokens. Set `MODEL_DIR` to the original model's local config and tokenizer directory, `GGUF_FILE` to the first of the downloaded GGUF shards, and `GGUF_MM_PROJ` to the BF16 vision projector. Both GGUF paths are available in the interactive runtime menu. [UD-Q2_0](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/tree/main/UD-Q2_0) · [Model config and tokenizer](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [ISTA Coder IQ1_M and vision projector](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF/tree/bba88856f8c3c0c9e40e45f82d05e228b814ac43)
 
-The launcher can enable Prefix Cache for Flash Next GGUF with its standard KV allocator. The four-T10 UD-Q2_0 test validated 2 × 8,192 tokens with 1,250 MiB of KV per GPU. [Cache validation](../../docs/deepseek-v41-sm75-performance-audit.zh-CN.md#qwen38-flash-next-gguf-前缀缓存)
+The launcher can enable Prefix Cache for Flash Next GGUF with its standard KV allocator. The four-T10 UD-Q2_0 test validated 2 × 8,192 tokens with 1,250 MiB of KV per GPU.
 
 | Profile | Context | Startup GPU KV tokens | Benchmark concurrency | 4K/128 throughput | 32K/512 throughput |
 | --- | ---: | ---: | ---: | ---: | ---: |

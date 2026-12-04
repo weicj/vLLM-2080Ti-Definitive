@@ -2,7 +2,22 @@
 
 语言：[English](README.md) | 简体中文
 
-Qwen 配置沿用 0.2.x，等待 0.3.x Docker 验证。Docker 实测见 [2xT10](../2xT10/README.zh-CN.md) 和 [4xT10](../4xT10/README.zh-CN.md)。
+## Qwen4 35B-A3B
+
+[NVFP4 权重](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [DFlash2 草稿](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
+
+| Profile | 上下文 | KV | 投机解码 | 消息 |
+|---|---:|---|---|---|
+| [dflash2-fp8kv-1x1M-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 x 1M | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-2x500K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x500K-text-image.env) | 2 x 500K | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-4x250K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x250K-text-image.env) | 4 x 250K | FP8 | DFlash2/7 | text+image |
+
+以上配置适用于双 RTX 2080 Ti 22 GiB NVLink，使用 TP2。上下文容量待实机验证。
+
+感谢 Discord 网友 `t_h_e_c_h_e_f` 提供双 2080 Ti NVLink 的测速数据，测速时配置为单路 524,288 token。
+
+- **4K/128** 的 prefill / decode 为 **2674 / 413 tok/s**。
+- **32K/512** 的 prefill / decode 为 **2057 / 352 tok/s**。
 
 ## Qwen3.8-27B-FP8
 
@@ -40,7 +55,7 @@ Qwen 配置沿用 0.2.x，等待 0.3.x Docker 验证。Docker 实测见 [2xT10](
 
 ## 测试说明
 
-- 上表数据均于 2026-09-19 在 0.2.x 原生运行时（`v0.2.1`）下测得。测试使用 2 × RTX 2080 Ti 22 GB，NVLink（NV2）、TP2、NVIDIA 驱动 595.91.07、CUDA 13.0 和 PyTorch `2.13.0+cu130`。[发布版 Profile 指南](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.2.2-post3/profiles/2x2080Ti/README.zh-CN.md)
+- Qwen3.8 和 Qwen3.6 数据于 2026-09-19 在 0.2.x 原生运行时（`v0.2.1`）下测得。配置沿用 0.2.x，等待 0.3.x Docker 验证。测试使用 2 × RTX 2080 Ti 22 GB，NVLink（NV2）、TP2、NVIDIA 驱动 595.91.07、CUDA 13.0 和 PyTorch `2.13.0+cu130`。[发布版 Profile 指南](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.2.2-post3/profiles/2x2080Ti/README.zh-CN.md)
 - 吞吐单位为 tok/s。Launcher 每次发送一条纯文本请求，关闭 Prefix Cache，预热不计入统计。4K/128 取三次中位数，32K/512 完整跑一次，输入和输出分别为 4,096/128 和 32,768/512 tokens。图像理解另行验证。
 
 ## Inkling 2 Mini

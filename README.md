@@ -59,43 +59,44 @@ per GPU and the number of cards.
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x T10 16G | NVFP4 | **1 x 106K** | 1 | 2126.93 / 310.06 | 1365.56 / 259.55 |
-| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 2972.17 / 288.58 | 1954.34 / 241.31 |
-| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 2736.74 / 509.95 | 2139.26 / 414.25 |
-| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 3414.53 / 567.05 | 2431.67 / 474.69 |
-| 4 x T10 16G | FP8 | **1 x 393K** | 1 | 2955.21 / 284.00 | 1984.18 / 240.50 |
-| 4 x T10 16G | FP8 | **2 x 151K** | 2 | 2793.90 / 465.06 | 2127.72 / 389.95 |
+| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | 2674 / 413 | 2057 / 352 |
+| 2 x T10 16G | NVFP4 | **1 x 106K** | 1 | 2126 / 310 | 1365 / 259 |
+| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 2972 / 288 | 1954 / 241 |
+| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 2736 / 509 | 2139 / 414 |
+| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 3414 / 567 | 2431 / 474 |
+| 4 x T10 16G | FP8 | **1 x 393K** | 1 | 2955 / 284 | 1984 / 240 |
+| 4 x T10 16G | FP8 | **2 x 151K** | 2 | 2793 / 465 | 2127 / 389 |
 
 ### Qwen3.8-27B
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **1 x 262K** | 1 | 1370.18 / 220.84 | 1264.66 / 209.35 |
-| 4 x T10 16G | NVFP4 | **4 x 220K** | 1 | 1517.36 / 304.25 | 1424.45 / 275.50 |
-| 4 x T10 16G | NVFP4 | **4 x 220K** | 4 | 1585.96 / 797.18 | 1540.44 / 711.94 |
-| 4 x T10 16G | FP8 | **1 x 262K** | 1 | 1583.68 / 211.09 | 1466.17 / 210.14 |
-| 4 x T10 16G | FP8 | **1 x 240K** | 1 | 1584.73 / 209.94 | 1443.93 / 218.32 |
-| 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340.62 / 210.43 | 1427.11 / 208.97 |
-| 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670.08 / 385.06 | 1487.07 / 355.14 |
+| 2 x 2080Ti 22G | NVFP4 | **1 x 262K** | 1 | 1370 / 220 | 1264 / 209 |
+| 4 x T10 16G | NVFP4 | **4 x 220K** | 1 | 1517 / 304 | 1424 / 275 |
+| 4 x T10 16G | NVFP4 | **4 x 220K** | 4 | 1585 / 797 | 1540 / 711 |
+| 4 x T10 16G | FP8 | **1 x 262K** | 1 | 1583 / 211 | 1466 / 210 |
+| 4 x T10 16G | FP8 | **1 x 240K** | 1 | 1584 / 209 | 1443 / 218 |
+| 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340 / 210 | 1427 / 208 |
+| 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670 / 385 | 1487 / 355 |
 
 ### Qwen3.8-Flash-Next
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 2281.28 / 263.47 | 1744.94 / 242.81 |
-| 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2174.59 / 504.40 | 1715.48 / 443.02 |
+| 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 2281 / 263 | 1744 / 242 |
+| 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2174 / 504 | 1715 / 443 |
 
 ### Inkling 2 Mini
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **1 x 870K** | 1 | 2793.98 / 275.03 | 2580.39 / 207.40 |
-| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **4 x 140K** | 4 | 2736.95 / 594.34 | 2427.26 / 369.16 |
-| 2 x T10 16G | NVFP4 + MXFP8 | **1 x 262K** | 1 | 2465.67 / 237.90 | 2418.85 / 174.58 |
-| 2 x T10 16G | NVFP4 + MXFP8 | **2 x 176K** | 2 | 2370.57 / 384.04 | 2108.90 / 238.03 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **1 x 1M** | 1 | 3729.50 / 290.63 | 3480.09 / 232.84 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398.49 / 444.66 | 3353.87 / 338.78 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966.63 / 653.72 | 2992.04 / 427.90 |
+| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **1 x 870K** | 1 | 2793 / 275 | 2580 / 207 |
+| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **4 x 140K** | 4 | 2736 / 594 | 2427 / 369 |
+| 2 x T10 16G | NVFP4 + MXFP8 | **1 x 262K** | 1 | 2465 / 237 | 2418 / 174 |
+| 2 x T10 16G | NVFP4 + MXFP8 | **2 x 176K** | 2 | 2370 / 384 | 2108 / 238 |
+| 4 x T10 16G | NVFP4 + MXFP8 | **1 x 1M** | 1 | 3729 / 290 | 3480 / 232 |
+| 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
+| 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
 ### Experimental GGUF
 
@@ -103,23 +104,24 @@ per GPU and the number of cards.
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 4 x T10 16G | UD-Q2_0 GGUF | **1 x 262K** | 1 | 1196.30 / 161.95 | 1007.15 / 150.51 |
-| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 1 | 1233.53 / 146.46 | 1055.65 / 138.44 |
-| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 3 | 1217.15 / 202.51 | 1028.36 / 190.07 |
+| 4 x T10 16G | UD-Q2_0 GGUF | **1 x 262K** | 1 | 1196 / 161 | 1007 / 150 |
+| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 1 | 1233 / 146 | 1055 / 138 |
+| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 3 | 1217 / 202 | 1028 / 190 |
 
 #### DeepSeek V4.1 Flash 1017 Coder
 
 | Hardware | Weights | Context | Decoding | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | --- | ---: | ---: | ---: |
-| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | AR (default) | 1 | 1,085.71 / 40.31 | 956.38 / 37.86 |
-| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | DSpark `n=7` | 1 | 579.32 / 69.98 | 472.32 / 63.90 |
+| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | AR (default) | 1 | 1,085 / 40 | 956 / 37 |
+| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | DSpark `n=7` | 1 | 579 / 69 | 472 / 63 |
 
-[DeepSeek Profile](profiles/8xT10/deepseek-v41-flash-1017/README.md) · [Performance audit (Chinese)](docs/deepseek-v41-sm75-performance-audit.zh-CN.md)
+[DeepSeek Profile](profiles/8xT10/deepseek-v41-flash-1017/README.md)
 
 ### Benchmark notes
 
 Throughput is reported as prefill / decode in tok/s. Concurrent decode counts total throughput over the shared decode window.
-Qwen and Inkling use DFlash2 (`n=7`). DFlash2 and DSpark results use high-acceptance synthetic continuation inputs.
+The dual-2080 Ti Qwen4 benchmark used a 524,288-token context limit. The 1M preset awaits hardware validation. [Dual-2080 Ti profiles](profiles/2x2080Ti/README.md#qwen4-35b-a3b)
+Qwen and Inkling use DFlash2 (`n=7`). The project's DFlash2 and DSpark benchmarks use high-acceptance synthetic continuation inputs.
 Actual decode throughput depends on draft acceptance for the task.
 The experimental native vLLM DeepSeek profile passed the dual-stream 1M startup capacity check. Its benchmark prompts reached 32K.
 

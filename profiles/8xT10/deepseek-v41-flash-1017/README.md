@@ -20,7 +20,7 @@ Throughput is in tok/s. Single-stream 4K/128 reports the median of three runs af
 
 The profile defaults to AR. The experimental DSpark `n=7` setup uses a locally packed draft, prefix caching, and 2,289 MiB of KV per GPU, with 2,127,463 GPU KV tokens at startup. The single-stream DSpark runs followed the restoration of MXFP8 rounding before the grouped attention output projection, and both reached 100% draft acceptance. The two-stream rerun stopped during client-side reporting. The earlier two-stream result shown above reached 99.78% acceptance at 32K/512.
 
-After the fix, three single-stream and two concurrent prefix-cache comparisons matched output token IDs and first-token top logprobs between cold and warm requests. With the same Coder checkpoint, both vLLM and llama.cpp produced examples of repetition or incomplete plots in Chinese short fiction. [Performance audit (Chinese)](../../../docs/deepseek-v41-sm75-performance-audit.zh-CN.md)
+After the fix, three single-stream and two concurrent prefix-cache comparisons matched output token IDs and first-token top logprobs between cold and warm requests. With the same Coder checkpoint, both vLLM and llama.cpp produced examples of repetition or incomplete plots in Chinese short fiction.
 
 Download the official model configuration and tokenizer, plus the ISTA IQ2_XXS weights and its shared IQ4_NL Engram shard. Run these commands from the repository root with the Hugging Face CLI and jq installed.
 

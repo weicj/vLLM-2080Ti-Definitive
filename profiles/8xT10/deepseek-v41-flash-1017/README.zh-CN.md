@@ -20,7 +20,7 @@
 
 Profile 默认使用 AR。DSpark `n=7` 实验配置使用本地打包的草稿，开启前缀缓存，每卡分配 2,289 MiB KV，启动池为 2,127,463 个 GPU KV token。表中 DSpark 单路数据来自恢复注意力输出分组投影前的 MXFP8 舍入之后，两档草稿接受率均为 100%。该轮双路测速在客户端统计阶段中止，表中双路为此前实测，32K/512 草稿接受率为 99.78%。
 
-修复后，三组单路和两组双路前缀缓存冷热对照的输出 token 与首 token 候选 logprob 一致。同一 Coder 权重在 vLLM 和 llama.cpp 的中文短篇对照中均出现过复读或情节未完成。 [性能审计](../../../docs/deepseek-v41-sm75-performance-audit.zh-CN.md)
+修复后，三组单路和两组双路前缀缓存冷热对照的输出 token 与首 token 候选 logprob 一致。同一 Coder 权重在 vLLM 和 llama.cpp 的中文短篇对照中均出现过复读或情节未完成。
 
 下载官方配置和 tokenizer，以及 ISTA 的 IQ2_XXS 权重和共用的 IQ4_NL Engram 分片。修改配置需要 jq。
 

@@ -34,8 +34,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
   remains valid.
 - Fixes prefix-cache handling for DeepSeek, Inkling 2 Mini, and Qwen Flash
   Next. Validates Qwen Flash Next GGUF with TP2 × PP2 on four T10s.
-- Documents the DeepSeek stage-level performance audit, cache validation, and
-  the distinction between runtime token checks and model/checkpoint quality.
+- Records DeepSeek cache validation and output quality checks in the hardware guide.
 
 ## v0.3.1
 

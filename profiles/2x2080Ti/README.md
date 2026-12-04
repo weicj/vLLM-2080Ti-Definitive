@@ -2,7 +2,22 @@
 
 Language: English | [简体中文](README.zh-CN.md)
 
-The Qwen profiles carry over from 0.2.x and await 0.3.x Docker validation. See the Docker results for [2xT10](../2xT10/README.md) and [4xT10](../4xT10/README.md).
+## Qwen4 35B-A3B
+
+[NVFP4 weights](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
+
+| Profile | Context | KV | Speculative decoding | Messages |
+|---|---:|---|---|---|
+| [dflash2-fp8kv-1x1M-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 x 1M | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-2x500K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x500K-text-image.env) | 2 x 500K | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-4x250K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x250K-text-image.env) | 4 x 250K | FP8 | DFlash2/7 | text+image |
+
+These profiles target two 22 GiB RTX 2080 Ti GPUs with NVLink and TP2. The configured context limits await hardware validation.
+
+Thanks to Discord user `t_h_e_c_h_e_f` for benchmarking two RTX 2080 Ti GPUs with NVLink and a single stream configured for 524,288 tokens.
+
+- **4K/128** reached **2674 / 413 tok/s** for prefill / decode.
+- **32K/512** reached **2057 / 352 tok/s** for prefill / decode.
 
 ## Qwen3.8-27B-FP8
 
@@ -40,7 +55,7 @@ The Qwen profiles carry over from 0.2.x and await 0.3.x Docker validation. See t
 
 ## Test Notes
 
-- The tables above report tests from September 19, 2026 on the 0.2.x native runtime (`v0.2.1`). The test pair used 2 × RTX 2080 Ti 22 GB with NVLink (NV2) and TP2, NVIDIA driver 595.91.07, CUDA 13.0, and PyTorch `2.13.0+cu130`. [Published profile guide](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.2.2-post3/profiles/2x2080Ti/README.md)
+- The Qwen3.8 and Qwen3.6 results come from September 19, 2026 tests on the 0.2.x native runtime (`v0.2.1`). These profiles carry over from 0.2.x and await 0.3.x Docker validation. The test pair used 2 × RTX 2080 Ti 22 GB with NVLink (NV2) and TP2, NVIDIA driver 595.91.07, CUDA 13.0, and PyTorch `2.13.0+cu130`. [Published profile guide](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.2.2-post3/profiles/2x2080Ti/README.md)
 - Throughput is in tok/s. The launcher sent one text-only request at a time with Prefix Cache disabled and excluded warm-up. 4K/128 reports the median of three requests, and 32K/512 reports one completed request. Input/output lengths were 4,096/128 and 32,768/512 tokens. Image understanding was checked separately.
 
 ## Inkling 2 Mini
