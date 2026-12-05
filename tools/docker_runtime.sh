@@ -52,8 +52,35 @@ docker_runtime_mount() {
   DOCKER_RUNTIME_OPTIONS+=(--mount "${option}${mode:+,$mode}")
 }
 
+docker_resolved_kv_cache_layout() {
+  local spec_method
+  if [[ -n "${VLLM_KV_CACHE_LAYOUT:-}" ]]; then
+    printf '%s\n' "$VLLM_KV_CACHE_LAYOUT"
+    return 0
+  fi
+
+  spec_method=$(effective_speculative_method)
+  if is_docker_tp4_t10_qwen_profile &&
+     [[ "${KV_CACHE_DTYPE:-}" != turboquant_* || "$spec_method" != dflash ]]; then
+    # FlashInfer can split layer-contiguous hybrid KV pages.
+    printf 'LBNHC\n'
+    return 0
+  fi
+
+  if [[ "$spec_method" == dflash ]]; then
+    if [[ "${MODEL_FAMILY:-}" == qwen35 && "${TP_SIZE:-1}" == 2 &&
+          "${PP_SIZE:-1}" == 1 && "${KV_CACHE_DTYPE:-}" == fp8* ]] &&
+       is_dflash2_draft "$(effective_speculative_model)"; then
+      # FlashInfer can split the hybrid KV pages when layers are contiguous.
+      printf 'LBNHC\n'
+    else
+      printf 'BLHNC\n'
+    fi
+  fi
+}
+
 docker_server_options() {
-  local draft file cache_dir gpu_uuids gpu uuid layout spec_method
+  local draft file cache_dir gpu_uuids gpu uuid layout
   local -a indices=() uuids=()
   docker_runtime_options || return 1
   if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
@@ -116,18 +143,7 @@ docker_server_options() {
       DOCKER_RUNTIME_OPTIONS+=(--env NCCL_P2P_LEVEL=PHB)
     fi
   fi
-  layout=${VLLM_KV_CACHE_LAYOUT:-}
-  if [[ -z "$layout" ]]; then
-    spec_method=$(effective_speculative_method)
-    if is_docker_tp4_t10_qwen_profile &&
-       [[ "${KV_CACHE_DTYPE:-}" != turboquant_* || "$spec_method" != dflash ]]; then
-      # FlashInfer can split layer-contiguous hybrid KV pages.
-      layout=LBNHC
-    elif [[ "$spec_method" == dflash ]]; then
-      # Keep the target and draft page sizes independent.
-      layout=BLHNC
-    fi
-  fi
+  layout=$(docker_resolved_kv_cache_layout)
   if [[ -n "$layout" ]]; then
     DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_KV_CACHE_LAYOUT=$layout")
   fi
