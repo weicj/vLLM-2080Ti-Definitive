@@ -9,15 +9,18 @@
 | Profile | 上下文 | KV | 投机解码 | 消息 |
 |---|---:|---|---|---|
 | [dflash2-fp8kv-1x1M-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 x 1M | FP8 | DFlash2/7 | text+image |
-| [dflash2-fp8kv-2x500K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x500K-text-image.env) | 2 x 500K | FP8 | DFlash2/7 | text+image |
-| [dflash2-fp8kv-4x250K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x250K-text-image.env) | 4 x 250K | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-2x524K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env) | 2 x 524K | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-3x300K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x300K-text-image.env) | 3 x 300K | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-4x262K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env) | 4 x 262K | FP8 | DFlash2/7 | text+image |
 
-以上配置适用于双 RTX 2080 Ti 22 GiB NVLink，使用 TP2。上下文容量待实机验证。
+以上配置适用于双 RTX 2080 Ti 22 GiB NVLink，使用 TP2。双路和四路沿用社区的测速设置，每路上限分别为 524,288 和 262,144 token。项目口径的实机复测待完成。 [社区实测](https://www.bilibili.com/opus/1278196741390204982)
 
 感谢 Discord 网友 `t_h_e_c_h_e_f` 提供双 2080 Ti NVLink 的测速数据，测速时配置为单路 524,288 token。
 
 - **4K/128** 的 prefill / decode 为 **2674 / 413 tok/s**。
 - **32K/512** 的 prefill / decode 为 **2057 / 352 tok/s**。
+
+B 站用户 **小田切十三** 使用双 RTX 2080 Ti 22 GiB NVLink 测试了 **3 × 300,000** 配置，采用 Qwen4 NVFP4、DFlash2、FP8 KV，开启视觉，GPU Util 为 0.95。启动日志报告 **975,000 个 KV token**。开启前缀缓存后，**4K 和 32K 输入**的共同解码窗口平均吞吐分别为 **883.2 和 731.7 tok/s**，1 秒峰值为 **912 和 751 tok/s**，前缀缓存命中率为 56.2% 和 98.4%。原帖对这些并发测试只注明了输入长度。 [社区实测](https://www.bilibili.com/opus/1278196741390204982)
 
 ## Qwen3.8-27B-FP8
 

@@ -9,15 +9,18 @@ Language: English | [简体中文](README.zh-CN.md)
 | Profile | Context | KV | Speculative decoding | Messages |
 |---|---:|---|---|---|
 | [dflash2-fp8kv-1x1M-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 x 1M | FP8 | DFlash2/7 | text+image |
-| [dflash2-fp8kv-2x500K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x500K-text-image.env) | 2 x 500K | FP8 | DFlash2/7 | text+image |
-| [dflash2-fp8kv-4x250K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x250K-text-image.env) | 4 x 250K | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-2x524K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env) | 2 x 524K | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-3x300K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x300K-text-image.env) | 3 x 300K | FP8 | DFlash2/7 | text+image |
+| [dflash2-fp8kv-4x262K-text-image.env](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env) | 4 x 262K | FP8 | DFlash2/7 | text+image |
 
-These profiles target two 22 GiB RTX 2080 Ti GPUs with NVLink and TP2. The configured context limits await hardware validation.
+These profiles target two 22 GiB RTX 2080 Ti GPUs with NVLink and TP2. The two- and four-stream limits match the community benchmark settings of 524,288 and 262,144 tokens per stream. Project benchmark reproduction is pending. [Community benchmark](https://www.bilibili.com/opus/1278196741390204982)
 
 Thanks to Discord user `t_h_e_c_h_e_f` for benchmarking two RTX 2080 Ti GPUs with NVLink and a single stream configured for 524,288 tokens.
 
 - **4K/128** reached **2674 / 413 tok/s** for prefill / decode.
 - **32K/512** reached **2057 / 352 tok/s** for prefill / decode.
+
+Bilibili user **小田切十三** tested a **3 × 300,000** configuration on two 22 GiB RTX 2080 Ti GPUs with NVLink, Qwen4 NVFP4, DFlash2, FP8 KV, vision enabled, and GPU utilization set to 0.95. Startup reported **975,000 KV tokens**. With prefix caching enabled, **4K and 32K inputs** reached **883.2 and 731.7 tok/s** in the shared decode window, with 1-second peaks of **912 and 751 tok/s**. The reported prefix-cache hit rates were 56.2% and 98.4%. The report specifies input lengths only for these concurrent runs. [Community benchmark](https://www.bilibili.com/opus/1278196741390204982)
 
 ## Qwen3.8-27B-FP8
 

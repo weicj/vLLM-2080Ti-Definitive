@@ -1402,13 +1402,19 @@ resolve_profile_file() {
     return 0
   fi
   # Resolve old shipped profile names in saved launcher state and scripts.
-  case "$file" in
+  case "${file%.env}" in
     "$PROFILE_DIR"/2x2080Ti/qwen27b/*|"$PROFILE_DIR"/2xT10/qwen27b/*|"$PROFILE_DIR"/4xT10/qwen27b/*)
       renamed=${file#"$PROFILE_DIR"/}
       renamed="$PROFILE_DIR/${renamed/\/qwen27b\//\/qwen38-27b\/}"
       ;;
     "$PROFILE_DIR"/2x2080Ti/qwen35b/*)
       renamed="$PROFILE_DIR/2x2080Ti/qwen36-35b/${file#"$PROFILE_DIR"/2x2080Ti/qwen35b/}"
+      ;;
+    "$PROFILE_DIR"/2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x500K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-2x524K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x250K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-4x262K-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/inkling-2-mini/official/*|"$PROFILE_DIR"/4xT10/inkling-2-mini/official/*)
       renamed="${file/\/inkling-2-mini\/official\//\/inkling-2-mini\/}"

@@ -57,9 +57,12 @@ per GPU and the number of cards.
 
 ### Qwen4-35B-A3B
 
-| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| Hardware | Weights | Context | Benchmark concurrency | 4K input throughput | 32K input throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | 2674 / 413 | 2057 / 352 |
+| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | 3226 / 417 | 2454 / 328 |
+| 2 x 2080Ti 22G | NVFP4 | **2 x 524K** | 2 | — / 701 | — / 579 |
+| 2 x 2080Ti 22G | NVFP4 | **3 x 300K** | 3 | — / 883 | — / 731 |
+| 2 x 2080Ti 22G | NVFP4 | **4 x 262K** | 4 | — / 637 | — / 539 |
 | 2 x T10 16G | NVFP4 | **1 x 106K** | 1 | 2126 / 310 | 1365 / 259 |
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 2972 / 288 | 1954 / 241 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 2736 / 509 | 2139 / 414 |
@@ -120,7 +123,7 @@ per GPU and the number of cards.
 ### Benchmark notes
 
 Throughput is reported as prefill / decode in tok/s. Concurrent decode counts total throughput over the shared decode window.
-The dual-2080 Ti Qwen4 benchmark used a 524,288-token context limit. The 1M preset awaits hardware validation. [Dual-2080 Ti profiles](profiles/2x2080Ti/README.md#qwen4-35b-a3b)
+The Qwen4 T10 rows use 4K/128 and 32K/512. The dual-2080 Ti Qwen4 results come from community testing with NVLink. The single-stream runs generated 128 tokens at both input lengths. The concurrent runs used prefix caching and report average aggregate decode. Context values are configured limits. The attempted full-length 1M run timed out. [Community benchmark](https://www.bilibili.com/opus/1278196741390204982) · [Dual-2080 Ti profiles](profiles/2x2080Ti/README.md#qwen4-35b-a3b)
 Qwen and Inkling use DFlash2 (`n=7`). The project's DFlash2 and DSpark benchmarks use high-acceptance synthetic continuation inputs.
 Actual decode throughput depends on draft acceptance for the task.
 The experimental native vLLM DeepSeek profile passed the dual-stream 1M startup capacity check. Its benchmark prompts reached 32K.
