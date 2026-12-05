@@ -1,6 +1,6 @@
 --- a/vllm/config/vllm.py
 +++ b/vllm/config/vllm.py
-@@ -3250,9 +3250,22 @@
+@@ -3250,9 +3250,23 @@
              and not imex_channel_available()
          )
          if requested is None:
@@ -9,7 +9,8 @@
 +            # Qwen GDN too little KV memory for the shipped 262K configuration.
 +            use_static_kv = (
 +                self.model_config is not None
-+                and self.model_config.hf_text_config.model_type == "qwen3_5_text"
++                and self.model_config.hf_text_config.model_type
++                in ("qwen3_5_text", "qwen3_5_moe_text")
 +                and self.parallel_config.tensor_parallel_size == 2
 +                and current_platform.is_cuda()
 +                and current_platform.is_device_capability(75)
