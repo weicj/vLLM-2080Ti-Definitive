@@ -1594,7 +1594,7 @@ list_profiles() {
 list_profiles_for_model() {
   local family=$1
   local quantization=${2:-}
-  local profile profile_file profile_family profile_variant
+  local profile profile_file profile_family profile_variant profile_quantization
 
   while IFS= read -r profile; do
     [[ -n "$profile" ]] || continue
@@ -1611,6 +1611,13 @@ list_profiles_for_model() {
     fi
     if [[ "$family" == qwen* && -n "$quantization" && "$quantization" != fp8 && "$profile_variant" == fp8 ]]; then
       continue
+    fi
+    if [[ "$family" == qwen4_moe && "$profile_family" == qwen4_moe && -n "$quantization" ]]; then
+      profile_quantization=$(read_profile_value "$profile_file" QUANTIZATION)
+      if [[ "$quantization" != "$profile_quantization" &&
+            ( "$quantization" == compressed-tensors || "$profile_quantization" == compressed-tensors ) ]]; then
+        continue
+      fi
     fi
 
     printf '%s\n' "$profile"
@@ -4695,7 +4702,11 @@ quant = config.get("quantization_config") or config.get("text_config", {}).get("
 method = quant.get("quant_method")
 if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
     method = "modelopt_mixed"
-if method in {"fp8", "modelopt", "modelopt_mixed"}:
+if method in {"fp8", "modelopt", "modelopt_mixed"} or (
+    method == "compressed-tensors"
+    and quant.get("provider") == "auto-round"
+    and quant.get("format") == "pack-quantized"
+):
     print(method)
 PY_QUANT
   elif [[ "$dir" == *fp8* ]]; then

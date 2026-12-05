@@ -1,17 +1,28 @@
 --- a/vllm/model_executor/models/config.py
 +++ b/vllm/model_executor/models/config.py
-@@ -1401,10 +1401,25 @@
+@@ -1401,10 +1401,36 @@
                  and draft.architectures == ["DFlash2DraftModel"]
                  and spec_config.num_speculative_tokens <= max_dflash2_tokens
              )
 -            if not supports_flash_next_dflash2:
++            model_config = vllm_config.model_config
++            quant_config = getattr(model_config.hf_config, "quantization_config", None)
++            supports_qwen4_autoround = (
++                parallel_config.tensor_parallel_size == 2
++                and model_config.quantization == "compressed-tensors"
++                and isinstance(quant_config, dict)
++                and quant_config.get("provider") == "auto-round"
++                and quant_config.get("format") == "pack-quantized"
++            )
 +            supports_qwen4_dflash2 = (
 +                current_platform.is_cuda()
 +                and current_platform.get_device_capability() == (7, 5)
-+                and vllm_config.model_config.architecture
-+                == "Qwen4MoeForConditionalGeneration"
++                and model_config.architecture == "Qwen4MoeForConditionalGeneration"
 +                and spec_config.method == "dflash"
-+                and vllm_config.model_config.quantization in {"modelopt_mixed", "fp8"}
++                and (
++                    model_config.quantization in {"modelopt_mixed", "fp8"}
++                    or supports_qwen4_autoround
++                )
 +                and parallel_config.pipeline_parallel_size == 1
 +                and parallel_config.tensor_parallel_size in (2, 4)
 +                and not parallel_config.enable_hc_sp

@@ -66,6 +66,8 @@ expected_profiles=(
   2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-1x196K-text-image.env
   2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-2x155K-text-only.env
   2xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x106K-text-image.env
+  2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x426K-text-image.env
+  2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-2x164K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-1x870K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-2x410K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-3x220K-text-image.env

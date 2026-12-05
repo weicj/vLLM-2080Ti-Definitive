@@ -4,15 +4,17 @@ Language: English | [简体中文](README.zh-CN.md)
 
 ## Qwen4 35B-A3B
 
-Weights [NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Draft capture reference](https://github.com/incoai/splash/pull/951)
+Weights [NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [AutoRound INT4 W4A16](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Draft capture reference](https://github.com/incoai/splash/pull/951)
 
 | Profile | Context | Inputs | Startup GPU KV tokens | 4K/128 Throughput | 32K/512 Throughput |
 | --- | ---: | --- | ---: | ---: | ---: |
 | [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x106K-text-image.env) | 1 × 106,496 | text+image | 111,336 | 2190.10 / 317.71 | 1762.36 / 290.86 |
+| [AutoRound INT4](qwen4-35b-a3b/int4/dflash2-fp8kv-1x426K-text-image.env) | 1 × 426,000 | text+image | 435,424 | 2149.19 / 356.35 | 1744.88 / 319.95 |
+| [AutoRound INT4](qwen4-35b-a3b/int4/dflash2-fp8kv-2x164K-text-image.env) | 2 × 164,000 | text+image | 332,353 | 2218.13 / 545.50 | 2029.98 / 515.35 |
 
-Tested with 2 × T10 16 GiB, PCIe P2P under one switch, and v0.3.4 on the official vLLM v0.34.0 Docker base. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens.
+Tested with 2 × T10 16 GiB, PCIe P2P under one switch, and the official vLLM v0.34.0 Docker base. AutoRound uses the v0.3.4 runtime with this branch's AutoRound patch. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens.
 
-The image processor resizes each image to at most 1,048,576 pixels to fit the vision encoder on 16 GiB GPUs. A separate image QA request passed with a 1,600 × 1,600 source image. Text continuation tests use a three-run median for 4K/128 and one run for 32K/512. Context capacity comes from the startup KV pool.
+The image processor caps each image at 1,048,576 pixels. Image QA passed separately with 1,600 × 1,600 source images for NVFP4 and 480 × 480 for AutoRound INT4. Text continuation tests run at the listed concurrency, with a three-run median for 4K/128 and one run for 32K/512. Concurrent decode throughput is the total across the shared decode window. Context capacity comes from the startup KV pool.
 
 ## Qwen3.8-27B-INT4
 
