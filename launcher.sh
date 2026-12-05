@@ -395,6 +395,27 @@ effective_speculative_model() {
   fi
 }
 
+is_dflash2_draft() {
+  local draft=$1
+  if [[ -r "$draft/config.json" && -n "$draft" ]]; then
+    python3 - "$draft/config.json" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        config = json.load(stream)
+except (OSError, ValueError):
+    raise SystemExit(1)
+
+architectures = config.get("architectures") if isinstance(config, dict) else None
+raise SystemExit(not (isinstance(architectures, list) and "DFlash2DraftModel" in architectures))
+PY
+  else
+    [[ "${draft,,}" == *dflash2* ]]
+  fi
+}
+
 effective_speculative_method() {
   local method model_ref
 
@@ -6348,6 +6369,8 @@ print_review() {
   fi
   banner
   local message_type=${MESSAGE_TYPE:-text-only} ple_label=n/a kv_budget=auto
+  local kv_layout
+  kv_layout=$(docker_resolved_kv_cache_layout)
   if [[ -n "${KV_CACHE_MIB:-}" ]]; then
     kv_budget="$KV_CACHE_MIB MiB/GPU"
   fi
@@ -6378,7 +6401,7 @@ Launch summary:
   Parallel layout:      TP${TP_SIZE} x PP${PP_SIZE:-1}
   TP/PP rank layout:    $(format_tp_rank_groups "${GPU_DEVICES:-$(detect_default_gpu_devices)}" "$TP_SIZE")
   KV precision:         ${KV_CACHE_DTYPE:-fp16}
-  KV page layout:       ${VLLM_KV_CACHE_LAYOUT:-auto}${DECODE_CONTEXT_PARALLEL_SIZE:+ (DCP=${DECODE_CONTEXT_PARALLEL_SIZE})}
+  KV page layout:       ${kv_layout:-auto}${DECODE_CONTEXT_PARALLEL_SIZE:+ (DCP=${DECODE_CONTEXT_PARALLEL_SIZE})}
   TQ diagnostics:       $(current_tq_diagnostics_label)
   Prefix cache:         $(current_prefix_cache_label)
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}
