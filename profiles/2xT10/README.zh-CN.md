@@ -12,7 +12,7 @@
 | [AutoRound INT4](qwen4-35b-a3b/int4/dflash2-fp8kv-1x426K-text-image.env) | 1 × 426,000 | 图文 | 435,424 | 2149.19 / 356.35 | 1744.88 / 319.95 |
 | [AutoRound INT4](qwen4-35b-a3b/int4/dflash2-fp8kv-2x164K-text-image.env) | 2 × 164,000 | 图文 | 332,353 | 2218.13 / 545.50 | 2029.98 / 515.35 |
 
-实测环境为 2 × T10 16 GiB、同一 PCIe 交换芯片内 P2P，Docker 底座为官方 vLLM v0.34.0。AutoRound 使用带本分支 AutoRound 补丁的 v0.3.4 运行时。全部使用 DFlash2（n=7）、主模型 FP8 KV、草稿 FP16 KV、Marlin、内存 Engram 和 FULL decode CUDA Graph。Prefill 批次为 2048 token。
+实测环境为 2 × T10 16 GiB、同一 PCIe 交换芯片内 P2P，Docker 底座为官方 vLLM v0.34.0。AutoRound 使用加装 v0.3.4-post1 所收录补丁的 v0.3.4 运行时实测。全部使用 DFlash2（n=7）、主模型 FP8 KV、草稿 FP16 KV、Marlin、内存 Engram 和 FULL decode CUDA Graph。Prefill 批次为 2048 token。
 
 图像处理器将每张图限制在 1,048,576 像素以内。NVFP4 和 AutoRound INT4 分别通过了 1,600 × 1,600 和 480 × 480 的图像问答测试。纯文本续写按表中路数并发，4K/128 取三轮中位数，32K/512 测一轮。并发解码统计共同解码窗口内的总吞吐。上下文容量由启动时的 KV 池确认。
 

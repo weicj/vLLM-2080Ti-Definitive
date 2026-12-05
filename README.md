@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.4` on branch `0.3.x`, based on the official
+Current version is `v0.3.4-post1` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
@@ -126,7 +126,7 @@ v0.3.4 focuses on improving Qwen4's long-context performance. On **4 × T10 with
 ### Benchmark notes
 
 Throughput is reported as prefill / decode in tok/s. Concurrent decode counts total throughput over the shared decode window.
-The Qwen4 T10 rows use v0.3.4 with 4K/128 and 32K/512. The dual-2080 Ti Qwen4 results come from community testing with NVLink. The single-stream runs generated 128 tokens at both input lengths. The concurrent runs used prefix caching and report average aggregate decode. Context values are configured limits. The attempted full-length 1M run timed out. [Community benchmark](https://www.bilibili.com/opus/1278196741390204982) · [Dual-2080 Ti profiles](profiles/2x2080Ti/README.md#qwen4-35b-a3b)
+The Qwen4 T10 rows use 4K/128 and 32K/512. AutoRound INT4 was tested on v0.3.4 with the patch included in v0.3.4-post1. The dual-2080 Ti Qwen4 results come from community testing with NVLink. The single-stream runs generated 128 tokens at both input lengths. The concurrent runs used prefix caching and report average aggregate decode. Context values are configured limits. The attempted full-length 1M run timed out. [Community benchmark](https://www.bilibili.com/opus/1278196741390204982) · [Dual-2080 Ti profiles](profiles/2x2080Ti/README.md#qwen4-35b-a3b)
 Qwen and Inkling use DFlash2 (`n=7`). The project's DFlash2 and DSpark benchmarks use high-acceptance synthetic continuation inputs.
 Actual decode throughput depends on draft acceptance for the task.
 The experimental native vLLM DeepSeek profile passed the dual-stream 1M startup capacity check. Its benchmark prompts reached 32K.

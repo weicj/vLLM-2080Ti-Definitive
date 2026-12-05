@@ -2,6 +2,17 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.4-post1
+
+- Adds Qwen4-35B-A3B AutoRound INT4 support for 2 × T10 16 GiB with
+  Marlin, FP8 KV, DFlash2 (n=7), and text and image inputs.
+- Adds profiles for one 426,000-token conversation or two concurrent
+  164,000-token conversations. At 32K/512, the profiles reach 1,744.88 /
+  319.95 and 2,029.98 / 515.35 tok/s in prefill / decode, respectively.
+  Context limits are verified against the startup KV pool. [2 × T10 profiles](profiles/2xT10/README.md#qwen4-35b-a3b)
+- The launcher detects AutoRound weights and filters Qwen4 profiles by
+  the detected quantization.
+
 ## v0.3.4
 
 - Tunes Qwen4 35B-A3B sparse index selection for SM75. Long prefill

@@ -12,7 +12,7 @@ Weights [NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [AutoRou
 | [AutoRound INT4](qwen4-35b-a3b/int4/dflash2-fp8kv-1x426K-text-image.env) | 1 × 426,000 | text+image | 435,424 | 2149.19 / 356.35 | 1744.88 / 319.95 |
 | [AutoRound INT4](qwen4-35b-a3b/int4/dflash2-fp8kv-2x164K-text-image.env) | 2 × 164,000 | text+image | 332,353 | 2218.13 / 545.50 | 2029.98 / 515.35 |
 
-Tested with 2 × T10 16 GiB, PCIe P2P under one switch, and the official vLLM v0.34.0 Docker base. AutoRound uses the v0.3.4 runtime with this branch's AutoRound patch. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens.
+Tested with 2 × T10 16 GiB, PCIe P2P under one switch, and the official vLLM v0.34.0 Docker base. AutoRound was tested on v0.3.4 with the patch included in v0.3.4-post1. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens.
 
 The image processor caps each image at 1,048,576 pixels. Image QA passed separately with 1,600 × 1,600 source images for NVFP4 and 480 × 480 for AutoRound INT4. Text continuation tests run at the listed concurrency, with a three-run median for 4K/128 and one run for 32K/512. Concurrent decode throughput is the total across the shared decode window. Context capacity comes from the startup KV pool.
 
