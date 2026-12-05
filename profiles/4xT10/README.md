@@ -8,13 +8,13 @@ Weights [NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [FP8](ht
 
 | Profile | Context | Inputs | Startup GPU KV tokens | 4K/128 Throughput | 32K/512 Throughput |
 | --- | ---: | --- | ---: | ---: | ---: |
-| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 × 1,048,576 | text+image | 1,468,006 | 2972.17 / 288.58 | 1954.34 / 241.31 |
-| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env) | 2 × 524,288 | text+image | 1,339,632 | 2736.74 / 509.95 | 2139.26 / 414.25 |
-| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env) | 4 × 262,144 | text+image | 1,106,645 | 3414.53 / 567.05 | 2431.67 / 474.69 |
-| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image.env) | 1 × 393,216 | text+image | 420,649 | 2955.21 / 284.00 | 1984.18 / 240.50 |
-| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image.env) | 2 × 151,552 | text+image | 308,614 | 2793.90 / 465.06 | 2127.72 / 389.95 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 × 1,048,576 | text+image | 1,474,297 | 3082.92 / 298.49 | 2751.20 / 266.60 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env) | 2 × 524,288 | text+image | 1,343,488 | 2522.72 / 516.59 | 2586.97 / 464.46 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env) | 4 × 262,144 | text+image | 1,106,645 | 3399.99 / 612.59 | 3101.21 / 564.99 |
+| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image.env) | 1 × 393,216 | text+image | 424,307 | 3058.28 / 273.49 | 2788.15 / 249.82 |
+| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image.env) | 2 × 151,552 | text+image | 312,748 | 2443.57 / 480.69 | 2570.41 / 438.99 |
 
-Tested with 4 × T10 16 GiB, PCIe P2P under one switch, and v0.3.3 on the official vLLM v0.34.0 Docker base. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens. The four-GPU profiles use DCP=2.
+Tested with 4 × T10 16 GiB, PCIe P2P under one switch, and v0.3.4 on the official vLLM v0.34.0 Docker base. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens. The four-GPU profiles use DCP=2.
 
 Text continuation tests use the listed concurrency, with a three-run median for 4K/128 and one run for 32K/512. Context capacity comes from the startup KV pool. Benchmarks use prompts up to 32K.
 

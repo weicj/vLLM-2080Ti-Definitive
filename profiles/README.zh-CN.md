@@ -29,6 +29,9 @@ Inkling 的 Profile 位于 `profiles/<硬件>/inkling-2-mini/<路线>.env`。
 `MAX_NUM_SEQS`、`MESSAGE_TYPE`、`SPECULATIVE_METHOD` 和
 `SPECULATIVE_TOKENS`。[Profile 示例](2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env)
 
+Launcher 自动选择 KV 页布局，可用 `--print-config` 查看。已有的
+`VLLM_KV_CACHE_LAYOUT` 显式设置依然优先。双 RTX 2080 Ti 的 Inkling DSpark 档显式指定 `LBNHC`。
+
 运行 `bash tools/validate_profiles.sh` 校验本地 Profile。可选字段也由脚本列出。[校验脚本](../tools/validate_profiles.sh)
 
 Flash Next 的 `KV_CACHE_MIB` 表示每卡固定的显存 KV 预算。PLE 放置由 launcher 设置。

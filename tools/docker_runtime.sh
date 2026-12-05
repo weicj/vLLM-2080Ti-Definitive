@@ -59,7 +59,23 @@ docker_resolved_kv_cache_layout() {
     return 0
   fi
 
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe || -n "${FLASH_NEXT_ROUTE:-}" ]] &&
+     [[ "${KV_CACHE_DTYPE:-}" == fp8 &&
+        ( -z "${FLASH_NEXT_ROUTE:-}" || "${PP_SIZE:-1}" == 1 ) ]]; then
+    printf 'BLNHC\n'
+    return 0
+  fi
+
   spec_method=$(effective_speculative_method)
+  if [[ "${MODEL_FAMILY:-}" == inkling2 && "${KV_CACHE_DTYPE:-}" == fp8 ]]; then
+    case "$spec_method" in
+      dflash|none)
+        printf 'LBNHC\n'
+        return 0
+        ;;
+    esac
+  fi
+
   if is_docker_tp4_t10_qwen_profile &&
      [[ "${KV_CACHE_DTYPE:-}" != turboquant_* || "$spec_method" != dflash ]]; then
     # FlashInfer can split layer-contiguous hybrid KV pages.

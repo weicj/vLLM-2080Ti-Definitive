@@ -32,6 +32,10 @@ Use one `KEY=value` per line. Required fields are `MODEL_FAMILY`,
 `GPU_UTIL`, `MAX_NUM_SEQS`, `MESSAGE_TYPE`, `SPECULATIVE_METHOD`, and
 `SPECULATIVE_TOKENS`. [Example Profile](2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env)
 
+The launcher selects the KV page layout and displays it in `--print-config`.
+Existing `VLLM_KV_CACHE_LAYOUT` overrides still take precedence.
+Dual RTX 2080 Ti Inkling DSpark profiles explicitly select `LBNHC`.
+
 Validate local Profiles with `bash tools/validate_profiles.sh`.
 The validator also lists supported optional fields. [Validator](../tools/validate_profiles.sh)
 

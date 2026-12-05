@@ -6344,7 +6344,7 @@ prepare_runtime_defaults() {
   validate_speculative_route || return 1
   if [[ -n "${DECODE_CONTEXT_PARALLEL_SIZE:-}" ]]; then
     if [[ "$DECODE_CONTEXT_PARALLEL_SIZE" != 2 || "$MODEL_FAMILY" != qwen4_moe ||
-          "$TP_SIZE" != 4 || "${PP_SIZE:-1}" != 1 || "${VLLM_KV_CACHE_LAYOUT:-}" != BLNHC ||
+          "$TP_SIZE" != 4 || "${PP_SIZE:-1}" != 1 || "$(docker_resolved_kv_cache_layout)" != BLNHC ||
           "${KV_CACHE_DTYPE:-}" != fp8 || "$(effective_speculative_method)" != dflash ]]; then
       echo "ERROR: This context-parallel route requires Qwen4 DFlash2, FP8 KV, TP4 × PP1, DCP2, and BLNHC." >&2
       return 1

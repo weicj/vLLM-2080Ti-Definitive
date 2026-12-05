@@ -2,6 +2,23 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.4
+
+- Tunes Qwen4 35B-A3B sparse index selection for SM75. Long prefill
+  distributes query rows across two or four tensor-parallel ranks. Decode
+  uses smaller score tiles, and single-request DFlash2 verification can
+  split its query rows across a two-rank decode context group.
+- Improves Qwen4 long-context performance. On 4 × T10 with NVFP4, a single
+  request with 100K input tokens and 512 output tokens went from 1,506.43 to
+  2,700.39 tok/s in prefill (+79.3%) and from 205.25 to 245.86 tok/s in decode
+  (+19.8%). Compared with the same profile at 4K/128, the 100K run loses
+  about 12% prefill and 18% decode throughput.
+- Defaults to a fixed KV cache for Qwen GDN MoE on SM75 TP2 to address the
+  Qwen3.6-35B-A3B FP8 262K startup failure. [#277](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/277)
+- Selects LBNHC for Qwen3.8-27B TP2 × PP1 with DFlash2 and FP8 KV so FlashInfer
+  can split packed KV pages. The launcher also resolves the layout for Qwen4,
+  Flash Next, and Inkling profiles and honors explicit overrides. [#278](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/278)
+
 ## v0.3.3
 
 - Falls back to NCCL shared memory when a Docker launch cannot verify GPU peer

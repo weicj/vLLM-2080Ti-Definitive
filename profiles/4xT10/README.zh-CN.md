@@ -8,13 +8,13 @@
 
 | Profile | 上下文 | 输入 | 启动 KV 容量 (token) | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | ---: | --- | ---: | ---: | ---: |
-| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 × 1,048,576 | 图文 | 1,468,006 | 2972.17 / 288.58 | 1954.34 / 241.31 |
-| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env) | 2 × 524,288 | 图文 | 1,339,632 | 2736.74 / 509.95 | 2139.26 / 414.25 |
-| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env) | 4 × 262,144 | 图文 | 1,106,645 | 3414.53 / 567.05 | 2431.67 / 474.69 |
-| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image.env) | 1 × 393,216 | 图文 | 420,649 | 2955.21 / 284.00 | 1984.18 / 240.50 |
-| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image.env) | 2 × 151,552 | 图文 | 308,614 | 2793.90 / 465.06 | 2127.72 / 389.95 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 × 1,048,576 | 图文 | 1,474,297 | 3082.92 / 298.49 | 2751.20 / 266.60 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env) | 2 × 524,288 | 图文 | 1,343,488 | 2522.72 / 516.59 | 2586.97 / 464.46 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env) | 4 × 262,144 | 图文 | 1,106,645 | 3399.99 / 612.59 | 3101.21 / 564.99 |
+| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image.env) | 1 × 393,216 | 图文 | 424,307 | 3058.28 / 273.49 | 2788.15 / 249.82 |
+| [FP8](qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image.env) | 2 × 151,552 | 图文 | 312,748 | 2443.57 / 480.69 | 2570.41 / 438.99 |
 
-实测环境为 4 × T10 16 GiB、同一 PCIe 交换芯片内 P2P、v0.3.3 Docker（官方 vLLM v0.34.0 底座）。全部使用 DFlash2（n=7）、主模型 FP8 KV、草稿 FP16 KV、Marlin、内存 Engram 和 FULL decode CUDA Graph。Prefill 批次为 2048 token。四卡档启用 DCP=2。
+实测环境为 4 × T10 16 GiB、同一 PCIe 交换芯片内 P2P、v0.3.4 Docker（官方 vLLM v0.34.0 底座）。全部使用 DFlash2（n=7）、主模型 FP8 KV、草稿 FP16 KV、Marlin、内存 Engram 和 FULL decode CUDA Graph。Prefill 批次为 2048 token。四卡档启用 DCP=2。
 
 按表中路数并行发起纯文本续写请求。4K/128 取三轮中位数，32K/512 测一轮。上下文容量由启动时的 KV 池确认，吞吐测试最长为 32K 输入。
 

@@ -1,0 +1,252 @@
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+@@ -307,6 +307,22 @@
+     return tuple(profiles)
+ 
+ 
++def _decode_kernel_launch(
++    dtype: torch.dtype, num_heads: int, head_dim: int, query_len: int, tune_sm75: bool
++) -> tuple[int, int]:
++    # SM75 DFlash2 verification scores eight rows of four 128-dim heads.
++    # N32 with four warps uses 32 KiB of shared memory and avoids spilling.
++    if (
++        tune_sm75
++        and dtype == torch.float16
++        and (num_heads, head_dim) == (4, 128)
++        and query_len in (4, 8)
++        and current_platform.get_device_capability() == (7, 5)
++    ):
++        return 32, 4
++    return _DECODE_BLOCK_N, 1 if dtype == torch.float8_e4m3fn else 2
++
++
+ def warmup_qsa_mqa_paged_decode(
+     k_cache: torch.Tensor,
+     page_table: torch.Tensor,
+@@ -316,6 +332,7 @@
+     max_decode_query_len: int,
+     max_num_reqs: int,
+     max_num_batched_tokens: int,
++    tune_sm75: bool = False,
+ ) -> tuple[tuple[int, int], ...]:
+     """Compile every reachable decode specialization without launching it."""
+     page_size = k_cache.shape[1]
+@@ -348,6 +365,9 @@
+             shape=(num_rows, columns),
+         )
+         tiles_per_program = _decode_tiles_per_program(num_requests, columns)
++        block_n, num_warps = _decode_kernel_launch(
++            k_cache.dtype, num_heads, head_dim, decode_query_len, tune_sm75
++        )
+         _qsa_mqa_paged_uniform_kernel.warmup(
+             q_ptr,
+             k_cache_ptr,
+@@ -365,14 +385,13 @@
+             NUM_HEADS=num_heads,
+             HEAD_DIM=head_dim,
+             DECODE_QUERY_LEN=decode_query_len,
+-            BLOCK_N=_DECODE_BLOCK_N,
++            BLOCK_N=block_n,
+             TILES_PER_PROG=tiles_per_program,
+             STAGES=2,
+-            # tuned on GB300
+-            num_warps=1 if k_cache.dtype == torch.float8_e4m3fn else 2,
++            num_warps=num_warps,
+             grid=(
+                 num_requests,
+-                triton.cdiv(columns, _DECODE_BLOCK_N * tiles_per_program),
++                triton.cdiv(columns, block_n * tiles_per_program),
+             ),
+         )
+     return profiles
+@@ -389,6 +408,7 @@
+     logits_width: int,
+     query_offset: int,
+     num_queries: int,
++    tune_sm75: bool,
+ ) -> torch.Tensor:
+     assert query_start_loc.shape == (page_table.shape[0] + 1,)
+     assert visible_blocks.shape == (q.shape[0],)
+@@ -409,6 +429,8 @@
+         TILE_R, STAGES, num_warps = 16, 1, 4
+         BLOCK_N = 32
+         K_TILES = 8
++        if tune_sm75 and q.dtype == torch.float16 and q.shape[1:] == (4, 128):
++            TILE_R = 8
+     elif k_cache.dtype == torch.float8_e4m3fn:
+         TILE_R, STAGES, num_warps = 32, 2, 8
+     else:
+@@ -519,6 +541,8 @@
+     compress_ratio: int,
+     decode_query_len: int,
+     block_indices: torch.Tensor,
++    *,
++    tune_sm75: bool = False,
+ ) -> None:
+     """Score and select compressed blocks for a request-major decode batch.
+ 
+@@ -543,12 +567,38 @@
+     assert page_table.shape[0] == num_requests
+     assert visible_blocks.shape == (q.shape[0],)
+ 
++    dcp = None
++    if (
++        tune_sm75
++        and num_requests == 1
++        and q.dtype == torch.float16
++        and q.shape[1:] == (4, 128)
++        and decode_query_len == 8
++        and current_platform.get_device_capability() == (7, 5)
++    ):
++        from vllm.distributed.parallel_state import get_dcp_group
++
++        group = get_dcp_group()
++        if group.world_size == 2:
++            # Indexer keys and queries are replicated across the DCP ranks.
++            dcp = group
++            decode_query_len //= 2
++            begin = decode_query_len * dcp.rank_in_group
++            end = begin + decode_query_len
++            q = q[begin:end]
++            visible_blocks = visible_blocks[begin:end]
++            all_indices = block_indices
++            block_indices = block_indices[begin:end]
++
+     columns = page_table.shape[1] * k_cache.shape[1]
+     logits = torch.empty((q.shape[0], columns), dtype=torch.float32, device=q.device)
+     tiles_per_program = _decode_tiles_per_program(num_requests, columns)
++    block_n, num_warps = _decode_kernel_launch(
++        k_cache.dtype, q.shape[1], q.shape[2], decode_query_len, tune_sm75
++    )
+     grid = (
+         num_requests,
+-        triton.cdiv(columns, _DECODE_BLOCK_N * tiles_per_program),
++        triton.cdiv(columns, block_n * tiles_per_program),
+     )
+     _qsa_mqa_paged_uniform_kernel[grid](
+         q,
+@@ -565,11 +615,10 @@
+         NUM_HEADS=q.shape[1],
+         HEAD_DIM=q.shape[2],
+         DECODE_QUERY_LEN=decode_query_len,
+-        BLOCK_N=_DECODE_BLOCK_N,
++        BLOCK_N=block_n,
+         TILES_PER_PROG=tiles_per_program,
+         STAGES=2,
+-        # tuned on GB300
+-        num_warps=1 if k_cache.dtype == torch.float8_e4m3fn else 2,
++        num_warps=num_warps,
+     )
+     _topk(
+         logits,
+@@ -579,6 +628,9 @@
+         block_indices,
+         torch.empty((_TOPK_WORKSPACE_BYTES,), dtype=torch.uint8, device=q.device),
+     )
++
++    if dcp is not None:
++        all_indices.copy_(dcp.all_gather(block_indices, dim=0))
+ 
+ 
+ def qsa_select_paged_prefill(
+@@ -592,6 +644,8 @@
+     max_query_len: int,
+     block_indices: torch.Tensor,
+     max_seq_len: int,
++    *,
++    tune_sm75: bool = False,
+ ) -> None:
+     """Score and select compressed prefill blocks in bounded chunks.
+ 
+@@ -632,8 +686,30 @@
+         (_TOPK_WORKSPACE_BYTES,), dtype=torch.uint8, device=q.device
+     )
+ 
+-    for query_start in range(0, rows, rows_per_chunk):
+-        query_end = min(query_start + rows_per_chunk, rows)
++    shard_start = 0
++    shard_end = rows
++    group = None
++    if (
++        tune_sm75
++        and q.dtype == torch.float16
++        and q.shape[1:] == (4, 128)
++        and rows >= 1024
++        and rows % 64 == 0
++        and max_seq_len >= 16384
++        and current_platform.get_device_capability() == (7, 5)
++    ):
++        from vllm.distributed.parallel_state import get_tp_group
++
++        tp_group = get_tp_group()
++        if tp_group.world_size in (2, 4):
++            # Score disjoint query rows against the replicated indexer cache.
++            group = tp_group
++            shard_rows = rows // group.world_size
++            shard_start = group.rank_in_group * shard_rows
++            shard_end = shard_start + shard_rows
++
++    for query_start in range(shard_start, shard_end, rows_per_chunk):
++        query_end = min(query_start + rows_per_chunk, shard_end)
+         query_slice = slice(query_start, query_end)
+         logits = _prefill_logits(
+             q,
+@@ -646,6 +722,7 @@
+             logits_width,
+             query_offset=query_start,
+             num_queries=query_end - query_start,
++            tune_sm75=tune_sm75,
+         )
+         _topk(
+             logits,
+@@ -656,6 +733,10 @@
+             topk_workspace,
+         )
+ 
++    if group is not None:
++        local_indices = block_indices[shard_start:shard_end]
++        block_indices.copy_(group.all_gather(local_indices, dim=0))
++
+ 
+ __all__ = [
+     "expand_qsa_block_indices",
+--- a/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
+@@ -117,6 +117,11 @@
+         if activation_dtype != torch.bfloat16 and not fp16_sm75:
+             raise NotImplementedError("Qwen4Exp QSA requires BF16 or SM75 FP16")
+ 
++        self.tune_sm75 = (
++            fp16_sm75
++            and vllm_config.model_config.architecture
++            == "Qwen4MoeForConditionalGeneration"
++        )
+         self.layer_id = int(layer_id)
+         self.index_n_heads = int(config.indexer_n_heads)
+         self.index_kv_heads = int(config.indexer_kv_heads)
+@@ -434,6 +439,7 @@
+                 self.compress_ratio,
+                 decode_query_len,
+                 block_indices[decode_slice],
++                tune_sm75=self.tune_sm75,
+             )
+ 
+         # Prefill requests follow the leading decode rows in the reordered batch.
+@@ -451,6 +457,7 @@
+                 compressed_metadata.max_query_len,
+                 block_indices[prefill_slice],
+                 compressed_metadata.max_seq_len,
++                tune_sm75=self.tune_sm75,
+             )
+         expand_qsa_block_indices(
+             block_indices,
+--- a/vllm/model_executor/warmup/qwen4_exp_qsa_warmup.py
++++ b/vllm/model_executor/warmup/qwen4_exp_qsa_warmup.py
+@@ -56,6 +56,7 @@
+         max_decode_query_len=runner.decode_query_len,
+         max_num_reqs=runner.max_num_reqs,
+         max_num_batched_tokens=runner.max_num_tokens,
++        tune_sm75=indexer.tune_sm75,
+     )
+     logger.info("Warmed up Qwen4Exp QSA decode kernels: %s.", profiles)
+ 

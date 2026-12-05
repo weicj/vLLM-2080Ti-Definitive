@@ -8,9 +8,9 @@ Weights [NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [RadixAr
 
 | Profile | Context | Inputs | Startup GPU KV tokens | 4K/128 Throughput | 32K/512 Throughput |
 | --- | ---: | --- | ---: | ---: | ---: |
-| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x106K-text-image.env) | 1 × 106,496 | text+image | 110,126 | 2126.93 / 310.06 | 1365.56 / 259.55 |
+| [NVFP4](qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x106K-text-image.env) | 1 × 106,496 | text+image | 111,336 | 2190.10 / 317.71 | 1762.36 / 290.86 |
 
-Tested with 2 × T10 16 GiB, PCIe P2P under one switch, and v0.3.3 on the official vLLM v0.34.0 Docker base. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens.
+Tested with 2 × T10 16 GiB, PCIe P2P under one switch, and v0.3.4 on the official vLLM v0.34.0 Docker base. All profiles use DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. The prefill batch is 2,048 tokens.
 
 The image processor resizes each image to at most 1,048,576 pixels to fit the vision encoder on 16 GiB GPUs. A separate image QA request passed with a 1,600 × 1,600 source image. Text continuation tests use a three-run median for 4K/128 and one run for 32K/512. Context capacity comes from the startup KV pool.
 
