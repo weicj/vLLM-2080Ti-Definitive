@@ -24,10 +24,8 @@ name: Publish container image
 #
 # Runner requirements:
 #   The digest-pinned base image is about 10 GB compressed and 17 GB
-#   uncompressed, while standard GitHub-hosted runners document 14 GB of
-#   storage. A larger or self-hosted runner is therefore recommended for
-#   releases. The disk step reclaims space, opportunistically relocates Docker
-#   storage, and fails fast when capacity is still insufficient.
+#   uncompressed. Runner storage varies by image, so the workflow measures
+#   Docker's filesystem and fails fast when free space is insufficient.
 #
 # Validation scope:
 #   CI has no GPU, so a published image is build-verified only. It is not
@@ -118,12 +116,10 @@ jobs:
           bash tools/validate_profiles.sh
           git diff --check
 
-      - name: Prepare disk for the large base image
-        # Reclaim space from preinstalled SDKs, then relocate Docker storage
-        # if a separate, much larger filesystem is mounted. A large scratch
-        # disk (often /mnt) depends on the underlying VM size and is neither
-        # documented nor guaranteed by GitHub, so relocation is opportunistic
-        # and the capacity check below is the actual safeguard.
+      - name: Check build disk capacity
+        # Runner storage varies by image, so measure the filesystem Docker
+        # actually writes to and fail fast rather than running out of space
+        # hours into the build.
         env:
           # Minimum free space, in GiB, on the filesystem backing Docker
           # storage. The base image needs about 16 GiB; the remainder is
@@ -131,61 +127,13 @@ jobs:
           MIN_FREE_GB: "20"
         run: |
           set -euo pipefail
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache \
-            /usr/local/share/boost
-          sudo apt-get clean
+          # Drop images preinstalled on the runner; this build does not use them.
           sudo docker system prune -af || true
-          df -h
 
-          root_dev=$(df -P / | awk 'NR==2 {print $1}')
-          root_free=$(df -Pk / | awk 'NR==2 {print $4}')
-          target=""
-          # Relocate only to a separate filesystem with substantially more room.
-          if [[ -d /mnt ]]; then
-            mnt_dev=$(df -P /mnt | awk 'NR==2 {print $1}')
-            mnt_free=$(df -Pk /mnt | awk 'NR==2 {print $4}')
-            if [[ "$mnt_dev" != "$root_dev" ]] && (( mnt_free > root_free * 2 )); then
-              target=/mnt/docker-data
-            fi
-          fi
-
-          if [[ -n "$target" ]]; then
-            echo "Relocating Docker data-root to $target"
-            sudo systemctl stop docker.service docker.socket || true
-            sudo mkdir -p "$target"
-            # Merge into any existing daemon config instead of overwriting it.
-            sudo python3 - "$target" <<'PY'
-          import json, os, sys
-          path = '/etc/docker/daemon.json'
-          cfg = {}
-          if os.path.exists(path):
-              with open(path) as fh:
-                  text = fh.read().strip()
-              if text:
-                  cfg = json.loads(text)
-          cfg['data-root'] = sys.argv[1]
-          with open(path, 'w') as fh:
-              json.dump(cfg, fh, indent=2)
-          PY
-            sudo systemctl start docker.socket docker.service
-            for _ in $(seq 1 30); do
-              docker info >/dev/null 2>&1 && break
-              sleep 2
-            done
-          else
-            echo "Keeping the default Docker data-root."
-          fi
-
-          # Measure the filesystem Docker will actually write to, then fail
-          # fast rather than dying with ENOSPC hours into the build.
           docker_root=$(docker info --format '{{.DockerRootDir}}')
           avail_gb=$(( $(df -Pk "$docker_root" | awk 'NR==2 {print $4}') / 1048576 ))
           echo "Docker storage: $docker_root (${avail_gb} GiB free, need ${MIN_FREE_GB} GiB)"
-          df -h
+          df -h "$docker_root"
           if (( avail_gb < MIN_FREE_GB )); then
             echo "::error title=Insufficient disk for this image::Docker storage on ${docker_root} has ${avail_gb} GiB free but ${MIN_FREE_GB} GiB is required. The base image alone is about 16 GiB uncompressed. Re-run on a larger runner or a self-hosted runner."
             exit 1
