@@ -1,0 +1,256 @@
+name: Publish container image
+
+# Build the SM75 runtime image with build.sh and publish it to GitHub
+# Container Registry (GHCR) when a GitHub Release is published.
+#
+# Reference:
+#   https://docs.github.com/en/actions/publishing-packages/publishing-docker-images
+#
+# Authentication:
+#   Pushes to this repository's own package use the per-run GITHUB_TOKEN with
+#   the packages: write permission below. No personal access token and no
+#   Docker Hub account are required.
+#
+# Image name:
+#   Derived from github.repository, so a fork publishes to its own namespace
+#   and no owner is hard-coded. Image labels retain the upstream vLLM and
+#   github.com/weicj attribution required by AGENTS.md.
+#
+# Placement:
+#   The workflow must exist on the default branch for the manual "Run
+#   workflow" button, and in the tagged commit for release events. To publish
+#   a tag that predates this file, use workflow_dispatch: it runs the
+#   definition from the default branch and checks out the requested tag.
+#
+# Runner requirements:
+#   The digest-pinned base image is about 10 GB compressed and 17 GB
+#   uncompressed, while standard GitHub-hosted runners document 14 GB of
+#   storage. A larger or self-hosted runner is therefore recommended for
+#   releases. The disk step reclaims space, opportunistically relocates Docker
+#   storage, and fails fast when capacity is still insufficient.
+#
+# Validation scope:
+#   CI has no GPU, so a published image is build-verified only. It is not
+#   runtime-validated; consult the profile guides for validated routes.
+#
+# Testing in a fork:
+#   Enable Actions, set Settings -> Actions -> General -> Workflow permissions
+#   to "Read and write permissions", push the release tag, then publish a
+#   prerelease to avoid moving :latest. After the first push, confirm the
+#   package visibility if anonymous pulls are expected.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Git tag to build (must match PROJECT_RELEASE.env)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-image-${{ github.event.release.tag_name || github.event.inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # Stay below the 6-hour GitHub-hosted job cap so this timeout fires first
+    # and the log upload step still runs.
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify release metadata
+        env:
+          REF: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ -n "$REF" ]] || {
+            echo "A release tag or workflow_dispatch tag is required." >&2
+            exit 1
+          }
+          [[ "$REF" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || {
+            echo "Invalid Docker tag: $REF" >&2
+            exit 1
+          }
+          source PROJECT_RELEASE.env
+          [[ "${REF#v}" == "$FORK_RELEASE" ]] || {
+            echo "Tag $REF does not match PROJECT_RELEASE.env (v$FORK_RELEASE)." >&2
+            exit 1
+          }
+          [[ "$(tr -d '[:space:]' < VERSION)" == "$FORK_RELEASE" ]] || {
+            echo "VERSION and PROJECT_RELEASE.env disagree." >&2
+            exit 1
+          }
+
+          # AGENTS.md: keep README.md, README.zh-CN.md, CHANGELOG.md, VERSION
+          # and PROJECT_RELEASE.env aligned for releases.
+          escaped=${FORK_RELEASE//./\\.}
+          for doc in README.md README.zh-CN.md; do
+            grep -qE "v${escaped}([^0-9]|$)" "$doc" || {
+              echo "$doc does not mention v$FORK_RELEASE." >&2
+              exit 1
+            }
+          done
+          [[ "$(grep -m1 '^## v' CHANGELOG.md)" == "## v$FORK_RELEASE" ]] || {
+            echo "CHANGELOG.md top release entry is not v$FORK_RELEASE." >&2
+            exit 1
+          }
+
+      - name: Validate repository before publishing
+        # AGENTS.md "Validation Before Publishing" gate. py_compile is omitted
+        # because this workflow does not modify Python sources.
+        run: |
+          set -euo pipefail
+          bash -n build.sh launcher.sh tools/validate_profiles.sh
+          bash tools/validate_profiles.sh
+          git diff --check
+
+      - name: Prepare disk for the large base image
+        # Reclaim space from preinstalled SDKs, then relocate Docker storage
+        # if a separate, much larger filesystem is mounted. A large scratch
+        # disk (often /mnt) depends on the underlying VM size and is neither
+        # documented nor guaranteed by GitHub, so relocation is opportunistic
+        # and the capacity check below is the actual safeguard.
+        env:
+          # Minimum free space, in GiB, on the filesystem backing Docker
+          # storage. The base image needs about 16 GiB; the remainder is
+          # headroom for build layers and push.
+          MIN_FREE_GB: "20"
+        run: |
+          set -euo pipefail
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache \
+            /usr/local/share/boost
+          sudo apt-get clean
+          sudo docker system prune -af || true
+          df -h
+
+          root_dev=$(df -P / | awk 'NR==2 {print $1}')
+          root_free=$(df -Pk / | awk 'NR==2 {print $4}')
+          target=""
+          # Relocate only to a separate filesystem with substantially more room.
+          if [[ -d /mnt ]]; then
+            mnt_dev=$(df -P /mnt | awk 'NR==2 {print $1}')
+            mnt_free=$(df -Pk /mnt | awk 'NR==2 {print $4}')
+            if [[ "$mnt_dev" != "$root_dev" ]] && (( mnt_free > root_free * 2 )); then
+              target=/mnt/docker-data
+            fi
+          fi
+
+          if [[ -n "$target" ]]; then
+            echo "Relocating Docker data-root to $target"
+            sudo systemctl stop docker.service docker.socket || true
+            sudo mkdir -p "$target"
+            # Merge into any existing daemon config instead of overwriting it.
+            sudo python3 - "$target" <<'PY'
+          import json, os, sys
+          path = '/etc/docker/daemon.json'
+          cfg = {}
+          if os.path.exists(path):
+              with open(path) as fh:
+                  text = fh.read().strip()
+              if text:
+                  cfg = json.loads(text)
+          cfg['data-root'] = sys.argv[1]
+          with open(path, 'w') as fh:
+              json.dump(cfg, fh, indent=2)
+          PY
+            sudo systemctl start docker.socket docker.service
+            for _ in $(seq 1 30); do
+              docker info >/dev/null 2>&1 && break
+              sleep 2
+            done
+          else
+            echo "Keeping the default Docker data-root."
+          fi
+
+          # Measure the filesystem Docker will actually write to, then fail
+          # fast rather than dying with ENOSPC hours into the build.
+          docker_root=$(docker info --format '{{.DockerRootDir}}')
+          avail_gb=$(( $(df -Pk "$docker_root" | awk 'NR==2 {print $4}') / 1048576 ))
+          echo "Docker storage: $docker_root (${avail_gb} GiB free, need ${MIN_FREE_GB} GiB)"
+          df -h
+          if (( avail_gb < MIN_FREE_GB )); then
+            echo "::error title=Insufficient disk for this image::Docker storage on ${docker_root} has ${avail_gb} GiB free but ${MIN_FREE_GB} GiB is required. The base image alone is about 16 GiB uncompressed. Re-run on a larger runner or a self-hosted runner."
+            exit 1
+          fi
+          if (( avail_gb < 30 )); then
+            echo "::warning::Docker storage has only ${avail_gb} GiB free; the build may still exhaust it. A larger runner is recommended."
+          fi
+
+      - name: Check container tooling
+        run: |
+          docker version
+          docker buildx version
+
+      - name: Log in to GHCR
+        # Pin third-party actions to a full commit SHA.
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        # Reuse build.sh so CI applies the same patches, base image digest, and
+        # reduced build context as a local build.
+        env:
+          DOCKER_BUILDKIT: "1"
+          MAX_JOBS: "2"
+          REPO: ${{ github.repository }}
+          REF: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+          # Only stable release events move :latest; prereleases and manual
+          # dispatches leave it untouched. Backfill older tags with
+          # workflow_dispatch, since republishing an old stable release would
+          # move :latest backwards.
+          PUBLISH_LATEST: ${{ github.event_name == 'release' && github.event.release.prerelease == false }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${REPO,,}"
+          VLLM_DOCKER_IMAGE="$IMAGE:$REF" ./build.sh
+          docker push "$IMAGE:$REF"
+
+          if [[ "$PUBLISH_LATEST" == "true" ]]; then
+            docker tag "$IMAGE:$REF" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi
+
+          size=$(docker image inspect --format '{{.Size}}' "$IMAGE:$REF")
+          size_h=$(numfmt --to=iec --suffix=B "$size" 2>/dev/null || printf '%sB' "$size")
+          {
+            echo "## Published image"
+            echo
+            echo "- Image: \`$IMAGE:$REF\`"
+            echo "- Size: $size_h"
+            if [[ "$PUBLISH_LATEST" == "true" ]]; then
+              echo "- Also tagged: \`$IMAGE:latest\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build logs
+        # always() also runs when the job is cancelled or hits the 6-hour
+        # platform cap; failure() would skip those and lose the build log.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          # Immutable artifacts would otherwise conflict when a failed run is re-run.
+          name: build-logs-${{ github.run_attempt }}
+          path: build-logs/
+          if-no-files-found: ignore
+          retention-days: 7
