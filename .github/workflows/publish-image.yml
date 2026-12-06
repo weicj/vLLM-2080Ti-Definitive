@@ -212,6 +212,10 @@ jobs:
         # reduced build context as a local build.
         env:
           DOCKER_BUILDKIT: "1"
+          # Docker 29 uses the containerd image store, so BuildKit attaches a
+          # default mode=min provenance attestation and exports an image index.
+          # GHCR rejects that index with "denied", so build a plain manifest.
+          BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
           MAX_JOBS: "2"
           REPO: ${{ github.repository }}
           REF: ${{ github.event.release.tag_name || github.event.inputs.tag }}
