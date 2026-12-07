@@ -1,0 +1,145 @@
+--- a/vllm/model_executor/models/registry.py
++++ b/vllm/model_executor/models/registry.py
+@@ -698,6 +698,7 @@
+     "DFlashDraftModel": ("qwen3_dflash", "DFlashQwen3ForCausalLM"),
+     "LiLiCorrDraftModel": ("lilicorr", "LiLiCorrForCausalLM"),
+     "DFlash2DraftModel": ("qwen3_dflash2", "DFlash2Qwen3ForCausalLM"),
++    "DFlashQwen4DMTPDraftModel": ("qwen4_dmtp", "Qwen4DMTPDraftModel"),
+     "DFlash2BeamDraftModel": ("vllm.models.beam", "DFlash2BeamForCausalLM"),
+     "DFlash2RicursiveDraftModel": (
+         "ricursive_dflash2",
+--- a/vllm/v1/worker/gpu/spec_decode/speculator_config.py
++++ b/vllm/v1/worker/gpu/spec_decode/speculator_config.py
+@@ -311,7 +311,9 @@
+ }
+
+ # Custom speculative methods' configs (or their qualified names), by name.
+-_CUSTOM_CONFIGS: dict[str, "type[SpeculatorConfig] | str"] = {}
++_CUSTOM_CONFIGS: dict[str, "type[SpeculatorConfig] | str"] = {
++    "qwen4_dmtp": _builtin("qwen4_dmtp", "Qwen4DMTPConfig"),
++}
+
+
+ def register_speculative_method(
+--- a/vllm/model_executor/models/config.py
++++ b/vllm/model_executor/models/config.py
+@@ -1426,7 +1426,20 @@
+                 and draft.architectures == ["DFlash2DraftModel"]
+                 and spec_config.num_speculative_tokens <= 7
+             )
+-            if not (supports_flash_next_dflash2 or supports_qwen4_dflash2):
++            supports_qwen4_dmtp = (
++                spec_config.custom_method == "qwen4_dmtp"
++                and model_config.architecture == "Qwen4MoeForConditionalGeneration"
++                and model_config.quantization == "fp8"
++                and parallel_config.pipeline_parallel_size == 1
++                and not parallel_config.use_sequence_parallel_moe
++                and draft is not None
++                and draft.architectures == ["DFlashQwen4DMTPDraftModel"]
++            )
++            if not (
++                supports_flash_next_dflash2
++                or supports_qwen4_dflash2
++                or supports_qwen4_dmtp
++            ):
+                 raise NotImplementedError(
+                     "Qwen4Exp speculative decoding requires native MTP, a linear "
+                     "n-gram proposer, or a supported DFlash2 route"
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -618,6 +618,9 @@
+             self.hyper_connection_mixer = None
+
+         spec_config = vllm_config.speculative_config
++        self._use_dmtp = (
++            spec_config is not None and spec_config.custom_method == "qwen4_dmtp"
++        )
+         # MTP HC multi-stream outputs: when speculative method=="mtp" and the
+         # model uses HC with hc_count>1, retain the pre-final-mixer multi-stream
+         # hidden state [T, hc_count*H] so the MTP drafter can feed a real
+@@ -625,7 +628,10 @@
+         # purely from config (NOT node identity) so P/D nodes stay consistent.
+         needs_mtp_hidden = (
+             spec_config is not None
+-            and getattr(spec_config, "method", None) == "mtp"
++            and (
++                spec_config.method == "mtp"
++                or spec_config.custom_method == "qwen4_dmtp"
++            )
+             and get_pp_group().is_last_rank
+         )
+         if needs_mtp_hidden:
+@@ -826,6 +832,8 @@
+             # this tensor is needed by the final mixer regardless).
+             num_tokens = multi_hidden.shape[0]
+             self._mtp_hidden_buffer[:num_tokens].copy_(multi_hidden)
++        if dflash_next_mix and self.config.num_hidden_layers in dflash_boundaries:
++            aux_hidden_states.append(sample_hidden_states)
+         if dflash_boundaries:
+             return sample_hidden_states, aux_hidden_states
+         return sample_hidden_states
+@@ -1149,6 +1157,8 @@
+         # RadixArk's Qwen4 draft reads the next layer's attention input mix.
+         # vLLM has already converted the checkpoint ids to those layer indices.
+         expected_layers = (20, 24, 28, 32, 36) if next_mix else (6, 16, 26, 36, 46)
++        if decoder._use_dmtp:
++            expected_layers = (1, 11, 21, 31, 40)
+         if layers != expected_layers:
+             raise ValueError(f"Unexpected DFlash2 layer boundaries: {layers}")
+         decoder._dflash_aux_boundaries = layers
+--- a/vllm/models/qwen4_exp/nvidia/mtp.py
++++ b/vllm/models/qwen4_exp/nvidia/mtp.py
+@@ -14,6 +14,7 @@
+ """
+
+ from collections.abc import Iterable
++from copy import copy
+
+ import regex as re
+ import torch
+@@ -21,7 +22,7 @@
+ from transformers import Qwen4ExpTextConfig
+
+ from vllm import envs
+-from vllm.config import VllmConfig, replace, set_current_vllm_config
++from vllm.config import VllmConfig, set_current_vllm_config
+ from vllm.distributed import get_pp_group
+ from vllm.forward_context import get_forward_context, is_forward_context_available
+ from vllm.model_executor.layers.layernorm import GemmaRMSNorm
+@@ -168,10 +169,9 @@
+                 )
+             )
+
+-    draft_vllm_config = replace(
+-        vllm_config,
+-        model_config=speculative_config.draft_model_config,
+-    )
++    # Reuse derived CUDA graph settings and the shared attention registry.
++    draft_vllm_config = copy(vllm_config)
++    draft_vllm_config.model_config = speculative_config.draft_model_config
+     # VllmConfig post-init derives the target quant config, so restore the
+     # independently resolved draft quant config after replacement.
+     draft_vllm_config.quant_config = draft_quant_config
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -637,7 +637,11 @@
+             and self.speculator.dcp_size == 1
+             and self.dcp_size > 1
+         ):
+-            for name in self.speculator.draft_attn_layer_names & kv_cache_spec.keys():
++            replicated_layers = (
++                self.speculator.draft_attn_layer_names
++                - getattr(self.speculator, "mtp_layers", set())
++            )
++            for name in replicated_layers & kv_cache_spec.keys():
+                 kv_cache_spec[name] = replace(kv_cache_spec[name], dcp_sharded=False)
+         return kv_cache_spec
+
+@@ -848,6 +852,7 @@
+                     g
+                     for groups in self.attn_groups
+                     + getattr(self.speculator, "attn_groups", [])
++                    + getattr(self.speculator, "mtp_attn_groups", [])
+                     for g in groups
+                 ),
+                 allocate=allocate_fn,

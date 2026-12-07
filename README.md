@@ -150,6 +150,10 @@ Loop mode runs the same Qwen4 weights for three passes. The experiment measures 
 
 These four-T10 profiles disable decode context sharding to measure how much removing DCP communication affects decode speed and how much context capacity it costs compared with DCP2. [DCP1 profiles and results](profiles/experimental/qwen4-35b-a3b-dcp1/README.md)
 
+### Qwen4-35B-A3B D-MTP
+
+D-MTP uses Qwen4’s native MTP layer for the first proposal and a parallel draft for the next six. Build the Docker image from this branch, select the Qwen4-35B-A3B FP8 weights and the four-T10 FP8 profile, then choose `dmtp` under **Spec decode**. The menu defaults to the linked draft checkpoint. Use fast mode, FP8 target KV and a 98,304-token window for up to two concurrent text requests. The experimental route runs the native MTP step outside the CUDA graph and disables prefix caching and async scheduling. [D-MTP project](https://sylvan820.github.io/D-MTP/) · [Draft checkpoint](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp)
+
 ## 🚀 Build And Launch
 
 1. Clone the 0.3.x branch and build the Docker image.

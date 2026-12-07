@@ -360,6 +360,7 @@ normalize_speculative_method_value() {
     none|off|disabled) echo none ;;
     mtp) echo mtp ;;
     dflash|dflash2) echo dflash ;;
+    dmtp|qwen4_dmtp) echo qwen4_dmtp ;;
     *)
       printf '%s\n' "${1,,}"
       ;;
@@ -544,7 +545,7 @@ spec_graph_policy_label() {
 default_speculative_attention_backend() {
   local method
   method=$(effective_speculative_method)
-  [[ "$method" == "dflash" ]] || return 0
+  [[ "$method" == dflash || "$method" == qwen4_dmtp ]] || return 0
   printf 'TRITON_ATTN\n'
 }
 
@@ -649,7 +650,7 @@ normalize_hf_download_route_mode() {
 dflash_repo_model_ref() {
   local method ref
   method=$(effective_speculative_method)
-  [[ "$method" == "dflash" ]] || return 1
+  [[ "$method" == dflash || "$method" == qwen4_dmtp ]] || return 1
   ref=$(effective_speculative_model)
   [[ -n "$ref" ]] || return 1
   case "$ref" in
@@ -755,9 +756,9 @@ configure_dflash_download_route() {
 }
 
 current_dflash_download_route_label() {
-  local mode
-
-  if [[ "$(effective_speculative_method)" != "dflash" ]]; then
+  local mode method
+  method=$(effective_speculative_method)
+  if [[ "$method" != dflash && "$method" != qwen4_dmtp ]]; then
     printf 'n/a\n'
     return 0
   fi
@@ -810,7 +811,9 @@ current_speculative_label() {
     suffix="; local-argmax"
   fi
 
-  if [[ "$method" == "dflash" ]]; then
+  if [[ "$method" == qwen4_dmtp ]]; then
+    printf 'D-MTP/%s\n' "$tokens"
+  elif [[ "$method" == dflash ]]; then
     draft_ref=$(effective_speculative_model)
     draft_ref=${draft_ref:-draft-not-set}
     draft_ref=${draft_ref##*/}
@@ -1945,7 +1948,8 @@ current_tool_calling_label() {
 }
 
 current_prefix_cache_label() {
-  if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ]]; then
+  if [[ "$(effective_speculative_method)" == qwen4_dmtp ||
+        "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ]]; then
     printf 'disabled'
   elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     # Keep these memory-sensitive routes opt-in. The menu records an
@@ -3678,7 +3682,7 @@ edit_advanced_parameters() {
   ATTENTION_BACKEND=$(prompt_optional "Attention backend" "${ATTENTION_BACKEND:-}") || return 0
   HF_OVERRIDES_JSON=$(prompt_optional "HF overrides JSON" "${HF_OVERRIDES_JSON:-}") || return 0
   ADDITIONAL_CONFIG_JSON=$(prompt_optional "Additional config JSON" "${ADDITIONAL_CONFIG_JSON:-}") || return 0
-  SPECULATIVE_METHOD=$(prompt_optional "Speculative method (empty/mtp/dflash/dflash2)" "${SPECULATIVE_METHOD:-}") || return 0
+  SPECULATIVE_METHOD=$(prompt_optional "Speculative method (empty/mtp/dflash/dflash2/dmtp)" "${SPECULATIVE_METHOD:-}") || return 0
   SPECULATIVE_MODEL=$(select_model_path draft "Speculative draft model path or repo" "${SPECULATIVE_MODEL:-}" 0) || return 0
   SPECULATIVE_TOKENS=$(prompt_optional "Speculative tokens" "${SPECULATIVE_TOKENS:-}") || return 0
   SPECULATIVE_DRAFT_TP_SIZE=$(prompt_optional "Speculative draft TP size" "${SPECULATIVE_DRAFT_TP_SIZE:-}") || return 0
@@ -3909,6 +3913,8 @@ edit_speculative_decode_menu() {
   local -a methods=(disabled mtp dflash dflash2 raw-json)
   if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     methods=(disabled dspark raw-json)
+  elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${QUANTIZATION:-}" == fp8 ]]; then
+    methods=(disabled mtp dflash dflash2 dmtp raw-json)
   fi
   current=$(current_speculative_label)
   method_choice=$(menu_select "Spec decode" "$current" "${methods[@]}") || return 0
@@ -3932,6 +3938,17 @@ edit_speculative_decode_menu() {
       SPECULATIVE_METHOD=dspark
       SPECULATIVE_MODEL=$draft_model
       SPECULATIVE_TOKENS=$tokens
+      ;;
+    dmtp)
+      draft_model=Piggy12/Qwen4-35B-A3B-dmtp
+      if [[ "$(effective_speculative_method)" == qwen4_dmtp ]]; then
+        draft_model=$(effective_speculative_model)
+      fi
+      draft_model=$(select_model_path draft "Qwen4 D-MTP draft model path or repo" "$draft_model" 2) || return 0
+      clear_speculative_decode_settings
+      SPECULATIVE_METHOD=qwen4_dmtp
+      SPECULATIVE_MODEL=$draft_model
+      SPECULATIVE_TOKENS=7
       ;;
     dflash|dflash2)
       default_tokens=$(effective_speculative_tokens)
@@ -4897,7 +4914,9 @@ cfg = {
     "method": method,
     "num_speculative_tokens": int(tokens),
 }
-if method == "dflash":
+if method in {"dflash", "qwen4_dmtp"}:
+    if method == "qwen4_dmtp":
+        cfg["draft_decode_context_parallel_size"] = 1
     if flash_next_route:
         cfg["draft_tensor_parallel_size"] = int(draft_tp or tp)
         cfg["draft_decode_context_parallel_size"] = 1
@@ -4967,7 +4986,7 @@ validate_speculative_route() {
   if [[ -z "$method" ]]; then
     if [[ -n "${SPECULATIVE_TOKENS:-}" || -n "${SPECULATIVE_DRAFT_TP_SIZE:-}" || -n "${SPECULATIVE_MAX_MODEL_LEN:-}" || -n "${SPECULATIVE_ATTENTION_BACKEND:-}" || -n "${SPECULATIVE_KV_CACHE_DTYPE:-}" || -n "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-}" ]] || config_key_has_explicit_value SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH || config_key_has_explicit_value SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION; then
       echo "ERROR: speculative fields were set but SPECULATIVE_METHOD is missing." >&2
-      echo "       Use SPECULATIVE_METHOD=mtp|dflash|dspark or provide SPECULATIVE_CONFIG." >&2
+      echo "       Use SPECULATIVE_METHOD=mtp|dflash|dspark|dmtp or provide SPECULATIVE_CONFIG." >&2
       return 1
     fi
     return 0
@@ -4982,7 +5001,7 @@ validate_speculative_route() {
   fi
 
   case "$method" in
-    mtp|dflash)
+    mtp|dflash|qwen4_dmtp)
       ;;
     dspark)
       if [[ "${MODEL_FAMILY:-}" != inkling2 && "${MODEL_FAMILY:-}" != deepseek_v41 ]]; then
@@ -5011,7 +5030,7 @@ validate_speculative_route() {
     fi
   fi
 
-  if [[ "$method" == "dflash" && "${MTP_K:-0}" =~ ^[0-9]+$ ]] && (( MTP_K > 0 )); then
+  if [[ ( "$method" == dflash || "$method" == qwen4_dmtp ) && "${MTP_K:-0}" =~ ^[0-9]+$ ]] && (( MTP_K > 0 )); then
     echo "ERROR: DFlash launcher shortcut must not be combined with MTP_K." >&2
     echo "       Clear MTP_K and use SPECULATIVE_TOKENS for DFlash." >&2
     return 1
@@ -5029,8 +5048,8 @@ validate_speculative_route() {
     return 1
   fi
 
-  if [[ "$method" == "dflash" && -z "${SPECULATIVE_MODEL:-}" ]]; then
-    echo "ERROR: DFlash launcher shortcut requires SPECULATIVE_MODEL." >&2
+  if [[ ( "$method" == dflash || "$method" == qwen4_dmtp ) && -z "${SPECULATIVE_MODEL:-}" ]]; then
+    echo "ERROR: $method requires SPECULATIVE_MODEL." >&2
     return 1
   fi
 
@@ -5062,7 +5081,7 @@ apply_speculative_runtime_defaults() {
         export MTP_K
       fi
       ;;
-    dflash)
+    dflash|qwen4_dmtp)
       tokens=$(effective_speculative_tokens)
       [[ "$tokens" =~ ^[1-9][0-9]*$ ]] || tokens=7
       set_derived_default SPECULATIVE_TOKENS "$tokens"
@@ -5172,7 +5191,7 @@ build_args() {
           "${NCCL_P2P_DISABLE:-0}" != 1 &&
           "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
           "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
-          "$(effective_speculative_method)" == dflash ]] &&
+          ( "$(effective_speculative_method)" == dflash || "$(effective_speculative_method)" == qwen4_dmtp ) ]] &&
         is_on_sm75_gpu_set &&
         recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" >/dev/null 2>&1; then
       QWEN4_SM75_TUNING=1
@@ -5210,6 +5229,7 @@ build_args() {
     fi
   fi
   if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == inkling2 ||
+        "$(effective_speculative_method)" == qwen4_dmtp ||
         ( "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 ) ]] ||
      is_qwen4_t10_dcp2_static_kv_profile ||
      { [[ -z "${KV_DISK_CACHE_DIR:-}" ]] && is_docker_tp4_t10_qwen_profile; }; then
@@ -6453,6 +6473,10 @@ prepare_runtime_defaults() {
     # Refresh saved defaults when Prefix Cache was changed in the menu.
     GPU_UTIL=$(docker_profile_gpu_util "$(resolve_profile_file)" "$GPU_UTIL")
   fi
+  if [[ "$(effective_speculative_method)" == qwen4_dmtp ]]; then
+    NO_ASYNC_SCHEDULING=1
+    MAMBA_CACHE_MODE=${MAMBA_CACHE_MODE:-align}
+  fi
   validate_disk_kv_cache_config || return 1
   ENABLE_AUTO_TOOL_CHOICE=$(normalize_bool "${ENABLE_AUTO_TOOL_CHOICE:-0}")
   apply_family_reasoning_defaults
@@ -6474,6 +6498,17 @@ prepare_runtime_defaults() {
   validate_speculative_route || return 1
   local speculative_method
   speculative_method=$(effective_speculative_method)
+  if [[ "$speculative_method" == qwen4_dmtp ]]; then
+    if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != fp8 ||
+          "$KV_CACHE_DTYPE" != fp8 || "${PP_SIZE:-1}" != 1 ||
+          ( "$MAX_NUM_SEQS" != 1 && "$MAX_NUM_SEQS" != 2 ) ||
+          "$(effective_speculative_tokens)" != 7 ||
+          "$(effective_speculative_draft_sample_method)" != greedy ||
+          -z "$(effective_speculative_model)" ]]; then
+      echo "ERROR: Qwen4 D-MTP requires FP8 weights and KV, PP1, one or two requests, seven greedy candidates, and a D-MTP draft." >&2
+      return 1
+    fi
+  fi
   case "${QWEN4_LOOP:-0}" in
     0) ;;
     1)
@@ -6502,8 +6537,9 @@ prepare_runtime_defaults() {
     if [[ "$DECODE_CONTEXT_PARALLEL_SIZE" != 2 || "$MODEL_FAMILY" != qwen4_moe ||
           "$TP_SIZE" != 4 || "${PP_SIZE:-1}" != 1 || "$(docker_resolved_kv_cache_layout)" != BLNHC ||
           "${KV_CACHE_DTYPE:-}" != fp8 ||
-          ( "$speculative_method" != dflash && ( "${QWEN4_LOOP:-0}" != 1 || "$speculative_method" != none ) ) ]]; then
-      echo "ERROR: This context-parallel route requires Qwen4, FP8 KV, TP4 × PP1, DCP2, BLNHC, and DFlash2 or Looped Qwen4 AR." >&2
+          ( "$speculative_method" != dflash && "$speculative_method" != qwen4_dmtp &&
+            ( "${QWEN4_LOOP:-0}" != 1 || "$speculative_method" != none ) ) ]]; then
+      echo "ERROR: This context-parallel route requires Qwen4, FP8 KV, TP4 × PP1, DCP2, BLNHC, and DFlash2, D-MTP, or Looped Qwen4 AR." >&2
       return 1
     fi
   fi
@@ -6971,7 +7007,8 @@ run_start_flow() {
   START_TIMEOUT=${START_TIMEOUT:-900}
   print_review
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
-    if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 || "$MODEL_FAMILY" == deepseek_v41 ]]; then
+    if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ||
+          "$MODEL_FAMILY" == deepseek_v41 || "$(effective_speculative_method)" == qwen4_dmtp ]]; then
       local host_arg=127.0.0.1
       [[ "$SERVICE_SCOPE" == lan ]] && host_arg=0.0.0.0
       build_args "$host_arg"

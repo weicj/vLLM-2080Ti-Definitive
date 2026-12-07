@@ -145,6 +145,10 @@ Qwen 和 Inkling 使用 DFlash2（`n=7`）。项目实测的 DFlash2 和 DSpark 
 
 在四卡 T10 上停用解码上下文分片，对照 DCP2，评估省去 DCP 通信能带来多少解码收益，以及会损失多少上下文容量。 [DCP1 配置与实测](profiles/experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
 
+### Qwen4-35B-A3B D-MTP
+
+D-MTP 用 Qwen4 原生 MTP 层生成首个候选，再由并行草稿生成后六个。用本分支构建 Docker 镜像，在 Launcher 选择 Qwen4-35B-A3B FP8 权重和四卡 T10 FP8 Profile，再在 **Spec decode** 中选择 `dmtp`。菜单默认填写下方的草稿模型。使用 fast 模式、FP8 主模型 KV 和 98,304 token 窗口，可测试最多两路纯文本请求。实验路线的原生 MTP 首步在 CUDA Graph 外执行，并关闭前缀缓存和异步调度。[D-MTP 项目](https://sylvan820.github.io/D-MTP/) · [草稿模型](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp)
+
 ## 🚀 构建与启动
 
 1. 克隆 0.3.x 分支并构建 Docker 镜像。
