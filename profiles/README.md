@@ -6,10 +6,14 @@ Inkling profiles are stored as `profiles/<hardware>/inkling-2-mini/<route>.env`.
 Profiles for models with multiple weight variants use `profiles/<hardware>/<model>/<weights>/<route>.env`.
 Select a hardware guide for model weights, Profile files, and benchmarks.
 
+Experimental profiles use `profiles/experimental/<experiment>/<hardware>/<weights>/<route>.env`.
+In the Launcher, open **Profile preset → Experimental profiles**.
+
 - [2xT10](2xT10/README.md)
 - [4xT10](4xT10/README.md)
 - [2x2080Ti](2x2080Ti/README.md)
 - [8xT10](8xT10/README.md)
+- [Experimental profiles](experimental/README.md)
 
 `./launcher.sh` selects the model, GPU topology, port, chat template, reasoning,
 and mode. The default mode is `fast`. Use `MODEL_DIR` for target weights and

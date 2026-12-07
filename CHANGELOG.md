@@ -2,6 +2,18 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5
+
+- Improves Qwen4-35B-A3B long-context and concurrent throughput. On 4 × T10
+  with FP8 weights, 32K/512 single-stream prefill rises 105% and dual-stream
+  prefill rises 126%. [v0.3.4-post1 benchmarks](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.4-post1/profiles/4xT10/README.md#qwen4-35b-a3b) · [v0.3.5 benchmarks](profiles/4xT10/qwen4-35b-a3b/README.md)
+- Expands the four-card FP8 profile lineup to 1 × 850K, 2 × 360K, and
+  3 × 200K. [4 × T10 profiles](profiles/4xT10/qwen4-35b-a3b/README.md)
+- Speeds up the 2 × T10 AutoRound INT4 420K profile to 4,985 tok/s prefill
+  at 4K/128. [2 × T10 profile](profiles/2xT10/qwen4-35b-a3b/README.md)
+- Adds experimental Looped Qwen4 to the Launcher and groups experimental
+  presets in a dedicated menu. [Experimental profiles](profiles/experimental/README.md) · [LoopedQwen by Jason Titus](https://github.com/jasontitus/loopedqwen)
+
 ## v0.3.4-post1
 
 - Adds Qwen4-35B-A3B AutoRound INT4 support for 2 × T10 16 GiB with
@@ -9,7 +21,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 - Adds profiles for one 426,000-token conversation or two concurrent
   164,000-token conversations. At 32K/512, the profiles reach 1,744.88 /
   319.95 and 2,029.98 / 515.35 tok/s in prefill / decode, respectively.
-  Context limits are verified against the startup KV pool. [2 × T10 profiles](profiles/2xT10/README.md#qwen4-35b-a3b)
+  Context limits are verified against the startup KV pool. [2 × T10 profiles](profiles/2xT10/qwen4-35b-a3b/README.md)
 - The launcher detects AutoRound weights and filters Qwen4 profiles by
   the detected quantization.
 
@@ -52,7 +64,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 - Adds an experimental native vLLM DeepSeek V4.1 Flash 1017 Coder IQ2_XXS GGUF
   profile for 8 × T10 with TP8 + EP8, NVFP4/MXFP8/FP8 mixed KV, FP8 Marlin
   projections, sparse MLA, and piecewise CUDA Graph. Startup validation confirmed
-  capacity for two 1,048,576-token sequences. The hardware guide records AR and
+  capacity for two 1,048,576-token sequences. The experiment guide records AR and
   experimental DSpark `n=7` benchmarks with prompts up to 32K.
 - Restores the reference MXFP8 activation rounding before the grouped
   attention output projection and adds the SM75 sparse MLA, Indexer, Engram,
@@ -62,7 +74,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
   remains valid.
 - Fixes prefix-cache handling for DeepSeek, Inkling 2 Mini, and Qwen Flash
   Next. Validates Qwen Flash Next GGUF with TP2 × PP2 on four T10s.
-- Records DeepSeek cache validation and output quality checks in the hardware guide.
+- Records DeepSeek cache validation and output quality checks in the [experiment guide](profiles/experimental/deepseek-v41-flash-1017/README.md).
 
 ## v0.3.1
 

@@ -1,12 +1,14 @@
-# DeepSeek V4.1 Flash 1017 Coder
+# DeepSeek V4.1 Flash 1017 Coder GGUF
 
-[English](README.md) | 简体中文
+语言：[English](README.md) | 简体中文
+
+[返回 Profile 指南](../README.zh-CN.md)
 
 实验性的原生 vLLM 路线在 8 张 T10 上使用 TP8 + EP8。它读取 ISTA GSQ-RCO Coder IQ2_XXS 六分片权重，使用 SM75 稀疏 MLA 和 NVFP4/FP8 混合 KV 布局，并以内存映射方式读取 Engram 表。 [ISTA 权重](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-GGUF)
 
 | Profile | 上下文 | 并发 | 状态 |
 | --- | ---: | ---: | --- |
-| [IQ2_XXS，2 × 1,048K](gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env) | 2 × 1,048,576 | 2 | 实验档，已验证启动 |
+| [IQ2_XXS，2 × 1,048K](8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env) | 2 × 1,048,576 | 2 | 实验档，已验证启动 |
 
 基于 vLLM v0.34.0 的 Docker 运行时在启动时分配了 2,183,382 个 GPU KV token，通过两路各 1,048,576 token 的容量检查。压缩 MLA 使用 NVFP4，滑动窗口使用 MXFP8，Lightning Indexer 使用 FP8。该纯文本 Profile 使用 1,408 token 分块预填充、FP16 分组专家 GEMM 和分段 CUDA Graph 自回归解码。部分注意力投影和共享专家使用 FP8 Marlin W8A16。路由专家沿用 GGUF 码本。
 

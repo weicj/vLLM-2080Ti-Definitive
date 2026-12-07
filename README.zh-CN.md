@@ -17,7 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-当前版本为 `v0.3.4-post1`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
+当前版本为 `v0.3.5`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
 `vllm/vllm-openai:v0.34.0`。 [上游发行版](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
@@ -52,23 +52,36 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### Qwen4-35B-A3B
 
-v0.3.4 着重优化了 Qwen4 的长文推理性能。在 **4 × T10、NVFP4** 的单路测试中，输入 **100K token**、输出 **512 token**，prefill 从 **1,506 提升到 2,700 tok/s（+79%）**，decode 从 **205 提升到 245 tok/s（+20%）**。与同一 Profile 的 4K/128 吞吐相比，100K 输入下 prefill 仅下降约 **12%**，decode 下降约 **18%**。
+**12 月 7 日更新** · v0.3.5 · 4 × T10 FP8
+
+- **上下文扩大** · 单路启动 KV 总量 424,307 → 872,261 token（增长 105.6%）。
+- **预填充加快** · 单路 4K/128 prefill 3,058 → 6,739 tok/s（提升 120.4%）。
+- **解码加快** · 单路 4K/128 decode 273 → 360 tok/s（提升 31.5%）。
+- **长文吞吐更稳定** · 单路 100K/512 相对 4K/128，prefill 降幅 26.8% → 17.3%，decode 降幅 16.3% → 15.3%。
+- **三路并发吞吐提升** · 4K/128 总 prefill 4,032 → 5,922 tok/s（+46.9%）。
+
+<details>
+<summary>展开测速数据</summary>
 
 | 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | 3226 / 417 | 2454 / 328 |
-| 2 x 2080Ti 22G | NVFP4 | **2 x 524K** | 2 | — / 701 | — / 579 |
-| 2 x 2080Ti 22G | NVFP4 | **3 x 300K** | 3 | — / 883 | — / 731 |
-| 2 x 2080Ti 22G | NVFP4 | **4 x 262K** | 4 | — / 637 | — / 539 |
-| 2 x T10 16G | INT4 | **1 x 426K** | 1 | 2149 / 356 | 1744 / 319 |
-| 2 x T10 16G | INT4 | **2 x 164K** | 2 | 2218 / 545 | 2029 / 515 |
-| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 3082 / 298 | 2751 / 266 |
-| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 2522 / 516 | 2586 / 464 |
-| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 3399 / 612 | 3101 / 564 |
-| 4 x T10 16G | FP8 | **1 x 393K** | 1 | 3058 / 273 | 2788 / 249 |
-| 4 x T10 16G | FP8 | **2 x 151K** | 2 | 2443 / 480 | 2570 / 438 |
+| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | 待复测 | 待复测 |
+| 2 x T10 16G | INT4 | **1 x 420K** | 1 | 4985 / 360 | 4019 / 324 |
+| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6352 / 365 | 5447 / 326 |
+| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5417 / 645 | 4657 / 569 |
+| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4548 / 784 | 3977 / 645 |
+| 4 x T10 16G | FP8 | **1 x 850K** | 1 | 6739 / 359 | 5727 / 320 |
+| 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6079 / 578 | 5810 / 538 |
+| 4 x T10 16G | FP8 | **3 x 200K** | 3 | 5921 / 723 | 5817 / 691 |
+
+T10 成绩来自 v0.3.5 候选运行时。四卡指南列出启动 KV 容量、分块及完整配置。 [4 x T10 Profile](profiles/4xT10/qwen4-35b-a3b/README.zh-CN.md)
+
+</details>
 
 ### Qwen3.8-27B
+
+<details>
+<summary>展开测速数据</summary>
 
 | 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -80,14 +93,24 @@ v0.3.4 着重优化了 Qwen4 的长文推理性能。在 **4 × T10、NVFP4** �
 | 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340 / 210 | 1427 / 208 |
 | 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670 / 385 | 1487 / 355 |
 
+</details>
+
 ### Qwen3.8-Flash-Next
+
+<details>
+<summary>展开测速数据</summary>
 
 | 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 2281 / 263 | 1744 / 242 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2174 / 504 | 1715 / 443 |
 
+</details>
+
 ### Inkling 2 Mini
+
+<details>
+<summary>展开测速数据</summary>
 
 | 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -99,31 +122,28 @@ v0.3.4 着重优化了 Qwen4 的长文推理性能。在 **4 × T10、NVFP4** �
 | 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
 | 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
-### GGUF 实验方案
-
-#### Qwen3.8-Flash-Next
-
-| 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 4 x T10 16G | UD-Q2_0 GGUF | **1 x 262K** | 1 | 1196 / 161 | 1007 / 150 |
-| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 1 | 1233 / 146 | 1055 / 138 |
-| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 3 | 1217 / 202 | 1028 / 190 |
-
-#### DeepSeek V4.1 Flash 1017 Coder
-
-| 硬件 | 权重 | 上下文 | 解码 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | ---: | --- | ---: | ---: | ---: |
-| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | AR（默认） | 1 | 1,085 / 40 | 956 / 37 |
-| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | DSpark `n=7` | 1 | 579 / 69 | 472 / 63 |
-
-[DeepSeek Profile](profiles/8xT10/deepseek-v41-flash-1017/README.zh-CN.md)
+</details>
 
 ### 测速说明
 
 吞吐按 prefill / decode 显示，单位为 tok/s。并发解码统计共同解码窗口内的总吞吐。
-Qwen4 的 T10 数据采用 4K/128 和 32K/512 规格。AutoRound INT4 使用加装 v0.3.4-post1 所收录补丁的 v0.3.4 运行时实测。双 2080 Ti 的 Qwen4 数据来自使用 NVLink 的社区实测。单路在两种输入长度下均生成 128 token。并发测试开启前缀缓存，表中采用聚合解码平均值。上下文为配置上限，单路 1M 满上下文测试超时。 [社区实测](https://www.bilibili.com/opus/1278196741390204982) · [双 2080 Ti Profile](profiles/2x2080Ti/README.zh-CN.md#qwen4-35b-a3b)
+Qwen4 的 T10 测试中，每路请求均为 4K/128 或 32K/512。Prefill 吞吐用全部输入 token 数除以从首个请求发出到所有请求收到首 token 的耗时。双 2080 Ti 的 Qwen4 配置待用 v0.3.5 复测。 [双 2080 Ti Profile](profiles/2x2080Ti/qwen4-35b-a3b/README.zh-CN.md)
 Qwen 和 Inkling 使用 DFlash2（`n=7`）。项目实测的 DFlash2 和 DSpark 数据采用草稿高接受率的合成续写输入。
-真实任务的解码速度取决于实际接受率。DeepSeek 的原生 vLLM 实验档通过双路 1M 启动容量检查，测速最长输入为 32K。
+真实任务的解码速度取决于实际接受率。
+
+## 实验性功能
+
+### GGUF
+
+在 SM75 显卡上用 vLLM 运行 Qwen3.8 Flash Next 和 DeepSeek V4.1 Flash 1017 Coder 的低比特 GGUF 权重，评估有限显存下的可用上下文和吞吐。 [Qwen3.8 Flash Next 指南](profiles/experimental/qwen38-flash-next-gguf/README.zh-CN.md) · [DeepSeek V4.1 Flash 1017 Coder 指南](profiles/experimental/deepseek-v41-flash-1017/README.zh-CN.md)
+
+### Qwen4-35B-A3B 循环模式
+
+让 Qwen4 用同一套权重执行三轮前向，评估输出质量是否改善，以及对吞吐和 KV 显存占用的影响。 [循环配置与实测](profiles/experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
+
+### Qwen4-35B-A3B DCP1
+
+在四卡 T10 上停用解码上下文分片，对照 DCP2，评估省去 DCP 通信能带来多少解码收益，以及会损失多少上下文容量。 [DCP1 配置与实测](profiles/experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
 
 ## 🚀 构建与启动
 

@@ -1,12 +1,14 @@
-# DeepSeek V4.1 Flash 1017 Coder
+# DeepSeek V4.1 Flash 1017 Coder GGUF
 
-English | [简体中文](README.zh-CN.md)
+Language: English | [简体中文](README.zh-CN.md)
+
+[Back to Profile guide](../README.md)
 
 The experimental native vLLM route uses TP8 + EP8 on eight T10 GPUs. It reads the six-shard ISTA GSQ-RCO Coder IQ2_XXS checkpoint, uses SM75 sparse MLA with a mixed NVFP4/FP8 cache layout, and keeps the Engram table memory-mapped. [ISTA checkpoint](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-GGUF)
 
 | Profile | Context | Sequences | Status |
 | --- | ---: | ---: | --- |
-| [IQ2_XXS, 2 × 1,048K](gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env) | 2 × 1,048,576 | 2 | experimental, validated startup |
+| [IQ2_XXS, 2 × 1,048K](8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env) | 2 × 1,048,576 | 2 | experimental, validated startup |
 
 The vLLM v0.34.0 Docker runtime allocated 2,183,382 GPU KV tokens at startup, enough for two sequences of 1,048,576 tokens each. The compressed MLA cache uses NVFP4, the sliding window uses MXFP8, and the Lightning Indexer uses FP8. This text-only profile uses a 1,408-token prefill chunk with grouped FP16 expert GEMMs and piecewise CUDA Graph for autoregressive decode. Selected attention and shared-expert projections run through FP8 Marlin W8A16. Routed experts use the original GGUF codebooks.
 

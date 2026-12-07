@@ -22,6 +22,24 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 浏览器客户端与 API 来源不同时，启动服务时用 `API_ALLOWED_ORIGINS` 设置允许访问的来源列表。比如 LLM Speed Chat 可以加 `--set 'API_ALLOWED_ORIGINS=["https://weicj.github.io"]'`。每个来源填写协议、主机和可选端口，省略 URL 路径。浏览器提示访问本地网络时，请允许该网页访问。
 
 
+## Qwen4 循环模式
+
+选择 Qwen4-35B-A3B 循环 Profile，在 Launcher 的 **Edit current runtime
+parameters → Looped Qwen4** 中设置 `ckpt_best_alesha_v3.safetensors` 的路径，
+也可以用 `--qwen4-loop-adapter FILE` 设置。用 `--qwen4-loop 1` 或
+`--qwen4-loop 0` 覆盖 Profile 的开关。给已有 Profile 开启循环时，参照同权重的
+循环档设置上下文和并发。 [下载 v3 适配器](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B/blob/main/v1_step40/ckpt_best_alesha_v3.safetensors) · [Jason Titus 的 LoopedQwen](https://github.com/jasontitus/loopedqwen)
+
+```bash
+./launcher.sh \
+  --profile experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env \
+  --model-dir /path/to/Qwen4-35B-A3B-NVFP4 \
+  --speculative-model /path/to/Qwen4-35B-A3B-Dflash2 \
+  --qwen4-loop-adapter /path/to/ckpt_best_alesha_v3.safetensors \
+  --gpu-devices 0,1,2,3 --tp-size 4 --pp-size 1 \
+  --print-config
+```
+
 ## Qwen Flash Next 的 PLE 放置
 
 `--ple-placement ssd` 为默认值，从权重文件按需读取 PLE 行，Linux 页缓存命中时会从缓存返回。

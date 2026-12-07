@@ -1,0 +1,251 @@
+# Adapted from cghgoe's QSA changes in https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279.
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+@@ -1,6 +1,8 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Triton kernels for Qwen4Exp QSA index selection."""
++
++import os
+ 
+ import torch
+ 
+@@ -466,6 +468,54 @@
+     return logits
+ 
+ 
++# Adapted from cghgoe's QSA changes in weicj/vLLM-2080Ti-Definitive#279.
++def _prefill_logits_cublas(
++    q: torch.Tensor,
++    k_cache: torch.Tensor,
++    page_table: torch.Tensor,
++    request_offsets: list[int],
++    visible: list[int],
++    logits: torch.Tensor,
++    query_start: int,
++    query_end: int,
++) -> torch.Tensor:
++    row_tile, column_tile = 256, 4096
++    num_heads, head_dim = q.shape[1:]
++    page_size = k_cache.shape[1]
++    query_base = request_offsets[0]
++    for request, (start, end) in enumerate(
++        zip(request_offsets[:-1], request_offsets[1:])
++    ):
++        start = max(start - query_base, query_start)
++        end = min(end - query_base, query_end)
++        if start >= end:
++            continue
++        tiles = [
++            (row, min(row + row_tile, end))
++            for row in range(start, end, row_tile)
++        ]
++        tiles = [(first, last, max(visible[first:last])) for first, last in tiles]
++        max_columns = min(logits.shape[1], max(limit for _, _, limit in tiles))
++        for first_col in range(0, max_columns, column_tile):
++            last_col = min(first_col + column_tile, max_columns)
++            columns = torch.arange(first_col, last_col, device=q.device)
++            pages = page_table[request, columns // page_size]
++            # Gather bounded tiles from the paged layout, including strided KV.
++            keys = k_cache[pages, columns % page_size, 0].t()
++            for first, last, limit in tiles:
++                if limit <= first_col:
++                    continue
++                queries = q[first:last].reshape(-1, head_dim)
++                # Keep the dots in FP32 through ReLU, as in the Triton indexer.
++                scores = torch.mm(queries, keys, out_dtype=torch.float32)
++                scores.clamp_min_(0)
++                reduced = scores.view(last - first, num_heads, -1).sum(dim=1)
++                logits[first - query_start:last - query_start, first_col:last_col].copy_(
++                    reduced
++                )
++    return logits
++
++
+ def expand_qsa_block_indices(
+     block_indices: torch.Tensor,
+     query_positions: torch.Tensor,
+@@ -708,22 +758,45 @@
+             shard_start = group.rank_in_group * shard_rows
+             shard_end = shard_start + shard_rows
+ 
++    use_cublas = (
++        os.environ.get("VLLM_SM75_QSA_INDEXER_CUBLAS") == "1"
++        and tune_sm75
++        and q.dtype == torch.float16
++        and q.shape[1:] == (4, 128)
++        and max_seq_len >= 16384
++        and current_platform.get_device_capability() == (7, 5)
++        and not torch.cuda.is_current_stream_capturing()
++    )
++    if use_cublas:
++        # Read batch metadata once per layer, even when logits are row-chunked.
++        request_offsets = query_start_loc.tolist()
++        visible = visible_blocks.tolist()
+     for query_start in range(shard_start, shard_end, rows_per_chunk):
+         query_end = min(query_start + rows_per_chunk, shard_end)
+         query_slice = slice(query_start, query_end)
+-        logits = _prefill_logits(
+-            q,
+-            k_cache,
+-            page_table,
+-            query_start_loc,
+-            visible_blocks,
+-            logits_workspace,
+-            max_query_len,
+-            logits_width,
+-            query_offset=query_start,
+-            num_queries=query_end - query_start,
+-            tune_sm75=tune_sm75,
+-        )
++        if use_cublas:
++            num_queries = query_end - query_start
++            logits = logits_workspace[:num_queries * logits_width].view(
++                num_queries, logits_width
++            )
++            _prefill_logits_cublas(
++                q, k_cache, page_table, request_offsets, visible,
++                logits, query_start, query_end,
++            )
++        else:
++            logits = _prefill_logits(
++                q,
++                k_cache,
++                page_table,
++                query_start_loc,
++                visible_blocks,
++                logits_workspace,
++                max_query_len,
++                logits_width,
++                query_offset=query_start,
++                num_queries=query_end - query_start,
++                tune_sm75=tune_sm75,
++            )
+         _topk(
+             logits,
+             visible_blocks[query_slice],
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+@@ -4,6 +4,7 @@
+ 
+ from __future__ import annotations
+ 
++import os
+ from functools import lru_cache
+ 
+ import torch
+@@ -797,51 +798,69 @@
+             device=q.device,
+         )
+ 
+-    partial_grid = (q.shape[0], k_cache.shape[2], num_splits)
+-    _qsa_sparse_paged_gqa_splitk_kernel[partial_grid](
+-        q,
+-        k_cache,
+-        v_cache,
+-        logical_indices,
+-        block_table,
+-        token_to_req,
+-        partial_output,
+-        partial_lse,
+-        out,
+-        softmax_scale,
+-        output_scale,
+-        output_gate_view,
+-        q.stride(0),
+-        q.stride(1),
+-        k_cache.stride(0),
+-        k_cache.stride(1),
+-        k_cache.stride(2),
+-        v_cache.stride(0),
+-        v_cache.stride(1),
+-        v_cache.stride(2),
+-        logical_indices.stride(0),
+-        block_table.stride(0),
+-        out.stride(0),
+-        out.stride(1),
+-        output_gate_view.stride(0),
+-        output_gate_view.stride(1),
+-        q.shape[0],
+-        k_cache.shape[0],
+-        block_table.shape[0],
+-        TOPK=selection_width,
+-        PAGE_SIZE=k_cache.shape[1],
+-        PAGE_TABLE_WIDTH=block_table.shape[1],
+-        GROUP_SIZE=group_size,
+-        HEAD_DIM=q.shape[2],
+-        NUM_QUERY_HEADS=q.shape[1],
+-        NUM_SPLITS=num_splits,
+-        RETURN_LSE=return_lse,
+-        NUM_TILES=num_tiles,
+-        BLOCK_M=block_m,
+-        BLOCK_N=block_n,
+-        num_warps=partial_warps,
+-        num_stages=2,
+-    )
++    use_wmma = False
++    if (
++        use_prefill_config
++        and os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1"
++        and _is_sm75()
++        and q.dtype == torch.float16
++        and head_dim == 256
++        and group_size <= 8
++        and not torch.cuda.is_current_stream_capturing()
++    ):
++        from .qsa_sm75_paged import launch_paged_wmma
++
++        use_wmma = launch_paged_wmma(
++            q, k_cache, v_cache, logical_indices, block_table, token_to_req,
++            partial_output, partial_lse, out, output_gate_view,
++            softmax_scale, output_scale, num_splits, return_lse,
++        )
++    if not use_wmma:
++        partial_grid = (q.shape[0], k_cache.shape[2], num_splits)
++        _qsa_sparse_paged_gqa_splitk_kernel[partial_grid](
++            q,
++            k_cache,
++            v_cache,
++            logical_indices,
++            block_table,
++            token_to_req,
++            partial_output,
++            partial_lse,
++            out,
++            softmax_scale,
++            output_scale,
++            output_gate_view,
++            q.stride(0),
++            q.stride(1),
++            k_cache.stride(0),
++            k_cache.stride(1),
++            k_cache.stride(2),
++            v_cache.stride(0),
++            v_cache.stride(1),
++            v_cache.stride(2),
++            logical_indices.stride(0),
++            block_table.stride(0),
++            out.stride(0),
++            out.stride(1),
++            output_gate_view.stride(0),
++            output_gate_view.stride(1),
++            q.shape[0],
++            k_cache.shape[0],
++            block_table.shape[0],
++            TOPK=selection_width,
++            PAGE_SIZE=k_cache.shape[1],
++            PAGE_TABLE_WIDTH=block_table.shape[1],
++            GROUP_SIZE=group_size,
++            HEAD_DIM=q.shape[2],
++            NUM_QUERY_HEADS=q.shape[1],
++            NUM_SPLITS=num_splits,
++            RETURN_LSE=return_lse,
++            NUM_TILES=num_tiles,
++            BLOCK_M=block_m,
++            BLOCK_N=block_n,
++            num_warps=partial_warps,
++            num_stages=2,
++        )
+     if num_splits == 1:
+         return (out, out_lse) if return_lse else out
+ 

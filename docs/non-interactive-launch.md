@@ -33,6 +33,26 @@ correctness evidence.
 For browser clients hosted on a different origin, set `API_ALLOWED_ORIGINS` to a JSON list of origins when starting the service. For example, add `--set 'API_ALLOWED_ORIGINS=["https://weicj.github.io"]'` for LLM Speed Chat. Use the scheme, host and optional port, without a URL path. If the browser prompts for Local Network Access, grant it to the client site.
 
 
+## Looped Qwen4
+
+Select a Qwen4-35B-A3B loop profile and set the path to
+`ckpt_best_alesha_v3.safetensors` under **Edit current runtime parameters →
+Looped Qwen4**. The launcher accepts `--qwen4-loop-adapter FILE` for the same
+setting. Use `--qwen4-loop 1` or `--qwen4-loop 0` to override the picked
+profile's switch. When enabling the loop on an existing profile, select a
+context and concurrency within the loop profile's tested KV budget.
+[Download the v3 adapter](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B/blob/main/v1_step40/ckpt_best_alesha_v3.safetensors) · [LoopedQwen by Jason Titus](https://github.com/jasontitus/loopedqwen)
+
+```bash
+./launcher.sh \
+  --profile experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env \
+  --model-dir /path/to/Qwen4-35B-A3B-NVFP4 \
+  --speculative-model /path/to/Qwen4-35B-A3B-Dflash2 \
+  --qwen4-loop-adapter /path/to/ckpt_best_alesha_v3.safetensors \
+  --gpu-devices 0,1,2,3 --tp-size 4 --pp-size 1 \
+  --print-config
+```
+
 ## Qwen Flash Next PLE placement
 
 `--ple-placement ssd` (default) reads PLE rows on demand from the checkpoint.

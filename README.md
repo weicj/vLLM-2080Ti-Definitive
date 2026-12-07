@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.4-post1` on branch `0.3.x`, based on the official
+Current version is `v0.3.5` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
@@ -57,23 +57,36 @@ per GPU and the number of cards.
 
 ### Qwen4-35B-A3B
 
-v0.3.4 focuses on improving Qwen4's long-context performance. On **4 × T10 with NVFP4**, a single request with **100K input tokens and 512 output tokens** went from **1,506 to 2,700 tok/s prefill (+79%)** and **205 to 245 tok/s decode (+20%)**. Compared with the same profile at 4K/128, the 100K run loses about **12% prefill** and **18% decode** throughput.
+**December 7 update** · v0.3.5 · FP8 on 4 × T10
 
-| Hardware | Weights | Context | Benchmark concurrency | 4K input throughput | 32K input throughput |
+- **Larger context** · Single-stream startup KV 424,307 → 872,261 tokens (+105.6%).
+- **Faster prefill** · Single-stream 4K/128 prefill 3,058 → 6,739 tok/s (+120.4%).
+- **Faster decode** · Single-stream 4K/128 decode 273 → 360 tok/s (+31.5%).
+- **Steadier long-context throughput** · At 100K/512 vs. 4K/128, the single-stream throughput drop narrowed from 26.8% to 17.3% for prefill and from 16.3% to 15.3% for decode.
+- **Higher concurrent throughput** · Three-stream 4K/128 aggregate prefill 4,032 → 5,922 tok/s (+46.9%).
+
+<details>
+<summary>View benchmark results</summary>
+
+| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | 3226 / 417 | 2454 / 328 |
-| 2 x 2080Ti 22G | NVFP4 | **2 x 524K** | 2 | — / 701 | — / 579 |
-| 2 x 2080Ti 22G | NVFP4 | **3 x 300K** | 3 | — / 883 | — / 731 |
-| 2 x 2080Ti 22G | NVFP4 | **4 x 262K** | 4 | — / 637 | — / 539 |
-| 2 x T10 16G | INT4 | **1 x 426K** | 1 | 2149 / 356 | 1744 / 319 |
-| 2 x T10 16G | INT4 | **2 x 164K** | 2 | 2218 / 545 | 2029 / 515 |
-| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 3082 / 298 | 2751 / 266 |
-| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 2522 / 516 | 2586 / 464 |
-| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 3399 / 612 | 3101 / 564 |
-| 4 x T10 16G | FP8 | **1 x 393K** | 1 | 3058 / 273 | 2788 / 249 |
-| 4 x T10 16G | FP8 | **2 x 151K** | 2 | 2443 / 480 | 2570 / 438 |
+| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | Pending | Pending |
+| 2 x T10 16G | INT4 | **1 x 420K** | 1 | 4985 / 360 | 4019 / 324 |
+| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6352 / 365 | 5447 / 326 |
+| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5417 / 645 | 4657 / 569 |
+| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4548 / 784 | 3977 / 645 |
+| 4 x T10 16G | FP8 | **1 x 850K** | 1 | 6739 / 359 | 5727 / 320 |
+| 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6079 / 578 | 5810 / 538 |
+| 4 x T10 16G | FP8 | **3 x 200K** | 3 | 5921 / 723 | 5817 / 691 |
+
+T10 results use the v0.3.5 candidate runtime. See the four-card profile guide for startup KV capacity, chunk sizes and configuration details. [4 x T10 profiles](profiles/4xT10/qwen4-35b-a3b/README.md)
+
+</details>
 
 ### Qwen3.8-27B
+
+<details>
+<summary>View benchmark results</summary>
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -85,14 +98,24 @@ v0.3.4 focuses on improving Qwen4's long-context performance. On **4 × T10 with
 | 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340 / 210 | 1427 / 208 |
 | 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670 / 385 | 1487 / 355 |
 
+</details>
+
 ### Qwen3.8-Flash-Next
+
+<details>
+<summary>View benchmark results</summary>
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 2281 / 263 | 1744 / 242 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2174 / 504 | 1715 / 443 |
 
+</details>
+
 ### Inkling 2 Mini
+
+<details>
+<summary>View benchmark results</summary>
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -104,32 +127,28 @@ v0.3.4 focuses on improving Qwen4's long-context performance. On **4 × T10 with
 | 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
 | 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
-### Experimental GGUF
-
-#### Qwen3.8-Flash-Next
-
-| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 4 x T10 16G | UD-Q2_0 GGUF | **1 x 262K** | 1 | 1196 / 161 | 1007 / 150 |
-| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 1 | 1233 / 146 | 1055 / 138 |
-| 4 x T10 16G | ISTA Coder IQ1_M GGUF | **3 x 262K** | 3 | 1217 / 202 | 1028 / 190 |
-
-#### DeepSeek V4.1 Flash 1017 Coder
-
-| Hardware | Weights | Context | Decoding | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | --- | ---: | --- | ---: | ---: | ---: |
-| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | AR (default) | 1 | 1,085 / 40 | 956 / 37 |
-| 8 x T10 16G | ISTA Coder IQ2_XXS GGUF | **2 x 1M** | DSpark `n=7` | 1 | 579 / 69 | 472 / 63 |
-
-[DeepSeek Profile](profiles/8xT10/deepseek-v41-flash-1017/README.md)
+</details>
 
 ### Benchmark notes
 
 Throughput is reported as prefill / decode in tok/s. Concurrent decode counts total throughput over the shared decode window.
-The Qwen4 T10 rows use 4K/128 and 32K/512. AutoRound INT4 was tested on v0.3.4 with the patch included in v0.3.4-post1. The dual-2080 Ti Qwen4 results come from community testing with NVLink. The single-stream runs generated 128 tokens at both input lengths. The concurrent runs used prefix caching and report average aggregate decode. Context values are configured limits. The attempted full-length 1M run timed out. [Community benchmark](https://www.bilibili.com/opus/1278196741390204982) · [Dual-2080 Ti profiles](profiles/2x2080Ti/README.md#qwen4-35b-a3b)
+For the Qwen4 T10 tests, each request uses 4K/128 or 32K/512. Prefill divides the total input tokens by the time from the first request dispatch until all requests have received their first token. The dual-2080 Ti Qwen4 profiles are pending a v0.3.5 retest. [Dual-2080 Ti profiles](profiles/2x2080Ti/qwen4-35b-a3b/README.md)
 Qwen and Inkling use DFlash2 (`n=7`). The project's DFlash2 and DSpark benchmarks use high-acceptance synthetic continuation inputs.
 Actual decode throughput depends on draft acceptance for the task.
-The experimental native vLLM DeepSeek profile passed the dual-stream 1M startup capacity check. Its benchmark prompts reached 32K.
+
+## Experimental Features
+
+### GGUF
+
+These profiles test how much context and throughput fit on SM75 GPUs when serving Qwen3.8 Flash Next and DeepSeek V4.1 Flash 1017 Coder with low-bit GGUF weights in vLLM. [Qwen3.8 Flash Next guide](profiles/experimental/qwen38-flash-next-gguf/README.md) · [DeepSeek V4.1 Flash 1017 Coder guide](profiles/experimental/deepseek-v41-flash-1017/README.md)
+
+### Looped Qwen4-35B-A3B
+
+Loop mode runs the same Qwen4 weights for three passes. The experiment measures whether this improves output quality and what it costs in throughput and KV memory. [Loop profiles and results](profiles/experimental/qwen4-35b-a3b-loop/README.md)
+
+### Qwen4-35B-A3B DCP1
+
+These four-T10 profiles disable decode context sharding to measure how much removing DCP communication affects decode speed and how much context capacity it costs compared with DCP2. [DCP1 profiles and results](profiles/experimental/qwen4-35b-a3b-dcp1/README.md)
 
 ## 🚀 Build And Launch
 

@@ -41,7 +41,7 @@ allowed_key() {
   case "$1" in
     MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN)
+MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP)
       return 0
       ;;
     *)
@@ -65,9 +65,7 @@ expected_profiles=(
   2xT10/qwen38-27b/w4a16/mtp3-tq4nc-2x220K-text-only.env
   2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-1x196K-text-image.env
   2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-2x155K-text-only.env
-  2xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x106K-text-image.env
-  2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x426K-text-image.env
-  2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-2x164K-text-image.env
+  2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x420K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-1x870K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-2x410K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-3x220K-text-image.env
@@ -113,15 +111,22 @@ expected_profiles=(
   4xT10/qwen38-27b/w8a16/dflash2-fp8kv-2x220K-text-only.env
   4xT10/qwen38-27b/w8a16/mtp4-fp8kv-2x262K-text-image.env
   4xT10/qwen38-27b/w8a16/mtp4-fp16kv-1x262K-text-image.env
-  4xT10/qwen38-flash-next/iq1-m-coder/dflash2-fp8kv-3x262K-text-image.env
-  4xT10/qwen38-flash-next/ud-q2-0/dflash2-fp8kv-1x262K-text-image.env
+  experimental/qwen38-flash-next-gguf/4xT10/iq1-m-coder/dflash2-fp8kv-3x262K-text-image.env
+  experimental/qwen38-flash-next-gguf/4xT10/ud-q2-0/dflash2-fp8kv-1x262K-text-image.env
+  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-1x800K-text-image-dcp1.env
+  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-2x375K-text-image-dcp1.env
+  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
+  experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env
+  experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-2x245K-text-image-loop.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
-  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image.env
-  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image.env
+  experimental/qwen4-35b-a3b-dcp1/4xT10/fp8/dflash2-fp8kv-1x220K-text-image-dcp1.env
+  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image.env
   8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
-  8xT10/deepseek-v41-flash-1017/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
+  experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
 )
 mapfile -t expected_profiles < <(printf '%s\n' "${expected_profiles[@]}" | sort)
 
@@ -204,7 +209,11 @@ while IFS= read -r -d '' file; do
   if [[ -n "$kv_mib" && ! "$kv_mib" =~ ^[1-9][0-9]*$ ]]; then
     profile_error "$rel" "KV_CACHE_MIB must be a positive integer when present"
   fi
-  if [[ "$rel" == */qwen38-flash-next/* && -z "$kv_mib" ]]; then
+  flash_next_profile=0
+  case "$rel" in
+    */qwen38-flash-next/*|experimental/qwen38-flash-next-gguf/*) flash_next_profile=1 ;;
+  esac
+  if ((flash_next_profile)) && [[ -z "$kv_mib" ]]; then
     profile_error "$rel" "Flash Next profiles require KV_CACHE_MIB"
   fi
 
@@ -236,10 +245,33 @@ while IFS= read -r -d '' file; do
 
   speculative_method=$(read_profile_value "$file" SPECULATIVE_METHOD)
   speculative_tokens=$(read_profile_value "$file" SPECULATIVE_TOKENS)
-  if [[ "$PROFILE_DIR" == "$ROOT/profiles" && "$rel" == */qwen38-flash-next/* &&
+  if ((flash_next_profile)) && [[ "$PROFILE_DIR" == "$ROOT/profiles" &&
     ( "$speculative_method" != dflash || "$speculative_tokens" != 7 ) ]]; then
     profile_error "$rel" "Flash Next profiles require DFlash2 with seven draft tokens"
   fi
+  loop=$(read_profile_value "$file" QWEN4_LOOP)
+  case "$loop" in
+    ""|0) ;;
+    1)
+      case "$rel" in
+        2xT10/qwen4-35b-a3b/int4/*|4xT10/qwen4-35b-a3b/nvfp4/*|4xT10/qwen4-35b-a3b/fp8/*|\
+        experimental/qwen4-35b-a3b-loop/2xT10/int4/*|experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/*|experimental/qwen4-35b-a3b-loop/4xT10/fp8/*)
+          ;;
+        *) profile_error "$rel" "Looped Qwen4 requires a T10 INT4, NVFP4 or FP8 route" ;;
+      esac
+      if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != qwen4_moe ||
+            "$(read_profile_value "$file" KV_CACHE_DTYPE)" != fp8 ||
+            "$message_type" != text+image ||
+            "$speculative_method" != dflash || "$speculative_tokens" != 7 ]]; then
+        profile_error "$rel" "Looped Qwen4 requires FP8 KV, text+image and DFlash2 with seven draft tokens"
+      fi
+      context=$(read_profile_value "$file" MAX_MODEL_LEN)
+      if [[ "$context" =~ ^[0-9]+$ ]] && (( context < 150000 )); then
+        profile_error "$rel" "Looped Qwen4 requires at least 150000 tokens per request"
+      fi
+      ;;
+    *) profile_error "$rel" "QWEN4_LOOP must be 0 or 1 when present" ;;
+  esac
   profile_name=${rel##*/}
   if [[ "$profile_name" =~ mtp([0-9]+)- ]]; then
     mtp_label=${BASH_REMATCH[1]}

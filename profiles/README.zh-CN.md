@@ -6,10 +6,14 @@ Inkling 的 Profile 位于 `profiles/<硬件>/inkling-2-mini/<路线>.env`。
 有多个权重版本的模型使用 `profiles/<硬件>/<模型>/<权重>/<路线>.env`。
 模型权重、配置文件和吞吐数据见硬件指南。
 
+实验档使用 `profiles/experimental/<实验模型>/<硬件>/<量化>/<路线>.env`。
+在 Launcher 的 **Profile preset → Experimental profiles** 中选择。
+
 - [2xT10](2xT10/README.zh-CN.md)
 - [4xT10](4xT10/README.zh-CN.md)
 - [2x2080Ti](2x2080Ti/README.zh-CN.md)
 - [8xT10](8xT10/README.zh-CN.md)
+- [实验 Profile](experimental/README.zh-CN.md)
 
 通过 `./launcher.sh` 选择模型、GPU 拓扑、端口、聊天模板、思考设置和模式，默认模式为
 `fast`。主模型权重使用 `MODEL_DIR`，DFlash 草稿使用 `SPECULATIVE_MODEL`。

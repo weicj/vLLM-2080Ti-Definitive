@@ -1,0 +1,66 @@
+--- a/vllm/model_executor/model_loader/base_loader.py
++++ b/vllm/model_executor/model_loader/base_loader.py
+@@ -120,6 +120,16 @@
+                 finalize_layerwise_processing(model, model_config)
+ 
+             process_weights_after_loading(model, model_config, target_device)
++            adapter = vllm_config.additional_config.get("qwen4_loop_adapter")
++            if adapter and model_config.architecture == "Qwen4MoeForConditionalGeneration":
++                from vllm.config import set_current_vllm_config
++                from vllm.models.qwen4_exp.nvidia.looped import LoopedCore
++
++                decoder = model.language_model.model
++                with set_current_vllm_config(vllm_config):
++                    decoder.looped_core = LoopedCore(
++                        decoder, vllm_config, adapter, target_device
++                    )
+             log_online_quantization_time(vllm_config)
+ 
+             gc.collect()
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -436,6 +436,7 @@
+             vllm_config.parallel_config.use_sequence_parallel_moe
+         )
+         self.vocab_size = config.vocab_size
++        self.looped_core = None
+         self._qsa_layer_ids = frozenset(
+             layer_idx
+             for layer_idx, layer_type in enumerate(config.layer_types)
+@@ -585,6 +586,7 @@
+         block_output = None
+         injection = None
+         last_layer = None
++        loop_anchor = None
+         if self.start_layer < self.end_layer:
+             self._start_layer_ple_prefetch(
+                 self.layers[self.start_layer],
+@@ -614,6 +616,7 @@
+                 dflash_aux_states=(
+                     aux_hidden_states
+                     if dflash_next_mix and layer_idx in dflash_boundaries
++                    and (self.looped_core is None or not 12 <= layer_idx < 28)
+                     else None
+                 ),
+             )
+@@ -642,6 +645,20 @@
+                 block_output = None
+                 injection = None
+                 hidden_states = hidden_states + deepstack_embed
++
++            if self.looped_core is not None and layer_idx in (11, 27):
++                if block_output is not None:
++                    hidden_states = layer.mlp_hyper_connection.combine(
++                        hidden_states, block_output, injection
++                    )
++                block_output = injection = None
++                if layer_idx == 11:
++                    loop_anchor = hidden_states
++                else:
++                    hidden_states = self.looped_core(
++                        loop_anchor, hidden_states, positions, aux_hidden_states,
++                        dflash_boundaries,
++                    )
+ 
+             if not dflash_next_mix and layer_idx + 1 in dflash_boundaries:
+                 completed_output = hidden_states

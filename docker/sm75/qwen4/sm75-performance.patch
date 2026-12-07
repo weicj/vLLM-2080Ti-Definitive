@@ -1,0 +1,743 @@
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -2,6 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Inference-only Qwen4Exp model."""
+ 
++import os
+ from collections.abc import Iterable
+ from itertools import islice
+ 
+@@ -10,8 +11,10 @@
+ from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
+ 
+ from vllm import envs
++from vllm.logger import init_logger
+ from vllm.config import VllmConfig
+-from vllm.distributed import get_pp_group
++from vllm.distributed import get_pp_group, get_tp_group, tensor_model_parallel_all_reduce
++from vllm.model_executor.layers.linear import UnquantizedLinearMethod
+ from vllm.forward_context import get_forward_context, is_forward_context_available
+ from vllm.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+@@ -152,6 +155,9 @@
+ 
+ # The checkpoint stores these projections separately; runtime packs each group
+ # into adjacent logical shards of a MergedColumnParallelLinear.
++logger = init_logger(__name__)
++
++
+ _EXTRA_WEIGHTS_MAPPER = WeightsMapper(
+     orig_to_new_stacked={
+         "hyper_connection.input_mix_weight_down.weight": (
+@@ -193,6 +199,60 @@
+     return config.indexer_budget + config.indexer_compress_ratio
+ 
+ 
++def _prefill_hc_gather(x: torch.Tensor) -> torch.Tensor:
++    if x.shape[0] < 160 or x.dtype != torch.float16 or not x.is_contiguous():
++        return sp_all_gather(x)
++    if torch.cuda.is_current_stream_capturing():
++        return sp_all_gather(x)
++
++    from torch.distributed import _symmetric_memory as symm
++
++    group = get_tp_group().device_group
++    x_shape = x.shape
++    shard_elements = x.numel()
++    output = x.new_empty((x_shape[0] * group.size(), *x_shape[1:]))
++    workspace = symm.get_symm_mem_workspace(
++        group.group_name, output.numel() * output.element_size()
++    )
++    rank, world_size = workspace.rank, workspace.world_size
++    main = torch.cuda.current_stream()
++    backend = symm._get_backend_stream()
++    backend.wait_stream(main)
++    with torch.cuda.stream(backend):
++        # The first barrier also protects the previous operation's workspace read.
++        workspace.barrier()
++        for step in range(world_size):
++            dst = (rank + step) % world_size
++            dst_shard = workspace.get_buffer(dst, x_shape, x.dtype, shard_elements * rank)
++            dst_shard.copy_(x)
++        workspace.barrier()
++        output.copy_(workspace.get_buffer(rank, output.shape, x.dtype))
++    main.wait_stream(backend)
++    logger.info_once("SM75 prefill uses HC push all-gather, %d rows.", output.shape[0])
++    return output
++
++
++def _prefill_hc_reduce_scatter(x: torch.Tensor) -> torch.Tensor:
++    if (
++        x.shape[0] < 3072
++        or x.shape[0] % 4
++        or torch.cuda.is_current_stream_capturing()
++        or x.dtype != torch.float16
++        or not x.is_contiguous()
++    ):
++        return sp_reduce_scatter(x)
++
++    from torch.distributed import _symmetric_memory as symm
++    from torch.distributed._functional_collectives import wait_tensor
++
++    workspace = symm.get_symm_mem_workspace(
++        get_tp_group().device_group.group_name, x.numel() * x.element_size()
++    )
++    return wait_tensor(
++        symm._low_contention_reduce_scatter_with_workspace(x, "sum", workspace)
++    )
++
++
+ class Qwen4ExpDecoderLayer(nn.Module):
+     def __init__(
+         self,
+@@ -209,6 +269,7 @@
+         self.layer_type = layer_type
+         # MoE SP also enables HC SP, while HC SP can be enabled independently.
+         self.use_hc_sequence_parallel = is_hc_sequence_parallel_enabled(vllm_config)
++        self.use_hc_prefill_only = os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
+         self.layer_idx = extract_layer_index(prefix)
+         self.use_sequence_parallel = (
+             vllm_config.parallel_config.use_sequence_parallel_moe
+@@ -227,7 +288,8 @@
+                 layer_idx=self.layer_idx,
+                 ple_dense_layer_id=ple_dense_layer_id,
+                 prefix=f"{prefix}.ple",
+-                use_sequence_parallel=self.use_hc_sequence_parallel,
++                use_sequence_parallel=self.use_hc_sequence_parallel
++                and not self.use_hc_prefill_only,
+             )
+ 
+         if layer_type == "linear_attention":
+@@ -302,6 +364,7 @@
+         query_start_loc: torch.Tensor | None,
+         ngram_context: torch.Tensor | None,
+         dflash_aux_states: list[torch.Tensor] | None = None,
++        hc_sequence_parallel: bool = False,
+     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+         if prev_block_output is None:
+             assert prev_injection is None
+@@ -317,12 +380,16 @@
+ 
+             if input_ids is None or query_start_loc is None or ngram_context is None:
+                 raise RuntimeError("PLE inputs were not prepared")
++            if hc_sequence_parallel and self.use_hc_prefill_only:
++                hidden_states = sp_all_gather(hidden_states)[: input_ids.numel()]
+             hidden_states = self.ple(
+                 hidden_states,
+                 input_ids,
+                 query_start_loc,
+                 ngram_context,
+             )
++            if hc_sequence_parallel and self.use_hc_prefill_only:
++                hidden_states = sp_shard(hidden_states)
+ 
+         # Fuse a pending combine with this HC module's mix when possible.
+         if prev_block_output is not None:
+@@ -332,12 +399,44 @@
+         else:
+             hidden_states, block_input, injection = attn_hc.mix(hidden_states)
+ 
+-        if self.use_hc_sequence_parallel:
+-            # Positions retain the full token axis for both text and MRoPE inputs.
+-            block_input = sp_all_gather(block_input)[: positions.shape[-1]]
++        projection = None
++        num_tokens = positions.shape[-1]
++        if hc_sequence_parallel:
++            if (
++                self.use_hc_prefill_only
++                and block_input.shape[0] >= 768
++                and block_input.dtype == torch.float16
++                and self.layer_type == "linear_attention"
++                and current_platform.get_device_capability() == (7, 5)
++                and not torch.cuda.is_current_stream_capturing()
++                and all(
++                    isinstance(layer.quant_method, UnquantizedLinearMethod)
++                    and layer.bias is None
++                    for layer in (self.linear_attn.in_proj_qkvz, self.linear_attn.in_proj_ba)
++                )
++            ):
++                from torch.distributed import _symmetric_memory  # noqa: F401
++                logger.info_once(
++                    "SM75 fused GDN input collective with %d rows.", num_tokens
++                )
++                qkvz = self.linear_attn.in_proj_qkvz
++                ba = self.linear_attn.in_proj_ba
++                block_input, (projected_qkvz,) = torch.ops.symm_mem.fused_all_gather_matmul(
++                    block_input.contiguous(),
++                    [qkvz.weight.T],
++                    0,
++                    get_tp_group().device_group.group_name,
++                )
++                block_input = block_input[:num_tokens]
++                projection = (projected_qkvz[:num_tokens], ba(block_input)[0])
++            else:
++                gather = _prefill_hc_gather if self.use_hc_prefill_only else sp_all_gather
++                block_input = gather(block_input)[:num_tokens]
+         if dflash_aux_states is not None:
+             dflash_aux_states.append(block_input)
+-        if self.layer_type == "linear_attention":
++        if projection is not None:
++            attn_out = self.linear_attn.forward_cuda(block_input, input_projections=projection)
++        elif self.layer_type == "linear_attention":
+             attn_out = self.linear_attn(hidden_states=block_input)
+         elif self.layer_type in _QSA_LAYER_TYPES:
+             attn_out = self.self_attn(
+@@ -348,8 +447,11 @@
+             raise ValueError("Invalid layer_type")
+ 
+         mlp_hc = self.mlp_hyper_connection
+-        if self.use_hc_sequence_parallel:
+-            attn_out = sp_reduce_scatter(attn_out)
++        if hc_sequence_parallel:
++            scatter = _prefill_hc_reduce_scatter if self.use_hc_prefill_only else sp_reduce_scatter
++            attn_out = scatter(attn_out)
++        elif self.use_hc_sequence_parallel:
++            attn_out = tensor_model_parallel_all_reduce(attn_out)
+         hidden_states, block_input, injection = mlp_hc.combine_and_mix(
+             hidden_states, attn_out, injection
+         )
+@@ -357,16 +459,25 @@
+             # MoE consumes local tokens and returns complete local outputs.
+             mlp_out = self.mlp(block_input, already_sequence_parallel=True)
+         else:
+-            if self.use_hc_sequence_parallel:
+-                block_input = sp_all_gather(block_input)[: positions.shape[-1]]
++            if hc_sequence_parallel:
++                gather = _prefill_hc_gather if self.use_hc_prefill_only else sp_all_gather
++                block_input = gather(block_input)[: positions.shape[-1]]
+             mlp_out = self.mlp(block_input)
+-            if self.use_hc_sequence_parallel:
++            if hc_sequence_parallel:
+                 assert isinstance(self.mlp, Qwen4ExpSparseMoeBlock)
+                 reduce_output = self.mlp.experts.moe_config.skip_final_all_reduce
+                 # Only sum partial outputs. Reduced outputs already include all ranks.
++                scatter = _prefill_hc_reduce_scatter if self.use_hc_prefill_only else sp_reduce_scatter
+                 mlp_out = (
+-                    sp_reduce_scatter(mlp_out) if reduce_output else sp_shard(mlp_out)
+-                )
++                    scatter(mlp_out)
++                    if reduce_output
++                    else sp_shard(mlp_out)
++                )
++            elif (
++                self.use_hc_sequence_parallel
++                and self.mlp.experts.moe_config.skip_final_all_reduce
++            ):
++                mlp_out = tensor_model_parallel_all_reduce(mlp_out)
+         return hidden_states, mlp_out, injection
+ 
+ 
+@@ -554,6 +665,9 @@
+         ngram_context: torch.Tensor | None = None,
+         deepstack_input_embeds: IntermediateTensors | None = None,
+     ) -> torch.Tensor | IntermediateTensors:
++        hc_sequence_parallel = self.use_hc_sequence_parallel and (
++            not (os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1") or positions.shape[-1] > 128
++        )
+         if get_pp_group().is_first_rank:
+             if inputs_embeds is not None:
+                 hidden_states = inputs_embeds
+@@ -561,7 +675,7 @@
+                 if input_ids is None:
+                     raise ValueError("input_ids or inputs_embeds is required")
+                 hidden_states = self.embed_input_ids(input_ids)
+-            if self.use_hc_sequence_parallel:
++            if hc_sequence_parallel:
+                 if (
+                     self.use_sequence_parallel
+                     and envs.VLLM_MOE_SKIP_PADDING
+@@ -613,6 +727,7 @@
+                 input_ids=input_ids,
+                 query_start_loc=query_start_loc,
+                 ngram_context=ngram_context,
++                hc_sequence_parallel=hc_sequence_parallel,
+                 dflash_aux_states=(
+                     aux_hidden_states
+                     if dflash_next_mix and layer_idx in dflash_boundaries
+@@ -626,7 +741,7 @@
+                 deepstack_embed = deepstack_input_embeds[
+                     f"deepstack_input_embeds_{layer_idx}"
+                 ]
+-                if self.use_hc_sequence_parallel:
++                if hc_sequence_parallel:
+                     deepstack_embed = sp_shard(deepstack_embed)
+                 deepstack_embed = (
+                     deepstack_embed.unsqueeze(-2)
+@@ -687,7 +802,7 @@
+         multi_hidden, sample_hidden_states, _ = final_mixer.combine_and_mix(
+             hidden_states, block_output, injection
+         )
+-        if self.use_hc_sequence_parallel:
++        if hc_sequence_parallel:
+             if self._mtp_hidden_buffer is not None:
+                 # Gather LM-head and MTP states together when both are needed.
+                 hidden_size = self.config.hidden_size
+@@ -1024,11 +1139,13 @@
+ 
+     def set_aux_hidden_state_layers(self, layers: tuple[int, ...]) -> None:
+         decoder = self.language_model.model
+-        if decoder.use_hc_sequence_parallel or get_pp_group().world_size != 1:
+-            raise ValueError("DFlash2 capture requires PP1 and replicated HC streams")
+         next_mix = (
+             self.model_config.architecture == "Qwen4MoeForConditionalGeneration"
+         )
++        if get_pp_group().world_size != 1 or (
++            decoder.use_hc_sequence_parallel and not next_mix
++        ):
++            raise ValueError("DFlash2 capture requires PP1 and full-token auxiliary states")
+         # RadixArk's Qwen4 draft reads the next layer's attention input mix.
+         # vLLM has already converted the checkpoint ids to those layer indices.
+         expected_layers = (20, 24, 28, 32, 36) if next_mix else (6, 16, 26, 36, 46)
+--- a/vllm/models/qwen4_exp/nvidia/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa.py
+@@ -14,6 +14,7 @@
+ 
+ import vllm.envs as envs
+ from vllm import _custom_ops as ops
++from vllm.logger import init_logger
+ from vllm.compilation.breakable_cudagraph import eager_break_during_capture
+ from vllm.config import (
+     VllmConfig,
+@@ -52,7 +53,10 @@
+     AttentionType,
+     MultipleOf,
+ )
+-from vllm.v1.attention.ops.dcp import CPTritonContext, cp_lse_ag_out_rs
++from vllm.v1.attention.ops.dcp import (
++    CPTritonContext,
++    cp_lse_ag_out_rs,
++)
+ from vllm.v1.kv_cache_interface import (
+     FullAttentionSpec,
+     KVCacheSpec,
+@@ -64,6 +68,9 @@
+ from . import model
+ from .ops.qsa_indexer import _TOPK_WORKSPACE_BYTES
+ from .qsa_indexer import QSAIndexer
++
++
++logger = init_logger(__name__)
+ 
+ 
+ class Qwen4ExpQSAQKVIndexerLinear(MergedColumnParallelLinear):
+@@ -245,6 +252,7 @@
+         use_prefill_config: bool,
+         output_gate: torch.Tensor,
+         seq_lens: torch.Tensor | None = None,
++        prefill_max_seq_len: int = 0,
+     ) -> torch.Tensor:
+         """Run sparse attention over the owner's indexer-selected K/V rows."""
+         num_tokens = attn_metadata.num_actual_tokens
+@@ -294,7 +302,31 @@
+                 output_gate[:num_tokens],
+                 k_scale,
+                 v_scale,
+-            )
++                prefill_max_seq_len,
++            )
++            return output
++
++        if (
++            use_prefill_config
++            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++            and 0 < prefill_max_seq_len <= 4096
++            and num_tokens > 32
++            and attn_metadata.block_table.shape[0] == 1
++            and key_cache.shape[2] == 1
++            and query.dtype == torch.float16
++            and key_cache.dtype == torch.uint8
++            and k_scale is not None
++            and v_scale is not None
++            and current_platform.get_device_capability() == (7, 5)
++        ):
++            from .qsa_sm75_prefill import qsa_short_prefill
++
++            qsa_short_prefill(
++                query[:num_tokens], key_cache, value_cache, logical_indices,
++                attn_metadata.block_table, prefill_max_seq_len, k_scale, v_scale,
++                output=output[:num_tokens], output_gate=output_gate[:num_tokens],
++            )
++            logger.info_once("SM75 local short QSA prefill, %d rows.", num_tokens)
+             return output
+ 
+         qsa_sparse_paged_attention(
+@@ -325,6 +357,7 @@
+         output_gate: torch.Tensor,
+         k_scale: float | None,
+         v_scale: float | None,
++        prefill_max_seq_len: int,
+     ) -> None:
+         from vllm.distributed.parallel_state import get_dcp_group
+ 
+@@ -332,6 +365,49 @@
+         from .ops.qsa_dcp import qsa_localize_dcp_indices
+ 
+         group = get_dcp_group()
++        if (
++            use_prefill_config
++            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++            and 0 < prefill_max_seq_len <= 4096
++            and query.shape[0] > 32
++            and block_table.shape[0] == 1
++            and query.shape[1:] == (4, 256)
++            and key_cache.shape[2] == 1
++            and query.dtype == torch.float16
++            and key_cache.dtype == torch.uint8
++            and self.dcp_world_size == 2
++            and self.cp_kv_cache_interleave_size == 1
++            and k_scale is not None
++            and v_scale is not None
++            and current_platform.get_device_capability() == (7, 5)
++        ):
++            from .qsa_sm75_prefill import qsa_short_prefill_rows
++
++            context = prefill_max_seq_len
++            padded_local_rows = (context + 1) // 2
++            page_size = key_cache.shape[1]
++            slots = torch.arange(padded_local_rows, device=query.device)
++            pages = block_table[0, slots // page_size].long()
++            valid = (pages >= 0) & (pages < key_cache.shape[0])
++            pages = pages.clamp(0, key_cache.shape[0] - 1)
++            packed = torch.empty(
++                (padded_local_rows, 2 * query.shape[-1] + 1),
++                dtype=torch.uint8, device=query.device,
++            )
++            packed[:, :256] = key_cache[pages, slots % page_size, 0]
++            packed[:, 256:512] = value_cache[pages, slots % page_size, 0]
++            packed[:, 512] = valid
++            reached = group.all_gather(packed, dim=0)
++            ordered = reached.reshape(2, padded_local_rows, 513).transpose(0, 1)
++            ordered = ordered.reshape(-1, 513)[:context]
++            local_out, _ = qsa_short_prefill_rows(
++                query, ordered[:, :256].contiguous(), ordered[:, 256:512].contiguous(),
++                ordered[:, 512].bool(), logical_indices, k_scale, v_scale,
++                causal_suffix=True,
++            )
++            output.copy_(local_out * torch.sigmoid(output_gate.view_as(local_out).float()))
++            return
++
+         local_indices = qsa_localize_dcp_indices(
+             logical_indices,
+             torch.empty_like(logical_indices),
+@@ -340,19 +416,84 @@
+             self.cp_kv_cache_interleave_size,
+         )
+         query_all_heads = group.all_gather(query.contiguous(), dim=1)
+-        partial_out, partial_lse = qsa_sparse_paged_attention(
+-            query_all_heads,
+-            key_cache,
+-            value_cache,
+-            local_indices,
+-            block_table,
+-            token_to_req,
+-            use_prefill_config,
+-            k_scale=k_scale,
+-            v_scale=v_scale,
+-            return_lse=True,
+-        )
++        grouped_attention = None
++        if (
++            use_prefill_config
++            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++            and prefill_max_seq_len > 4096
++            and block_table.shape[0] == 1
++            and query_all_heads.shape[1:] == (8, 256)
++            and key_cache.shape[2] == 1
++            and query.dtype == torch.float16
++            and key_cache.dtype == torch.uint8
++            and self.dcp_world_size == 2
++            and self.cp_kv_cache_interleave_size == 1
++            and k_scale is not None
++            and v_scale is not None
++            and current_platform.get_device_capability() == (7, 5)
++        ):
++            from .qsa_sm75_wmma import grouped_qsa_prefill
++
++            grouped_attention = grouped_qsa_prefill(
++                query_all_heads, key_cache, value_cache, local_indices,
++                block_table, (prefill_max_seq_len + 1 - self.dcp_rank) // 2,
++                k_scale, v_scale,
++            )
++        if grouped_attention is not None:
++            partial_out, partial_lse, group_width = grouped_attention
++            logger.info_once(
++                "SM75 grouped QSA prefill context=%d rows=%d union=%d",
++                prefill_max_seq_len, query.shape[0], group_width,
++            )
++        elif (
++            use_prefill_config
++            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++            and 0 < prefill_max_seq_len <= 4096
++            and query.shape[0] > 32
++            and block_table.shape[0] == 1
++            and query_all_heads.shape[1:] == (8, 256)
++            and key_cache.shape[2] == 1
++            and query.dtype == torch.float16
++            and key_cache.dtype == torch.uint8
++            and self.dcp_world_size == 2
++            and self.cp_kv_cache_interleave_size == 1
++            and k_scale is not None
++            and v_scale is not None
++            and current_platform.get_device_capability() == (7, 5)
++        ):
++            from .qsa_sm75_prefill import qsa_short_prefill
++
++            partial_out, partial_lse = qsa_short_prefill(
++                query_all_heads, key_cache, value_cache, local_indices,
++                block_table, (prefill_max_seq_len + 1 - self.dcp_rank) // 2,
++                k_scale, v_scale,
++            )
++        else:
++            partial_out, partial_lse = qsa_sparse_paged_attention(
++                query_all_heads,
++                key_cache,
++                value_cache,
++                local_indices,
++                block_table,
++                token_to_req,
++                use_prefill_config,
++                k_scale=k_scale,
++                v_scale=v_scale,
++                return_lse=True,
++            )
+         # An empty shard emits zero output and -inf LSE.
++        workspace = self.direct_sm75_dcp_workspace
++        if (
++            workspace is not None
++            and not use_prefill_config
++            and query.shape[0] <= 8
++            and partial_out.dtype == torch.float32
++        ):
++            logger.info_once("SM75 QSA direct DCP2 merge, %d rows.", query.shape[0])
++            merged = workspace.lse_reduce(partial_out, partial_lse, self.lse_base_on_e)
++            output.copy_(merged * torch.sigmoid(output_gate.view_as(merged).float()))
++            return
++
+         merged = cp_lse_ag_out_rs(
+             partial_out,
+             partial_lse,
+@@ -515,6 +656,25 @@
+             self.num_kv_heads,
+             self.kv_cache_dtype,
+         )
++        self.impl.direct_sm75_dcp_workspace = None
++        if (
++            fp16_sm75
++            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++            and tp_size == 4
++            and parallel_config.decode_context_parallel_size == 2
++            and vllm_config.scheduler_config.max_num_seqs == 1
++            and self._max_decode_query_len == 8
++            and (self.num_heads, self.head_dim) == (4, 256)
++            and not parallel_config.use_ubatching
++        ):
++            from vllm.distributed.parallel_state import get_dcp_group
++            from .qsa_direct_dcp_fp32 import get_fp32_workspace
++
++            self.impl.direct_sm75_dcp_workspace = get_fp32_workspace(
++                get_dcp_group().device_group,
++                torch.device("cuda", torch.cuda.current_device()),
++                8, self.num_heads, self.head_dim,
++            )
+         self.indexer = QSAIndexer(
+             vllm_config=vllm_config,
+             config=config,
+@@ -673,6 +833,7 @@
+             output,
+             token_to_req=indexer_metadata.token_to_req,
+             seq_lens=indexer_metadata.seq_lens,
++            prefill_max_seq_len=indexer_metadata.max_seq_len,
+             use_prefill_config=main_metadata.max_query_len > self._max_decode_query_len,
+             output_gate=output_gate,
+         )
+--- a/vllm/model_executor/models/config.py
++++ b/vllm/model_executor/models/config.py
+@@ -1421,7 +1421,6 @@
+                 )
+                 and parallel_config.pipeline_parallel_size == 1
+                 and parallel_config.tensor_parallel_size in (2, 4)
+-                and not parallel_config.enable_hc_sp
+                 and not parallel_config.use_sequence_parallel_moe
+                 and draft is not None
+                 and draft.architectures == ["DFlash2DraftModel"]
+--- a/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
++++ b/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
+@@ -1032,7 +1032,14 @@
+         self._checkpoint_alignment: int | None = None
+         if (
+             vllm_config.cache_config.mamba_cache_mode == "align"
+-            and self.gdn_prefill_backend == "flashinfer"
++            and (
++                self.gdn_prefill_backend == "flashinfer"
++                or (
++                    self.gdn_prefill_backend == "flashqla_legacy"
++                    and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++                    and current_platform.get_device_capability() == (7, 5)
++                )
++            )
+         ):
+             self._checkpoint_alignment = FLASHINFER_GDN_CHECKPOINT_ALIGNMENT
+             self._max_num_batched_tokens = (
+@@ -1480,6 +1487,7 @@
+         self,
+         hidden_states: torch.Tensor,
+         qkvz_input: QuantizedActivation | None = None,
++        input_projections: tuple[torch.Tensor, torch.Tensor] | None = None,
+     ) -> torch.Tensor:
+         """Forward pass with three parts:
+         1. Input projection
+@@ -1494,7 +1502,9 @@
+         # Part 1: Input Projection
+         # ============================================================
+         qkvz_in = hidden_states if qkvz_input is None else qkvz_input
+-        if self._ba_stream is None:
++        if input_projections is not None:
++            mixed_qkvz, ba = input_projections
++        elif self._ba_stream is None:
+             mixed_qkvz, _ = self.in_proj_qkvz(qkvz_in)
+             ba, _ = self.in_proj_ba(hidden_states)
+         else:
+@@ -2209,7 +2219,10 @@
+             prefill_has_initial_state = attn_metadata.prefill_has_initial_state
+             assert prefill_state_indices is not None
+             assert prefill_has_initial_state is not None
+-            if self.gdn_prefill_backend == "flashinfer":
++            if self.gdn_prefill_backend == "flashinfer" or (
++                self.gdn_prefill_backend == "flashqla_legacy"
++                and attn_metadata.flashinfer_checkpoint_plan is not None
++            ):
+                 # Without spec decodes the prefill rows follow the peeled
+                 # decodes contiguously, so FlashInfer writes them straight
+                 # into core_attn_out. Spec batches scatter by token index.
+@@ -2343,21 +2356,45 @@
+             self._checkpoint_buffer_spec
+         )
+         state_checkpoints = state_checkpoints[: plan.num_checkpoints]
+-        core_out, final_state = fi_chunk_gated_delta_rule(
+-            q=q,
+-            k=k,
+-            v=v,
+-            g=g,
+-            beta=beta,
+-            initial_state=initial_state,
+-            output_final_state=True,
+-            cu_seqlens=attn_metadata.prefill_query_start_loc,
+-            use_qk_l2norm_in_kernel=False,
+-            output=output,
+-            state_checkpoints=state_checkpoints,
+-            checkpoint_cu_starts=plan.cu_starts,
+-            checkpoint_every_n_tokens=plan.every_n_tokens,
+-        )
++        if self.gdn_prefill_backend == "flashqla_legacy":
++            from vllm_sm75_flashqla import _load_ext
++
++            cu_seqlens = attn_metadata.prefill_query_start_loc
++            assert cu_seqlens is not None
++            core_out, final_state = _load_ext().gdn_forward_varlen_checkpoints(
++                q.to(torch.float16).contiguous(),
++                k.to(torch.float16).contiguous(),
++                v.to(torch.float16).contiguous(),
++                g.to(torch.float32).contiguous(),
++                beta.to(torch.float32).contiguous(),
++                initial_state.to(torch.float32).contiguous(),
++                q.shape[-1] ** -0.5,
++                cu_seqlens.contiguous(),
++                state_checkpoints,
++                plan.cu_starts.contiguous(),
++                plan.every_n_tokens,
++            )
++            core_out = core_out.to(v.dtype)
++            final_state = final_state.to(initial_state.dtype)
++            if output is not None:
++                output.copy_(core_out.squeeze(0))
++                core_out = output.unsqueeze(0)
++        else:
++            core_out, final_state = fi_chunk_gated_delta_rule(
++                q=q,
++                k=k,
++                v=v,
++                g=g,
++                beta=beta,
++                initial_state=initial_state,
++                output_final_state=True,
++                cu_seqlens=attn_metadata.prefill_query_start_loc,
++                use_qk_l2norm_in_kernel=False,
++                output=output,
++                state_checkpoints=state_checkpoints,
++                checkpoint_cu_starts=plan.cu_starts,
++                checkpoint_every_n_tokens=plan.every_n_tokens,
++            )
+         assert attn_metadata.checkpoint is not None
+         assert attn_metadata.non_spec_query_start_loc is not None
+         assert conv_input is not None
+--- a/vllm/v1/attention/backends/gdn_attn.py
++++ b/vllm/v1/attention/backends/gdn_attn.py
+@@ -181,7 +181,7 @@
+         # backend export checkpoints their own way.
+         checkpoint_alignment = kv_cache_spec.prefill_checkpoint_alignment
+         self.plan_flashinfer_checkpoints = (
+-            self.gdn_prefill_backend == "flashinfer"
++            self.gdn_prefill_backend in ("flashinfer", "flashqla_legacy")
+             and checkpoint_alignment is not None
+             and checkpoint_alignment % FLASHINFER_GDN_CHECKPOINT_ALIGNMENT == 0
+         )
+--- a/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py
++++ b/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py
+@@ -7,9 +7,16 @@
+ # the following copyright notice:
+ # Copyright (c) 2023-2025, Songlin Yang, Yu Zhang
+ 
++import os
++
+ import torch
+ 
++from vllm.logger import init_logger
++from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
++
++
++logger = init_logger(__name__)
+ 
+ 
+ @triton.heuristics(
+@@ -210,6 +217,24 @@
+     assert NK == 1, "NK > 1 is not supported yet"
+     num_stages = 3
+     num_warps = 4
++    if (
++        os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++        and current_platform.get_device_capability() == (7, 5)
++        and (B, T, N, H, HV, K, V) == (1, 8, 1, 4, 8, 128, 128)
++        and initial_state is not None
++        and initial_state.dtype == torch.float32
++        and q.dtype == torch.float16
++        and cu_seqlens is not None
++        and ssm_state_indices is not None
++        and num_accepted_tokens is not None
++        and use_qk_l2norm_in_kernel
++        and inplace_final_state
++        and not is_kda
++    ):
++        BV, NV = 16, 8
++        num_stages = 1
++        logger.info_once("SM75 GDN decode uses 16 state columns for 8 tokens.")
++
+ 
+     if cu_seqlens is not None and q.shape[0] != 1:
+         raise ValueError(
+--- a/vllm_sm75_flashqla.py
++++ b/vllm_sm75_flashqla.py
+@@ -84,6 +84,12 @@
+ 
+     if not torch.cuda.is_available():
+         raise RuntimeError("SM70/SM75 legacy GDN backend requires CUDA")
++
++    if os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1":
++        import qwen4_sm75_gdn
++
++        _EXT = _validate_extension(qwen4_sm75_gdn)
++        return _EXT
+ 
+     # The Docker runtime ships the extension built against its Torch/CUDA ABI.
+     try:

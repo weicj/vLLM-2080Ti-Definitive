@@ -35,7 +35,8 @@ docker_runtime_options() {
   while IFS= read -r var; do
     case "$var" in
       VLLM_USE_V2_MODEL_RUNNER|VLLM_SM75_SPEC_SYNC_MODE|VLLM_ALLOW_MAMBA_SPEC_FULL_CUDAGRAPH|VLLM_KV_CACHE_LAYOUT|VLLM_DOCKER_*|VLLM_RUNTIME_BACKEND) ;;
-      VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC|VLLM_USE_BREAKABLE_CUDAGRAPH)
+      VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC|VLLM_USE_BREAKABLE_CUDAGRAPH|\
+      VLLM_SM75_QSA_INDEXER_CUBLAS|VLLM_SM75_QSA_ATTN_CUDA)
         DOCKER_RUNTIME_OPTIONS+=(--env "$var=${!var}") ;;
       VLLM_*) DOCKER_RUNTIME_OPTIONS+=(--env "$var") ;;
     esac
@@ -137,6 +138,25 @@ docker_server_options() {
       fi
     fi
   fi
+  if [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]]; then
+    DOCKER_RUNTIME_OPTIONS+=(
+      --env VLLM_QWEN4_SM75_TUNING=1
+      --env VLLM_QWEN4_SM75_GDN_WARPS=2
+      --env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1
+    )
+    if [[ ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
+    fi
+  fi
+  if [[ "${QWEN4_SM75_TUNING:-0}" == 1 && "$TP_SIZE" == 2 ]] ||
+     { [[ "${QUANTIZATION:-}" == fp8 ]] && is_qwen4_t10_dcp2_static_kv_profile; }; then
+    if [[ ! -v VLLM_SM75_QSA_INDEXER_CUBLAS ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_CUBLAS=1)
+    fi
+    if [[ ! -v VLLM_SM75_QSA_ATTN_CUDA ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_ATTN_CUDA=1)
+    fi
+  fi
   if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 &&
         ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
     # Keep QSA's long-prefill scratch within the headroom of a 16 GiB GPU.
@@ -200,6 +220,9 @@ docker_server_options() {
   done
 
   docker_runtime_mount "$MODEL_DIR" readonly || return 1
+  if [[ "${QWEN4_LOOP:-0}" == 1 ]]; then
+    docker_runtime_mount "$QWEN4_LOOP_ADAPTER" readonly || return 1
+  fi
   draft=$(effective_speculative_model)
   if [[ -n "$draft" && -d "$draft" && "$draft" != "$MODEL_DIR" ]]; then
     docker_runtime_mount "$draft" readonly || return 1

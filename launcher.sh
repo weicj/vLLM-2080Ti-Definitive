@@ -886,6 +886,7 @@ ROUTE_PROFILE_KEYS=(
   LONG_PREFILL_TOKEN_THRESHOLD
   NO_ASYNC_SCHEDULING
   SPECULATIVE_METHOD
+  QWEN4_LOOP
   SPECULATIVE_TOKENS
   SPECULATIVE_DRAFT_SAMPLE_METHOD
   MESSAGE_TYPE
@@ -908,6 +909,7 @@ PROFILE_RESET_KEYS=(
   LONG_PREFILL_TOKEN_THRESHOLD
   NO_ASYNC_SCHEDULING
   SPECULATIVE_METHOD
+  QWEN4_LOOP
   SPECULATIVE_TOKENS
   SPECULATIVE_DRAFT_SAMPLE_METHOD
   MESSAGE_TYPE
@@ -929,6 +931,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   PROFILE
   PROFILE_FILE
   PLE_PLACEMENT
+  QWEN4_LOOP_ADAPTER
   GGUF_QSA_CPU_GIB
   GGUF_QSA_GPU_MIB
   GGUF_EXPERT_CPU_GIB
@@ -1243,7 +1246,7 @@ profile_key_is_allowed() {
   case "$1" in
 MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS)
+SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP)
       return 0
       ;;
     *)
@@ -1406,7 +1409,7 @@ apply_profile_overrides() {
 }
 
 resolve_profile_file() {
-  local file renamed=""
+  local file renamed="" relative
   if [[ -n "${PROFILE_FILE:-}" ]]; then
     file=$PROFILE_FILE
   elif [[ -n "${PROFILE:-}" ]]; then
@@ -1431,6 +1434,35 @@ resolve_profile_file() {
     "$PROFILE_DIR"/2x2080Ti/qwen35b/*)
       renamed="$PROFILE_DIR/2x2080Ti/qwen36-35b/${file#"$PROFILE_DIR"/2x2080Ti/qwen35b/}"
       ;;
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image|\
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x655K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-1x850K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image|\
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x350K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-2x360K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x426K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-1x420K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x240K-text-image-dcp1)
+      renamed="$PROFILE_DIR/experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env"
+      ;;
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/*/*-dcp1)
+      relative=${file#"$PROFILE_DIR"/4xT10/qwen4-35b-a3b/}
+      renamed="$PROFILE_DIR/experimental/qwen4-35b-a3b-dcp1/4xT10/$relative"
+      ;;
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/*/*-loop)
+      relative=${file#"$PROFILE_DIR"/4xT10/qwen4-35b-a3b/}
+      renamed="$PROFILE_DIR/experimental/qwen4-35b-a3b-loop/4xT10/$relative"
+      ;;
+    "$PROFILE_DIR"/4xT10/qwen38-flash-next/*)
+      relative=${file#"$PROFILE_DIR"/4xT10/qwen38-flash-next/}
+      renamed="$PROFILE_DIR/experimental/qwen38-flash-next-gguf/4xT10/$relative"
+      ;;
+    "$PROFILE_DIR"/8xT10/deepseek-v41-flash-1017/gguf-iq2xxs-nvfp4kv-2x1048K-text-only)
+      renamed="$PROFILE_DIR/experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/${file##*/}"
+      ;;
     "$PROFILE_DIR"/2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x500K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-2x524K-text-image.env"
       ;;
@@ -1446,6 +1478,19 @@ resolve_profile_file() {
     return 0
   fi
   return 1
+}
+
+is_qwen4_t10_dcp2_static_kv_profile() {
+  local profile_file
+  [[ "${QWEN4_SM75_TUNING:-0}" == 1 &&
+     "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 2 && -z "${KV_DISK_CACHE_DIR:-}" ]] || return 1
+  profile_file=$(resolve_profile_file) || return 1
+  if [[ "${QUANTIZATION:-}" == fp8 ]]; then
+    [[ "$profile_file" == "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-@(1x850K|2x360K|3x200K)-text-image.env ]]
+  else
+    [[ "${QUANTIZATION:-}" == modelopt_mixed &&
+       "$profile_file" == "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env ]]
+  fi
 }
 
 is_docker_tp4_t10_qwen_profile() {
@@ -1531,6 +1576,8 @@ save_manager_state() {
     printf 'SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION=%q\n' "${SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:-0}"
     printf 'SPECULATIVE_DRAFT_SAMPLE_METHOD=%q\n' "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-greedy}"
     printf 'PLE_PLACEMENT=%q\n' "${PLE_PLACEMENT:-}"
+    printf 'QWEN4_LOOP=%q\n' "${QWEN4_LOOP:-0}"
+    printf 'QWEN4_LOOP_ADAPTER=%q\n' "${QWEN4_LOOP_ADAPTER:-}"
     printf 'GGUF_QSA_CPU_GIB=%q\n' "${GGUF_QSA_CPU_GIB:-0}"
     printf 'GGUF_QSA_GPU_MIB=%q\n' "${GGUF_QSA_GPU_MIB:-0}"
     printf 'GGUF_EXPERT_CPU_GIB=%q\n' "${GGUF_EXPERT_CPU_GIB:-0}"
@@ -2098,6 +2145,11 @@ format_tp_rank_groups() {
     fi
   done
   printf '%s\n' "$output"
+}
+
+is_on_sm75_gpu_set() {
+  nvidia-smi --id="$GPU_DEVICES" --query-gpu=compute_cap --format=csv,noheader |
+    awk '$1 != "7.5" { unsupported = 1 } END { exit (!NR || unsupported) }'
 }
 
 recommend_gpu_rank_order() {
@@ -2966,6 +3018,7 @@ Notes:
   - Qwen Flash Next defaults to SSD direct reads. Qwen4 35B-A3B defaults to
     auto placement, using RAM when at least 32 GiB stays available. Set
     --ple-placement to auto, ram, or ssd.
+  - For Looped Qwen4, use --qwen4-loop 1 and --qwen4-loop-adapter FILE.
   - Experimental Flash Next GGUF supports --gguf-qsa-cpu-gib,
     --gguf-qsa-gpu-mib, --gguf-expert-cpu-gib, and --gguf-expert-cache-slots.
   - Non-interactive mode accepts launcher keys as --lower-kebab-case VALUE.
@@ -3242,7 +3295,8 @@ select_weight_dir() {
 }
 
 apply_profile_preset_menu() {
-  local profiles=() selected profile_file choices=()
+  local profiles=() experimental=() choices=("Return")
+  local profile selected profile_file current="${PROFILE:-Return}"
   if [[ -n "${MODEL_FAMILY:-}" ]]; then
     mapfile -t profiles < <(list_profiles_for_model "$MODEL_FAMILY" "${QUANTIZATION:-}")
   else
@@ -3254,8 +3308,27 @@ apply_profile_preset_menu() {
     pause_enter
     return 0
   fi
-  choices=("Return" "${profiles[@]}")
-  selected=$(menu_select "Profile preset" "${PROFILE:-Return}" "${choices[@]}") || return 0
+  for profile in "${profiles[@]}"; do
+    if [[ "$profile" == experimental/* ]]; then
+      experimental+=("$profile")
+    else
+      choices+=("$profile")
+    fi
+  done
+  if ((${#experimental[@]} > 0)); then
+    choices+=("Experimental profiles")
+  fi
+  if profile_file=$(PROFILE_FILE= resolve_profile_file); then
+    current=${profile_file#"$PROFILE_DIR"/}
+  fi
+  local default="$current"
+  if [[ "$current" == experimental/* ]]; then
+    default="Experimental profiles"
+  fi
+  selected=$(menu_select "Profile preset" "$default" "${choices[@]}") || return 0
+  if [[ "$selected" == "Experimental profiles" ]]; then
+    selected=$(menu_select "Experimental profiles" "$current" "Return" "${experimental[@]}") || return 0
+  fi
   case "$selected" in
     "Return")
       return 0
@@ -3322,6 +3395,9 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" LONG_PREFILL_TOKEN_THRESHOLD "${LONG_PREFILL_TOKEN_THRESHOLD:-}"
   write_profile_entry "$target_file.tmp" NO_ASYNC_SCHEDULING "${NO_ASYNC_SCHEDULING:-}"
   write_profile_entry "$target_file.tmp" SPECULATIVE_METHOD "${SPECULATIVE_METHOD:-none}"
+  if [[ "${QWEN4_LOOP:-0}" == 1 ]]; then
+    write_profile_entry "$target_file.tmp" QWEN4_LOOP 1
+  fi
   write_profile_entry "$target_file.tmp" SPECULATIVE_TOKENS "$(effective_speculative_tokens)"
   write_profile_entry "$target_file.tmp" SPECULATIVE_DRAFT_SAMPLE_METHOD "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-}"
   write_profile_entry "$target_file.tmp" MESSAGE_TYPE "${MESSAGE_TYPE:-text-only}"
@@ -3960,6 +4036,9 @@ runtime_parameter_menu() {
     if [[ "${MODEL_FAMILY:-}" == qwen4 || "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
       choices=("PLE placement: $(requested_ple_placement)" "${choices[@]}")
     fi
+    if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
+      choices=("Looped Qwen4: ${QWEN4_LOOP:-0}" "${choices[@]}")
+    fi
     selected=$(menu_select "Runtime parameter" "Return" "${choices[@]}") || return 0
     case "$selected" in
       "GGUF first shard:"*)
@@ -3984,6 +4063,16 @@ runtime_parameter_menu() {
         ;;
       "GGUF hot expert slots:"*)
         GGUF_EXPERT_CACHE_SLOTS=$(prompt_default "GPU cache slots per RAM-backed expert projection (0 disables caching)" "${GGUF_EXPERT_CACHE_SLOTS:-0}") || continue
+        save_manager_state
+        ;;
+      "Looped Qwen4:"*)
+        local loop_enabled adapter
+        loop_enabled=$(prompt_toggle01 "Enable three-pass Looped Qwen4" "${QWEN4_LOOP:-0}") || continue
+        if [[ "$loop_enabled" == 1 ]]; then
+          adapter=$(prompt_optional "Loop adapter .safetensors path" "${QWEN4_LOOP_ADAPTER:-}") || continue
+          QWEN4_LOOP_ADAPTER=$adapter
+        fi
+        QWEN4_LOOP=$loop_enabled
         save_manager_state
         ;;
       "PLE placement:"*)
@@ -5068,8 +5157,27 @@ build_args() {
       VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
     fi
   fi
+  QWEN4_SM75_TUNING=0
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     VLLM_ARGS+=(--trust-remote-code --moe-backend marlin --kernel-config.enable_jit_warmup=false)
+    local qwen4_profile
+    qwen4_profile=$(resolve_profile_file) || qwen4_profile=""
+    if [[ "$MODE" == fast && "${PP_SIZE:-1}" == 1 &&
+          "${QWEN4_LOOP:-0}" == 0 && "$KV_CACHE_DTYPE" == fp8 &&
+          ( ( "$TP_SIZE" == 4 &&
+              ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) ||
+            ( "$TP_SIZE" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
+              "$QUANTIZATION" == compressed-tensors && "$MODEL_VARIANT" == w4a16 &&
+              "$qwen4_profile" == "$PROFILE_DIR"/2xT10/qwen4-35b-a3b/int4/* ) ) &&
+          "${NCCL_P2P_DISABLE:-0}" != 1 &&
+          "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
+          "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
+          "$(effective_speculative_method)" == dflash ]] &&
+        is_on_sm75_gpu_set &&
+        recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" >/dev/null 2>&1; then
+      QWEN4_SM75_TUNING=1
+      VLLM_ARGS+=(--enable-hc-sp)
+    fi
   fi
   if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
     case "$RESOLVED_PLE_PLACEMENT" in
@@ -5103,6 +5211,7 @@ build_args() {
   fi
   if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == inkling2 ||
         ( "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 ) ]] ||
+     is_qwen4_t10_dcp2_static_kv_profile ||
      { [[ -z "${KV_DISK_CACHE_DIR:-}" ]] && is_docker_tp4_t10_qwen_profile; }; then
     VLLM_ARGS+=(--no-enable-extensible-kv-cache)
   fi
@@ -5153,7 +5262,17 @@ build_args() {
   [[ -n "${TOOL_PARSER_PLUGIN:-}" ]] && VLLM_ARGS+=(--tool-parser-plugin "$TOOL_PARSER_PLUGIN")
   [[ -n "${TOOL_CALL_PARSER:-}" ]] && VLLM_ARGS+=(--tool-call-parser "$TOOL_CALL_PARSER")
   [[ "${ENABLE_AUTO_TOOL_CHOICE:-0}" == "1" ]] && VLLM_ARGS+=(--enable-auto-tool-choice)
-  [[ -n "${ADDITIONAL_CONFIG_JSON:-}" ]] && VLLM_ARGS+=(--additional-config "$ADDITIONAL_CONFIG_JSON")
+  local additional_config=${ADDITIONAL_CONFIG_JSON:-}
+  if [[ "${QWEN4_LOOP:-0}" == 1 ]]; then
+    additional_config=${additional_config:-'{"gdn_prefill_backend":"flashqla_legacy"}'}
+    additional_config=$(python3 -c '
+import json, sys
+config = json.loads(sys.argv[1])
+config["qwen4_loop_adapter"] = sys.argv[2]
+print(json.dumps(config))
+' "$additional_config" "$QWEN4_LOOP_ADAPTER") || return 1
+  fi
+  [[ -n "$additional_config" ]] && VLLM_ARGS+=(--additional-config "$additional_config")
   [[ -n "${HF_OVERRIDES_JSON:-}" ]] && VLLM_ARGS+=(--hf-overrides "$HF_OVERRIDES_JSON")
 
   if [[ -n "${MM_LIMIT_JSON:-}" ]]; then
@@ -5165,7 +5284,7 @@ build_args() {
     VLLM_ARGS+=(--mm-processor-kwargs "$mm_processor_kwargs")
   fi
 
-  if [[ "$MODEL_FAMILY" == qwen* && -z "${ADDITIONAL_CONFIG_JSON:-}" ]]; then
+  if [[ "$MODEL_FAMILY" == qwen* && -z "$additional_config" ]]; then
     VLLM_ARGS+=(--additional-config '{"gdn_prefill_backend":"flashqla_legacy"}')
   fi
 
@@ -6353,11 +6472,38 @@ prepare_runtime_defaults() {
   validate_mode_kv_policy
   validate_spec_decode_metrics
   validate_speculative_route || return 1
+  local speculative_method
+  speculative_method=$(effective_speculative_method)
+  case "${QWEN4_LOOP:-0}" in
+    0) ;;
+    1)
+      if [[ "$MODEL_FAMILY" != qwen4_moe || "${PP_SIZE:-1}" != 1 ||
+          ( "$TP_SIZE" != 2 && "$TP_SIZE" != 4 ) ]]; then
+        echo "ERROR: Looped Qwen4 requires Qwen4-35B-A3B with TP2 or TP4 and PP1." >&2
+        return 1
+      fi
+      if [[ "$speculative_method" != dflash && "$speculative_method" != none ]]; then
+        echo "ERROR: Looped Qwen4 supports DFlash2 or autoregressive decoding." >&2
+        return 1
+      fi
+      if [[ ! -f "${QWEN4_LOOP_ADAPTER:-}" || ! -r "$QWEN4_LOOP_ADAPTER" ]]; then
+        echo "ERROR: Set --qwen4-loop-adapter to the local Looped Qwen4 v3 safetensors file." >&2
+        return 1
+      fi
+      QWEN4_LOOP_ADAPTER=$(realpath -e -- "$QWEN4_LOOP_ADAPTER") || return 1
+      if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
+        echo "ERROR: Looped Qwen4 is incompatible with the disk prefix KV cache." >&2
+        return 1
+      fi
+      ;;
+    *) echo "ERROR: QWEN4_LOOP must be 0 or 1." >&2; return 1 ;;
+  esac
   if [[ -n "${DECODE_CONTEXT_PARALLEL_SIZE:-}" ]]; then
     if [[ "$DECODE_CONTEXT_PARALLEL_SIZE" != 2 || "$MODEL_FAMILY" != qwen4_moe ||
           "$TP_SIZE" != 4 || "${PP_SIZE:-1}" != 1 || "$(docker_resolved_kv_cache_layout)" != BLNHC ||
-          "${KV_CACHE_DTYPE:-}" != fp8 || "$(effective_speculative_method)" != dflash ]]; then
-      echo "ERROR: This context-parallel route requires Qwen4 DFlash2, FP8 KV, TP4 × PP1, DCP2, and BLNHC." >&2
+          "${KV_CACHE_DTYPE:-}" != fp8 ||
+          ( "$speculative_method" != dflash && ( "${QWEN4_LOOP:-0}" != 1 || "$speculative_method" != none ) ) ]]; then
+      echo "ERROR: This context-parallel route requires Qwen4, FP8 KV, TP4 × PP1, DCP2, BLNHC, and DFlash2 or Looped Qwen4 AR." >&2
       return 1
     fi
   fi
@@ -6417,6 +6563,7 @@ Launch summary:
   Prefix cache:         $(current_prefix_cache_label)
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}
   PLE placement:        $ple_label
+  Looped Qwen4:         ${QWEN4_LOOP:-0}
   Fixed KV budget:      $kv_budget
   Checkpoint fingerprint: $([[ -n "${KV_DISK_CACHE_DIR:-}" ]] && printf '%s' "$DISK_KV_CHECKPOINT_FINGERPRINT" || printf 'n/a')
   CPU staging bytes:    $([[ -n "${KV_DISK_CACHE_DIR:-}" ]] && printf '%s' "$KV_DISK_CPU_BYTES" || printf 'n/a')
