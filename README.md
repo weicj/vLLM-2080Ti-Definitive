@@ -57,9 +57,7 @@ per GPU and the number of cards.
 
 ### Qwen4-35B-A3B
 
-**December 7 update** · v0.3.5 · 
-
-Test with FP8 checkpoint on 4 × T10
+**December 7 update** · v0.3.5 · Test with FP8 checkpoint on 4 × T10
 
 - **Larger context** · Single-stream startup KV 424,307 → 872,261 tokens (+105.6%).
 - **Faster prefill** · Single-stream 4K/128 prefill 3,058 → 6,739 tok/s (+120.4%).
