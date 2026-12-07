@@ -139,3 +139,19 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-patches/qsa_sm75_paged.py "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-patches/build-sm75.py "$site"; \
     python3 -m compileall -q "$site/vllm/models/qwen4_exp/nvidia"
+
+RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dmtp.patch; \
+    install -m 0644 /qwen4-patches/dmtp_model.py "$site/vllm/model_executor/models/qwen4_dmtp.py"; \
+    install -m 0644 /qwen4-patches/dmtp_speculator.py "$site/vllm/v1/worker/gpu/spec_decode/qwen4_dmtp.py"; \
+    python3 -m py_compile \
+        "$site/vllm/model_executor/models/config.py" \
+        "$site/vllm/model_executor/models/qwen4_dmtp.py" \
+        "$site/vllm/model_executor/models/registry.py" \
+        "$site/vllm/models/qwen4_exp/nvidia/model.py" \
+        "$site/vllm/models/qwen4_exp/nvidia/mtp.py" \
+        "$site/vllm/v1/worker/gpu/model_runner.py" \
+        "$site/vllm/v1/worker/gpu/spec_decode/qwen4_dmtp.py" \
+        "$site/vllm/v1/worker/gpu/spec_decode/speculator_config.py"
