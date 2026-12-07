@@ -19,4 +19,4 @@ Tests use 4 × T10 16 GiB, PCIe P2P under one switch, and the v0.3.5 candidate r
 
 Text continuation tests use the listed concurrency, with a three-run median for 4K/128 and one run for 32K/512. Each request uses the full prompt length. Prefill is total input tokens divided by the time from first dispatch until every concurrent request has received its first token. Decode is total throughput over the shared decode window. Context capacity comes from the startup KV pool. Benchmarks use prompts up to 32K.
 
-In a separate single-stream FP8 DCP1 test, cghgoe's QSA optimizations raised 32K/512 prefill from 2,848 to 5,322 tok/s. [#279](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279)
+A separate four-GPU FP8 DCP1 experiment used a single 245,760-token window. One 32K/512 run per setting measured 2,848 tok/s prefill with both of cghgoe's QSA optimizations disabled and 5,322 tok/s with both enabled. The 220K profile in the table defaults to both off. [#279](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279)

@@ -19,4 +19,4 @@
 
 按表中路数并行发起纯文本续写，每路使用完整的输入长度。4K/128 取三轮中位数，32K/512 测一轮。Prefill 用总输入 token 数除以从首个请求发出到所有请求收到首 token 的耗时，decode 统计共同解码窗口内的总吞吐。上下文容量由启动时的 KV 池确认，吞吐测试最长为 32K 输入。
 
-在单独的 FP8 DCP1 单路对照中，cghgoe 的 QSA 优化将 32K/512 的 prefill 从 2,848 提升到 5,322 tok/s。 [#279](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279)
+在单独的四卡 FP8 DCP1 实验中，单路窗口设为 245,760。关闭和开启 cghgoe 的两项 QSA 优化时，32K/512 prefill 各测一次，分别为 2,848 和 5,322 tok/s。表中的 220K 档默认关闭这两项优化。 [#279](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279)
