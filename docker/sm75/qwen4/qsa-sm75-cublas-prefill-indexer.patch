@@ -1,5 +1,5 @@
 diff --git a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
-index 129810c..eea1e35 100644
+index 129810c..c131a3f 100644
 --- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
 +++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
 @@ -2,9 +2,12 @@
@@ -117,7 +117,7 @@ index 129810c..eea1e35 100644
 +    # Two up-front device syncs, batched on purpose: the tile loops below
 +    # never synchronize again.
 +    query_start_loc_cpu = query_start_loc.tolist()
-+    visible_cpu = visible_blocks.tolist()
++    visible_cpu = visible_blocks[query_offset : query_offset + num_queries].tolist()
 +    query_base = query_start_loc_cpu[0]
 +
 +    tiles_by_request: dict[int, list[tuple[int, int, int]]] = {}
@@ -133,7 +133,7 @@ index 129810c..eea1e35 100644
 +        while cursor < request_end:
 +            tile_end = min(cursor + row_tile, request_end)
 +            tiles_by_request.setdefault(request, []).append(
-+                (cursor, tile_end, max(visible_cpu[cursor:tile_end]))
++                (cursor, tile_end, max(visible_cpu[cursor - query_offset : tile_end - query_offset]))
 +            )
 +            cursor = tile_end
 +

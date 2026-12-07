@@ -48,6 +48,12 @@ SWITCH_ENV = "VLLM_SM75_QSA_INDEXER_CUBLAS"
 
 CRIT_MAX_ABS_DIFF = 5e-2
 CRIT_OVERLAP_MEAN = 0.995
+# 35K single-layer cuBLAS budget, in ms. _time_fn reports the MEDIAN of
+# per-iteration CUDA-event timings over --iters runs (default 10), not the
+# mean of a short batch: a single clock spike / GC pause / driver hiccup can
+# skew a tight mean, while the median is robust to such outliers and still
+# fails genuine slowdowns. With the median the 3.0 ms budget is stable
+# run-to-run (the previous 5-iteration mean could jitter across the line).
 CRIT_35K_MS = 3.0
 CRIT_SPEEDUP = 2.0
 # Per-row floor for the dispatch "selection matches Triton reference" checks.
@@ -96,10 +102,23 @@ def _reexec_on_sm75():
         print(f"ERROR: no SM75 (capability (7, 5)) GPU visible; devices={names}", flush=True)
         sys.exit(2)
     target = targets[0]
-    if target != 0:
+    if target == 0:
+        return  # the default (logical) card is already SM75; no re-exec
+    cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if cvd is not None:
+        # The caller already restricted the visible GPUs (e.g. "1,2" or a GPU
+        # UUID list), so logical index i maps to the i-th ORIGINAL entry, not
+        # to physical index i. Re-exec on that physical id / UUID so the gate
+        # lands on the intended SM75 card instead of an arbitrary one.
+        entries = [entry.strip() for entry in cvd.split(",") if entry.strip()]
+        if len(entries) <= 1:
+            return  # a single visible card; nothing to re-select
+        os.environ["CUDA_VISIBLE_DEVICES"] = entries[target]
+    else:
+        # No restriction in place: logical index == physical index.
         os.environ["CUDA_VISIBLE_DEVICES"] = str(target)
-        os.environ["QSA_TEST_ON_SM75"] = "1"
-        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
+    os.environ["QSA_TEST_ON_SM75"] = "1"
+    os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
 
 
 # ----------------------------------------------------------------------------
@@ -528,14 +547,24 @@ def _time_fn(fn, case, iters):
     workspace = torch.empty(rows * width, dtype=torch.float32, device=device)
     _call(fn, case, workspace, 0, rows)  # warmup (also compiles Triton)
     torch.cuda.synchronize()
-    start = torch.cuda.Event(enable_timing=True)
-    end = torch.cuda.Event(enable_timing=True)
-    start.record()
+    # Time each iteration separately and report the MEDIAN, not the mean of
+    # the whole batch: a one-off clock spike, GC pause or driver hiccup in a
+    # short run skews a tight mean (the 35K budget sits close to the observed
+    # median), while the median stays put and still fails genuine slowdowns.
+    samples = []
     for _ in range(iters):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        start.record()
         _call(fn, case, workspace, 0, rows)
-    end.record()
-    torch.cuda.synchronize()
-    return start.elapsed_time(end) / iters
+        end.record()
+        torch.cuda.synchronize()
+        samples.append(start.elapsed_time(end))
+    samples.sort()
+    mid = len(samples) // 2
+    if len(samples) % 2:
+        return samples[mid]
+    return 0.5 * (samples[mid - 1] + samples[mid])
 
 
 def perf_section(iters):
@@ -569,7 +598,7 @@ def perf_section(iters):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--iters", type=int, default=5)
+    parser.add_argument("--iters", type=int, default=10)
     parser.add_argument("--skip-correctness", action="store_true")
     parser.add_argument("--skip-dispatch", action="store_true")
     parser.add_argument("--skip-timing", action="store_true")

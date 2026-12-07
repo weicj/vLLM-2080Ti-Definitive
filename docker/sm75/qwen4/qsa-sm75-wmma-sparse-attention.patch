@@ -903,10 +903,10 @@ index 0000000..c7c1e36
 +}
 diff --git a/vllm/models/qwen4_exp/nvidia/ops/qsa_attn_sm75_loader.py b/vllm/models/qwen4_exp/nvidia/ops/qsa_attn_sm75_loader.py
 new file mode 100644
-index 0000000..1f017c3
+index 0000000..45b6e8a
 --- /dev/null
 +++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_attn_sm75_loader.py
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,96 @@
 +# SPDX-License-Identifier: Apache-2.0
 +"""Loader for the SM75 WMMA QSA sparse-attention extension.
 +
@@ -958,6 +958,11 @@ index 0000000..1f017c3
 +        os.environ.get("QSA_ATTN_SM75_SRC") is None
 +        and os.environ.get("QSA_ATTN_SM75_BUILD") is None
 +    ):
++        # Import torch first so libtorch/libc10 is resident before the
++        # prebuilt .so loads: a fresh process importing qsa_attn_sm75 without
++        # torch first can fail to resolve libtorch symbols. Mirrors the
++        # Dockerfile prebuild validation order.
++        import torch  # noqa: F401
 +        try:
 +            import qsa_attn_sm75
 +
@@ -983,6 +988,10 @@ index 0000000..1f017c3
 +        name="qsa_attn_sm75",
 +        sources=[str(src)],
 +        build_directory=str(build),
++        # Keep these flags in sync with the Dockerfile prebuild
++        # (docker/sm75/Dockerfile): both compile qsa_attn_sm75.cu for sm_75;
++        # mismatched gencode / opt flags make the prebuilt and the runtime
++        # fallback builds diverge. The Dockerfile carries a matching reminder.
 +        extra_cuda_cflags=[
 +            "-gencode=arch=compute_75,code=sm_75",
 +            "-O3",

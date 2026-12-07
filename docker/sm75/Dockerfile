@@ -138,6 +138,12 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
 # .so: the loader prefers a plain `import qsa_attn_sm75` and compiles from
 # source only when the prebuilt module is missing. Building under /tmp
 # keeps the build tree out of the image layers and out of $HOME.
+#
+# Keep the extra_cuda_cflags / extra_cflags in the load() call below in sync
+# with qsa_attn_sm75_loader.py (vllm/models/qwen4_exp/nvidia/ops/): the loader
+# compiles the very same qsa_attn_sm75.cu on its runtime fallback path, and
+# mismatched gencode / opt flags would make the prebuilt and fallback builds
+# diverge. The loader carries a matching reminder.
 ARG MAX_JOBS=2
 RUN set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
@@ -146,5 +152,5 @@ RUN set -eux; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" \
     python3 -c 'import os; from torch.utils.cpp_extension import load; load(name="qsa_attn_sm75", sources=[os.environ["QSA_SRC"]], build_directory="/tmp/qsa-attn-sm75", extra_cuda_cflags=["-gencode=arch=compute_75,code=sm_75", "-O3", "-std=c++20", "--use_fast_math"], extra_cflags=["-O3"])'; \
     install -m 0644 /tmp/qsa-attn-sm75/qsa_attn_sm75.so "$site/qsa_attn_sm75.so"; \
-    python3 -c 'import qsa_attn_sm75; from vllm.models.qwen4_exp.nvidia.ops.qsa_attn_sm75_loader import _validate_extension; _validate_extension(qsa_attn_sm75)'; \
+    python3 -c 'import torch, qsa_attn_sm75; from vllm.models.qwen4_exp.nvidia.ops.qsa_attn_sm75_loader import _validate_extension; _validate_extension(qsa_attn_sm75)'; \
     rm -rf /tmp/qsa-attn-sm75
