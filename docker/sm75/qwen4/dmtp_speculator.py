@@ -30,7 +30,8 @@ class Qwen4DMTPConfig(DFlash2SpeculatorConfig):
         draft = getattr(config, "dflash_config", {})
         if draft.get("target_hidden_source") != "post_next_hc_mix":
             raise ValueError("D-MTP requires a Qwen4 dual-anchor draft checkpoint")
-        config.architectures = ["Qwen4DMTPDraftModel"]
+        # EAGLEConfig preserves architecture names already prefixed with DFlash.
+        config.architectures = ["DFlashQwen4DMTPDraftModel"]
         super().adapt_draft_model_config(spec)
         config = spec.draft_model_config.hf_config
         draft = config.dflash_config
@@ -130,10 +131,11 @@ class Qwen4DMTPSpeculator(DFlash2Speculator):
                 next_prefill_tokens, temperature, seeds, dp_sync_state=None,
                 dummy_run=False, skip_attn_for_dummy_run=False, mm_inputs=None,
                 is_profile=False, num_speculative_tokens=None):
-        if not dummy_run:
+        # Include the native MTP prefill workspace in startup KV budgeting.
+        if not dummy_run or is_profile:
             self._propose_t1(input_batch, slot_mappings, last_hidden_states,
                              num_sampled, num_rejected, last_sampled,
-                             next_prefill_tokens, False)
+                             next_prefill_tokens, skip_attn_for_dummy_run)
         return super().propose(
             input_batch, attn_metadata, slot_mappings,
             last_hidden_states[:, :self.hidden_size], aux_hidden_states,
@@ -156,6 +158,7 @@ class Qwen4DMTPSpeculator(DFlash2Speculator):
             is_padding=self.input_buffers.is_padding[:num_tokens_padded],
         ):
             embedded = self.model.embed_dmtp_inputs(blocks.flatten(), self.t1_hidden[:blocks.shape[0]])
+            # The inherited draft wrapper passes inputs_embeds to the backbone positionally.
             hidden = self.model(
                 input_ids=blocks.flatten(), inputs_embeds=embedded,
                 positions=self.input_buffers.positions[:num_tokens_padded]

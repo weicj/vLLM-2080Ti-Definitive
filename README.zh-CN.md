@@ -147,7 +147,13 @@ Qwen 和 Inkling 使用 DFlash2（`n=7`）。项目实测的 DFlash2 和 DSpark 
 
 ### Qwen4-35B-A3B D-MTP
 
-D-MTP 用 Qwen4 原生 MTP 层生成首个候选，再由并行草稿生成后六个。用本分支构建 Docker 镜像，在 Launcher 选择 Qwen4-35B-A3B FP8 权重和四卡 T10 FP8 Profile，再在 **Spec decode** 中选择 `dmtp`。菜单默认填写下方的草稿模型。使用 fast 模式、FP8 主模型 KV 和 98,304 token 窗口，可测试最多两路纯文本请求。实验路线的原生 MTP 首步在 CUDA Graph 外执行，并关闭前缀缓存和异步调度。[D-MTP 项目](https://sylvan820.github.io/D-MTP/) · [草稿模型](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp)
+D-MTP 用 Qwen4 原生 MTP 层生成首个候选，再由并行草稿生成后六个。用本分支构建 Docker 镜像，在 Launcher 中选择 Qwen4-35B-A3B FP8 权重。
+
+1. 在 **4xT10 → Qwen4-35B-A3B → FP8** 下，单路加载 `dflash2-fp8kv-1x850K-text-image.env`，双路加载 `dflash2-fp8kv-2x360K-text-image.env`。
+2. 将 **Context tokens** 设为 `98304`，将 **Message type** 设为 `text-only`。保留 FP8 主模型 KV，使用 fast 模式。
+3. 在 **Spec decode** 选择 `dmtp`，使用默认草稿模型或本地副本。
+
+实验路线的原生 MTP 首步在 CUDA Graph 外执行，并关闭前缀缓存和异步调度。[D-MTP 项目](https://sylvan820.github.io/D-MTP/) · [草稿模型](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp)
 
 ## 🚀 构建与启动
 

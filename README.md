@@ -152,7 +152,13 @@ These four-T10 profiles disable decode context sharding to measure how much remo
 
 ### Qwen4-35B-A3B D-MTP
 
-D-MTP uses Qwen4’s native MTP layer for the first proposal and a parallel draft for the next six. Build the Docker image from this branch, select the Qwen4-35B-A3B FP8 weights and the four-T10 FP8 profile, then choose `dmtp` under **Spec decode**. The menu defaults to the linked draft checkpoint. Use fast mode, FP8 target KV and a 98,304-token window for up to two concurrent text requests. The experimental route runs the native MTP step outside the CUDA graph and disables prefix caching and async scheduling. [D-MTP project](https://sylvan820.github.io/D-MTP/) · [Draft checkpoint](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp)
+D-MTP uses Qwen4’s native MTP layer for the first proposal and a parallel draft for the next six. Build the Docker image from this branch and select the Qwen4-35B-A3B FP8 weights in Launcher.
+
+1. Under **4xT10 → Qwen4-35B-A3B → FP8**, load `dflash2-fp8kv-1x850K-text-image.env` for one request or `dflash2-fp8kv-2x360K-text-image.env` for two.
+2. Set **Context tokens** to `98304` and **Message type** to `text-only`. Keep FP8 target KV and use fast mode.
+3. Select `dmtp` under **Spec decode** and use the default draft checkpoint or a local copy.
+
+The experimental route runs the native MTP step outside the CUDA graph and disables prefix caching and async scheduling. [D-MTP project](https://sylvan820.github.io/D-MTP/) · [Draft checkpoint](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp)
 
 ## 🚀 Build And Launch
 

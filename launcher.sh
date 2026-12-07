@@ -3744,7 +3744,6 @@ edit_runtime_parameters() {
   GPU_UTIL=$(prompt_default "GPU memory utilization" "${GPU_UTIL:-$(default_gpu_util)}") || return 0
   MAX_BATCHED_TOKENS=$(prompt_default "Max batched tokens" "${MAX_BATCHED_TOKENS:-2048}") || return 0
   MAX_NUM_SEQS=$(prompt_default "Max concurrent sequences" "${MAX_NUM_SEQS:-1}") || return 0
-  edit_speculative_decode_menu
 
   current_message_type=${MESSAGE_TYPE:-text-only}
   [[ -n "${MM_LIMIT_JSON:-}" ]] && current_message_type=text+image
@@ -3763,6 +3762,7 @@ edit_runtime_parameters() {
     LANGUAGE_MODEL_ONLY=1
     SKIP_MM_PROFILING=1
   fi
+  edit_speculative_decode_menu
   edit_advanced_parameters
   normalize_message_type_defaults || return 1
 
@@ -3913,7 +3913,8 @@ edit_speculative_decode_menu() {
   local -a methods=(disabled mtp dflash dflash2 raw-json)
   if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     methods=(disabled dspark raw-json)
-  elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${QUANTIZATION:-}" == fp8 ]]; then
+  elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${QUANTIZATION:-}" == fp8 &&
+          "${MESSAGE_TYPE:-}" == text-only ]]; then
     methods=(disabled mtp dflash dflash2 dmtp raw-json)
   fi
   current=$(current_speculative_label)
@@ -6499,6 +6500,10 @@ prepare_runtime_defaults() {
   local speculative_method
   speculative_method=$(effective_speculative_method)
   if [[ "$speculative_method" == qwen4_dmtp ]]; then
+    if [[ "$MESSAGE_TYPE" != text-only || "${LANGUAGE_MODEL_ONLY:-0}" != 1 ]]; then
+      echo "ERROR: Qwen4 D-MTP requires MESSAGE_TYPE=text-only and LANGUAGE_MODEL_ONLY=1." >&2
+      return 1
+    fi
     if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != fp8 ||
           "$KV_CACHE_DTYPE" != fp8 || "${PP_SIZE:-1}" != 1 ||
           ( "$MAX_NUM_SEQS" != 1 && "$MAX_NUM_SEQS" != 2 ) ||

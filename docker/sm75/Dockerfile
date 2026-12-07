@@ -146,5 +146,12 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dmtp.patch; \
     install -m 0644 /qwen4-patches/dmtp_model.py "$site/vllm/model_executor/models/qwen4_dmtp.py"; \
     install -m 0644 /qwen4-patches/dmtp_speculator.py "$site/vllm/v1/worker/gpu/spec_decode/qwen4_dmtp.py"; \
-    python3 -m py_compile "$site/vllm/model_executor/models/qwen4_dmtp.py" \
-        "$site/vllm/v1/worker/gpu/spec_decode/qwen4_dmtp.py"
+    python3 -m py_compile \
+        "$site/vllm/model_executor/models/config.py" \
+        "$site/vllm/model_executor/models/qwen4_dmtp.py" \
+        "$site/vllm/model_executor/models/registry.py" \
+        "$site/vllm/models/qwen4_exp/nvidia/model.py" \
+        "$site/vllm/models/qwen4_exp/nvidia/mtp.py" \
+        "$site/vllm/v1/worker/gpu/model_runner.py" \
+        "$site/vllm/v1/worker/gpu/spec_decode/qwen4_dmtp.py" \
+        "$site/vllm/v1/worker/gpu/spec_decode/speculator_config.py"

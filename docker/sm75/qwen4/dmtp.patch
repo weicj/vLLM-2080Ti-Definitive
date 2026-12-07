@@ -23,11 +23,16 @@
  def register_speculative_method(
 --- a/vllm/model_executor/models/config.py
 +++ b/vllm/model_executor/models/config.py
-@@ -1426,7 +1426,20 @@
+@@ -1426,7 +1426,25 @@
                  and draft.architectures == ["DFlash2DraftModel"]
                  and spec_config.num_speculative_tokens <= 7
              )
 -            if not (supports_flash_next_dflash2 or supports_qwen4_dflash2):
++            if spec_config.custom_method == "qwen4_dmtp" and (
++                multimodal_config is None or not multimodal_config.language_model_only
++            ):
++                raise ValueError("Qwen4 D-MTP requires --language-model-only")
++
 +            supports_qwen4_dmtp = (
 +                spec_config.custom_method == "qwen4_dmtp"
 +                and model_config.architecture == "Qwen4MoeForConditionalGeneration"
