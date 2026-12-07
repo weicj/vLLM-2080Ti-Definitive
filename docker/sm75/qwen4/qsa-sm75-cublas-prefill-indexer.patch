@@ -1,0 +1,249 @@
+diff --git a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+index 129810c..eea1e35 100644
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+@@ -2,9 +2,12 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Triton kernels for Qwen4Exp QSA index selection."""
+ 
++import os
++
+ import torch
+ 
+ import vllm.envs as envs
++from vllm.logger import init_logger
+ from vllm.model_executor.warmup.jit_warmup_triton_helper import (
+     TritonWarmupTensor,
+ )
+@@ -15,6 +18,48 @@ from vllm.utils.math_utils import round_up
+ _TOPK_WORKSPACE_BYTES = 1024 * 1024
+ _DECODE_BLOCK_N = 64
+ 
++logger = init_logger(__name__)
++
++# --- Phase 1 (SM75): cuBLAS HMMA prefill-indexer scoring path. --------------
++# Enabled only on SM75 (capability (7, 5)) and when
++# VLLM_SM75_QSA_INDEXER_CUBLAS != "0" (default "1"). Setting the env var to
++# "0" restores the original Triton kernel path with no other change. The env
++# var is read at call time (same convention as qsa.py's
++# VLLM_SM75_QSA_ATTN_CUDA), and a runtime failure of the cuBLAS path
++# disables it for the rest of the run instead of retrying every chunk.
++_QSA_CUBLAS_FALLBACK_WARNED = False
++_QSA_CUBLAS_DISABLED = False
++
++
++def _qsa_cublas_enabled() -> bool:
++    return (
++        not _QSA_CUBLAS_DISABLED
++        and os.environ.get("VLLM_SM75_QSA_INDEXER_CUBLAS", "1") != "0"
++        and current_platform.get_device_capability() == (7, 5)
++    )
++
++
++def _qsa_cublas_inputs_supported(q: torch.Tensor, k_cache: torch.Tensor) -> bool:
++    """Input shapes the cuBLAS scoring path can serve. Checked before the
++    first GEMM so incompatible inputs go straight to the Triton kernel."""
++    return (
++        q.dtype == torch.float16
++        and k_cache.dtype == torch.float16
++        and k_cache.shape[2] == 1
++    )
++
++
++def _warn_qsa_cublas_fallback(exc: BaseException) -> None:
++    global _QSA_CUBLAS_FALLBACK_WARNED, _QSA_CUBLAS_DISABLED
++    _QSA_CUBLAS_DISABLED = True
++    if not _QSA_CUBLAS_FALLBACK_WARNED:
++        _QSA_CUBLAS_FALLBACK_WARNED = True
++        logger.warning(
++            "QSA cuBLAS prefill indexer failed (%s); disabled for the rest "
++            "of this run, using the Triton kernel instead",
++            exc,
++        )
++
+ 
+ @triton.jit
+ def _qsa_mqa_paged_uniform_kernel(
+@@ -466,6 +511,119 @@ def _prefill_logits(
+     return logits
+ 
+ 
++def _prefill_logits_cublas(
++    q: torch.Tensor,
++    k_cache: torch.Tensor,
++    page_table: torch.Tensor,
++    query_start_loc: torch.Tensor,
++    visible_blocks: torch.Tensor,
++    logits_workspace: torch.Tensor,
++    max_query_len: int,
++    logits_width: int,
++    query_offset: int,
++    num_queries: int,
++) -> torch.Tensor:
++    """SM75 prefill scoring via cuBLAS HMMA (torch.matmul), Triton-free.
++
++    Phase 1 optimization: drop-in replacement for :func:`_prefill_logits`
++    with identical selection semantics:
++    ``logits[row, col] = sum_h max(0, q[row, h] . k[col])`` on the causal
++    visible region. Strict double blocking (ROW_TILE=256 rows, COL_TILE=16384
++    columns, GEMMs split into 4096-column chunks) keeps extra temporary VRAM
++    flat and small (<50 MB) at any sequence length, including 499K contexts;
++    the full [rows, heads, max_visible] logits are never materialized. Cells
++    outside a row's visible region may hold scores; the downstream top-k
++    honors visible_blocks and never reads them.
++
++    fp16 GEMM outputs are rounded to fp16 before the ReLU head-sum; the
++    standalone test (test_qsa_indexer_cublas.py) gates integration on
++    accuracy vs the Triton kernel and the 35K single-layer latency budget.
++
++    ``max_query_len`` is accepted for signature compatibility and unused.
++    """
++    assert query_start_loc.shape == (page_table.shape[0] + 1,)
++    assert visible_blocks.shape == (q.shape[0],)
++    assert 0 <= query_offset <= query_offset + num_queries <= q.shape[0]
++    assert 0 < logits_width <= page_table.shape[1] * k_cache.shape[1]
++    assert logits_workspace.is_contiguous()
++    assert logits_workspace.numel() >= num_queries * logits_width
++
++    row_tile, col_tile, gemm_chunk = 256, 16384, 4096
++    num_heads, head_dim = q.shape[1], q.shape[2]
++    page_size = k_cache.shape[1]
++    num_columns = page_table.shape[1] * page_size
++    device = q.device
++    logits = logits_workspace[: num_queries * logits_width].view(
++        num_queries, logits_width
++    )
++
++    # Two up-front device syncs, batched on purpose: the tile loops below
++    # never synchronize again.
++    query_start_loc_cpu = query_start_loc.tolist()
++    visible_cpu = visible_blocks.tolist()
++    query_base = query_start_loc_cpu[0]
++
++    tiles_by_request: dict[int, list[tuple[int, int, int]]] = {}
++    for request in range(page_table.shape[0]):
++        request_start = max(query_start_loc_cpu[request] - query_base, query_offset)
++        request_end = min(
++            query_start_loc_cpu[request + 1] - query_base,
++            query_offset + num_queries,
++        )
++        if request_start >= request_end:
++            continue
++        cursor = request_start
++        while cursor < request_end:
++            tile_end = min(cursor + row_tile, request_end)
++            tiles_by_request.setdefault(request, []).append(
++                (cursor, tile_end, max(visible_cpu[cursor:tile_end]))
++            )
++            cursor = tile_end
++
++    k_flat = k_cache.reshape(-1, head_dim)
++
++    for request, tiles in tiles_by_request.items():
++        request_max_visible = max(tile_max for _, _, tile_max in tiles)
++        column_cap = min(request_max_visible, logits_width)
++        if column_cap <= 0:
++            continue
++        page_table_row = page_table[request]
++        num_col_tiles = (column_cap + col_tile - 1) // col_tile
++        for col_index in range(num_col_tiles):
++            column_start = col_index * col_tile
++            column_end = min(column_start + col_tile, column_cap)
++            # One contiguous FP16 gather per column tile (paged lookup).
++            columns = torch.arange(column_start, column_end, device=device)
++            physical_pages = page_table_row[columns // page_size]
++            cache_rows = (
++                physical_pages.to(torch.int64) * page_size + columns % page_size
++            )
++            k_tile = k_flat.index_select(0, cache_rows)
++            k_tile_t = k_tile.t()
++            for tile_start, tile_end, tile_max in tiles:
++                if tile_max <= column_start:
++                    # Causally invisible for every row in this tile.
++                    continue
++                rows = tile_end - tile_start
++                q_tile = q[tile_start:tile_end].reshape(rows * num_heads, head_dim)
++                dest_rows = slice(tile_start - query_offset, tile_end - query_offset)
++                for chunk_start in range(0, column_end - column_start, gemm_chunk):
++                    chunk_end = min(
++                        chunk_start + gemm_chunk, column_end - column_start
++                    )
++                    chunk_len = chunk_end - chunk_start
++                    scores = torch.matmul(q_tile, k_tile_t[:, chunk_start:chunk_end])
++                    scores.clamp_min_(0)
++                    summed = scores.view(rows, num_heads, chunk_len).sum(
++                        dim=1, dtype=torch.float32
++                    )
++                    logits[
++                        dest_rows,
++                        column_start + chunk_start : column_start + chunk_end,
++                    ].copy_(summed)
++    return logits
++
++
+ def expand_qsa_block_indices(
+     block_indices: torch.Tensor,
+     query_positions: torch.Tensor,
+@@ -711,19 +869,49 @@ def qsa_select_paged_prefill(
+     for query_start in range(shard_start, shard_end, rows_per_chunk):
+         query_end = min(query_start + rows_per_chunk, shard_end)
+         query_slice = slice(query_start, query_end)
+-        logits = _prefill_logits(
+-            q,
+-            k_cache,
+-            page_table,
+-            query_start_loc,
+-            visible_blocks,
+-            logits_workspace,
+-            max_query_len,
+-            logits_width,
+-            query_offset=query_start,
+-            num_queries=query_end - query_start,
+-            tune_sm75=tune_sm75,
+-        )
++        if _qsa_cublas_enabled() and _qsa_cublas_inputs_supported(q, k_cache):
++            try:
++                logits = _prefill_logits_cublas(
++                    q,
++                    k_cache,
++                    page_table,
++                    query_start_loc,
++                    visible_blocks,
++                    logits_workspace,
++                    max_query_len,
++                    logits_width,
++                    query_offset=query_start,
++                    num_queries=query_end - query_start,
++                )
++            except Exception as exc:
++                _warn_qsa_cublas_fallback(exc)
++                logits = _prefill_logits(
++                    q,
++                    k_cache,
++                    page_table,
++                    query_start_loc,
++                    visible_blocks,
++                    logits_workspace,
++                    max_query_len,
++                    logits_width,
++                    query_offset=query_start,
++                    num_queries=query_end - query_start,
++                    tune_sm75=tune_sm75,
++                )
++        else:
++            logits = _prefill_logits(
++                q,
++                k_cache,
++                page_table,
++                query_start_loc,
++                visible_blocks,
++                logits_workspace,
++                max_query_len,
++                logits_width,
++                query_offset=query_start,
++                num_queries=query_end - query_start,
++                tune_sm75=tune_sm75,
++            )
+         _topk(
+             logits,
+             visible_blocks[query_slice],

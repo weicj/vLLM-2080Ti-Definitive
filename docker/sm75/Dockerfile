@@ -129,4 +129,22 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/checkpoint.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dflash2.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/kv-page-rebind.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75.patch
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75-cublas-prefill-indexer.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75-wmma-sparse-attention.patch
+
+# Prebuild the QSA SM75 WMMA attention extension at image build time and
+# install it into site-packages, so runtime startup only imports the cached
+# .so: the loader prefers a plain `import qsa_attn_sm75` and compiles from
+# source only when the prebuilt module is missing. Building under /tmp
+# keeps the build tree out of the image layers and out of $HOME.
+ARG MAX_JOBS=2
+RUN set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    mkdir -p /tmp/qsa-attn-sm75; \
+    QSA_SRC="$site/vllm/models/qwen4_exp/nvidia/ops/qsa_attn_sm75.cu" \
+    TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" \
+    python3 -c 'import os; from torch.utils.cpp_extension import load; load(name="qsa_attn_sm75", sources=[os.environ["QSA_SRC"]], build_directory="/tmp/qsa-attn-sm75", extra_cuda_cflags=["-gencode=arch=compute_75,code=sm_75", "-O3", "-std=c++20", "--use_fast_math"], extra_cflags=["-O3"])'; \
+    install -m 0644 /tmp/qsa-attn-sm75/qsa_attn_sm75.so "$site/qsa_attn_sm75.so"; \
+    python3 -c 'import qsa_attn_sm75; from vllm.models.qwen4_exp.nvidia.ops.qsa_attn_sm75_loader import _validate_extension; _validate_extension(qsa_attn_sm75)'; \
+    rm -rf /tmp/qsa-attn-sm75
