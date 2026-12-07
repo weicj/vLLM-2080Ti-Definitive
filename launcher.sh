@@ -3733,7 +3733,7 @@ edit_runtime_parameters() {
   SERVED_NAME=$(prompt_default "Served model name" "${SERVED_NAME:-${MODEL_DIR:+$(basename "$MODEL_DIR")}}") || return 0
   QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || return 0
 
-  kv_choice=$(menu_select "KV precision" "${KV_CACHE_DTYPE:-fp16}" fp16 int8_per_token_head turboquant_k8v4 turboquant_4bit_nc) || return 0
+  kv_choice=$(menu_select "KV precision" "${KV_CACHE_DTYPE:-fp16}" fp16 fp8 int8_per_token_head turboquant_k8v4 turboquant_4bit_nc) || return 0
   if [[ "$kv_choice" == "fp16" ]]; then
     KV_CACHE_DTYPE=""
   else
@@ -3771,7 +3771,7 @@ edit_runtime_parameters() {
 
 edit_kv_precision_menu() {
   local kv_choice
-  kv_choice=$(menu_select "KV precision" "${KV_CACHE_DTYPE:-fp16}" fp16 int8_per_token_head turboquant_k8v4 turboquant_4bit_nc) || return 0
+  kv_choice=$(menu_select "KV precision" "${KV_CACHE_DTYPE:-fp16}" fp16 fp8 int8_per_token_head turboquant_k8v4 turboquant_4bit_nc) || return 0
   if [[ "$kv_choice" == "fp16" ]]; then
     KV_CACHE_DTYPE=""
   else
@@ -3914,6 +3914,7 @@ edit_speculative_decode_menu() {
   if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     methods=(disabled dspark raw-json)
   elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${QUANTIZATION:-}" == fp8 &&
+          "${KV_CACHE_DTYPE:-}" == fp8 &&
           "${MESSAGE_TYPE:-}" == text-only ]]; then
     methods=(disabled mtp dflash dflash2 dmtp raw-json)
   fi

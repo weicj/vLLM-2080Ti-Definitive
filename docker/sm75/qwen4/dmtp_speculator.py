@@ -98,7 +98,7 @@ class Qwen4DMTPSpeculator(DFlash2Speculator):
         )
 
     def _propose_t1(self, batch, slot_mappings, hc, sampled, rejected,
-                    last_sampled, next_prefill, skip_cache):
+                    last_sampled, next_prefill, *, skip_attn_for_profiling):
         n = batch.num_tokens_after_padding
         num_reqs = batch.num_reqs
         prepare_prefill_inputs(
@@ -106,7 +106,7 @@ class Qwen4DMTPSpeculator(DFlash2Speculator):
             sampled, rejected, last_sampled, next_prefill, self.max_num_reqs,
         )
         metadata = None
-        if not skip_cache:
+        if not skip_attn_for_profiling:
             metadata = self.model_state.prepare_attn(
                 batch, CUDAGraphMode.NONE,
                 tuple(t[:batch.num_reqs_after_padding] for t in self.block_tables.input_block_tables),
@@ -114,6 +114,8 @@ class Qwen4DMTPSpeculator(DFlash2Speculator):
                 self.mtp_attn_groups, self.kv_cache_config,
             )
             slot_mappings = {name: slot_mappings[name] for name in self.mtp_layers}
+        # The initial KV sizing pass has no bound cache or MTP attention groups.
+        # QSA handles metadata=None by reserving indexer scratch without KV writes.
         with set_forward_context(metadata, self.mtp_config, num_tokens=n,
                                  slot_mapping=slot_mappings):
             hidden, _ = self.mtp(
@@ -135,7 +137,8 @@ class Qwen4DMTPSpeculator(DFlash2Speculator):
         if not dummy_run or is_profile:
             self._propose_t1(input_batch, slot_mappings, last_hidden_states,
                              num_sampled, num_rejected, last_sampled,
-                             next_prefill_tokens, skip_attn_for_dummy_run)
+                             next_prefill_tokens,
+                             skip_attn_for_profiling=skip_attn_for_dummy_run)
         return super().propose(
             input_batch, attn_metadata, slot_mappings,
             last_hidden_states[:, :self.hidden_size], aux_hidden_states,
@@ -158,10 +161,10 @@ class Qwen4DMTPSpeculator(DFlash2Speculator):
             is_padding=self.input_buffers.is_padding[:num_tokens_padded],
         ):
             embedded = self.model.embed_dmtp_inputs(blocks.flatten(), self.t1_hidden[:blocks.shape[0]])
-            # The inherited draft wrapper passes inputs_embeds to the backbone positionally.
             hidden = self.model(
-                input_ids=blocks.flatten(), inputs_embeds=embedded,
-                positions=self.input_buffers.positions[:num_tokens_padded]
+                blocks.flatten(),
+                self.input_buffers.positions[:num_tokens_padded],
+                embedded,
             ).view(-1, 8, self.hidden_size)[:num_reqs, 1:7].contiguous()
         ids, unary = self.model.compute_candidates(hidden.flatten(0, 1))
         ids = ids.view(num_reqs, 6, self.top_k)
