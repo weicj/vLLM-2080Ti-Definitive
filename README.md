@@ -152,10 +152,10 @@ These four-T10 profiles disable decode context sharding to measure how much remo
 
 ## 🚀 Build And Launch
 
-Clone the 0.3.x branch.
+Clone the repository.
 
 ```bash
-git clone --branch 0.3.x https://github.com/weicj/vLLM-2080Ti-Definitive.git
+git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
 

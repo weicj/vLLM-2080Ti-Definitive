@@ -147,10 +147,10 @@ Qwen 和 Inkling 使用 DFlash2（`n=7`）。项目实测的 DFlash2 和 DSpark 
 
 ## 🚀 构建与启动
 
-克隆 0.3.x 分支。
+克隆仓库。
 
 ```bash
-git clone --branch 0.3.x https://github.com/weicj/vLLM-2080Ti-Definitive.git
+git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
 
