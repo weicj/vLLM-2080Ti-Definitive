@@ -1,6 +1,21 @@
 # SM75 NVFP4 Marlin MoE GEMM2 FP16 overflow
 
-## Environment
+## Fused SM75 fix
+
+The current Docker build applies the NVFP4 global scale and router weight in the Marlin GEMM2 CUDA epilogue before converting the result to FP16. This path covers bias-free FP16 NVFP4 with FP32 reduction and no atomic accumulation. Credit to jemitoburt for reporting, isolating, and reproducing the overflow. The RTX 2080 Ti measurements below document the original wrapper implementation. [Issue #285](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/285).
+
+On a T10, the built Docker layer passed 15 standalone cases in eager mode and under CUDA Graph replay. The fixture calls the installed wrapper and exercises both signs of the original overflow, multi-expert routing, and cases where the result fits in FP16 only after both factors are applied. [Fused regression fixture](../tests/standalone_tests/nvfp4_marlin_epilogue.py).
+
+The four-T10 A/B used Qwen4-35B-A3B NVFP4, single-stream 1M, FP8 KV, DFlash2 n=7, TP4/DCP2, and CUDA Graph with HCSP disabled. Both versions used identical prompts and emitted identical token sequences with 100% draft acceptance. Each value is the median of six warmed requests, in tok/s.
+
+| Test | Prefill stock → fused | Decode stock → fused |
+|---|---:|---:|
+| 4K/128 | 3,356 → 3,326 (−0.9%) | 346 → 343 (−0.8%) |
+| 32K/512 | 3,177 → 3,157 (−0.6%) | 308 → 305 (−0.8%) |
+
+## Original RTX 2080 Ti investigation
+
+### Environment
 
 - Two RTX 2080 Ti GPUs with 22 GiB each, SM75, NVLink NV2, TP2/PP1/DCP1, and 200/180 W power limits. Xeon E5-2682 v4 with 32 GiB host RAM.
 - Ubuntu 26.04.1 LTS, NVIDIA 595.112.07, PyTorch 2.14.0+cu130, and CUDA toolkit 13.0.88.
@@ -24,11 +39,11 @@ The layer-36 MoE output counts are from the boundary trace after combining the r
 
 With the candidate, the previously failing lane returned a scaled value of −1,107 at global scale 0.015625. Dividing the corrected scaled value by its scale implies an unscaled accumulator near −70,848, beyond FP16's finite range. The trace did not capture that accumulator directly. A layer-36-only change cleared that layer and exposed a separate layer-37 MoE overflow on the same input. The all-layer correction eliminated observed non-finites on both TP ranks.
 
-## Proposed change
+## Original wrapper workaround
 
-In the affected FP16 NVFP4 weighted epilogue, the kernel rounds the unscaled FP32 accumulator to FP16 and then multiplies by a folded router weight and global scale. The overflow happens at the first conversion. The proposed change uses the existing unweighted GEMM2 branch, which applies the FP32 global scale before the conversion, then applies the FP32 router weight outside GEMM2. GEMM1, other activation dtypes and quantizations, input-side weighting, expert maps and biased experts stay on their original paths.
+In the affected FP16 NVFP4 weighted epilogue, the kernel rounds the unscaled FP32 accumulator to FP16 and then multiplies by a folded router weight and global scale. The overflow happens at the first conversion. The original workaround used the existing unweighted GEMM2 branch, which applies the FP32 global scale before the conversion, then applies the FP32 router weight outside GEMM2. GEMM1, other activation dtypes and quantizations, input-side weighting, expert maps and biased experts stay on their original paths.
 
-The independent real-arithmetic reference is `((A @ W_dequantized) + bias) * router_weight`. In the investigated bias-free path, `bias=0`. The patch changes the Python wrapper’s selection of the existing CUDA epilogue path. The CUDA kernel itself is unchanged. The two orderings are algebraically equivalent in exact arithmetic. The corrected split introduces an intermediate FP16 rounding after scaling and keeps the routed result 16-bit. If the weight-scaled intermediate itself exceeds the finite FP16 range, external router weighting cannot recover it even when the mathematically weighted result fits. A fused follow-up could apply both factors to the FP32 accumulator and narrow once.
+The independent real-arithmetic reference is `((A @ W_dequantized) + bias) * router_weight`. In the investigated bias-free path, `bias=0`. The workaround changed the Python wrapper’s selection of the existing CUDA epilogue path. The two orderings are algebraically equivalent in exact arithmetic. The corrected split introduces an intermediate FP16 rounding after scaling and keeps the routed result 16-bit. If the weight-scaled intermediate itself exceeds the finite FP16 range, external router weighting cannot recover it even when the mathematically weighted result fits. A fused follow-up could apply both factors to the FP32 accumulator and narrow once.
 
 PR #33972 moved the unfused scale ahead of conversion and left the weighted NVFP4 branch folded. Issue #48895 discusses a related bias-ordering problem and a separate reproducer dtype mismatch. Our case uses valid FP32 top-k weights and no expert bias. Open PR #66901 proposes external weighting for the bias-ordering issue. The reviewed upstream main revision `26b69837e5a0b0b21d89ea036f596d2276e897c2` still has the folded ordering. Related Turing NVFP4 reports include #33461 and #33560. Issue #45212 tracks missing input scales, a separate source of infinities. [PR #33972](https://github.com/vllm-project/vllm/pull/33972) · [Issue #48895](https://github.com/vllm-project/vllm/issues/48895) · [PR #66901](https://github.com/vllm-project/vllm/pull/66901) · [Issue #33461](https://github.com/vllm-project/vllm/issues/33461) · [Issue #33560](https://github.com/vllm-project/vllm/issues/33560) · [Issue #45212](https://github.com/vllm-project/vllm/issues/45212) · [Reviewed main kernel](https://github.com/vllm-project/vllm/blob/26b69837e5a0b0b21d89ea036f596d2276e897c2/csrc/moe/marlin_moe_wna16/marlin_template.h).
 
@@ -95,16 +110,16 @@ The original [standalone regression fixture](../tests/standalone_tests/nvfp4_mar
 | Positive control | 12,288 | 0 | 120 |
 | Negative control | −12,288 | 0 | −72 |
 
-Each row has 2,048 output channels. The maximum absolute error against the FP32 reference was zero. In this small fixture the stock and corrected CUDA-event loop timings were 94.2 and 108.8 µs per call, including dispatch and output allocation. The matched serving results are reported above. Run from the repository root in the pinned CUDA-enabled vLLM 0.34.0 environment with one SM75 GPU visible.
+Each row has 2,048 output channels. The maximum absolute error against the FP32 reference was zero. In this small fixture the stock and corrected CUDA-event loop timings were 94.2 and 108.8 µs per call, including dispatch and output allocation. The matched serving results are reported above. Run from the repository root in the stock CUDA-enabled vLLM 0.34.0 environment with one SM75 GPU visible.
 
 ```bash
 python3 tests/standalone_tests/nvfp4_marlin_gemm2_overflow.py
 python3 tests/standalone_tests/nvfp4_marlin_gemm2_overflow.py --arithmetic-only
 ```
 
-The first command calls the actual compiled `ops.moe_wna16_marlin_gemm` directly for both epilogue paths. It now also checks three experts and top-k two with expert-sorted dispatch and token-major output rows. This case uses expert choices `(2, 0), (1, 2), (0, 1)` and signed expert scales to distinguish rows. It expects `96, 144, 36, -240, 48, -24` across the six routes. A separate case documents the remaining overflow limitation with an effective epilogue scale of 1 and routing weight 0.125. The CPU command checks the arithmetic, expected route values and limitation without using the GPU. The CPU checks ran for this contribution. The original signed-overflow fixture and CUDA-event timings were measured earlier on SM75. Execution of the extended CUDA cases and a rebuilt fork image is pending.
+The first command calls the actual compiled `ops.moe_wna16_marlin_gemm` directly for both epilogue paths. It now also checks three experts and top-k two with expert-sorted dispatch and token-major output rows. This case uses expert choices `(2, 0), (1, 2), (0, 1)` and signed expert scales to distinguish rows. It expects `96, 144, 36, -240, 48, -24` across the six routes. A separate case documents the remaining overflow limitation with an effective epilogue scale of 1 and routing weight 0.125. The CPU command checks the arithmetic, expected route values and limitation without using the GPU. The CPU checks ran for this contribution. The original signed-overflow fixture and CUDA-event timings were measured earlier on SM75.
 
-The verified full-model input cannot be publicly shared. The standalone fixture requires no checkpoint, conversation, Engram table, or multi-GPU setup. The patch is applied by the existing SM75 Docker patch glob. Source and derivative files retain Apache-2.0 attribution to upstream vLLM and credit to vLLM 2080 Ti Definitive Edition by weicj.
+The verified full-model input cannot be publicly shared. The standalone fixture requires no checkpoint, conversation, Engram table, or multi-GPU setup. Source and derivative files retain Apache-2.0 attribution to upstream vLLM and credit to vLLM 2080 Ti Definitive Edition by weicj.
 
 ## Coding follow-up
 
@@ -128,6 +143,6 @@ Live acceptance completed on December 8, 2026 at 14:03:27 UTC. All four daily Qw
 
 ## Limitations
 
-The full-model replay used local Engram and loader modifications. These are outside this patch and are unnecessary for the standalone reproduction. The original compiled fixture was measured on SM75. Applicability to other GPU architectures requires verification. The external weighting path introduces intermediate FP16 rounding and can still overflow on a scaled intermediate. The separate vLLM bias-related issue shares the epilogue but has a different trigger. Coding output varies even under matched settings, and these fixture counts do not establish coding-quality equivalence. The new CUDA cases and a rebuilt fork image await a GPU window separate from production inference.
+The full-model replay used local Engram and loader modifications. These are outside this patch and are unnecessary for the standalone reproduction. The original compiled fixture was measured on SM75. Applicability to other GPU architectures requires verification. The external weighting path introduces intermediate FP16 rounding and can still overflow on a scaled intermediate. The separate vLLM bias-related issue shares the epilogue but has a different trigger. Coding output varies even under matched settings, and these fixture counts do not establish coding-quality equivalence.
 
 AI-assisted investigation, implementation, and testing were used. The numerical results were measured on physical RTX 2080 Ti hardware.

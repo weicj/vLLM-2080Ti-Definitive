@@ -73,7 +73,7 @@ def cuda():
 
     device = torch.device("cuda")
     half = torch.float16
-    workspace = marlin_make_workspace_new(device)
+    workspace = marlin_make_workspace_new(device, 4)
 
     def fixture(inputs, ids, routes, expert_weights, weight_scale):
         expert_count = len(expert_weights)
