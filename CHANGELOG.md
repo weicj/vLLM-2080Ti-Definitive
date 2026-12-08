@@ -2,6 +2,14 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5-post1
+
+- Fixes an SM75 NVFP4 Marlin MoE overflow by applying the global scale and
+  router weight in FP32 before conversion to FP16. Thanks to @jemitoburt
+  for the report, reproducer, and RTX 2080 Ti validation. [#286](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/286)
+- Adds prebuilt SM75 Docker images published to GHCR from GitHub Releases.
+  Thanks to @Arondight for the publishing workflow. [#280](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/280)
+
 ## v0.3.5
 
 - Improves Qwen4-35B-A3B long-context and concurrent throughput. On 4 × T10

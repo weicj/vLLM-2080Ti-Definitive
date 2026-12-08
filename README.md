@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.5` on branch `0.3.x`, based on the official
+Current version is `v0.3.5-post1` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
@@ -152,39 +152,54 @@ These four-T10 profiles disable decode context sharding to measure how much remo
 
 ## 🚀 Build And Launch
 
-1. Clone the 0.3.x branch and build the Docker image.
+Clone the 0.3.x branch.
 
-   ```bash
-   git clone --branch 0.3.x https://github.com/weicj/vLLM-2080Ti-Definitive.git
-   cd vLLM-2080Ti-Definitive
-   ./build.sh
-   ```
+```bash
+git clone --branch 0.3.x https://github.com/weicj/vLLM-2080Ti-Definitive.git
+cd vLLM-2080Ti-Definitive
+```
 
-   To fetch the same digest-pinned base through a Docker Hub mirror, set
-   `VLLM_DOCKER_MIRROR`. GitHub and Python package downloads use their own
-   sources.
+### Pull the prebuilt GHCR image
 
-   ```bash
-   VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
-   ```
+Use the image tag matching your checkout. Set the image name in the same
+terminal where you will run the Launcher.
 
-   The Docker build takes the Torch and CUDA stack from the upstream release
-   image. The
-   [image lock](PROJECT_RELEASE.env) pins the official linux/amd64 image by
-   digest. The build applies the SM75 patches, compiles FlashQLA, and includes
-   Qwen4 35B-A3B, Inkling 2 Mini, Qwen Flash Next, and DeepSeek V4.1 Coder support.
+```bash
+docker pull ghcr.io/weicj/vllm-2080ti-definitive:v0.3.5-post1
+export VLLM_DOCKER_IMAGE=ghcr.io/weicj/vllm-2080ti-definitive:v0.3.5-post1
+```
 
-   Building the image requires Docker with BuildKit and the Buildx plugin.
-   Running it requires NVIDIA Container Toolkit and a host driver compatible
-   with CUDA 13.0. The image provides the Python,
-   PyTorch, and CUDA user-space dependencies.
+### Build the image locally
 
-2. Run `./update.sh` to update. Git checkouts fast-forward their tracking
-   branch. Archive installs look for a stable 0.3.x release. The updater
-   preserves local caches, virtual environments, logs, and `profiles/local`,
-   and offers to run `build.sh` after updating.
+```bash
+./build.sh
+```
 
-3. Start and manage the service:
+To fetch the same digest-pinned base through a Docker Hub mirror, set
+`VLLM_DOCKER_MIRROR`. GitHub and Python package downloads use their own sources.
+
+```bash
+VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
+```
+
+Building locally requires Docker with BuildKit and the Buildx plugin.
+The build uses the Torch and CUDA stack from the pinned [upstream image](PROJECT_RELEASE.env),
+applies the SM75 patches, compiles FlashQLA, and includes support for
+Qwen4 35B-A3B, Inkling 2 Mini, Qwen Flash Next, and DeepSeek V4.1 Coder.
+
+### Update and launch
+
+Running either image requires NVIDIA Container Toolkit and a host driver
+compatible with CUDA 13.0. The image supplies Python, PyTorch, and the CUDA
+user-space dependencies.
+
+Run `./update.sh` to update. Git checkouts fast-forward their tracking branch.
+Archive installs look for a stable 0.3.x release. The updater preserves local
+caches, virtual environments, logs, and `profiles/local`, and offers to run
+`build.sh`. If you use GHCR, pull the image matching the new release and update
+`VLLM_DOCKER_IMAGE` in your terminal.
+
+Start and manage the service.
 
 ```bash
 ./launcher.sh

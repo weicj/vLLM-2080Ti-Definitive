@@ -17,7 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-当前版本为 `v0.3.5`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
+当前版本为 `v0.3.5-post1`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
 `vllm/vllm-openai:v0.34.0`。 [上游发行版](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
@@ -147,34 +147,50 @@ Qwen 和 Inkling 使用 DFlash2（`n=7`）。项目实测的 DFlash2 和 DSpark 
 
 ## 🚀 构建与启动
 
-1. 克隆 0.3.x 分支并构建 Docker 镜像。
+克隆 0.3.x 分支。
 
-   ```bash
-   git clone --branch 0.3.x https://github.com/weicj/vLLM-2080Ti-Definitive.git
-   cd vLLM-2080Ti-Definitive
-   ./build.sh
-   ```
+```bash
+git clone --branch 0.3.x https://github.com/weicj/vLLM-2080Ti-Definitive.git
+cd vLLM-2080Ti-Definitive
+```
 
-   可通过国内 Docker 镜像加速拉取相同的官方底座。镜像按同一摘要锁定。
-   构建中的 GitHub 和 Python 包下载仍使用各自的来源。
+### 拉取 GHCR 预构建镜像
 
-   ```bash
-   VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
-   ```
+选择与仓库版本对应的镜像标签，在将要运行 Launcher 的同一终端设置镜像名。
 
-   Docker 构建使用官方镜像提供的 Torch 和 CUDA，
-   [镜像配置](PROJECT_RELEASE.env) 用 digest 锁定官方 linux/amd64 镜像。
-   构建时应用 SM75 补丁、编译 FlashQLA，并在同一镜像中加入 Qwen4 35B-A3B、Inkling 2 Mini、Qwen Flash Next 和 DeepSeek V4.1 Coder 支持。
+```bash
+docker pull ghcr.io/weicj/vllm-2080ti-definitive:v0.3.5-post1
+export VLLM_DOCKER_IMAGE=ghcr.io/weicj/vllm-2080ti-definitive:v0.3.5-post1
+```
 
-   构建镜像需要启用 BuildKit 的 Docker 和 Buildx 插件。运行镜像需要
-   NVIDIA Container Toolkit 和兼容 CUDA 13.0 的 NVIDIA 驱动。
-   Python、PyTorch 和 CUDA 用户态依赖由镜像提供。
+### 本地构建镜像
 
-2. 运行 `./update.sh` 更新。Git 工作树对跟踪分支执行快进更新，归档安装查找稳定的
-   0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`，
-   更新后询问是否运行 `build.sh`。
+```bash
+./build.sh
+```
 
-3. 启动和管理服务：
+可设置 `VLLM_DOCKER_MIRROR`，通过国内 Docker 镜像拉取相同 digest 的官方底座。
+构建中的 GitHub 和 Python 包下载仍使用各自的来源。
+
+```bash
+VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
+```
+
+本地构建需要启用 BuildKit 的 Docker 和 Buildx 插件。构建使用
+[锁定的官方镜像](PROJECT_RELEASE.env)提供的 Torch 和 CUDA，应用 SM75 补丁、编译 FlashQLA，
+并加入 Qwen4 35B-A3B、Inkling 2 Mini、Qwen Flash Next 和 DeepSeek V4.1 Coder 支持。
+
+### 更新与启动
+
+运行这两种镜像均需要 NVIDIA Container Toolkit 和兼容 CUDA 13.0 的 NVIDIA 驱动。
+Python、PyTorch 和 CUDA 用户态依赖由镜像提供。
+
+运行 `./update.sh` 更新。Git 工作树对跟踪分支执行快进更新，归档安装查找稳定的
+0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`，
+并询问是否运行 `build.sh`。使用 GHCR 时，拉取与新版本对应的镜像，
+并更新终端中的 `VLLM_DOCKER_IMAGE`。
+
+启动和管理服务。
 
 ```bash
 ./launcher.sh
