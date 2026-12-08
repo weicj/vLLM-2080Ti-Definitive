@@ -1,0 +1,118 @@
+diff --git a/csrc/moe/marlin_moe_wna16/marlin_template.h b/csrc/moe/marlin_moe_wna16/marlin_template.h
+--- a/csrc/moe/marlin_moe_wna16/marlin_template.h
++++ b/csrc/moe/marlin_moe_wna16/marlin_template.h
+@@ -326,6 +326,12 @@
+       has_zp && !is_zp_float && !std::is_same<scalar_t, nv_bfloat16>::value ||
+       has_zp && !is_zp_float && !(b_type == vllm::kU8);
+
++  constexpr bool nvfp4_fp16 =
++      b_type == vllm::kFE2M1f && s_type == vllm::kFE4M3fn &&
++      c_type == vllm::kFloat16;
++  const bool scale_before_narrowing =
++      nvfp4_fp16 && mul_topk_weights && !has_bias && !use_atomic_add &&
++      use_fp32_reduce;
+   float global_scale_f32 = 1.0f;
+
+   static_assert(group_blocks != 0,
+@@ -402,8 +408,9 @@
+       reinterpret_cast<int*>(sh_block_sorted_ids_int4);
+   int32_t* sh_rd_block_sorted_ids =
+       reinterpret_cast<int*>(sh_rd_block_sorted_ids_int4);
+-  c_scalar_t2* sh_block_topk_weights =
+-      reinterpret_cast<c_scalar_t2*>(sh_block_topk_weights_int4);
++  using RouterScale = std::conditional_t<nvfp4_fp16, float, c_scalar_t2>;
++  auto* sh_block_topk_weights =
++      reinterpret_cast<RouterScale*>(sh_block_topk_weights_int4);
+
+   int32_t block_num_valid_tokens = 0;
+   int32_t locks_off = 0;
+@@ -479,9 +486,12 @@
+         if constexpr (b_type == vllm::kFE2M1f && s_type == vllm::kFE4M3fn) {
+           topk_weight_tmp *= global_scale_f32;
+         }
+-        c_scalar_t2 topk_weight_val =
+-            Cdtype::num2num2(Cdtype::float2num(topk_weight_tmp));
+-        sh_block_topk_weights[threadIdx.x] = topk_weight_val;
++        if constexpr (nvfp4_fp16) {
++          sh_block_topk_weights[threadIdx.x] = topk_weight_tmp;
++        } else {
++          sh_block_topk_weights[threadIdx.x] =
++              Cdtype::num2num2(Cdtype::float2num(topk_weight_tmp));
++        }
+       }
+     }
+
+@@ -1396,6 +1406,16 @@
+         if (!mul_topk_weights) {
+           c0 *= global_scale_f32;
+           c1 *= global_scale_f32;
++        }
++      }
++      if constexpr (nvfp4_fp16) {
++        if (scale_before_narrowing) {
++          // The 8-row layout pairs two rows; larger tiles pair two
++          // channels in one row. The stride is in int4 units.
++          constexpr int elements_per_int4 = m_block_size_8 ? 8 : 4;
++          const int row = idx / (elements_per_int4 * c_sh_stride);
++          c0 *= sh_block_topk_weights[row];
++          c1 *= sh_block_topk_weights[row + (m_block_size_8 ? 1 : 0)];
+         }
+       }
+
+@@ -1473,13 +1493,19 @@
+       if (row < block_num_valid_tokens) {
+         int64_t sorted_row = sh_block_sorted_ids[row];
+         int64_t true_idx = sorted_row * c_gl_stride + c_gl_wr % c_gl_stride;
+-        c_scalar_t2 topk_weight_score;
+-        if (mul_topk_weights) topk_weight_score = sh_block_topk_weights[row];
+-        if (use_atomic_add && slice_count > 1 || mul_topk_weights) {
++        const bool weight_at_store = mul_topk_weights && !scale_before_narrowing;
++        if (use_atomic_add && slice_count > 1 || weight_at_store) {
+           c_scalar_t2* C_half2 = reinterpret_cast<c_scalar_t2*>(&C[true_idx]);
+           c_scalar_t2* sh_red_half2 =
+               reinterpret_cast<c_scalar_t2*>(&sh_red[c_sh_rd]);
+-          if (mul_topk_weights) {
++          if (weight_at_store) {
++            c_scalar_t2 topk_weight_score;
++            if constexpr (nvfp4_fp16) {
++              topk_weight_score = Cdtype::num2num2(
++                  Cdtype::float2num(sh_block_topk_weights[row]));
++            } else {
++              topk_weight_score = sh_block_topk_weights[row];
++            }
+   #pragma unroll
+             for (int a = 0; a < 4; a++) {
+               sh_red_half2[a] = __hmul2(sh_red_half2[a], topk_weight_score);
+diff --git a/csrc/moe/marlin_moe_wna16/ops.cu b/csrc/moe/marlin_moe_wna16/ops.cu
+--- a/csrc/moe/marlin_moe_wna16/ops.cu
++++ b/csrc/moe/marlin_moe_wna16/ops.cu
+@@ -376,7 +376,7 @@
+
+ }  // namespace MARLIN_NAMESPACE_NAME
+
+-torch::stable::Tensor moe_wna16_marlin_gemm(
++static torch::stable::Tensor moe_wna16_marlin_gemm(
+     torch::stable::Tensor& a, std::optional<torch::stable::Tensor> c_or_none,
+     torch::stable::Tensor& b_q_weight,
+     std::optional<torch::stable::Tensor> const& b_bias_or_none,
+@@ -640,6 +640,19 @@
+   return c;
+ }
+
+-STABLE_TORCH_LIBRARY_IMPL(_moe_C, CUDA, m) {
++STABLE_TORCH_LIBRARY_FRAGMENT(_sm75_marlin, m) {
++  m.def("moe_wna16_marlin_gemm(Tensor! a, Tensor? c_or_none, "
++        "Tensor! b_q_weight, Tensor? b_bias_or_none, Tensor! b_scales, "
++        "Tensor? global_scale, Tensor? b_zeros_or_none, Tensor! workspace, "
++        "Tensor sorted_token_ids, Tensor! expert_ids, "
++        "Tensor! num_tokens_past_padded, Tensor! topk_weights, "
++        "int moe_block_size, int top_k, bool mul_topk_weights, int b_type_id, "
++        "int size_m, int size_n, int size_k, bool use_atomic_add, "
++        "bool use_fp32_reduce, bool is_zp_float, int thread_k, int thread_n, "
++        "int blocks_per_sm) -> Tensor");
++}
++
++STABLE_TORCH_LIBRARY_IMPL(_sm75_marlin, CUDA, m) {
++
+   m.impl("moe_wna16_marlin_gemm", TORCH_BOX(&moe_wna16_marlin_gemm));
+ }

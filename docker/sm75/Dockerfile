@@ -91,6 +91,10 @@ RUN --mount=type=bind,source=docker/sm75/deepseek-v41/sm75_gate_up.cu,target=/tm
         -I"$torch_include" -I"$gguf_csrc" -I"$gguf_csrc/gguf" \
         /tmp/sm75_gate_up.cu -o /wheels/_sm75_gate_up.so
 
+FROM scratch AS marlin-sources
+ADD --checksum=sha256:d34df355804b31cb1f7d0aaadc7bbded1df2cece1427c6f43c1fee9ebadec0af \
+    https://codeload.github.com/vllm-project/vllm/tar.gz/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca /vllm.tar.gz
+
 FROM inkling-runtime
 LABEL io.github.weicj.vllm.gguf-plugin-source="https://github.com/vllm-project/vllm-gguf-plugin/tree/497542d12327a67f806345438238ea702cadd824"
 RUN --mount=type=bind,from=gguf-wheel,source=/wheels,target=/wheels \
@@ -139,3 +143,18 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-patches/qsa_sm75_paged.py "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-patches/build-sm75.py "$site"; \
     python3 -m compileall -q "$site/vllm/models/qwen4_exp/nvidia"
+
+# Fuse the NVFP4 weight and router scales before the SM75 FP16 conversion.
+RUN --mount=type=bind,from=marlin-sources,source=/vllm.tar.gz,target=/vllm.tar.gz \
+    --mount=type=bind,source=docker/sm75/marlin,target=/marlin \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    work=$(mktemp -d); \
+    tar -xzf /vllm.tar.gz --directory="$work" --strip-components=1 --wildcards '*/csrc/*' '*/LICENSE'; \
+    TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /marlin/build.py \
+        "$work" "$work/build" "$site/_vllm_sm75_nvfp4_marlin.so"; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /marlin/runtime.patch; \
+    install -m 0644 /marlin/vllm_sm75_marlin.py "$site/vllm_sm75_marlin.py"; \
+    install -m 0644 "$work/LICENSE" /usr/share/doc/vllm-sm75/marlin-upstream-LICENSE; \
+    python3 -c 'from vllm_sm75_marlin import nvfp4_moe_gemm'; \
+    rm -rf "$work"
