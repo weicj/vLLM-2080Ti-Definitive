@@ -106,7 +106,8 @@ if __name__ == "__main__":
                        [[2, 0], [1, 2], [0, 1]] * 13,
                        [[0.25, 0.75], [0.375, 0.625], [0.5, 0.5]] * 13,
                        2.0 ** -13)
-        # The weight-scaled value exceeds FP16 range. The full FP32
-        # epilogue applies the router weight before narrowing to FP16.
+        # The global scale yields +/-98,304, outside the finite FP16 range.
+        # Applying the router weight of 1/8 in FP32 gives +/-12,288
+        # before conversion to FP16.
         check_epilogue(block, 256, [64, -64], [1], [[0], [0]],
                        [[0.125], [0.125]], 2.0 ** -7)
