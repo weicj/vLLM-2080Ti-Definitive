@@ -161,12 +161,12 @@ cd vLLM-2080Ti-Definitive
 
 ### Pull the prebuilt GHCR image
 
-Use the image tag matching your checkout. Set the image name in the same
-terminal where you will run the Launcher.
+Run these commands from the repository directory in the same terminal you
+use for the Launcher. The image tag comes from the checkout's `VERSION` file.
 
 ```bash
-docker pull ghcr.io/weicj/vllm-2080ti-definitive:v0.3.5-post1
-export VLLM_DOCKER_IMAGE=ghcr.io/weicj/vllm-2080ti-definitive:v0.3.5-post1
+export VLLM_DOCKER_IMAGE="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
+docker pull "$VLLM_DOCKER_IMAGE"
 ```
 
 ### Build the image locally
@@ -196,8 +196,8 @@ user-space dependencies.
 Run `./update.sh` to update. Git checkouts fast-forward their tracking branch.
 Archive installs look for a stable 0.3.x release. The updater preserves local
 caches, virtual environments, logs, and `profiles/local`, and offers to run
-`build.sh`. If you use GHCR, pull the image matching the new release and update
-`VLLM_DOCKER_IMAGE` in your terminal.
+`build.sh`. If you use GHCR, skip the local build and run the pull commands
+above again after updating.
 
 Start and manage the service.
 

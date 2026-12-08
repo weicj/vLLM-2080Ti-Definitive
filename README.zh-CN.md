@@ -156,11 +156,11 @@ cd vLLM-2080Ti-Definitive
 
 ### 拉取 GHCR 预构建镜像
 
-选择与仓库版本对应的镜像标签，在将要运行 Launcher 的同一终端设置镜像名。
+在运行 Launcher 的同一终端进入仓库目录，执行以下命令。镜像标签会从当前仓库的 `VERSION` 文件读取。
 
 ```bash
-docker pull ghcr.io/weicj/vllm-2080ti-definitive:v0.3.5-post1
-export VLLM_DOCKER_IMAGE=ghcr.io/weicj/vllm-2080ti-definitive:v0.3.5-post1
+export VLLM_DOCKER_IMAGE="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
+docker pull "$VLLM_DOCKER_IMAGE"
 ```
 
 ### 本地构建镜像
@@ -187,8 +187,7 @@ Python、PyTorch 和 CUDA 用户态依赖由镜像提供。
 
 运行 `./update.sh` 更新。Git 工作树对跟踪分支执行快进更新，归档安装查找稳定的
 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`，
-并询问是否运行 `build.sh`。使用 GHCR 时，拉取与新版本对应的镜像，
-并更新终端中的 `VLLM_DOCKER_IMAGE`。
+并询问是否运行 `build.sh`。使用 GHCR 时，可跳过本地构建，更新后重新执行上面的拉取命令。
 
 启动和管理服务。
 
