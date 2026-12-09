@@ -138,6 +138,7 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-patches/looped.py /qwen4-patches/loopedqwen-LICENSE "$site/vllm/models/qwen4_exp/nvidia/"; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/sm75-performance.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75-cublas-paged-wmma.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75-decode-attention-wmma.patch; \
     install -m 0644 /qwen4-patches/qsa_sm75_prefill.py /qwen4-patches/qsa_sm75_wmma.py \
         /qwen4-patches/qsa_direct_dcp_fp32.py "$site/vllm/models/qwen4_exp/nvidia/"; \
     install -m 0644 /qwen4-patches/qsa_sm75_paged.py "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
