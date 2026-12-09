@@ -1,6 +1,6 @@
 # SM75: wire the lossless fused-fragment Triton kernels (packed QKV split,
 # b/a contiguous pack) into the GDN linear attention layer, behind
-# VLLM_QWEN4_SM75_FUSED_FRAGMENTS (default on; 0 reverts to eager paths).
+# VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1 on SM75.
 --- a/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
 +++ b/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
 @@ -68,6 +68,11 @@

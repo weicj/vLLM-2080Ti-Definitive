@@ -38,8 +38,7 @@ arguments; only block sizes are constexpr).
 
 Activation
 ----------
-Default-on.  Set ``VLLM_QWEN4_SM75_FUSED_FRAGMENTS=0`` to revert to the
-eager PyTorch paths.  Callers must keep an eager fallback for any input
+Set ``VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1`` on SM75 to enable the fusions.  Callers must keep an eager fallback for any input
 the fused helper rejects (the helpers themselves raise on unsupported
 inputs only when invoked directly; the model code checks first).
 
@@ -56,6 +55,7 @@ import triton
 import triton.language as tl
 
 from vllm.logger import init_logger
+from vllm.platforms import current_platform
 
 logger = init_logger(__name__)
 
@@ -65,9 +65,11 @@ _FUSIONS_LOGGED = False
 
 
 def sm75_fused_fragments_enabled() -> bool:
-    """Default-on fusion switch; only explicit false-ish values disable."""
-    val = os.environ.get(ENV_VAR, "1").strip().lower()
-    return val not in ("0", "false", "off", "no", "")
+    """Enable the opt-in fusions only on SM75."""
+    return (
+        current_platform.is_device_capability(75)
+        and os.environ.get(ENV_VAR) == "1"
+    )
 
 
 def _log_fusions_once() -> None:
@@ -84,165 +86,6 @@ def _log_fusions_once() -> None:
             ENV_VAR,
             ENV_VAR,
         )
-
-
-# ---------------------------------------------------------------------------
-# 1. Shared-expert gate fusions
-# ---------------------------------------------------------------------------
-
-
-@triton.jit
-def _sm75_gate_gemv_mul_kernel(
-    x_ptr,
-    w_ptr,
-    out_ptr,
-    res_ptr,
-    M,
-    K,
-    H,
-    stride_xm,
-    stride_xk,
-    stride_om,
-    stride_ok,
-    BLOCK_K: tl.constexpr,
-    BLOCK_H: tl.constexpr,
-):
-    """res[m, :] = sigmoid(sum_k x[m, k] * w[0, k]) * out[m, :]
-
-    One program per token: fp32 dot product over K, then the broadcast
-    multiply over H in fp32.  Matches the eager chain
-    ``F.sigmoid(F.linear(x, w)[0]) * out``: cuBLAS accumulates in fp32 and
-    writes the gate logits in the input dtype, F.sigmoid likewise rounds its
-    output once, so both intermediates are rounded to the input dtype here
-    before use; the only remaining difference is dot-product summation order.
-    """
-    pid_m = tl.program_id(0)
-    x_base = x_ptr + pid_m * stride_xm
-
-    acc = tl.zeros([BLOCK_K], dtype=tl.float32)
-    for k0 in range(0, K, BLOCK_K):
-        offs_k = k0 + tl.arange(0, BLOCK_K)
-        mask_k = offs_k < K
-        xv = tl.load(x_base + offs_k * stride_xk, mask=mask_k, other=0.0)
-        wv = tl.load(w_ptr + offs_k, mask=mask_k, other=0.0)
-        acc += xv.to(tl.float32) * wv.to(tl.float32)
-    g = tl.sum(acc, axis=0)
-    # round each intermediate once, exactly like the eager chain does
-    g = g.to(x_ptr.dtype.element_ty).to(tl.float32)
-    s = tl.sigmoid(g).to(x_ptr.dtype.element_ty).to(tl.float32)
-
-    res_base = res_ptr + pid_m * H  # res is always contiguous [M, H]
-    out_base = out_ptr + pid_m * stride_om
-    for h0 in range(0, H, BLOCK_H):
-        offs_h = h0 + tl.arange(0, BLOCK_H)
-        mask_h = offs_h < H
-        o = tl.load(out_base + offs_h * stride_ok, mask=mask_h, other=0.0)
-        r = o.to(tl.float32) * s
-        tl.store(
-            res_base + offs_h,
-            r.to(res_ptr.dtype.element_ty),
-            mask=mask_h,
-        )
-
-
-@triton.jit
-def _sm75_gate_mul_kernel(
-    g_ptr,
-    out_ptr,
-    res_ptr,
-    M,
-    H,
-    stride_om,
-    stride_ok,
-    BLOCK_H: tl.constexpr,
-):
-    """res[m, :] = sigmoid(g[m]) * out[m, :]  (g flat [M]; fallback variant
-    that keeps the separate cuBLAS gemv for the gate logits)."""
-    pid_m = tl.program_id(0)
-    g = tl.load(g_ptr + pid_m).to(tl.float32)
-    # F.sigmoid rounds its output once to the logits' dtype; match it.
-    s = tl.sigmoid(g).to(g_ptr.dtype.element_ty).to(tl.float32)
-
-    res_base = res_ptr + pid_m * H  # res is always contiguous [M, H]
-    out_base = out_ptr + pid_m * stride_om
-    for h0 in range(0, H, BLOCK_H):
-        offs_h = h0 + tl.arange(0, BLOCK_H)
-        mask_h = offs_h < H
-        o = tl.load(out_base + offs_h * stride_ok, mask=mask_h, other=0.0)
-        r = o.to(tl.float32) * s
-        tl.store(
-            res_base + offs_h,
-            r.to(res_ptr.dtype.element_ty),
-            mask=mask_h,
-        )
-
-
-def _gate_supported(x: torch.Tensor, out: torch.Tensor) -> bool:
-    return (
-        x.is_cuda
-        and out.is_cuda
-        and x.dim() == 2
-        and out.dim() == 2
-        and x.shape[0] == out.shape[0]
-        and x.shape[0] > 0
-        and x.shape[1] > 0
-        and out.shape[1] > 0
-    )
-
-
-def sm75_fused_gate_gemv_mul(
-    x: torch.Tensor, w: torch.Tensor, out: torch.Tensor
-) -> torch.Tensor:
-    """``sigmoid(x @ w.T) * out`` in one kernel; ``w`` is [1, K].
-
-    Requires a contiguous 2-D ``w`` and CUDA 2-D ``x``/``out`` with matching
-    leading dims.  Returns a new contiguous tensor.
-    """
-    _log_fusions_once()
-    M, K = x.shape
-    H = out.shape[1]
-    assert w.ndim == 2 and w.shape[0] == 1 and w.is_contiguous()
-    res = torch.empty((M, H), dtype=out.dtype, device=out.device)
-    _sm75_gate_gemv_mul_kernel[(M,)](
-        x,
-        w,
-        out,
-        res,
-        M,
-        K,
-        H,
-        x.stride(0),
-        x.stride(1),
-        out.stride(0),
-        out.stride(1),
-        BLOCK_K=1024,
-        BLOCK_H=1024,
-        num_warps=4,
-    )
-    return res
-
-
-def sm75_fused_gate_mul(g: torch.Tensor, out: torch.Tensor) -> torch.Tensor:
-    """``sigmoid(g) * out`` in one kernel; ``g`` is flat [M] (e.g. the
-    [M, 1] gate logits flattened).  Fallback when the gemv stays separate."""
-    _log_fusions_once()
-    M = g.numel()
-    H = out.shape[1]
-    gf = g.reshape(-1)
-    assert gf.is_contiguous()
-    res = torch.empty((M, H), dtype=out.dtype, device=out.device)
-    _sm75_gate_mul_kernel[(M,)](
-        gf,
-        out,
-        res,
-        M,
-        H,
-        out.stride(0),
-        out.stride(1),
-        BLOCK_H=1024,
-        num_warps=4,
-    )
-    return res
 
 
 # ---------------------------------------------------------------------------
@@ -304,6 +147,8 @@ def sm75_packed_qkv_split(
     assert mixed_qkv.dim() == 2 and mixed_qkv.stride(1) == 1 and T > 0
     assert mixed_qkv.shape[1] == q_dim + k_dim + v_dim
     total = q_dim + k_dim + v_dim
+    if mixed_qkv.shape[1] != total:
+        raise ValueError("The packed QKV width must equal the sum of the Q, K, and V widths")
     dst = torch.empty(T * total, dtype=mixed_qkv.dtype, device=mixed_qkv.device)
     _sm75_packed_qkv_kernel[(T, 3)](
         mixed_qkv,
