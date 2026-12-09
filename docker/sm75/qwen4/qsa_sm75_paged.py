@@ -95,16 +95,8 @@ def launch_paged_wmma(
         partial_output, partial_lse, output, output_gate, softmax_scale,
         output_scale, num_splits, return_lse, lut,
     )
-    if capturing:
-        logger.info_once(
-            "Using SM75 WMMA paged QSA (CUDA graph capture, rows=%d, splits=%d)",
-            query.shape[0],
-            num_splits,
-        )
-    else:
-        logger.info_once(
-            "Using SM75 WMMA paged QSA (eager, rows=%d, splits=%d)",
-            query.shape[0],
-            num_splits,
-        )
+    logger.info_once(
+        "Using SM75 WMMA paged QSA (%s)",
+        "CUDA graph capture" if capturing else "eager",
+    )
     return True

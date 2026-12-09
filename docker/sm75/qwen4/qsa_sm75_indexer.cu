@@ -31,9 +31,9 @@ void qsa_indexer_decode_wmma_kernel(
     int page_table_width,
     int num_phys_blocks,
     int dql) {
-    __shared__ alignas(16) half Q_smem[MAX_Q_TILES * 16][136];
-    __shared__ alignas(16) half K_smem[32][136];
-    __shared__ alignas(16) float S_smem[2][16][20];
+    __shared__ alignas(32) half Q_smem[MAX_Q_TILES * 16][136];
+    __shared__ alignas(32) half K_smem[32][136];
+    __shared__ alignas(32) float S_smem[2][16][20];
     __shared__ int32_t vis_smem[MAX_Q_TILES * 4];
 
     const int req = static_cast<int>(blockIdx.x);
