@@ -1,34 +1,3 @@
-# SM75: enable the WMMA paged QSA attention kernel for decode (including
-# CUDA-graph capture) and dispatch the paged decode indexer to a native
-# WMMA kernel on SM75.
---- a/vllm/models/qwen4_exp/nvidia/ops/qsa.py
-+++ b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
-@@ -800,13 +800,11 @@
- 
-     use_wmma = False
-     if (
--        use_prefill_config
--        and os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1"
-+        os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1"
-         and _is_sm75()
-         and q.dtype == torch.float16
-         and head_dim == 256
-         and group_size <= 8
--        and not torch.cuda.is_current_stream_capturing()
-     ):
-         from .qsa_sm75_paged import launch_paged_wmma
- 
-@@ -899,6 +897,10 @@
- ) -> tuple[tuple[int, int, int], ...]:
-     """Compile every production-reachable split-K/merge specialization."""
-     head_dim = kv_cache.shape[-1] // 2
-+    if os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1" and _is_sm75():
-+        from .qsa_sm75_paged import warmup_paged_wmma
-+
-+        warmup_paged_wmma(kv_cache.device)
-     key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
-     # An fp8 cache is allocated as uint8 storage; warm the dtype the impl hands
-     # over: an e4m3 view on sm_89+, the raw bytes below.
 --- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
 +++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
 @@ -642,34 +642,49 @@
@@ -66,7 +35,7 @@
 +    use_sm75_wmma = False
 +    if (
 +        tune_sm75
-+        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA", "1") != "0"
++        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA") == "1"
 +        and q.dtype == torch.float16
 +        and q.shape[1:] == (4, 128)
 +        and 1 <= decode_query_len <= 8
