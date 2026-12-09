@@ -17,7 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-当前版本为 `v0.3.5-post2`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
+当前版本为 `v0.3.5-post3`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
 `vllm/vllm-openai:v0.34.0`。 [上游发行版](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
@@ -65,8 +65,9 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 | 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | 待复测 | 待复测 |
+| 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [5937 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) | [5354 / 432](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) |
 | 2 x T10 16G | INT4 | **1 x 420K** | 1 | 4985 / 360 | 4019 / 324 |
+| 2 x T10 16G | NVFP4（NVFP4 KV） | **1 x 208K** | 1 | 5018 / 309 | 4448 / 304 |
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6352 / 365 | 5447 / 326 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5417 / 645 | 4657 / 569 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4548 / 784 | 3977 / 645 |
@@ -74,7 +75,9 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6079 / 578 | 5810 / 538 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 5921 / 723 | 5817 / 691 |
 
-T10 成绩来自 v0.3.5 候选运行时。四卡指南列出启动 KV 容量、分块及完整配置。 [4 x T10 Profile](profiles/4xT10/qwen4-35b-a3b/README.zh-CN.md)
+双 T10 的 NVFP4 KV 档使用 v0.3.5-post3 测试运行时，支持图文、208,896 token 单路窗口和 DFlash2 n=7。 [Profile 与 FP8 KV 对照](profiles/2xT10/qwen4-35b-a3b/README.zh-CN.md#nvfp4-kv-容量与吞吐)
+
+其余 T10 成绩来自 v0.3.5 候选运行时。四卡指南列出启动 KV 容量、分块及完整配置。 [4 x T10 Profile](profiles/4xT10/qwen4-35b-a3b/README.zh-CN.md)
 
 </details>
 
@@ -129,7 +132,7 @@ T10 成绩来自 v0.3.5 候选运行时。四卡指南列出启动 KV 容量、�
 ### 测速说明
 
 吞吐按 prefill / decode 显示，单位为 tok/s。并发解码统计共同解码窗口内的总吞吐。
-Qwen4 的 T10 测试中，每路请求均为 4K/128 或 32K/512。Prefill 吞吐用全部输入 token 数除以从首个请求发出到所有请求收到首 token 的耗时。双 2080 Ti 的 Qwen4 配置待用 v0.3.5 复测。 [双 2080 Ti Profile](profiles/2x2080Ti/qwen4-35b-a3b/README.zh-CN.md)
+Qwen4 的 T10 测试中，每路请求均为 4K/128 或 32K/512。Prefill 吞吐用全部输入 token 数除以从首个请求发出到所有请求收到首 token 的耗时。
 Qwen 和 Inkling 使用 DFlash2（`n=7`）。项目实测的 DFlash2 和 DSpark 数据采用草稿高接受率的合成续写输入。
 真实任务的解码速度取决于实际接受率。
 

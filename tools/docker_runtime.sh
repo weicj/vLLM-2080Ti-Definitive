@@ -61,7 +61,7 @@ docker_resolved_kv_cache_layout() {
   fi
 
   if [[ "${MODEL_FAMILY:-}" == qwen4_moe || -n "${FLASH_NEXT_ROUTE:-}" ]] &&
-     [[ "${KV_CACHE_DTYPE:-}" == fp8 &&
+     [[ ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
         ( -z "${FLASH_NEXT_ROUTE:-}" || "${PP_SIZE:-1}" == 1 ) ]]; then
     printf 'BLNHC\n'
     return 0
@@ -100,6 +100,14 @@ docker_server_options() {
   local draft file cache_dir gpu_uuids gpu uuid layout
   local -a indices=() uuids=()
   docker_runtime_options || return 1
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+    DOCKER_RUNTIME_OPTIONS+=(
+      --env VLLM_QWEN4_NVFP4_KV=1
+      --env VLLM_QWEN_AUDIT_COMPACT_KV=1
+      --env VLLM_USE_V2_MODEL_RUNNER=1
+      --env VLLM_USE_FLASHINFER_SAMPLER=0
+    )
+  fi
   if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
     local compact_kv=1 expandable_segments=True
     if (( ${PP_SIZE:-1} > 1 )); then

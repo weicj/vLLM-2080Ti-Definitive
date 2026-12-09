@@ -50,7 +50,7 @@ def _fill_selection_mask(
 
 def qsa_short_prefill(
     query, key_cache, value_cache, selected, block_table, context_length, k_scale, v_scale,
-    *, output=None, output_gate=None,
+    *, output=None, output_gate=None, nvfp4=False,
 ):
     """Compute a DCP shard's attention over the same selected tokens.
 
@@ -70,13 +70,13 @@ def qsa_short_prefill(
 
     return qsa_short_prefill_rows(
         query, key, value, valid_pages, selected, k_scale, v_scale,
-        output=output, output_gate=output_gate,
+        output=output, output_gate=output_gate, nvfp4=nvfp4,
     )
 
 
 def qsa_short_prefill_rows(
     query, key, value, valid_pages, selected, k_scale, v_scale, *,
-    causal_suffix=False, output=None, output_gate=None,
+    causal_suffix=False, output=None, output_gate=None, nvfp4=False,
 ):
     rows, heads, dim = query.shape
     context_length = key.shape[0]
@@ -84,11 +84,19 @@ def qsa_short_prefill_rows(
     key.masked_fill_(~valid_pages[:, None], 0)
     value.masked_fill_(~valid_pages[:, None], 0)
 
-    # Follow the sparse SM75 kernel's exact exponent rebias before its dot.
-    key = key.view(torch.float8_e4m3fn).to(torch.float16).mul_(2.0 ** -8)
-    value = value.view(torch.float8_e4m3fn).to(torch.float16).mul_(2.0 ** -8)
-    log2_scale = k_scale * 256 * (1 / math.sqrt(dim)) * math.log2(math.e)
-    out_scale = v_scale * 256
+    if nvfp4:
+        from .ops.qsa_nvfp4 import unpack_nvfp4_rows
+
+        key = unpack_nvfp4_rows(key, dim)
+        value = unpack_nvfp4_rows(value, dim)
+        log2_scale = math.log2(math.e) / math.sqrt(dim)
+        out_scale = 1.0
+    else:
+        # Follow the sparse SM75 kernel's exact exponent rebias before its dot.
+        key = key.view(torch.float8_e4m3fn).to(torch.float16).mul_(2.0 ** -8)
+        value = value.view(torch.float8_e4m3fn).to(torch.float16).mul_(2.0 ** -8)
+        log2_scale = k_scale * 256 * (1 / math.sqrt(dim)) * math.log2(math.e)
+        out_scale = v_scale * 256
     tile_rows = 256
     if output is None:
         output = torch.empty(query.shape, device=query.device, dtype=torch.float32)

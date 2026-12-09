@@ -21,9 +21,11 @@ def _load_extension():
 
 
 @lru_cache(maxsize=None)
-def _fp8_lut(device: torch.device) -> torch.Tensor:
+def _fp8_lut(device: torch.device, nvfp4: bool) -> torch.Tensor:
     # Match Triton's E4M3 byte decode, whose scale is folded into the launch.
     codes = torch.arange(256, dtype=torch.int16, device="cpu")
+    if nvfp4:
+        return codes.to(torch.uint8).view(torch.float8_e4m3fn).half().to(device)
     bits = ((codes & 0x80) << 8) | ((codes & 0x78) << 7) | ((codes & 7) << 7)
     return bits.view(torch.float16).to(device)
 
@@ -57,7 +59,7 @@ def launch_paged_wmma(
     if extension is None:
         return False
     lut = (
-        _fp8_lut(query.device)
+        _fp8_lut(query.device, key_cache.shape[-1] == 144)
         if key_cache.dtype == torch.uint8
         else query.new_empty(0)
     )

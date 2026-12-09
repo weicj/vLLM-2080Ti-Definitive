@@ -121,6 +121,7 @@ expected_profiles=(
   experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-2x245K-text-image-loop.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
+  2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/fp8/dflash2-fp8kv-1x220K-text-image-dcp1.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
@@ -178,7 +179,7 @@ while IFS= read -r -d '' file; do
 
   kv=$(read_profile_value "$file" KV_CACHE_DTYPE)
   case "$kv" in
-    float16|fp8|nvfp4_ds_mla|turboquant_4bit_nc|turboquant_k8v4) ;;
+    float16|fp8|nvfp4|nvfp4_ds_mla|turboquant_4bit_nc|turboquant_k8v4) ;;
     auto|default|"")
       profile_error "$rel" "KV_CACHE_DTYPE must explicitly name the stored KV precision"
       ;;
@@ -306,6 +307,7 @@ while IFS= read -r -d '' file; do
   fi
   case "$profile_name" in
     *fp16kv-*) [[ "$kv" == float16 ]] || profile_error "$rel" "fp16kv filename requires KV_CACHE_DTYPE=float16" ;;
+    dflash2-nvfp4kv-*) [[ "$kv" == nvfp4 ]] || profile_error "$rel" "nvfp4kv filename requires KV_CACHE_DTYPE=nvfp4" ;;
     *fp8kv-*) [[ "$kv" == fp8 ]] || profile_error "$rel" "fp8kv filename requires KV_CACHE_DTYPE=fp8" ;;
     *tq4nc-*) [[ "$kv" == turboquant_4bit_nc ]] || profile_error "$rel" "tq4nc filename requires KV_CACHE_DTYPE=turboquant_4bit_nc" ;;
     *tqk8v4-*) [[ "$kv" == turboquant_k8v4 ]] || profile_error "$rel" "tqk8v4 filename requires KV_CACHE_DTYPE=turboquant_k8v4" ;;

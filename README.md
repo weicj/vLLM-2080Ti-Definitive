@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.5-post2` on branch `0.3.x`, based on the official
+Current version is `v0.3.5-post3` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
@@ -70,8 +70,9 @@ per GPU and the number of cards.
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **1 x 1M** | 1 | Pending | Pending |
+| 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [5937 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) | [5354 / 432](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) |
 | 2 x T10 16G | INT4 | **1 x 420K** | 1 | 4985 / 360 | 4019 / 324 |
+| 2 x T10 16G | NVFP4 (NVFP4 KV) | **1 x 208K** | 1 | 5018 / 309 | 4448 / 304 |
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6352 / 365 | 5447 / 326 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5417 / 645 | 4657 / 569 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4548 / 784 | 3977 / 645 |
@@ -79,7 +80,9 @@ per GPU and the number of cards.
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6079 / 578 | 5810 / 538 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 5921 / 723 | 5817 / 691 |
 
-T10 results use the v0.3.5 candidate runtime. See the four-card profile guide for startup KV capacity, chunk sizes and configuration details. [4 x T10 profiles](profiles/4xT10/qwen4-35b-a3b/README.md)
+The dual-T10 NVFP4 KV profile uses the v0.3.5-post3 test runtime with text and image inputs, a 208,896-token window, and DFlash2 n=7. [Profile and FP8 KV comparison](profiles/2xT10/qwen4-35b-a3b/README.md#nvfp4-kv-capacity-and-throughput)
+
+The other T10 results use the v0.3.5 candidate runtime. See the four-card profile guide for startup KV capacity, chunk sizes and configuration details. [4 x T10 profiles](profiles/4xT10/qwen4-35b-a3b/README.md)
 
 </details>
 
@@ -134,7 +137,7 @@ T10 results use the v0.3.5 candidate runtime. See the four-card profile guide fo
 ### Benchmark notes
 
 Throughput is reported as prefill / decode in tok/s. Concurrent decode counts total throughput over the shared decode window.
-For the Qwen4 T10 tests, each request uses 4K/128 or 32K/512. Prefill divides the total input tokens by the time from the first request dispatch until all requests have received their first token. The dual-2080 Ti Qwen4 profiles are pending a v0.3.5 retest. [Dual-2080 Ti profiles](profiles/2x2080Ti/qwen4-35b-a3b/README.md)
+For the Qwen4 T10 tests, each request uses 4K/128 or 32K/512. Prefill divides the total input tokens by the time from the first request dispatch until all requests have received their first token.
 Qwen and Inkling use DFlash2 (`n=7`). The project's DFlash2 and DSpark benchmarks use high-acceptance synthetic continuation inputs.
 Actual decode throughput depends on draft acceptance for the task.
 

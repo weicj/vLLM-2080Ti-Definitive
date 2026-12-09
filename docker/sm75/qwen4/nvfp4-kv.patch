@@ -1,0 +1,271 @@
+--- a/vllm/models/qwen4_exp/nvidia/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa.py
+@@ -151,6 +151,7 @@
+         "bfloat16",
+         "fp8",
+         "fp8_e4m3",
++        "nvfp4",
+     ]
+
+     # The owner writes K/V before calling the sparse attention implementation.
+@@ -209,15 +210,22 @@
+                     "Qwen4Exp QSA DCP requires a block size divisible by "
+                     "cp_kv_cache_interleave_size"
+                 )
+-        if kv_cache_dtype not in ("auto", "bfloat16", "fp8", "fp8_e4m3"):
++        if kv_cache_dtype not in ("auto", "bfloat16", "fp8", "fp8_e4m3", "nvfp4"):
+             raise NotImplementedError(
+-                "Qwen4Exp QSA requires a BF16 or FP8-e4m3 main KV cache"
++                "Qwen4Exp QSA requires BF16, FP8 E4M3 or NVFP4 main KV"
+             )
+         self.num_heads = num_heads
+         self.head_size = head_size
+         self.scale = float(scale)
+         self.num_kv_heads = num_kv_heads
+         self.kv_cache_dtype = kv_cache_dtype
++        self.nvfp4 = kv_cache_dtype == "nvfp4"
++        if self.nvfp4 and (
++            current_platform.get_device_capability() != (7, 5)
++            or self.dcp_world_size != 1
++            or head_size != 256
++        ):
++            raise NotImplementedError("Qwen4 NVFP4 KV requires SM75, DCP1 and 256-wide heads")
+
+     def do_kv_cache_update(
+         self,
+@@ -228,6 +236,11 @@
+         slot_mapping: torch.Tensor,
+     ) -> None:
+         """Scatter K/V using the same layout and scales as the fused writer."""
++        if self.nvfp4:
++            from .ops.qsa_nvfp4 import store_nvfp4
++
++            store_nvfp4(key, value, kv_cache, slot_mapping)
++            return
+         key_cache, value_cache = kv_cache.transpose(1, 2).split(self.head_size, dim=-1)
+         ops.reshape_and_cache_flash(
+             key,
+@@ -265,7 +278,7 @@
+             raise RuntimeError("QSA owner did not provide its top-k buffer")
+         logical_indices = topk_buffer[:num_tokens]
+         token_to_req = token_to_req[:num_tokens]
+-        key_cache, value_cache = kv_cache.transpose(1, 2).split(self.head_size, dim=-1)
++        key_cache, value_cache = kv_cache.transpose(1, 2).chunk(2, dim=-1)
+         k_scale = v_scale = None
+         if self.kv_cache_dtype in ("fp8", "fp8_e4m3"):
+             # The cache is allocated as uint8; on sm_89+ reinterpret the e4m3
+@@ -315,8 +328,7 @@
+             and key_cache.shape[2] == 1
+             and query.dtype == torch.float16
+             and key_cache.dtype == torch.uint8
+-            and k_scale is not None
+-            and v_scale is not None
++            and (self.nvfp4 or (k_scale is not None and v_scale is not None))
+             and current_platform.get_device_capability() == (7, 5)
+         ):
+             from .qsa_sm75_prefill import qsa_short_prefill
+@@ -325,6 +337,7 @@
+                 query[:num_tokens], key_cache, value_cache, logical_indices,
+                 attn_metadata.block_table, prefill_max_seq_len, k_scale, v_scale,
+                 output=output[:num_tokens], output_gate=output_gate[:num_tokens],
++                nvfp4=self.nvfp4,
+             )
+             logger.info_once("SM75 local short QSA prefill, %d rows.", num_tokens)
+             return output
+@@ -341,6 +354,7 @@
+             k_scale=k_scale,
+             v_scale=v_scale,
+             output_gate=output_gate[:num_tokens],
++            nvfp4=self.nvfp4,
+         )
+         return output
+
+@@ -542,7 +556,7 @@
+             "fp8_e4m3",
+         ):
+             raise NotImplementedError(
+-                "Qwen4Exp QSA requires a BF16 or FP8-e4m3 main KV cache"
++                "Qwen4Exp QSA requires BF16, FP8 E4M3 or NVFP4 main KV"
+             )
+         if getattr(quant_config, "kv_cache_scheme", None) is not None:
+             raise NotImplementedError("Qwen4Exp QSA does not support KV quantization")
+@@ -637,6 +651,8 @@
+         self.layer_name = f"{prefix}.attn"
+         self.attn_type = AttentionType.DECODER
+         self.kv_cache_dtype = qsa_kv_cache_dtype(cache_config, prefix)
++        if self.kv_cache_dtype == "fp8" and os.environ.get("VLLM_QWEN4_NVFP4_KV") == "1":
++            self.kv_cache_dtype = "nvfp4"
+         self.kv_cache_torch_dtype = kv_cache_dtype_str_to_dtype(
+             self.kv_cache_dtype, model_config
+         )
+@@ -689,6 +705,7 @@
+         # pointer, which Triton cannot lower below sm_89.
+         self.use_fused_qsa_prepare = (
+             not fp16_sm75
++            and not self.impl.nvfp4
+             and self.use_fused_qk_norm_rope_gate
+             and self.indexer.use_fused_pre_indexer
+             and (
+@@ -748,6 +765,10 @@
+             head_size_v=self.head_dim,
+             dtype=self.kv_cache_torch_dtype,
+             kv_quant_mode=get_kv_quant_mode(self.kv_cache_dtype),
++            state_content_bytes=(
++                2 * (self.head_dim // 2 + self.head_dim // 16)
++                if self.impl.nvfp4 else None
++            ),
+         )
+
+     @eager_break_during_capture
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+@@ -16,6 +16,8 @@
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import HAS_TRITON, tl, triton
+
++from .qsa_nvfp4 import load_nvfp4
++
+
+ @lru_cache(maxsize=1)
+ def _is_sm120() -> bool:
+@@ -118,6 +120,7 @@
+     NUM_TILES: tl.constexpr,
+     BLOCK_M: tl.constexpr,
+     BLOCK_N: tl.constexpr,
++    NVFP4: tl.constexpr = False,
+ ) -> None:
+     row = tl.program_id(0)
+     kv_head = tl.program_id(1)
+@@ -180,31 +183,25 @@
+         valid &= (physical_page >= 0) & (physical_page < num_cache_blocks)
+         # physical_page * block stride can overflow int32 for large caches.
+         safe_page = tl.maximum(physical_page, 0).to(tl.int64)
+-        keys = tl.load(
+-            k_cache_ptr
+-            + safe_page[None, :] * stride_k_block
+-            + page_offset[None, :] * stride_k_token
+-            + kv_head * stride_k_head
+-            + dim_offsets[:, None],
+-            mask=valid[None, :],
+-            other=0.0,
+-        )
+-        # e4m3 -> Q dtype is exact; keep the QK dot in Q's dtype (fp8 QK
+-        # measured slower here and less accurate).
+-        keys = _maybe_dequant(keys).to(query.dtype)
+-        values = tl.load(
+-            v_cache_ptr
+-            + safe_page[:, None] * stride_v_block
+-            + page_offset[:, None] * stride_v_token
+-            + kv_head * stride_v_head
+-            + dim_offsets[None, :],
+-            mask=valid[:, None],
+-            other=0.0,
+-        )
+-        # Dequant V to fp16 (not bf16) for the PV dot: P <= 1 (online
+-        # softmax) so fp16 has the range, its wider mantissa is more
+-        # accurate, and the fp8->fp16 upcast with an fp16 PV dot is faster.
+-        values = _maybe_dequant(values)
++        key_row = (
++            k_cache_ptr + safe_page[None, :] * stride_k_block
++            + page_offset[None, :] * stride_k_token + kv_head * stride_k_head
++        )
++        value_row = (
++            v_cache_ptr + safe_page[:, None] * stride_v_block
++            + page_offset[:, None] * stride_v_token + kv_head * stride_v_head
++        )
++        if NVFP4:
++            keys = load_nvfp4(key_row, dim_offsets[:, None], valid[None, :], HEAD_DIM)
++            values = load_nvfp4(value_row, dim_offsets[None, :], valid[:, None], HEAD_DIM)
++        else:
++            keys = _maybe_dequant(
++                tl.load(key_row + dim_offsets[:, None], valid[None, :], 0.0)
++            )
++            values = _maybe_dequant(
++                tl.load(value_row + dim_offsets[None, :], valid[:, None], 0.0)
++            )
++        keys = keys.to(query.dtype)
+         scores = tl.dot(query, keys)
+         # Scaling scores avoids re-quantizing a scaled query to BF16; for fp8
+         # caches the K dequant scale is already folded into softmax_scale on the
+@@ -683,6 +680,7 @@
+     *,
+     output_gate: torch.Tensor | None = None,
+     return_lse: bool = False,
++    nvfp4: bool = False,
+ ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+     """Run sparse GQA directly over paged BF16 or FP8-e4m3 K/V caches.
+
+@@ -713,14 +711,15 @@
+         raise ValueError(
+             "QSA packed indices need selection columns plus the count column"
+         )
+-    if q.shape[2] != k_cache.shape[3] or q.shape[1] % k_cache.shape[2]:
+-        raise ValueError("QSA sparse attention requires valid grouped-query heads")
+     head_dim = q.shape[2]
++    cache_width = head_dim // 2 + head_dim // 16 if nvfp4 else head_dim
++    if cache_width != k_cache.shape[3] or q.shape[1] % k_cache.shape[2]:
++        raise ValueError("QSA sparse attention requires valid grouped-query heads")
+     assert head_dim >= 16 and (head_dim & (head_dim - 1)) == 0
+     assert q.dtype in (torch.float16, torch.bfloat16)
+     assert k_cache.dtype == v_cache.dtype
+-    is_fp8 = k_cache.dtype in (torch.uint8, torch.float8_e4m3fn)
+-    assert is_fp8 or k_cache.dtype == q.dtype
++    is_fp8 = not nvfp4 and k_cache.dtype in (torch.uint8, torch.float8_e4m3fn)
++    assert is_fp8 or (nvfp4 and k_cache.dtype == torch.uint8) or k_cache.dtype == q.dtype
+     if is_fp8:
+         assert k_scale is not None and v_scale is not None
+         # Host pre-multiply: fold the K dequant scale into the attention scale
+@@ -775,7 +774,7 @@
+     block_m = triton.next_power_of_2(group_size)
+     selection_width = logical_indices.shape[1] - 1  # trailing column is the count
+     block_n, partial_warps, num_tiles, num_splits = _select_config(
+-        q.shape[0], k_cache.shape[2], use_prefill_config, selection_width, is_fp8
++        q.shape[0], k_cache.shape[2], use_prefill_config, selection_width, is_fp8 or nvfp4
+     )
+
+     out_lse = None
+@@ -858,6 +857,7 @@
+             NUM_TILES=num_tiles,
+             BLOCK_M=block_m,
+             BLOCK_N=block_n,
++            NVFP4=nvfp4,
+             num_warps=partial_warps,
+             num_stages=2,
+         )
+--- a/vllm/v1/core/kv_cache_planning.py
++++ b/vllm/v1/core/kv_cache_planning.py
+@@ -1700,13 +1700,20 @@
+     parallel = vllm_config.parallel_config
+     scheduler = vllm_config.scheduler_config
+     layout = cache.get_resolved_kv_cache_layout()
++    qwen4_nvfp4 = os.environ.get("VLLM_QWEN4_NVFP4_KV") == "1"
+     if (
+         not current_platform.is_cuda()
+         or current_platform.get_device_capability() != (7, 5)
+         or vllm_config.model_config.quantization not in {"modelopt_mixed", "gguf"}
+-        or vllm_config.model_config.architecture not in {
+-            "Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLM",
+-        }
++        or (
++            vllm_config.model_config.architecture not in {
++                "Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLM",
++            }
++            and not (
++                vllm_config.model_config.architecture == "Qwen4MoeForConditionalGeneration"
++                and qwen4_nvfp4
++            )
++        )
+         or parallel.pipeline_parallel_size != 1
+         or os.environ.get("VLLM_USE_V2_MODEL_RUNNER") not in ("1", "true")
+         or not layout.is_block_outermost
+@@ -1789,7 +1796,9 @@
+         )
+     # Place the history last so another history page never shifts other pools.
+     # The remaining budget can absorb unequal sequence lengths.
+-    capacities[history] += (budget - required) // page_sizes[history]
++    # Qwen4 TP2 keeps the remaining VRAM available for multimodal and JIT allocations.
++    if not qwen4_nvfp4:
++        capacities[history] += (budget - required) // page_sizes[history]
+     total, tensors = place()
+     assert total <= budget
+     capacities_tuple = tuple(capacities)

@@ -1945,7 +1945,8 @@ current_tool_calling_label() {
 }
 
 current_prefix_cache_label() {
-  if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ]]; then
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]] ||
+     [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ]]; then
     printf 'disabled'
   elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     # Keep these memory-sensitive routes opt-in. The menu records an
@@ -5163,7 +5164,7 @@ build_args() {
     local qwen4_profile
     qwen4_profile=$(resolve_profile_file) || qwen4_profile=""
     if [[ "$MODE" == fast && "${PP_SIZE:-1}" == 1 &&
-          "${QWEN4_LOOP:-0}" == 0 && "$KV_CACHE_DTYPE" == fp8 &&
+          "${QWEN4_LOOP:-0}" == 0 && ( "$KV_CACHE_DTYPE" == fp8 || "$KV_CACHE_DTYPE" == nvfp4 ) &&
           ( ( "$TP_SIZE" == 4 &&
               ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) ||
             ( "$TP_SIZE" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
@@ -5228,7 +5229,13 @@ build_args() {
   [[ -n "${PP_SIZE:-}" ]] && VLLM_ARGS+=(--pipeline-parallel-size "$PP_SIZE")
 
   [[ -n "${QUANTIZATION:-}" ]] && VLLM_ARGS+=(--quantization "$QUANTIZATION")
-  [[ -n "${KV_CACHE_DTYPE:-}" ]] && VLLM_ARGS+=(--kv-cache-dtype "$KV_CACHE_DTYPE")
+  if [[ "$MODEL_FAMILY" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+    # The main QSA layers select NVFP4 in the SM75 runtime. Keep the
+    # engine-wide dtype for auxiliary caches and the hybrid planner.
+    VLLM_ARGS+=(--kv-cache-dtype fp8)
+  elif [[ -n "${KV_CACHE_DTYPE:-}" ]]; then
+    VLLM_ARGS+=(--kv-cache-dtype "$KV_CACHE_DTYPE")
+  fi
   [[ -n "${MAMBA_CACHE_MODE:-}" ]] && VLLM_ARGS+=(--mamba-cache-mode "$MAMBA_CACHE_MODE")
   [[ "${ENFORCE_EAGER:-0}" == "1" ]] && VLLM_ARGS+=(--enforce-eager)
   [[ "${NO_ASYNC_SCHEDULING:-0}" == "1" ]] && VLLM_ARGS+=(--no-async-scheduling)
@@ -6445,6 +6452,26 @@ prepare_runtime_defaults() {
   MODE=${MODE:-fast}
   normalize_mode
   SERVICE_SCOPE=${SERVICE_SCOPE:-local}
+  if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+    if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != modelopt_mixed ||
+          "$MODE" != fast || "$TP_SIZE" != 2 || "${PP_SIZE:-1}" != 1 ||
+          "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 || "${QWEN4_LOOP:-0}" == 1 ||
+          "${ENFORCE_EAGER:-0}" == 1 ||
+          "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}" == 1 ||
+          -n "${MAMBA_CACHE_MODE:-}" && "${MAMBA_CACHE_MODE:-}" != align ||
+          "$(effective_speculative_method)" != dflash ||
+          "$(effective_speculative_tokens)" != 7 ]] ||
+       ! is_on_sm75_gpu_set || ! is_dflash2_draft "$(effective_speculative_model)"; then
+      echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1, fast mode and DFlash2 n=7." >&2
+      return 1
+    fi
+    if [[ "${MESSAGE_TYPE:-}" == text+image ]]; then
+      MM_IMAGE_LIMIT=1
+      MM_LIMIT_JSON='{"image":1,"video":0,"audio":0}'
+      MM_PROCESSOR_KWARGS='{"size":{"shortest_edge":50176,"longest_edge":50176}}'
+      SKIP_MM_PROFILING=1
+    fi
+  fi
   normalize_message_type_defaults || return 1
   prepare_deepseek_v41_profile || return 1
   derive_yarn_overrides || return 1

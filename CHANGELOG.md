@@ -2,6 +2,14 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5-post3
+
+- Adds Qwen4-35B-A3B NVFP4 KV support and a profile for 2 × T10.
+  The validated 208,896-token window supports text and images with DFlash2 n=7.
+  [Profile and benchmarks](profiles/2xT10/qwen4-35b-a3b/README.md#nvfp4-kv-capacity-and-throughput)
+- Adds dual RTX 2080 Ti Qwen4-35B-A3B throughput reported by shizhx on
+  v0.3.5-post2. [Community benchmarks](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653)
+
 ## v0.3.5-post2
 
 - Speeds up Qwen4-35B-A3B DFlash2 decode beyond its sliding window. At
@@ -34,6 +42,9 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
   at 4K/128. [2 × T10 profile](profiles/2xT10/qwen4-35b-a3b/README.md)
 - Adds experimental Looped Qwen4 to the Launcher and groups experimental
   presets in a dedicated menu. [Experimental profiles](profiles/experimental/README.md) · [LoopedQwen by Jason Titus](https://github.com/jasontitus/loopedqwen)
+
+Earlier dual RTX 2080 Ti Qwen4 profile validation was provided by Discord
+user `t_h_e_c_h_e_f` and Bilibili user **小田切十三**. [Community benchmark](https://www.bilibili.com/opus/1278196741390204982)
 
 ## v0.3.4-post1
 

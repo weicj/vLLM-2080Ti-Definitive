@@ -102,7 +102,7 @@ struct GatherCtx {
 // Invalid tokens are zero-filled (Triton `other=0.0`); validity is recorded
 // in valid_smem for the softmax mask. Vectorized 16 B accesses require the
 // cache strides to be 16 B multiples (checked host-side).
-template <bool FP8_KV>
+template <int KV_FORMAT>
 __device__ __forceinline__ void gather_kv_tile(const GatherCtx& ctx, int tid) {
     const int n = tid >> 2;
     const int d0 = (tid & 3) * 64;
@@ -132,7 +132,37 @@ __device__ __forceinline__ void gather_kv_tile(const GatherCtx& ctx, int tid) {
         const long long base = (long long)physical_page * ctx.stride_block +
                                (long long)page_offset * ctx.stride_token +
                                (long long)ctx.kv_head * ctx.stride_head;
-        if constexpr (FP8_KV) {
+        if constexpr (KV_FORMAT == 2) {
+            const auto* src = reinterpret_cast<const unsigned char*>(ctx.cache) + base;
+            auto* dst_pairs = reinterpret_cast<half2*>(dst);
+            // E2M1 magnitudes have zero in the low byte of their FP16 encoding.
+            constexpr uint32_t fp16_high_bytes_0_3 = 0x3e3c3800;
+            constexpr uint32_t fp16_high_bytes_4_7 = 0x46444240;
+#pragma unroll
+            for (int vector = 0; vector < 2; ++vector) {
+                const uint4 raw = *reinterpret_cast<const uint4*>(
+                    src + d0 / 2 + vector * 16);
+                const auto* bytes = reinterpret_cast<const unsigned char*>(&raw);
+#pragma unroll
+                for (int group = 0; group < 2; ++group) {
+                    const int scale_group = vector * 2 + group;
+                    const half2 scale = __half2half2(ctx.lut[src[128 + d0 / 16 + scale_group]]);
+#pragma unroll
+                    for (int pair = 0; pair < 8; ++pair) {
+                        const uint32_t packed = bytes[group * 8 + pair];
+                        const uint32_t selector = ((packed & 7) << 4) | ((packed & 0x70) << 8);
+                        const uint32_t magnitude = __byte_perm(
+                            fp16_high_bytes_0_3, fp16_high_bytes_4_7, selector) & 0xff00ff00;
+                        const uint32_t bits = magnitude |
+                            ((packed & 8) << 12) | ((packed & 0x80) << 24);
+                        const __half2_raw unpacked{
+                            static_cast<unsigned short>(bits),
+                            static_cast<unsigned short>(bits >> 16)};
+                        dst_pairs[scale_group * 8 + pair] = __hmul2(scale, half2(unpacked));
+                    }
+                }
+            }
+        } else if constexpr (KV_FORMAT == 1) {
             const unsigned char* src =
                 reinterpret_cast<const unsigned char*>(ctx.cache) + base;
 #pragma unroll
@@ -164,7 +194,7 @@ __device__ __forceinline__ void gather_kv_tile(const GatherCtx& ctx, int tid) {
     }
 }
 
-template <bool FP8_KV, bool RETURN_LSE>
+template <int KV_FORMAT, bool RETURN_LSE>
 __global__ void __launch_bounds__(128, 2)
 qsa_sparse_paged_gqa_splitk_wmma_kernel(
     const half* __restrict__ q,            // [rows, NUM_QUERY_HEADS, 256]
@@ -193,7 +223,7 @@ qsa_sparse_paged_gqa_splitk_wmma_kernel(
     __shared__ __align__(16) half KV_smem[QSA_BLOCK_N][QSA_STRIDE];
     __shared__ __align__(16) float scratch[4][QSA_BLOCK_M][QSA_BLOCK_N];
     __shared__ __align__(16) half P_smem[QSA_BLOCK_M][QSA_BLOCK_N];
-    __shared__ __align__(16) half lut_smem[FP8_KV ? 256 : 1];
+    __shared__ __align__(16) half lut_smem[KV_FORMAT != 0 ? 256 : 1];
     __shared__ float alpha_smem[QSA_BLOCK_M];
     __shared__ float row_max_smem[QSA_BLOCK_M];
     __shared__ float row_norm_smem[QSA_BLOCK_M];
@@ -231,7 +261,7 @@ qsa_sparse_paged_gqa_splitk_wmma_kernel(
             for (int j = 0; j < 16; ++j) Q_smem[m][d0 + j] = zero;
         }
     }
-    if constexpr (FP8_KV) {
+    if constexpr (KV_FORMAT != 0) {
 #pragma unroll
         for (int i = tid; i < 256; i += 128) lut_smem[i] = lut[i];
     }
@@ -259,7 +289,7 @@ qsa_sparse_paged_gqa_splitk_wmma_kernel(
                           tile, TOPK, PAGE_SIZE, PAGE_TABLE_WIDTH,
                           num_cache_blocks, stride_k_block, stride_k_token,
                           stride_k_head, kv_head, safe_request, valid_request};
-            gather_kv_tile<FP8_KV>(ctx, tid);
+            gather_kv_tile<KV_FORMAT>(ctx, tid);
         }
         __syncthreads();
 
@@ -300,7 +330,7 @@ qsa_sparse_paged_gqa_splitk_wmma_kernel(
                           tile, TOPK, PAGE_SIZE, PAGE_TABLE_WIDTH,
                           num_cache_blocks, stride_v_block, stride_v_token,
                           stride_v_head, kv_head, safe_request, valid_request};
-            gather_kv_tile<FP8_KV>(ctx, tid);
+            gather_kv_tile<KV_FORMAT>(ctx, tid);
         }
         __syncthreads();
 
@@ -438,12 +468,15 @@ void qsa_attn_wmma_launch(
     const int64_t rows = q.size(0);
     const int64_t heads = q.size(1);
     const int64_t kv_heads = k_cache.size(2);
-    TORCH_CHECK(k_cache.size(3) == QSA_HEAD_DIM, "cache head dim must be 256");
+    const bool nvfp4_bytes = k_cache.size(3) == QSA_HEAD_DIM / 2 + QSA_HEAD_DIM / 16;
+    TORCH_CHECK(k_cache.size(3) == QSA_HEAD_DIM || nvfp4_bytes,
+                "cache head width must be 256 or 144 (NVFP4)");
     TORCH_CHECK(kv_heads > 0 && heads % kv_heads == 0, "invalid grouped-query heads");
     const int64_t group_size = heads / kv_heads;
     TORCH_CHECK(group_size <= QSA_BLOCK_M, "GROUP_SIZE must be <= 8");
-    const bool fp8_bytes = k_cache.scalar_type() == at::kByte;
-    TORCH_CHECK(fp8_bytes || k_cache.scalar_type() == at::kHalf,
+    const bool packed = k_cache.scalar_type() == at::kByte;
+    TORCH_CHECK(!nvfp4_bytes || packed, "NVFP4 requires a byte cache");
+    TORCH_CHECK(packed || k_cache.scalar_type() == at::kHalf,
                 "KV cache must be uint8 (fp8 bytes) or fp16");
     TORCH_CHECK(v_cache.scalar_type() == k_cache.scalar_type(), "K/V dtype mismatch");
     TORCH_CHECK(indices.scalar_type() == at::kInt && indices.dim() == 2 &&
@@ -460,10 +493,10 @@ void qsa_attn_wmma_launch(
     TORCH_CHECK(return_lse ? output.scalar_type() == at::kFloat
                            : output.scalar_type() == at::kHalf,
                 "output dtype must be fp32 with return_lse else fp16");
-    TORCH_CHECK(!fp8_bytes ||
+    TORCH_CHECK(!packed ||
                     (lut.defined() && lut.scalar_type() == at::kHalf &&
                      lut.numel() == 256),
-                "fp8 path requires a 256-entry half LUT");
+                "packed KV paths require a 256-entry half LUT");
     TORCH_CHECK(q.stride(2) == 1 && k_cache.stride(3) == 1 && v_cache.stride(3) == 1 &&
                     indices.stride(1) == 1 && block_table.stride(1) == 1 &&
                     token_to_req.stride(0) == 1 && output.stride(2) == 1,
@@ -524,16 +557,20 @@ void qsa_attn_wmma_launch(
             static_cast<int>(heads), static_cast<int>(num_splits), num_tiles)
 
     if (return_lse) {
-        if (fp8_bytes) {
-            QSA_LAUNCH(true, true);
+        if (nvfp4_bytes) {
+            QSA_LAUNCH(2, true);
+        } else if (packed) {
+            QSA_LAUNCH(1, true);
         } else {
-            QSA_LAUNCH(false, true);
+            QSA_LAUNCH(0, true);
         }
     } else {
-        if (fp8_bytes) {
-            QSA_LAUNCH(true, false);
+        if (nvfp4_bytes) {
+            QSA_LAUNCH(2, false);
+        } else if (packed) {
+            QSA_LAUNCH(1, false);
         } else {
-            QSA_LAUNCH(false, false);
+            QSA_LAUNCH(0, false);
         }
     }
 #undef QSA_LAUNCH
