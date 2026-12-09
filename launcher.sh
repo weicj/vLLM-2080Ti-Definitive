@@ -5167,8 +5167,9 @@ build_args() {
           ( ( "$TP_SIZE" == 4 &&
               ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) ||
             ( "$TP_SIZE" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
-              "$QUANTIZATION" == compressed-tensors && "$MODEL_VARIANT" == w4a16 &&
-              "$qwen4_profile" == "$PROFILE_DIR"/2xT10/qwen4-35b-a3b/int4/* ) ) &&
+              ( "$QUANTIZATION" == modelopt_mixed ||
+                ( "$QUANTIZATION" == compressed-tensors && "$MODEL_VARIANT" == w4a16 &&
+                  "$qwen4_profile" == "$PROFILE_DIR"/2xT10/qwen4-35b-a3b/int4/* ) ) ) ) &&
           "${NCCL_P2P_DISABLE:-0}" != 1 &&
           "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
           "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
