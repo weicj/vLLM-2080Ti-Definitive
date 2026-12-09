@@ -1,0 +1,21 @@
+# Preserve the parameter dtype before Marlin prepares ModelOpt FP8 scales.
+# Per-channel fix by cghgoe in vLLM-2080Ti-Definitive PR #290.
+# The block-scale case is also addressed in upstream vLLM PR #59516.
+--- a/vllm/model_executor/layers/quantization/modelopt.py
++++ b/vllm/model_executor/layers/quantization/modelopt.py
+@@ -2345,6 +2345,7 @@
+             input_dim=1,
+             output_dim=0,
+         )
++        layer.orig_dtype = shapes.params_dtype
+         self.register_params(
+             layer,
+             "weight_scale",
+@@ -2398,6 +2399,7 @@
+             output_dim=0,
+         )
+         ob, ib = cdiv(out, 128), in_ // 128
++        layer.orig_dtype = shapes.params_dtype
+         self.register_params(
+             layer,
+             "weight_scale",
