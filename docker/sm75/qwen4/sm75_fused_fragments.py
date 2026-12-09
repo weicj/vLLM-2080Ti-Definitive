@@ -1,50 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""SM75 pure-lossless fragment fusions (Qwen4-SM75 fork).
+"""Opt-in SM75 packing kernels for Qwen4 GDN.
 
-Fuses hot, low-risk kernel clusters identified in CUPTI decode traces
-(2x RTX 2080 Ti, TP2) into single vectorized Triton
-launches.  Every kernel here is *pure lossless*: it replaces one or more
-PyTorch elementwise/copy/gemv launches with a single kernel computing the
-same values (fp32 accumulation where the reference upcasts internally).
+The QKV kernel replaces split, reshape, and concatenation with one
+Triton launch that writes the same packed Q, K, and V blocks. The gating
+kernel packs both strided gate vectors into contiguous buffers in one
+launch. Both kernels preserve the source values and support CUDA Graph
+capture.
 
-Fusions
--------
-1. Shared-expert gate (Qwen2MoeMLP.forward, 40 layers):
-   ``out = F.sigmoid(self.expert_gate(x)[0]) * out``
-   currently costs a cuBLAS gemv (dot_kernel + reduce_1Block), a sigmoid
-   kernel and a slow non-vectorized broadcast MulFunctor (~19 us/layer).
-   ``sm75_fused_gate_gemv_mul`` computes gemv + sigmoid + broadcast-mul in
-   one launch.  ``sm75_fused_gate_mul`` is the fallback when the gate
-   weight is not directly accessible (keeps the cuBLAS gemv, fuses
-   sigmoid + mul).
-
-2. GDN ``rearrange_mixed_qkv`` (30 layers):
-   ``torch.split`` + 3x ``reshape(-1)`` copies + ``torch.cat`` currently
-   costs 4 kernels (~9.6 us/layer) and copies every element twice.
-   ``sm75_packed_qkv_split`` writes the packed [q-block | k-block |
-   v-block] buffer in a single launch.
-
-3. GDN decode gating vectors (30 layers):
-   ``fused_sigmoid_gating_delta_rule_update`` calls ``a.contiguous()`` and
-   ``b.contiguous()`` on strided chunk views (2 kernels, ~4.9 us/layer).
-   ``sm75_pack_ba`` materializes both contiguous copies in one launch;
-   the wrapper's subsequent ``.contiguous()`` calls become no-ops.
-
-All kernels are CUDA-graph safe: no host synchronization, no dynamic
-allocation inside the launch, no autotune, fixed block sizes.  They are
-dtype-generic (fp16/bf16/fp32) and shape-generic (dims are runtime
-arguments; only block sizes are constexpr).
-
-Activation
-----------
-Set ``VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1`` on SM75 to enable the fusions.  Callers must keep an eager fallback for any input
-the fused helper rejects (the helpers themselves raise on unsupported
-inputs only when invoked directly; the model code checks first).
-
-Deployment note: only the GDN fusions (2) and (3) are wired into
-``qwen_gdn_linear_attn.py``; the shared-expert gate fusions (1) stay
-dormant helpers here.
+Set ``VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1`` to enable both kernels on SM75.
+The model uses the existing PyTorch operations for unsupported inputs.
 """
 from __future__ import annotations
 

@@ -2,6 +2,19 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5-post2
+
+- Speeds up Qwen4-35B-A3B DFlash2 decode beyond its sliding window. At
+  32K/512, single-stream decode rises from 316 to 350 tok/s with FP8 and
+  from 322 to 360 tok/s with NVFP4 on 4 × T10. On 2 × T10, AutoRound INT4
+  rises from 323 to 356 tok/s. Four-card dual-stream decode rises by
+  8–9% across both weight formats at 32K/512. [#291](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/291)
+- Enables the tuned Qwen4 prefill path for eligible NVFP4 TP2 setups.
+  On 2 × T10, prefill rises from 2,621 to 5,206 tok/s at 4K/128 and
+  from 2,440 to 4,158 tok/s at 32K/512. [#294](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/294)
+- Repairs SM75 ModelOpt FP8 weight loading and adds opt-in GDN packing
+  kernels. Thanks to @cghgoe for the fixes and optimizations. [#290](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/290) · [#293](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/293)
+
 ## v0.3.5-post1
 
 - Fixes an SM75 NVFP4 Marlin MoE overflow by applying the global scale and
