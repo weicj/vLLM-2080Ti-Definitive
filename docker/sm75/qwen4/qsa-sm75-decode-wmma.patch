@@ -1,7 +1,7 @@
 --- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
 +++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
 @@ -642,34 +642,49 @@
- 
+
      columns = page_table.shape[1] * k_cache.shape[1]
      logits = torch.empty((q.shape[0], columns), dtype=torch.float32, device=q.device)
 -    tiles_per_program = _decode_tiles_per_program(num_requests, columns)
