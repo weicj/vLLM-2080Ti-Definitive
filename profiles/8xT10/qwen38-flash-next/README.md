@@ -8,7 +8,16 @@ Each T10 has 16 GiB. Select TP8 × PP1 in the launcher. The text and image profi
 
 | Profile | Context | Startup GPU KV tokens | Benchmark concurrency | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [DFlash2 FP8, three text and image slots](nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 1 | 2281.28 / 263.47 | 1744.94 / 242.81 |
-| [DFlash2 FP8, three text and image slots](nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 3 | 2174.59 / 504.40 | 1715.48 / 443.02 |
+| [DFlash2 with FP8 KV, three text and image slots](nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 1 | 3080.72 / 257.24 | 2292.20 / 233.78 |
+| [DFlash2 with FP8 KV, three text and image slots](nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 3 | 2848.51 / 498.36 | 2245.93 / 445.77 |
 
-Measured on the v0.3.1 Docker runtime with vLLM v0.34.0 and CUDA 13.0. Both concurrency levels used the same profile and text requests that continue the launcher's repeated `1 2 3 4` sequence. All outputs matched the expected token IDs. Throughput is in tok/s. For three simultaneous requests, prefill ends at the last first token and decode uses the shared decode window. At each concurrency, 4K/128 reports the median of three runs and 32K/512 reports one run. Context is the startup capacity.
+Measured on a Docker image built from v0.3.5-post2 (vLLM v0.34.0, CUDA 13.0) with SM75 GDN and paged QSA optimizations enabled. To reproduce the settings, export these values before starting the launcher in fast mode and pass them through to Docker.
+
+```bash
+export VLLM_QWEN4_SM75_TUNING=1
+export VLLM_QWEN4_SM75_GDN_WARPS=2
+export VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1
+export VLLM_SM75_QSA_ATTN_CUDA=1
+```
+
+The GPU KV pool reports 720,000 tokens at startup with CPU and SSD KV offload disabled. The throughput runs used the launcher's repeated `1 2 3 4` sequence and verified all output token IDs. Throughput is in tok/s. For three simultaneous requests, prefill ends at the last first token and decode uses the shared decode window. At each concurrency, 4K/128 reports the median of three runs and 32K/512 reports one run.

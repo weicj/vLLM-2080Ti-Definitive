@@ -107,8 +107,10 @@ T10 results use the v0.3.5 candidate runtime. See the four-card profile guide fo
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 2281 / 263 | 1744 / 242 |
-| 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2174 / 504 | 1715 / 443 |
+| 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
+| 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
+
+[Profile and benchmark settings](profiles/8xT10/qwen38-flash-next/README.md)
 
 </details>
 

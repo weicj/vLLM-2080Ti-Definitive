@@ -8,7 +8,16 @@ T10 单卡 16 GiB。在 Launcher 选择 TP8 × PP1。图文 Profile 采用 DCP=2
 
 | Profile | 上下文 | 启动 GPU KV token 数 | 测速并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [DFlash2 FP8，三路图文](nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 1 | 2281.28 / 263.47 | 1744.94 / 242.81 |
-| [DFlash2 FP8，三路图文](nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 3 | 2174.59 / 504.40 | 1715.48 / 443.02 |
+| [DFlash2 + FP8 KV，三路图文](nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 1 | 3080.72 / 257.24 | 2292.20 / 233.78 |
+| [DFlash2 + FP8 KV，三路图文](nvfp4/dflash2-fp8kv-3x240K-text-image.env) | 3 × 240,000 | 720,000 | 3 | 2848.51 / 498.36 | 2245.93 / 445.77 |
 
-使用基于 vLLM v0.34.0 和 CUDA 13.0 的 v0.3.1 Docker 运行时测试。两个并发档使用同一个 Profile 和 Launcher 的纯文本重复序列 `1 2 3 4`，输出均通过逐 token 校验。吞吐单位为 tok/s。三路同时发起时，预填充计至最后一路首 token，解码统计共同解码窗口。每个并发档的 4K/128 取三轮中位数，32K/512 测一轮。上下文来自启动容量。
+使用从 v0.3.5-post2 构建的 Docker 镜像复测，基线为 vLLM v0.34.0、CUDA 13.0，启用了 SM75 GDN 和分页 QSA 优化。复测时请在以 fast 模式启动 Launcher 前导出以下变量，并确保 Docker 进程继承这些变量。
+
+```bash
+export VLLM_QWEN4_SM75_TUNING=1
+export VLLM_QWEN4_SM75_GDN_WARPS=2
+export VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1
+export VLLM_SM75_QSA_ATTN_CUDA=1
+```
+
+启动时 GPU KV 池报告 720,000 token，CPU 和 SSD KV 回落均关闭。吞吐测试使用 Launcher 的纯文本重复序列 `1 2 3 4`，输出均通过逐 token 校验。吞吐单位为 tok/s。三路同时发起时，预填充计至最后一路首 token，解码统计共同解码窗口。每个并发档的 4K/128 取三轮中位数，32K/512 测一轮。
