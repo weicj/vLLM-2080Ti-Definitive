@@ -18,7 +18,7 @@
 @@ -1408,11 +1413,25 @@
          k_dim = self.key_dim // self.tp_size
          v_dim = self.value_dim // self.tp_size
- 
+
 -        query, key, value = torch.split(mixed_qkv, [q_dim, k_dim, v_dim], dim=-1)
 -
 -        fused = torch.cat(
@@ -43,11 +43,11 @@
 +            fused = torch.cat(
 +                [query.reshape(-1), key.reshape(-1), value.reshape(-1)], dim=0
 +            )
- 
+
          q_size = seq_len * q_dim
          k_size = seq_len * k_dim
 @@ -2161,6 +2180,19 @@
- 
+
          # 2.1: Process the multi-query part
          if spec_sequence_masks is not None:
 +            # SM75: materialize the strided b/a chunk views with a
