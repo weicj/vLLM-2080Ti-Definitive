@@ -8,18 +8,20 @@
 
 | Profile | 上下文 | 输入 | 启动 KV 容量 (token) | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | ---: | --- | ---: | ---: | ---: |
-| [AutoRound INT4](int4/dflash2-fp8kv-1x420K-text-image.env) | 1 × 420,000 | 图文 | 423,652 | 4985.48 / 360.78 | 4019.91 / 324.88 |
-| [NVFP4 权重与 NVFP4 KV](nvfp4/dflash2-nvfp4kv-1x208K-text-image.env) | 1 × 208,896 | 图文 | 208,896 | 5018 / 309 | 4448 / 304 |
+| [AutoRound INT4](int4/dflash2-fp8kv-1x420K-text-image.env) | 1 × 420,000 | 图文 | 440,086 | 5396.99 / 363.72 | 4237.53 / 356.92 |
+| [NVFP4 权重与 NVFP4 KV](nvfp4/dflash2-nvfp4kv-1x208K-text-image.env) | 1 × 208,896 | 图文 | 208,896 | 5334.73 / 312.50 | 4683.23 / 308.00 |
 
-实测环境为 2 × T10 16 GiB、同一 PCIe 交换芯片内 P2P，v0.3.5 候选运行时基于官方 vLLM v0.34.0 Docker 镜像。此档使用 DFlash2（n=7）、主模型 FP8 KV、草稿 FP16 KV、Marlin、内存 Engram 和 FULL decode CUDA Graph。Fast 模式的预填充启用 HC 序列并行和优化后的稀疏注意力。Prefill 批次为 4,096 tokens，显存利用率为 0.9685。吞吐取三轮 4K/128 和四轮 32K/512 的中位数。
+两档均使用 v0.3.5-post4，在同一 PCIe 交换芯片下的 2 × T10 16 GiB 上实测。实测开启 P2P、DFlash2 n=7、FP16 草稿 KV、内存 Engram 和 FULL decode CUDA Graph。AutoRound INT4 使用 FP8 主 KV 和 4,096 token 分块，NVFP4 KV 档使用 2,048 token 分块。
 
-图像处理器将每张图限制在 1,048,576 像素以内。AutoRound INT4 通过 480 × 480 图像问答。纯文本续写按表中路数并发，4K/128 取三轮中位数，32K/512 测一轮。并发解码统计共同解码窗口内的总吞吐。上下文容量由启动时的 KV 池确认。
+两档均通过图像问答。吞吐采用高接受率的合成文本续写，4K/128 为三次中位数，32K/512 为预热后一次。容量来自启动日志。
 
-双路 200K 候选档在 0.97 显存利用率下获得 398,437 个启动 KV tokens，低于双路需要的 400,000。
+此前 v0.3.5 的双路 200K 测试在 0.97 显存利用率下获得 398,437 个启动 KV tokens，低于双路需要的 400,000。
 
 ## NVFP4 KV 容量与吞吐
 
-该档使用 TP2、DCP1、Marlin、FP16 计算、DFlash2 n=7 和 FULL Decode CUDA Graph。主模型长程 QSA 的 K/V 使用 E2M1 数据，每 16 个元素共用一个 E4M3 scale。每个 256 维向量占 144 字节，数据体积比 FP8 小 43.75%。草稿模型的 KV 使用 FP16。
+以下 FP8 KV 对照和近满窗图文验证来自 v0.3.5-post3 的 Marlin 运行时。
+
+该档使用 TP2、DCP1、FP16 计算、DFlash2 n=7 和 FULL Decode CUDA Graph。主模型长程 QSA 的 K/V 使用 E2M1 数据，每 16 个元素共用一个 E4M3 scale。每个 256 维向量占 144 字节，数据体积比 FP8 小 43.75%。草稿模型的 KV 使用 FP16。
 
 KV 常驻显存，实测时 Engram 放在主存。每条请求支持一张图片，图像处理上限为 50,176 像素，独立 KV 池使用时关闭前缀缓存。208,896 token 窗口包含输入和生成。
 

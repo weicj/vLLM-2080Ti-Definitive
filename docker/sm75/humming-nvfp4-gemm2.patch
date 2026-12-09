@@ -1,0 +1,38 @@
+--- a/humming/config/config.py
++++ b/humming/config/config.py
+@@ -47,6 +47,8 @@
+     bs_dtype: dtypes.DataType | None = None
+     as_dtype: dtypes.DataType | None = None
+     input_quant_mode: InputQuantizationMode | str | None = None
++    # SM75 indexed NVFP4 GEMM2 can reuse AS2 for one FP32 scale per route.
++    use_routed_output_scale: bool = False
+
+     # quant param config
+     input_scale_group_size: int = 0
+@@ -350,7 +352,13 @@
+         has_e0m3_operand = dtypes.float4e0m3 in (self.a_dtype, self.b_dtype)
+         if self.sm_version // 10 in (10, 11) and self.use_block_scaled_mma and has_e0m3_operand:
+             assert self.mma_scale_group_size == 16, "E0M3 UMMA requires scale group size 16"
+-        if self.has_input_scale_2:
++        if self.use_routed_output_scale:
++            assert self.sm_version == 75 and self.a_dtype == self.c_dtype == dtypes.float16
++            assert self.b_dtype == dtypes.float4e2m1 and self.weight_scale_group_size == 16
++            assert self.has_tensor_weight_scale and not self.has_bias and not self.has_input_scale
++            self.has_input_scale_2 = True
++            self.is_token_input_scale_2 = True
++        elif self.has_input_scale_2:
+             assert self.use_block_scaled_mma, f"{self.input_quant_mode.value} requires block-scaled MMA"
+         if self.use_block_scaled_mma and self.is_group_weight_scale and self.input_scale_group_size > 0:
+             assert self.input_scale_group_size == self.weight_scale_group_size
+--- a/humming/kernel/humming.py
++++ b/humming/kernel/humming.py
+@@ -611,6 +611,9 @@
+             assert self.warp_shape[2] == self.block_shape[2], (
+                 "batch-invariant kernels require warp_shape_k == block_shape_k"
+             )
++        if self.use_routed_output_scale:
++            assert self.is_indexed_gemm and not self.use_f16_accum
++            assert not self.use_stream_k, "routed output scaling requires a complete FP32 tile"
+         if self.use_warp_spec:
+             assert self.num_math_threads % 128 == 0
+         is_channel_weight_scale = self.is_channel_weight_scale

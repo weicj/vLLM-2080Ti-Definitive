@@ -18,13 +18,19 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.5-post3` on branch `0.3.x`, based on the official
+Current version is `v0.3.5-post4` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
 and hardware profiles.
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
+
+The Launcher prefers Humming on SM75 for Qwen4-35B-A3B, Qwen3.8-27B,
+and Qwen3.6-35B-A3B. Kernel selection falls back per layer when a weight
+format or shape is unsupported. On SM75, Humming's indexed NVFP4 expert
+kernel applies routing weights in FP32 before writing its FP16 results.
+Set `VLLM_SM75_PREFER_HUMMING=0` to restore the previous selection.
 
 Release history: [CHANGELOG.md](CHANGELOG.md)
 
@@ -57,13 +63,13 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
-**December 7 update** · v0.3.5 · Test with FP8 checkpoint on 4 × T10
+**December 10 update** · v0.3.5-post4 · 4 × T10 · FP8 weights
 
-- **Larger context** · Single-stream startup KV 424,307 → 872,261 tokens (+105.6%).
-- **Faster prefill** · Single-stream 4K/128 prefill 3,058 → 6,739 tok/s (+120.4%).
-- **Faster decode** · Single-stream 4K/128 decode 273 → 360 tok/s (+31.5%).
-- **Steadier long-context throughput** · At 100K/512 vs. 4K/128, the single-stream throughput drop narrowed from 26.8% to 17.3% for prefill and from 16.3% to 15.3% for decode.
-- **Higher concurrent throughput** · Three-stream 4K/128 aggregate prefill 4,032 → 5,922 tok/s (+46.9%).
+- **Larger context** · Single-stream startup KV 424,307 → 868,214 tokens (+104.6%).
+- **Faster prefill** · Single-stream 4K/128 prefill 3,058 → 7,080 tok/s (+131.5%).
+- **Faster decode** · Single-stream 4K/128 decode 273 → 366 tok/s (+34.1%).
+- **Long-context throughput** · Single-stream 100K/512 reached 5,787 / 338 tok/s, down 18.3% for prefill and 7.8% for decode from 4K/128.
+- **Higher concurrent throughput** · Three-stream 4K/128 aggregate prefill 4,032 → 6,030 tok/s (+49.5%).
 
 <details>
 <summary>View benchmark results</summary>
@@ -71,22 +77,22 @@ per GPU and the number of cards.
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [5937 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) | [5354 / 432](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) |
-| 2 x T10 16G | INT4 | **1 x 420K** | 1 | 4985 / 360 | 4019 / 324 |
-| 2 x T10 16G | _NVFP4_<sup>&#42;</sup> | **1 x 208K** | 1 | 5018 / 309 | 4448 / 304 |
-| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6352 / 365 | 5447 / 326 |
-| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5417 / 645 | 4657 / 569 |
-| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4548 / 784 | 3977 / 645 |
-| 4 x T10 16G | FP8 | **1 x 850K** | 1 | 6739 / 359 | 5727 / 320 |
-| 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6079 / 578 | 5810 / 538 |
-| 4 x T10 16G | FP8 | **3 x 200K** | 3 | 5921 / 723 | 5817 / 691 |
+| 2 x T10 16G | INT4 | **1 x 420K** | 1 | 5396 / 363 | 4237 / 356 |
+| 2 x T10 16G | _NVFP4_<sup>&#42;</sup> | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
+| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
+| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
+| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
+| 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
+| 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
+| 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
 
-· **Runtime** · The 2 × T10 NVFP4 row uses v0.3.5-post3. The 2 × 2080 Ti community results use v0.3.5-post2. Other rows use the v0.3.5 candidate runtime.
+· **Test versions** · T10 results use v0.3.5-post4. The 2 × 2080 Ti community results use v0.3.5-post2.
 
 · **KV and inputs** · The \* marks NVFP4 KV. The other rows use FP8 KV. All profiles enable text and image input. Throughput tests use text prompts.
 
 · **Speculative decoding** · Tests enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. Decode throughput in real tasks depends on draft acceptance.
 
-· **Throughput** · Throughput is prefill / decode in tok/s. On T10, each request uses the input and output token counts in the column headers. Prefill divides total input tokens by the time from first dispatch until every request receives its first token. Concurrent decode reports aggregate throughput over the shared decode window.
+· **Throughput** · Throughput is prefill / decode in tok/s. On T10, each request uses the input and output token counts in the column headers. Single-stream results use engine timings. Concurrent prefill divides total input tokens by the time from first dispatch until every request receives its first token. Concurrent decode reports aggregate throughput over the shared decode window.
 
 **Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
 

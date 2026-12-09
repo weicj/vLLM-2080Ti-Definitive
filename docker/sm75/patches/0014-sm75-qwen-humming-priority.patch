@@ -1,0 +1,37 @@
+--- a/vllm/envs.py
++++ b/vllm/envs.py
+@@ -196,6 +196,7 @@
+     VLLM_MARLIN_USE_ATOMIC_ADD: bool = False
+     VLLM_HUMMING_ONLINE_QUANT_CONFIG: dict[str, Any] | None = None
+     VLLM_HUMMING_INPUT_QUANT_CONFIG: dict[str, Any] | None = None
++    VLLM_SM75_PREFER_HUMMING: bool = False
+     VLLM_HUMMING_USE_F16_ACCUM: bool = False
+     VLLM_HUMMING_MOE_GEMM_TYPE: Literal["indexed", "grouped", "auto"] | None = None
+     VLLM_B12X_MOE_FP4_FORCE_A16: bool = False
+@@ -1647,6 +1648,10 @@
+     "VLLM_HUMMING_INPUT_QUANT_CONFIG": lambda: maybe_convert_json_str_or_file(
+         os.environ.get("VLLM_HUMMING_INPUT_QUANT_CONFIG", None)
+     ),
++    # Prefer Humming on SM75 for the Qwen routes selected by the fork launcher.
++    "VLLM_SM75_PREFER_HUMMING": lambda: maybe_convert_bool(
++        os.environ.get("VLLM_SM75_PREFER_HUMMING", "0")
++    ),
+     # Whether to use fp16 accumulator mma
+     "VLLM_HUMMING_USE_F16_ACCUM": lambda: maybe_convert_bool(
+         os.environ.get("VLLM_HUMMING_USE_F16_ACCUM", "0")
+--- a/vllm/model_executor/layers/quantization/utils/humming/priority.py
++++ b/vllm/model_executor/layers/quantization/utils/humming/priority.py
+@@ -20,7 +20,13 @@
+         if current_platform.is_cuda():
+             cc = current_platform.get_device_capability()
+             compute_capability = cc.to_int() if cc is not None else None
++    if compute_capability == 75:
++        from vllm import envs
++        from vllm.utils.import_utils import has_humming
++
++        return envs.VLLM_SM75_PREFER_HUMMING and has_humming()
++
+     return compute_capability in _HUMMING_PREFERRED_CAPABILITIES
+
+
+ def prioritize_humming(

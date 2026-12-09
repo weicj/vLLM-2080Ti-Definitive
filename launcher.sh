@@ -5121,6 +5121,15 @@ set_sm75_runtime_env() {
   fi
 }
 
+qwen_sm75_prefers_humming() {
+  case "$MODEL_FAMILY" in
+    qwen4_moe|qwen35|qwen35moe)
+      [[ "${VLLM_SM75_PREFER_HUMMING:-1}" != 0 ]] && is_on_sm75_gpu_set 2>/dev/null
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 build_args() {
   local host_arg=$1
   local custom_all_reduce_mode dtype=half
@@ -5158,9 +5167,16 @@ build_args() {
       VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
     fi
   fi
+  QWEN_SM75_PREFER_HUMMING=0
+  if qwen_sm75_prefers_humming; then
+    QWEN_SM75_PREFER_HUMMING=1
+  fi
   QWEN4_SM75_TUNING=0
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
-    VLLM_ARGS+=(--trust-remote-code --moe-backend marlin --kernel-config.enable_jit_warmup=false)
+    VLLM_ARGS+=(--trust-remote-code --kernel-config.enable_jit_warmup=false)
+    if [[ "$QWEN_SM75_PREFER_HUMMING" == 0 ]]; then
+      VLLM_ARGS+=(--moe-backend marlin)
+    fi
     local qwen4_profile
     qwen4_profile=$(resolve_profile_file) || qwen4_profile=""
     if [[ "$MODE" == fast && "${PP_SIZE:-1}" == 1 &&
@@ -6581,6 +6597,7 @@ Launch summary:
   Served name:          $SERVED_NAME
   Model architecture:   $MODEL_FAMILY
   vLLM --quantization:  ${QUANTIZATION:-auto}
+  SM75 prefer Humming: $(qwen_sm75_prefers_humming && printf enabled || printf disabled)
   W/A type:             $(guess_precision_scheme "$MODEL_DIR" "${QUANTIZATION:-}")
   GPU devices:          ${GPU_DEVICES:-$(detect_default_gpu_devices)}
   Parallel layout:      TP${TP_SIZE} x PP${PP_SIZE:-1}

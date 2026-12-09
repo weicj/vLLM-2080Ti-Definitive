@@ -8,18 +8,20 @@ Weights [AutoRound INT4 W4A16](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-
 
 | Profile | Context | Inputs | Startup GPU KV tokens | 4K/128 Throughput | 32K/512 Throughput |
 | --- | ---: | --- | ---: | ---: | ---: |
-| [AutoRound INT4](int4/dflash2-fp8kv-1x420K-text-image.env) | 1 × 420,000 | text+image | 423,652 | 4985.48 / 360.78 | 4019.91 / 324.88 |
-| [NVFP4 weights with NVFP4 KV](nvfp4/dflash2-nvfp4kv-1x208K-text-image.env) | 1 × 208,896 | text+image | 208,896 | 5018 / 309 | 4448 / 304 |
+| [AutoRound INT4](int4/dflash2-fp8kv-1x420K-text-image.env) | 1 × 420,000 | text+image | 440,086 | 5396.99 / 363.72 | 4237.53 / 356.92 |
+| [NVFP4 weights with NVFP4 KV](nvfp4/dflash2-nvfp4kv-1x208K-text-image.env) | 1 × 208,896 | text+image | 208,896 | 5334.73 / 312.50 | 4683.23 / 308.00 |
 
-Tested with 2 × T10 16 GiB, PCIe P2P under one switch, and the v0.3.5 candidate runtime based on the official vLLM v0.34.0 Docker image. This profile uses DFlash2 (n=7), FP8 target KV, FP16 draft KV, Marlin, RAM Engram, and FULL decode CUDA Graph. Fast mode enables HC sequence parallelism and optimized sparse attention for prefill. The prefill batch is 4,096 tokens, with 0.9685 GPU utilization. Throughput is the median of three 4K/128 runs and four 32K/512 runs.
+Both profiles were tested on v0.3.5-post4 with 2 × T10 16 GiB under one PCIe switch. Tests use P2P, DFlash2 n=7, FP16 draft KV, RAM Engram, and FULL decode CUDA Graph. AutoRound INT4 uses FP8 target KV and 4,096-token chunks. The NVFP4 KV profile uses 2,048-token chunks.
 
-The image processor caps each image at 1,048,576 pixels. Image QA passed separately with 480 × 480 source images. Text continuation tests run at the listed concurrency, with a three-run median for 4K/128 and one run for 32K/512. Concurrent decode throughput is the total across the shared decode window. Context capacity comes from the startup KV pool.
+Both profiles passed image QA. Throughput uses high-acceptance synthetic text continuation, with a median of three 4K/128 runs and one warmed 32K/512 run. The KV capacity comes from the startup logs.
 
-The dual 200K candidate reported 398,437 startup KV tokens at 0.97 GPU utilization. Two 200K requests require 400,000.
+The earlier v0.3.5 dual-stream 200K test reported 398,437 startup KV tokens at 0.97 GPU utilization. Two 200K requests require 400,000.
 
 ## NVFP4 KV capacity and throughput
 
-This profile uses TP2, DCP1, Marlin, FP16 compute, DFlash2 n=7, and FULL decode CUDA Graph. The target's long-range QSA K/V uses E2M1 values and an E4M3 scale per 16 elements. Each 256-element vector occupies 144 bytes, 43.75% less than with FP8 data. The draft uses FP16 KV.
+The FP8 KV control and near-full-window image test below used the v0.3.5-post3 Marlin runtime.
+
+This profile uses TP2, DCP1, FP16 compute, DFlash2 n=7, and FULL decode CUDA Graph. The target's long-range QSA K/V uses E2M1 values and an E4M3 scale per 16 elements. Each 256-element vector occupies 144 bytes, 43.75% less than with FP8 data. The draft uses FP16 KV.
 
 The Profile keeps KV on the GPU and uses RAM for Engram in the tested configuration. It allows one image per request, caps the image processor at 50,176 pixels, and disables prefix caching for independent KV pools. A 208,896-token window includes both input and generation.
 

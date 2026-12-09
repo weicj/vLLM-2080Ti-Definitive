@@ -1,0 +1,182 @@
+--- a/vllm/model_executor/layers/fused_moe/moe_fused_mul_sum.py
++++ b/vllm/model_executor/layers/fused_moe/moe_fused_mul_sum.py
+@@ -19,6 +19,7 @@
+     has_topk_ids: tl.constexpr,
+     has_expert_map: tl.constexpr,
+     has_num_valid: tl.constexpr,
++    already_weighted: tl.constexpr,
+     top_k: tl.constexpr,
+     hidden_size: tl.constexpr,
+     BLOCK_K: tl.constexpr,
+@@ -49,14 +50,16 @@
+                 local_id = tl.load(expert_map_ptr + tl.where(valid, id_val, 0))
+                 take = valid & (local_id >= 0)
+             takes += (take,)  # type: ignore[assignment]
+-            weights += (tl.load(w_row + n).to(tl.float32),)  # type: ignore[assignment]
++            if not already_weighted:
++                weights += (tl.load(w_row + n).to(tl.float32),)  # type: ignore[assignment]
+         # All-padding rows early-return untouched (decode contract past num_recv).
+         if any_valid == 0:
+             return
+     else:
+         for n in tl.static_range(top_k):
+             takes += (True,)  # type: ignore[assignment]
+-            weights += (tl.load(w_row + n).to(tl.float32),)  # type: ignore[assignment]
++            if not already_weighted:
++                weights += (tl.load(w_row + n).to(tl.float32),)  # type: ignore[assignment]
+
+     n_tiles: tl.constexpr = (hidden_size + BLOCK_K - 1) // BLOCK_K
+     a_row = inputs_ptr + pid_m.to(tl.int64) * stride_m
+@@ -69,7 +72,10 @@
+         for n in tl.static_range(top_k):
+             if takes[n]:
+                 a = tl.load(a_row + n * hidden_size + offs_k, mask=kmask, other=0.0)
+-                acc += a.to(tl.float32) * weights[n]
++                if already_weighted:
++                    acc += a.to(tl.float32)
++                else:
++                    acc += a.to(tl.float32) * weights[n]
+         tl.store(out_row + offs_k, acc.to(outputs_ptr.dtype.element_ty), mask=kmask)
+
+
+@@ -99,6 +105,8 @@
+     topk_ids: torch.Tensor | None = None,
+     expert_map: torch.Tensor | None = None,
+     num_valid_tokens: torch.Tensor | None = None,
++    *,
++    already_weighted: bool = False,
+ ) -> torch.Tensor:
+     """Fused kernel for MoE (Mixture of Experts) to perform weighted summation
+     of expert outputs.
+@@ -125,6 +133,8 @@
+             provided, rows past it are left untouched, so the static cudagraph
+             grid never sums stale padding rows. Pass the token count, not
+             token*top_k.
++
++        already_weighted: Inputs already include the route weights.
+
+     Returns:
+         The fused weighted sum of expert outputs.
+@@ -171,6 +181,7 @@
+             topk_ids is not None,
+             expert_map is not None,
+             num_valid_tokens is not None,
++            already_weighted,
+             top_k,
+             hidden_size,
+             BLOCK_K,
+--- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
++++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+@@ -179,6 +179,18 @@
+         self.compute_config_str = json.dumps(self.compute_config)
+         self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
+         self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
++        self.w2_compute_config_str = self.compute_config_str
++        self.w2_applies_router_weights = self.humming_configs["w2"].use_routed_output_scale
++        if self.w2_applies_router_weights:
++            # Keep the entire K reduction in FP32 before narrowing.
++            self.w2_tuning_config = [
++                (lo, hi, {**config, "use_stream_k": False})
++                for lo, hi, config in self.w2_tuning_config
++            ]
++            self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
++            self.w2_compute_config_str = json.dumps({
++                **self.compute_config, "use_f16_accum": False,
++            })
+
+     def process_input(
+         self,
+@@ -755,6 +767,7 @@
+         moe_kwargs2 = {"top_k": 1, "tuning_config": self.w2_tuning_config_str}
+         moe_kwargs1.update(moe_common_kwargs)
+         moe_kwargs2.update(moe_common_kwargs)
++        moe_kwargs2["compute_config"] = self.w2_compute_config_str
+
+         w2_block_size = 64
+         for lower, upper, config in self.w2_tuning_config:
+@@ -847,6 +860,8 @@
+             scatter_idx=scatter_idx,
+         )
+
++        if self.w2_applies_router_weights:
++            input_scale_2 = topk_weights.float().reshape(-1, 1).contiguous()
+         self.humming_forward(
+             "w2",
+             inputs=inputs,
+@@ -871,6 +886,7 @@
+             expert_map=expert_map,
+             outputs=output,
+             num_valid_tokens=valid_tokens,
++            already_weighted=self.w2_applies_router_weights,
+         )
+
+
+--- a/vllm/model_executor/layers/fused_moe/oracle/nvfp4.py
++++ b/vllm/model_executor/layers/fused_moe/oracle/nvfp4.py
+@@ -1,5 +1,6 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++from dataclasses import replace
+ from enum import Enum
+ from typing import Any
+
+@@ -39,6 +40,7 @@
+     QuantKey,
+ )
+ from vllm.model_executor.utils import move_parameter, refill_derived
++from vllm.platforms import current_platform
+
+ logger = init_logger(__name__)
+
+@@ -245,6 +247,20 @@
+         NvFp4MoeBackend.HUMMING,
+         NvFp4MoeBackend.EMULATION,
+     ]
++    if current_platform.is_device_capability(75):
++        from vllm.model_executor.layers.fused_moe.experts.fused_humming_moe import (
++            get_humming_moe_gemm_type,
++        )
++
++        # The SM75 FP16 epilogue consumes router weights in indexed slot order.
++        if (
++            config.in_dtype != torch.float16
++            or config.has_bias
++            or config.activation_format.is_batched
++            or get_humming_moe_gemm_type(config) != "indexed"
++            or envs.VLLM_HUMMING_INPUT_QUANT_CONFIG
++        ):
++            AVAILABLE_BACKENDS.remove(NvFp4MoeBackend.HUMMING)
+     AVAILABLE_BACKENDS = prioritize_humming(AVAILABLE_BACKENDS)
+
+     NVFP4_BACKENDS_WITH_CLAMP = {
+@@ -277,6 +293,14 @@
+
+     # Handle explicit moe_backend from user.
+     if requested_backend is not None:
++        if (
++            requested_backend == NvFp4MoeBackend.HUMMING
++            and NvFp4MoeBackend.HUMMING not in AVAILABLE_BACKENDS
++        ):
++            raise ValueError(
++                "SM75 Humming NVFP4 requires bias-free indexed FP16 experts "
++                "without activation quantization."
++            )
+         # For batched activation format, use batched variant if available.
+         if (
+             activation_format.is_batched
+@@ -533,8 +557,15 @@
+         )
+
+         assert isinstance(layer, RoutedExperts)
++        humming_configs = layer.humming_configs
++        if current_platform.is_device_capability(75):
++            humming_configs = {
++                **humming_configs,
++                "w2": replace(humming_configs["w2"], use_routed_output_scale=True),
++            }
+         return get_humming_moe_quant_config(
+             layer,
++            humming_configs=humming_configs,
+             gemm1_alpha=getattr(layer, "swiglu_alpha", None),
+             gemm1_beta=getattr(layer, "swiglu_beta", None),
+             gemm1_clamp_limit=swiglu_limit,

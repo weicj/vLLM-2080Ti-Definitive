@@ -51,6 +51,7 @@ LABEL io.github.weicj.vllm.inkling-source="https://github.com/vllm-project/vllm/
 
 RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
     --mount=type=bind,source=docker/sm75/inkling,target=/inkling-patches \
+    --mount=type=bind,source=docker/sm75/humming-nvfp4-gemm2.patch,target=/humming-nvfp4-gemm2.patch \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     authors=/usr/share/doc/vllm-sm75; \
@@ -64,6 +65,7 @@ RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-v0.34.0.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-dflash2.patch; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /inkling-sources/humming_kernels-*.whl; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-nvfp4-gemm2.patch; \
     python3 -m compileall -q "$site/vllm/models/inkling2"
 
 FROM scratch AS gguf-sources

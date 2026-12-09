@@ -17,12 +17,17 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-当前版本为 `v0.3.5-post3`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
+当前版本为 `v0.3.5-post4`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
 `vllm/vllm-openai:v0.34.0`。 [上游发行版](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
+
+Launcher 在 SM75 上为 Qwen4-35B-A3B、Qwen3.8-27B 和 Qwen3.6-35B-A3B
+优先选择 Humming。遇到不支持的权重格式或矩阵形状时，运行时按层回退。
+SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用路由权重。
+设置 `VLLM_SM75_PREFER_HUMMING=0` 可以恢复此前的后端选择。
 
 版本记录：[CHANGELOG.md](CHANGELOG.md)
 
@@ -52,13 +57,13 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
-**12 月 7 日更新** · v0.3.5 · 4 × T10 FP8权重下测试
+**12 月 10 日更新** · v0.3.5-post4 · 4 × T10 · FP8 权重
 
-- **上下文扩大** · 单路启动 KV 总量 424,307 → 872,261 token（增长 105.6%）。
-- **预填充加快** · 单路 4K/128 prefill 3,058 → 6,739 tok/s（提升 120.4%）。
-- **解码加快** · 单路 4K/128 decode 273 → 360 tok/s（提升 31.5%）。
-- **长文吞吐更稳定** · 单路 100K/512 相对 4K/128，prefill 降幅 26.8% → 17.3%，decode 降幅 16.3% → 15.3%。
-- **三路并发吞吐提升** · 4K/128 总 prefill 4,032 → 5,922 tok/s（+46.9%）。
+- **上下文扩大** · 单路启动 KV 总量 424,307 → 868,214 token（增长 104.6%）。
+- **预填充加快** · 单路 4K/128 prefill 3,058 → 7,080 tok/s（提升 131.5%）。
+- **解码加快** · 单路 4K/128 decode 273 → 366 tok/s（提升 34.1%）。
+- **长文吞吐** · 单路 100K/512 达到 5,787 / 338 tok/s，相比 4K/128，prefill 下降 18.3%，decode 下降 7.8%。
+- **三路并发吞吐提升** · 4K/128 总 prefill 4,032 → 6,030 tok/s（+49.5%）。
 
 <details>
 <summary>展开测速数据</summary>
@@ -66,22 +71,22 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [5937 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) | [5354 / 432](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) |
-| 2 x T10 16G | INT4 | **1 x 420K** | 1 | 4985 / 360 | 4019 / 324 |
-| 2 x T10 16G | _NVFP4_<sup>&#42;</sup> | **1 x 208K** | 1 | 5018 / 309 | 4448 / 304 |
-| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6352 / 365 | 5447 / 326 |
-| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5417 / 645 | 4657 / 569 |
-| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4548 / 784 | 3977 / 645 |
-| 4 x T10 16G | FP8 | **1 x 850K** | 1 | 6739 / 359 | 5727 / 320 |
-| 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6079 / 578 | 5810 / 538 |
-| 4 x T10 16G | FP8 | **3 x 200K** | 3 | 5921 / 723 | 5817 / 691 |
+| 2 x T10 16G | INT4 | **1 x 420K** | 1 | 5396 / 363 | 4237 / 356 |
+| 2 x T10 16G | _NVFP4_<sup>&#42;</sup> | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
+| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
+| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
+| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
+| 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
+| 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
+| 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
 
-· **运行时** · 双 T10 NVFP4 档使用 v0.3.5-post3，双 2080 Ti 社区数据使用 v0.3.5-post2，其余档位使用 v0.3.5 候选运行时。
+· **测试版本** · T10 使用 v0.3.5-post4。双 2080 Ti 社区实测使用 v0.3.5-post2。
 
 · **KV 与输入** · \* 标记的档位使用 NVFP4 KV，其余使用 FP8 KV。各档均开启图文，测速请求为纯文本。
 
 · **投机解码** · 开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写。真实任务的解码速度取决于草稿接受率。
 
-· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。T10 每路按表头的输入和输出 token 数测试，prefill 用总输入 token 数除以首个请求发出到所有请求收到首 token 的耗时。并发 decode 统计共同解码窗口内的总吞吐。
+· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。T10 每路按表头的输入和输出 token 数测试，单路采用引擎延迟。并发 prefill 统计首个请求发出到所有请求收到首 token 期间的总吞吐，decode 统计共同解码窗口内的总吞吐。
 
 **模型卡** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 草稿](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
 

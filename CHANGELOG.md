@@ -2,6 +2,14 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5-post4
+
+- Prefers Humming kernels on SM75 for Qwen4-35B-A3B, Qwen3.8-27B, and
+  Qwen3.6-35B-A3B where the weight format and layer support them. Compatible
+  kernels remain available through automatic selection.
+- Prevents NVFP4 expert GEMM2 overflow on the SM75 Humming path by applying
+  the global scale and routing weights in FP32 before writing FP16 results.
+
 ## v0.3.5-post3
 
 - Adds Qwen4-35B-A3B NVFP4 KV support and a profile for 2 × T10.
