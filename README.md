@@ -55,7 +55,7 @@ per GPU and the number of cards.
 
 ## ⚡ Highlights
 
-### Qwen4-35B-A3B
+### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
 **December 7 update** · v0.3.5 · Test with FP8 checkpoint on 4 × T10
 
@@ -72,7 +72,7 @@ per GPU and the number of cards.
 | --- | --- | ---: | ---: | ---: | ---: |
 | 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [5937 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) | [5354 / 432](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) |
 | 2 x T10 16G | INT4 | **1 x 420K** | 1 | 4985 / 360 | 4019 / 324 |
-| 2 x T10 16G | NVFP4 (NVFP4 KV) | **1 x 208K** | 1 | 5018 / 309 | 4448 / 304 |
+| 2 x T10 16G | _NVFP4_<sup>&#42;</sup> | **1 x 208K** | 1 | 5018 / 309 | 4448 / 304 |
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6352 / 365 | 5447 / 326 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5417 / 645 | 4657 / 569 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4548 / 784 | 3977 / 645 |
@@ -80,13 +80,19 @@ per GPU and the number of cards.
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6079 / 578 | 5810 / 538 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 5921 / 723 | 5817 / 691 |
 
-The dual-T10 NVFP4 KV profile uses the v0.3.5-post3 test runtime with text and image inputs, a 208,896-token window, and DFlash2 n=7. [Profile and FP8 KV comparison](profiles/2xT10/qwen4-35b-a3b/README.md#nvfp4-kv-capacity-and-throughput)
+· **Runtime** · The 2 × T10 NVFP4 row uses v0.3.5-post3. The 2 × 2080 Ti community results use v0.3.5-post2. Other rows use the v0.3.5 candidate runtime.
 
-The other T10 results use the v0.3.5 candidate runtime. See the four-card profile guide for startup KV capacity, chunk sizes and configuration details. [4 x T10 profiles](profiles/4xT10/qwen4-35b-a3b/README.md)
+· **KV and inputs** · The \* marks NVFP4 KV. The other rows use FP8 KV. All profiles enable text and image input. Throughput tests use text prompts.
+
+· **Speculative decoding** · Tests enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. Decode throughput in real tasks depends on draft acceptance.
+
+· **Throughput** · Throughput is prefill / decode in tok/s. On T10, each request uses the input and output token counts in the column headers. Prefill divides total input tokens by the time from first dispatch until every request receives its first token. Concurrent decode reports aggregate throughput over the shared decode window.
+
+**Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
 
 </details>
 
-### Qwen3.8-27B
+### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
 <details>
 <summary>View benchmark results</summary>
@@ -101,9 +107,19 @@ The other T10 results use the v0.3.5 candidate runtime. See the four-card profil
 | 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340 / 210 | 1427 / 208 |
 | 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670 / 385 | 1487 / 355 |
 
+· **Runtime** · The 2 × 2080 Ti results use v0.2.1. The 4 × T10 results use v0.3.0.
+
+· **KV and inputs** · The 4 × T10 FP8 weight profiles at 1 × 262K and 1 × 240K use FP16 KV. The NVFP4 4 × 220K profile uses TQK8V4 KV. Other profiles use FP8 KV. The 2 × 2080 Ti and 4 × T10 1 × 240K profiles enable text and image input. Other profiles are text-only. All throughput requests use text prompts.
+
+· **Speculative decoding** · Tests enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. Decode throughput in real tasks depends on draft acceptance.
+
+· **Throughput** · Throughput is prefill / decode in tok/s. Concurrent decode reports aggregate throughput over the shared decode window.
+
+**Model cards** · [Unsloth NVFP4](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2)
+
 </details>
 
-### Qwen3.8-Flash-Next
+### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
 <details>
 <summary>View benchmark results</summary>
@@ -113,11 +129,19 @@ The other T10 results use the v0.3.5 candidate runtime. See the four-card profil
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-[Profile and benchmark settings](profiles/8xT10/qwen38-flash-next/README.md)
+· **Runtime** · Tests use v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled. [Retest configuration](profiles/8xT10/qwen38-flash-next/README.md)
+
+· **KV and inputs** · The profile uses FP8 KV and enables text and image input. Throughput tests use text prompts.
+
+· **Speculative decoding** · Tests enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. Decode throughput in real tasks depends on draft acceptance.
+
+· **Throughput** · Throughput is prefill / decode in tok/s. Concurrent decode reports aggregate throughput over the shared decode window.
+
+**Model cards** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6)
 
 </details>
 
-### Inkling 2 Mini
+### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
 <details>
 <summary>View benchmark results</summary>
@@ -132,14 +156,17 @@ The other T10 results use the v0.3.5 candidate runtime. See the four-card profil
 | 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
 | 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
+· **Runtime** · Tests use v0.3.0.
+
+· **KV and inputs** · All profiles use FP8 KV. The 2 × 176K profile on 2 × T10 is text-only. The other profiles enable text and image input and use one image per benchmark request.
+
+· **Speculative decoding** · The table uses DFlash2 speculative decoding (`n=7`) and high-acceptance synthetic continuation. DSpark tests in the Profile guides also use high-acceptance continuation. Decode throughput in real tasks depends on draft acceptance.
+
+· **Throughput** · Throughput is prefill / decode in tok/s. Concurrent decode reports aggregate throughput over the shared decode window.
+
+**Model cards** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 draft](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2)
+
 </details>
-
-### Benchmark notes
-
-Throughput is reported as prefill / decode in tok/s. Concurrent decode counts total throughput over the shared decode window.
-For the Qwen4 T10 tests, each request uses 4K/128 or 32K/512. Prefill divides the total input tokens by the time from the first request dispatch until all requests have received their first token.
-Qwen and Inkling use DFlash2 (`n=7`). The project's DFlash2 and DSpark benchmarks use high-acceptance synthetic continuation inputs.
-Actual decode throughput depends on draft acceptance for the task.
 
 ## Experimental Features
 

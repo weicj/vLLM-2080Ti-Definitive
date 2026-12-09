@@ -50,7 +50,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ## ⚡ 性能亮点
 
-### Qwen4-35B-A3B
+### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
 **12 月 7 日更新** · v0.3.5 · 4 × T10 FP8权重下测试
 
@@ -67,7 +67,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | --- | --- | ---: | ---: | ---: | ---: |
 | 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [5937 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) | [5354 / 432](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) |
 | 2 x T10 16G | INT4 | **1 x 420K** | 1 | 4985 / 360 | 4019 / 324 |
-| 2 x T10 16G | NVFP4（NVFP4 KV） | **1 x 208K** | 1 | 5018 / 309 | 4448 / 304 |
+| 2 x T10 16G | _NVFP4_<sup>&#42;</sup> | **1 x 208K** | 1 | 5018 / 309 | 4448 / 304 |
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6352 / 365 | 5447 / 326 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5417 / 645 | 4657 / 569 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4548 / 784 | 3977 / 645 |
@@ -75,13 +75,19 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6079 / 578 | 5810 / 538 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 5921 / 723 | 5817 / 691 |
 
-双 T10 的 NVFP4 KV 档使用 v0.3.5-post3 测试运行时，支持图文、208,896 token 单路窗口和 DFlash2 n=7。 [Profile 与 FP8 KV 对照](profiles/2xT10/qwen4-35b-a3b/README.zh-CN.md#nvfp4-kv-容量与吞吐)
+· **运行时** · 双 T10 NVFP4 档使用 v0.3.5-post3，双 2080 Ti 社区数据使用 v0.3.5-post2，其余档位使用 v0.3.5 候选运行时。
 
-其余 T10 成绩来自 v0.3.5 候选运行时。四卡指南列出启动 KV 容量、分块及完整配置。 [4 x T10 Profile](profiles/4xT10/qwen4-35b-a3b/README.zh-CN.md)
+· **KV 与输入** · \* 标记的档位使用 NVFP4 KV，其余使用 FP8 KV。各档均开启图文，测速请求为纯文本。
+
+· **投机解码** · 开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。T10 每路按表头的输入和输出 token 数测试，prefill 用总输入 token 数除以首个请求发出到所有请求收到首 token 的耗时。并发 decode 统计共同解码窗口内的总吞吐。
+
+**模型卡** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 草稿](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
 
 </details>
 
-### Qwen3.8-27B
+### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
 <details>
 <summary>展开测速数据</summary>
@@ -96,9 +102,19 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340 / 210 | 1427 / 208 |
 | 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670 / 385 | 1487 / 355 |
 
+· **运行时** · 双 2080 Ti 使用 v0.2.1，四卡 T10 使用 v0.3.0。
+
+· **KV 与输入** · 四卡 FP8 权重的 1 × 262K 和 1 × 240K 档使用 FP16 KV，NVFP4 权重的 4 × 220K 档使用 TQK8V4 KV，其余使用 FP8 KV。双 2080 Ti 档和四卡 1 × 240K 档开启图文，其余为纯文本档。各档均用纯文本请求测速。
+
+· **投机解码** · 开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。并发 decode 统计共同解码窗口内的总吞吐。
+
+**模型卡** · [Unsloth NVFP4](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) · [DFlash2 草稿](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2)
+
 </details>
 
-### Qwen3.8-Flash-Next
+### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
 <details>
 <summary>展开测速数据</summary>
@@ -108,11 +124,19 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-[Profile 与测速配置](profiles/8xT10/qwen38-flash-next/README.zh-CN.md)
+· **运行时** · 使用 v0.3.5-post2，开启 SM75 GDN 和分页 QSA 优化。 [复测配置](profiles/8xT10/qwen38-flash-next/README.zh-CN.md)
+
+· **KV 与输入** · 使用 FP8 KV，开启图文，测速请求为纯文本。
+
+· **投机解码** · 开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。并发 decode 统计共同解码窗口内的总吞吐。
+
+**模型卡** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 草稿](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6)
 
 </details>
 
-### Inkling 2 Mini
+### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
 <details>
 <summary>展开测速数据</summary>
@@ -127,14 +151,17 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
 | 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
+· **运行时** · 使用 v0.3.0。
+
+· **KV 与输入** · 使用 FP8 KV。双 T10 的 2 × 176K 为纯文本档，其余档位开启图文，测速时每条请求包含一张图片。
+
+· **投机解码** · 表中开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写。Profile 指南中的 DSpark 测试也使用高接受率续写。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。并发 decode 统计共同解码窗口内的总吞吐。
+
+**模型卡** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 草稿](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2)
+
 </details>
-
-### 测速说明
-
-吞吐按 prefill / decode 显示，单位为 tok/s。并发解码统计共同解码窗口内的总吞吐。
-Qwen4 的 T10 测试中，每路请求均为 4K/128 或 32K/512。Prefill 吞吐用全部输入 token 数除以从首个请求发出到所有请求收到首 token 的耗时。
-Qwen 和 Inkling 使用 DFlash2（`n=7`）。项目实测的 DFlash2 和 DSpark 数据采用草稿高接受率的合成续写输入。
-真实任务的解码速度取决于实际接受率。
 
 ## 实验性功能
 
