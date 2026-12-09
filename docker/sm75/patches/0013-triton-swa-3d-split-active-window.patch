@@ -8,7 +8,7 @@
  ):
      """Compute the tile-loop bounds ``(loop_lo, loop_hi)`` and the
      derived ``max_seq_prefix_len`` used for per-tile masking.
-@@ -273,8 +274,14 @@
+@@ -273,8 +274,19 @@
          tile_end = tl.minimum((last_allowed_key // TILE_SIZE) + 1, num_tiles)
  
      if IS_3D:
@@ -16,9 +16,14 @@
 -        loop_hi = min((segm_idx_or_0 + 1) * tiles_per_segment_or_0, tile_end)
 +        if NUM_SEGMENTS_PER_SEQ > 0 and SLIDING_WINDOW > 0 and can_prune_sliding:
 +            active_tiles = tl.maximum(0, tile_end - tile_start)
-+            segm_tiles = cdiv_fn(active_tiles, NUM_SEGMENTS_PER_SEQ)
-+            loop_lo = tile_start + segm_idx_or_0 * segm_tiles
-+            loop_hi = tl.minimum(loop_lo + segm_tiles, tile_end)
++            # Proportional split: each segment gets an equal share of the
++            # active tile range; leftover tiles go to the lowest-indexed
++            # segments. Bounds are monotone in segm_idx_or_0, so the
++            # segments tile [0, active_tiles) exactly: no overlap, no
++            # gaps, and every segment active when active_tiles >=
++            # NUM_SEGMENTS_PER_SEQ.
++            loop_lo = tile_start + (active_tiles * segm_idx_or_0) // NUM_SEGMENTS_PER_SEQ
++            loop_hi = tile_start + (active_tiles * (segm_idx_or_0 + 1)) // NUM_SEGMENTS_PER_SEQ
 +        else:
 +            loop_lo = max(segm_idx_or_0 * tiles_per_segment_or_0, tile_start)
 +            loop_hi = min((segm_idx_or_0 + 1) * tiles_per_segment_or_0, tile_end)
