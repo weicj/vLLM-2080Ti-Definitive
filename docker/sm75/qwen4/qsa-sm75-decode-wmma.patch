@@ -1,0 +1,111 @@
+# SM75: enable the WMMA paged QSA attention kernel for decode (including
+# CUDA-graph capture) and dispatch the paged decode indexer to a native
+# WMMA kernel on SM75.
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+@@ -800,13 +800,11 @@
+ 
+     use_wmma = False
+     if (
+-        use_prefill_config
+-        and os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1"
++        os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1"
+         and _is_sm75()
+         and q.dtype == torch.float16
+         and head_dim == 256
+         and group_size <= 8
+-        and not torch.cuda.is_current_stream_capturing()
+     ):
+         from .qsa_sm75_paged import launch_paged_wmma
+ 
+@@ -899,6 +897,10 @@
+ ) -> tuple[tuple[int, int, int], ...]:
+     """Compile every production-reachable split-K/merge specialization."""
+     head_dim = kv_cache.shape[-1] // 2
++    if os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1" and _is_sm75():
++        from .qsa_sm75_paged import warmup_paged_wmma
++
++        warmup_paged_wmma(kv_cache.device)
+     key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
+     # An fp8 cache is allocated as uint8 storage; warm the dtype the impl hands
+     # over: an e4m3 view on sm_89+, the raw bytes below.
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+@@ -642,34 +642,49 @@
+ 
+     columns = page_table.shape[1] * k_cache.shape[1]
+     logits = torch.empty((q.shape[0], columns), dtype=torch.float32, device=q.device)
+-    tiles_per_program = _decode_tiles_per_program(num_requests, columns)
+-    block_n, num_warps = _decode_kernel_launch(
+-        k_cache.dtype, q.shape[1], q.shape[2], decode_query_len, tune_sm75
+-    )
+-    grid = (
+-        num_requests,
+-        triton.cdiv(columns, block_n * tiles_per_program),
+-    )
+-    _qsa_mqa_paged_uniform_kernel[grid](
+-        q,
+-        k_cache,
+-        page_table,
+-        visible_blocks,
+-        logits,
+-        *q.stride()[:-1],
+-        *k_cache.stride()[:2],
+-        *page_table.stride()[:-1],
+-        *logits.stride()[:-1],
+-        PAGE_SIZE=k_cache.shape[1],
+-        PAGE_TABLE_WIDTH=page_table.shape[1],
+-        NUM_HEADS=q.shape[1],
+-        HEAD_DIM=q.shape[2],
+-        DECODE_QUERY_LEN=decode_query_len,
+-        BLOCK_N=block_n,
+-        TILES_PER_PROG=tiles_per_program,
+-        STAGES=2,
+-        num_warps=num_warps,
+-    )
++    use_sm75_wmma = False
++    if (
++        tune_sm75
++        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA", "1") != "0"
++        and q.dtype == torch.float16
++        and q.shape[1:] == (4, 128)
++        and 1 <= decode_query_len <= 8
++        and current_platform.get_device_capability() == (7, 5)
++    ):
++        from .qsa_sm75_indexer import launch_qsa_indexer_decode
++
++        use_sm75_wmma = launch_qsa_indexer_decode(
++            q, k_cache, page_table, visible_blocks, logits, decode_query_len
++        )
++    if not use_sm75_wmma:
++        tiles_per_program = _decode_tiles_per_program(num_requests, columns)
++        block_n, num_warps = _decode_kernel_launch(
++            k_cache.dtype, q.shape[1], q.shape[2], decode_query_len, tune_sm75
++        )
++        grid = (
++            num_requests,
++            triton.cdiv(columns, block_n * tiles_per_program),
++        )
++        _qsa_mqa_paged_uniform_kernel[grid](
++            q,
++            k_cache,
++            page_table,
++            visible_blocks,
++            logits,
++            *q.stride()[:-1],
++            *k_cache.stride()[:2],
++            *page_table.stride()[:-1],
++            *logits.stride()[:-1],
++            PAGE_SIZE=k_cache.shape[1],
++            PAGE_TABLE_WIDTH=page_table.shape[1],
++            NUM_HEADS=q.shape[1],
++            HEAD_DIM=q.shape[2],
++            DECODE_QUERY_LEN=decode_query_len,
++            BLOCK_N=block_n,
++            TILES_PER_PROG=tiles_per_program,
++            STAGES=2,
++            num_warps=num_warps,
++        )
+     _topk(
+         logits,
+         visible_blocks,
