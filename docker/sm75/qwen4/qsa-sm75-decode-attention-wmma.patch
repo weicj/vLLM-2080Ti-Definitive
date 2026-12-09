@@ -1,0 +1,39 @@
+# SM75 paged QSA CUDA Graph decode support from cghgoe (PR #292).
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+@@ -800,13 +800,21 @@
+
+     use_wmma = False
+     if (
+-        use_prefill_config
+-        and os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1"
++        (
++            (
++                use_prefill_config
++                and os.environ.get("VLLM_SM75_QSA_ATTN_CUDA") == "1"
++                and not torch.cuda.is_current_stream_capturing()
++            )
++            or (
++                not use_prefill_config
++                and os.environ.get("VLLM_SM75_QSA_ATTN_DECODE_WMMA") == "1"
++            )
++        )
+         and _is_sm75()
+         and q.dtype == torch.float16
+         and head_dim == 256
+         and group_size <= 8
+-        and not torch.cuda.is_current_stream_capturing()
+     ):
+         from .qsa_sm75_paged import launch_paged_wmma
+
+@@ -899,6 +907,10 @@
+ ) -> tuple[tuple[int, int, int], ...]:
+     """Compile every production-reachable split-K/merge specialization."""
+     head_dim = kv_cache.shape[-1] // 2
++    if os.environ.get("VLLM_SM75_QSA_ATTN_DECODE_WMMA") == "1" and _is_sm75():
++        from .qsa_sm75_paged import warmup_paged_wmma
++
++        warmup_paged_wmma(kv_cache.device)
+     key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
+     # An fp8 cache is allocated as uint8 storage; warm the dtype the impl hands
+     # over: an e4m3 view on sm_89+, the raw bytes below.
