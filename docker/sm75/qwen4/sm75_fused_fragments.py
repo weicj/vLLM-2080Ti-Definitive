@@ -302,6 +302,7 @@ def sm75_packed_qkv_split(
     _log_fusions_once()
     T = mixed_qkv.shape[0]
     assert mixed_qkv.dim() == 2 and mixed_qkv.stride(1) == 1 and T > 0
+    assert mixed_qkv.shape[1] == q_dim + k_dim + v_dim
     total = q_dim + k_dim + v_dim
     dst = torch.empty(T * total, dtype=mixed_qkv.dtype, device=mixed_qkv.device)
     _sm75_packed_qkv_kernel[(T, 3)](
