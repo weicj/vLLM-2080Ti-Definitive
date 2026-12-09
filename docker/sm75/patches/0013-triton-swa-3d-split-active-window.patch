@@ -1,0 +1,128 @@
+--- a/vllm/v1/attention/ops/triton_attention_helpers.py
++++ b/vllm/v1/attention/ops/triton_attention_helpers.py
+@@ -166,6 +166,7 @@
+     MAX_MM_RANGES: tl.constexpr = 0,
+     mm_prefix_range_ptr=None,
+     seq_idx=0,
++    NUM_SEGMENTS_PER_SEQ: tl.constexpr = 0,
+ ):
+     """Compute the tile-loop bounds ``(loop_lo, loop_hi)`` and the
+     derived ``max_seq_prefix_len`` used for per-tile masking.
+@@ -273,8 +274,14 @@
+         tile_end = tl.minimum((last_allowed_key // TILE_SIZE) + 1, num_tiles)
+ 
+     if IS_3D:
+-        loop_lo = max(segm_idx_or_0 * tiles_per_segment_or_0, tile_start)
+-        loop_hi = min((segm_idx_or_0 + 1) * tiles_per_segment_or_0, tile_end)
++        if NUM_SEGMENTS_PER_SEQ > 0 and SLIDING_WINDOW > 0 and can_prune_sliding:
++            active_tiles = tl.maximum(0, tile_end - tile_start)
++            segm_tiles = cdiv_fn(active_tiles, NUM_SEGMENTS_PER_SEQ)
++            loop_lo = tile_start + segm_idx_or_0 * segm_tiles
++            loop_hi = tl.minimum(loop_lo + segm_tiles, tile_end)
++        else:
++            loop_lo = max(segm_idx_or_0 * tiles_per_segment_or_0, tile_start)
++            loop_hi = min((segm_idx_or_0 + 1) * tiles_per_segment_or_0, tile_end)
+     else:
+         loop_lo = tile_start
+         loop_hi = tile_end
+--- a/vllm/v1/attention/ops/triton_unified_attention.py
++++ b/vllm/v1/attention/ops/triton_unified_attention.py
+@@ -411,6 +411,12 @@
+         KV_QUANT_MODE <= 3
+     )
+     USE_FP8_Q_DESCALE: tl.constexpr = KV_QUANT_MODE == 1 and Q_IS_FP8
++    SPLIT_ACTIVE_WINDOW: tl.constexpr = (
++        IS_3D
++        and (SLIDING_WINDOW > 0)
++        and (not USE_R_SWA)
++        and ((not USE_MM_PREFIX) or MM_PREFIX_CLAMP_SW)
++    )
+ 
+     if USE_TD:
+         tl.static_assert(
+@@ -436,9 +442,14 @@
+         return
+ 
+     if IS_3D:
+-        tiles_per_segment = cdiv_fn(seq_len, NUM_SEGMENTS_PER_SEQ * TILE_SIZE)
+-        if segm_idx * tiles_per_segment * TILE_SIZE >= seq_len:
+-            return
++        if SPLIT_ACTIVE_WINDOW:
++            if seq_len <= 0:
++                return
++            tiles_per_segment = 0
++        else:
++            tiles_per_segment = cdiv_fn(seq_len, NUM_SEGMENTS_PER_SEQ * TILE_SIZE)
++            if segm_idx * tiles_per_segment * TILE_SIZE >= seq_len:
++                return
+     else:
+         tiles_per_segment = 0
+ 
+@@ -535,6 +546,7 @@
+         MAX_MM_RANGES,
+         mm_prefix_range_ptr,
+         seq_idx,
++        NUM_SEGMENTS_PER_SEQ=NUM_SEGMENTS_PER_SEQ,
+     )
+ 
+     # iterate through tiles (now limited to the sliding window range)
+@@ -833,6 +845,7 @@
+     USE_FP8: tl.constexpr,  # bool
+     FP8_MIN: tl.constexpr = float8_info.min,
+     FP8_MAX: tl.constexpr = float8_info.max,
++    ALL_SEGMENTS_INIT: tl.constexpr = False,
+ ):
+     query_token_idx = tl.program_id(0)
+     query_head_idx = tl.program_id(1)
+@@ -851,14 +864,17 @@
+         return
+ 
+     # number of segments for this particular sequence
+-    num_segments = NUM_SEGMENTS_PER_SEQ
+-    tiles_per_segment = cdiv_fn(seq_len, num_segments * TILE_SIZE)
++    if ALL_SEGMENTS_INIT:
++        segm_mask = tl.arange(0, NUM_SEGMENTS_PER_SEQ) < NUM_SEGMENTS_PER_SEQ
++    else:
++        num_segments = NUM_SEGMENTS_PER_SEQ
++        tiles_per_segment = cdiv_fn(seq_len, num_segments * TILE_SIZE)
+ 
+-    # create masks for subsequent loads
+-    act_num_segments = cdiv_fn(seq_len, tiles_per_segment * TILE_SIZE)
+-    segm_mask = tl.arange(0, NUM_SEGMENTS_PER_SEQ) < tl.full(
+-        [NUM_SEGMENTS_PER_SEQ], act_num_segments, dtype=tl.int32
+-    )
++        # create masks for subsequent loads
++        act_num_segments = cdiv_fn(seq_len, tiles_per_segment * TILE_SIZE)
++        segm_mask = tl.arange(0, NUM_SEGMENTS_PER_SEQ) < tl.full(
++            [NUM_SEGMENTS_PER_SEQ], act_num_segments, dtype=tl.int32
++        )
+     dim_mask = tl.where(tl.arange(0, HEAD_SIZE_PADDED) < HEAD_SIZE, 1, 0).to(tl.int1)
+ 
+     # load segment maxima
+@@ -890,7 +906,7 @@
+     )
+     segm_output = tl.load(
+         segm_output_ptr + segm_output_offset,
+-        mask=segm_mask[:, None] & dim_mask[None, :],
++        mask=valid_segment[:, None] & dim_mask[None, :],
+         other=0.0,
+     )
+     segm_output *= segment_scale[:, None]
+@@ -1472,6 +1488,11 @@
+     )
+ 
+     if use_3d:
++        split_active_window = (
++            sliding_window_val > 0
++            and (not use_rswa)
++            and ((not use_mm_prefix) or mm_prefix_clamp_sliding_window)
++        )
+         reduce_segments[(q.shape[0], num_query_heads)](
+             output_ptr=out,
+             segm_output_ptr=softmax_segm_output,
+@@ -1491,4 +1512,5 @@
+             BLOCK_Q=BLOCK_Q,
+             NUM_SEGMENTS_PER_SEQ=num_par_softmax_segments,
+             USE_FP8=output_scale is not None,
++            ALL_SEGMENTS_INIT=split_active_window,
+         )
