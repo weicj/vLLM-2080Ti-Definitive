@@ -1,0 +1,86 @@
+# SM75: wire the lossless fused-fragment Triton kernels (packed QKV split,
+# b/a contiguous pack) into the GDN linear attention layer, behind
+# VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1 on SM75.
+--- a/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
++++ b/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
+@@ -68,6 +68,11 @@
+ from vllm.model_executor.layers.quantization.auto_awq import AutoAWQConfig
+ from vllm.model_executor.layers.quantization.auto_gptq import AutoGPTQConfig
+ from vllm.model_executor.layers.quantization.inc import INCConfig
++from vllm.model_executor.layers.sm75_fused_fragments import (
++    sm75_fused_fragments_enabled,
++    sm75_pack_ba,
++    sm75_packed_qkv_split,
++)
+ from vllm.model_executor.layers.utils import cuda_unquantized_gemm
+ from vllm.model_executor.model_loader.weight_utils import (
+     sharded_weight_loader,
+@@ -1408,11 +1413,25 @@
+         k_dim = self.key_dim // self.tp_size
+         v_dim = self.value_dim // self.tp_size
+
+-        query, key, value = torch.split(mixed_qkv, [q_dim, k_dim, v_dim], dim=-1)
+-
+-        fused = torch.cat(
+-            [query.reshape(-1), key.reshape(-1), value.reshape(-1)], dim=0
+-        )
++        # SM75: the eager split+reshape+cat chain launches 4 copy
++        # kernels and moves every element twice.  One Triton kernel writes
++        # the identical packed [q|k|v] buffer in a single launch (pure
++        # lossless: bit-identical data movement, no arithmetic).
++        if (
++            sm75_fused_fragments_enabled()
++            and seq_len > 0
++            and mixed_qkv.is_cuda
++            and mixed_qkv.dim() == 2
++            and mixed_qkv.stride(1) == 1
++        ):
++            fused = sm75_packed_qkv_split(mixed_qkv, q_dim, k_dim, v_dim)
++        else:
++            query, key, value = torch.split(
++                mixed_qkv, [q_dim, k_dim, v_dim], dim=-1
++            )
++            fused = torch.cat(
++                [query.reshape(-1), key.reshape(-1), value.reshape(-1)], dim=0
++            )
+
+         q_size = seq_len * q_dim
+         k_size = seq_len * k_dim
+@@ -2161,6 +2180,19 @@
+
+         # 2.1: Process the multi-query part
+         if spec_sequence_masks is not None:
++            # SM75: materialize the strided b/a chunk views with a
++            # single pack kernel so the delta-rule wrapper's two internal
++            # .contiguous() launches become no-ops (pure lossless copy).
++            if (
++                sm75_fused_fragments_enabled()
++                and not (a_spec.is_contiguous() and b_spec.is_contiguous())
++                and a_spec.dim() == 2
++                and a_spec.stride(1) == 1
++                and b_spec.stride(1) == 1
++                and a_spec.shape == b_spec.shape
++                and a_spec.shape[0] > 0
++            ):
++                b_spec, a_spec = sm75_pack_ba(b_spec, a_spec)
+             core_attn_out_spec, last_recurrent_state = (
+                 fused_sigmoid_gating_delta_rule_update(
+                     A_log=self.A_log,
+@@ -2277,6 +2309,17 @@
+                     [core_attn_out_decode, core_attn_out_non_spec], dim=1
+                 )
+         elif attn_metadata.num_decodes > 0:
++            # SM75: single-launch contiguous pack for b/a (see 2.1).
++            if (
++                sm75_fused_fragments_enabled()
++                and not (a.is_contiguous() and b.is_contiguous())
++                and a.dim() == 2
++                and a.stride(1) == 1
++                and b.stride(1) == 1
++                and a.shape == b.shape
++                and a.shape[0] > 0
++            ):
++                b, a = sm75_pack_ba(b, a)
+             core_attn_out_non_spec, last_recurrent_state = (
+                 fused_sigmoid_gating_delta_rule_update(
+                     A_log=self.A_log,
