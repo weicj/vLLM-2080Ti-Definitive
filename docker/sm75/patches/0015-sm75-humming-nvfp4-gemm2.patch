@@ -67,14 +67,21 @@
              BLOCK_K,
 --- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
 +++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
-@@ -179,6 +179,18 @@
+@@ -179,6 +179,25 @@
          self.compute_config_str = json.dumps(self.compute_config)
          self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
          self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
 +        self.w2_compute_config_str = self.compute_config_str
 +        self.w2_applies_router_weights = self.humming_configs["w2"].use_routed_output_scale
 +        if self.w2_applies_router_weights:
-+            # Keep the entire K reduction in FP32 before narrowing.
++            # SM75 Stream-K merges GEMM1 partials in FP16. The order of
++            # rows within each expert can change which tiles split K.
++            self.w13_tuning_config = [
++                (lo, hi, {**config, "use_stream_k": False})
++                for lo, hi, config in self.w13_tuning_config
++            ]
++            self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
++            # Keep the entire GEMM2 K reduction in FP32 before narrowing.
 +            self.w2_tuning_config = [
 +                (lo, hi, {**config, "use_stream_k": False})
 +                for lo, hi, config in self.w2_tuning_config
@@ -86,7 +93,7 @@
 
      def process_input(
          self,
-@@ -755,6 +767,7 @@
+@@ -755,6 +774,7 @@
          moe_kwargs2 = {"top_k": 1, "tuning_config": self.w2_tuning_config_str}
          moe_kwargs1.update(moe_common_kwargs)
          moe_kwargs2.update(moe_common_kwargs)
@@ -94,7 +101,7 @@
 
          w2_block_size = 64
          for lower, upper, config in self.w2_tuning_config:
-@@ -847,6 +860,8 @@
+@@ -847,6 +867,8 @@
              scatter_idx=scatter_idx,
          )
 
@@ -103,7 +110,7 @@
          self.humming_forward(
              "w2",
              inputs=inputs,
-@@ -871,6 +886,7 @@
+@@ -871,6 +893,7 @@
              expert_map=expert_map,
              outputs=output,
              num_valid_tokens=valid_tokens,

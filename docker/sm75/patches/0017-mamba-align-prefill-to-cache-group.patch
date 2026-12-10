@@ -1,0 +1,47 @@
+# Adapt upstream vLLM #72450 to the v0.34.0 KV cache group interface.
+# https://github.com/vllm-project/vllm/pull/72450
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -5,6 +5,7 @@
+ from collections import defaultdict, deque
+ from collections.abc import Iterable
+ from dataclasses import replace
++from math import lcm
+ from typing import Any
+
+ from vllm.compilation.cuda_graph import CUDAGraphStat
+@@ -61,6 +62,7 @@
+     MambaSpec,
+     get_mamba_prefill_checkpoint_position,
+     is_mamba_prefill_checkpoint_valid,
++    iter_layer_specs,
+ )
+ from vllm.v1.metrics.perf import ModelMetrics, PerfStats
+ from vllm.v1.metrics.stats import (
+@@ -449,6 +451,17 @@
+         self.need_mamba_block_aligned_split = (
+             self.has_mamba_layers and self.cache_config.mamba_cache_mode == "align"
+         )
++        # Drafters may have smaller attention pages than the recurrent groups.
++        # Recurrent state remains local to each DCP rank.
++        mamba_block_sizes = {
++            spec.block_size
++            for group in kv_cache_config.kv_cache_groups
++            for spec in iter_layer_specs(group.kv_cache_spec)
++            if isinstance(spec, MambaSpec)
++        }
++        self.mamba_block_size = (
++            lcm(*mamba_block_sizes) if mamba_block_sizes else self.block_size
++        )
+         # TODO: Support models with multiple Mamba specs that require different
+         # prefill checkpoint alignments instead of selecting the first one.
+         self.mamba_prefill_checkpoint_alignment = next(
+@@ -593,7 +606,7 @@
+         if start >= prefill_end:
+             return num_new_tokens
+
+-        block_size = self.cache_config.block_size
++        block_size = self.mamba_block_size
+         # The last block-aligned position whose state can be cached. With
+         # Eagle, FullAttn prunes the last matching block, so back off one
+         # block to avoid a Mamba cache miss.
