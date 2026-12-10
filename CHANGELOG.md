@@ -9,18 +9,17 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
   kernels remain available through automatic selection.
 - Prevents NVFP4 expert GEMM2 overflow on the SM75 Humming path by applying
   the global scale and routing weights in FP32 before writing FP16 results.
-
-## v0.3.5-post3
-
-- Adds Qwen4-35B-A3B NVFP4 KV support and a profile for 2 × T10.
-  The validated 208,896-token window supports text and images with DFlash2 n=7.
-  [Profile and benchmarks](profiles/2xT10/qwen4-35b-a3b/README.md#nvfp4-kv-capacity-and-throughput)
 - Updates the dual RTX 2080 Ti Qwen4-35B-A3B community benchmark to
   v0.3.5-post4. The latest report measures 6,261 / 434 tok/s at 4K/128 and
   5,710 / 435 tok/s at 32K/512 with the 2 × 512K NVFP4 profile, which
   reported 1,042,962 startup GPU KV tokens.
   [Community benchmark](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249)
 
+## v0.3.5-post3
+
+- Adds Qwen4-35B-A3B NVFP4 KV support and a profile for 2 × T10.
+  The validated 208,896-token window supports text and images with DFlash2 n=7.
+  [Profile and benchmarks](profiles/2xT10/qwen4-35b-a3b/README.md#nvfp4-kv-capacity-and-throughput)
 ## v0.3.5-post2
 
 - Speeds up Qwen4-35B-A3B DFlash2 decode beyond its sliding window. At
