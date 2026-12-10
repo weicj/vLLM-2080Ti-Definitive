@@ -76,7 +76,7 @@ per GPU and the number of cards.
 
 | Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [5937 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) | [5354 / 432](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7555719653) |
+| 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [6261 / 434](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | [5710 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) |
 | 2 x T10 16G | INT4 | **1 x 420K** | 1 | 5396 / 363 | 4237 / 356 |
 | 2 x T10 16G | _NVFP4_<sup>&#42;</sup> | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
@@ -86,7 +86,7 @@ per GPU and the number of cards.
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
 
-· **Test versions** · T10 results use v0.3.5-post4. The 2 × 2080 Ti community results use v0.3.5-post2.
+· **Test versions** · T10 results use v0.3.5-post4. The 2 × 2080 Ti community result uses v0.3.5-post4.
 
 · **KV and inputs** · The \* marks NVFP4 KV. The other rows use FP8 KV. All profiles enable text and image input. Throughput tests use text prompts.
 
