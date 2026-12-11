@@ -12,8 +12,14 @@ In the Launcher, open **Profile preset → Experimental profiles**.
 - [2xT10](2xT10/README.md)
 - [4xT10](4xT10/README.md)
 - [2x2080Ti](2x2080Ti/README.md)
+- [4x2080Ti](4x2080Ti/README.md)
 - [8xT10](8xT10/README.md)
 - [Experimental profiles](experimental/README.md)
+
+Four-card 2080 Ti profiles run TP4 across both NVLink islands and therefore
+require BAR1 P2P kernel modules and `NCCL_P2P_LEVEL=SYS`; the 2x2080Ti profiles
+stay inside one bridge and need neither. See the
+[4x2080Ti guide](4x2080Ti/README.md) for the check and the failure mode.
 
 `./launcher.sh` selects the model, GPU topology, port, chat template, reasoning,
 and mode. The default mode is `fast`. Use `MODEL_DIR` for target weights and

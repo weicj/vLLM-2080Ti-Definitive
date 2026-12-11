@@ -6470,7 +6470,7 @@ prepare_runtime_defaults() {
   SERVICE_SCOPE=${SERVICE_SCOPE:-local}
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
     if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != modelopt_mixed ||
-          "$MODE" != fast || "$TP_SIZE" != 2 || "${PP_SIZE:-1}" != 1 ||
+          "$MODE" != fast || "${PP_SIZE:-1}" != 1 ||
           "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 || "${QWEN4_LOOP:-0}" == 1 ||
           "${ENFORCE_EAGER:-0}" == 1 ||
           "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}" == 1 ||
@@ -6478,7 +6478,7 @@ prepare_runtime_defaults() {
           "$(effective_speculative_method)" != dflash ||
           "$(effective_speculative_tokens)" != 7 ]] ||
        ! is_on_sm75_gpu_set || ! is_dflash2_draft "$(effective_speculative_model)"; then
-      echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1, fast mode and DFlash2 n=7." >&2
+      echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 PP1 x DCP1, fast mode and DFlash2 n=7." >&2
       return 1
     fi
     if [[ "${MESSAGE_TYPE:-}" == text+image ]]; then

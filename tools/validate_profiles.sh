@@ -54,18 +54,6 @@ total=0
 errors=0
 
 expected_profiles=(
-  2xT10/inkling-2-mini/dflash2-fp8kv-1x262K-text-image.env
-  2xT10/inkling-2-mini/dflash2-fp8kv-2x128K-text-image.env
-  2xT10/inkling-2-mini/dflash2-fp8kv-2x176K-text-only.env
-  2xT10/inkling-2-mini/dspark7-fp8kv-1x262K-text-image.env
-  2xT10/inkling-2-mini/dspark7-fp8kv-2x200K-text-only.env
-  2xT10/inkling-2-mini/nomtp-fp8kv-1x522K-text-image.env
-  2xT10/inkling-2-mini/nomtp-fp8kv-2x203K-text-image.env
-  2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env
-  2xT10/qwen38-27b/w4a16/mtp3-tq4nc-2x220K-text-only.env
-  2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-1x196K-text-image.env
-  2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-2x155K-text-only.env
-  2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x420K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-1x870K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-2x410K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-3x220K-text-image.env
@@ -78,56 +66,83 @@ expected_profiles=(
   2x2080Ti/inkling-2-mini/nomtp-fp8kv-2x530K-text-image.env
   2x2080Ti/inkling-2-mini/nomtp-fp8kv-3x320K-text-image.env
   2x2080Ti/inkling-2-mini/nomtp-fp8kv-4x210K-text-image.env
-  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
-  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
-  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x300K-text-image.env
-  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
-  2x2080Ti/qwen38-27b/w8a16/nomtp-fp16kv-1x121K-text-image.env
-  2x2080Ti/qwen38-27b/w8a16/nomtp-fp16kv-1x176K-text-only.env
+  2x2080Ti/qwen36-35b/w8a16/nomtp-fp16kv-1x262K-text-only.env
+  2x2080Ti/qwen36-35b/w8a16/nomtp-fp8kv-1x221K-text-image.env
+  2x2080Ti/qwen38-27b/w4a16/dflash2-fp8kv-1x262K-text-image.env
+  2x2080Ti/qwen38-27b/w4a16/dflash-fp8kv-2x176K-text-only.env
+  2x2080Ti/qwen38-27b/w4a16/mtp4-fp8kv-2x229K-text-only.env
+  2x2080Ti/qwen38-27b/w4a16/mtp4-tq4nc-3x262K-text-only.env
+  2x2080Ti/qwen38-27b/w4a16/yarn-fp8kv-1x524K-text-only.env
   2x2080Ti/qwen38-27b/w8a16/mtp4-fp16kv-1x148K-text-only.env
   2x2080Ti/qwen38-27b/w8a16/mtp4-fp8kv-1x186K-text-image.env
   2x2080Ti/qwen38-27b/w8a16/mtp4-fp8kv-1x262K-text-only.env
+  2x2080Ti/qwen38-27b/w8a16/nomtp-fp16kv-1x121K-text-image.env
+  2x2080Ti/qwen38-27b/w8a16/nomtp-fp16kv-1x176K-text-only.env
   2x2080Ti/qwen38-27b/w8a16/yarn-fp8kv-1x338K-text-only.env
-  2x2080Ti/qwen38-27b/w4a16/dflash2-fp8kv-1x262K-text-image.env
-  2x2080Ti/qwen38-27b/w4a16/yarn-fp8kv-1x524K-text-only.env
-  2x2080Ti/qwen38-27b/w4a16/mtp4-fp8kv-2x229K-text-only.env
-  2x2080Ti/qwen38-27b/w4a16/dflash-fp8kv-2x176K-text-only.env
-  2x2080Ti/qwen38-27b/w4a16/mtp4-tq4nc-3x262K-text-only.env
-  2x2080Ti/qwen36-35b/w8a16/nomtp-fp16kv-1x262K-text-only.env
-  2x2080Ti/qwen36-35b/w8a16/nomtp-fp8kv-1x221K-text-image.env
+  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x524K-text-image.env
+  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x262K-text-image.env
+  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x175K-text-image.env
+  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x131K-text-image.env
+  2x2080Ti/qwen4-35b-a3b/nvfp4kv/dflash2-nvfp4kv-1x1M-text-image.env
+  2x2080Ti/qwen4-35b-a3b/nvfp4kv/dflash2-nvfp4kv-2x524K-text-image.env
+  2xT10/inkling-2-mini/dflash2-fp8kv-1x262K-text-image.env
+  2xT10/inkling-2-mini/dflash2-fp8kv-2x128K-text-image.env
+  2xT10/inkling-2-mini/dflash2-fp8kv-2x176K-text-only.env
+  2xT10/inkling-2-mini/dspark7-fp8kv-1x262K-text-image.env
+  2xT10/inkling-2-mini/dspark7-fp8kv-2x200K-text-only.env
+  2xT10/inkling-2-mini/nomtp-fp8kv-1x522K-text-image.env
+  2xT10/inkling-2-mini/nomtp-fp8kv-2x203K-text-image.env
+  2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env
+  2xT10/qwen38-27b/w4a16/mtp3-tq4nc-2x220K-text-only.env
+  2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-1x196K-text-image.env
+  2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-2x155K-text-only.env
+  2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x420K-text-image.env
+  2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x1M-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x524K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x700K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x470K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-4x350K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x524K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x950K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x650K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x490K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4kv/dflash2-nvfp4kv-1x1M-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4kv/dflash2-nvfp4kv-2x1M-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4kv/dflash2-nvfp4kv-2x524K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-1x1048K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-2x512K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-4x250K-text-image.env
   4xT10/inkling-2-mini/dspark7-fp8kv-1x1048K-text-image.env
   4xT10/inkling-2-mini/dspark7-fp8kv-2x500K-text-image.env
   4xT10/inkling-2-mini/dspark7-fp8kv-4x250K-text-image.env
-  4xT10/qwen38-27b/w4a16/mtp4-fp16kv-1x262K-text-image.env
   4xT10/qwen38-27b/w4a16/dflash2-fp16kv-1x262K-text-only.env
   4xT10/qwen38-27b/w4a16/dflash2-fp8kv-2x262K-text-only.env
   4xT10/qwen38-27b/w4a16/dflash2-tqk8v4-4x220K-text-only.env
+  4xT10/qwen38-27b/w4a16/mtp4-fp16kv-1x262K-text-image.env
   4xT10/qwen38-27b/w4a16/mtp4-fp8kv-2x262K-text-image.env
   4xT10/qwen38-27b/w8a16/dflash2-fp16kv-1x240K-text-image.env
   4xT10/qwen38-27b/w8a16/dflash2-fp16kv-1x262K-text-only.env
   4xT10/qwen38-27b/w8a16/dflash2-fp8kv-2x220K-text-only.env
-  4xT10/qwen38-27b/w8a16/mtp4-fp8kv-2x262K-text-image.env
   4xT10/qwen38-27b/w8a16/mtp4-fp16kv-1x262K-text-image.env
-  experimental/qwen38-flash-next-gguf/4xT10/iq1-m-coder/dflash2-fp8kv-3x262K-text-image.env
-  experimental/qwen38-flash-next-gguf/4xT10/ud-q2-0/dflash2-fp8kv-1x262K-text-image.env
-  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-1x800K-text-image-dcp1.env
-  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-2x375K-text-image-dcp1.env
-  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env
-  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
-  experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env
-  experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-2x245K-text-image-loop.env
-  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
-  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
-  2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env
-  experimental/qwen4-35b-a3b-dcp1/4xT10/fp8/dflash2-fp8kv-1x220K-text-image-dcp1.env
+  4xT10/qwen38-27b/w8a16/mtp4-fp8kv-2x262K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
   8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
   experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
+  experimental/qwen38-flash-next-gguf/4xT10/iq1-m-coder/dflash2-fp8kv-3x262K-text-image.env
+  experimental/qwen38-flash-next-gguf/4xT10/ud-q2-0/dflash2-fp8kv-1x262K-text-image.env
+  experimental/qwen4-35b-a3b-dcp1/4xT10/fp8/dflash2-fp8kv-1x220K-text-image-dcp1.env
+  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-1x800K-text-image-dcp1.env
+  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-2x375K-text-image-dcp1.env
+  experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env
+  experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env
+  experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-2x245K-text-image-loop.env
 )
 mapfile -t expected_profiles < <(printf '%s\n' "${expected_profiles[@]}" | sort)
 
