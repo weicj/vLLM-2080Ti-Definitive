@@ -32,6 +32,9 @@ are a different shape: see [Throughput](#throughput).
 
 | Profile | Context | KV | Speculative decoding | Concurrency | Messages |
 |---|---:|---|---|---:|---|
+| [dflash2-nvfp4kv-1x1M-text-image.env](nvfp4kv/dflash2-nvfp4kv-1x1M-text-image.env) | **1 x 1M** | NVFP4 | DFlash2/7 | 1 | text+image |
+| [dflash2-nvfp4kv-2x524K-text-image.env](nvfp4kv/dflash2-nvfp4kv-2x524K-text-image.env) | **2 x 524K** | NVFP4 | DFlash2/7 | 2 | text+image |
+| [dflash2-nvfp4kv-2x1M-text-image.env](nvfp4kv/dflash2-nvfp4kv-2x1M-text-image.env) | **2 x 1M** | NVFP4 | DFlash2/7 | 2 | text+image |
 | [dflash2-fp8kv-1x524K-text-image.env](nvfp4/dflash2-fp8kv-1x524K-text-image.env) | 1 x 524K | FP8 | DFlash2/7 | 1 | text+image |
 | [dflash2-fp8kv-1x1M-text-image.env](nvfp4/dflash2-fp8kv-1x1M-text-image.env) | 1 x 1M | FP8 | DFlash2/7 | 1 | text+image |
 | [dflash2-fp8kv-2x950K-text-image.env](nvfp4/dflash2-fp8kv-2x950K-text-image.env) | 2 x 950K | FP8 | DFlash2/7 | 2 | text+image |
@@ -43,10 +46,25 @@ are a different shape: see [Throughput](#throughput).
 | [dflash2-fp8kv-3x470K-text-image.env](fp8/dflash2-fp8kv-3x470K-text-image.env) | 3 x 470K | FP8 | DFlash2/7 | 3 | text+image |
 | [dflash2-fp8kv-4x350K-text-image.env](fp8/dflash2-fp8kv-4x350K-text-image.env) | 4 x 350K | FP8 | DFlash2/7 | 4 | text+image |
 
-NVFP4 keeps roughly 1M more KV tokens per card set and is 3.5–8 % faster in
-decode at equal concurrency; FP8 keeps the reference quantisation. Both use
-TP4, `DECODE_CONTEXT_PARALLEL_SIZE=2` and `GPU_UTIL=0.96`. Start with `1x524K`
-for single-stream work and `4x490K`/`4x350K` for throughput.
+Three things vary between the directories, so read the labels as
+`weights / KV dtype / DCP`:
+
+| directory | weights | KV cache | DCP | why |
+|---|---|---|---|---|
+| `fp8/` | FP8 | FP8 | 2 | reference weights |
+| `nvfp4/` | NVFP4 | FP8 | 2 | smaller weights, ~1M more KV tokens |
+| `nvfp4kv/` | NVFP4 | NVFP4 | **1** | 1M context per request, needs DCP1 |
+
+`KV_CACHE_DTYPE=nvfp4` is rejected by the runtime off DCP1 and off 256-wide
+heads, so the `nvfp4kv/` routes run DCP1 and get a demand-sized KV pool
+(`MAX_MODEL_LEN × MAX_NUM_SEQS`): 1,048,576 tokens at `1x1M`, 2,097,152 at
+`2x1M`. That is the only way past 1M on this hardware, and it is the router's
+intended cache format — Qwen4 was trained with a native NVFP4 QAT cache.
+
+It is not free: DCP1 holds less KV than DCP2 at equal context, and the tight
+pool means `2x1M` has no headroom for a third request. Use `1x524K` for the
+fastest single stream, `4x490K`/`4x350K` for throughput, and `nvfp4kv/` only
+when the context actually needs to exceed ~900K.
 
 ## Context is free up to 524K, then costs 28 %
 
@@ -76,6 +94,9 @@ prefill / decode tokens per second; at concurrency > 1 they are aggregate.
 
 | Profile | 4K/128 | 10K/400 | 32K/512 |
 |---|---|---|---|
+| nvfp4kv 1x1M | 6,857 / 496 | 6,494 / 492 | 6,401 / 471 |
+| nvfp4kv 2x524K | 7,700 / 808 | 8,478 / 792 | 8,238 / 703 |
+| nvfp4kv 2x1M | 5,784 / 749 | 6,423 / 736 | 5,935 / 617 |
 | nvfp4 1x524K | 9,645 / 507 | 8,608 / 503 | 8,287 / 493 |
 | nvfp4 1x1M | 6,911 / 488 | 6,337 / 486 | 6,083 / 475 |
 | nvfp4 2x950K | 6,668 / 798 | 6,420 / 782 | 5,891 / 766 |

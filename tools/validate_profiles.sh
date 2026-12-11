@@ -108,6 +108,9 @@ expected_profiles=(
   4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x950K-text-image.env
   4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x650K-text-image.env
   4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x490K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4kv/dflash2-nvfp4kv-1x1M-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4kv/dflash2-nvfp4kv-2x1M-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4kv/dflash2-nvfp4kv-2x524K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-1x1048K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-2x512K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-4x250K-text-image.env

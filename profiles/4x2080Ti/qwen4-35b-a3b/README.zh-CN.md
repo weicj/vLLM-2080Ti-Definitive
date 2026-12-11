@@ -34,8 +34,12 @@ TP4 会跨越两个 PCIe 岛，因此进程需要四张卡之间的 peer access�
 | [dflash2-fp8kv-3x650K-text-image.env](nvfp4/dflash2-fp8kv-3x650K-text-image.env) | 3 x 650K | FP8 | DFlash2/7 | 3 | text+image |
 | [dflash2-fp8kv-4x490K-text-image.env](nvfp4/dflash2-fp8kv-4x490K-text-image.env) | 4 x 490K | FP8 | DFlash2/7 | 4 | text+image |
 
-FP8 权重同样提供 `1x524K`、`1x1M`、`2x700K`、`3x470K`、`4x350K` 五档（见
-[README](README.md)）。NVFP4 每卡组的 KV 多约 100 万 token，同并发下 decode
+`nvfp4kv/` 目录另有 `1x1M`、`2x524K`、`2x1M` 三档：KV 使用 NVFP4，
+必须以 `DECODE_CONTEXT_PARALLEL_SIZE=1` 运行，KV 池按
+`MAX_MODEL_LEN × MAX_NUM_SEQS` 精确分配（`2x1M` 为 2,097,152 token），
+是四卡上唯一能超过 1M 上下文的方式。代价是 DCP1 的 KV 容量低于 DCP2，
+decode 也略低于 FP8 KV 档。FP8 权重提供 `1x524K`、`1x1M`、`2x700K`、
+`3x470K`、`4x350K` 五档（见 [README](README.md)）。NVFP4 每卡组的 KV 多约 100 万 token，同并发下 decode
 快 3.5–8 %；FP8 保留参考量化。
 
 ## 实测
