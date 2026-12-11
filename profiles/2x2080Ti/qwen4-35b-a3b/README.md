@@ -56,6 +56,11 @@ NVFP4 KV costs 4.6 % decode against FP8 KV at a single stream (418 vs 438) and
 half the bytes are written). It is the better default for long context, FP8 KV
 for raw short-context decode.
 
+Concurrency above 2 is deliberately not offered with NVFP4 KV: `4x262K` boots
+on the same 1,048,576-token pool and prefills at 6,816 tok/s, but aggregate
+decode drops to 392 tok/s, against 988 tok/s at three streams with FP8 KV. Use
+the `nvfp4/` routes for anything above two concurrent streams.
+
 Verified on this pair with NVFP4 KV: a fact planted at 30,000 tokens is
 retrieved verbatim (`The vault code is 7491-BRAVO` → `7491-BRAVO`), and
 free-form answers stay coherent.

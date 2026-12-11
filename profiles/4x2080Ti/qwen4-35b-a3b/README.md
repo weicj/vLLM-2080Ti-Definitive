@@ -66,6 +66,13 @@ pool means `2x1M` has no headroom for a third request. Use `1x524K` for the
 fastest single stream, `4x490K`/`4x350K` for throughput, and `nvfp4kv/` only
 when the context actually needs to exceed ~900K.
 
+NVFP4 KV also does not scale to more concurrent streams. Four-way routes boot
+on the same demand-sized pool (`4x524K` on four cards, `4x262K` on a pair) and
+prefill fine, but aggregate decode falls to ~430 tok/s from 808 at two streams,
+while the FP8-KV routes keep climbing (990 at three streams on a pair). So the
+`nvfp4kv/` directories deliberately stop at concurrency 2: above that, FP8 KV
+wins on both throughput and headroom.
+
 ## Context is free up to 524K, then costs 28 %
 
 The QSA paged kernels index a KV block table sized by `MAX_MODEL_LEN`. Up to
