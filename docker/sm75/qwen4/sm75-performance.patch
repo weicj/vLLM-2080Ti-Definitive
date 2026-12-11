@@ -307,11 +307,13 @@
          expected_layers = (20, 24, 28, 32, 36) if next_mix else (6, 16, 26, 36, 46)
 --- a/vllm/models/qwen4_exp/nvidia/qsa.py
 +++ b/vllm/models/qwen4_exp/nvidia/qsa.py
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,9 @@
  
  import vllm.envs as envs
  from vllm import _custom_ops as ops
 +from vllm.logger import init_logger
++from torch._C._autograd import DeviceType
++from torch._C._distributed_c10d import _SymmetricMemory
  from vllm.compilation.breakable_cudagraph import eager_break_during_capture
  from vllm.config import (
      VllmConfig,
@@ -533,7 +535,7 @@
          merged = cp_lse_ag_out_rs(
              partial_out,
              partial_lse,
-@@ -515,6 +656,25 @@
+@@ -515,6 +656,31 @@
              self.num_kv_heads,
              self.kv_cache_dtype,
          )
@@ -541,6 +543,12 @@
 +        if (
 +            fp16_sm75
 +            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++            # this workspace is torch symmetric memory; Turing has no
++            # NVLS/multicast, so the rendezvous cannot complete there
++            # and raises before any kernel runs.
++            and _SymmetricMemory.has_multicast_support(
++                DeviceType.CUDA, torch.cuda.current_device()
++            )
 +            and tp_size == 4
 +            and parallel_config.decode_context_parallel_size == 2
 +            and vllm_config.scheduler_config.max_num_seqs == 1
