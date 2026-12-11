@@ -54,7 +54,20 @@
          "Step5ForConditionalGeneration",
 --- a/vllm/models/qwen4_exp/nvidia/mtp.py
 +++ b/vllm/models/qwen4_exp/nvidia/mtp.py
-@@ -263,7 +263,7 @@
+@@ -52,7 +52,11 @@
+ from vllm.sequence import IntermediateTensors
+
+ from ..common.hyperconnection import is_hc_sequence_parallel_enabled
+-from .hyperconnection import GatedResidual, HyperConnectionConfig
++from .hyperconnection import (
++    GatedResidual,
++    HyperConnectionConfig,
++    load_hyperconnection_padding,
++)
+ from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
+ from .model import (
+     _EXTRA_WEIGHTS_MAPPER,
+@@ -263,7 +267,7 @@
          hc_config = HyperConnectionConfig(
              hc_count=config.hc_count,
              hidden_size=config.hidden_size,
@@ -63,6 +76,65 @@
              hc_lowrank=config.hc_lowrank,
              rms_norm_eps=config.rms_norm_eps,
              hc_per_branch_norm=True,
+@@ -415,7 +419,9 @@
+             self,
+             ignore_unexpected_suffixes=_QWEN4_EXP_IGNORED_MISSING_SUFFIXES.copy(),
+         )
+-        return loader.load_weights(weights, mapper=mapper)
++        loaded = loader.load_weights(weights, mapper=mapper)
++        load_hyperconnection_padding(self)
++        return loaded
+
+
+ class Qwen4ExpMTP(nn.Module, SupportsHCSP, SupportsPP, Qwen4ExpMixtureOfExperts):
+--- a/vllm/models/qwen4_exp/nvidia/hyperconnection.py
++++ b/vllm/models/qwen4_exp/nvidia/hyperconnection.py
+@@ -232,6 +232,17 @@
+         return self.hc_count * self.hidden_size
+
+
++def load_hyperconnection_padding(model: nn.Module) -> None:
++    # The checkpoint contains the down and injection projections. The final
++    # shard exists solely to align the runtime GEMM to a multiple of 16 rows.
++    for module in model.modules():
++        if isinstance(module, GatedResidual) and module.pad_size:
++            projection = module.input_mix_weight_down_block_inject
++            weight = projection.weight
++            padding = weight.new_zeros((module.pad_size, module.hyper_hidden_size))
++            projection.weight_loader(weight, padding, 2)
++
++
+ __all__ = [
+     "GatedResidual",
+     "GroupedGemmaRMSNorm",
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -86,7 +86,11 @@
+ from vllm.v1.kv_cache_interface import MambaSpec
+
+ from ..common.hyperconnection import is_hc_sequence_parallel_enabled
+-from .hyperconnection import GatedResidual, HyperConnectionConfig
++from .hyperconnection import (
++    GatedResidual,
++    HyperConnectionConfig,
++    load_hyperconnection_padding,
++)
+ from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
+ from .ops.cute_dsl.hc_down_silu import request_hc_down_silu_warmup
+ from .ple_layer import Qwen4ExpPLELayer
+@@ -867,10 +871,8 @@
+             ignore_unexpected_prefixes=ignore_prefixes,
+             ignore_unexpected_suffixes=_QWEN4_EXP_IGNORED_MISSING_SUFFIXES.copy(),
+         )
+-        loaded = loader.load_weights(
+-            weights,
+-            mapper=mapper,
+-        )
++        loaded = loader.load_weights(weights, mapper=mapper)
++        load_hyperconnection_padding(self)
+         return loaded
+
+
 --- a/vllm/config/engram.py
 +++ b/vllm/config/engram.py
 @@ -17,6 +17,7 @@
