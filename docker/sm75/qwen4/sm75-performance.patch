@@ -1,10 +1,12 @@
 --- a/vllm/models/qwen4_exp/nvidia/model.py
 +++ b/vllm/models/qwen4_exp/nvidia/model.py
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,9 @@
  # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
  """Inference-only Qwen4Exp model."""
  
 +import os
++from torch._C._autograd import DeviceType
++from torch._C._distributed_c10d import _SymmetricMemory
  from collections.abc import Iterable
  from itertools import islice
  
@@ -30,11 +32,18 @@
  _EXTRA_WEIGHTS_MAPPER = WeightsMapper(
      orig_to_new_stacked={
          "hyper_connection.input_mix_weight_down.weight": (
-@@ -193,6 +199,60 @@
+@@ -193,6 +199,71 @@
      return config.indexer_budget + config.indexer_compress_ratio
  
  
 +def _prefill_hc_gather(x: torch.Tensor) -> torch.Tensor:
++    if not _SymmetricMemory.has_multicast_support(
++        DeviceType.CUDA, torch.cuda.current_device()
++    ):
++        # torch symmetric memory needs NVLS/multicast. Turing (2080 Ti, T10)
++        # has none: entering it segfaults the worker, and with BAR1-P2P
++        # kernel modules it panics the display engine (kern_disp_0400).
++        return sp_all_gather(x)
 +    if x.shape[0] < 160 or x.dtype != torch.float16 or not x.is_contiguous():
 +        return sp_all_gather(x)
 +    if torch.cuda.is_current_stream_capturing():
@@ -68,6 +77,10 @@
 +
 +
 +def _prefill_hc_reduce_scatter(x: torch.Tensor) -> torch.Tensor:
++    if not _SymmetricMemory.has_multicast_support(
++        DeviceType.CUDA, torch.cuda.current_device()
++    ):
++        return sp_reduce_scatter(x)
 +    if (
 +        x.shape[0] < 3072
 +        or x.shape[0] % 4
@@ -134,7 +147,7 @@
  
          # Fuse a pending combine with this HC module's mix when possible.
          if prev_block_output is not None:
-@@ -332,12 +399,44 @@
+@@ -332,12 +399,47 @@
          else:
              hidden_states, block_input, injection = attn_hc.mix(hidden_states)
  
@@ -146,6 +159,9 @@
 +        if hc_sequence_parallel:
 +            if (
 +                self.use_hc_prefill_only
++                and _SymmetricMemory.has_multicast_support(
++                    DeviceType.CUDA, torch.cuda.current_device()
++                )
 +                and block_input.shape[0] >= 768
 +                and block_input.dtype == torch.float16
 +                and self.layer_type == "linear_attention"
