@@ -46,7 +46,9 @@ A separate request with 204,004 input tokens, including 49 image tokens, correct
 
 ### Experimental routed expert count
 
-Append the following option to the launcher command to try four routed experts per token with [Token Alpha calibration](https://arxiv.org/abs/2612.13386).
+In the interactive launcher, open **Profile manager → Edit current runtime parameters → Qwen4 routed experts**. Pick an expert count, then select `none` or `token_alpha`. Choose **Checkpoint default** to restore Top-8 for this checkpoint. The launch summary shows the selection before startup.
+
+For a scripted launch, append the following option to try Top-4 with Token Alpha calibration. [Paper](https://arxiv.org/abs/2612.13386)
 
 ```bash
 --set 'ADDITIONAL_CONFIG_JSON={"qwen4_moe":{"top_k":4,"norm_calibration":"token_alpha"}}'

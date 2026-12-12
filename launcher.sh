@@ -3970,6 +3970,81 @@ edit_speculative_decode_menu() {
   esac
 }
 
+current_qwen4_moe_label() {
+  if [[ -z "${ADDITIONAL_CONFIG_JSON:-}" ]]; then
+    printf 'checkpoint default\n'
+    return 0
+  fi
+  python3 - "$ADDITIONAL_CONFIG_JSON" <<'PY'
+import json
+import sys
+
+try:
+    config = json.loads(sys.argv[1])
+    settings = config.get("qwen4_moe", {})
+    top_k = settings.get("top_k")
+    calibration = settings.get("norm_calibration", "none")
+except (json.JSONDecodeError, AttributeError):
+    print("invalid additional config")
+else:
+    print(f"Top-{top_k}, {calibration}" if top_k is not None else "checkpoint default")
+PY
+}
+
+edit_qwen4_moe_menu() {
+  local top_k calibration=none updated
+  top_k=$(menu_select "Qwen4 routed experts per token" Return \
+    "Checkpoint default" 4 8 16 "Custom count" Return) || return 0
+  case "$top_k" in
+    Return) return 0 ;;
+    "Checkpoint default") top_k="" ;;
+    "Custom count")
+      top_k=$(prompt_default "Routed experts per token (positive integer)" "") || return 0
+      if [[ ! "$top_k" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Enter a positive integer for the routed expert count."
+        pause_enter
+        return 0
+      fi
+      ;;
+  esac
+  if [[ -n "$top_k" ]]; then
+    calibration=$(menu_select "Qwen4 Top-K norm calibration" none none token_alpha Return) || return 0
+    [[ "$calibration" != Return ]] || return 0
+  fi
+
+  if ! updated=$(python3 - "${ADDITIONAL_CONFIG_JSON:-}" "$top_k" "$calibration" "${MODEL_DIR:-}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+raw, top_k, calibration, model_dir = sys.argv[1:]
+try:
+    config = json.loads(raw or "{}")
+except json.JSONDecodeError as exc:
+    raise SystemExit(f"Invalid additional config JSON: {exc}")
+if not isinstance(config, dict):
+    raise SystemExit("Additional config JSON must contain an object.")
+if top_k:
+    count = int(top_k)
+    checkpoint_config = Path(model_dir) / "config.json"
+    if model_dir and checkpoint_config.is_file():
+        checkpoint = json.loads(checkpoint_config.read_text(encoding="utf-8"))
+        num_experts = checkpoint.get("text_config", checkpoint).get("num_experts")
+        if isinstance(num_experts, int) and count > num_experts:
+            raise SystemExit(f"The checkpoint has {num_experts} routed experts.")
+    config["qwen4_moe"] = {"top_k": count, "norm_calibration": calibration}
+else:
+    config.pop("qwen4_moe", None)
+print(json.dumps(config) if config else "")
+PY
+  ); then
+    pause_enter
+    return 0
+  fi
+  ADDITIONAL_CONFIG_JSON=$updated
+  save_manager_state
+}
+
 runtime_parameter_menu() {
   local selected choices=()
   local model_family_value model_variant_value served_name_value
@@ -4038,7 +4113,8 @@ runtime_parameter_menu() {
       choices=("PLE placement: $(requested_ple_placement)" "${choices[@]}")
     fi
     if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
-      choices=("Looped Qwen4: ${QWEN4_LOOP:-0}" "${choices[@]}")
+      choices=("Qwen4 routed experts: $(current_qwen4_moe_label)"
+        "Looped Qwen4: ${QWEN4_LOOP:-0}" "${choices[@]}")
     fi
     selected=$(menu_select "Runtime parameter" "Return" "${choices[@]}") || return 0
     case "$selected" in
@@ -4065,6 +4141,9 @@ runtime_parameter_menu() {
       "GGUF hot expert slots:"*)
         GGUF_EXPERT_CACHE_SLOTS=$(prompt_default "GPU cache slots per RAM-backed expert projection (0 disables caching)" "${GGUF_EXPERT_CACHE_SLOTS:-0}") || continue
         save_manager_state
+        ;;
+      "Qwen4 routed experts:"*)
+        edit_qwen4_moe_menu
         ;;
       "Looped Qwen4:"*)
         local loop_enabled adapter
@@ -5296,17 +5375,20 @@ config["qwen4_loop_adapter"] = sys.argv[2]
 print(json.dumps(config))
 ' "$additional_config" "$QWEN4_LOOP_ADAPTER") || return 1
   fi
-  if [[ "$MODEL_FAMILY" == qwen4_moe && -n "$additional_config" ]]; then
+  if [[ -n "$additional_config" && ( "$MODEL_FAMILY" == qwen4_moe || "$additional_config" == *\"qwen4_moe\"* ) ]]; then
     additional_config=$(python3 -c '
 import json, sys
 raw = sys.argv[1]
 config = json.loads(raw)
 if isinstance(config, dict) and "qwen4_moe" in config:
-    config.setdefault("gdn_prefill_backend", "flashqla_legacy")
-    print(json.dumps(config))
+    if sys.argv[2] == "qwen4_moe":
+        config.setdefault("gdn_prefill_backend", "flashqla_legacy")
+    else:
+        del config["qwen4_moe"]
+    print(json.dumps(config) if config else "")
 else:
     print(raw)
-' "$additional_config") || return 1
+' "$additional_config" "$MODEL_FAMILY") || return 1
   fi
   [[ -n "$additional_config" ]] && VLLM_ARGS+=(--additional-config "$additional_config")
   [[ -n "${HF_OVERRIDES_JSON:-}" ]] && VLLM_ARGS+=(--hf-overrides "$HF_OVERRIDES_JSON")
@@ -6650,6 +6732,9 @@ Launch summary:
   API CORS origins:     ${API_ALLOWED_ORIGINS:-vLLM default}
 EOF
   echo
+  if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
+    printf '  Qwen4 routed experts: %s\n\n' "$(current_qwen4_moe_label)"
+  fi
 }
 
 start_configured_service() {

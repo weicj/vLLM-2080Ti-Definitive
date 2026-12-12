@@ -46,7 +46,9 @@ KV 常驻显存，实测时 Engram 放在主存。每条请求支持一张图片
 
 ### 实验性路由专家数量
 
-在启动命令末尾加入以下选项，即可让每个 token 选择四个路由专家，并开启 Token Alpha 校准。 [论文](https://arxiv.org/abs/2612.13386)
+在交互式 launcher 中进入 **Profile manager → Edit current runtime parameters → Qwen4 routed experts**。选好专家数后，可选择 `none` 或 `token_alpha`。选择 **Checkpoint default** 可恢复该 checkpoint 的默认 Top-8，启动前的配置摘要会显示当前选择。
+
+脚本启动时，可在命令末尾加入以下选项，体验 Top-4 和 Token Alpha 校准。 [论文](https://arxiv.org/abs/2612.13386)
 
 ```bash
 --set 'ADDITIONAL_CONFIG_JSON={"qwen4_moe":{"top_k":4,"norm_calibration":"token_alpha"}}'
