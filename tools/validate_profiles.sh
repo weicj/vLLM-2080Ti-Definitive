@@ -41,7 +41,7 @@ allowed_key() {
   case "$1" in
     MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP)
+MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
       ;;
     *)
@@ -66,6 +66,8 @@ expected_profiles=(
   2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-1x196K-text-image.env
   2xT10/qwen38-27b/w4a16/mtp3-tqk8v4-2x155K-text-only.env
   2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x420K-text-image.env
+  experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top4-text-image.env
+  experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top16-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-1x870K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-2x410K-text-image.env
   2x2080Ti/inkling-2-mini/dflash2-fp8kv-3x220K-text-image.env
@@ -199,6 +201,15 @@ while IFS= read -r -d '' file; do
     ""|greedy|probabilistic) ;;
     *) profile_error "$rel" "unsupported SPECULATIVE_DRAFT_SAMPLE_METHOD=$draft_sampling" ;;
   esac
+
+  top_k=$(read_profile_value "$file" QWEN4_MOE_TOP_K)
+  calibration=$(read_profile_value "$file" QWEN4_MOE_NORM_CALIBRATION)
+  if [[ -n "$top_k" || -n "$calibration" ]]; then
+    if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != qwen4_moe ||
+          ! "$top_k" =~ ^[1-9][0-9]*$ || ! "$calibration" =~ ^(none|token_alpha)$ ]]; then
+      profile_error "$rel" "Qwen4 routing requires qwen4_moe, a positive expert count and calibration of none or token_alpha"
+    fi
+  fi
 
   for key in MAX_MODEL_LEN MAX_NUM_SEQS; do
     value=$(read_profile_value "$file" "$key")

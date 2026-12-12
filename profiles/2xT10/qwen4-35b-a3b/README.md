@@ -46,6 +46,16 @@ A separate request with 204,004 input tokens, including 49 image tokens, correct
 
 ### Experimental routed expert count
 
+Both experimental presets use RadixArk NVFP4 weights, NVFP4 target KV, DFlash2 n=7 with FP16 draft KV, and Token Alpha calibration. Select them under **Profile manager → Apply profile preset → Experimental profiles**.
+
+| Profile | Startup GPU KV tokens | 4K/128 throughput | 32K/512 throughput | 100K/512 throughput |
+| --- | ---: | ---: | ---: | ---: |
+| Default Top-8 | 208,896 | 5,355 / 314 | 4,695 / 307 | 4,389 / 292 |
+| [Top-4 + Token Alpha](../../experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top4-text-image.env) | 208,896 | 5,882 / 312 | 5,096 / 308 | 4,749 / 292 |
+| [Top-16 + Token Alpha](../../experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top16-text-image.env) | 208,896 | 4,681 / 284 | 4,146 / 274 | 3,893 / 261 |
+
+Values are prefill / decode in tok/s. These measurements used post5, TP2 on the same two T10s, Humming MoE and single-stream synthetic continuation. Both calibrated runs used the Top-K patch. The 4K result is the median of three measured runs. The 32K and 100K results each use one warmed measurement. [Benchmark details](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304)
+
 In the interactive launcher, open **Profile manager → Edit current runtime parameters → Qwen4 routed experts**. Pick an expert count, then select `none` or `token_alpha`. Choose **Checkpoint default** to restore Top-8 for this checkpoint. The launch summary shows the selection before startup.
 
 For a scripted launch, use the following complete JSON value to try Top-4 with Token Alpha calibration. The `--set` option replaces the entire `ADDITIONAL_CONFIG_JSON`, so include any other settings your launch uses in this object. The interactive menu merges its Qwen4 selection into the existing object. [Paper](https://arxiv.org/abs/2612.13386)

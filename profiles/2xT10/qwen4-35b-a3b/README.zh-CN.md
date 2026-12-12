@@ -46,6 +46,16 @@ KV 常驻显存，实测时 Engram 放在主存。每条请求支持一张图片
 
 ### 实验性路由专家数量
 
+这两个实验 profile 均使用 RadixArk NVFP4 权重、主模型 NVFP4 KV、DFlash2 n=7、draft FP16 KV 和 Token Alpha 校准。在 **Profile manager → Apply profile preset → Experimental profiles** 中选择。
+
+| Profile | 启动 GPU KV tokens | 4K/128 吞吐 | 32K/512 吞吐 | 100K/512 吞吐 |
+| --- | ---: | ---: | ---: | ---: |
+| 默认 Top-8 | 208,896 | 5,355 / 314 | 4,695 / 307 | 4,389 / 292 |
+| [Top-4 + Token Alpha](../../experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top4-text-image.env) | 208,896 | 5,882 / 312 | 5,096 / 308 | 4,749 / 292 |
+| [Top-16 + Token Alpha](../../experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top16-text-image.env) | 208,896 | 4,681 / 284 | 4,146 / 274 | 3,893 / 261 |
+
+吞吐为 prefill / decode，单位 tok/s。实测使用 post5、同一组两张 T10 上的 TP2、Humming MoE 和单流合成续写。两组校准测试使用 Top-K 补丁。4K 取三次实测中位数，32K 和 100K 各测一次预热后的请求。[测试详情](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304)
+
 在交互式 launcher 中进入 **Profile manager → Edit current runtime parameters → Qwen4 routed experts**。选好专家数后，可选择 `none` 或 `token_alpha`。选择 **Checkpoint default** 可恢复该 checkpoint 的默认 Top-8，启动前的配置摘要会显示当前选择。
 
 脚本启动时，可使用下面的完整 JSON 配置体验 Top-4 和 Token Alpha 校准。`--set` 会替换整个 `ADDITIONAL_CONFIG_JSON`，因此应把启动时需要的其他选项也放在这个对象中。交互菜单会把 Qwen4 设置合并进已有对象。 [论文](https://arxiv.org/abs/2612.13386)
