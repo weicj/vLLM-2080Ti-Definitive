@@ -43,3 +43,13 @@ A separate request with 204,004 input tokens, including 49 image tokens, correct
   --model-dir /path/to/Qwen4-35B-A3B-NVFP4 \
   --speculative-model /path/to/Qwen4-35B-A3B-Dflash2
 ```
+
+### Experimental routed expert count
+
+Append the following option to the launcher command to try four routed experts per token with [Token Alpha calibration](https://arxiv.org/abs/2612.13386).
+
+```bash
+--set 'ADDITIONAL_CONFIG_JSON={"qwen4_moe":{"top_k":4,"norm_calibration":"token_alpha"}}'
+```
+
+The checkpoint supplies the default Top-8 and the reference for calibration. Choose `"norm_calibration":"none"` to compare the same expert count with standard renormalization. The option applies to the Qwen4 SM75 target and requires EPLB and routed-expert return to be disabled.

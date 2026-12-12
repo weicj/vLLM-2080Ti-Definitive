@@ -5296,6 +5296,18 @@ config["qwen4_loop_adapter"] = sys.argv[2]
 print(json.dumps(config))
 ' "$additional_config" "$QWEN4_LOOP_ADAPTER") || return 1
   fi
+  if [[ "$MODEL_FAMILY" == qwen4_moe && -n "$additional_config" ]]; then
+    additional_config=$(python3 -c '
+import json, sys
+raw = sys.argv[1]
+config = json.loads(raw)
+if isinstance(config, dict) and "qwen4_moe" in config:
+    config.setdefault("gdn_prefill_backend", "flashqla_legacy")
+    print(json.dumps(config))
+else:
+    print(raw)
+' "$additional_config") || return 1
+  fi
   [[ -n "$additional_config" ]] && VLLM_ARGS+=(--additional-config "$additional_config")
   [[ -n "${HF_OVERRIDES_JSON:-}" ]] && VLLM_ARGS+=(--hf-overrides "$HF_OVERRIDES_JSON")
 

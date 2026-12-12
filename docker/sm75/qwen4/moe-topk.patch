@@ -1,0 +1,88 @@
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -17,6 +17,7 @@
+ from vllm.model_executor.layers.linear import UnquantizedLinearMethod
+ from vllm.forward_context import get_forward_context, is_forward_context_available
+ from vllm.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
++from vllm.model_executor.layers.fused_moe.router.fused_topk_router import FusedTopKRouter
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+ from vllm.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
+     QwenGatedDeltaNetAttention,
+@@ -91,6 +92,7 @@
+     HyperConnectionConfig,
+     load_hyperconnection_padding,
+ )
++from .moe_topk import make_qwen4_moe_router
+ from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
+ from .ops.cute_dsl.hc_down_silu import request_hc_down_silu_warmup
+ from .ple_layer import Qwen4ExpPLELayer
+@@ -186,9 +188,14 @@
+         vllm_config: VllmConfig,
+         prefix: str = "",
+         reduce_results: bool = True,
++        *,
++        router: FusedTopKRouter | None = None,
+     ) -> None:
+         super().__init__(
+-            vllm_config=vllm_config, prefix=prefix, reduce_results=reduce_results
++            vllm_config=vllm_config,
++            prefix=prefix,
++            reduce_results=reduce_results,
++            router=router,
+         )
+         if self.replicate_shared_expert and not self.is_sequence_parallel:
+             # Reduce routed outputs before adding replicated shared outputs.
+@@ -264,6 +271,8 @@
+         layer_type: str,
+         prefix: str = "",
+         topk_indices_buffer: torch.Tensor | None = None,
++        *,
++        moe_router: FusedTopKRouter | None = None,
+     ) -> None:
+         super().__init__()
+         config: Qwen4ExpTextConfig = vllm_config.model_config.hf_text_config
+@@ -334,6 +343,7 @@
+             vllm_config=vllm_config,
+             prefix=f"{prefix}.mlp",
+             reduce_results=not self.use_hc_sequence_parallel,
++            router=moe_router,
+         )
+
+         hc_config = HyperConnectionConfig(
+@@ -584,6 +594,7 @@
+                 layer_type=config.layer_types[layer_idx],
+                 prefix=prefix,
+                 topk_indices_buffer=self.topk_indices_buffer,
++                moe_router=make_qwen4_moe_router(vllm_config),
+             )
+
+         self.start_layer, self.end_layer, self.layers = make_layers(
+--- a/vllm/model_executor/models/qwen3_next.py
++++ b/vllm/model_executor/models/qwen3_next.py
+@@ -24,6 +24,7 @@
+     FusedMoEFactory,
+     GateLinear,
+ )
++from vllm.model_executor.layers.fused_moe.router.base_router import BaseRouter
+ from vllm.model_executor.layers.fused_moe.utils import (
+     resolve_layer_fused_shared_expert,
+ )
+@@ -142,6 +143,8 @@
+         vllm_config: VllmConfig,
+         prefix: str = "",
+         reduce_results: bool = True,
++        *,
++        router: BaseRouter | None = None,
+     ):
+         super().__init__()
+
+@@ -234,7 +237,8 @@
+             ),
+             gate=self.gate,
+             num_experts=self.n_routed_experts,
+-            top_k=config.num_experts_per_tok,
++            top_k=config.num_experts_per_tok if router is None else router.top_k,
++            router=router,
+             hidden_size=config.hidden_size,
+             intermediate_size=config.moe_intermediate_size,
+             renormalize=getattr(config, "norm_topk_prob", True),

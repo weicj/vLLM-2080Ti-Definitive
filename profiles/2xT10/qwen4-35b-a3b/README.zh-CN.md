@@ -43,3 +43,13 @@ KV 常驻显存，实测时 Engram 放在主存。每条请求支持一张图片
   --model-dir /path/to/Qwen4-35B-A3B-NVFP4 \
   --speculative-model /path/to/Qwen4-35B-A3B-Dflash2
 ```
+
+### 实验性路由专家数量
+
+在启动命令末尾加入以下选项，即可让每个 token 选择四个路由专家，并开启 Token Alpha 校准。 [论文](https://arxiv.org/abs/2612.13386)
+
+```bash
+--set 'ADDITIONAL_CONFIG_JSON={"qwen4_moe":{"top_k":4,"norm_calibration":"token_alpha"}}'
+```
+
+默认 Top-8 和校准的参考专家数均来自 checkpoint。可设置 `"norm_calibration":"none"`，在相同专家数下对照标准归一化的表现。该选项作用于 SM75 上的 Qwen4 主模型，要求关闭 EPLB 和路由专家 ID 返回。
