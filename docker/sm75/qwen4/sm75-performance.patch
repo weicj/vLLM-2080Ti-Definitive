@@ -1,10 +1,12 @@
 --- a/vllm/models/qwen4_exp/nvidia/model.py
 +++ b/vllm/models/qwen4_exp/nvidia/model.py
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,9 @@
  # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
  """Inference-only Qwen4Exp model."""
  
 +import os
++from torch._C._autograd import DeviceType
++from torch._C._distributed_c10d import _SymmetricMemory
  from collections.abc import Iterable
  from itertools import islice
  
@@ -30,11 +32,18 @@
  _EXTRA_WEIGHTS_MAPPER = WeightsMapper(
      orig_to_new_stacked={
          "hyper_connection.input_mix_weight_down.weight": (
-@@ -193,6 +199,60 @@
+@@ -193,6 +199,71 @@
      return config.indexer_budget + config.indexer_compress_ratio
  
  
 +def _prefill_hc_gather(x: torch.Tensor) -> torch.Tensor:
++    if not _SymmetricMemory.has_multicast_support(
++        DeviceType.CUDA, torch.cuda.current_device()
++    ):
++        # torch symmetric memory needs NVLS/multicast. Turing (2080 Ti, T10)
++        # has none: entering it segfaults the worker, and with BAR1-P2P
++        # kernel modules it panics the display engine (kern_disp_0400).
++        return sp_all_gather(x)
 +    if x.shape[0] < 160 or x.dtype != torch.float16 or not x.is_contiguous():
 +        return sp_all_gather(x)
 +    if torch.cuda.is_current_stream_capturing():
@@ -68,6 +77,10 @@
 +
 +
 +def _prefill_hc_reduce_scatter(x: torch.Tensor) -> torch.Tensor:
++    if not _SymmetricMemory.has_multicast_support(
++        DeviceType.CUDA, torch.cuda.current_device()
++    ):
++        return sp_reduce_scatter(x)
 +    if (
 +        x.shape[0] < 3072
 +        or x.shape[0] % 4
@@ -134,7 +147,7 @@
  
          # Fuse a pending combine with this HC module's mix when possible.
          if prev_block_output is not None:
-@@ -332,12 +399,44 @@
+@@ -332,12 +399,47 @@
          else:
              hidden_states, block_input, injection = attn_hc.mix(hidden_states)
  
@@ -146,6 +159,9 @@
 +        if hc_sequence_parallel:
 +            if (
 +                self.use_hc_prefill_only
++                and _SymmetricMemory.has_multicast_support(
++                    DeviceType.CUDA, torch.cuda.current_device()
++                )
 +                and block_input.shape[0] >= 768
 +                and block_input.dtype == torch.float16
 +                and self.layer_type == "linear_attention"
@@ -291,11 +307,13 @@
          expected_layers = (20, 24, 28, 32, 36) if next_mix else (6, 16, 26, 36, 46)
 --- a/vllm/models/qwen4_exp/nvidia/qsa.py
 +++ b/vllm/models/qwen4_exp/nvidia/qsa.py
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,9 @@
  
  import vllm.envs as envs
  from vllm import _custom_ops as ops
 +from vllm.logger import init_logger
++from torch._C._autograd import DeviceType
++from torch._C._distributed_c10d import _SymmetricMemory
  from vllm.compilation.breakable_cudagraph import eager_break_during_capture
  from vllm.config import (
      VllmConfig,
@@ -517,7 +535,7 @@
          merged = cp_lse_ag_out_rs(
              partial_out,
              partial_lse,
-@@ -515,6 +656,25 @@
+@@ -515,6 +656,31 @@
              self.num_kv_heads,
              self.kv_cache_dtype,
          )
@@ -525,6 +543,12 @@
 +        if (
 +            fp16_sm75
 +            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++            # this workspace is torch symmetric memory; Turing has no
++            # NVLS/multicast, so the rendezvous cannot complete there
++            # and raises before any kernel runs.
++            and _SymmetricMemory.has_multicast_support(
++                DeviceType.CUDA, torch.cuda.current_device()
++            )
 +            and tp_size == 4
 +            and parallel_config.decode_context_parallel_size == 2
 +            and vllm_config.scheduler_config.max_num_seqs == 1
