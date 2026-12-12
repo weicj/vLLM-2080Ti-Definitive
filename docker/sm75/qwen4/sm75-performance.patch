@@ -563,23 +563,7 @@
                  and draft.architectures == ["DFlash2DraftModel"]
 --- a/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
 +++ b/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
-@@ -1032,7 +1032,14 @@
-         self._checkpoint_alignment: int | None = None
-         if (
-             vllm_config.cache_config.mamba_cache_mode == "align"
--            and self.gdn_prefill_backend == "flashinfer"
-+            and (
-+                self.gdn_prefill_backend == "flashinfer"
-+                or (
-+                    self.gdn_prefill_backend == "flashqla_legacy"
-+                    and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
-+                    and current_platform.get_device_capability() == (7, 5)
-+                )
-+            )
-         ):
-             self._checkpoint_alignment = FLASHINFER_GDN_CHECKPOINT_ALIGNMENT
-             self._max_num_batched_tokens = (
-@@ -1480,6 +1487,7 @@
+@@ -1480,6 +1480,7 @@
          self,
          hidden_states: torch.Tensor,
          qkvz_input: QuantizedActivation | None = None,
@@ -587,7 +571,7 @@
      ) -> torch.Tensor:
          """Forward pass with three parts:
          1. Input projection
-@@ -1494,7 +1502,9 @@
+@@ -1494,7 +1495,9 @@
          # Part 1: Input Projection
          # ============================================================
          qkvz_in = hidden_states if qkvz_input is None else qkvz_input
@@ -598,90 +582,6 @@
              mixed_qkvz, _ = self.in_proj_qkvz(qkvz_in)
              ba, _ = self.in_proj_ba(hidden_states)
          else:
-@@ -2209,7 +2219,10 @@
-             prefill_has_initial_state = attn_metadata.prefill_has_initial_state
-             assert prefill_state_indices is not None
-             assert prefill_has_initial_state is not None
--            if self.gdn_prefill_backend == "flashinfer":
-+            if self.gdn_prefill_backend == "flashinfer" or (
-+                self.gdn_prefill_backend == "flashqla_legacy"
-+                and attn_metadata.flashinfer_checkpoint_plan is not None
-+            ):
-                 # Without spec decodes the prefill rows follow the peeled
-                 # decodes contiguously, so FlashInfer writes them straight
-                 # into core_attn_out. Spec batches scatter by token index.
-@@ -2343,21 +2356,45 @@
-             self._checkpoint_buffer_spec
-         )
-         state_checkpoints = state_checkpoints[: plan.num_checkpoints]
--        core_out, final_state = fi_chunk_gated_delta_rule(
--            q=q,
--            k=k,
--            v=v,
--            g=g,
--            beta=beta,
--            initial_state=initial_state,
--            output_final_state=True,
--            cu_seqlens=attn_metadata.prefill_query_start_loc,
--            use_qk_l2norm_in_kernel=False,
--            output=output,
--            state_checkpoints=state_checkpoints,
--            checkpoint_cu_starts=plan.cu_starts,
--            checkpoint_every_n_tokens=plan.every_n_tokens,
--        )
-+        if self.gdn_prefill_backend == "flashqla_legacy":
-+            from vllm_sm75_flashqla import _load_ext
-+
-+            cu_seqlens = attn_metadata.prefill_query_start_loc
-+            assert cu_seqlens is not None
-+            core_out, final_state = _load_ext().gdn_forward_varlen_checkpoints(
-+                q.to(torch.float16).contiguous(),
-+                k.to(torch.float16).contiguous(),
-+                v.to(torch.float16).contiguous(),
-+                g.to(torch.float32).contiguous(),
-+                beta.to(torch.float32).contiguous(),
-+                initial_state.to(torch.float32).contiguous(),
-+                q.shape[-1] ** -0.5,
-+                cu_seqlens.contiguous(),
-+                state_checkpoints,
-+                plan.cu_starts.contiguous(),
-+                plan.every_n_tokens,
-+            )
-+            core_out = core_out.to(v.dtype)
-+            final_state = final_state.to(initial_state.dtype)
-+            if output is not None:
-+                output.copy_(core_out.squeeze(0))
-+                core_out = output.unsqueeze(0)
-+        else:
-+            core_out, final_state = fi_chunk_gated_delta_rule(
-+                q=q,
-+                k=k,
-+                v=v,
-+                g=g,
-+                beta=beta,
-+                initial_state=initial_state,
-+                output_final_state=True,
-+                cu_seqlens=attn_metadata.prefill_query_start_loc,
-+                use_qk_l2norm_in_kernel=False,
-+                output=output,
-+                state_checkpoints=state_checkpoints,
-+                checkpoint_cu_starts=plan.cu_starts,
-+                checkpoint_every_n_tokens=plan.every_n_tokens,
-+            )
-         assert attn_metadata.checkpoint is not None
-         assert attn_metadata.non_spec_query_start_loc is not None
-         assert conv_input is not None
---- a/vllm/v1/attention/backends/gdn_attn.py
-+++ b/vllm/v1/attention/backends/gdn_attn.py
-@@ -181,7 +181,7 @@
-         # backend export checkpoints their own way.
-         checkpoint_alignment = kv_cache_spec.prefill_checkpoint_alignment
-         self.plan_flashinfer_checkpoints = (
--            self.gdn_prefill_backend == "flashinfer"
-+            self.gdn_prefill_backend in ("flashinfer", "flashqla_legacy")
-             and checkpoint_alignment is not None
-             and checkpoint_alignment % FLASHINFER_GDN_CHECKPOINT_ALIGNMENT == 0
-         )
 --- a/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py
 +++ b/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py
 @@ -7,9 +7,16 @@
