@@ -5380,10 +5380,10 @@ print(json.dumps(config))
 import json, sys
 raw = sys.argv[1]
 config = json.loads(raw)
-if isinstance(config, dict) and "qwen4_moe" in config:
+if isinstance(config, dict):
     if sys.argv[2] == "qwen4_moe":
         config.setdefault("gdn_prefill_backend", "flashqla_legacy")
-    else:
+    elif "qwen4_moe" in config:
         del config["qwen4_moe"]
     print(json.dumps(config) if config else "")
 else:

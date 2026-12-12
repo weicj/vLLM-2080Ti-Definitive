@@ -48,10 +48,10 @@ A separate request with 204,004 input tokens, including 49 image tokens, correct
 
 In the interactive launcher, open **Profile manager → Edit current runtime parameters → Qwen4 routed experts**. Pick an expert count, then select `none` or `token_alpha`. Choose **Checkpoint default** to restore Top-8 for this checkpoint. The launch summary shows the selection before startup.
 
-For a scripted launch, append the following option to try Top-4 with Token Alpha calibration. [Paper](https://arxiv.org/abs/2612.13386)
+For a scripted launch, use the following complete JSON value to try Top-4 with Token Alpha calibration. The `--set` option replaces the entire `ADDITIONAL_CONFIG_JSON`, so include any other settings your launch uses in this object. The interactive menu merges its Qwen4 selection into the existing object. [Paper](https://arxiv.org/abs/2612.13386)
 
 ```bash
---set 'ADDITIONAL_CONFIG_JSON={"qwen4_moe":{"top_k":4,"norm_calibration":"token_alpha"}}'
+--set 'ADDITIONAL_CONFIG_JSON={"qwen4_moe":{"top_k":4,"norm_calibration":"token_alpha"},"gdn_prefill_backend":"flashqla_legacy"}'
 ```
 
 The checkpoint supplies the default Top-8 and the reference for calibration. Choose `"norm_calibration":"none"` to compare the same expert count with standard renormalization. The option applies to the Qwen4 SM75 target and requires EPLB and routed-expert return to be disabled.

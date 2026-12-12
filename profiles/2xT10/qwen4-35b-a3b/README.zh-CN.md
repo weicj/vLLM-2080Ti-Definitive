@@ -48,10 +48,10 @@ KV 常驻显存，实测时 Engram 放在主存。每条请求支持一张图片
 
 在交互式 launcher 中进入 **Profile manager → Edit current runtime parameters → Qwen4 routed experts**。选好专家数后，可选择 `none` 或 `token_alpha`。选择 **Checkpoint default** 可恢复该 checkpoint 的默认 Top-8，启动前的配置摘要会显示当前选择。
 
-脚本启动时，可在命令末尾加入以下选项，体验 Top-4 和 Token Alpha 校准。 [论文](https://arxiv.org/abs/2612.13386)
+脚本启动时，可使用下面的完整 JSON 配置体验 Top-4 和 Token Alpha 校准。`--set` 会替换整个 `ADDITIONAL_CONFIG_JSON`，因此应把启动时需要的其他选项也放在这个对象中。交互菜单会把 Qwen4 设置合并进已有对象。 [论文](https://arxiv.org/abs/2612.13386)
 
 ```bash
---set 'ADDITIONAL_CONFIG_JSON={"qwen4_moe":{"top_k":4,"norm_calibration":"token_alpha"}}'
+--set 'ADDITIONAL_CONFIG_JSON={"qwen4_moe":{"top_k":4,"norm_calibration":"token_alpha"},"gdn_prefill_backend":"flashqla_legacy"}'
 ```
 
 默认 Top-8 和校准的参考专家数均来自 checkpoint。可设置 `"norm_calibration":"none"`，在相同专家数下对照标准归一化的表现。该选项作用于 SM75 上的 Qwen4 主模型，要求关闭 EPLB 和路由专家 ID 返回。

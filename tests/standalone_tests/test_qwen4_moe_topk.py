@@ -9,7 +9,10 @@ from vllm.model_executor.layers.fused_moe.router.fused_topk_router import FusedT
 from vllm.models.qwen4_exp.nvidia.moe_topk import Qwen4CalibratedTopKRouter
 
 
-@unittest.skipUnless(torch.cuda.is_available(), "requires CUDA")
+@unittest.skipUnless(
+    torch.cuda.is_available() and torch.cuda.get_device_capability() == (7, 5),
+    "requires an SM75 CUDA device",
+)
 class Qwen4MoeTopKTest(unittest.TestCase):
     def test_calibrated_weights_and_expert_ids_under_cuda_graph(self):
         generator = torch.Generator(device="cuda").manual_seed(42)
