@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.5-post4` on branch `0.3.x`, based on the official
+Current version is `v0.3.5-post5` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,

@@ -2,6 +2,10 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5-post5
+
+- Qwen4 stability fixes from [#299](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/299).
+
 ## v0.3.5-post4
 
 - Prefers Humming kernels on SM75 for Qwen4-35B-A3B, Qwen3.8-27B, and
