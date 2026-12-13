@@ -17,7 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-当前版本为 `v0.3.5-post5`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
+当前版本为 `v0.3.5-post6`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
 `vllm/vllm-openai:v0.34.0`。 [上游发行版](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
@@ -174,13 +174,11 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 在 SM75 显卡上用 vLLM 运行 Qwen3.8 Flash Next 和 DeepSeek V4.1 Flash 1017 Coder 的低比特 GGUF 权重，评估有限显存下的可用上下文和吞吐。 [Qwen3.8 Flash Next 指南](profiles/experimental/qwen38-flash-next-gguf/README.zh-CN.md) · [DeepSeek V4.1 Flash 1017 Coder 指南](profiles/experimental/deepseek-v41-flash-1017/README.zh-CN.md)
 
-### Qwen4-35B-A3B 循环模式
+### Qwen4-35B-A3B 实验性功能
 
-让 Qwen4 用同一套权重执行三轮前向，评估输出质量是否改善，以及对吞吐和 KV 显存占用的影响。 [循环配置与实测](profiles/experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
-
-### Qwen4-35B-A3B DCP1
-
-在四卡 T10 上停用解码上下文分片，对照 DCP2，评估省去 DCP 通信能带来多少解码收益，以及会损失多少上下文容量。 [DCP1 配置与实测](profiles/experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
+- **MoE Top-K 与 Token Alpha（post6）**。Launcher 可调整每个 token 的路由专家数，并选择开启 Token Alpha 校准。模型默认使用 Top-8。两套 2 × T10 实验 profile 均使用 NVFP4 权重和 NVFP4 KV。250 道题的评测中，校准 Top-4 的正确率为 82.8%，默认 Top-8 为 90.8%，校准 Top-16 为 91.2%。校准 Top-16 相对默认档的正确率差异为 +0.4 个百分点，配对置信区间包含零。 [配置、吞吐与质量实测](profiles/2xT10/qwen4-35b-a3b/README.zh-CN.md#实验性路由专家数量)
+- **循环模式**用同一套 Qwen4 权重执行三轮前向，评估输出质量是否改善，以及对吞吐和 KV 显存占用的影响。 [循环配置与实测](profiles/experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
+- **DCP1** 在四张 T10 上停用解码上下文分片，对照 DCP2，评估解码速度与上下文容量的取舍。 [DCP1 配置与实测](profiles/experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
 
 ## 🚀 构建与启动
 

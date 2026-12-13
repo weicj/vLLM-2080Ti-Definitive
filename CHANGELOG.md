@@ -2,6 +2,13 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5-post6
+
+- Adds experimental Qwen4-35B-A3B MoE Top-K controls in the Launcher and optional
+  Token Alpha calibration on SM75. Includes Top-4 and Top-16 presets for 2 × T10
+  with NVFP4 weights and NVFP4 KV. The checkpoint defaults to Top-8.
+  [#304](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304) · [Profiles and benchmarks](profiles/2xT10/qwen4-35b-a3b/README.md#experimental-routed-expert-count)
+
 ## v0.3.5-post5
 
 - Qwen4 stability fixes from [#299](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/299).

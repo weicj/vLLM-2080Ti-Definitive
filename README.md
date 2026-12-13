@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.5-post5` on branch `0.3.x`, based on the official
+Current version is `v0.3.5-post6` on branch `0.3.x`, based on the official
 vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
@@ -180,13 +180,11 @@ per GPU and the number of cards.
 
 These profiles test how much context and throughput fit on SM75 GPUs when serving Qwen3.8 Flash Next and DeepSeek V4.1 Flash 1017 Coder with low-bit GGUF weights in vLLM. [Qwen3.8 Flash Next guide](profiles/experimental/qwen38-flash-next-gguf/README.md) · [DeepSeek V4.1 Flash 1017 Coder guide](profiles/experimental/deepseek-v41-flash-1017/README.md)
 
-### Looped Qwen4-35B-A3B
+### Qwen4-35B-A3B Experimental Features
 
-Loop mode runs the same Qwen4 weights for three passes. The experiment measures whether this improves output quality and what it costs in throughput and KV memory. [Loop profiles and results](profiles/experimental/qwen4-35b-a3b-loop/README.md)
-
-### Qwen4-35B-A3B DCP1
-
-These four-T10 profiles disable decode context sharding to measure how much removing DCP communication affects decode speed and how much context capacity it costs compared with DCP2. [DCP1 profiles and results](profiles/experimental/qwen4-35b-a3b-dcp1/README.md)
+- **MoE Top-K and Token Alpha (post6)**. The Launcher can override the checkpoint's default of eight routed experts per token and enable Token Alpha calibration. Two 2 × T10 presets use NVFP4 weights and NVFP4 KV. In the 250-question evaluation, calibrated Top-4 scored 82.8%, default Top-8 scored 90.8%, and calibrated Top-16 scored 91.2%. The paired confidence interval for the 0.4 percentage point difference between calibrated Top-16 and default Top-8 includes zero. [Profiles, throughput and quality results](profiles/2xT10/qwen4-35b-a3b/README.md#experimental-routed-expert-count)
+- **Loop mode** runs the same Qwen4 weights for three passes. The experiment measures whether this improves output quality and what it costs in throughput and KV memory. [Loop profiles and results](profiles/experimental/qwen4-35b-a3b-loop/README.md)
+- **DCP1** disables decode context sharding on four T10s to measure the trade-off between decode speed and context capacity compared with DCP2. [DCP1 profiles and results](profiles/experimental/qwen4-35b-a3b-dcp1/README.md)
 
 ## 🚀 Build And Launch
 
