@@ -887,6 +887,8 @@ ROUTE_PROFILE_KEYS=(
   NO_ASYNC_SCHEDULING
   SPECULATIVE_METHOD
   QWEN4_LOOP
+  QWEN4_MOE_TOP_K
+  QWEN4_MOE_NORM_CALIBRATION
   SPECULATIVE_TOKENS
   SPECULATIVE_DRAFT_SAMPLE_METHOD
   MESSAGE_TYPE
@@ -910,6 +912,8 @@ PROFILE_RESET_KEYS=(
   NO_ASYNC_SCHEDULING
   SPECULATIVE_METHOD
   QWEN4_LOOP
+  QWEN4_MOE_TOP_K
+  QWEN4_MOE_NORM_CALIBRATION
   SPECULATIVE_TOKENS
   SPECULATIVE_DRAFT_SAMPLE_METHOD
   MESSAGE_TYPE
@@ -1246,7 +1250,7 @@ profile_key_is_allowed() {
   case "$1" in
 MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP)
+SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
       ;;
     *)
@@ -1577,6 +1581,8 @@ save_manager_state() {
     printf 'SPECULATIVE_DRAFT_SAMPLE_METHOD=%q\n' "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-greedy}"
     printf 'PLE_PLACEMENT=%q\n' "${PLE_PLACEMENT:-}"
     printf 'QWEN4_LOOP=%q\n' "${QWEN4_LOOP:-0}"
+    printf 'QWEN4_MOE_TOP_K=%q\n' "${QWEN4_MOE_TOP_K:-}"
+    printf 'QWEN4_MOE_NORM_CALIBRATION=%q\n' "${QWEN4_MOE_NORM_CALIBRATION:-}"
     printf 'QWEN4_LOOP_ADAPTER=%q\n' "${QWEN4_LOOP_ADAPTER:-}"
     printf 'GGUF_QSA_CPU_GIB=%q\n' "${GGUF_QSA_CPU_GIB:-0}"
     printf 'GGUF_QSA_GPU_MIB=%q\n' "${GGUF_QSA_GPU_MIB:-0}"
@@ -3279,6 +3285,9 @@ select_weight_dir() {
   local selected draft_model
   selected=$(select_model_path target "Target model checkpoint directory" "${MODEL_DIR:-}" 1) || return 0
   MODEL_FAMILY=$(guess_model_family "$selected")
+  if [[ "$MODEL_FAMILY" != qwen4_moe ]]; then
+    unset QWEN4_MOE_TOP_K QWEN4_MOE_NORM_CALIBRATION
+  fi
   SERVED_NAME=$(basename "$selected")
   if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
     [[ "$selected" == "${MODEL_DIR:-}" ]] || GGUF_FILE=""
@@ -3399,6 +3408,8 @@ save_current_profile_menu() {
   if [[ "${QWEN4_LOOP:-0}" == 1 ]]; then
     write_profile_entry "$target_file.tmp" QWEN4_LOOP 1
   fi
+  write_profile_entry "$target_file.tmp" QWEN4_MOE_TOP_K "${QWEN4_MOE_TOP_K:-}"
+  write_profile_entry "$target_file.tmp" QWEN4_MOE_NORM_CALIBRATION "${QWEN4_MOE_NORM_CALIBRATION:-}"
   write_profile_entry "$target_file.tmp" SPECULATIVE_TOKENS "$(effective_speculative_tokens)"
   write_profile_entry "$target_file.tmp" SPECULATIVE_DRAFT_SAMPLE_METHOD "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-}"
   write_profile_entry "$target_file.tmp" MESSAGE_TYPE "${MESSAGE_TYPE:-text-only}"
@@ -3970,6 +3981,88 @@ edit_speculative_decode_menu() {
   esac
 }
 
+current_qwen4_moe_label() {
+  if [[ -n "${QWEN4_MOE_TOP_K:-}" ]]; then
+    printf 'Top-%s, %s\n' "$QWEN4_MOE_TOP_K" "${QWEN4_MOE_NORM_CALIBRATION:-none}"
+    return 0
+  fi
+  if [[ -z "${ADDITIONAL_CONFIG_JSON:-}" ]]; then
+    printf 'checkpoint default\n'
+    return 0
+  fi
+  python3 - "$ADDITIONAL_CONFIG_JSON" <<'PY'
+import json
+import sys
+
+try:
+    config = json.loads(sys.argv[1])
+    settings = config.get("qwen4_moe", {})
+    top_k = settings.get("top_k")
+    calibration = settings.get("norm_calibration", "none")
+except (json.JSONDecodeError, AttributeError):
+    print("invalid additional config")
+else:
+    print(f"Top-{top_k}, {calibration}" if top_k is not None else "checkpoint default")
+PY
+}
+
+edit_qwen4_moe_menu() {
+  local top_k calibration=none updated
+  top_k=$(menu_select "Qwen4 routed experts per token" Return \
+    "Checkpoint default" 4 8 16 "Custom count" Return) || return 0
+  case "$top_k" in
+    Return) return 0 ;;
+    "Checkpoint default") top_k="" ;;
+    "Custom count")
+      top_k=$(prompt_default "Routed experts per token (positive integer)" "") || return 0
+      if [[ ! "$top_k" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Enter a positive integer for the routed expert count."
+        pause_enter
+        return 0
+      fi
+      ;;
+  esac
+  if [[ -n "$top_k" ]]; then
+    calibration=$(menu_select "Qwen4 Top-K norm calibration" none none token_alpha Return) || return 0
+    [[ "$calibration" != Return ]] || return 0
+  fi
+
+  if ! updated=$(python3 - "${ADDITIONAL_CONFIG_JSON:-}" "$top_k" "${MODEL_DIR:-}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+raw, top_k, model_dir = sys.argv[1:]
+try:
+    config = json.loads(raw or "{}")
+except json.JSONDecodeError as exc:
+    raise SystemExit(f"Invalid additional config JSON: {exc}")
+if not isinstance(config, dict):
+    raise SystemExit("Additional config JSON must contain an object.")
+if top_k:
+    count = int(top_k)
+    checkpoint_config = Path(model_dir) / "config.json"
+    if model_dir and checkpoint_config.is_file():
+        checkpoint = json.loads(checkpoint_config.read_text(encoding="utf-8"))
+        num_experts = checkpoint.get("text_config", checkpoint).get("num_experts")
+        if isinstance(num_experts, int) and count > num_experts:
+            raise SystemExit(f"The checkpoint has {num_experts} routed experts.")
+config.pop("qwen4_moe", None)
+print(json.dumps(config) if config else "")
+PY
+  ); then
+    pause_enter
+    return 0
+  fi
+  ADDITIONAL_CONFIG_JSON=$updated
+  unset QWEN4_MOE_TOP_K QWEN4_MOE_NORM_CALIBRATION
+  if [[ -n "$top_k" ]]; then
+    QWEN4_MOE_TOP_K=$top_k
+    QWEN4_MOE_NORM_CALIBRATION=$calibration
+  fi
+  save_manager_state
+}
+
 runtime_parameter_menu() {
   local selected choices=()
   local model_family_value model_variant_value served_name_value
@@ -4038,7 +4131,8 @@ runtime_parameter_menu() {
       choices=("PLE placement: $(requested_ple_placement)" "${choices[@]}")
     fi
     if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
-      choices=("Looped Qwen4: ${QWEN4_LOOP:-0}" "${choices[@]}")
+      choices=("Qwen4 routed experts: $(current_qwen4_moe_label)"
+        "Looped Qwen4: ${QWEN4_LOOP:-0}" "${choices[@]}")
     fi
     selected=$(menu_select "Runtime parameter" "Return" "${choices[@]}") || return 0
     case "$selected" in
@@ -4065,6 +4159,9 @@ runtime_parameter_menu() {
       "GGUF hot expert slots:"*)
         GGUF_EXPERT_CACHE_SLOTS=$(prompt_default "GPU cache slots per RAM-backed expert projection (0 disables caching)" "${GGUF_EXPERT_CACHE_SLOTS:-0}") || continue
         save_manager_state
+        ;;
+      "Qwen4 routed experts:"*)
+        edit_qwen4_moe_menu
         ;;
       "Looped Qwen4:"*)
         local loop_enabled adapter
@@ -5296,6 +5393,26 @@ config["qwen4_loop_adapter"] = sys.argv[2]
 print(json.dumps(config))
 ' "$additional_config" "$QWEN4_LOOP_ADAPTER") || return 1
   fi
+  if [[ ( "$MODEL_FAMILY" == qwen4_moe && -n "${QWEN4_MOE_TOP_K:-}" ) ||
+        ( -n "$additional_config" && ( "$MODEL_FAMILY" == qwen4_moe || "$additional_config" == *\"qwen4_moe\"* ) ) ]]; then
+    additional_config=$(python3 -c '
+import json, sys
+raw, family, top_k, calibration = sys.argv[1:]
+config = json.loads(raw or "{}")
+if top_k and family == "qwen4_moe":
+    if not isinstance(config, dict):
+        raise SystemExit("Additional config JSON must contain an object.")
+    config["qwen4_moe"] = {"top_k": int(top_k), "norm_calibration": calibration}
+if isinstance(config, dict):
+    if family == "qwen4_moe":
+        config.setdefault("gdn_prefill_backend", "flashqla_legacy")
+    elif "qwen4_moe" in config:
+        del config["qwen4_moe"]
+    print(json.dumps(config) if config else "")
+else:
+    print(raw)
+' "$additional_config" "$MODEL_FAMILY" "${QWEN4_MOE_TOP_K:-}" "${QWEN4_MOE_NORM_CALIBRATION:-none}") || return 1
+  fi
   [[ -n "$additional_config" ]] && VLLM_ARGS+=(--additional-config "$additional_config")
   [[ -n "${HF_OVERRIDES_JSON:-}" ]] && VLLM_ARGS+=(--hf-overrides "$HF_OVERRIDES_JSON")
 
@@ -6400,6 +6517,13 @@ prepare_runtime_defaults() {
   }; then
     MODEL_FAMILY=$detected_model_family
   fi
+  if [[ -n "${QWEN4_MOE_TOP_K:-}" || -n "${QWEN4_MOE_NORM_CALIBRATION:-}" ]]; then
+    if [[ "$MODEL_FAMILY" != qwen4_moe || ! "${QWEN4_MOE_TOP_K:-}" =~ ^[1-9][0-9]*$ ||
+          ! "${QWEN4_MOE_NORM_CALIBRATION:-none}" =~ ^(none|token_alpha)$ ]]; then
+      echo "ERROR: Qwen4 routing requires the Qwen4 MoE model, a positive expert count and calibration of none or token_alpha." >&2
+      return 1
+    fi
+  fi
   SERVED_NAME=${SERVED_NAME:-$(basename "$MODEL_DIR")}
   TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
   GPU_DEVICES=${GPU_DEVICES:-$(detect_default_gpu_devices)}
@@ -6638,6 +6762,9 @@ Launch summary:
   API CORS origins:     ${API_ALLOWED_ORIGINS:-vLLM default}
 EOF
   echo
+  if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
+    printf '  Qwen4 routed experts: %s\n\n' "$(current_qwen4_moe_label)"
+  fi
 }
 
 start_configured_service() {
