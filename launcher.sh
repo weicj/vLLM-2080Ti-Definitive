@@ -4006,6 +4006,27 @@ else:
 PY
 }
 
+validate_qwen4_moe_expert_count() {
+  local model_dir=$1 top_k=$2
+  [[ -n "$model_dir" && -f "$model_dir/config.json" ]] || return 0
+  python3 - "$model_dir/config.json" "$top_k" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        checkpoint = json.load(stream)
+except (OSError, json.JSONDecodeError) as exc:
+    raise SystemExit(f"ERROR: Could not read the Qwen4 checkpoint configuration: {exc}")
+if not isinstance(checkpoint, dict):
+    raise SystemExit("ERROR: The Qwen4 checkpoint configuration must contain an object.")
+text_config = checkpoint.get("text_config")
+num_experts = (text_config if isinstance(text_config, dict) else checkpoint).get("num_experts")
+if isinstance(num_experts, int) and int(sys.argv[2]) > num_experts:
+    raise SystemExit(f"ERROR: The checkpoint has {num_experts} routed experts.")
+PY
+}
+
 edit_qwen4_moe_menu() {
   local top_k calibration=none updated
   top_k=$(menu_select "Qwen4 routed experts per token" Return \
@@ -4025,28 +4046,23 @@ edit_qwen4_moe_menu() {
   if [[ -n "$top_k" ]]; then
     calibration=$(menu_select "Qwen4 Top-K norm calibration" none none token_alpha Return) || return 0
     [[ "$calibration" != Return ]] || return 0
+    if ! validate_qwen4_moe_expert_count "${MODEL_DIR:-}" "$top_k"; then
+      pause_enter
+      return 0
+    fi
   fi
 
-  if ! updated=$(python3 - "${ADDITIONAL_CONFIG_JSON:-}" "$top_k" "${MODEL_DIR:-}" <<'PY'
+  if ! updated=$(python3 - "${ADDITIONAL_CONFIG_JSON:-}" <<'PY'
 import json
 import sys
-from pathlib import Path
 
-raw, top_k, model_dir = sys.argv[1:]
+raw = sys.argv[1]
 try:
     config = json.loads(raw or "{}")
 except json.JSONDecodeError as exc:
     raise SystemExit(f"Invalid additional config JSON: {exc}")
 if not isinstance(config, dict):
     raise SystemExit("Additional config JSON must contain an object.")
-if top_k:
-    count = int(top_k)
-    checkpoint_config = Path(model_dir) / "config.json"
-    if model_dir and checkpoint_config.is_file():
-        checkpoint = json.loads(checkpoint_config.read_text(encoding="utf-8"))
-        num_experts = checkpoint.get("text_config", checkpoint).get("num_experts")
-        if isinstance(num_experts, int) and count > num_experts:
-            raise SystemExit(f"The checkpoint has {num_experts} routed experts.")
 config.pop("qwen4_moe", None)
 print(json.dumps(config) if config else "")
 PY
@@ -6523,6 +6539,7 @@ prepare_runtime_defaults() {
       echo "ERROR: Qwen4 routing requires the Qwen4 MoE model, a positive expert count and calibration of none or token_alpha." >&2
       return 1
     fi
+    validate_qwen4_moe_expert_count "$MODEL_DIR" "$QWEN4_MOE_TOP_K" || return 1
   fi
   SERVED_NAME=${SERVED_NAME:-$(basename "$MODEL_DIR")}
   TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
