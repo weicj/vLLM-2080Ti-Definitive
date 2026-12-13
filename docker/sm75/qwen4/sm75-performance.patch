@@ -367,15 +367,16 @@
          expected_layers = (20, 24, 28, 32, 36) if next_mix else (6, 16, 26, 36, 46)
 --- a/vllm/models/qwen4_exp/nvidia/qsa.py
 +++ b/vllm/models/qwen4_exp/nvidia/qsa.py
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,8 @@
  
  import vllm.envs as envs
  from vllm import _custom_ops as ops
 +from vllm.logger import init_logger
++from vllm.utils.torch_compat import has_usable_symm_mem
  from vllm.compilation.breakable_cudagraph import eager_break_during_capture
  from vllm.config import (
      VllmConfig,
-@@ -52,7 +53,10 @@
+@@ -52,7 +54,10 @@
      AttentionType,
      MultipleOf,
  )
@@ -387,7 +388,7 @@
  from vllm.v1.kv_cache_interface import (
      FullAttentionSpec,
      KVCacheSpec,
-@@ -66,6 +70,9 @@
+@@ -66,6 +71,9 @@
  from .qsa_indexer import QSAIndexer
  
  
@@ -397,7 +398,7 @@
  class Qwen4ExpQSAQKVIndexerLinear(MergedColumnParallelLinear):
      """Pack sharded Q/gate, K, V and replicated indexer Q/K in one GEMM."""
  
-@@ -245,6 +252,7 @@
+@@ -245,6 +253,7 @@
          use_prefill_config: bool,
          output_gate: torch.Tensor,
          seq_lens: torch.Tensor | None = None,
@@ -405,7 +406,7 @@
      ) -> torch.Tensor:
          """Run sparse attention over the owner's indexer-selected K/V rows."""
          num_tokens = attn_metadata.num_actual_tokens
-@@ -294,9 +302,33 @@
+@@ -294,9 +303,33 @@
                  output_gate[:num_tokens],
                  k_scale,
                  v_scale,
@@ -439,7 +440,7 @@
          qsa_sparse_paged_attention(
              query[:num_tokens],
              key_cache,
-@@ -325,6 +357,7 @@
+@@ -325,6 +358,7 @@
          output_gate: torch.Tensor,
          k_scale: float | None,
          v_scale: float | None,
@@ -447,7 +448,7 @@
      ) -> None:
          from vllm.distributed.parallel_state import get_dcp_group
  
-@@ -332,6 +365,49 @@
+@@ -332,6 +366,49 @@
          from .ops.qsa_dcp import qsa_localize_dcp_indices
  
          group = get_dcp_group()
@@ -497,7 +498,7 @@
          local_indices = qsa_localize_dcp_indices(
              logical_indices,
              torch.empty_like(logical_indices),
-@@ -340,19 +416,84 @@
+@@ -340,19 +417,84 @@
              self.cp_kv_cache_interleave_size,
          )
          query_all_heads = group.all_gather(query.contiguous(), dim=1)
@@ -594,7 +595,7 @@
          merged = cp_lse_ag_out_rs(
              partial_out,
              partial_lse,
-@@ -515,6 +656,25 @@
+@@ -515,6 +657,28 @@
              self.num_kv_heads,
              self.kv_cache_dtype,
          )
@@ -602,6 +603,9 @@
 +        if (
 +            fp16_sm75
 +            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
++            # The workspace is a symmetric-memory rendezvous; skip it where
++            # multicast is unavailable instead of failing at construction.
++            and has_usable_symm_mem(get_dcp_group())
 +            and tp_size == 4
 +            and parallel_config.decode_context_parallel_size == 2
 +            and vllm_config.scheduler_config.max_num_seqs == 1
@@ -620,7 +624,7 @@
          self.indexer = QSAIndexer(
              vllm_config=vllm_config,
              config=config,
-@@ -673,6 +833,7 @@
+@@ -673,6 +837,7 @@
              output,
              token_to_req=indexer_metadata.token_to_req,
              seq_lens=indexer_metadata.seq_lens,
