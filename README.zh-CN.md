@@ -176,7 +176,7 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 ### Qwen4-35B-A3B 实验性功能
 
-- **MoE Top-K 与 Token Alpha（post6）**。Launcher 可调整每个 token 的路由专家数，并选择开启 Token Alpha 校准。模型默认使用 Top-8。两套 2 × T10 实验 profile 均使用 NVFP4 权重和 NVFP4 KV。250 道题的评测中，校准 Top-4 的正确率为 82.8%，默认 Top-8 为 90.8%，校准 Top-16 为 91.2%。校准 Top-16 相对默认档的正确率差异为 +0.4 个百分点，配对置信区间包含零。 [配置、吞吐与质量实测](profiles/2xT10/qwen4-35b-a3b/README.zh-CN.md#实验性路由专家数量)
+- **MoE Top-K 与 Token Alpha**。可在 Launcher 中调整路由专家数，测试不同专家数和 Token Alpha 校准的效果。 [配置、吞吐与质量实测](profiles/2xT10/qwen4-35b-a3b/README.zh-CN.md#实验性路由专家数量)
 - **循环模式**用同一套 Qwen4 权重执行三轮前向，评估输出质量是否改善，以及对吞吐和 KV 显存占用的影响。 [循环配置与实测](profiles/experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
 - **DCP1** 在四张 T10 上停用解码上下文分片，对照 DCP2，评估解码速度与上下文容量的取舍。 [DCP1 配置与实测](profiles/experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
 
