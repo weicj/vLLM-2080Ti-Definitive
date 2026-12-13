@@ -1,3 +1,71 @@
+--- /dev/null
++++ b/vllm/utils/torch_compat.py
+@@ -0,0 +1,65 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Compatibility probes for optional torch features.
++
++Model code should not have to reach into torch's private namespaces to ask
++"can this device actually do X"; one probe per question lives here instead.
++
++Why this exists: torch symmetric memory needs an NVLS multicast buffer, which
++Turing (compute capability 7.5, e.g. 2080 Ti / T10) does not have. Entering the
++symmetric-memory path there segfaults the worker, and with the BAR1-P2P kernel
++modules loaded it panics the display engine (NVRM kern_disp_0400), so the SM75
++Qwen4 fast paths have to know the answer before they commit to that path.
++"""
++from __future__ import annotations
++
++import torch
++
++__all__ = ["has_usable_symm_mem", "clear_symm_mem_cache"]
++
++# device index -> answer. Multicast support cannot change for a device after
++# CUDA is initialised (it is a property of the card and its kernel modules), so
++# this is safe to hold for the process lifetime.
++_symm_mem_cache: dict[int, bool] = {}
++
++
++def clear_symm_mem_cache() -> None:
++    """Forget cached answers (tests that swap the probe out, mainly)."""
++    _symm_mem_cache.clear()
++
++
++def has_usable_symm_mem(group: object = None) -> bool:
++    """Return whether symmetric memory is usable on this rank's device.
++
++    ``group`` is the process group the caller intends to use. Multicast support
++    is a property of the local device, not of the group, so the probe does not
++    need it; it is accepted so call sites read as the collective they guard and
++    so a future multi-device probe has somewhere to put it.
++
++    The answer is cached per device: the probe costs ~0.4 us and a dict lookup
++    ~0.09 us, and this is called once per decoder layer from the fused prefill
++    path (40 layers), so the cache is worth having even though the phase it
++    guards is prefill-only. Measured on 4x 2080 Ti at capability 7.5.
++    """
++    if not torch.cuda.is_available():
++        return False
++    device = torch.cuda.current_device()
++    cached = _symm_mem_cache.get(device)
++    if cached is not None:
++        return cached
++    answer = _probe(device)
++    _symm_mem_cache[device] = answer
++    return answer
++
++
++def _probe(device: int) -> bool:
++    try:
++        from torch._C._autograd import DeviceType
++        from torch._C._distributed_c10d import _SymmetricMemory
++    except ImportError:
++        # torch built without symmetric-memory support: nothing to use.
++        return False
++    try:
++        return bool(_SymmetricMemory.has_multicast_support(DeviceType.CUDA, device))
++    except RuntimeError:
++        # A driver that cannot answer is a driver that cannot multicast.
++        return False
 --- a/vllm/models/qwen4_exp/nvidia/model.py
 +++ b/vllm/models/qwen4_exp/nvidia/model.py
 @@ -2,6 +2,7 @@
@@ -8,11 +76,12 @@
  from collections.abc import Iterable
  from itertools import islice
  
-@@ -10,8 +11,10 @@
+@@ -10,8 +11,11 @@
  from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
  
  from vllm import envs
 +from vllm.logger import init_logger
++from vllm.utils.torch_compat import has_usable_symm_mem
  from vllm.config import VllmConfig
 -from vllm.distributed import get_pp_group
 +from vllm.distributed import get_pp_group, get_tp_group, tensor_model_parallel_all_reduce
@@ -20,7 +89,7 @@
  from vllm.forward_context import get_forward_context, is_forward_context_available
  from vllm.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
  from vllm.model_executor.layers.logits_processor import LogitsProcessor
-@@ -152,6 +155,9 @@
+@@ -156,6 +160,9 @@
  
  # The checkpoint stores these projections separately; runtime packs each group
  # into adjacent logical shards of a MergedColumnParallelLinear.
@@ -30,11 +99,16 @@
  _EXTRA_WEIGHTS_MAPPER = WeightsMapper(
      orig_to_new_stacked={
          "hyper_connection.input_mix_weight_down.weight": (
-@@ -193,6 +199,60 @@
+@@ -197,6 +204,67 @@
      return config.indexer_budget + config.indexer_compress_ratio
  
  
 +def _prefill_hc_gather(x: torch.Tensor) -> torch.Tensor:
++    if not has_usable_symm_mem(get_tp_group()):
++        # torch symmetric memory needs a usable NVLS multicast buffer. Turing
++        # (2080 Ti, T10) has none: entering it segfaults the worker, and with
++        # BAR1-P2P kernel modules it panics the display engine (kern_disp_0400).
++        return sp_all_gather(x)
 +    if x.shape[0] < 160 or x.dtype != torch.float16 or not x.is_contiguous():
 +        return sp_all_gather(x)
 +    if torch.cuda.is_current_stream_capturing():
@@ -68,6 +142,8 @@
 +
 +
 +def _prefill_hc_reduce_scatter(x: torch.Tensor) -> torch.Tensor:
++    if not has_usable_symm_mem(get_tp_group()):
++        return sp_reduce_scatter(x)
 +    if (
 +        x.shape[0] < 3072
 +        or x.shape[0] % 4
@@ -91,7 +167,7 @@
  class Qwen4ExpDecoderLayer(nn.Module):
      def __init__(
          self,
-@@ -209,6 +269,7 @@
+@@ -213,6 +281,7 @@
          self.layer_type = layer_type
          # MoE SP also enables HC SP, while HC SP can be enabled independently.
          self.use_hc_sequence_parallel = is_hc_sequence_parallel_enabled(vllm_config)
@@ -99,7 +175,7 @@
          self.layer_idx = extract_layer_index(prefix)
          self.use_sequence_parallel = (
              vllm_config.parallel_config.use_sequence_parallel_moe
-@@ -227,7 +288,8 @@
+@@ -231,7 +300,8 @@
                  layer_idx=self.layer_idx,
                  ple_dense_layer_id=ple_dense_layer_id,
                  prefix=f"{prefix}.ple",
@@ -109,7 +185,7 @@
              )
  
          if layer_type == "linear_attention":
-@@ -302,6 +364,7 @@
+@@ -306,6 +376,7 @@
          query_start_loc: torch.Tensor | None,
          ngram_context: torch.Tensor | None,
          dflash_aux_states: list[torch.Tensor] | None = None,
@@ -117,7 +193,7 @@
      ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
          if prev_block_output is None:
              assert prev_injection is None
-@@ -317,12 +380,16 @@
+@@ -321,12 +392,16 @@
  
              if input_ids is None or query_start_loc is None or ngram_context is None:
                  raise RuntimeError("PLE inputs were not prepared")
@@ -134,7 +210,7 @@
  
          # Fuse a pending combine with this HC module's mix when possible.
          if prev_block_output is not None:
-@@ -332,12 +399,44 @@
+@@ -336,12 +411,45 @@
          else:
              hidden_states, block_input, injection = attn_hc.mix(hidden_states)
  
@@ -146,6 +222,7 @@
 +        if hc_sequence_parallel:
 +            if (
 +                self.use_hc_prefill_only
++                and has_usable_symm_mem(get_tp_group())
 +                and block_input.shape[0] >= 768
 +                and block_input.dtype == torch.float16
 +                and self.layer_type == "linear_attention"
@@ -183,7 +260,7 @@
              attn_out = self.linear_attn(hidden_states=block_input)
          elif self.layer_type in _QSA_LAYER_TYPES:
              attn_out = self.self_attn(
-@@ -348,8 +447,11 @@
+@@ -352,8 +460,11 @@
              raise ValueError("Invalid layer_type")
  
          mlp_hc = self.mlp_hyper_connection
@@ -197,7 +274,7 @@
          hidden_states, block_input, injection = mlp_hc.combine_and_mix(
              hidden_states, attn_out, injection
          )
-@@ -357,16 +459,25 @@
+@@ -361,16 +472,25 @@
              # MoE consumes local tokens and returns complete local outputs.
              mlp_out = self.mlp(block_input, already_sequence_parallel=True)
          else:
@@ -215,11 +292,10 @@
 +                scatter = _prefill_hc_reduce_scatter if self.use_hc_prefill_only else sp_reduce_scatter
                  mlp_out = (
 -                    sp_reduce_scatter(mlp_out) if reduce_output else sp_shard(mlp_out)
--                )
 +                    scatter(mlp_out)
 +                    if reduce_output
 +                    else sp_shard(mlp_out)
-+                )
+                 )
 +            elif (
 +                self.use_hc_sequence_parallel
 +                and self.mlp.experts.moe_config.skip_final_all_reduce
@@ -228,7 +304,7 @@
          return hidden_states, mlp_out, injection
  
  
-@@ -554,6 +665,9 @@
+@@ -558,6 +678,9 @@
          ngram_context: torch.Tensor | None = None,
          deepstack_input_embeds: IntermediateTensors | None = None,
      ) -> torch.Tensor | IntermediateTensors:
@@ -238,7 +314,7 @@
          if get_pp_group().is_first_rank:
              if inputs_embeds is not None:
                  hidden_states = inputs_embeds
-@@ -561,7 +675,7 @@
+@@ -565,7 +688,7 @@
                  if input_ids is None:
                      raise ValueError("input_ids or inputs_embeds is required")
                  hidden_states = self.embed_input_ids(input_ids)
@@ -247,7 +323,7 @@
                  if (
                      self.use_sequence_parallel
                      and envs.VLLM_MOE_SKIP_PADDING
-@@ -613,6 +727,7 @@
+@@ -617,6 +740,7 @@
                  input_ids=input_ids,
                  query_start_loc=query_start_loc,
                  ngram_context=ngram_context,
@@ -255,7 +331,7 @@
                  dflash_aux_states=(
                      aux_hidden_states
                      if dflash_next_mix and layer_idx in dflash_boundaries
-@@ -626,7 +741,7 @@
+@@ -630,7 +754,7 @@
                  deepstack_embed = deepstack_input_embeds[
                      f"deepstack_input_embeds_{layer_idx}"
                  ]
@@ -264,7 +340,7 @@
                      deepstack_embed = sp_shard(deepstack_embed)
                  deepstack_embed = (
                      deepstack_embed.unsqueeze(-2)
-@@ -687,7 +802,7 @@
+@@ -691,7 +815,7 @@
          multi_hidden, sample_hidden_states, _ = final_mixer.combine_and_mix(
              hidden_states, block_output, injection
          )
@@ -273,7 +349,7 @@
              if self._mtp_hidden_buffer is not None:
                  # Gather LM-head and MTP states together when both are needed.
                  hidden_size = self.config.hidden_size
-@@ -1024,11 +1139,13 @@
+@@ -1026,11 +1150,13 @@
  
      def set_aux_hidden_state_layers(self, layers: tuple[int, ...]) -> None:
          decoder = self.language_model.model
@@ -311,16 +387,16 @@
  from vllm.v1.kv_cache_interface import (
      FullAttentionSpec,
      KVCacheSpec,
-@@ -64,6 +68,9 @@
- from . import model
- from .ops.qsa_indexer import _TOPK_WORKSPACE_BYTES
+@@ -66,6 +70,9 @@
  from .qsa_indexer import QSAIndexer
-+
-+
+ 
+ 
 +logger = init_logger(__name__)
- 
- 
++
++
  class Qwen4ExpQSAQKVIndexerLinear(MergedColumnParallelLinear):
+     """Pack sharded Q/gate, K, V and replicated indexer Q/K in one GEMM."""
+ 
 @@ -245,6 +252,7 @@
          use_prefill_config: bool,
          output_gate: torch.Tensor,
@@ -329,15 +405,14 @@
      ) -> torch.Tensor:
          """Run sparse attention over the owner's indexer-selected K/V rows."""
          num_tokens = attn_metadata.num_actual_tokens
-@@ -294,7 +302,31 @@
+@@ -294,9 +302,33 @@
                  output_gate[:num_tokens],
                  k_scale,
                  v_scale,
--            )
 +                prefill_max_seq_len,
-+            )
-+            return output
-+
+             )
+             return output
+ 
 +        if (
 +            use_prefill_config
 +            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
@@ -359,9 +434,11 @@
 +                output=output[:num_tokens], output_gate=output_gate[:num_tokens],
 +            )
 +            logger.info_once("SM75 local short QSA prefill, %d rows.", num_tokens)
-             return output
- 
++            return output
++
          qsa_sparse_paged_attention(
+             query[:num_tokens],
+             key_cache,
 @@ -325,6 +357,7 @@
          output_gate: torch.Tensor,
          k_scale: float | None,
@@ -584,7 +661,7 @@
          else:
 --- a/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py
 +++ b/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py
-@@ -7,9 +7,16 @@
+@@ -7,11 +7,18 @@
  # the following copyright notice:
  # Copyright (c) 2023-2025, Songlin Yang, Yu Zhang
  
@@ -595,12 +672,14 @@
 +from vllm.logger import init_logger
 +from vllm.platforms import current_platform
  from vllm.triton_utils import tl, triton
-+
-+
+ 
+ 
 +logger = init_logger(__name__)
- 
- 
++
++
  @triton.heuristics(
+     {
+         "USE_INITIAL_STATE": lambda args: args["h0"] is not None,
 @@ -210,6 +217,24 @@
      assert NK == 1, "NK > 1 is not supported yet"
      num_stages = 3
@@ -628,16 +707,16 @@
          raise ValueError(
 --- a/vllm_sm75_flashqla.py
 +++ b/vllm_sm75_flashqla.py
-@@ -84,6 +84,12 @@
- 
+@@ -85,6 +85,12 @@
      if not torch.cuda.is_available():
          raise RuntimeError("SM70/SM75 legacy GDN backend requires CUDA")
-+
+ 
 +    if os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1":
 +        import qwen4_sm75_gdn
 +
 +        _EXT = _validate_extension(qwen4_sm75_gdn)
 +        return _EXT
- 
++
      # The Docker runtime ships the extension built against its Torch/CUDA ABI.
      try:
+         import flash_qla_legacy_gdn
