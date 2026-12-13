@@ -56,6 +56,20 @@ Both experimental presets use RadixArk NVFP4 weights, NVFP4 target KV, DFlash2 n
 
 Values are prefill / decode in tok/s. These measurements used post5, TP2 on the same two T10s, Humming MoE and single-stream synthetic continuation. Both calibrated runs used the Top-K patch. The 4K result is the median of three measured runs. The 32K and 100K results each use one warmed measurement. [Benchmark details](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304)
 
+#### Reasoning-quality test
+
+The five routing choices were also compared on the same 250-question set. The set contains AIME25, GSM8K, CRUXEval-O, BIG-Bench Hard logic, BFCL v4 simple Python tool-call JSON, and MMMLU PT-BR. Each configuration sampled one response per question with high reasoning effort, temperature 0.6, top-p 0.95, sampling top-k 20, a fixed per-question seed, and an 8,192-token completion limit. The test used the same RadixArk NVFP4 weights, NVFP4 target KV, TP2, Humming MoE, DFlash2 n=7, and FP16 draft KV as the profiles. Scores use exact numeric answers, Python literals, options, or JSON function calls as appropriate.
+
+| Routing | Correct | Mean completion tokens |
+| --- | ---: | ---: |
+| Checkpoint Top-8 | 227/250 (90.8%) | 866 |
+| Top-4 | 204/250 (81.6%) | 1,441 |
+| Top-4 + Token Alpha | 207/250 (82.8%) | 1,112 |
+| Top-16 | 229/250 (91.6%) | 845 |
+| Top-16 + Token Alpha | 228/250 (91.2%) | 751 |
+
+Compared with checkpoint Top-8, calibrated Top-4 scored 8.0 percentage points lower (paired 95% CI −12.4 to −3.6). Calibrated Top-16 scored 0.4 percentage points higher (−2.4 to +3.2). At the same expert count, calibration changed accuracy by +1.2 percentage points for Top-4 (−3.2 to +5.6) and −0.4 for Top-16 (−3.6 to +2.4). The original 210-question experiment reported larger gains on SGLang with FP8 KV and an RTX PRO 6000. [Test method and paired results](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304#2t10-reasoning-quality) · [Original SGLang report](https://github.com/sgl-project/sglang/issues/57122)
+
 In the interactive launcher, open **Profile manager → Edit current runtime parameters → Qwen4 routed experts**. Pick an expert count, then select `none` or `token_alpha`. Choose **Checkpoint default** to restore Top-8 for this checkpoint. The launch summary shows the selection before startup.
 
 For a scripted launch, use the following complete JSON value to try Top-4 with Token Alpha calibration. The `--set` option replaces the entire `ADDITIONAL_CONFIG_JSON`, so include any other settings your launch uses in this object. The interactive menu merges its Qwen4 selection into the existing object. [Paper](https://arxiv.org/abs/2612.13386)

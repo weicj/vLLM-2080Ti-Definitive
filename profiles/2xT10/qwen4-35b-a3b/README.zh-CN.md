@@ -56,6 +56,20 @@ KV 常驻显存，实测时 Engram 放在主存。每条请求支持一张图片
 
 吞吐为 prefill / decode，单位 tok/s。实测使用 post5、同一组两张 T10 上的 TP2、Humming MoE 和单流合成续写。两组校准测试使用 Top-K 补丁。4K 取三次实测中位数，32K 和 100K 各测一次预热后的请求。[测试详情](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304)
 
+#### 推理质量测试
+
+五种路由配置在同一组 250 道题上进行了对比，题目包含 AIME25、GSM8K、CRUXEval-O、BIG-Bench Hard 逻辑题、BFCL v4 simple Python 工具调用 JSON和 MMMLU PT-BR。每条请求使用 high reasoning effort、temperature 0.6、top-p 0.95、sampling top-k 20、逐题固定 seed，以及 8,192 token 的生成上限。每种配置对每题采样一次。测试使用与这些 profile 相同的 RadixArk NVFP4 权重、NVFP4 主 KV、TP2、Humming MoE、DFlash2 n=7 和 FP16 draft KV。评分分别采用精确数值答案、Python 字面量、选项或 JSON 函数调用。
+
+| 路由配置 | 正确 | 平均生成 token |
+| --- | ---: | ---: |
+| Checkpoint Top-8 | 227/250（90.8%） | 866 |
+| Top-4 | 204/250（81.6%） | 1,441 |
+| Top-4 + Token Alpha | 207/250（82.8%） | 1,112 |
+| Top-16 | 229/250（91.6%） | 845 |
+| Top-16 + Token Alpha | 228/250（91.2%） | 751 |
+
+相对 checkpoint Top-8，校准 Top-4 的正确率低 8.0 个百分点（配对 95% 置信区间为 −12.4 至 −3.6），校准 Top-16 高 0.4 个百分点（−2.4 至 +3.2）。固定专家数后，校准使 Top-4 正确率变化 +1.2 个百分点（−3.2 至 +5.6），使 Top-16 变化 −0.4 个百分点（−3.6 至 +2.4）。原始实验在 RTX PRO 6000 上使用 SGLang 和 FP8 KV，报告了不同的 210 道题上的更大增益。[测试方法与逐题配对结果](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304#2t10-reasoning-quality) · [SGLang 原始报告](https://github.com/sgl-project/sglang/issues/57122)
+
 在交互式 launcher 中进入 **Profile manager → Edit current runtime parameters → Qwen4 routed experts**。选好专家数后，可选择 `none` 或 `token_alpha`。选择 **Checkpoint default** 可恢复该 checkpoint 的默认 Top-8，启动前的配置摘要会显示当前选择。
 
 脚本启动时，可使用下面的完整 JSON 配置体验 Top-4 和 Token Alpha 校准。`--set` 会替换整个 `ADDITIONAL_CONFIG_JSON`，因此应把启动时需要的其他选项也放在这个对象中。交互菜单会把 Qwen4 设置合并进已有对象。 [论文](https://arxiv.org/abs/2612.13386)
