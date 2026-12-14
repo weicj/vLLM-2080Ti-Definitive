@@ -25,7 +25,7 @@
 
 KV 常驻显存，实测时 Engram 放在主存。208,896 token 窗口包含输入和生成。Launcher 默认每条请求最多 4 张图片，每张图的处理上限为 50,176 像素。可在 **Profile manager → Edit current runtime parameters → Message type** 中修改张数，或使用 `--set MM_IMAGE_LIMIT=N`。
 
-可在同一菜单的 **Prefix cache** 中开启 GPU 前缀缓存，也可传入 `--enable-prefix-caching`。这一档默认关闭前缀缓存，因为缓存未命中时 prefill 吞吐会下降。在双 T10 上，约 33K token 的四图请求重跑时复用了 32,256 token，答案一致。约 205K token 的纯文本请求重跑时正常完成，greedy 输出一致，缓存命中为零。两种缓存设置的窗口均为 208,896 token。
+可在同一菜单的 **Prefix cache** 中开启 GPU 前缀缓存，也可传入 `--enable-prefix-caching`。这一档默认关闭前缀缓存，因为缓存未命中时 prefill 吞吐会下降。在双 T10 上，一条开头包含四张图片的 204,250 token 请求重复提交时复用了 202,752 token，答案一致。约 205K token 的纯文本请求重跑时正常完成，greedy 输出一致，缓存命中为零。两种缓存设置的窗口均为 208,896 token。
 
 同一窗口下，完整 KV 池每卡占 1.03 GiB。使用同样的独立 KV 池和设置，FP8 KV 对照组启动时每卡分配 1.47 GiB。NVFP4 每卡节省 453 MiB（整个 KV 池的 30.1%）。
 
