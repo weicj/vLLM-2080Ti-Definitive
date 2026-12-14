@@ -44,16 +44,39 @@ CONFIG_OVERRIDE_SOURCE=()
 assert_eq enabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache menu opt-in"
 unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
 
-reset_message_type_test_state
+(
+  reset_message_type_test_state
+  LOG_DIR=$(mktemp -d)
+  trap 'rm -rf "$LOG_DIR"' EXIT
+  STATE_FILE="$LOG_DIR/start-manager.state"
+  cat > "$STATE_FILE" <<'STATE'
+MODEL_FAMILY=qwen4_moe
+KV_CACHE_DTYPE=nvfp4
 MESSAGE_TYPE=text+image
+MM_IMAGE_LIMIT=1
 MM_LIMIT_JSON='{"image":1,"video":0,"audio":0}'
-normalize_message_type_defaults
-assert_eq 4 "$MM_IMAGE_LIMIT" "Qwen4 NVFP4 image limit"
-assert_eq '{"image":4,"video":0,"audio":0}' "$MM_LIMIT_JSON" "Qwen4 NVFP4 multimodal limit"
-MM_IMAGE_LIMIT=6
-CONFIG_OVERRIDE_SOURCE[MM_IMAGE_LIMIT]=cli
-normalize_message_type_defaults
-assert_eq '{"image":6,"video":0,"audio":0}' "$MM_LIMIT_JSON" "Qwen4 NVFP4 image limit override"
+STATE
+  load_manager_state
+  normalize_message_type_defaults
+  assert_eq 4 "$MM_IMAGE_LIMIT" "Qwen4 NVFP4 old saved image limit"
+  assert_eq '{"image":4,"video":0,"audio":0}' "$MM_LIMIT_JSON" "Qwen4 NVFP4 old saved multimodal limit"
+
+  MM_IMAGE_LIMIT=6
+  CONFIG_OVERRIDE_SOURCE[MM_IMAGE_LIMIT]=cli
+  normalize_message_type_defaults
+  assert_eq '{"image":6,"video":0,"audio":0}' "$MM_LIMIT_JSON" "Qwen4 NVFP4 image limit override"
+
+  reset_message_type_test_state
+  MESSAGE_TYPE=text+image
+  MM_IMAGE_LIMIT=1
+  normalize_message_type_defaults
+  save_manager_state
+  reset_message_type_test_state
+  load_manager_state
+  normalize_message_type_defaults
+  assert_eq 1 "$MM_IMAGE_LIMIT" "Qwen4 NVFP4 current saved image limit"
+  assert_eq '{"image":1,"video":0,"audio":0}' "$MM_LIMIT_JSON" "Qwen4 NVFP4 current saved multimodal limit"
+)
 unset MODEL_FAMILY KV_CACHE_DTYPE
 
 reset_message_type_test_state

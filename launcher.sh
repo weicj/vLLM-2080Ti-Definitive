@@ -1536,13 +1536,22 @@ docker_profile_gpu_util() {
 
 load_manager_state() {
   [[ -f "$STATE_FILE" ]] || return 0
+  local launcher_state_version=1
   # shellcheck disable=SC1090
-  source "$STATE_FILE"
+  source "$STATE_FILE" || return
+  if [[ "$launcher_state_version" == 1 &&
+        "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 &&
+        "${MM_IMAGE_LIMIT:-}" == 1 &&
+        "${MM_LIMIT_JSON:-}" == '{"image":1,"video":0,"audio":0}' ]]; then
+    # The previous launcher forced this pair of values when starting NVFP4 KV.
+    unset MM_IMAGE_LIMIT
+  fi
 }
 
 save_manager_state() {
   mkdir -p "$LOG_DIR"
   {
+    printf 'launcher_state_version=2\n'
     printf 'MODEL_DIR=%q\n' "${MODEL_DIR:-}"
     printf 'PROFILE_DIR=%q\n' "${PROFILE_DIR:-}"
     printf 'TEMPLATE_DIR=%q\n' "${TEMPLATE_DIR:-}"
