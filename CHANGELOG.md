@@ -2,6 +2,13 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5-post7
+
+- Adds opt-in GPU prefix caching for the Qwen4-35B-A3B NVFP4 KV profile.
+  The Launcher defaults to four images per request and lets users adjust the limit.
+  Legacy Launcher state with the forced one-image limit migrates to the new default.
+  [#305](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/305) · [Profile and validation](profiles/2xT10/qwen4-35b-a3b/README.md#nvfp4-kv-capacity-and-throughput)
+
 ## v0.3.5-post6
 
 - Adds experimental Qwen4-35B-A3B MoE Top-K controls in the Launcher and optional
