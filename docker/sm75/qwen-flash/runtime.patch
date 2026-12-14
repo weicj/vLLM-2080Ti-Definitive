@@ -1510,7 +1510,7 @@
 +            )
 +            self.block_pools = (self.block_pool,) * len(kv_cache_config.kv_cache_groups)
 +        else:
-+            assert not enable_caching and not enable_kv_cache_events
++            assert not enable_kv_cache_events
 +            self.block_pools = tuple(make_pool(capacity) for capacity in capacities)
 +            self.block_pool = self.block_pools[0]
  
@@ -1876,7 +1876,7 @@
 +        or parallel.pipeline_parallel_size != 1
 +        or os.environ.get("VLLM_USE_V2_MODEL_RUNNER") not in ("1", "true")
 +        or not layout.is_block_outermost
-+        or cache.enable_prefix_caching
++        or (cache.enable_prefix_caching and os.environ.get("VLLM_QWEN4_NVFP4_KV") != "1")
 +        or cache.enable_extensible_kv_cache
 +        or cache.num_gpu_blocks_override is not None
 +        or vllm_config.model_config.original_max_model_len == -1
