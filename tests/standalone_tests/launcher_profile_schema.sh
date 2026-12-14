@@ -30,6 +30,32 @@ reset_message_type_test_state() {
   CONFIG_OVERRIDE_UNSET=()
 }
 
+MODEL_FAMILY=qwen4_moe
+KV_CACHE_DTYPE=nvfp4
+unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
+assert_eq disabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache default"
+ENABLE_PREFIX_CACHING=1
+CONFIG_OVERRIDE_SOURCE[ENABLE_PREFIX_CACHING]=cli
+assert_eq enabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache CLI opt-in"
+DISABLE_PREFIX_CACHING=1
+assert_eq disabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache explicit disable"
+DISABLE_PREFIX_CACHING=0
+CONFIG_OVERRIDE_SOURCE=()
+assert_eq enabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache menu opt-in"
+unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
+
+reset_message_type_test_state
+MESSAGE_TYPE=text+image
+MM_LIMIT_JSON='{"image":1,"video":0,"audio":0}'
+normalize_message_type_defaults
+assert_eq 4 "$MM_IMAGE_LIMIT" "Qwen4 NVFP4 image limit"
+assert_eq '{"image":4,"video":0,"audio":0}' "$MM_LIMIT_JSON" "Qwen4 NVFP4 multimodal limit"
+MM_IMAGE_LIMIT=6
+CONFIG_OVERRIDE_SOURCE[MM_IMAGE_LIMIT]=cli
+normalize_message_type_defaults
+assert_eq '{"image":6,"video":0,"audio":0}' "$MM_LIMIT_JSON" "Qwen4 NVFP4 image limit override"
+unset MODEL_FAMILY KV_CACHE_DTYPE
+
 reset_message_type_test_state
 MESSAGE_TYPE=text-only
 normalize_message_type_defaults

@@ -1875,8 +1875,16 @@ apply_prefix_cache_defaults() {
   fi
 }
 
+default_mm_image_limit() {
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+    printf '4\n'
+  else
+    printf '64\n'
+  fi
+}
+
 normalize_mm_image_limit() {
-  local value=${1:-64}
+  local value=${1:-$(default_mm_image_limit)}
   [[ "$value" =~ ^[1-9][0-9]*$ ]] || {
     echo "ERROR: MM_IMAGE_LIMIT must be a positive integer." >&2
     return 1
@@ -1897,9 +1905,10 @@ normalize_message_type_defaults() {
     if ! config_key_has_explicit_value MM_LIMIT_JSON; then
       # Migrate the old generated one-image state value. Non-default JSON is
       # retained as the advanced override unless the user explicitly changes it.
-      if [[ -z "${MM_LIMIT_JSON:-}" ||
+      if config_key_has_explicit_value MM_IMAGE_LIMIT ||
+         [[ -z "${MM_LIMIT_JSON:-}" ||
             "${MM_LIMIT_JSON:-}" == '{"image":1,"video":0,"audio":0}' ]]; then
-        MM_IMAGE_LIMIT=$(normalize_mm_image_limit "${MM_IMAGE_LIMIT:-64}") || return 1
+        MM_IMAGE_LIMIT=$(normalize_mm_image_limit "${MM_IMAGE_LIMIT:-}") || return 1
         MM_LIMIT_JSON=$(printf '{"image":%s,"video":0,"audio":0}' "$MM_IMAGE_LIMIT")
       fi
     fi
@@ -1951,11 +1960,11 @@ current_tool_calling_label() {
 }
 
 current_prefix_cache_label() {
-  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]] ||
-     [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ]]; then
+  if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ]]; then
     printf 'disabled'
-  elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
-    # Keep these memory-sensitive routes opt-in. The menu records an
+  elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]] ||
+       [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+    # Keep prefix caching opt-in on these routes. The menu records an
     # explicit zero for DISABLE_PREFIX_CACHING when the user enables it.
     if [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == 1 ]] &&
        { [[ -n "${DISABLE_PREFIX_CACHING:-}" ]] || config_key_has_explicit_value ENABLE_PREFIX_CACHING; }; then
@@ -1972,6 +1981,10 @@ current_prefix_cache_label() {
 
 validate_disk_kv_cache_config() {
   [[ -n "${KV_DISK_CACHE_DIR:-}" ]] || return 0
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+    echo "ERROR: Disk KV cache is unavailable with Qwen4 NVFP4 KV." >&2
+    return 1
+  fi
   if [[ "$KV_DISK_CACHE_DIR" != /* ]]; then
     echo "ERROR: KV_DISK_CACHE_DIR must be an absolute path." >&2
     return 1
@@ -3020,8 +3033,8 @@ Notes:
     enables strict tool-output constraints for automatic tool choice.
   - thinking_token_budget is a per-request chat parameter in this vLLM runtime.
   - text+image requires a checkpoint that actually supports vision inputs.
-  - text+image defaults to 64 images per prompt; set MM_IMAGE_LIMIT to change
-    that bound. MM_LIMIT_JSON remains the advanced override.
+  - text+image defaults to 64 images per prompt (4 for Qwen4 NVFP4 KV). Set
+    MM_IMAGE_LIMIT to change the bound. MM_LIMIT_JSON is the advanced override.
   - Qwen Flash Next defaults to SSD direct reads. Qwen4 35B-A3B defaults to
     auto placement, using RAM when at least 32 GiB stays available. Set
     --ple-placement to auto, ram, or ssd.
@@ -3759,7 +3772,7 @@ edit_runtime_parameters() {
   message_choice=$(menu_select "Message type" "$current_message_type" "text-only" "text+image") || return 0
   MESSAGE_TYPE="$message_choice"
   if [[ "$MESSAGE_TYPE" == "text+image" ]]; then
-    MM_IMAGE_LIMIT=$(prompt_default "Maximum images per prompt" "${MM_IMAGE_LIMIT:-64}") || return 0
+    MM_IMAGE_LIMIT=$(prompt_default "Maximum images per prompt" "${MM_IMAGE_LIMIT:-$(default_mm_image_limit)}") || return 0
     MM_IMAGE_LIMIT=$(normalize_mm_image_limit "$MM_IMAGE_LIMIT") || return 1
     if ! config_key_has_explicit_value MM_LIMIT_JSON; then
       MM_LIMIT_JSON=$(printf '{"image":%s,"video":0,"audio":0}' "$MM_IMAGE_LIMIT")
@@ -3795,7 +3808,7 @@ edit_message_type_menu() {
   message_choice=$(menu_select "Message type" "$current_message_type" "text-only" "text+image") || return 0
   MESSAGE_TYPE="$message_choice"
   if [[ "$MESSAGE_TYPE" == "text+image" ]]; then
-    MM_IMAGE_LIMIT=$(prompt_default "Maximum images per prompt" "${MM_IMAGE_LIMIT:-64}") || return 0
+    MM_IMAGE_LIMIT=$(prompt_default "Maximum images per prompt" "${MM_IMAGE_LIMIT:-$(default_mm_image_limit)}") || return 0
     MM_IMAGE_LIMIT=$(normalize_mm_image_limit "$MM_IMAGE_LIMIT") || return 1
     if ! config_key_has_explicit_value MM_LIMIT_JSON; then
       MM_LIMIT_JSON=$(printf '{"image":%s,"video":0,"audio":0}' "$MM_IMAGE_LIMIT")
@@ -6622,14 +6635,12 @@ prepare_runtime_defaults() {
       echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1, fast mode and DFlash2 n=7." >&2
       return 1
     fi
-    if [[ "${MESSAGE_TYPE:-}" == text+image ]]; then
-      MM_IMAGE_LIMIT=1
-      MM_LIMIT_JSON='{"image":1,"video":0,"audio":0}'
-      MM_PROCESSOR_KWARGS='{"size":{"shortest_edge":50176,"longest_edge":50176}}'
-      SKIP_MM_PROFILING=1
-    fi
   fi
   normalize_message_type_defaults || return 1
+  if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MESSAGE_TYPE" == text+image ]]; then
+    MM_PROCESSOR_KWARGS='{"size":{"shortest_edge":50176,"longest_edge":50176}}'
+    SKIP_MM_PROFILING=1
+  fi
   prepare_deepseek_v41_profile || return 1
   derive_yarn_overrides || return 1
   apply_speculative_runtime_defaults

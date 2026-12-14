@@ -23,7 +23,9 @@ The FP8 KV control and near-full-window image test below used the v0.3.5-post3 M
 
 This profile uses TP2, DCP1, FP16 compute, DFlash2 n=7, and FULL decode CUDA Graph. The target's long-range QSA K/V uses E2M1 values and an E4M3 scale per 16 elements. Each 256-element vector occupies 144 bytes, 43.75% less than with FP8 data. The draft uses FP16 KV.
 
-The Profile keeps KV on the GPU and uses RAM for Engram in the tested configuration. It allows one image per request, caps the image processor at 50,176 pixels, and disables prefix caching for independent KV pools. A 208,896-token window includes both input and generation.
+The profile keeps KV on the GPU and uses RAM for Engram in the tested configuration. The 208,896-token window includes both input and generation. The Launcher defaults to four images per request with a 50,176-pixel processing cap per image. Change the count under **Profile manager → Edit current runtime parameters → Message type** or with `--set MM_IMAGE_LIMIT=N`.
+
+Enable GPU prefix caching under **Prefix cache** in the same menu or with `--enable-prefix-caching`. It is opt-in because cache misses reduce prefill throughput on this route. On 2 × T10, a repeated four-image request with about 33K input tokens reused 32,256 tokens and returned the same answer. A repeated 205K text request completed with the same greedy output and recorded zero cached tokens. The 208,896-token window applies with either cache setting.
 
 At this window size, the complete GPU KV allocation was 1.03 GiB per GPU. An FP8 KV control with the same independent pools and settings allocated 1.47 GiB per GPU at startup. NVFP4 saved 453 MiB per GPU (30.1% of the total KV allocation).
 
