@@ -288,6 +288,29 @@ SPECULATIVE_METHOD=dflash
   assert_eq LBNHC "$(docker_resolved_kv_cache_layout)" "Inkling DSpark explicit layout"
 )
 
+(
+  unset VLLM_QWEN4_SM75_GDN_WARPS
+  MODEL_FAMILY=qwen4_moe
+  QWEN4_SM75_TUNING=1
+  TP_SIZE=2
+  GPU_DEVICES=0,1
+  RUNTIME_ROOT=$model_dir
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  nvidia-smi() { printf 'GPU-test\n'; }
+
+  docker_server_options
+  args=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_QWEN4_SM75_GDN_WARPS=2' <<< "$args"
+
+  export VLLM_QWEN4_SM75_GDN_WARPS=8
+  docker_server_options
+  args=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  assert_eq 'VLLM_QWEN4_SM75_GDN_WARPS=8' \
+    "$(grep '^VLLM_QWEN4_SM75_GDN_WARPS' <<< "$args")" \
+    'explicit SM75 GDN warp count'
+)
+
 MODEL_DIR=/tmp/test-model
 SERVED_NAME=test-model
 PORT=18000
