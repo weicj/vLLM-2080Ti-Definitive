@@ -79,6 +79,7 @@ def check_gemm1():
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
         run()
+    output.zero_()
     graph.replay()
     verify()
 
