@@ -128,7 +128,7 @@
 +            and mixed_qkv_spec.stride(1) == 1
 +            and a_spec.stride(1) == b_spec.stride(1) == 1
 +            and self.head_k_dim == self.head_v_dim == 128
-+            and current_platform.get_device_capability() == (7, 5)
++            and current_platform.is_device_capability(75)
 +        )
 +        if strided_verify:
 +            qk_size = self.key_dim // self.tp_size

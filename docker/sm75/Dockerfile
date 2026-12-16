@@ -151,7 +151,10 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-patches/qsa_sm75_paged.py /qwen4-patches/qsa_nvfp4.py \
         "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-patches/build-sm75.py "$site"; \
-    python3 -m compileall -q "$site/vllm/models/qwen4_exp/nvidia" "$site/vllm/model_executor/layers/sm75_fused_fragments.py"
+    python3 -m compileall -q "$site/vllm/models/qwen4_exp/nvidia" \
+        "$site/vllm/model_executor/layers/sm75_fused_fragments.py" \
+        "$site/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py" \
+        "$site/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py"
 
 # Fuse the NVFP4 weight and router scales before the SM75 FP16 conversion.
 RUN --mount=type=bind,from=marlin-sources,source=/vllm.tar.gz,target=/vllm.tar.gz \
