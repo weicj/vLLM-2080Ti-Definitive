@@ -133,6 +133,8 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/checkpoint.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/engram-exact-pinned.patch; \
+    install -m 0644 /qwen4-patches/exact_pinned.py "$site/vllm/models/qwen4_exp/common/"; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dflash2.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/kv-page-rebind.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75.patch; \
@@ -150,7 +152,7 @@ RUN --mount=type=bind,source=docker/sm75/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-patches/qsa_sm75_paged.py /qwen4-patches/qsa_nvfp4.py \
         "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-patches/build-sm75.py "$site"; \
-    python3 -m compileall -q "$site/vllm/models/qwen4_exp/nvidia" "$site/vllm/model_executor/layers/sm75_fused_fragments.py"
+    python3 -m compileall -q "$site/vllm/models/qwen4_exp/common" "$site/vllm/models/qwen4_exp/nvidia" "$site/vllm/model_executor/layers/sm75_fused_fragments.py"
 
 # Fuse the NVFP4 weight and router scales before the SM75 FP16 conversion.
 RUN --mount=type=bind,from=marlin-sources,source=/vllm.tar.gz,target=/vllm.tar.gz \
