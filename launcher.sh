@@ -4929,8 +4929,10 @@ if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
     method = "modelopt_mixed"
 if method in {"fp8", "modelopt", "modelopt_mixed"} or (
     method == "compressed-tensors"
-    and quant.get("provider") == "auto-round"
-    and quant.get("format") == "pack-quantized"
+    and (
+        (quant.get("provider") == "auto-round" and quant.get("format") == "pack-quantized")
+        or quant.get("format") == "mixed-precision"
+    )
 ):
     print(method)
 PY_QUANT
@@ -5320,6 +5322,7 @@ build_args() {
               ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) ||
             ( "$TP_SIZE" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
               ( "$QUANTIZATION" == modelopt_mixed ||
+                ( "$QUANTIZATION" == compressed-tensors && "$MODEL_VARIANT" == nvfp4 ) ||
                 ( "$QUANTIZATION" == compressed-tensors && "$MODEL_VARIANT" == w4a16 &&
                   "$qwen4_profile" == "$PROFILE_DIR"/2xT10/qwen4-35b-a3b/int4/* ) ) ) ) &&
           "${NCCL_P2P_DISABLE:-0}" != 1 &&
@@ -6632,7 +6635,9 @@ prepare_runtime_defaults() {
   normalize_mode
   SERVICE_SCOPE=${SERVICE_SCOPE:-local}
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
-    if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != modelopt_mixed ||
+    if [[ "$MODEL_FAMILY" != qwen4_moe ||
+          ! ( "$QUANTIZATION" == modelopt_mixed ||
+              ( "$QUANTIZATION" == compressed-tensors && "${MODEL_VARIANT:-}" == nvfp4 ) ) ||
           "$MODE" != fast || "$TP_SIZE" != 2 || "${PP_SIZE:-1}" != 1 ||
           "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 || "${QWEN4_LOOP:-0}" == 1 ||
           "${ENFORCE_EAGER:-0}" == 1 ||
