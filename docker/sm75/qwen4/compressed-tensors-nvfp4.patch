@@ -11,7 +11,7 @@
  from functools import partial
  from typing import TYPE_CHECKING, Any, Literal, cast
  
-@@ -138,13 +139,25 @@
+@@ -138,13 +139,29 @@
          - Layer paths: "layers.0.self_attn.q_proj" -> transformed
          - Module class names: "Linear" -> preserved (no ".")
          - Regex patterns: "re:.*proj" -> preserved (starts with "re:")
@@ -24,9 +24,13 @@
 +            anchor = "^" if pattern.startswith("^") else ""
 +            body = pattern.removeprefix("^")
 +            for old, new in hf_to_vllm_mapper.orig_to_new_prefix.items():
-+                escaped = re.escape(old)
-+                if old and new is not None and body.startswith(escaped):
-+                    return f"re:{anchor}{re.escape(new)}{body[len(escaped):]}"
++                if not old or new is None:
++                    continue
++                # Dots in the prefix may be escaped or not. A quantifier right
++                # after it means the prefix is not literal, so leave it alone.
++                prefix = re.escape(old).replace(r"\.", r"\\?\.")
++                if match := re.match(rf"{prefix}(?![*+?{{])", body):
++                    return f"re:{anchor}{re.escape(new)}{body[match.end():]}"
 +            return target
 +
          def _map_target(target: str) -> str | None:
