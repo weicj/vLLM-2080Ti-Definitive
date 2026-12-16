@@ -154,7 +154,8 @@ docker_server_options() {
       --env VLLM_QWEN4_SM75_TUNING=1
       --env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1
     )
-    if [[ ! -v VLLM_QWEN4_SM75_GDN_WARPS ]]; then
+    # The environment loop forwards only exported variables.
+    if ! compgen -e -X '!VLLM_QWEN4_SM75_GDN_WARPS' >/dev/null; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN4_SM75_GDN_WARPS=2)
     fi
     if [[ ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then

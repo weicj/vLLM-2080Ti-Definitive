@@ -303,6 +303,13 @@ SPECULATIVE_METHOD=dflash
   args=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
   grep -Fxq 'VLLM_QWEN4_SM75_GDN_WARPS=2' <<< "$args"
 
+  VLLM_QWEN4_SM75_GDN_WARPS=8
+  docker_server_options
+  args=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  assert_eq 'VLLM_QWEN4_SM75_GDN_WARPS=2' \
+    "$(grep '^VLLM_QWEN4_SM75_GDN_WARPS' <<< "$args")" \
+    'unexported SM75 GDN warp count uses the tuned default'
+
   export VLLM_QWEN4_SM75_GDN_WARPS=8
   docker_server_options
   args=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
