@@ -17,6 +17,24 @@
 
 此前 v0.3.5 的双路 200K 测试在 0.97 显存利用率下获得 398,437 个启动 KV tokens，低于双路需要的 400,000。
 
+## AutoRound INT4 分片校验与恢复
+
+双 T10 上曾因本地 AutoRound checkpoint 损坏而输出乱码。本地第 2 个权重分片的第 22 层 expert 149 含有非有限 FP16 scale。发布方原版分片的对应 scale 均为有限值。
+
+在仓库根目录指定本地 checkpoint 路径运行校验。
+
+```bash
+python3 tools/check_qwen4_autoround.py /path/to/Qwen4-35B-A3B-W4A16-AutoRound
+```
+
+工具根据发布方的 SHA-256 校验 4 个主权重分片和 11 个 FP8 Engram 分片。如果校验失败，停止使用该目录的服务，再加上 `--repair` 运行。恢复需要 `curl` 和能暂存校验失败分片的磁盘空间。所有下载的文件通过校验后，工具才会替换 checkpoint 目录中的对应文件。需要使用镜像时可设置 `HF_ENDPOINT`。
+
+```bash
+python3 tools/check_qwen4_autoround.py /path/to/Qwen4-35B-A3B-W4A16-AutoRound --repair
+```
+
+恢复支持 `996e6ed` 和 `4ffea36` 两个发布版本的索引。两版主权重和 Engram 分片的校验值相同。独立的 MTP 分片与 tokenizer 需另行校验。[AutoRound 发布版本](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound/tree/4ffea364993cef666baef2e9255edf9dbc5bb695)
+
 ## NVFP4 KV 容量与吞吐
 
 以下 FP8 KV 对照和近满窗图文验证来自 v0.3.5-post3 的 Marlin 运行时。

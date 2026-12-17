@@ -17,6 +17,24 @@ Both profiles passed image QA. Throughput uses high-acceptance synthetic text co
 
 The earlier v0.3.5 dual-stream 200K test reported 398,437 startup KV tokens at 0.97 GPU utilization. Two 200K requests require 400,000.
 
+## AutoRound INT4 shard verification and recovery
+
+A damaged local copy of the AutoRound checkpoint produced corrupted output on 2× T10. Its second weight shard contained non-finite FP16 scales in layer 22, expert 149. The corresponding scales in the publisher's shard are finite.
+
+Run the checker from the repository root with the local checkpoint directory.
+
+```bash
+python3 tools/check_qwen4_autoround.py /path/to/Qwen4-35B-A3B-W4A16-AutoRound
+```
+
+The checker verifies the four main weight shards and eleven FP8 Engram shards against the publisher's SHA-256 hashes. If any fail, stop the service using this directory and rerun with `--repair`. This needs `curl` and temporary space for the failed shards. The tool verifies each downloaded file before replacing files in the checkpoint directory. Set `HF_ENDPOINT` to use a mirror.
+
+```bash
+python3 tools/check_qwen4_autoround.py /path/to/Qwen4-35B-A3B-W4A16-AutoRound --repair
+```
+
+Repair recognizes the published indexes from `996e6ed` and `4ffea36`. Their main weight and Engram shards have identical hashes. The separate MTP shard and tokenizer are outside this check. [Published AutoRound snapshot](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound/tree/4ffea364993cef666baef2e9255edf9dbc5bb695)
+
 ## NVFP4 KV capacity and throughput
 
 The FP8 KV control and near-full-window image test below used the v0.3.5-post3 Marlin runtime.
