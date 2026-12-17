@@ -1,0 +1,32 @@
+# Pin the Engram table at its exact size. PyTorch's host allocator rounds each
+# allocation up to a power of two, so two 9.54 GiB shards used 32 GiB of RAM.
+--- a/vllm/models/qwen4_exp/common/ngram_embedding.py
++++ b/vllm/models/qwen4_exp/common/ngram_embedding.py
+@@ -53,6 +53,7 @@
+ from vllm.utils.platform_utils import is_uva_available
+ from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
+ 
++from .exact_pinned import empty_exact_pinned
+ from .ple import PLEVocabParallelEmbedding
+ 
+ logger = init_logger(__name__)
+@@ -701,13 +702,13 @@
+         dtype: torch.dtype,
+     ) -> torch.Tensor:
+         """Allocate the complete PLE weight directly in pinned CPU memory."""
+-        return torch.empty(
+-            num_embeddings,
+-            embedding_dim,
+-            dtype=dtype,
+-            device="cpu",
+-            pin_memory=True,
++        weight = empty_exact_pinned((num_embeddings, embedding_dim), dtype)
++        logger.info(
++            "Exact pinned PLE table: %.2f GiB on this rank, pinned=%s",
++            weight.nbytes / 2**30,
++            weight.is_pinned(),
+         )
++        return weight
+ 
+     def _lookup(
+         self,
