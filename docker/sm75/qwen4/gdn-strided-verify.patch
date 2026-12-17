@@ -1,0 +1,163 @@
+--- a/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py
++++ b/vllm/third_party/flash_linear_attention/ops/fused_sigmoid_gating.py
+@@ -54,6 +54,11 @@
+     V: tl.constexpr,
+     BK: tl.constexpr,
+     BV: tl.constexpr,
++    stride_q_token: tl.constexpr,
++    stride_k_token: tl.constexpr,
++    stride_v_token: tl.constexpr,
++    stride_a_token: tl.constexpr,
++    stride_b_token: tl.constexpr,
+     stride_init_state_token: tl.constexpr,
+     stride_final_state_token: tl.constexpr,
+     stride_indices_seq: tl.constexpr,
+@@ -87,19 +92,19 @@
+     o_k = i_k * BK + tl.arange(0, BK)
+     o_v = i_v * BV + tl.arange(0, BV)
+
+-    p_q = q + (bos * H + i_h) * K + o_k
+-    p_k = k + (bos * H + i_h) * K + o_k
+-    p_v = v + (bos * HV + i_hv) * V + o_v
++    p_q = q + bos * stride_q_token + i_h * K + o_k
++    p_k = k + bos * stride_k_token + i_h * K + o_k
++    p_v = v + bos * stride_v_token + i_hv * V + o_v
+
+     p_A_log = A_log + i_hv
+     if not IS_KDA:
+-        p_a = a + bos * HV + i_hv
++        p_a = a + bos * stride_a_token + i_hv
+         p_dt_bias = dt_bias + i_hv
+     else:
+         p_a = a + (bos * HV + i_hv) * K + o_k
+         p_dt_bias = dt_bias + i_hv * K + o_k
+
+-    p_b = b + bos * HV + i_hv
++    p_b = b + bos * stride_b_token + i_hv
+     p_o = o + ((i_k * all + bos) * HV + i_hv) * V + o_v
+
+     mask_k = o_k < K
+@@ -177,12 +182,12 @@
+             tl.store(p_ht, b_h.to(p_ht.dtype.element_ty), mask=mask_h)
+
+         # Update pointers for next timestep
+-        p_q += H * K
+-        p_k += H * K
++        p_q += stride_q_token
++        p_k += stride_k_token
+         p_o += HV * V
+-        p_v += HV * V
+-        p_b += HV
+-        p_a += HV
++        p_v += stride_v_token
++        p_b += stride_b_token
++        p_a += stride_a_token
+
+
+ def fused_sigmoid_gating_delta_rule_update(
+@@ -203,6 +208,7 @@
+     num_accepted_tokens: torch.Tensor | None = None,
+     use_qk_l2norm_in_kernel: bool = False,
+     is_kda: bool = False,
++    use_strided_inputs: bool = False,
+ ):
+     """
+     Fused triton implementation of sigmoid gating delta rule update.
+@@ -263,17 +269,32 @@
+     else:
+         stride_indices_seq, stride_indices_tok = ssm_state_indices.stride()
+
++    if use_strided_inputs:
++        # Packed verify has one flattened batch and dense head dimensions.
++        assert B == 1 and not is_kda
++        assert q.stride()[-2:] == k.stride()[-2:] == (K, 1)
++        assert v.stride()[-2:] == (V, 1)
++        assert a.ndim == b.ndim == 2 and a.stride(1) == b.stride(1) == 1
++        q_stride, k_stride, v_stride = q.stride(1), k.stride(1), v.stride(1)
++        a_stride, b_stride = a.stride(0), b.stride(0)
++    else:
++        q, k, v = q.contiguous(), k.contiguous(), v.contiguous()
++        a, b = a.contiguous(), b.contiguous()
++        q_stride = k_stride = H * K
++        v_stride = HV * V
++        a_stride = b_stride = HV
++
+     grid = (NK, NV, N * HV)
+     fused_sigmoid_gating_delta_rule_update_kernel[grid](
+         A_log=A_log,
+-        a=a.contiguous(),
+-        b=b.contiguous(),
++        a=a,
++        b=b,
+         dt_bias=dt_bias,
+         beta=beta,
+         threshold=threshold,
+-        q=q.contiguous(),
+-        k=k.contiguous(),
+-        v=v.contiguous(),
++        q=q,
++        k=k,
++        v=v,
+         o=o,
+         h0=initial_state,
+         ht=final_state,
+@@ -290,6 +311,11 @@
+         V=V,
+         BK=BK,
+         BV=BV,
++        stride_q_token=q_stride,
++        stride_k_token=k_stride,
++        stride_v_token=v_stride,
++        stride_a_token=a_stride,
++        stride_b_token=b_stride,
+         stride_init_state_token=stride_init_state_token,
+         stride_final_state_token=stride_final_state_token,
+         stride_indices_seq=stride_indices_seq,
+--- a/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
++++ b/vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
+@@ -2109,7 +2109,26 @@
+         else:
+             mixed_qkv_non_spec = None
+
+-        query_spec, key_spec, value_spec = self.rearrange_mixed_qkv(mixed_qkv_spec)
++        strided_verify = (
++            os.environ.get("VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY") == "1"
++            and mixed_qkv_spec is not None
++            and mixed_qkv_spec.shape[0] > 0
++            and mixed_qkv_spec.dtype == torch.float16
++            and mixed_qkv_spec.stride(1) == 1
++            and a_spec.stride(1) == b_spec.stride(1) == 1
++            and self.head_k_dim == self.head_v_dim == 128
++            and current_platform.is_device_capability(75)
++        )
++        if strided_verify:
++            qk_size = self.key_dim // self.tp_size
++            v_size = self.value_dim // self.tp_size
++            q, k, v = mixed_qkv_spec.split((qk_size, qk_size, v_size), dim=-1)
++            rows = mixed_qkv_spec.shape[0]
++            query_spec = q.view(1, rows, -1, self.head_k_dim)
++            key_spec = k.view(1, rows, -1, self.head_k_dim)
++            value_spec = v.view(1, rows, -1, self.head_v_dim)
++        else:
++            query_spec, key_spec, value_spec = self.rearrange_mixed_qkv(mixed_qkv_spec)
+
+         # Split mixed non-spec-decode+prefill to process independently
+         split_non_spec = (
+@@ -2177,7 +2196,8 @@
+             # single pack kernel so the delta-rule wrapper's two internal
+             # .contiguous() launches become no-ops (pure lossless copy).
+             if (
+-                sm75_fused_fragments_enabled()
++                not strided_verify
++                and sm75_fused_fragments_enabled()
+                 and not (a_spec.is_contiguous() and b_spec.is_contiguous())
+                 and a_spec.dim() == 2
+                 and a_spec.stride(1) == 1
+@@ -2204,6 +2224,7 @@
+                     ssm_state_indices=spec_state_indices_tensor,
+                     num_accepted_tokens=num_accepted_tokens,
+                     use_qk_l2norm_in_kernel=True,
++                    use_strided_inputs=strided_verify,
+                 )
+             )
+         else:
