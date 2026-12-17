@@ -44,6 +44,8 @@ per GPU and the number of cards.
   T10 Profile guide for your card count. [2 x T10](profiles/2xT10/README.md) · [4 x T10](profiles/4xT10/README.md) · [8 x T10](profiles/8xT10/README.md)
 - **24 GiB per GPU** includes TITAN RTX, Quadro RTX 6000, and the 24 GiB Tesla T40.
   For a dual-GPU setup, start with the [2 x 2080 Ti Profile guide](profiles/2x2080Ti/README.md).
+  Four RTX 2080 Ti cards require BAR1 P2P across two NVLink islands; see the
+  [4 x 2080Ti Profile guide](profiles/4x2080Ti/qwen4-35b-a3b/README.md).
 
 | Metric | 2 x 2080Ti 22G | 2 x T10 16G | 4 x T10 16G |
 | --- | ---: | ---: | ---: |

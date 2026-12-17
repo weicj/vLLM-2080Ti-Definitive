@@ -12,8 +12,13 @@ Inkling 的 Profile 位于 `profiles/<硬件>/inkling-2-mini/<路线>.env`。
 - [2xT10](2xT10/README.zh-CN.md)
 - [4xT10](4xT10/README.zh-CN.md)
 - [2x2080Ti](2x2080Ti/README.zh-CN.md)
+- [4x2080Ti](4x2080Ti/qwen4-35b-a3b/README.zh-CN.md)
 - [8xT10](8xT10/README.zh-CN.md)
 - [实验 Profile](experimental/README.zh-CN.md)
+
+四卡 2080 Ti 配置跨两个 NVLink 岛运行 TP4，需要 BAR1 P2P 内核模块和
+`NCCL_P2P_LEVEL=SYS`；2x2080Ti 配置位于单桥内，不需要这两项。检查方法和失败
+表现见 [4x2080Ti Qwen4 指南](4x2080Ti/qwen4-35b-a3b/README.zh-CN.md)。
 
 通过 `./launcher.sh` 选择模型、GPU 拓扑、端口、聊天模板、思考设置和模式，默认模式为
 `fast`。主模型权重使用 `MODEL_DIR`，DFlash 草稿使用 `SPECULATIVE_MODEL`。
