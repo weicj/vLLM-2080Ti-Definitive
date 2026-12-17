@@ -39,7 +39,7 @@ required_keys=(
 
 allowed_key() {
   case "$1" in
-    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|DISABLE_PREFIX_CACHING|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -84,6 +84,8 @@ expected_profiles=(
   2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
   2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x300K-text-image.env
   2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
+  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env
+  2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-2x524K-text-image.env
   2x2080Ti/qwen38-27b/w8a16/nomtp-fp16kv-1x121K-text-image.env
   2x2080Ti/qwen38-27b/w8a16/nomtp-fp16kv-1x176K-text-only.env
   2x2080Ti/qwen38-27b/w8a16/mtp4-fp16kv-1x148K-text-only.env
@@ -97,6 +99,16 @@ expected_profiles=(
   2x2080Ti/qwen38-27b/w4a16/mtp4-tq4nc-3x262K-text-only.env
   2x2080Ti/qwen36-35b/w8a16/nomtp-fp16kv-1x262K-text-only.env
   2x2080Ti/qwen36-35b/w8a16/nomtp-fp8kv-1x221K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x1M-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x524K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x700K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x470K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/fp8/dflash2-fp8kv-4x350K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x524K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x950K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x650K-text-image.env
+  4x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x490K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-1x1048K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-2x512K-text-image.env
   4xT10/inkling-2-mini/dflash2-fp8kv-4x250K-text-image.env
@@ -177,6 +189,20 @@ while IFS= read -r -d '' file; do
   mode=$(read_profile_value "$file" MODE)
   if [[ -n "$mode" && "$mode" != fast && "$mode" != normal ]]; then
     profile_error "$rel" "MODE may be omitted or set to fast/normal, got $mode"
+  fi
+
+  disable_prefix=$(read_profile_value "$file" DISABLE_PREFIX_CACHING)
+  if [[ -n "$disable_prefix" && "$disable_prefix" != 0 && "$disable_prefix" != 1 ]]; then
+    profile_error "$rel" "DISABLE_PREFIX_CACHING must be 0 or 1 when present"
+  fi
+
+  nccl_p2p=$(read_profile_value "$file" NCCL_P2P_LEVEL)
+  case "$nccl_p2p" in
+    ""|LOC|NVL|PIX|PXB|PHB|NODE|SYS) ;;
+    *) profile_error "$rel" "unsupported NCCL_P2P_LEVEL=$nccl_p2p" ;;
+  esac
+  if [[ "$rel" == 4x2080Ti/* && "$nccl_p2p" != SYS ]]; then
+    profile_error "$rel" "4x2080Ti routes require NCCL_P2P_LEVEL=SYS"
   fi
 
   kv=$(read_profile_value "$file" KV_CACHE_DTYPE)
