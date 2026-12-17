@@ -2,6 +2,20 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.5-post8
+
+- Guards Qwen4 symmetric-memory collectives and direct DCP workspace creation
+  on SM75 with a multicast capability check.
+  [#300](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/300) · [#314](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/314)
+- Adds opt-in GDN prefill warp tuning and direct reads from packed GDN
+  verification inputs on SM75.
+  [#306](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/306) · [#307](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/307)
+- Pins the Qwen4 Engram table at its exact size and retains prompt state across
+  reply block boundaries for GPU prefix caching.
+  [#309](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/309) · [#310](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/310)
+- Fixes SM75 Humming NVFP4 gate/up overflow and clears the GEMM1 output
+  before CUDA graph replay. [#312](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/312)
+
 ## v0.3.5-post7
 
 - Adds opt-in GPU prefix caching for the Qwen4-35B-A3B NVFP4 KV profile.
