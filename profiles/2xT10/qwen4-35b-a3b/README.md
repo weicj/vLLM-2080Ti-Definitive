@@ -17,6 +17,12 @@ Both profiles passed image QA. Throughput uses high-acceptance synthetic text co
 
 The earlier v0.3.5 dual-stream 200K test reported 398,437 startup KV tokens at 0.97 GPU utilization. Two 200K requests require 400,000.
 
+### GDN prefill warp count
+
+For the AutoRound INT4 route in fast mode, export `VLLM_QWEN4_SM75_GDN_WARPS=8` before starting the launcher to try a larger GDN prefill thread block. The SM75 tuning default is 2 warps. The setting controls the block shape of the existing FP32 recurrence.
+
+On post6, with FP8 target KV, FP16 draft KV, DFlash2 n=7, a single stream and prefix caching disabled, 8 warps raised 4K/128 prefill from 4,925 to 5,212 tok/s on a code prompt and from 4,905 to 5,185 tok/s on a Chinese prose prompt. These are medians of three interleaved runs for each setting. On the post7 extension, 2, 4 and 8 warps produced bit-identical outputs, final states and checkpoints across the tested SM75 prefill shapes.
+
 ## NVFP4 KV capacity and throughput
 
 The FP8 KV control and near-full-window image test below used the v0.3.5-post3 Marlin runtime.

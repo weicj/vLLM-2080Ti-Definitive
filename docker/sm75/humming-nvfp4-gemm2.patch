@@ -36,3 +36,58 @@
          if self.use_warp_spec:
              assert self.num_math_threads % 128 == 0
          is_channel_weight_scale = self.is_channel_weight_scale
+--- a/humming/include/humming/arith/epilogue_arith.cuh
++++ b/humming/include/humming/arith/epilogue_arith.cuh
+@@ -44,6 +44,15 @@
+       kIsGroupWeightScale && !Ctx::kUseFusedE8m0Scale &&
+       kNativeScaleDequantSupported<ElementBS, ElementA>;
+
++  // Stacked NVFP4 gate/up scales occupy the channel-scale slot. Apply them
++  // to the full SM75 accumulator before converting to FP16.
++  static constexpr bool kUseF32Nvfp4ChannelScale =
++      Ctx::kSmVersion == 75 && Ctx::kIsIndexedGemm && !kUseStreamK &&
++      !kIsF16Accum && !kHasBias && !kHasInputScale && !kHasEpilogueInputScale &&
++      kIsGroupWeightScale && kIsChannelWeightScale2 && !kHasTensorWeightScale &&
++      std::is_same<ElementA, Float16>::value && std::is_same<ElementC, Float16>::value &&
++      std::is_same<ElementQB, Float4E2M1>::value && std::is_same<ElementBS, Float8E4M3>::value;
++
+   static constexpr uint2 kExpOffset = get_epilogue_exp_offset<
+       ElementA, ElementQB, ElementB, ElementC, ElementBS, kHasZeroPoint,
+       kIsF16Accum, kIsGroupInputScale,
+@@ -148,6 +157,17 @@
+       regs.x = regs.x * gs_f32;
+       regs.y = regs.y * gs_f32;
+     }
++    if constexpr (kUseF32Nvfp4ChannelScale) {
++      const auto *scales = reinterpret_cast<const scalar_t2 *>(bs2);
++      float2 scale = this->num22float2(scales[col]);
++      if constexpr (kExpOffset.x) {
++        const float offset = prepare_exp_scale_factor<float, kExpOffset.x>();
++        scale.x *= offset;
++        scale.y *= offset;
++      }
++      regs.x *= scale.x;
++      regs.y *= scale.y;
++    }
+   };
+
+   CUDA_INLINE
+@@ -196,7 +216,8 @@
+     may_process_on_smem_write(row, col);
+
+     auto apply_exp_offset = [&]() {
+-      if constexpr (!kHasTensorWeightScale) apply_packed_output_exp_offset(regs);
++      if constexpr (!kHasTensorWeightScale && !kUseF32Nvfp4ChannelScale)
++        apply_packed_output_exp_offset(regs);
+     };
+
+     if constexpr (!kIsF16Accum) apply_exp_offset();
+@@ -216,7 +237,7 @@
+
+     if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && kHasBias && !kIsF16Accum) {
+       regs_half2[0] = __hfma2(regs_half2[0], cs_half2[col], bias_half2[col]);
+-    } else if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale) {
++    } else if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && !kUseF32Nvfp4ChannelScale) {
+       regs_half2[0] = __hmul2(regs_half2[0], cs_half2[col]);
+     } else if constexpr (kHasBias && !kIsF16Accum) {
+       regs_half2[0] = __hadd2(regs_half2[0], bias_half2[col]);

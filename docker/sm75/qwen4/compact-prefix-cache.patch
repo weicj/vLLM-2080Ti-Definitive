@@ -1,0 +1,64 @@
+--- a/vllm/v1/core/kv_cache_coordinator.py
++++ b/vllm/v1/core/kv_cache_coordinator.py
+@@ -17,6 +17,7 @@
+     CrossAttentionManager,
+     MambaManager,
+     SingleTypeKVCacheManager,
++    SlidingWindowManager,
+     get_manager_for_kv_cache_spec,
+ )
+ from vllm.v1.kv_cache_interface import (
+@@ -400,6 +401,15 @@
+         for group_id, manager in enumerate(self.single_type_managers):
+             if not manager.enable_caching:
+                 continue
++            if (
++                self.kv_cache_config.num_blocks_per_group is not None
++                and num_computed_tokens > request.num_prompt_tokens
++                and isinstance(manager, (MambaManager, SlidingWindowManager))
++            ):
++                # Compact pools hold little more than one live sequence. A state
++                # published while decoding would evict the prompt's own, which is
++                # the only one a reworded or retokenized reply can resume from.
++                continue
+             manager.cache_blocks(
+                 request,
+                 self.get_num_cacheable_tokens(num_computed_tokens, group_id),
+--- a/vllm/v1/core/kv_cache_planning.py
++++ b/vllm/v1/core/kv_cache_planning.py
+@@ -1767,6 +1767,19 @@
+         for group in groups
+     ]
+     budget = min(available_memory)
++    # One spare page keeps the prompt's last state cached through the reply.
++    spare_groups = [
++        i
++        for i, group in enumerate(groups)
++        if i != history
++        and cache.enable_prefix_caching
++        and isinstance(
++            _get_per_layer_spec(group, group.layer_names[0]),
++            (MambaSpec, SlidingWindowSpec),
++        )
++    ]
++    for i in spare_groups:
++        capacities[i] += 1
+     alignment = math.lcm(*(
+         _get_per_layer_spec(group, name).get_block_stride_alignment()
+         for group in groups
+@@ -1789,6 +1802,15 @@
+         return offset, tensors
+ 
+     required, _ = place()
++    if required > budget and spare_groups:
++        logger.warning(
++            "Compact QSA KV has no room for spare state pages (%s GiB over); "
++            "a reply that crosses a block boundary will drop the prefix cache",
++            format_gib(required - budget),
++        )
++        for i in spare_groups:
++            capacities[i] -= 1
++        required, _ = place()
+     if required > budget:
+         raise ValueError(
+             f"Compact QSA KV requires {format_gib(required)} GiB for "
