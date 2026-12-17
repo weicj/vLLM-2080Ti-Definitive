@@ -603,15 +603,15 @@
 +        if (
 +            fp16_sm75
 +            and os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1"
-+            # The workspace is a symmetric-memory rendezvous; skip it where
-+            # multicast is unavailable instead of failing at construction.
-+            and has_usable_symm_mem(get_dcp_group())
 +            and tp_size == 4
 +            and parallel_config.decode_context_parallel_size == 2
 +            and vllm_config.scheduler_config.max_num_seqs == 1
 +            and self._max_decode_query_len == 8
 +            and (self.num_heads, self.head_dim) == (4, 256)
 +            and not parallel_config.use_ubatching
++            # The workspace is a symmetric-memory rendezvous; skip it where
++            # multicast is unavailable instead of failing at construction.
++            and has_usable_symm_mem()
 +        ):
 +            from vllm.distributed.parallel_state import get_dcp_group
 +            from .qsa_direct_dcp_fp32 import get_fp32_workspace
