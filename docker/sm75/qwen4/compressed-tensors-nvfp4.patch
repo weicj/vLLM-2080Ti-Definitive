@@ -1,0 +1,83 @@
+# Support compressed-tensors checkpoints that mix NVFP4 experts with FP8 dense layers.
+# Allows DFlash2 and the compact NVFP4 KV plan, and renames regex targets such as
+# re:^model\.language_model\. so NVFP4 experts do not fall back to the FP8 group.
+--- a/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py
++++ b/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
++import re
+ from functools import partial
+ from typing import TYPE_CHECKING, Any, Literal, cast
+ 
+@@ -138,13 +139,29 @@
+         - Layer paths: "layers.0.self_attn.q_proj" -> transformed
+         - Module class names: "Linear" -> preserved (no ".")
+         - Regex patterns: "re:.*proj" -> preserved (starts with "re:")
++        - Regex patterns anchored on a renamed prefix, such as
++          "re:^model\\.language_model\\.layers..." -> prefix transformed
+         """
+ 
++        def _map_regex(target: str) -> str:
++            pattern = target.removeprefix("re:")
++            anchor = "^" if pattern.startswith("^") else ""
++            body = pattern.removeprefix("^")
++            for old, new in hf_to_vllm_mapper.orig_to_new_prefix.items():
++                if not old or new is None:
++                    continue
++                # Dots in the prefix may be escaped or not. A quantifier right
++                # after it means the prefix is not literal, so leave it alone.
++                prefix = re.escape(old).replace(r"\.", r"\\?\.")
++                if match := re.match(rf"{prefix}(?![*+?{{])", body):
++                    return f"re:{anchor}{re.escape(new)}{body[match.end():]}"
++            return target
++
+         def _map_target(target: str) -> str | None:
+             is_layer_path = "." in target and not target.startswith("re:")
+             if is_layer_path:
+                 return hf_to_vllm_mapper._map_name(target)
+-            return target
++            return _map_regex(target) if target.startswith("re:") else target
+ 
+         def _apply_dict(d: dict) -> dict:
+             return {k: v for t, v in d.items() if (k := _map_target(t)) is not None}
+--- a/vllm/model_executor/models/config.py
++++ b/vllm/model_executor/models/config.py
+@@ -1410,6 +1410,11 @@
+                 and quant_config.get("provider") == "auto-round"
+                 and quant_config.get("format") == "pack-quantized"
+             )
++            supports_qwen4_mixed = (
++                model_config.quantization == "compressed-tensors"
++                and isinstance(quant_config, dict)
++                and quant_config.get("format") == "mixed-precision"
++            )
+             supports_qwen4_dflash2 = (
+                 current_platform.is_cuda()
+                 and current_platform.get_device_capability() == (7, 5)
+@@ -1418,6 +1423,7 @@
+                 and (
+                     model_config.quantization in {"modelopt_mixed", "fp8"}
+                     or supports_qwen4_autoround
++                    or supports_qwen4_mixed
+                 )
+                 and parallel_config.pipeline_parallel_size == 1
+                 and parallel_config.tensor_parallel_size in (2, 4)
+--- a/vllm/v1/core/kv_cache_planning.py
++++ b/vllm/v1/core/kv_cache_planning.py
+@@ -1704,7 +1704,13 @@
+     if (
+         not current_platform.is_cuda()
+         or current_platform.get_device_capability() != (7, 5)
+-        or vllm_config.model_config.quantization not in {"modelopt_mixed", "gguf"}
++        or not (
++            vllm_config.model_config.quantization in {"modelopt_mixed", "gguf"}
++            or (
++                qwen4_nvfp4
++                and vllm_config.model_config.quantization == "compressed-tensors"
++            )
++        )
+         or (
+             vllm_config.model_config.architecture not in {
+                 "Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLM",
