@@ -9,7 +9,7 @@
 +        self.use_flashinfer_dflash_verification = (
 +            self.use_flashinfer_prefill
 +            and spec_config is not None
-+            and spec_config.use_dflash()
++            and spec_config.speculator_config.projects_context_kv
 +            and scheduler_config.enable_chunked_prefill
 +            and scheduler_config.max_num_batched_tokens > _CONTINUATION_DECODE_THRESHOLD
 +        )

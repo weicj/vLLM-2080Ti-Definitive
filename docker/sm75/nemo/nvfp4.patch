@@ -1,0 +1,229 @@
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
+@@ -44,12 +44,14 @@
+ from vllm.model_executor.layers.fusion.quant_activation import QuantizedActivation
+ from vllm.model_executor.layers.linear import QKVParallelLinear, RowParallelLinear
+ from vllm.models.mistral.mistral_large5.nvidia.indexer import MistralLarge5Indexer
++from vllm.models.mistral.mistral_large5.nvidia.sm75_nvfp4 import store_nvfp4
+ from vllm.models.mistral.mistral_large5.nvidia.sp_residual import call_row_parallel
+ from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa_fp8_cache import (
+     FP8_ROW_BYTES,
+     write_fp8_rows,
+ )
+ from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa_triton import (
++    NVFP4_MQA_ROW_BYTES,
+     triton_sparse_mqa_fp8_fwd,
+     triton_sparse_mqa_fp8_gather_bf16,
+     triton_sparse_mqa_fwd,
+@@ -174,6 +176,7 @@
+         "bfloat16",
+         "float16",
+         "fp8_ds_mla",
++        "nvfp4",
+     ]
+     forward_includes_kv_cache_update: bool = False
+ 
+@@ -216,7 +219,9 @@
+ 
+     @classmethod
+     def customize_spec(cls, spec: AttentionSpec) -> AttentionSpec:
+-        if spec.dtype == torch.uint8:  # fp8_ds_mla: FP8 K and V, and 4 scales
++        if spec.kv_quant_mode.is_nvfp4:
++            spec = replace(spec, state_content_bytes=NVFP4_MQA_ROW_BYTES)
++        elif spec.dtype == torch.uint8:  # fp8_ds_mla: FP8 K and V, and 4 scales
+             spec = replace(spec, state_content_bytes=FP8_ROW_BYTES)
+         # The kernel reads the cache as flat [K | V] rows.
+         return align_blocks_to_rows(spec)
+@@ -491,7 +496,7 @@
+             raise NotImplementedError("SPARSE_MQA needs exactly one KV head")
+         if kv_cache_dtype not in MistralSparseMQABackend.supported_kv_cache_dtypes:
+             raise NotImplementedError(
+-                "SPARSE_MQA needs a 16-bit or fp8_ds_mla KV cache, got "
++                "Unsupported SPARSE_MQA KV dtype "
+                 f"{kv_cache_dtype!r}"
+             )
+         if head_size != _HEAD_SIZE:
+@@ -501,6 +506,15 @@
+             raise NotImplementedError(
+                 f"SPARSE_MQA supports at most {_MAX_NUM_HEADS} heads per rank "
+                 "times the DCP size"
++            )
++        self.is_nvfp4 = kv_cache_dtype == "nvfp4"
++        if self.is_nvfp4 and (
++            not current_platform.is_device_capability(75)
++            or self.dcp_world_size != 1
++            or "VLLM_NEMO_KV_GPU_MIB" in os.environ
++        ):
++            raise NotImplementedError(
++                "Mistral NVFP4 MQA requires SM75 GPU KV without DCP"
+             )
+         self.is_fp8 = kv_cache_dtype == "fp8_ds_mla"
+         sm100_kernels = (
+@@ -571,6 +585,9 @@
+         kv_cache: torch.Tensor,
+         slot_mapping: torch.Tensor,
+     ) -> None:
++        if self.is_nvfp4:
++            store_nvfp4(key, value, kv_cache, slot_mapping)
++            return
+         if self.is_fp8:
+             write_fp8_rows(
+                 key,
+@@ -627,15 +644,13 @@
+             )
+             return output
+         lengths = attn_metadata.sm75_prefill_lens
++        prefill_context_limit = 65536 if self.is_nvfp4 else 32768
+         if (
+             lengths is not None
+             and query.dtype == torch.float16
+             and rows.dtype in (torch.uint8, torch.float16)
+-            and (
+-                (len(lengths) == 1 and lengths[0][-1] <= 32768)
+-                or os.getenv("VLLM_NEMO_KV_GPU_MIB") == "0"
+-            )
+-            and all(request_lengths[-1] <= 32768 for request_lengths in lengths)
++            and (len(lengths) == 1 or os.getenv("VLLM_NEMO_KV_GPU_MIB") == "0")
++            and all(extent[-1] <= prefill_context_limit for extent in lengths)
+             # At short contexts, keep the existing batched prefill path.
+             and (
+                 len(lengths) == 1
+@@ -686,7 +701,8 @@
+             # The kernel pads small head counts itself and splits the top-k of
+             # small batches across CTAs.
+             if (
+-                attn_metadata.sm75_prefill_lens is not None
++                not self.is_nvfp4
++                and attn_metadata.sm75_prefill_lens is not None
+                 and query.dtype == torch.float16
+             ):
+                 from vllm.models.mistral.mistral_large5.nvidia.sm75_prefill import (
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_triton.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_triton.py
+@@ -22,11 +22,13 @@
+ from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa_fp8_cache import (
+     FP8_ROW_BYTES,
+ )
++from vllm.models.mistral.mistral_large5.nvidia.sm75_nvfp4 import load_nvfp4
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import LOG2E, LOGE2, tl, triton
+ from vllm.utils.platform_utils import num_compute_units
+ 
+ _HEAD_DIM = 256
++NVFP4_MQA_ROW_BYTES = 2 * (_HEAD_DIM // 2 + _HEAD_DIM // 16)
+ _GROUP_SIZE = 128
+ _MAX_NUM_HEADS = 128
+ 
+@@ -88,6 +90,7 @@
+     BLOCK_H: tl.constexpr,
+     BLOCK_N: tl.constexpr,
+     HEAD_DIM: tl.constexpr,
++    NVFP4: tl.constexpr,
+ ) -> tuple[tl.tensor, tl.tensor, tl.tensor]:
+     offs_d = tl.arange(0, HEAD_DIM)
+     q = tl.load(
+@@ -111,21 +114,34 @@
+         mask_kv = mask_n & (indices >= 0) & (indices < seq_kv)
+         row_offs = indices.to(tl.int64) * stride_kv_token
+ 
+-        k = tl.load(
+-            kv_ptr + row_offs[None, :] + offs_d[:, None],
+-            mask=mask_kv[None, :],
+-            other=0.0,
+-        )
++        if NVFP4:
++            k = load_nvfp4(
++                kv_ptr + row_offs[None, :], offs_d[:, None], mask_kv[None, :], HEAD_DIM
++            )
++        else:
++            k = tl.load(
++                kv_ptr + row_offs[None, :] + offs_d[:, None],
++                mask=mask_kv[None, :],
++                other=0.0,
++            )
+         qk = tl.dot(q, k) * sm_scale_log2
+         p, re_scale, e_max, e_sum = _online_softmax_update(
+             qk, mask_h, mask_kv, e_max, e_sum
+         )
+ 
+-        v = tl.load(
+-            kv_ptr + row_offs[:, None] + (HEAD_DIM + offs_d)[None, :],
+-            mask=mask_kv[:, None],
+-            other=0.0,
+-        )
++        if NVFP4:
++            v = load_nvfp4(
++                kv_ptr + row_offs[:, None] + HEAD_DIM // 2 + HEAD_DIM // 16,
++                offs_d[None, :],
++                mask_kv[:, None],
++                HEAD_DIM,
++            )
++        else:
++            v = tl.load(
++                kv_ptr + row_offs[:, None] + (HEAD_DIM + offs_d)[None, :],
++                mask=mask_kv[:, None],
++                other=0.0,
++            )
+         acc = acc * re_scale[:, None] + tl.dot(p.to(q.dtype), v)
+ 
+     return acc, e_max, e_sum
+@@ -253,6 +269,7 @@
+     BLOCK_H: tl.constexpr,
+     BLOCK_N: tl.constexpr,
+     HEAD_DIM: tl.constexpr,
++    NVFP4: tl.constexpr,
+     HAS_TOPK_LENGTH: tl.constexpr,
+     LOGE2_VAL: tl.constexpr,
+ ) -> None:
+@@ -283,6 +300,7 @@
+         BLOCK_H=BLOCK_H,
+         BLOCK_N=BLOCK_N,
+         HEAD_DIM=HEAD_DIM,
++        NVFP4=NVFP4,
+     )
+ 
+     has_valid = e_sum > 0.0
+@@ -341,6 +359,7 @@
+     BLOCK_H: tl.constexpr,
+     BLOCK_N: tl.constexpr,
+     HEAD_DIM: tl.constexpr,
++    NVFP4: tl.constexpr,
+     HAS_TOPK_LENGTH: tl.constexpr,
+     LOGE2_VAL: tl.constexpr,
+ ) -> None:
+@@ -377,6 +396,7 @@
+         BLOCK_H=BLOCK_H,
+         BLOCK_N=BLOCK_N,
+         HEAD_DIM=HEAD_DIM,
++        NVFP4=NVFP4,
+     )
+ 
+     has_valid = e_sum > 0.0
+@@ -790,7 +810,10 @@
+             f"Expected contiguous 1D topk_length of length {s_q}, got shape "
+             f"{tuple(topk_length.shape)} and strides {topk_length.stride()}"
+         )
+-    if is_fp8:
++    nvfp4 = not is_fp8 and kv.dtype == torch.uint8
++    if nvfp4:
++        assert q.dtype == torch.float16 and kv.shape[2] == NVFP4_MQA_ROW_BYTES
++    elif is_fp8:
+         assert kv.dtype == torch.uint8 and kv.shape[2] == FP8_ROW_BYTES, (
+             f"Expected uint8 FP8 KV rows of {FP8_ROW_BYTES} bytes, got {kv.dtype} "
+             f"{tuple(kv.shape)}"
+@@ -894,6 +917,7 @@
+                 BLOCK_H=block_h,
+                 BLOCK_N=block_n,
+                 HEAD_DIM=_HEAD_DIM,
++                NVFP4=nvfp4,
+                 HAS_TOPK_LENGTH=has_topk_length,
+                 LOGE2_VAL=LOGE2,
+                 num_warps=num_warps,
+@@ -967,6 +991,7 @@
+             BLOCK_H=block_h,
+             BLOCK_N=block_n,
+             HEAD_DIM=_HEAD_DIM,
++            NVFP4=nvfp4,
+             HAS_TOPK_LENGTH=has_topk_length,
+             LOGE2_VAL=LOGE2,
+             num_warps=num_warps,

@@ -18,8 +18,9 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Current version is `v0.3.5-post8` on branch `0.3.x`, based on the official
-vLLM Docker image `vllm/vllm-openai:v0.34.0`. [Upstream release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
+Version `v0.3.6` targets the official vLLM nightly `0.36.0rc1.dev217` with
+CUDA 13.2, pinned by image digest in [PROJECT_RELEASE.env](PROJECT_RELEASE.env).
+[Upstream commit](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
 and hardware profiles.
@@ -61,15 +62,40 @@ per GPU and the number of cards.
 
 ## ⚡ Highlights
 
+### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
+
+**December 18 update** · v0.3.6 preview · 4 × T10 · PP4 · MXFP8 + MXFP4 weights
+
+- **Context capacity** · Up to 368K with text-only NVFP4 KV and autoregressive decoding, or 210K with MTP/3. Image and text support reaches 72K with NVFP4 KV.
+- **Prefill and decode** · The NVFP4 image-and-text MTP/3 profile reaches 5400 / 44 tok/s at 32K/512. The experimental FP8 host-KV profile supports two 500K streams and reaches 4609 / 62.6 tok/s in the same concurrent test.
+
+<details>
+<summary>View benchmark results</summary>
+
+| Hardware | Weights | KV / inputs / decoding | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text / AR | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text / AR | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text / AR | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text / MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text + image / MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
+| 4 x T10 16G | MXFP8 + MXFP4 | FP8 / text + image / MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
+| 4 x T10 16G | MXFP8 + MXFP4 | FP8 host KV / text + image / MTP/3 (experimental) | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
+| 4 x T10 16G | MXFP8 + MXFP4 | FP8 host KV / text + image / MTP/3 (experimental) | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+
+· **Runtime** · Tests use the v0.3.6 preview environment based on vLLM `0.36.0rc1.dev217`, PP4, Humming, FlashQLA, FlashInfer, and FULL_AND_PIECEWISE CUDA graphs. The host-KV results use experimental indexer and prefill fixes; integrated runtime validation is pending.
+
+· **KV and inputs** · The six profiles include five GPU-KV routes and one pinned host-KV route. Throughput tests use text prompts, with separate text and image quality checks.
+
+· **Speculative decoding** · MTP/3 uses three speculative tokens with FP16 draft attention KV. AR rows use autoregressive decoding. Tests use high-acceptance synthetic continuation. Actual decode throughput depends on acceptance.
+
+· **Throughput** · Throughput is prefill / decode in tok/s. Concurrent prefill counts all input tokens through the last first-token response. Concurrent decode reports aggregate throughput over the shared decode window. [Profiles and benchmark method](profiles/4xT10/nemochonk-nano/README.md)
+
+**Model card** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
+
+</details>
+
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
-
-**December 10 update** · v0.3.5-post4 · 4 × T10 · FP8 weights
-
-- **Larger context** · Single-stream startup KV 424,307 → 868,214 tokens (+104.6%).
-- **Faster prefill** · Single-stream 4K/128 prefill 3,058 → 7,080 tok/s (+131.5%).
-- **Faster decode** · Single-stream 4K/128 decode 273 → 366 tok/s (+34.1%).
-- **Long-context throughput** · Single-stream 100K/512 reached 5,787 / 338 tok/s, down 18.3% for prefill and 7.8% for decode from 4K/128.
-- **Higher concurrent throughput** · Three-stream 4K/128 aggregate prefill 4,032 → 6,030 tok/s (+49.5%).
 
 <details>
 <summary>View benchmark results</summary>
@@ -221,12 +247,12 @@ VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
 Building locally requires Docker with BuildKit and the Buildx plugin.
 The build uses the Torch and CUDA stack from the pinned [upstream image](PROJECT_RELEASE.env),
 applies the SM75 patches, compiles FlashQLA, and includes support for
-Qwen4 35B-A3B, Inkling 2 Mini, Qwen Flash Next, and DeepSeek V4.1 Coder.
+NemoChonk Nano 95B, Qwen4 35B-A3B, Inkling 2 Mini, Qwen Flash Next, and DeepSeek V4.1 Coder.
 
 ### Update and launch
 
 Running either image requires NVIDIA Container Toolkit and a host driver
-compatible with CUDA 13.0. The image supplies Python, PyTorch, and the CUDA
+compatible with CUDA 13.2. The image supplies Python, PyTorch, and the CUDA
 user-space dependencies.
 
 Run `./update.sh` to update. Git checkouts fast-forward their tracking branch.
@@ -319,7 +345,7 @@ confirmed PCIe P2P and a separate profile validation.
 
 **Which CUDA and PyTorch versions apply?**
 
-The 0.3.x image supplies CUDA 13.0 and PyTorch. The host needs a compatible
+The v0.3.6 image supplies CUDA 13.2 and PyTorch. The host needs a compatible
 NVIDIA driver, Docker, the NVIDIA Container Toolkit, and Python 3. The
 profile guides record the exact versions used for their benchmarks.
 
@@ -353,8 +379,8 @@ Acceleration components used or integrated by this runtime include:
   SM70/SM75 adaptation used by the validated Qwen prefill route.
 - TurboQuant, Marlin, CUTLASS, Triton, and related vLLM kernels.
 
-Inkling 2 Mini support backports the upstream model implementation to vLLM v0.34.0
-and uses the SM75 port by lvb-s. [Upstream implementation](https://github.com/vllm-project/vllm/pull/69028) ·
+Inkling 2 Mini support backports the upstream model implementation and uses
+the SM75 port by lvb-s. [Upstream implementation](https://github.com/vllm-project/vllm/pull/69028) ·
 [Community SM75 port](https://github.com/lvb-s/vllm-inkling-sm75)
 
 Upstream updates are re-evaluated within the SM75-specific scope of this fork.

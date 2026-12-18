@@ -1,0 +1,239 @@
+--- a/vllm/models/mistral/mistral_large5/nvidia/mtp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mtp.py
+@@ -3,6 +3,7 @@
+ """vLLM-native sequential MTP drafter (`MistralLarge5MTP`) for Mistral Large 5."""
+ 
+ import copy
++import os
+ from collections.abc import Iterable
+ from typing import ClassVar
+ 
+@@ -13,13 +14,11 @@
+ 
+ from vllm.compilation.decorators import support_torch_compile
+ from vllm.config import VllmConfig
++from vllm.forward_context import get_forward_context
++from vllm.model_executor.layers.attention.attention import unified_kv_cache_update
+ from vllm.model_executor.layers.layernorm import RMSNorm
+ from vllm.model_executor.layers.linear import RowParallelLinear
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+-from vllm.model_executor.layers.vocab_parallel_embedding import (
+-    ParallelLMHead,
+-    VocabParallelEmbedding,
+-)
+ from vllm.model_executor.model_loader.utils import configure_quant_config
+ from vllm.model_executor.models.interfaces import (
+     MultiModalEmbeddings,
+@@ -41,6 +40,7 @@
+     prepare_ml5_weights,
+ )
+ from vllm.models.mistral.mistral_large5.nvidia.moe import MistralLatentMoE
++from vllm.models.mistral.mistral_large5.nvidia.sm75_indexer import _store_keys
+ from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa import (
+     MistralSparseMQAAttention,
+ )
+@@ -216,12 +216,8 @@
+         self.layer_offset = layer_offset
+         hidden_size = config.hidden_size
+ 
+-        # Placeholder replaced by `load_eagle_model` with the target's embeddings.
+-        self.embed_tokens = VocabParallelEmbedding(
+-            config.vocab_size,
+-            hidden_size,
+-            prefix=maybe_prefix(prefix, "embed_tokens"),
+-        )
++        # `load_eagle_model` installs the target embedding before inference.
++        self.embed_tokens: nn.Module | None = None
+ 
+         norm_strategy = getattr(config, "mtp_norm_strategy", "eagle")
+         self.norm_e: RMSNorm | None = None
+@@ -268,16 +264,15 @@
+         self.norm = RMSNorm(hidden_size, eps=config.rms_norm_eps)
+ 
+     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
++        assert self.embed_tokens is not None
+         return self.embed_tokens(input_ids)
+ 
+-    def forward(
++    def project_inputs(
+         self,
+         input_ids: torch.Tensor,
+-        positions: torch.Tensor,
+         hidden_states: torch.Tensor,
+-        inputs_embeds: torch.Tensor | None = None,
+-    ) -> torch.Tensor:
+-        del positions
++        inputs_embeds: torch.Tensor | None,
++    ) -> torch.Tensor:
+         if inputs_embeds is None:
+             inputs_embeds = self.embed_input_ids(input_ids)
+         if self.norm_e is not None:
+@@ -285,7 +280,17 @@
+             inputs_embeds = self.norm_e(inputs_embeds)
+             hidden_states = self.norm_h(hidden_states)
+ 
+-        x = self.eagle_linear(inputs_embeds, hidden_states)
++        return self.eagle_linear(inputs_embeds, hidden_states)
++
++    def forward(
++        self,
++        input_ids: torch.Tensor,
++        positions: torch.Tensor,
++        hidden_states: torch.Tensor,
++        inputs_embeds: torch.Tensor | None = None,
++    ) -> torch.Tensor:
++        del positions
++        x = self.project_inputs(input_ids, hidden_states, inputs_embeds)
+         residual: torch.Tensor | None = None
+         for i in range(self.config.num_hidden_layers):
+             layer = self.layers[str(self.layer_offset + i)]
+@@ -357,12 +362,15 @@
+             vllm_config.model_config = target_model_config
+             vllm_config.quant_config = target_quant_config
+ 
+-        # Unquantized placeholder replaced by `load_eagle_model` with target lm_head.
+-        self.lm_head = ParallelLMHead(
+-            draft_hf_config.vocab_size,
+-            draft_hf_config.hidden_size,
+-            quant_config=None,
+-            prefix=maybe_prefix(prefix, "lm_head"),
++        self.lm_head: nn.Module | None = None
++        indexer = self.model.layers[str(layer_offset)].self_attn.indexer
++        self.supports_context_kv_only = (
++            draft_hf_config.num_hidden_layers == 1
++            and vllm_config.parallel_config.pipeline_parallel_size == 4
++            and vllm_config.parallel_config.tensor_parallel_size == 1
++            and indexer is not None
++            and indexer.use_sm75
++            and os.getenv("VLLM_NEMO_KV_GPU_MIB", "0") == "0"
+         )
+         self.logits_processor = LogitsProcessor(
+             draft_hf_config.vocab_size,
+@@ -396,7 +404,50 @@
+     ) -> torch.Tensor:
+         return self.model(input_ids, positions, hidden_states, inputs_embeds)
+ 
++    def store_context_kv(
++        self,
++        input_ids: torch.Tensor,
++        positions: torch.Tensor,
++        hidden_states: torch.Tensor,
++        inputs_embeds: torch.Tensor | None,
++    ) -> torch.Tensor:
++        # The sole draft layer only needs its KV and indexer entries for
++        # intermediate chunks. Its attention and FFN outputs are unused.
++        del positions
++        layer = self.model.layers[str(self.layer_offset)]
++        attn = layer.self_attn
++        indexer = attn.indexer
++        assert indexer is not None and indexer.use_sm75
++        normed = layer.input_layernorm(
++            self.model.project_inputs(input_ids, hidden_states, inputs_embeds)
++        )
++        qkv, _ = attn.qkv_proj(normed)
++        _, key, value = qkv.split([attn.q_size, attn.kv_size, attn.v_size], dim=-1)
++        unified_kv_cache_update(
++            key.view(-1, attn.num_kv_heads, attn.head_dim),
++            value.view(-1, attn.num_kv_heads, attn.v_head_dim),
++            attn.attn.layer_name,
++        )
++
++        kw, _ = indexer.wk_weights_proj(normed)
++        key = indexer.k_norm(kw[:, :indexer.head_dim])
++        metadata = get_forward_context().attn_metadata[indexer.k_cache.prefix]
++        cache = indexer.k_cache.kv_cache
++        rows = metadata.num_actual_tokens
++        if rows:
++            _store_keys[(rows,)](
++                key,
++                metadata.slot_mapping,
++                cache,
++                key.stride(0),
++                cache.stride(0),
++                PAGE=cache.shape[1],
++                DIM=indexer.head_dim,
++            )
++        return hidden_states
++
+     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
++        assert self.lm_head is not None
+         return self.logits_processor(self.lm_head, hidden_states)
+ 
+     def is_checkpoint_tensor_used(self, name: str) -> bool:
+--- a/vllm/model_executor/layers/quantization/utils/humming/moe.py
++++ b/vllm/model_executor/layers/quantization/utils/humming/moe.py
+@@ -10,6 +10,7 @@
+ import vllm.model_executor.layers.fused_moe.modular_kernel as mk
+ import vllm.model_executor.layers.quantization.utils.humming.schema as humming_schema
+ from vllm import envs
++from vllm.config import get_current_vllm_config_or_none
+ from vllm.logger import init_logger
+ from vllm.model_executor.layers.fused_moe.all2all_utils import (
+     maybe_make_prepare_finalize,
+@@ -38,6 +39,7 @@
+     QuantKey,
+ )
+ from vllm.model_executor.utils import replace_parameter
++from vllm.platforms import current_platform
+ from vllm.utils.import_utils import has_humming
+
+ if TYPE_CHECKING:
+@@ -407,6 +409,16 @@
+     for name in ("input_scale", "input_scale_2"):
+         if name != input_schema.static_tensor_scale_name:
+             source_tensors.pop(name, None)
++    vllm_config = get_current_vllm_config_or_none()
++    # Bound the temporary MXFP4 expert repack buffer on Turing.
++    allow_inplace = (
++        current_platform.is_cuda()
++        and current_platform.is_device_capability(75)
++        and vllm_config is not None
++        and vllm_config.model_config is not None
++        and vllm_config.model_config.quantization
++        == "mistral_modelopt_mxfp8_mxfp4_mxfp8_routed_experts"
++    )
+     config, tensors = prepare_and_transform_humming_tensors(
+         tensors=source_tensors,
+         shape_n=shape_n,
+@@ -419,6 +431,7 @@
+         num_experts=num_experts,
+         torch_dtype=param_dtype,
+         device=getattr(layer, f"{sublayer_name}_weight").device,
++        allow_inplace=allow_inplace,
+     )
+     for name in ("input_scale", "input_scale_2"):
+         if name in source_tensors:
+--- a/vllm/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py
+@@ -278,6 +278,7 @@
+         num_tokens_across_dp: torch.Tensor | None,
+         cudagraph_runtime_mode: CUDAGraphMode = CUDAGraphMode.NONE,
+         mm_inputs: tuple[list[torch.Tensor], torch.Tensor] | None = None,
++        kv_only: bool = False,
+     ) -> tuple[torch.Tensor, torch.Tensor]:
+         input_buffers: InputBatch | InputBuffers = self.input_buffers
+         is_padding = None
+@@ -317,7 +318,14 @@
+                 hidden_states=self.hidden_states[:num_tokens],
+                 inputs_embeds=inputs_embeds,
+             )
+-            if cudagraph_runtime_mode == CUDAGraphMode.PIECEWISE:
++            if (
++                kv_only
++                and attn_metadata is not None
++                and self.pcp_manager is None
++                and getattr(self.model, "supports_context_kv_only", False)
++            ):
++                ret_hidden_states = self.model.store_context_kv(**model_inputs)
++            elif cudagraph_runtime_mode == CUDAGraphMode.PIECEWISE:
+                 # Draft prefill with PIECEWISE cudagraph (compiled PW or breakable),
+                 # chosen inside run_pw_graph.
+                 assert self.prefill_cudagraph_manager is not None
+@@ -362,6 +370,7 @@
+             num_tokens_across_dp=num_tokens_across_dp,
+             cudagraph_runtime_mode=cudagraph_runtime_mode,
+             mm_inputs=mm_inputs,
++            kv_only=skip_sample,
+         )
+         if self.pcp_manager is not None:
+             last_hidden_states, hidden_states = self.pcp_manager.restore_draft_prefill(

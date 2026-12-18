@@ -7,6 +7,7 @@ Language: English | [简体中文](README.zh-CN.md)
 - [Qwen4 35B-A3B](qwen4-35b-a3b/README.md)
 - [Qwen3.8-27B](qwen38-27b/README.md)
 - [Inkling 2 Mini](inkling-2-mini/README.md)
+- [NemoChonk Nano 95B](nemochonk-nano/README.md)
 
 ## Experimental Profiles
 

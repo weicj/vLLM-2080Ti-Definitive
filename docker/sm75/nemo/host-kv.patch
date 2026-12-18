@@ -1,0 +1,16 @@
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -903,6 +903,13 @@
+         if self.extensible_kv_cache is not None:
+             allocate_fn = self.extensible_kv_cache.allocate
+
++        if not is_profiling:
++            from vllm.v1.worker.nemo_kv_spill import nemo_kv_allocator
++
++            allocate_fn = nemo_kv_allocator(
++                self.vllm_config, self.device, allocate_fn,
++            )
++
+         # Capture warmup providers that depend on allocated KV-cache strides.
+         with self.jit_warmup_registry.activate():
+             kv_caches_dict = init_kv_cache(

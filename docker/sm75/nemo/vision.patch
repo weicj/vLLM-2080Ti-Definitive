@@ -1,0 +1,89 @@
+--- a/vllm/model_executor/models/pixtral.py
++++ b/vllm/model_executor/models/pixtral.py
+@@ -708,6 +708,20 @@
+             images=images,
+         )
+ 
++    def _normalize_image_features(self, features: torch.Tensor) -> torch.Tensor:
++        norm = self.pre_mm_projector_norm
++        if norm is None:
++            return features
++        if getattr(self, "_sm75_wide_vision_output", False):
++            # Normalize the FP32 final vision residual before narrowing to FP16.
++            return F.rms_norm(
++                features,
++                (features.shape[-1],),
++                norm.weight.float(),
++                norm.variance_epsilon,
++            ).to(norm.weight.dtype)
++        return norm(features)
++
+     def _process_image_input(
+         self,
+         image_input: PixtralImagePixelInputs,
+@@ -716,8 +730,7 @@
+         image_features = self.vision_encoder(images)
+         feature_sizes = [image_feature.shape[0] for image_feature in image_features]
+         image_features = torch.cat(image_features)
+-        if self.pre_mm_projector_norm is not None:
+-            image_features = self.pre_mm_projector_norm(image_features)
++        image_features = self._normalize_image_features(image_features)
+         if self.patch_merger is not None:
+             patch_size = self.vision_args.patch_size
+             spatial_merge_size_square = self.vision_args.spatial_merge_size**2
+@@ -760,8 +773,7 @@
+     def project_packed_image_features(
+         self, features: torch.Tensor, merge_indices: torch.Tensor | None
+     ) -> torch.Tensor:
+-        if self.pre_mm_projector_norm is not None:
+-            features = self.pre_mm_projector_norm(features)
++        features = self._normalize_image_features(features)
+         if self.patch_merger is not None:
+             assert merge_indices is not None
+             features = self.patch_merger.forward_packed(features, merge_indices)
+@@ -1076,10 +1088,18 @@
+         )
+ 
+         self.act_fn = SiluAndMul()
++        self.wide_output = False
+ 
+     def forward(self, x):
+         x, _ = self.gate_up_proj(x)
+         x = maybe_fused_act_quant(self.act_fn, x, self.down_proj)
++        if self.wide_output:
++            # The final Mistral Large 5 vision FFN can exceed FP16's range.
++            # The following RMSNorm must consume the full-precision residual.
++            weight = self.down_proj.weight
++            return torch.mm(
++                x.reshape(-1, x.shape[-1]), weight.t(), out_dtype=torch.float32
++            ).reshape(*x.shape[:-1], weight.shape[0])
+         x, _ = self.down_proj(x)
+         return x
+ 
+--- a/vllm/models/mistral/mistral_large5/nvidia/model.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/model.py
+@@ -60,6 +60,7 @@
+     PixtralMultiModalProcessor,
+     PixtralProcessingInfo,
+     VisionLanguageAdapter,
++    VisionTransformer,
+ )
+ from vllm.model_executor.offloader import get_offloader
+ from vllm.model_executor.models.utils import (
+@@ -1263,6 +1264,16 @@
+             self.pre_mm_projector_norm.variance_epsilon = (
+                 vllm_config.model_config.hf_text_config.rms_norm_eps
+             )
++        if (
++            current_platform.is_cuda()
++            and current_platform.is_device_capability(75)
++            and vllm_config.model_config.dtype == torch.float16
++            and vllm_config.parallel_config.tensor_parallel_size == 1
++            and isinstance(self.vision_encoder, VisionTransformer)
++            and isinstance(self.pre_mm_projector_norm, RMSNorm)
++        ):
++            self._sm75_wide_vision_output = True
++            self.vision_encoder.transformer.layers[-1].feed_forward.wide_output = True
+         self._sync_moe_metadata_from_language_model()
+ 
+     def _sync_moe_metadata_from_language_model(self) -> None:

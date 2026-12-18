@@ -2,6 +2,36 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.6
+
+- Moves the runtime and test baseline to the official vLLM nightly
+  `0.36.0rc1.dev217` (CUDA 13.2), pinned to the upstream image digest and
+  commit. Updates SM75 runtime patches for the nightly APIs.
+  [Upstream commit](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
+- Adds a technology preview of the official NemoChonk-Nano-95B-A7B-Preview
+  MXFP8/MXFP4 checkpoint on four 16 GiB Tesla T10 GPUs using PP4.
+  Supports Humming quantized weights, FlashQLA and FlashInfer prefill,
+  FULL_AND_PIECEWISE CUDA graphs, FP8 and NVFP4 target KV, and MTP/3.
+- Adds five GPU-KV profiles covering 368K single-stream and 2 × 180K
+  autoregressive text, 210K MTP text, 72K NVFP4 MTP text/image, and 56K
+  FP8 MTP text/image. Fixes FP16 overflow in the SM75 vision encoder.
+  A sixth experimental FP8 MTP text/image profile uses pinned host KV
+  for two 500K streams. The latter passed capacity, standard throughput,
+  concurrent throughput, and six text/image checks with experimental
+  runtime overlays; validation on the integrated runtime remains pending.
+  [Profiles and benchmarks](profiles/4xT10/nemochonk-nano/README.md)
+- Defaults NemoChonk chat to the Mistral reasoning parser, which keeps
+  `[THINK]` blocks out of the answer content in both chat response modes.
+- Restores browser access in Launcher LAN mode by default, including
+  CORS and Private Network Access preflights. Advanced options allow
+  restricting the origin list or disabling cross-origin access.
+  [Launcher configuration](docs/non-interactive-launch.md)
+
+NemoChonk model support builds on the upstream vLLM implementation and
+Mistral AI's official preview checkpoint.
+[Upstream implementation](https://github.com/vllm-project/vllm/pull/75326) ·
+[Model card](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
+
 ## v0.3.5-post8
 
 - Guards Qwen4 symmetric-memory collectives and direct DCP workspace creation

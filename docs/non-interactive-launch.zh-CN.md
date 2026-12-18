@@ -19,7 +19,7 @@
 
 Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行。只有外部审计完成启动、4K/128、32K/512、并发和图文正确性验证后，路线才会被 promote。
 
-浏览器客户端与 API 来源不同时，启动服务时用 `API_ALLOWED_ORIGINS` 设置允许访问的来源列表。比如 LLM Speed Chat 可以加 `--set 'API_ALLOWED_ORIGINS=["https://weicj.github.io"]'`。每个来源填写协议、主机和可选端口，省略 URL 路径。浏览器提示访问本地网络时，请允许该网页访问。
+选择 `--service-scope lan`（local + LAN）即可向局域网浏览器提供服务。LAN 模式默认允许跨域请求和 Private Network Access 预检。在 **Advanced options** 中，API allowed origins 留空会使用服务范围的默认值，也可以填入允许的来源 JSON 数组，或填 `[]` 禁止跨域访问。比如只允许 LLM Speed Chat 时，可使用 `--api-allowed-origins '["https://weicj.github.io"]'`。每个来源填写协议、主机和可选端口，省略 URL 路径。Local-only 模式默认使用 `[]`。浏览器提示访问本地网络时，请允许该网页访问。
 
 
 ## Qwen4 循环模式

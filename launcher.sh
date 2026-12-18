@@ -487,6 +487,22 @@ effective_speculative_tokens() {
   esac
 }
 
+nemochonk_prefill_capture_sizes() {
+  if [[ "${PP_SIZE:-1}" == 4 && "${MAX_BATCHED_TOKENS:-}" == 1024 ]]; then
+    printf '1,4,8,1024'
+  else
+    printf '1,4,8'
+  fi
+}
+
+nemochonk_decode_capture_sizes() {
+  if [[ "${PP_SIZE:-1}" == 4 && "${MAX_NUM_SEQS:-}" == 2 ]]; then
+    printf '1,2'
+  else
+    printf '1'
+  fi
+}
+
 current_cudagraph_capture_label() {
   if [[ "${ENFORCE_EAGER:-0}" == 1 ]]; then
     printf 'disabled\n'
@@ -497,6 +513,9 @@ current_cudagraph_capture_label() {
     printf 'PIECEWISE (%s tokens per request, up to %s requests)\n' "$query_len" "$MAX_NUM_SEQS"
   elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$MODE" == fast ]]; then
     printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
+  elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
+          ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
+    printf 'FULL_AND_PIECEWISE (prefill %s; decode %s)\n' "$(nemochonk_prefill_capture_sizes)" "$(nemochonk_decode_capture_sizes)"
   elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
     printf '%s requests (1–%s)\n' "$MAX_NUM_SEQS" "$MAX_NUM_SEQS"
   else
@@ -535,6 +554,9 @@ spec_graph_policy_label() {
     printf 'custom'
   elif [[ "$MODE" == safe ]]; then
     printf 'eager'
+  elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
+          ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
+    printf 'FULL_AND_PIECEWISE'
   else
     graph_mode=$(docker_default_cudagraph_mode)
     printf '%s' "${graph_mode:-upstream defaults}"
@@ -876,6 +898,9 @@ ROUTE_PROFILE_KEYS=(
   QUANTIZATION
   KV_CACHE_DTYPE
   KV_CACHE_MIB
+  NEMO_KV_GPU_MIB
+  NEMO_PARALLEL
+  NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
   DECODE_CONTEXT_PARALLEL_SIZE
   ENABLE_YARN
@@ -901,6 +926,9 @@ PROFILE_RESET_KEYS=(
   QUANTIZATION
   KV_CACHE_DTYPE
   KV_CACHE_MIB
+  NEMO_KV_GPU_MIB
+  NEMO_PARALLEL
+  NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
   DECODE_CONTEXT_PARALLEL_SIZE
   ENABLE_YARN
@@ -1248,7 +1276,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
+MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -1449,6 +1477,18 @@ resolve_profile_file() {
     "$PROFILE_DIR"/2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x426K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-1x420K-text-image.env"
       ;;
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x8K-gpu-kv-text-image|\
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x33K-gpu-kv-text-image|\
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x49K-gpu-kv-text-image)
+      renamed="${file%/*}/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env"
+      ;;
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x524K-host-kv-text-image)
+      renamed="${file%/*}/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env"
+      ;;
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x49K-gpu-kv-text-only|\
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x98K-gpu-kv-text-only)
+      renamed="${file%/*}/mtp3-nvfp4kv-pp4-1x210K-gpu-kv-text-only.env"
+      ;;
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x240K-text-image-dcp1)
       renamed="$PROFILE_DIR/experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env"
       ;;
@@ -1564,6 +1604,9 @@ save_manager_state() {
     printf 'PP_SIZE=%q\n' "${PP_SIZE:-}"
     printf 'QUANTIZATION=%q\n' "${QUANTIZATION:-}"
     printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
+    printf 'NEMO_KV_GPU_MIB=%q\n' "${NEMO_KV_GPU_MIB:-}"
+    printf 'NEMO_PARALLEL=%q\n' "${NEMO_PARALLEL:-}"
+    printf 'NEMO_PP_LAYER_PARTITION=%q\n' "${NEMO_PP_LAYER_PARTITION:-}"
     printf 'KV_CACHE_DTYPE=%q\n' "${KV_CACHE_DTYPE:-}"
     printf 'VLLM_KV_CACHE_LAYOUT=%q\n' "${VLLM_KV_CACHE_LAYOUT:-}"
     printf 'DECODE_CONTEXT_PARALLEL_SIZE=%q\n' "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
@@ -1630,6 +1673,7 @@ save_manager_state() {
     printf 'MODE=%q\n' "${MODE:-fast}"
     printf 'PORT=%q\n' "${PORT:-8000}"
     printf 'SERVICE_SCOPE=%q\n' "${SERVICE_SCOPE:-local}"
+    printf 'API_ALLOWED_ORIGINS=%q\n' "${API_ALLOWED_ORIGINS:-}"
     printf 'LAST_PID_FILE=%q\n' "${LAST_PID_FILE:-}"
     printf 'LAST_LOG_FILE=%q\n' "${LAST_LOG_FILE:-}"
     printf 'LAST_API_LOCAL=%q\n' "${LAST_API_LOCAL:-}"
@@ -1723,6 +1767,7 @@ profile_family_dir() {
       ;;
     qwen35|qwen|"") echo qwen38-27b ;;
     inkling2) echo inkling-2-mini ;;
+    nemochonk) echo nemochonk-nano ;;
     deepseek_v41) echo deepseek-v41-flash-1017 ;;
     *)
       printf '%s\n' "${MODEL_FAMILY//[^A-Za-z0-9_.-]/-}"
@@ -1847,14 +1892,20 @@ apply_family_reasoning_defaults() {
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     REASONING_PARSER=qwen4
   elif default_qwen_reasoning_parser_applies; then
-    [[ "${REASONING_PARSER:-}" != qwen4 ]] || REASONING_PARSER=""
+    case "${REASONING_PARSER:-}" in
+      qwen4|mistral) REASONING_PARSER="" ;;
+    esac
     REASONING_PARSER=${REASONING_PARSER:-qwen3}
+  elif [[ "$MODEL_FAMILY" == nemochonk ]]; then
+    # Parse Mistral [THINK]/[/THINK] markers before emitting chat content.
+    REASONING_PARSER=mistral
   elif [[ "$MODEL_FAMILY" == inkling2 ]]; then
     REASONING_PARSER=inkling
   elif [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
     REASONING_PARSER=deepseek_v41
   elif [[ "${REASONING_PARSER:-}" == qwen3 || "${REASONING_PARSER:-}" == inkling ||
-          "${REASONING_PARSER:-}" == deepseek_v41 || "${REASONING_PARSER:-}" == qwen4 ]]; then
+          "${REASONING_PARSER:-}" == deepseek_v41 || "${REASONING_PARSER:-}" == qwen4 ||
+          "${REASONING_PARSER:-}" == mistral ]]; then
     REASONING_PARSER=""
   fi
 }
@@ -1969,10 +2020,12 @@ current_tool_calling_label() {
 }
 
 current_prefix_cache_label() {
-  if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ]]; then
+  if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ||
+        ( "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_KV_GPU_MIB:-}" ) ]]; then
     printf 'disabled'
   elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]] ||
-       [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+       [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]] ||
+       [[ "${MODEL_FAMILY:-}" == nemochonk && "${PP_SIZE:-1}" == 4 ]]; then
     # Keep prefix caching opt-in on these routes. The menu records an
     # explicit zero for DISABLE_PREFIX_CACHING when the user enables it.
     if [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == 1 ]] &&
@@ -2411,6 +2464,7 @@ profile_summary() {
     QUANTIZATION
     KV_CACHE_DTYPE
     KV_CACHE_MIB
+    NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
     DECODE_CONTEXT_PARALLEL_SIZE
     MAX_MODEL_LEN
@@ -3033,6 +3087,9 @@ Notes:
     Published profile performance uses this mode.
   - aggressive mode: more aggressive mode with the highest performance and
     quality risk.
+  - Local + LAN enables browser CORS and Private Network Access by default.
+    In Advanced options, set API allowed origins to [] to disable cross-origin
+    access or a JSON list to restrict allowed sites. Empty uses the scope default.
   - Chat-template presets live under profiles/templates and are global launcher
     settings, not route-profile fields.
   - Model architecture is detected from config.json. Qwen profiles use qwen35,
@@ -3100,6 +3157,30 @@ current_scope_label() {
   else
     echo "local only"
   fi
+}
+
+effective_api_allowed_origins() {
+  if [[ -n "${API_ALLOWED_ORIGINS:-}" ]]; then
+    printf '%s\n' "$API_ALLOWED_ORIGINS"
+  elif [[ "${SERVICE_SCOPE:-local}" == lan ]]; then
+    printf '%s\n' '["*"]'
+  else
+    printf '%s\n' '[]'
+  fi
+}
+
+validate_api_allowed_origins() {
+  python3 - "$(effective_api_allowed_origins)" <<'PYTHON'
+import json
+import sys
+
+try:
+    origins = json.loads(sys.argv[1])
+except json.JSONDecodeError:
+    origins = None
+if not isinstance(origins, list) or not all(isinstance(origin, str) for origin in origins):
+    raise SystemExit("ERROR: API_ALLOWED_ORIGINS must be a JSON array of strings.")
+PYTHON
 }
 
 current_profile_label() {
@@ -3417,6 +3498,8 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" MODEL_VARIANT "${MODEL_VARIANT:-}"
   write_profile_entry "$target_file.tmp" QUANTIZATION "${QUANTIZATION:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_MIB "${KV_CACHE_MIB:-}"
+  write_profile_entry "$target_file.tmp" NEMO_PARALLEL "${NEMO_PARALLEL:-}"
+  write_profile_entry "$target_file.tmp" NEMO_PP_LAYER_PARTITION "${NEMO_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
   write_profile_entry "$target_file.tmp" VLLM_KV_CACHE_LAYOUT "${VLLM_KV_CACHE_LAYOUT:-}"
   write_profile_entry "$target_file.tmp" DECODE_CONTEXT_PARALLEL_SIZE "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
@@ -3709,6 +3792,9 @@ edit_advanced_parameters() {
   esac
 
   echo
+  answer=$(prompt_optional "API allowed origins JSON (empty: scope default, []: disabled)" "${API_ALLOWED_ORIGINS:-}") || return 0
+  API_ALLOWED_ORIGINS=$answer validate_api_allowed_origins || return 1
+  API_ALLOWED_ORIGINS=$answer
   ATTENTION_BACKEND=$(prompt_optional "Attention backend" "${ATTENTION_BACKEND:-}") || return 0
   HF_OVERRIDES_JSON=$(prompt_optional "HF overrides JSON" "${HF_OVERRIDES_JSON:-}") || return 0
   ADDITIONAL_CONFIG_JSON=$(prompt_optional "Additional config JSON" "${ADDITIONAL_CONFIG_JSON:-}") || return 0
@@ -4873,6 +4959,8 @@ normalized = " ".join(str(value).lower().replace("-", "_") for value in identifi
 
 if "deepseek_v41" in normalized or "deepseekv41" in normalized:
     print("deepseek_v41")
+elif "mistral_large5" in normalized or "mistrallarge5" in normalized:
+    print("nemochonk")
 elif "qwen4_moe" in normalized or "qwen4moe" in normalized:
     print("qwen4_moe")
 elif "qwen4" in normalized:
@@ -4909,6 +4997,7 @@ guess_model_family() {
     *qwen3.5*|*qwen3_5*|*qwen35*|*qwen3.6*|*qwen36*) echo qwen35 ;;
     *gemma*) echo gemma4 ;;
     *inkling-2*|*inkling2*) echo inkling2 ;;
+    *nemochonk*) echo nemochonk ;;
     *deepseek*v4.1*|*deepseek*v41*) echo deepseek_v41 ;;
     *) echo qwen ;;
   esac
@@ -5288,6 +5377,22 @@ build_args() {
     --max-num-batched-tokens "$MAX_BATCHED_TOKENS"
   )
 
+  if [[ "$MODEL_FAMILY" == nemochonk ]]; then
+    VLLM_ARGS+=(--tokenizer-mode mistral --config-format mistral --load-format mistral
+      --moe-backend humming --linear-backend humming --no-enable-extensible-kv-cache
+      --kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
+    if [[ ( "${KV_CACHE_DTYPE:-}" == fp8_ds_mla || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
+          "$(effective_speculative_method)" == mtp ]]; then
+      VLLM_ARGS+=(--kv-cache-dtype-skip-layers 40)
+    fi
+    if [[ "${PP_SIZE:-1}" == 4 ]]; then
+      VLLM_ARGS+=(--cpu-offload-gb 1.6 --cpu-offload-params embed_tokens)
+    fi
+    if [[ "$MESSAGE_TYPE" == text+image ]]; then
+      VLLM_ARGS+=(--mm-encoder-attn-backend TORCH_SDPA)
+    fi
+  fi
+
   if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
     local loader_config
     case "${DEEPSEEK_MARLIN:-1}" in
@@ -5369,9 +5474,7 @@ build_args() {
     VLLM_ARGS+=(--no-enable-extensible-kv-cache)
   fi
 
-  if [[ -n "${API_ALLOWED_ORIGINS:-}" ]]; then
-    VLLM_ARGS+=(--allowed-origins "$API_ALLOWED_ORIGINS")
-  fi
+  VLLM_ARGS+=(--allowed-origins "$(effective_api_allowed_origins)")
 
   if [[ -n "${LONG_PREFILL_TOKEN_THRESHOLD:-}" ]]; then
     VLLM_ARGS+=(--long-prefill-token-threshold "$LONG_PREFILL_TOKEN_THRESHOLD")
@@ -5379,7 +5482,7 @@ build_args() {
 
   [[ -n "${PP_SIZE:-}" ]] && VLLM_ARGS+=(--pipeline-parallel-size "$PP_SIZE")
 
-  [[ -n "${QUANTIZATION:-}" ]] && VLLM_ARGS+=(--quantization "$QUANTIZATION")
+  [[ -n "${QUANTIZATION:-}" && "$MODEL_FAMILY" != nemochonk ]] && VLLM_ARGS+=(--quantization "$QUANTIZATION")
   if [[ "$MODEL_FAMILY" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
     # The main QSA layers select NVFP4 in the SM75 runtime. Keep the
     # engine-wide dtype for auxiliary caches and the hybrid planner.
@@ -5493,6 +5596,14 @@ else:
   local cudagraph_mode
   if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     VLLM_ARGS+=(--compilation-config "$COMPILATION_CONFIG_JSON")
+  elif [[ "$MODEL_FAMILY" == nemochonk && ( "$spec_method" == mtp ||
+          ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
+    local prefill_sizes decode_sizes
+    prefill_sizes=$(nemochonk_prefill_capture_sizes)
+    decode_sizes=$(nemochonk_decode_capture_sizes)
+    VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"use_breakable_cudagraph\":true,\"cudagraph_mode\":\"FULL_AND_PIECEWISE\",\"prefill_cudagraph_capture_token_sizes\":[$prefill_sizes],\"decode_cudagraph_capture_request_sizes\":[$decode_sizes]}")
+  elif [[ "$MODEL_FAMILY" == nemochonk && -n "${NEMO_KV_GPU_MIB:-}" && "$spec_method" == none ]]; then
+    VLLM_ARGS+=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1]}')
   elif [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
     local sizes query_len=$((spec_tokens + 1))
     sizes=$(seq -s, "$query_len" "$query_len" "$((MAX_NUM_SEQS * query_len))")
@@ -5556,7 +5667,11 @@ start_server_process() {
 
 server_command_summary() {
   flash_next_docker_entrypoint
-  printf '%q ' "$VLLM_DOCKER_COMMAND" run --network host "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE"
+  printf '%q ' "$VLLM_DOCKER_COMMAND" run --network host
+  if [[ "$MODEL_FAMILY" == nemochonk && -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
+    printf '%q ' --env "VLLM_PP_LAYER_PARTITION=$NEMO_PP_LAYER_PARTITION"
+  fi
+  printf '%q ' "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE"
   printf '%q ' "${SERVER_COMMAND[@]}" "${VLLM_ARGS[@]}"
 }
 
@@ -5953,16 +6068,20 @@ startup_performance_prefix_cache_label() {
 run_startup_performance_sample() {
   local helper=$1 url_host=$2 prompt_tokens=$3 generation_tokens=$4 label=$5 variant=$6
   local -a timeout_args=()
+  local -a tokenizer_args=()
   if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
     # Eager GGUF prefill may keep a 32K stream idle for several minutes.
     timeout_args=(--read-timeout 1800)
+  fi
+  if [[ "$MODEL_FAMILY" == nemochonk ]]; then
+    tokenizer_args=(--tokenizer-mode mistral)
   fi
   run_performance_helper "$helper" \
     --model-dir "$MODEL_DIR" --served-name "$SERVED_NAME" \
     --base-url "http://${url_host}:${PORT}/v1" --endpoint completions \
     --prompt-tokens "$prompt_tokens" --gen-tokens "$generation_tokens" \
     --label "$label" --prompt-variant "$variant" --out /dev/null \
-    --ignore-eos --repeat-text " 1 2 3 4" "${timeout_args[@]}"
+    --ignore-eos --repeat-text " 1 2 3 4" "${timeout_args[@]}" "${tokenizer_args[@]}"
 }
 
 startup_performance_sample_values() {
@@ -6516,6 +6635,57 @@ prepare_deepseek_v41_profile() {
   KV_CACHE_DTYPE=nvfp4_ds_mla
 }
 
+prepare_nemochonk_profile() {
+  [[ "$MODEL_FAMILY" == nemochonk ]] || return 0
+  if [[ ! ( "$TP_SIZE" == 4 && "${PP_SIZE:-1}" == 1 ) &&
+        ! ( "$TP_SIZE" == 1 && "${PP_SIZE:-1}" == 4 ) ]]; then
+    echo "ERROR: NemoChonk requires TP4 or PP4." >&2
+    return 1
+  fi
+  if [[ ! -f "$MODEL_DIR/params.json" || ! "${KV_CACHE_DTYPE:-}" =~ ^(float16|fp8_ds_mla|nvfp4)$ ||
+        ! "${KV_CACHE_MIB:-}" =~ ^[1-9][0-9]{0,6}$ ]]; then
+    echo "ERROR: NemoChonk requires params.json and a fixed FP16, FP8, or NVFP4 KV budget." >&2
+    return 1
+  fi
+  if [[ "$KV_CACHE_DTYPE" == nvfp4 ]] &&
+     [[ "${PP_SIZE:-1}" != 4 || -n "${NEMO_KV_GPU_MIB:-}" ]]; then
+    echo "ERROR: NemoChonk NVFP4 KV requires PP4 and GPU-resident KV." >&2
+    return 1
+  fi
+  if [[ -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
+    local count total=0
+    local -a layer_counts
+    if [[ "${PP_SIZE:-1}" != 4 || ! "$NEMO_PP_LAYER_PARTITION" =~ ^[1-9][0-9]?(,[1-9][0-9]?){3}$ ]]; then
+      echo "ERROR: NemoChonk layer partition requires four positive PP layer counts." >&2
+      return 1
+    fi
+    IFS=, read -r -a layer_counts <<< "$NEMO_PP_LAYER_PARTITION"
+    for count in "${layer_counts[@]}"; do
+      total=$((total + count))
+    done
+    if (( total != 40 )); then
+      echo "ERROR: NemoChonk layer partition must cover all 40 decoder blocks." >&2
+      return 1
+    fi
+  fi
+  if [[ -n "${NEMO_KV_GPU_MIB:-}" ]]; then
+    if [[ ! "$NEMO_KV_GPU_MIB" =~ ^(0|[1-9][0-9]{0,6})$ ]] ||
+       (( NEMO_KV_GPU_MIB >= KV_CACHE_MIB )); then
+      echo "ERROR: NemoChonk host KV requires a non-negative GPU budget smaller than KV_CACHE_MIB." >&2
+      return 1
+    fi
+    if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
+      echo "ERROR: NemoChonk host KV requires fixed allocation without a disk KV connector." >&2
+      return 1
+    fi
+  fi
+  if [[ "$MESSAGE_TYPE" == text-only ]]; then
+    MM_LIMIT_JSON='{"image":0}'
+  elif ! config_key_has_explicit_value MM_LIMIT_JSON; then
+    MM_LIMIT_JSON='{"image":{"count":1,"width":512,"height":512}}'
+  fi
+}
+
 requested_ple_placement() {
   if [[ -n "${PLE_PLACEMENT:-}" ]]; then
     printf '%s\n' "$PLE_PLACEMENT"
@@ -6566,6 +6736,14 @@ prepare_runtime_defaults() {
   SERVED_NAME=${SERVED_NAME:-$(basename "$MODEL_DIR")}
   TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
   GPU_DEVICES=${GPU_DEVICES:-$(detect_default_gpu_devices)}
+  if [[ "$MODEL_FAMILY" == nemochonk ]]; then
+    case "${NEMO_PARALLEL:-}" in
+      tp4) TP_SIZE=4; PP_SIZE=1 ;;
+      pp4) TP_SIZE=1; PP_SIZE=4 ;;
+      "") ;;
+      *) die "NEMO_PARALLEL must be tp4 or pp4"; return 1 ;;
+    esac
+  fi
   TP_SIZE=${TP_SIZE:-$(gpu_device_count "$GPU_DEVICES")}
   if [[ "$MODEL_FAMILY" != deepseek_v41 ]]; then
     QUANTIZATION=${QUANTIZATION:-$(guess_quantization "$MODEL_DIR")}
@@ -6631,7 +6809,8 @@ prepare_runtime_defaults() {
   MODE=${MODE:-fast}
   normalize_mode
   SERVICE_SCOPE=${SERVICE_SCOPE:-local}
-  if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+  validate_api_allowed_origins || return 1
+  if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" != nemochonk ]]; then
     if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != modelopt_mixed ||
           "$MODE" != fast || "$TP_SIZE" != 2 || "${PP_SIZE:-1}" != 1 ||
           "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 || "${QWEN4_LOOP:-0}" == 1 ||
@@ -6646,7 +6825,8 @@ prepare_runtime_defaults() {
     fi
   fi
   normalize_message_type_defaults || return 1
-  if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MESSAGE_TYPE" == text+image ]]; then
+  prepare_nemochonk_profile || return 1
+  if [[ "$MODEL_FAMILY" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MESSAGE_TYPE" == text+image ]]; then
     MM_PROCESSOR_KWARGS='{"size":{"shortest_edge":50176,"longest_edge":50176}}'
     SKIP_MM_PROFILING=1
   fi
@@ -6736,6 +6916,9 @@ print_review() {
   if [[ -n "${KV_CACHE_MIB:-}" ]]; then
     kv_budget="$KV_CACHE_MIB MiB/GPU"
   fi
+  if [[ "$MODEL_FAMILY" == nemochonk && -n "${NEMO_KV_GPU_MIB:-}" ]]; then
+    kv_budget+=" ($NEMO_KV_GPU_MIB MiB VRAM + $((KV_CACHE_MIB - NEMO_KV_GPU_MIB)) MiB host per GPU)"
+  fi
   if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
     ple_label=$RESOLVED_PLE_PLACEMENT
     if [[ "$(requested_ple_placement)" == auto ]]; then
@@ -6796,7 +6979,7 @@ Launch summary:
   Strict tool calling:  VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}
   Port:                 $PORT
   Scope:                $SERVICE_SCOPE
-  API CORS origins:     ${API_ALLOWED_ORIGINS:-vLLM default}
+  API CORS origins:     $(effective_api_allowed_origins)
 EOF
   echo
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
@@ -7180,7 +7363,8 @@ run_start_flow() {
   START_TIMEOUT=${START_TIMEOUT:-900}
   print_review
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
-    if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 || "$MODEL_FAMILY" == deepseek_v41 ]]; then
+    if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ||
+          "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == nemochonk ]]; then
       local host_arg=127.0.0.1
       [[ "$SERVICE_SCOPE" == lan ]] && host_arg=0.0.0.0
       build_args "$host_arg"

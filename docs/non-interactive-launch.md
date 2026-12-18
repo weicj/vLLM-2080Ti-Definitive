@@ -30,7 +30,7 @@ fits every machine. Capacity and performance are promoted only after the
 external audit records startup, 4K/128, 32K/512, concurrency, and image
 correctness evidence.
 
-For browser clients hosted on a different origin, set `API_ALLOWED_ORIGINS` to a JSON list of origins when starting the service. For example, add `--set 'API_ALLOWED_ORIGINS=["https://weicj.github.io"]'` for LLM Speed Chat. Use the scheme, host and optional port, without a URL path. If the browser prompts for Local Network Access, grant it to the client site.
+Select `--service-scope lan` (local + LAN) to serve browser clients on the local network. Cross-origin requests and Private Network Access preflights are allowed by default in LAN mode. Under **Advanced options**, API allowed origins can be left empty to use the scope default, set to a JSON array of allowed origins, or set to `[]` to disable cross-origin access. For LLM Speed Chat, a restricted example is `--api-allowed-origins '["https://weicj.github.io"]'`. Each origin uses the scheme, host and optional port, without a URL path. Local-only mode defaults to `[]`. If the browser prompts for Local Network Access, grant it to the client site.
 
 
 ## Looped Qwen4

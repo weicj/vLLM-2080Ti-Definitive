@@ -17,8 +17,9 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-当前版本为 `v0.3.5-post8`，分支为 `0.3.x`，基于官方 vLLM Docker 镜像
-`vllm/vllm-openai:v0.34.0`。 [上游发行版](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
+`v0.3.6` 以官方 vLLM nightly `0.36.0rc1.dev217` 和 CUDA 13.2 为
+运行时基座，镜像 digest 固定于 [PROJECT_RELEASE.env](PROJECT_RELEASE.env)。
+[上游提交](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
 
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
 
@@ -55,15 +56,40 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 ## ⚡ 性能亮点
 
+### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
+
+**12 月 18 日更新** · v0.3.6 技术验证 · 4 × T10 · PP4 · MXFP8 + MXFP4 权重
+
+- **上下文容量** · NVFP4 KV 纯文本自回归档支持 368K，开启 MTP/3 后支持 210K，图文 MTP/3 档支持 72K。
+- **预填充与解码** · NVFP4 图文 MTP/3 档在 32K/512 达到 5400 / 44 tok/s。FP8 主存实验档支持双路 500K，同口径双路吞吐达 4609 / 62.6 tok/s。
+
+<details>
+<summary>展开测速数据</summary>
+
+| 硬件 | 权重 | KV / 输入 / 解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
+| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 图文 / MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
+| 4 x T10 16G | MXFP8 + MXFP4 | FP8 / 图文 / MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
+| 4 x T10 16G | MXFP8 + MXFP4 | FP8 主存 KV / 图文 / MTP/3（实验） | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
+| 4 x T10 16G | MXFP8 + MXFP4 | FP8 主存 KV / 图文 / MTP/3（实验） | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+
+· **运行时** · 使用基于 vLLM `0.36.0rc1.dev217` 的 v0.3.6 技术验证环境，开启 PP4、Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。主存档采用实验性 indexer 与 prefill 修复，整合 runtime 仍需复验。
+
+· **KV 与输入** · 六个 profile 包含五个显存 KV 档和一个锁页主存 KV 档。测速请求为纯文本，另行验证文本和图文质量。
+
+· **投机解码** · MTP/3 启用三 token 投机解码，草稿 attention KV 使用 FP16。自回归档关闭投机解码。测试采用高接受率合成续写，真实任务的解码速度取决于接受率。
+
+· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。并发 prefill 统计到所有请求收到首 token 时的总输入吞吐，decode 统计共同解码窗口内的总吞吐。[Profile 与测试口径](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
+
+**模型卡** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
+
+</details>
+
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
-
-**12 月 10 日更新** · v0.3.5-post4 · 4 × T10 · FP8 权重
-
-- **上下文扩大** · 单路启动 KV 总量 424,307 → 868,214 token（增长 104.6%）。
-- **预填充加快** · 单路 4K/128 prefill 3,058 → 7,080 tok/s（提升 131.5%）。
-- **解码加快** · 单路 4K/128 decode 273 → 366 tok/s（提升 34.1%）。
-- **长文吞吐** · 单路 100K/512 达到 5,787 / 338 tok/s，相比 4K/128，prefill 下降 18.3%，decode 下降 7.8%。
-- **三路并发吞吐提升** · 4K/128 总 prefill 4,032 → 6,030 tok/s（+49.5%）。
 
 <details>
 <summary>展开测速数据</summary>
@@ -213,11 +239,11 @@ VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
 
 本地构建需要启用 BuildKit 的 Docker 和 Buildx 插件。构建使用
 [锁定的官方镜像](PROJECT_RELEASE.env)提供的 Torch 和 CUDA，应用 SM75 补丁、编译 FlashQLA，
-并加入 Qwen4 35B-A3B、Inkling 2 Mini、Qwen Flash Next 和 DeepSeek V4.1 Coder 支持。
+并加入 NemoChonk Nano 95B、Qwen4 35B-A3B、Inkling 2 Mini、Qwen Flash Next 和 DeepSeek V4.1 Coder 支持。
 
 ### 更新与启动
 
-运行这两种镜像均需要 NVIDIA Container Toolkit 和兼容 CUDA 13.0 的 NVIDIA 驱动。
+运行这两种镜像均需要 NVIDIA Container Toolkit 和兼容 CUDA 13.2 的 NVIDIA 驱动。
 Python、PyTorch 和 CUDA 用户态依赖由镜像提供。
 
 运行 `./update.sh` 更新。Git 工作树对跟踪分支执行快进更新，归档安装查找稳定的
@@ -301,7 +327,7 @@ KV cache dtype 和 CUDA Graph 行为独立验证。
 
 **应该使用哪些 CUDA 和 PyTorch 版本？**
 
-0.3.x 使用官方镜像内的 CUDA 13.0 和 PyTorch。宿主机需要兼容的 NVIDIA 驱动、Docker、NVIDIA Container Toolkit 和 Python 3。性能表记录了具体的测试版本。
+v0.3.6 使用官方镜像内的 CUDA 13.2 和 PyTorch。宿主机需要兼容的 NVIDIA 驱动、Docker、NVIDIA Container Toolkit 和 Python 3。性能表记录了具体的测试版本。
 
 **还有哪些硬件风险？**
 
@@ -330,7 +356,7 @@ CUDA Graph/AOT 编译时降频很容易被误判为软件性能回退。
   SM70/SM75 适配版本，用于已验证的 Qwen prefill 路线。
 - TurboQuant、Marlin、CUTLASS、Triton 以及 vLLM 相关 kernel。
 
-本项目将 Inkling 2 Mini 的上游实现移植到 vLLM v0.34.0，并采用 lvb-s 的 SM75 适配。
+本项目移植 Inkling 2 Mini 的上游实现，并采用 lvb-s 的 SM75 适配。
 [上游实现](https://github.com/vllm-project/vllm/pull/69028) ·
 [社区 SM75 移植](https://github.com/lvb-s/vllm-inkling-sm75)
 

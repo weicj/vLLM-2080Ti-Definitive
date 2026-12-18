@@ -1,0 +1,11 @@
+# Allow Private Network Access preflights for explicitly allowed CORS origins.
+--- a/vllm/entrypoints/serve/middleware/register.py
++++ b/vllm/entrypoints/serve/middleware/register.py
+@@ -27,6 +27,7 @@
+         allow_credentials=args.allow_credentials,
+         allow_methods=args.allowed_methods,
+         allow_headers=args.allowed_headers,
++        allow_private_network=bool(args.allowed_origins),
+     )
+ 
+     # Ensure --api-key option from CLI takes precedence over VLLM_API_KEY

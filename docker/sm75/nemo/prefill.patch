@@ -1,0 +1,158 @@
+--- a/vllm/models/mistral/mistral_large5/nvidia/gdp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/gdp.py
+@@ -188,6 +188,32 @@
+     """
+     num_householder = k.shape[2]
+     q, k, v, g, beta = _expand_householder_updates(q, k, v, g, beta)
++    if (
++        num_householder == 3
++        # _expand_householder_updates multiplies the input-token dimension
++        # by num_householder (three for NemoChonk). Keep the FlashQLA route
++        # enabled through a 1024-token scheduler chunk.
++        and q.shape[1] <= 3072
++        and q.shape[-1] == 128
++        and v.shape[-1] == 64
++        and q.dtype == torch.float16
++        and current_platform.is_device_capability(75)
++        and os.getenv("VLLM_NEMO_FLASHQLA_PREFILL", "0") == "1"
++    ):
++        from vllm.models.mistral.mistral_large5.nvidia.sm75_prefill import (
++            flashqla_gdp_prefill,
++        )
++
++        output, final_state = flashqla_gdp_prefill(
++            q,
++            k,
++            v,
++            g,
++            beta,
++            initial_state,
++            _householder_step_offsets(cu_seqlens, num_householder),
++        )
++        return output[0].unflatten(0, (-1, num_householder))[:, -1], final_state
+     output, final_state = chunk_gated_delta_rule(
+         q=q,
+         k=k,
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
+@@ -26,6 +26,7 @@
+ """
+ 
+ import functools
++import os
+ from dataclasses import dataclass, field, replace
+ from typing import Any, ClassVar, cast
+ 
+@@ -268,9 +269,10 @@
+     # prefills of long contexts), then those on the workspace.
+     num_fp8_tokens: int = 0
+     prefill: SparseMQAPrefill | None = None
++    sm75_prefill_lens: tuple[range, ...] | None = None
+ 
+ 
+ class SparseMQAMetadataBuilder(AttentionMetadataBuilder[SparseMQAMetadata]):
+     _cudagraph_support: ClassVar[AttentionCGSupport] = AttentionCGSupport.UNIFORM_BATCH
+     supports_update_block_table = True
+ 
+@@ -319,6 +322,33 @@
+             ),
+         )
+         # The workspace route reads whole contexts, which DCP shards.
++        if (
++            self.dcp_size == 1
++            and current_platform.is_device_capability(75)
++            and os.getenv("VLLM_NEMO_FLASHINFER_PREFILL", "0") == "1"
++            and common_attn_metadata.max_query_len >= 8
++            and common_attn_metadata.num_actual_tokens <= 1024
++            and common_attn_metadata.is_prefilling is not None
++            and common_attn_metadata.is_prefilling.device.type == "cpu"
++            and common_attn_metadata.seq_lens_cpu_upper_bound is not None
++        ):
++            starts = common_attn_metadata.query_start_loc_cpu
++            lengths = common_attn_metadata.seq_lens_cpu_upper_bound.tolist()
++            query_lens = (starts[1:] - starts[:-1]).tolist()
++            if (
++                query_lens
++                and min(query_lens) >= 8
++                and sum(query_lens) == common_attn_metadata.num_actual_tokens
++                and bool(common_attn_metadata.is_prefilling.all())
++            ):
++                metadata.sm75_prefill_lens = tuple(
++                    range(seq_len - query_len + 1, seq_len + 1)
++                    for seq_len, query_len in zip(lengths, query_lens)
++                )
++                # The SM75 FlashInfer route stages the selected FP8 pages into
++                # a bounded FP16 scratch buffer. It must bypass the upstream
++                # FP8 workspace path, which reads every page in the context.
++                return metadata
+         if not self.is_fp8 or self.dcp_size > 1:
+             return metadata
+         assert self.reorder_batch_threshold is not None
+@@ -597,5 +627,41 @@
+             )
+             return output
++        lengths = attn_metadata.sm75_prefill_lens
++        if (
++            lengths is not None
++            and query.dtype == torch.float16
++            and rows.dtype in (torch.uint8, torch.float16)
++            and (
++                (len(lengths) == 1 and lengths[0][-1] <= 32768)
++                or os.getenv("VLLM_NEMO_KV_GPU_MIB") == "0"
++            )
++            and all(request_lengths[-1] <= 32768 for request_lengths in lengths)
++            # At short contexts, keep the existing batched prefill path.
++            and (
++                len(lengths) == 1
++                or any(request_lengths[-1] >= 8192 for request_lengths in lengths)
++            )
++        ):
++            from vllm.models.mistral.mistral_large5.nvidia.sm75_prefill import (
++                flashinfer_staged_prefill,
++            )
++
++            start = 0
++            for request_index, request_lengths in enumerate(lengths):
++                stop = start + len(request_lengths)
++                flashinfer_staged_prefill(
++                    query[start:stop],
++                    rows,
++                    topk_indices[start:stop],
++                    request_lengths,
++                    attn_metadata.block_table[request_index],
++                    page_size,
++                    block_stride_rows,
++                    self.scale,
++                    output[start:stop],
++                )
++                start = stop
++            return output
+         # Prefill tokens select rows of their chunk's workspace.
+         prefill = attn_metadata.prefill
+         global_indices, valid_counts = triton_convert_req_index_to_global_index(
+@@ -615,7 +681,24 @@
+         if prefill is None:
+             # The kernel pads small head counts itself and splits the top-k of
+             # small batches across CTAs.
+-            self.kernel(query, kv, indices, self.scale, None, valid_counts, output)
++            if (
++                attn_metadata.sm75_prefill_lens is not None
++                and query.dtype == torch.float16
++            ):
++                from vllm.models.mistral.mistral_large5.nvidia.sm75_prefill import (
++                    flashinfer_sparse_prefill,
++                )
++
++                flashinfer_sparse_prefill(
++                    query,
++                    kv,
++                    global_indices,
++                    attn_metadata.sm75_prefill_lens,
++                    self.scale,
++                    output,
++                )
++            else:
++                self.kernel(query, kv, indices, self.scale, None, valid_counts, output)
+             return output
+         fp8 = slice(attn_metadata.num_fp8_tokens)
+         if fp8.stop:

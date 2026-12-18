@@ -1,0 +1,192 @@
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
+@@ -291,7 +291,7 @@
+             device=device,
+         )
+         self.is_fp8 = kv_cache_spec.dtype == torch.uint8
+-        if self.is_fp8:
++        if self.is_fp8 and not current_platform.is_device_capability(75):
+             self._init_reorder_batch_threshold(1, supports_spec_as_decode=True)
+             self.workspace_rows = _prefill_workspace_rows(vllm_config)
+             local_heads = vllm_config.model_config.get_num_attention_heads(
+@@ -349,7 +349,11 @@
+                 # a bounded FP16 scratch buffer. It must bypass the upstream
+                 # FP8 workspace path, which reads every page in the context.
+                 return metadata
+-        if not self.is_fp8 or self.dcp_size > 1:
++        if (
++            not self.is_fp8
++            or self.dcp_size > 1
++            or current_platform.is_device_capability(75)
++        ):
+             return metadata
+         assert self.reorder_batch_threshold is not None
+         # Decodes always take the FP8 kernel, so CUDA graphs of uniform decode
+@@ -520,14 +524,15 @@
+                 self.kernel = triton_sparse_mqa_fp8_fwd
+                 self.dequantize_rows = triton_sparse_mqa_fp8_gather_bf16
+             vllm_config = get_current_vllm_config()
+-            self.prefill_kernel = bf16_kernel
+-            workspace_rows = _prefill_workspace_rows(vllm_config)
+-            self.workspace_spec = (
+-                (workspace_rows, 1, 2 * _HEAD_SIZE),
+-                torch.bfloat16,
+-            )
+-            # Reserve it now, so that the memory profile counts it.
+-            current_workspace_manager().get_simultaneous(self.workspace_spec)
++            if not current_platform.is_device_capability(75):
++                self.prefill_kernel = bf16_kernel
++                workspace_rows = _prefill_workspace_rows(vllm_config)
++                self.workspace_spec = (
++                    (workspace_rows, 1, 2 * _HEAD_SIZE),
++                    torch.bfloat16,
++                )
++                # Reserve it now, so that the memory profile counts it.
++                current_workspace_manager().get_simultaneous(self.workspace_spec)
+             text_config = vllm_config.model_config.hf_text_config
+             self.fp8_kv_cache_scale_floor = float(
+                 getattr(text_config, "dsa_fp8_kv_cache_scale_floor", 0.0)
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_fp8_cache.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_fp8_cache.py
+@@ -19,6 +19,20 @@
+ 
+ 
+ @triton.jit
++def _encode_e4m3(values):
++    """Encode finite E4M3 values without SM89-only float8 conversion."""
++    magnitude = tl.minimum(tl.abs(values), 448.0)
++    exponent = tl.floor(tl.log2(tl.maximum(magnitude, 0.015625)))
++    mantissa = tl.extra.cuda.libdevice.rint(
++        magnitude * tl.exp2(3.0 - exponent)
++    )
++    encoding = (exponent + 6).to(tl.int32) * 8 + mantissa.to(tl.int32)
++    return encoding.to(tl.uint8) | tl.where(
++        values < 0, 128, 0
++    ).to(tl.uint8)
++
++
++@triton.jit
+ def _write_fp8_rows_kernel(
+     key_ptr: tl.tensor,
+     value_ptr: tl.tensor,
+@@ -58,7 +72,7 @@
+                 tl.float32, bitcast=True
+             )
+             quant_scale = tl.where(scale == 0.0, 0.0, 1.0 / scale)
+-            quant = tl.clamp(x * quant_scale, -448.0, 448.0).to(tl.float8e4nv)
++            quant = _encode_e4m3(tl.clamp(x * quant_scale, -448.0, 448.0))
+             tl.store(
+                 row + part * HEAD_SIZE + group * GROUP + cols,
+                 quant.to(tl.uint8, bitcast=True),
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_triton.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_triton.py
+@@ -38,6 +38,16 @@
+ 
+ 
+ @triton.jit
++def _decode_e4m3(bits):
++    """Decode E4M3 bytes without SM89-only float8 pointer types."""
++    exponent = ((bits >> 3) & 15).to(tl.int32)
++    mantissa = (bits & 7).to(tl.float32) * 0.125
++    fraction = tl.where(exponent == 0, mantissa, 1.0 + mantissa)
++    value = fraction * tl.exp2((tl.maximum(exponent, 1) - 7).to(tl.float32))
++    return tl.where((bits & 128) != 0, -value, value)
++
++
++@triton.jit
+ def _online_softmax_update(
+     qk: tl.tensor,
+     mask_h: tl.tensor,
+@@ -183,16 +193,16 @@
+             (scale_base + 12).to(tl.pointer_type(tl.float32)), mask=mask_kv, other=0.0
+         )
+ 
+-        k0 = tl.load(
+-            kv_fp8_ptr + row_offs[None, :] + offs_g[:, None],
++        k0 = _decode_e4m3(tl.load(
++            kv_u8_ptr + row_offs[None, :] + offs_g[:, None],
+             mask=mask_kv[None, :],
+-            other=0.0,
+-        ).to(q0.dtype)
+-        k1 = tl.load(
+-            kv_fp8_ptr + row_offs[None, :] + (GROUP_SIZE + offs_g)[:, None],
++            other=0,
++        )).to(q0.dtype)
++        k1 = _decode_e4m3(tl.load(
++            kv_u8_ptr + row_offs[None, :] + (GROUP_SIZE + offs_g)[:, None],
+             mask=mask_kv[None, :],
+-            other=0.0,
+-        ).to(q0.dtype)
++            other=0,
++        )).to(q0.dtype)
+         qk = (tl.dot(q0, k0) * sk0[None, :] + tl.dot(q1, k1) * sk1[None, :]) * (
+             sm_scale_log2
+         )
+@@ -200,16 +210,16 @@
+             qk, mask_h, mask_kv, e_max, e_sum
+         )
+ 
+-        v0 = tl.load(
+-            kv_fp8_ptr + row_offs[:, None] + (2 * GROUP_SIZE + offs_g)[None, :],
++        v0 = _decode_e4m3(tl.load(
++            kv_u8_ptr + row_offs[:, None] + (2 * GROUP_SIZE + offs_g)[None, :],
+             mask=mask_kv[:, None],
+-            other=0.0,
+-        ).to(q0.dtype)
+-        v1 = tl.load(
+-            kv_fp8_ptr + row_offs[:, None] + (3 * GROUP_SIZE + offs_g)[None, :],
++            other=0,
++        )).to(q0.dtype)
++        v1 = _decode_e4m3(tl.load(
++            kv_u8_ptr + row_offs[:, None] + (3 * GROUP_SIZE + offs_g)[None, :],
+             mask=mask_kv[:, None],
+-            other=0.0,
+-        ).to(q0.dtype)
++            other=0,
++        )).to(q0.dtype)
+         acc0 = acc0 * re_scale[:, None] + tl.dot((p * sv0[None, :]).to(q0.dtype), v0)
+         acc1 = acc1 * re_scale[:, None] + tl.dot((p * sv1[None, :]).to(q0.dtype), v1)
+ 
+@@ -702,11 +712,11 @@
+             mask=valid,
+             other=0.0,
+         )
+-        vals = tl.load(
+-            kv_fp8_ptr + src_off + g * GROUP_SIZE + cols,
++        vals = _decode_e4m3(tl.load(
++            kv_u8_ptr + src_off + g * GROUP_SIZE + cols,
+             mask=valid,
+-            other=0.0,
+-        ).to(tl.float32)
++            other=0,
++        ))
+         tl.store(
+             dst_base + g * GROUP_SIZE + cols,
+             (vals * scale).to(tl.bfloat16),
+@@ -833,7 +843,7 @@
+         if is_fp8:
+             _sparse_mqa_fp8_final_kernel[grid](
+                 q,
+-                kv.view(torch.float8_e4m3fn),
++                kv,
+                 kv,
+                 indices,
+                 topk_len_arg,
+@@ -900,7 +910,7 @@
+     if is_fp8:
+         _sparse_mqa_fp8_split_kernel[split_grid](
+             q,
+-            kv.view(torch.float8_e4m3fn),
++            kv,
+             kv,
+             indices,
+             topk_len_arg,
+@@ -1073,7 +1083,7 @@
+     if num_rows == 0:
+         return out
+     _gather_mqa_fp8_rows_kernel[(num_rows,)](
+-        kv.view(torch.float8_e4m3fn),
++        kv,
+         kv,
+         kv.stride(0),
+         kv.shape[0],

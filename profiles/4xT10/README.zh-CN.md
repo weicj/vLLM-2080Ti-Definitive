@@ -7,6 +7,7 @@
 - [Qwen4 35B-A3B](qwen4-35b-a3b/README.zh-CN.md)
 - [Qwen3.8-27B](qwen38-27b/README.zh-CN.md)
 - [Inkling 2 Mini](inkling-2-mini/README.zh-CN.md)
+- [NemoChonk Nano 95B](nemochonk-nano/README.zh-CN.md)
 
 ## 实验 Profile
 

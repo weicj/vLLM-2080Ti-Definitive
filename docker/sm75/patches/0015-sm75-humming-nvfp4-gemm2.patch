@@ -1,6 +1,6 @@
 --- a/vllm/model_executor/layers/fused_moe/moe_fused_mul_sum.py
 +++ b/vllm/model_executor/layers/fused_moe/moe_fused_mul_sum.py
-@@ -19,6 +19,7 @@
+@@ -21,6 +21,7 @@
      has_topk_ids: tl.constexpr,
      has_expert_map: tl.constexpr,
      has_num_valid: tl.constexpr,
@@ -8,7 +8,7 @@
      top_k: tl.constexpr,
      hidden_size: tl.constexpr,
      BLOCK_K: tl.constexpr,
-@@ -49,14 +50,16 @@
+@@ -51,14 +52,16 @@
                  local_id = tl.load(expert_map_ptr + tl.where(valid, id_val, 0))
                  take = valid & (local_id >= 0)
              takes += (take,)  # type: ignore[assignment]
@@ -27,7 +27,7 @@
 
      n_tiles: tl.constexpr = (hidden_size + BLOCK_K - 1) // BLOCK_K
      a_row = inputs_ptr + pid_m.to(tl.int64) * stride_m
-@@ -69,7 +72,10 @@
+@@ -71,7 +74,10 @@
          for n in tl.static_range(top_k):
              if takes[n]:
                  a = tl.load(a_row + n * hidden_size + offs_k, mask=kmask, other=0.0)
@@ -39,7 +39,7 @@
          tl.store(out_row + offs_k, acc.to(outputs_ptr.dtype.element_ty), mask=kmask)
 
 
-@@ -99,6 +105,8 @@
+@@ -102,6 +108,8 @@
      topk_ids: torch.Tensor | None = None,
      expert_map: torch.Tensor | None = None,
      num_valid_tokens: torch.Tensor | None = None,
@@ -48,7 +48,7 @@
  ) -> torch.Tensor:
      """Fused kernel for MoE (Mixture of Experts) to perform weighted summation
      of expert outputs.
-@@ -125,6 +133,8 @@
+@@ -128,6 +136,8 @@
              provided, rows past it are left untouched, so the static cudagraph
              grid never sums stale padding rows. Pass the token count, not
              token*top_k.
@@ -57,7 +57,7 @@
 
      Returns:
          The fused weighted sum of expert outputs.
-@@ -171,6 +181,7 @@
+@@ -174,6 +184,7 @@
              topk_ids is not None,
              expert_map is not None,
              num_valid_tokens is not None,
@@ -67,7 +67,7 @@
              BLOCK_K,
 --- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
 +++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
-@@ -179,6 +179,25 @@
+@@ -306,6 +306,25 @@
          self.compute_config_str = json.dumps(self.compute_config)
          self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
          self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
@@ -91,9 +91,9 @@
 +                **self.compute_config, "use_f16_accum": False,
 +            })
 
-     def process_input(
-         self,
-@@ -755,6 +774,7 @@
+     def _init_buffer_layout(self) -> None:
+         """Precompute the M-independent part of `get_buffer_metas`."""
+@@ -924,6 +943,7 @@
          moe_kwargs2 = {"top_k": 1, "tuning_config": self.w2_tuning_config_str}
          moe_kwargs1.update(moe_common_kwargs)
          moe_kwargs2.update(moe_common_kwargs)
@@ -101,7 +101,7 @@
 
          w2_block_size = 64
          for lower, upper, config in self.w2_tuning_config:
-@@ -847,6 +867,8 @@
+@@ -1015,6 +1035,8 @@
              scatter_idx=scatter_idx,
          )
 
@@ -110,7 +110,7 @@
          self.humming_forward(
              "w2",
              inputs=inputs,
-@@ -871,6 +893,7 @@
+@@ -1052,6 +1074,7 @@
              expert_map=expert_map,
              outputs=output,
              num_valid_tokens=valid_tokens,
@@ -127,15 +127,15 @@
  from enum import Enum
  from typing import Any
 
-@@ -39,6 +40,7 @@
-     QuantKey,
+@@ -41,6 +42,7 @@
+     kNvfp4DynamicToken,
  )
  from vllm.model_executor.utils import move_parameter, refill_derived
 +from vllm.platforms import current_platform
 
  logger = init_logger(__name__)
 
-@@ -245,6 +247,20 @@
+@@ -261,6 +263,20 @@
          NvFp4MoeBackend.HUMMING,
          NvFp4MoeBackend.EMULATION,
      ]
@@ -154,9 +154,9 @@
 +        ):
 +            AVAILABLE_BACKENDS.remove(NvFp4MoeBackend.HUMMING)
      AVAILABLE_BACKENDS = prioritize_humming(AVAILABLE_BACKENDS)
-
-     NVFP4_BACKENDS_WITH_CLAMP = {
-@@ -277,6 +293,14 @@
+     per_token_activation = activation_key == kNvfp4DynamicToken
+     if per_token_activation:
+@@ -295,6 +311,14 @@
 
      # Handle explicit moe_backend from user.
      if requested_backend is not None:
@@ -171,7 +171,7 @@
          # For batched activation format, use batched variant if available.
          if (
              activation_format.is_batched
-@@ -533,8 +557,15 @@
+@@ -560,8 +584,15 @@
          )
 
          assert isinstance(layer, RoutedExperts)

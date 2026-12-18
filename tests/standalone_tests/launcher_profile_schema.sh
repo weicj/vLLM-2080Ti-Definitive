@@ -15,6 +15,24 @@ assert_eq() {
   }
 }
 
+(
+  unset REASONING_PARSER
+  MODEL_FAMILY=nemochonk
+  apply_family_reasoning_defaults
+  assert_eq mistral "$REASONING_PARSER" "NemoChonk default reasoning parser"
+
+  MODEL_FAMILY=qwen35
+  MODEL_DIR=/models/qwen
+  SERVED_NAME=qwen
+  apply_family_reasoning_defaults
+  assert_eq qwen3 "$REASONING_PARSER" "reasoning parser after switching to Qwen"
+
+  MODEL_FAMILY=nemochonk
+  REASONING_PARSER=off
+  apply_family_reasoning_defaults
+  assert_eq off "$REASONING_PARSER" "explicit reasoning parser disable"
+)
+
 unset MODE
 normalize_mode
 assert_eq fast "$MODE" "default launch mode"
@@ -335,6 +353,36 @@ grep -Fxq -- '--per-request-spec-decode-metrics' <<<"$args"
 grep -Fxq -- 'detailed' <<<"$args"
 grep -Fxq -- '--generation-config' <<<"$args"
 grep -Fxq -- 'auto' <<<"$args"
+
+(
+  unset API_ALLOWED_ORIGINS
+  SERVICE_SCOPE=local
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--allowed-origins' <<<"$args" | grep -Fxq '[]'
+
+  SERVICE_SCOPE=lan
+  build_args 0.0.0.0
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--allowed-origins' <<<"$args" | grep -Fxq '["*"]'
+
+  API_ALLOWED_ORIGINS='["https://weicj.github.io"]'
+  validate_api_allowed_origins
+  build_args 0.0.0.0
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--allowed-origins' <<<"$args" | grep -Fxq "$API_ALLOWED_ORIGINS"
+
+  API_ALLOWED_ORIGINS='[]'
+  build_args 0.0.0.0
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--allowed-origins' <<<"$args" | grep -Fxq '[]'
+
+  API_ALLOWED_ORIGINS='{"invalid":true}'
+  if validate_api_allowed_origins >/dev/null 2>&1; then
+    echo "expected invalid API_ALLOWED_ORIGINS to fail" >&2
+    exit 1
+  fi
+)
 
 GENERATION_CONFIG=vllm
 VLLM_ARGS=()

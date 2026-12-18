@@ -1,21 +1,15 @@
-diff --git a/vllm/_custom_ops.py b/vllm/_custom_ops.py
 --- a/vllm/_custom_ops.py
 +++ b/vllm/_custom_ops.py
-@@ -8,10 +8,12 @@
+@@ -7,7 +7,7 @@
+
  import vllm.envs as envs
- from vllm.logger import init_logger
  from vllm.platforms import current_platform
 -from vllm.scalar_type import ScalarType
 +from vllm.scalar_type import ScalarType, scalar_types
  from vllm.utils.flashinfer import (
      flashinfer_quant_nvfp4_8x4_sf_layout,
  )
-+
-+from vllm_sm75_marlin import nvfp4_moe_gemm
-
- logger = init_logger(__name__)
-
-@@ -2476,7 +2478,20 @@
+@@ -2639,7 +2639,22 @@
      thread_n: int = -1,
      blocks_per_sm: int = -1,
  ) -> torch.Tensor:
@@ -32,6 +26,8 @@ diff --git a/vllm/_custom_ops.py b/vllm/_custom_ops.py
 +        and not use_atomic_add
 +        and current_platform.is_device_capability(75, input.device.index)
 +    ):
++        from vllm_sm75_marlin import nvfp4_moe_gemm
++
 +        gemm = nvfp4_moe_gemm
 +    return gemm(
          input,

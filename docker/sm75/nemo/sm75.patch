@@ -1,0 +1,207 @@
+--- a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+@@ -45,6 +45,7 @@
+     FlashInferCuteDSLMxfp4Experts,
+ )
+ from vllm.platforms import current_platform
++from vllm.utils.import_utils import has_humming
+ from vllm.utils.math_utils import round_up
+ 
+ ML5_MXFP4_MXFP8_ROUTED_EXPERTS_QUANTIZATION = (
+@@ -457,7 +458,20 @@
+ 
+     @classmethod
+     def get_min_capability(cls) -> int:
++        if (
++            cls is MistralModelOptMxfp4Mxfp8RoutedExpertsConfig
++            and current_platform.is_cuda()
++            and current_platform.is_device_capability(75)
++            and has_humming()
++        ):
++            return 75
+         return 90
++
++
++    def get_supported_act_dtypes(self) -> list[torch.dtype]:
++        if self.packed_routed_experts and self.get_min_capability() == 75:
++            return [torch.float16]
++        return super().get_supported_act_dtypes()
+ 
+     @classmethod
+     def from_config(  # type: ignore[override]
+@@ -499,6 +512,10 @@
+         self, layer: torch.nn.Module, prefix: str
+     ) -> QuantizeMethodBase | None:
+         if isinstance(layer, RoutedExperts) and not self.is_layer_excluded(prefix):
++            if current_platform.is_device_capability(75):
++                if not self.packed_routed_experts:
++                    raise ValueError("Turing requires prepacked MXFP4 routed experts.")
++                return Mxfp4MoEMethod(moe=layer.moe_config)
+             if current_platform.is_device_capability(90):
+                 if self.packed_routed_experts:
+                     return Mxfp4MoEMethod(moe=layer.moe_config)
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
+@@ -167,10 +167,11 @@
+ 
+ 
+ class MistralSparseMQABackend(AttentionBackend):
+-    supported_dtypes: ClassVar[list[torch.dtype]] = [torch.bfloat16]
++    supported_dtypes: ClassVar[list[torch.dtype]] = [torch.bfloat16, torch.float16]
+     supported_kv_cache_dtypes: ClassVar[list[CacheDType]] = [
+         "auto",
+         "bfloat16",
++        "float16",
+         "fp8_ds_mla",
+     ]
+     forward_includes_kv_cache_update: bool = False
+@@ -225,7 +226,7 @@
+ 
+     @classmethod
+     def supports_compute_capability(cls, capability: DeviceCapability) -> bool:
+-        return capability.major in (9, 10)
++        return capability.to_int() == 75 or capability.major in (9, 10)
+ 
+     @classmethod
+     def is_sparse(cls) -> bool:
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_triton.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_triton.py
+@@ -758,7 +758,7 @@
+         f"Expected 3D q, kv, and indices, got shapes {tuple(q.shape)}, "
+         f"{tuple(kv.shape)}, and {tuple(indices.shape)}"
+     )
+-    assert q.dtype == torch.bfloat16, f"Expected bfloat16 q, got {q.dtype}"
++    assert q.dtype in (torch.float16, torch.bfloat16), f"Expected 16-bit q, got {q.dtype}"
+     s_q, h_q, d = q.shape
+     assert d == _HEAD_DIM, f"Expected head dim {_HEAD_DIM}, got {d}"
+     assert 1 <= h_q <= _MAX_NUM_HEADS, f"Expected 1..{_MAX_NUM_HEADS} heads, got {h_q}"
+@@ -789,8 +789,8 @@
+             f"ptr%4={kv.data_ptr() % 4} and stride(0)={kv.stride(0)}"
+         )
+     else:
+-        assert kv.dtype == torch.bfloat16 and kv.shape[2] == 2 * _HEAD_DIM, (
+-            f"Expected bfloat16 KV rows of width {2 * _HEAD_DIM}, got {kv.dtype} "
++        assert kv.dtype == q.dtype and kv.shape[2] == 2 * _HEAD_DIM, (
++            f"Expected {q.dtype} KV rows of width {2 * _HEAD_DIM}, got {kv.dtype} "
+             f"{tuple(kv.shape)}"
+         )
+ 
+--- a/vllm/models/mistral/mistral_large5/nvidia/indexer.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/indexer.py
+@@ -28,6 +28,11 @@
+     SelfAddressedMLASpec,
+ )
+ from vllm.models.mistral.common.layer_pattern import get_ml5_layer_specs
++from vllm.models.mistral.mistral_large5.nvidia.sm75_indexer import (
++    SM75IndexerBackend,
++    sm75_indexer,
++    sm75_indexer_with_break,
++)
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
+ from vllm.utils.deep_gemm import is_deep_gemm_supported, mqa_logits_use_mx_scales
+@@ -459,6 +463,8 @@
+ def indexer_cache_row(config: PreTrainedConfig) -> tuple[int, torch.dtype]:
+     """Elements per token of the indexer key cache and their dtype."""
+     head_dim = config.index_head_dim
++    if current_platform.is_cuda() and current_platform.is_device_capability(75):
++        return head_dim, torch.float16
+     if getattr(config, "dsa_fp8_indexer", True):
+         return head_dim + head_dim // 128 * 4, torch.uint8
+     return head_dim, torch.bfloat16
+@@ -562,6 +568,8 @@
+         return None
+ 
+     def get_attn_backend(self) -> type[AttentionBackend]:
++        if current_platform.is_cuda() and current_platform.is_device_capability(75):
++            return SM75IndexerBackend
+         if self.self_addressed:
+             return KimiK3IndexerBackend
+         return DeepseekV32IndexerBackend
+@@ -585,7 +593,8 @@
+         self.n_heads = config.index_n_heads
+         self.head_dim = config.index_head_dim
+         self.topk_tokens = config.index_topk
+-        self.is_fp8 = getattr(config, "dsa_fp8_indexer", True)
++        self.use_sm75 = current_platform.is_cuda() and current_platform.is_device_capability(75)
++        self.is_fp8 = not self.use_sm75 and getattr(config, "dsa_fp8_indexer", True)
+         self.n_heads_padded = (
+             _padded_indexer_num_heads(self.n_heads) if self.is_fp8 else self.n_heads
+         )
+@@ -638,6 +647,8 @@
+             prefix=f"{prefix}.k_cache",
+             self_addressed=True,
+         )
++        if self.use_sm75:
++            return
+         max_total_seq_len = _max_prefill_buffer_size(
+             vllm_config, cache_head_dim, cache_dtype
+         )
+@@ -660,6 +671,16 @@
+         q = q.view(-1, self.n_heads, self.head_dim)
+         kw, _ = self.wk_weights_proj(hidden_states)
+         k, weights = kw.split([self.head_dim, self.n_heads], dim=-1)
++
++        if self.use_sm75:
++            return sm75_indexer_with_break(
++                q,
++                self.k_norm(k),
++                (weights.float() * self.weights_scale).contiguous(),
++                self.k_cache.kv_cache,
++                self.topk_indices_buffer,
++                self.k_cache.prefix,
++            )
+ 
+         if self.use_fused_fp8:
+             q_fp8, weights = torch.ops.vllm.mistral_large5_indexer_q_quant_scale(
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_triton.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa_triton.py
+@@ -22,6 +22,7 @@
+ from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa_fp8_cache import (
+     FP8_ROW_BYTES,
+ )
++from vllm.platforms import current_platform
+ from vllm.triton_utils import LOG2E, LOGE2, tl, triton
+ from vllm.utils.platform_utils import num_compute_units
+ 
+@@ -822,6 +823,10 @@
+     topk_len_arg = topk_length if topk_length is not None else q
+     sm_scale_log2 = float(sm_scale) * LOG2E
+     num_warps = 4 if block_h <= 32 else 8
++
++    sm75 = not is_fp8 and current_platform.is_device_capability(75)
++    block_n = 32 if sm75 else _BLOCK_N
++    num_stages = 1 if sm75 else 2
+ 
+     if num_splits == 1:
+         grid = (s_q, num_head_groups)
+@@ -877,12 +882,12 @@
+                 lse.stride(1),
+                 sm_scale_log2,
+                 BLOCK_H=block_h,
+-                BLOCK_N=_BLOCK_N,
++                BLOCK_N=block_n,
+                 HEAD_DIM=_HEAD_DIM,
+                 HAS_TOPK_LENGTH=has_topk_length,
+                 LOGE2_VAL=LOGE2,
+                 num_warps=num_warps,
+-                num_stages=2,
++                num_stages=num_stages,
+             )
+         return out, max_logits, lse
+ 
+@@ -950,12 +955,12 @@
+             sm_scale_log2,
+             NUM_KV_SPLITS=num_splits,
+             BLOCK_H=block_h,
+-            BLOCK_N=_BLOCK_N,
++            BLOCK_N=block_n,
+             HEAD_DIM=_HEAD_DIM,
+             HAS_TOPK_LENGTH=has_topk_length,
+             LOGE2_VAL=LOGE2,
+             num_warps=num_warps,
+-            num_stages=2,
++            num_stages=num_stages,
+         )
+ 
+     num_dv_tiles = _HEAD_DIM // _MERGE_BLOCK_DV

@@ -1,0 +1,1190 @@
+diff --git a/vllm/config/model.py b/vllm/config/model.py
+index e294c27e4da2..a442177d4f1c 100644
+--- a/vllm/config/model.py
++++ b/vllm/config/model.py
+@@ -1518,6 +1518,8 @@ def _verify_quantization(self) -> None:
+                 "awq_marlin",
+                 "inc",
+                 "moe_wna16",
++                "mistral_modelopt_mxfp8_mxfp4_mxfp8_routed_experts",
++                "mistral_bf16_mxfp4_mxfp8_routed_experts",
+                 "modelopt",
+                 "modelopt_fp4",
+                 "modelopt_mxfp8",
+diff --git a/vllm/config/speculative.py b/vllm/config/speculative.py
+index 0f10ce15826a..5fe12cbf9612 100644
+--- a/vllm/config/speculative.py
++++ b/vllm/config/speculative.py
+@@ -103,6 +103,7 @@
+     "gemma4_mtp",
+     "inkling_mtp",
+     "glm5_next_mtp",
++    "mistral_large5_mtp",
+ ]
+ NgramGPUTypes = Literal["ngram_gpu"]
+ DFlashModelTypes = Literal["dflash"]
+@@ -865,6 +866,14 @@ def hf_config_override(
+             )
+
+             return get_mistral_large_4_dspark_config(text_config)
++        if getattr(text_config, "model_type", None) == "mistral_large5" and getattr(
++            text_config, "mtp_config", None
++        ):
++            from vllm.transformers_utils.configs.mistral import (
++                get_mistral_large_5_mtp_config,
++            )
++
++            return get_mistral_large_5_mtp_config(text_config)
+         use_v32_mtp = hf_config.model_type in ("deepseek_v32", "glm_moe_dsa")
+         if hf_config.model_type == "dots3_note":
+             n_predict = getattr(hf_config, "num_nextn_predict_layers", 1)
+diff --git a/vllm/config/vllm.py b/vllm/config/vllm.py
+index 8d1aac2f3d04..1afe5acb27c8 100644
+--- a/vllm/config/vllm.py
++++ b/vllm/config/vllm.py
+@@ -139,6 +139,9 @@
+         "MiniMaxM3SparseForCausalLM",
+         "MiniMaxM3SparseForConditionalGeneration",
+         "MistralLarge4ForCausalLM",
++        "MistralLarge5ForCausalLM",
++        "MistralLarge5ForConditionalGeneration",
++        "MistralLarge5MTP",
+         "MuseSparkForCausalLM",
+         "MuseSparkForConditionalGeneration",
+         "Qwen4ExpForCausalLM",
+diff --git a/vllm/model_executor/kernels/linear/cute_dsl/_ll_bf16_splitk.py b/vllm/model_executor/kernels/linear/cute_dsl/_ll_bf16_splitk.py
+index b8c0060ca057..478a1bb0bbd8 100644
+--- a/vllm/model_executor/kernels/linear/cute_dsl/_ll_bf16_splitk.py
++++ b/vllm/model_executor/kernels/linear/cute_dsl/_ll_bf16_splitk.py
+@@ -357,6 +357,17 @@ def kernel(
+             consumer_group=consumer_group,
+         )
+
++        # Per-CTA split-K epilogue partial buffer (vllm-project/vllm#56165).
++        num_elems: cutlass.Constexpr = self.num_epilogue_elems
++        elems_per_thread: cutlass.Constexpr = self.epilogue_elems_per_thread
++        partials = cute.make_tensor(
++            cute.arch.alloc_smem(
++                cutlass.Float32, num_elems * self.split_k, alignment=16
++            ),
++            cute.make_layout((self.split_k, num_elems), stride=(num_elems, 1)),
++        )
++        cta_rank = cute.arch.block_idx_in_cluster()
++
+         # Peer CTAs must be running before the epilogue's DSMEM stores.
+         cute.arch.cluster_arrive_relaxed()
+
+@@ -502,8 +513,6 @@ def kernel(
+
+             # Cluster reduction epilogue.
+             # Reduce per-warp accumulators within this CTA.
+-            num_elems: cutlass.Constexpr = self.num_epilogue_elems
+-            elems_per_thread: cutlass.Constexpr = self.epilogue_elems_per_thread
+             # Map MMA threads to linear CTA output elements.
+             epilogue_thread_layout = cute.make_layout(
+                 (elems_per_thread, self.num_mma_threads),
+@@ -524,16 +533,9 @@ def kernel(
+             )
+             tCsC_partial = thr_mma.partition_C(smem_warp)
+             cute.autovec_copy(tCrC, tCsC_partial)
+-            cute.arch.sync_threads()
+-
+-            # Layout: (split-K rank, linear MN element).
+-            partials = cute.make_tensor(
+-                cute.arch.alloc_smem(
+-                    cutlass.Float32, num_elems * self.split_k, alignment=16
+-                ),
+-                cute.make_layout((self.split_k, num_elems), stride=(num_elems, 1)),
+-            )
+-            cta_rank = cute.arch.block_idx_in_cluster()
++            # Named barriers for the 128 MMA threads only (vllm#56165):
++            # DMA warps drain the copy pipeline independently of MMA reduction.
++            cute.arch.barrier(barrier_id=1, number_of_threads=self.num_mma_threads)
+
+             for ei in cutlass.range_constexpr(elems_per_thread):
+                 elem_idx = epilogue_slots[ei, mma_tidx]
+@@ -552,7 +554,7 @@ def kernel(
+                     total = total * scale
+                 partials[cta_rank, elem_idx] = total
+
+-            cute.arch.sync_threads()
++            cute.arch.barrier(barrier_id=1, number_of_threads=self.num_mma_threads)
+
+             # Broadcast this CTA's partials to peer DSMEM.
+             for ei in cutlass.range_constexpr(elems_per_thread):
+@@ -563,28 +565,32 @@ def kernel(
+                     remote = set_block_rank(my_slot, cutlass.Int32(peer))
+                     st_shared_remote_f32(remote, my_val)
+
+-            cute.arch.cluster_arrive()
+-            cute.arch.cluster_wait()  # peer DSMEM stores are now visible
++        # Cluster barrier for all threads before rank-0 stores (vllm#56165):
++        # all producer and consumer warps participate so no CTA exits while a
++        # peer still writes its partials into that CTA's distributed shared memory.
++        cute.arch.cluster_arrive()
++        cute.arch.cluster_wait()
+
++        if not is_dma_warp:
+             if const_expr(self.use_pdl) and mma_tidx == 0:
+                 cute.arch.griddepcontrol_launch_dependents()
+-            cute.arch.sync_threads()
+
+-            # Reduce split-K partials and write global output.
+-            for ei in cutlass.range_constexpr(elems_per_thread):
+-                elem_idx = epilogue_slots[ei, mma_tidx]
+-                local_coord = cute.select(epilogue_slot_coords[elem_idx], mode=[1, 0])
+-                global_coord = cC[local_coord]
+-                if cute.elem_less(global_coord, mC.shape):
+-                    acc = (
+-                        partials[None, elem_idx]
+-                        .load()
+-                        .reduce(
+-                            cute.ReductionOp.ADD,
+-                            init_val=cutlass.Float32(0.0),
+-                            reduction_profile=0,
++            # One CTA owns each global output; peer CTAs must not race its stores.
++            if cta_rank == 0:
++                for ei in cutlass.range_constexpr(elems_per_thread):
++                    elem_idx = ei * self.num_mma_threads + mma_tidx
++                    local_coord = (elem_idx // bN, elem_idx % bN)
++                    global_coord = cC[local_coord]
++                    if cute.elem_less(global_coord, mC.shape):
++                        acc = (
++                            partials[None, elem_idx]
++                            .load()
++                            .reduce(
++                                cute.ReductionOp.ADD,
++                                init_val=cutlass.Float32(0.0),
++                                reduction_profile=0,
++                            )
+                         )
+-                    )
+-                    gC[local_coord] = cutlass.Float32(acc).to(gC.element_type)
++                        gC[local_coord] = cutlass.Float32(acc).to(gC.element_type)
+
+         cute.arch.sync_threads()
+diff --git a/vllm/model_executor/layers/fused_moe/activation.py b/vllm/model_executor/layers/fused_moe/activation.py
+index 6151c4aed1e7..9a9a68e68f65 100644
+--- a/vllm/model_executor/layers/fused_moe/activation.py
++++ b/vllm/model_executor/layers/fused_moe/activation.py
+@@ -43,6 +43,8 @@ class MoEActivation(Enum):
+     GELU_NO_MUL = "gelu_no_mul"
+     GELU_TANH_NO_MUL = "gelu_tanh_no_mul"
+     RELU2_NO_MUL = "relu2_no_mul"
++    # Tanh soft-clamped ReLU^2 used by Mistral Large 5 routed experts.
++    CLAMPED_RELU2_NO_MUL = "clamped_relu2_no_mul"
+
+     @property
+     def is_gated(self) -> bool:
+@@ -171,6 +173,8 @@ class ApplyMoEActivationConfig:
+     beta: float = 0.0
+     activation_situ_beta: float | None = None
+     activation_situ_linear_beta: float | None = None
++    # Tanh clamp scale of CLAMPED_RELU2_NO_MUL.
++    activation_clamped_relu2_limit: float | None = None
+
+     @classmethod
+     def from_configs(
+@@ -194,6 +198,7 @@ def from_configs(
+             beta=0.0 if beta is None else beta,
+             activation_situ_beta=moe_config.activation_situ_beta,
+             activation_situ_linear_beta=moe_config.activation_situ_linear_beta,
++            activation_clamped_relu2_limit=moe_config.activation_clamped_relu2_limit,
+         )
+
+ 
+diff --git a/vllm/model_executor/layers/fused_moe/config.py b/vllm/model_executor/layers/fused_moe/config.py
+index 9d951ddfaf0c..625327d1b10a 100644
+--- a/vllm/model_executor/layers/fused_moe/config.py
++++ b/vllm/model_executor/layers/fused_moe/config.py
+@@ -1413,6 +1413,9 @@ class FusedMoEConfig:
+     activation_situ_beta: float | None = None
+     activation_situ_linear_beta: float | None = None
+
++    # Tanh clamp scale of CLAMPED_RELU2_NO_MUL.
++    activation_clamped_relu2_limit: float | None = None
++
+     max_capture_size: int = 0
+
+     # Set by __post_init__
+diff --git a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+index 833efef40941..e004ad9d20f3 100644
+--- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
++++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+@@ -619,7 +619,10 @@ def _supports_no_act_and_mul() -> bool:
+
+     @staticmethod
+     def _supports_activation(activation: MoEActivation) -> bool:
+-        return apply_moe_activation_supported(activation)
++        return (
++            apply_moe_activation_supported(activation)
++            or activation == MoEActivation.CLAMPED_RELU2_NO_MUL
++        )
+
+     @staticmethod
+     def _supports_parallel_config(moe_parallel_config: FusedMoEParallelConfig) -> bool:
+@@ -795,6 +798,11 @@ def is_supported_config(
+         activation_key: QuantKey | None,
+         activation_format: mk.FusedMoEActivationFormat,
+     ) -> tuple[bool, str | None]:
++        if (
++            moe_config.activation == MoEActivation.CLAMPED_RELU2_NO_MUL
++            and moe_config.moe_backend != "humming"
++        ):
++            return False, "Humming runs CLAMPED_RELU2_NO_MUL only when requested"
+         # Check the gemm type first: the base check warns about activation
+         # quantization fallbacks of kernels it accepts.
+         if cls._supports_current_device():
+diff --git a/vllm/model_executor/layers/fused_moe/layer.py b/vllm/model_executor/layers/fused_moe/layer.py
+index d201eee93e58..8e3e1d417df5 100644
+--- a/vllm/model_executor/layers/fused_moe/layer.py
++++ b/vllm/model_executor/layers/fused_moe/layer.py
+@@ -117,6 +117,7 @@ def FusedMoEFactory(
+     swiglu_beta: float | None = None,
+     activation_situ_beta: float | None = None,
+     activation_situ_linear_beta: float | None = None,
++    activation_clamped_relu2_limit: float | None = None,
+     qat_activation_key: QuantKey | None = None,
+     e_score_correction_bias: torch.Tensor | None = None,
+     apply_router_weight_on_input: bool = False,
+@@ -191,6 +192,7 @@ def FusedMoEFactory(
+         swiglu_limit: SwiGLU activation limit
+         activation_situ_beta: SituGLU activation beta
+         activation_situ_linear_beta: SituGLU linear beta
++        activation_clamped_relu2_limit: Clamp scale of clamped_relu2_no_mul
+         qat_activation_key: Activation quantization scheme the experts were
+             trained against, for checkpoints that do not record it
+         e_score_correction_bias: Expert score correction bias tensor
+@@ -424,6 +426,7 @@ def FusedMoEFactory(
+         swiglu_beta=swiglu_beta,
+         activation_situ_beta=activation_situ_beta,
+         activation_situ_linear_beta=activation_situ_linear_beta,
++        activation_clamped_relu2_limit=activation_clamped_relu2_limit,
+         qat_activation_key=qat_activation_key,
+         max_capture_size=vllm_config.compilation_config.max_cudagraph_capture_size,
+         skip_final_all_reduce=skip_final_all_reduce,
+diff --git a/vllm/model_executor/layers/mamba/ops/causal_conv1d.py b/vllm/model_executor/layers/mamba/ops/causal_conv1d.py
+index 8cdd6340c3d6..40df69bba816 100644
+--- a/vllm/model_executor/layers/mamba/ops/causal_conv1d.py
++++ b/vllm/model_executor/layers/mamba/ops/causal_conv1d.py
+@@ -466,7 +466,9 @@ def _causal_conv1d_fwd_kernel(  # continuous batching
+                     x_ptrs_1d = x_base_1d + idx_token * stride_x_token  # [BLOCK_N]
+                     matrix_x = tl.load(x_ptrs_1d, mask=mask_x_1d)
+
+-            acc += matrix_x * matrix_w  # [BLOCK_N]
++            # FP32 products avoid BF16 rounding before the FP32 accumulation
++            # (vllm-project/vllm#52905).
++            acc += matrix_x.to(tl.float32) * matrix_w.to(tl.float32)  # [BLOCK_N]
+
+         if KERNEL_WIDTH == 2:
+             col0 = matrix_x
+@@ -1070,7 +1072,9 @@ def _causal_conv1d_update_kernel(
+                     x_ptrs_1d = x_base_1d + idx_token * stride_x_token  # [BLOCK_N]
+                     matrix_x = tl.load(x_ptrs_1d, mask=mask_x_1d)
+
+-            acc += matrix_x * matrix_w  # [BLOCK_N]
++            # FP32 products avoid BF16 rounding before the FP32 accumulation
++            # (vllm-project/vllm#52905).
++            acc += matrix_x.to(tl.float32) * matrix_w.to(tl.float32)  # [BLOCK_N]
+
+         if KERNEL_WIDTH == 2:
+             col0 = matrix_x
+diff --git a/vllm/model_executor/layers/quantization/__init__.py b/vllm/model_executor/layers/quantization/__init__.py
+index 61f4f8631482..058e8a3b4d9b 100644
+--- a/vllm/model_executor/layers/quantization/__init__.py
++++ b/vllm/model_executor/layers/quantization/__init__.py
+@@ -38,6 +38,8 @@
+     "gpt_oss_mxfp4",
+     "deepseek_v4_fp8",
+     "inkling2",
++    "mistral_modelopt_mxfp8_mxfp4_mxfp8_routed_experts",
++    "mistral_bf16_mxfp4_mxfp8_routed_experts",
+     "online",
+     # Below are online quant shorthand names (see vllm.config.quantization).
+     # Listed here as strings to avoid a circular import; kept in sync with
+@@ -136,6 +138,12 @@ def get_quantization_config(quantization: str) -> type[QuantizationConfig]:
+         deepseek_config = DeepseekV4FP8Config
+
+     from vllm.models.inkling2.quant_config import Inkling2QuantConfig
++    from vllm.models.mistral.mistral_large5.nvidia.mxfp4_routed_experts import (
++        ML5_BF16_MXFP4_MXFP8_ROUTED_EXPERTS_QUANTIZATION,
++        ML5_MXFP4_MXFP8_ROUTED_EXPERTS_QUANTIZATION,
++        MistralBf16Mxfp4Mxfp8RoutedExpertsConfig,
++        MistralModelOptMxfp4Mxfp8RoutedExpertsConfig,
++    )
+
+     from .auto_awq import AutoAWQConfig
+     from .auto_gptq import AutoGPTQConfig
+@@ -185,6 +193,12 @@ def get_quantization_config(quantization: str) -> type[QuantizationConfig]:
+         "gpt_oss_mxfp4": GptOssMxfp4Config,
+         "deepseek_v4_fp8": deepseek_config,
+         "inkling2": Inkling2QuantConfig,
++        ML5_MXFP4_MXFP8_ROUTED_EXPERTS_QUANTIZATION: (
++            MistralModelOptMxfp4Mxfp8RoutedExpertsConfig
++        ),
++        ML5_BF16_MXFP4_MXFP8_ROUTED_EXPERTS_QUANTIZATION: (
++            MistralBf16Mxfp4Mxfp8RoutedExpertsConfig
++        ),
+         "humming": HummingConfig,
+         "online": OnlineQuantizationConfig,
+         # MiniMax-style checkpoints tag `quant_method: "mxfp8"`; load with the
+diff --git a/vllm/model_executor/layers/quantization/online/mxfp4.py b/vllm/model_executor/layers/quantization/online/mxfp4.py
+index effc431df981..05db9fcf6fe7 100644
+--- a/vllm/model_executor/layers/quantization/online/mxfp4.py
++++ b/vllm/model_executor/layers/quantization/online/mxfp4.py
+@@ -57,25 +57,35 @@ def _quantize_mxfp4_moe_weight(
+
+     Returns packed FP4 weights (uint8, two values per byte) and per-block
+     (group-32) e8m0 scales (uint8), one pair per expert.
++
++    `weight` may be staged on the CPU: experts then move to the accelerator
++    one at a time, where all outputs are returned.
+     """
+     num_experts = weight.size(0)
+-    first_quant, first_scale = mxfp4_quantize(weight[0])
++    # Stream CPU-staged experts onto the accelerator one at a time so
++    # online MXFP4 quantization never holds full-precision MoE weights in HBM.
++    device = (
++        torch.accelerator.current_accelerator()
++        if weight.device.type == "cpu"
++        else weight.device
++    )
++    first_quant, first_scale = mxfp4_quantize(weight[0].to(device).contiguous())
+     # Pre-allocate the output tensors rather than stacking.
+     # This is important for consistent memory layout.
+     w_quant = torch.empty(
+         (num_experts, *first_quant.shape),
+         dtype=first_quant.dtype,
+-        device=weight.device,
++        device=first_quant.device,
+     )
+     w_scales = torch.empty(
+         (num_experts, *first_scale.shape),
+         dtype=first_scale.dtype,
+-        device=weight.device,
++        device=first_scale.device,
+     )
+     w_quant[0] = first_quant
+     w_scales[0] = first_scale
+     for i in range(1, num_experts):
+-        w_quant[i], w_scales[i] = mxfp4_quantize(weight[i])
++        w_quant[i], w_scales[i] = mxfp4_quantize(weight[i].to(device).contiguous())
+
+     return w_quant, w_scales
+
+diff --git a/vllm/model_executor/layers/quantization/utils/flashinfer_utils.py b/vllm/model_executor/layers/quantization/utils/flashinfer_utils.py
+index e0644f18563f..c93876ea623b 100644
+--- a/vllm/model_executor/layers/quantization/utils/flashinfer_utils.py
++++ b/vllm/model_executor/layers/quantization/utils/flashinfer_utils.py
+@@ -51,6 +51,12 @@ def activation_to_flashinfer_type(activation: MoEActivation) -> "ActivationType"
+             raise ValueError("The installed FlashInfer does not support SWIGLUSTEP")
+         return step
+
++    if activation == MoEActivation.CLAMPED_RELU2_NO_MUL:
++        clamped_relu2 = getattr(ActivationType, "ClampedRelu2", None)
++        if clamped_relu2 is None:
++            raise ValueError("The installed FlashInfer does not support ClampedRelu2")
++        return clamped_relu2
++
+     # silu and gelu are mapped to their gated versions SwiGLU and GeGLU respectively
+     ACTIVATION_TO_FI_ACTIVATION = {
+         MoEActivation.SILU_NO_MUL: ActivationType.Silu,
+diff --git a/vllm/model_executor/layers/quantization/utils/humming/activation.py b/vllm/model_executor/layers/quantization/utils/humming/activation.py
+index 87b53ca9a486..d18cf487ddaa 100644
+--- a/vllm/model_executor/layers/quantization/utils/humming/activation.py
++++ b/vllm/model_executor/layers/quantization/utils/humming/activation.py
+@@ -94,6 +94,17 @@
+         "activation_type": "unary",
+         "activation_impl": _RELU2_IMPL,
+     },
++    # MISTRAL: tanh soft-clamped ReLU^2 of Mistral Large 5 routed experts.
++    MoEActivation.CLAMPED_RELU2_NO_MUL: {
++        "activation_type": "unary",
++        "activation_impl": (
++            "[](float a) {{ "
++            "const float clamped = __bfloat162float("
++            "__float2bfloat16_rn({limit} * tanhf(a / {limit}))); "
++            "return fmaxf(clamped, 0.f) * fmaxf(clamped, 0.f); "
++            "}}(a)"
++        ),
++    },
+ }
+
+ 
+@@ -128,6 +139,15 @@ def get_humming_activation(
+             situ_beta=situ_beta, situ_up=situ_up, exp=_EXP_FTZ
+         )
+         definition["activation_impl"] = activation_impl
++    elif activation == MoEActivation.CLAMPED_RELU2_NO_MUL:
++        if config.activation_clamped_relu2_limit is None:
++            raise ValueError(
++                "CLAMPED_RELU2_NO_MUL requires activation_clamped_relu2_limit"
++            )
++        limit = f"({float(config.activation_clamped_relu2_limit)}f)"
++        definition["activation_impl"] = definition["activation_impl"].format(
++            limit=limit
++        )
+     elif use_clamped_silu:
+         assert config.clamp_limit is not None
+         limit = f"({float(config.clamp_limit)}f)"
+diff --git a/vllm/model_executor/models/config.py b/vllm/model_executor/models/config.py
+index 5979ae220c4d..288c32078020 100644
+--- a/vllm/model_executor/models/config.py
++++ b/vllm/model_executor/models/config.py
+@@ -2083,6 +2083,72 @@ def verify_and_update_model_config(model_config: "ModelConfig") -> None:
+         model_config.hf_config.embedding_size = model_config.hf_config.num_labels
+
+ 
++class MistralLarge5ForCausalLMConfig(VerifyAndUpdateConfig):
++    """Model config verification for vLLM-native Mistral Large 5."""
++
++    @staticmethod
++    def verify_and_update_config(vllm_config: "VllmConfig") -> None:
++        from vllm.models.mistral.mistral_large5.nvidia.fp8_scales import (
++            exclude_ml5_modules_without_fp8_scales,
++        )
++
++        HybridAttentionMambaModelConfig.verify_and_update_config(vllm_config)
++        exclude_ml5_modules_without_fp8_scales(vllm_config)
++
++        # FlashInfer's autotuner picks MoE tactics with every SM, but the routed
++        # experts can run in a green context holding fewer SMs (see
++        # routed_moe_overlap.py), where such tactics deadlock. Use the pinned
++        # tactic tables unless the user asked for autotuning.
++        kernel_config = vllm_config.kernel_config
++        if config_utils.is_runtime_default(kernel_config.enable_flashinfer_autotune):
++            kernel_config.enable_flashinfer_autotune = False
++            logger.info_once(
++                "MistralLarge5: FlashInfer autotuning disabled (pinned MoE tactics)."
++            )
++
++        # Piecewise CUDA graphs must split on the GDP linear-attention op
++        # (which reads attention metadata and mutates recurrent state).
++        compilation_config = vllm_config.compilation_config
++        gdp_attn_op = "vllm::mistral_large5_gdp_attention"
++        if gdp_attn_op not in compilation_config._attention_ops:
++            compilation_config._attention_ops = [  # type: ignore[misc]
++                *compilation_config._attention_ops,
++                gdp_attn_op,
++            ]
++        if (
++            compilation_config.splitting_ops is not None
++            and gdp_attn_op not in compilation_config.splitting_ops
++        ):
++            compilation_config.splitting_ops.append(gdp_attn_op)
++
++        model_config = vllm_config.model_config
++        if model_config is None:
++            return
++        text_config = model_config.hf_text_config
++        cache_config = vllm_config.cache_config
++        if getattr(text_config, "index_topk", None):
++            _set_deepseek_indexer_logits_dtype(vllm_config)
++            # Default to fp8_ds_mla KV cache for MistralLarge5 DSA layers to
++            # halve KV-cache footprint with matching accuracy; pass
++            # --kv-cache-dtype to override.
++            if cache_config.cache_dtype == "auto":
++                cache_config.cache_dtype = "fp8_ds_mla"
++                logger.info_once("Using fp8_ds_mla kv-cache for MistralLarge5 DSA")
++            if not cache_config.user_specified_block_size:
++                cache_config.block_size = 64
++
++        if (
++            current_platform.is_cuda()
++            and current_platform.is_device_capability_family(100)
++            and (mm_config := model_config.multimodal_config) is not None
++            and mm_config.mm_encoder_attn_backend is None
++        ):
++            from vllm.v1.attention.backends.registry import AttentionBackendEnum
++
++            mm_config.mm_encoder_attn_backend = AttentionBackendEnum.TORCH_SDPA
++            logger.info_once("MistralLarge5: using TORCH_SDPA for ViT on Blackwell.")
++
++
+ class LongcatFlashNgramForCausalLMConfig(VerifyAndUpdateConfig):
+     @staticmethod
+     def verify_and_update_config(vllm_config: "VllmConfig") -> None:
+@@ -2261,6 +2327,8 @@ def verify_and_update_config(vllm_config: "VllmConfig") -> None:
+         MiniMaxM3SparseForConditionalGenerationConfig
+     ),
+     "MistralLarge4ForCausalLM": MistralLarge4ForCausalLM,
++    "MistralLarge5ForCausalLM": MistralLarge5ForCausalLMConfig,
++    "MistralLarge5ForConditionalGeneration": MistralLarge5ForCausalLMConfig,
+     "MuseGlimmerForCausalLM": MuseGlimmerAttentionConfig,
+     "MuseGlimmerForConditionalGeneration": MuseGlimmerAttentionConfig,
+     "Nemotron4ForConditionalGeneration": NemotronShortcutConfig,
+diff --git a/vllm/model_executor/models/pixtral.py b/vllm/model_executor/models/pixtral.py
+index ec1df128e0cb..f7f95053b961 100644
+--- a/vllm/model_executor/models/pixtral.py
++++ b/vllm/model_executor/models/pixtral.py
+@@ -232,7 +232,7 @@ def get_tokenizer(self) -> MistralTokenizer:
+         return tokenizer
+
+     def get_image_processor(self) -> MistralCommonImageProcessor:
+-        return MistralCommonImageProcessor(self.get_tokenizer().instruct.mm_encoder)
++        return MistralCommonImageProcessor(self.get_tokenizer().instruct.image_encoder)
+
+     def get_hf_processor(self, **kwargs) -> MistralCommonPixtralProcessor:
+         return MistralCommonPixtralProcessor(
+@@ -245,7 +245,7 @@ def get_supported_mm_limits(self) -> Mapping[str, int | None]:
+
+     def get_image_size_with_most_features(self) -> ImageSize:
+         image_processor = self.get_image_processor()
+-        max_image_size = image_processor.mm_encoder.mm_config.max_image_size
++        max_image_size = image_processor.mm_encoder.image_config.max_image_size
+
+         return ImageSize(width=max_image_size, height=max_image_size)
+
+diff --git a/vllm/model_executor/models/registry.py b/vllm/model_executor/models/registry.py
+index 79e20ee2030a..b89d46c55dd9 100644
+--- a/vllm/model_executor/models/registry.py
++++ b/vllm/model_executor/models/registry.py
+@@ -177,6 +177,14 @@
+         "vllm.models.mistral.mistral_large4",
+         "MistralLarge4ForCausalLM",
+     ),
++    "MistralLarge5ForCausalLM": (
++        "vllm.models.mistral.mistral_large5",
++        "MistralLarge5ForCausalLM",
++    ),
++    "MistralLarge5MTP": (
++        "vllm.models.mistral.mistral_large5",
++        "MistralLarge5MTP",
++    ),
+     "MixtralForCausalLM": ("mixtral", "MixtralForCausalLM"),
+     "MiMoForCausalLM": ("mimo", "MiMoForCausalLM"),
+     "MiMoV2FlashForCausalLM": ("mimo_v2", "MiMoV2FlashForCausalLM"),
+@@ -571,6 +579,10 @@
+         "Mistral3ForConditionalGeneration",
+     ),
+     "MolmoForCausalLM": ("molmo", "MolmoForCausalLM"),
++    "MistralLarge5ForConditionalGeneration": (
++        "vllm.models.mistral.mistral_large5",
++        "MistralLarge5ForConditionalGeneration",
++    ),
+     "Molmo2ForConditionalGeneration": ("molmo2", "Molmo2ForConditionalGeneration"),
+     "Molmo3ForConditionalGeneration": ("molmo3", "Molmo3ForConditionalGeneration"),
+     "Moondream3ForCausalLM": ("moondream3", "Moondream3ForCausalLM"),
+diff --git a/vllm/transformers_utils/config.py b/vllm/transformers_utils/config.py
+index 8a04d2ed86bb..c36f5c1c4bac 100644
+--- a/vllm/transformers_utils/config.py
++++ b/vllm/transformers_utils/config.py
+@@ -595,7 +595,10 @@ def parse(
+             )
+             config_dict["max_position_embeddings"] = max_position_embeddings
+
+-        from vllm.transformers_utils.configs.mistral import adapt_config_dict
++        from vllm.transformers_utils.configs.mistral import (
++            adapt_config_dict,
++            drop_trunk_quantization_without_scales,
++        )
+
+         # Get missing fields from HF config if available
+         try:
+@@ -608,6 +611,7 @@ def parse(
+         except OSError:  # Not found
+             hf_config_dict = {}
+
++        param_mt: dict[str, Any] | None = None
+         if config_dict.get("dtype") is None:
+             with _mistral_patch_hf_hub_constants():
+                 model_str = model if isinstance(model, str) else model.as_posix()
+@@ -627,6 +631,17 @@ def parse(
+                         f"{config_dict['dtype']} dtype."
+                     )
+
++        # MISTRAL: trust the stored tensors over a params.json `quantization`
++        # block that a BF16-trunk, packed-MXFP4 checkpoint may carry.
++        if (config_dict.get("converted") or {}).get("PackMxfp4RoutedExperts"):
++            if param_mt is None:
++                with _mistral_patch_hf_hub_constants():
++                    model_str = model if isinstance(model, str) else model.as_posix()
++                    param_mt = get_safetensors_params_metadata(
++                        model_str, revision=revision
++                    )
++            drop_trunk_quantization_without_scales(config_dict, param_mt or {})
++
+         config = adapt_config_dict(config_dict, defaults=hf_config_dict)
+
+         return config_dict, config
+diff --git a/vllm/transformers_utils/configs/mistral.py b/vllm/transformers_utils/configs/mistral.py
+index b01f14ee68cd..dd534d6ab562 100644
+--- a/vllm/transformers_utils/configs/mistral.py
++++ b/vllm/transformers_utils/configs/mistral.py
+@@ -2,15 +2,35 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ import copy
+ import math
++from collections.abc import Iterable
+ from typing import Any
+
++import torch
+ from transformers import PreTrainedConfig, WhisperConfig
+
+ from vllm.logger import init_logger
++from vllm.models.mistral.common.layer_pattern import parse_hybrid_layer_pattern
+
+ logger = init_logger(__name__)
+
+ 
++class MistralLarge5Config(PreTrainedConfig):
++    """PreTrainedConfig subclass for Mistral Large 5 with per-layer MoE lookup.
++
++    ML5 interleaves dense, no-FFN, and MoE blocks across the trunk, so
++    `first_k_dense_replace` alone cannot identify which layers are MoE for
++    `ModelConfig.get_total_num_moe_layers` / EPLB accounting.
++    """
++
++    model_type = "mistral_large5"
++
++    def is_moe_layer(self, layer_idx: int) -> bool:
++        ffn_types = getattr(self, "ffn_layer_types", None)
++        if ffn_types is not None and 0 <= layer_idx < len(ffn_types):
++            return ffn_types[layer_idx] == "moe"
++        return False
++
++
+ def adapt_config_dict(
+     config_dict: dict[str, Any],
+     defaults: dict[str, Any],
+@@ -18,8 +38,16 @@ def adapt_config_dict(
+     config_dict = _remap_general_mistral_args(config_dict)
+     config_dict = _remap_mistral_sliding_window(config_dict)
+
+-    if bool(config_dict.get("quantization")):
+-        config_dict = _remap_mistral_quantization_args(config_dict)
++    is_mistral_large_5 = bool(config_dict.get("hybrid_layer_pattern")) and bool(
++        config_dict.get("gdp")
++    )
++
++    if bool(config_dict.get("quantization")) or bool(
++        (config_dict.get("converted") or {}).get("PackMxfp4RoutedExperts")
++    ):
++        config_dict = _remap_mistral_quantization_args(
++            config_dict, is_dsa=bool(config_dict.get("dsa"))
++        )
+
+     is_mla = bool(config_dict.get("qk_nope_head_dim"))
+     if is_mla:
+@@ -27,11 +55,16 @@ def adapt_config_dict(
+
+     is_moe = bool(config_dict.get("moe"))
+     is_mistral_large_3 = (
+-        is_moe and (config_dict["moe"].get("num_shared_experts") or 0) > 0
++        not is_mistral_large_5
++        and is_moe
++        and (config_dict["moe"].get("num_shared_experts") or 0) > 0
+     )
+     is_dsa = bool(config_dict.get("dsa"))
+     if config_dict.get("model_type") == "mamba":
+         config_dict["architectures"] = ["Mamba2ForCausalLM"]
++    elif is_mistral_large_5:
++        config_dict = _remap_mistral_large5_args(config_dict)
++        config_dict["architectures"] = ["MistralLarge5ForCausalLM"]
+     elif is_dsa:
+         assert is_mla and is_mistral_large_3, "Mistral DSA requires MLA + MoE."
+         config_dict = _remap_moe_args(config_dict)
+@@ -95,7 +128,12 @@ def adapt_config_dict(
+     for k, v in defaults.items():
+         config_dict.setdefault(k, v)
+
+-    config = PreTrainedConfig.from_dict(config_dict)
++    config_cls: type[PreTrainedConfig] = (
++        MistralLarge5Config
++        if is_mistral_large_5 and not is_vision and not is_audio
++        else PreTrainedConfig
++    )
++    config = config_cls.from_dict(config_dict)
+
+     logger.debug("Initialized config %s", config)
+
+@@ -103,20 +141,51 @@ def adapt_config_dict(
+
+ 
+ def _remap_mistral_vision_args(config: dict) -> dict:
++    is_ml5 = config.get("architectures") == ["MistralLarge5ForCausalLM"]
+     if config.get("multimodal"):
+-        vision_config = config.pop("multimodal")
++        multimodal = config.pop("multimodal")
++        if is_ml5 and "vision_encoder_args" in multimodal:
++            vision_config = dict(multimodal["vision_encoder_args"])
++            for old_name, new_name in (
++                ("use_mlp_bias", "adapter_bias"),
++                ("mm_projector_id", "mm_projector_id"),
++                ("projector_gelu_tanh_approximate", "projector_gelu_tanh_approximate"),
++                ("spatial_merge_size", "spatial_merge_size"),
++                ("add_pre_mm_projector_layer_norm", "add_pre_mm_projector_layer_norm"),
++            ):
++                if old_name in multimodal:
++                    vision_config[new_name] = multimodal[old_name]
++                elif old_name in vision_config:
++                    vision_config[new_name] = vision_config.pop(old_name)
++            # Pixtral's VisionEncoderArgs requires these; ML5 stores the image
++            # size cap as `max_image_size` and the token id next to the encoder.
++            vision_config.setdefault("image_size", vision_config["max_image_size"])
++            vision_config.setdefault("image_token_id", multimodal["image_token_id"])
++        else:
++            vision_config = multimodal
+     else:
+         vision_config = config.pop("vision_encoder")
+
+     quant_config = config.get("quantization_config")
++    head_dtype = config.get("head_dtype")
++    arch = (
++        "MistralLarge5ForConditionalGeneration"
++        if is_ml5
++        else "PixtralForConditionalGeneration"
++    )
++    text_config_cls: type[PreTrainedConfig] = (
++        MistralLarge5Config if is_ml5 else PreTrainedConfig
++    )
+     config = {
+         "model_type": "pixtral",
+-        "architectures": ["PixtralForConditionalGeneration"],
+-        "text_config": PreTrainedConfig.from_dict(config),
++        "architectures": [arch],
++        "text_config": text_config_cls.from_dict(config),
+         "vision_config": PreTrainedConfig.from_dict(vision_config),
+     }
+     if quant_config:
+         config["quantization_config"] = quant_config
++    if head_dtype is not None:
++        config["head_dtype"] = head_dtype
+     return config
+
+ 
+@@ -205,10 +274,71 @@ def _remap_mistral_sliding_window(config: dict) -> dict:
+     return config
+
+ 
+-def _remap_mistral_quantization_args(config: dict) -> dict:
++def _is_ocp_mxfp8(quantization: dict[str, Any]) -> bool:
++    return (
++        quantization.get("qformat_weight") == "fp8_e4m3"
++        and quantization.get("qscheme_weight") == "BLOCK"
++        and (quantization.get("block_size_out"), quantization.get("block_size_in"))
++        == (1, 32)
++        and bool(quantization.get("use_ue8m0_for_qscales", False))
++    )
++
++
++def drop_trunk_quantization_without_scales(
++    config: dict[str, Any], param_names: Iterable[str]
++) -> bool:
++    """Treat a packed-MXFP4 checkpoint's trunk as BF16 when it stores no scales.
++
++    Some release checkpoints declare an MXFP8 trunk in `params.json` but store
++    the trunk in BF16: only their packed MXFP4 routed experts are quantized.
++    MXFP8 trunks always ship `qscale_weight` tensors, so their absence means the
++    `quantization` block does not describe the stored weights. Dropping it
++    selects the BF16-trunk path (`mistral_bf16_mxfp4_mxfp8_routed_experts`).
++
++    Returns:
++        Whether the `quantization` block was dropped.
++
++    """
++    if not (
++        (config.get("converted") or {}).get("PackMxfp4RoutedExperts")
++        and config.get("quantization")
++    ):
++        return False
++    names = list(param_names)
++    if not names or any(name.endswith("qscale_weight") for name in names):
++        return False
++    logger.warning_once(
++        "params.json declares a quantized trunk, but the checkpoint stores no "
++        "qscale_weight tensors: loading the trunk as BF16 with packed MXFP4 "
++        "routed experts."
++    )
++    config["quantization"] = None
++    return True
++
++
++def _remap_mistral_quantization_args(config: dict, *, is_dsa: bool = False) -> dict:
+     if config.get("quantization"):
+         quantization = config.pop("quantization", {})
+-        if quantization.get("qformat_weight") == "fp8_e4m3":
++        if _is_ocp_mxfp8(quantization):
++            if quantization.get("qformat_classif") is not None:
++                raise NotImplementedError(
++                    "MXFP8 checkpoints with a quantized output head are not supported"
++                )
++            excluded = ["*lm_head", "*output"]
++            if is_dsa and not quantization.get("quantize_indexer_q_projection", False):
++                excluded.append("*self_attn.indexer.wq_b")
++            modelopt_quantization: dict[str, Any] = {
++                "quant_algo": "MXFP8",
++                "kv_cache_quant_algo": None,
++                "exclude_modules": excluded,
++            }
++            if (config.get("converted") or {}).get("PackMxfp4RoutedExperts"):
++                modelopt_quantization["packed_mxfp4_routed_experts"] = True
++            config["quantization_config"] = {
++                "quant_method": "modelopt",
++                "quantization": modelopt_quantization,
++            }
++        elif quantization.get("qformat_weight") == "fp8_e4m3":
+             qscheme_act = quantization.get("qscheme_act")
+             qscheme_weight = quantization.get("qscheme_weight")
+             assert qscheme_act in ("NO_SCALES", "TENSOR", "BLOCK", None), (
+@@ -240,6 +370,16 @@ def _remap_mistral_quantization_args(config: dict) -> dict:
+             config["quantization_config"] = quantization
+         else:
+             raise ValueError(f"Found unknown quantization='{quantization}' in config")
++    elif (config.get("converted") or {}).get("PackMxfp4RoutedExperts"):
++        config["quantization_config"] = {
++            "quant_method": "mistral_bf16_mxfp4_mxfp8_routed_experts",
++            "quantization": {
++                "quant_algo": "MXFP8",
++                "kv_cache_quant_algo": None,
++                "exclude_modules": ["*lm_head", "*output"],
++                "packed_mxfp4_routed_experts": True,
++            },
++        }
+
+     return config
+
+@@ -347,6 +487,166 @@ def _remap_mistral_mla_args(config: dict) -> dict:
+     return config
+
+ 
++def _expand_ml5_layer_pattern(values: list[str], target_len: int) -> list[str]:
++    if len(values) == target_len:
++        return list(values)
++    if len(values) == 1:
++        return values * target_len
++    if target_len % len(values) == 0:
++        return values * (target_len // len(values))
++    raise ValueError(f"Cannot expand pattern of length {len(values)} to {target_len}")
++
++
++def _remap_mistral_large5_args(config: dict[str, Any]) -> dict[str, Any]:
++    """Map Mistral Large 5 params.json fields into vLLM-native config fields."""
++    # Consolidated ML5 checkpoints store BF16 weights alongside FP32 scales and
++    # router biases, causing generic safetensors dtype inference to pick FP32.
++    if config.get("dtype") in (torch.float32, "float32"):
++        config["dtype"] = "bfloat16"
++
++    # ML5 params.json states its context as `max_seq_len` and has no
++    # `max_position_embeddings`, which the generic remap defaults to 128000:
++    # serving the checkpoint's length then needs VLLM_ALLOW_LONG_MAX_MODEL_LEN.
++    config["max_position_embeddings"] = max(
++        config.get("max_position_embeddings") or 0,
++        config.get("max_seq_len") or 128_000,
++    )
++
++    gdp = config.pop("gdp")
++    wide_residual = config.pop("residual")["wide_residual"]
++    moe = config.pop("moe")
++
++    for name, value, required in (
++        ("layer_naming_convention", config.pop("layer_naming_convention"), "megatron"),
++        ("ffn_type", config.pop("ffn_type"), "squared_relu"),
++        ("nope", config.get("nope"), "nope"),
++        ("moe.shortcut_moe_pos1", moe.pop("shortcut_moe_pos1"), True),
++        ("moe.expert_latent_rms_norm", moe.pop("expert_latent_rms_norm"), True),
++    ):
++        if value != required:
++            raise ValueError(
++                f"MistralLarge5 expects {name}={required!r}, got {value!r}."
++            )
++
++    config["hidden_act"] = "clamped_relu2"
++    config["activation_tanh_clamp_scale"] = float(
++        config.pop("squared_relu_tanh_clamp_scale")
++    )
++
++    pattern = config["hybrid_layer_pattern"]
++    layer_types, ffn_layer_types = parse_hybrid_layer_pattern(pattern)
++    if len(pattern) != config["num_hidden_layers"]:
++        raise ValueError(
++            f"hybrid_layer_pattern={pattern!r} has {len(pattern)} sublayers, "
++            f"but n_layers={config['num_hidden_layers']}."
++        )
++    config["num_hidden_layers"] = len(layer_types)
++    config["layer_types"] = layer_types
++    config["ffn_layer_types"] = ffn_layer_types
++    config["first_k_dense_replace"] = next(
++        (idx for idx, ffn in enumerate(ffn_layer_types) if ffn == "moe"),
++        len(ffn_layer_types),
++    )
++
++    # GDP linear attention
++    decay = gdp.get("decay") or {
++        "activation": "softplus",
++        "lower_bound": gdp.get("decay_lower_bound"),
++    }
++    if (
++        gdp["n_v_heads"] != gdp["n_qk_heads"]
++        or gdp["output_gate"] != "mamba2"
++        or decay["activation"] != "softplus"
++    ):
++        raise ValueError(
++            "MistralLarge5 GDP requires n_qk_heads == n_v_heads, "
++            f"output_gate='mamba2', and softplus decay, got {gdp}."
++        )
++    config["linear_attention_type"] = "gdp"
++    config["linear_num_key_heads"] = gdp["n_qk_heads"]
++    config["linear_num_value_heads"] = gdp["n_v_heads"]
++    config["linear_key_head_dim"] = gdp["qk_head_dim"]
++    config["linear_value_head_dim"] = gdp["v_head_dim"]
++    config["linear_conv_kernel_dim"] = gdp["conv_kernel_size"]
++    config["linear_num_householder"] = gdp["num_householder"]
++    config["linear_decay_lower_bound"] = decay["lower_bound"]
++
++    # Wide residual
++    config["num_residual_streams"] = wide_residual["num_residuals"]
++    config["wide_residual_max_forget"] = float(wide_residual["retention"]["max_forget"])
++
++    # Latent shortcut MoE
++    config["n_routed_experts"] = moe["num_experts"]
++    config["num_experts_per_tok"] = moe["num_experts_per_tok"]
++    config["moe_intermediate_size"] = moe["expert_hidden_dim"]
++    config["moe_latent_size"] = moe["expert_latent_dim"]
++    config["n_shared_experts"] = moe.get("num_shared_experts", 1)
++    config["routed_scaling_factor"] = float(moe.get("routed_scale", 1.0))
++    config["n_group"] = moe.get("num_expert_groups", 1)
++    config["topk_group"] = moe.get("num_expert_groups_per_tok", 1)
++    config["use_load_balancing_bias"] = bool(moe.get("use_load_balancing_bias", True))
++    config["router_bias_space"] = moe.get("router_bias_space", "score")
++    renorm_strategy = moe.get("renorm_strategy", "NORMALIZED_SIGMOID")
++    config["scoring_func"] = (
++        "sigmoid" if renorm_strategy == "NORMALIZED_SIGMOID" else "softmax"
++    )
++    config["norm_topk_prob"] = renorm_strategy in (
++        "NORMALIZED_SIGMOID",
++        "WEIGHTS",
++    )
++
++    # DSA sparse MQA & indexer
++    dsa = config.pop("dsa", None)
++    if dsa and dsa.get("topk"):
++        config["index_topk"] = int(dsa["topk"])
++        config["index_n_heads"] = int(dsa["n_heads"])
++        config["index_head_dim"] = int(dsa["head_dim"])
++        config["indexer_norm_eps"] = float(dsa.get("norm_eps", 1e-6))
++        config["dsa_fp8_indexer"] = bool(dsa.get("fp8_indexer", True))
++        config["dsa_fp8_kv_cache"] = bool(dsa.get("fp8_kv_cache", False))
++        config["dsa_fp8_kv_cache_scale_floor"] = float(
++            dsa.get("fp8_kv_cache_scale_floor") or 0.0
++        )
++        config["dsa_fp8_indexer_k_amax_floor"] = float(
++            dsa.get("fp8_indexer_k_amax_floor") or 0.0
++        )
++        config["dsa_fp8_indexer_q_amax_floor"] = float(
++            dsa.get("fp8_indexer_q_amax_floor") or 0.0
++        )
++        config["indexer_ssmax_scaling"] = bool(dsa.get("ssmax_scaling", False))
++        config["index_kv_dtype"] = "fp8" if config["dsa_fp8_indexer"] else "bf16"
++        sharing_str = dsa.get("sharing")
++        if sharing_str is not None:
++            sublayer_sharing = _expand_ml5_layer_pattern(
++                sharing_str.split(","), len(pattern)
++            )
++            block_sharing = [
++                mode
++                for mode, ch in zip(sublayer_sharing, pattern, strict=True)
++                if ch in "M*"
++            ]
++            config["index_topk_pattern"] = [
++                {"full": "F", "shared": "S", "off": "D"}[mode] for mode in block_sharing
++            ]
++        else:
++            config["index_topk_pattern"] = [
++                "F" if lt == "full_attention" else "D" for lt in layer_types
++            ]
++
++    if config.pop("unemb_logits_in_fp32", False):
++        config["head_dtype"] = "float32"
++
++    mtp = config.pop("mtp", None)
++    if isinstance(mtp, dict) and mtp:
++        if mtp.get("index_share_for_mtp_iteration", False):
++            raise NotImplementedError(
++                "Mistral Large 5 MTP does not support index_share_for_mtp_iteration"
++            )
++        config["mtp_config"] = mtp
++    config["model_type"] = "mistral_large5"
++    return config
++
++
+ def _expand_layer_pattern(pattern: list[Any], num_layers: int) -> list[Any]:
+     assert pattern, "Per-layer patterns must not be empty."
+     return (pattern * math.ceil(num_layers / len(pattern)))[:num_layers]
+@@ -545,3 +845,95 @@ def get_mistral_large_4_dspark_config(
+         }
+     )
+     return config
++
++
++def get_mistral_large_5_mtp_config(text_config: Any) -> Any:
++    """Build the draft HF config for a Mistral Large 5 sequential MTP head."""
++    mtp = getattr(text_config, "mtp_config", None) or {}
++    if not mtp or mtp.get("dspark") is not None:
++        raise ValueError(
++            "Mistral Large 5 MTP requires a sequential `mtp` block in params.json"
++        )
++    norm_strategy = str(mtp.get("norm_strategy", "eagle"))
++    if norm_strategy not in ("eagle", "megatron"):
++        raise NotImplementedError(
++            f"Mistral Large 5 MTP does not support norm_strategy={norm_strategy!r}"
++        )
++    n_layers = int(mtp["n_layers"])
++    depth = int(mtp["depth"])
++    is_moe = bool(mtp.get("is_moe", False))
++
++    config = copy.deepcopy(text_config)
++    del config.mtp_config
++
++    for inherited_field in (
++        "hybrid_layer_pattern",
++        "residual_max_forget",
++        "index_topk",
++        "index_n_heads",
++        "index_head_dim",
++        "index_kv_dtype",
++        "index_topk_pattern",
++        "indexer_norm_eps",
++        "dsa_fp8_indexer",
++        "dsa_fp8_indexer_k_amax_floor",
++        "dsa_fp8_indexer_q_amax_floor",
++        "indexer_ssmax_scaling",
++    ):
++        if hasattr(config, inherited_field):
++            delattr(config, inherited_field)
++
++    updates: dict[str, Any] = {
++        "model_type": "mistral_large5_mtp",
++        "architectures": ["MistralLarge5MTP"],
++        "num_hidden_layers": n_layers,
++        # MistralLarge5MTP is a single shared sequential MTP module repeated
++        # num_speculative_tokens times; n_predict=1 keeps vLLM on the single-
++        # module sequential MTP path instead of MultiModuleMTPSpeculator.
++        "n_predict": 1,
++        "mtp_depth": depth,
++        "layer_types": ["full_attention"] * n_layers,
++        "ffn_layer_types": ["moe" if is_moe else "dense"] * n_layers,
++        "num_residual_streams": 1,
++        "latent_moe_shortcut": bool(mtp.get("shortcut_moe", False)),
++        "mtp_norm_strategy": norm_strategy,
++    }
++
++    dsa = mtp.get("dsa")
++    if isinstance(dsa, dict) and dsa.get("topk"):
++        if dsa.get("sharing") is not None:
++            raise ValueError(
++                "Invalid mtp.dsa draft config: mtp.dsa.sharing is not supported"
++            )
++        fp8_indexer = bool(dsa.get("fp8_indexer", True))
++        updates.update(
++            {
++                "index_topk": int(dsa["topk"]),
++                "index_n_heads": int(dsa["n_heads"]),
++                "index_head_dim": int(dsa["head_dim"]),
++                "indexer_norm_eps": float(dsa.get("norm_eps", 1e-6)),
++                "dsa_fp8_indexer": fp8_indexer,
++                "dsa_fp8_indexer_k_amax_floor": float(
++                    dsa.get("fp8_indexer_k_amax_floor") or 0.0
++                ),
++                "dsa_fp8_indexer_q_amax_floor": float(
++                    dsa.get("fp8_indexer_q_amax_floor") or 0.0
++                ),
++                "indexer_ssmax_scaling": bool(dsa.get("ssmax_scaling", False)),
++                "index_kv_dtype": "fp8" if fp8_indexer else "bf16",
++                "index_topk_pattern": ["F"] * n_layers,
++            }
++        )
++        if "fp8_kv_cache" in dsa:
++            updates["dsa_fp8_kv_cache"] = bool(dsa["fp8_kv_cache"])
++        if "fp8_kv_cache_scale_floor" in dsa:
++            updates["dsa_fp8_kv_cache_scale_floor"] = float(
++                dsa["fp8_kv_cache_scale_floor"] or 0.0
++            )
++    else:
++        for dsa_kv_field in ("dsa_fp8_kv_cache", "dsa_fp8_kv_cache_scale_floor"):
++            if hasattr(config, dsa_kv_field):
++                delattr(config, dsa_kv_field)
++
++    config.update(updates)
++    return config
+diff --git a/vllm/transformers_utils/processors/pixtral.py b/vllm/transformers_utils/processors/pixtral.py
+index 6602aac3efcf..153bf11cc054 100644
+--- a/vllm/transformers_utils/processors/pixtral.py
++++ b/vllm/transformers_utils/processors/pixtral.py
+@@ -2,7 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ import torch
+ from mistral_common.protocol.instruct.chunk import ImageChunk
+-from mistral_common.tokens.tokenizers.multimodal import ImageEncoder
++from mistral_common.tokens.tokenizers.image import ImageEncoder
+ from PIL import Image
+ from transformers import BatchFeature, ImageProcessingMixin, ProcessorMixin, TensorType
+ from transformers.image_transforms import to_pil_image
+@@ -13,7 +13,7 @@
+
+ class MistralCommonImageProcessor(ImageProcessingMixin):
+     """Provide a HF-compatible interface for
+-    `mistral_common.tokens.tokenizers.multimodal.ImageEncoder`.
++    `mistral_common.tokens.tokenizers.image.ImageEncoder`.
+     """
+
+     def __init__(self, mm_encoder: ImageEncoder) -> None:
+diff --git a/vllm/transformers_utils/processors/voxtral.py b/vllm/transformers_utils/processors/voxtral.py
+index ccf189b96a57..739896b03720 100644
+--- a/vllm/transformers_utils/processors/voxtral.py
++++ b/vllm/transformers_utils/processors/voxtral.py
+@@ -19,7 +19,7 @@
+
+ class MistralCommonFeatureExtractor(SequenceFeatureExtractor):
+     """Provide a HF-compatible interface for
+-    `mistral_common.tokens.tokenizers.multimodal.AudioEncoder`.
++    `mistral_common.tokens.tokenizers.audio.AudioEncoder`.
+     """
+
+     def __init__(self, audio_encoder: AudioEncoder) -> None:
+diff --git a/vllm/v1/worker/gpu/spec_decode/speculator_config.py b/vllm/v1/worker/gpu/spec_decode/speculator_config.py
+index 60d81154b759..aa4314829e1f 100644
+--- a/vllm/v1/worker/gpu/spec_decode/speculator_config.py
++++ b/vllm/v1/worker/gpu/spec_decode/speculator_config.py
+@@ -14,8 +14,11 @@
+ from collections.abc import Callable
+ from typing import TYPE_CHECKING, Any, ClassVar, final, get_args
+
++from vllm.logger import init_logger
+ from vllm.utils.import_utils import resolve_obj_by_qualname
+
++logger = init_logger(__name__)
++
+ # vllm.config imports this module, so it imports vllm.config lazily.
+ if TYPE_CHECKING:
+     from transformers import PreTrainedConfig
+@@ -296,13 +299,28 @@ def configure(cls, spec: "SpeculativeConfig") -> None:
+                 spec.target_parallel_config, spec.draft_decode_context_parallel_size
+             )
+         )
++        prev_draft_max_model_len = spec.draft_model_config.max_model_len
++        draft_max_model_len = prev_draft_max_model_len
++        # Size draft layers (e.g. the sparse indexer's logits and top-k
++        # buffers) for every position max_model_len lets the draft take.
++        if config_cls.shares_target_positions:
++            draft_max_model_len = config_cls(spec).max_model_len or target.max_model_len
+         spec.draft_model_config.max_model_len = (
+             SpeculativeConfig._maybe_override_draft_max_model_len(
+                 spec.max_model_len,
+-                spec.draft_model_config.max_model_len,
++                draft_max_model_len,
+                 target.max_model_len,
+             )
+         )
++        if (
++            spec.max_model_len is None
++            and spec.draft_model_config.max_model_len > prev_draft_max_model_len
++        ):
++            logger.info(
++                "Overriding draft model max model len from %d to %d",
++                prev_draft_max_model_len,
++                spec.draft_model_config.max_model_len,
++            )
+         # From the final draft config, so EP agrees with its expert count.
+         spec.draft_parallel_config = SpeculativeConfig.create_draft_parallel_config(
+             spec.target_parallel_config,

@@ -39,7 +39,7 @@ required_keys=(
 
 allowed_key() {
   case "$1" in
-    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -54,6 +54,12 @@ total=0
 errors=0
 
 expected_profiles=(
+  4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
+  4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
+  4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env
+  4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x210K-gpu-kv-text-only.env
+  4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
+  4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-2x180K-gpu-kv-text-only.env
   2xT10/inkling-2-mini/dflash2-fp8kv-1x262K-text-image.env
   2xT10/inkling-2-mini/dflash2-fp8kv-2x128K-text-image.env
   2xT10/inkling-2-mini/dflash2-fp8kv-2x176K-text-only.env
@@ -181,7 +187,7 @@ while IFS= read -r -d '' file; do
 
   kv=$(read_profile_value "$file" KV_CACHE_DTYPE)
   case "$kv" in
-    float16|fp8|nvfp4|nvfp4_ds_mla|turboquant_4bit_nc|turboquant_k8v4) ;;
+    float16|fp8|fp8_ds_mla|nvfp4|nvfp4_ds_mla|turboquant_4bit_nc|turboquant_k8v4) ;;
     auto|default|"")
       profile_error "$rel" "KV_CACHE_DTYPE must explicitly name the stored KV precision"
       ;;
@@ -220,6 +226,23 @@ while IFS= read -r -d '' file; do
   kv_mib=$(read_profile_value "$file" KV_CACHE_MIB)
   if [[ -n "$kv_mib" && ! "$kv_mib" =~ ^[1-9][0-9]*$ ]]; then
     profile_error "$rel" "KV_CACHE_MIB must be a positive integer when present"
+  fi
+  nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)
+  if [[ -n "$nemo_partition" ]]; then
+    if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != nemochonk ||
+          "$(read_profile_value "$file" NEMO_PARALLEL)" != pp4 ||
+          ! "$nemo_partition" =~ ^[1-9][0-9]?(,[1-9][0-9]?){3}$ ]]; then
+      profile_error "$rel" "NEMO_PP_LAYER_PARTITION requires four positive NemoChonk PP4 layer counts"
+    else
+      IFS=, read -r -a nemo_layers <<< "$nemo_partition"
+      nemo_total=0
+      for count in "${nemo_layers[@]}"; do
+        nemo_total=$((nemo_total + count))
+      done
+      if (( nemo_total != 40 )); then
+        profile_error "$rel" "NEMO_PP_LAYER_PARTITION must cover all 40 decoder blocks"
+      fi
+    fi
   fi
   flash_next_profile=0
   case "$rel" in
@@ -318,8 +341,8 @@ while IFS= read -r -d '' file; do
   fi
   case "$profile_name" in
     *fp16kv-*) [[ "$kv" == float16 ]] || profile_error "$rel" "fp16kv filename requires KV_CACHE_DTYPE=float16" ;;
-    dflash2-nvfp4kv-*) [[ "$kv" == nvfp4 ]] || profile_error "$rel" "nvfp4kv filename requires KV_CACHE_DTYPE=nvfp4" ;;
-    *fp8kv-*) [[ "$kv" == fp8 ]] || profile_error "$rel" "fp8kv filename requires KV_CACHE_DTYPE=fp8" ;;
+    dflash2-nvfp4kv-*|mtp[1-9]*-nvfp4kv-*|nomtp-nvfp4kv-*) [[ "$kv" == nvfp4 ]] || profile_error "$rel" "nvfp4kv filename requires KV_CACHE_DTYPE=nvfp4" ;;
+    *fp8kv-*) [[ "$kv" == fp8 || "$kv" == fp8_ds_mla ]] || profile_error "$rel" "fp8kv filename requires FP8 KV" ;;
     *tq4nc-*) [[ "$kv" == turboquant_4bit_nc ]] || profile_error "$rel" "tq4nc filename requires KV_CACHE_DTYPE=turboquant_4bit_nc" ;;
     *tqk8v4-*) [[ "$kv" == turboquant_k8v4 ]] || profile_error "$rel" "tqk8v4 filename requires KV_CACHE_DTYPE=turboquant_k8v4" ;;
   esac

@@ -75,7 +75,7 @@ def allocate_spill_cache(
         aligned = (size + alignment - 1) // alignment * alignment
         gpu_size = min(aligned, gpu_limit // alignment * alignment)
         cpu_size = aligned - gpu_size
-        if not gpu_size or cpu_size > cpu_limit:
+        if (gpu_limit > 0 and not gpu_size) or cpu_size > cpu_limit:
             raise ValueError("QSA KV spillover exceeds a placement budget after CUDA alignment")
         mapping = _Mapping(aligned, alignment)
         try:

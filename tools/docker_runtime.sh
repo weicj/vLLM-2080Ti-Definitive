@@ -103,6 +103,33 @@ docker_server_options() {
   if [[ "${QWEN_SM75_PREFER_HUMMING:-0}" == 1 ]]; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_PREFER_HUMMING=1)
   fi
+  if [[ "${MODEL_FAMILY:-}" == nemochonk ]]; then
+    DOCKER_RUNTIME_OPTIONS+=(
+      --env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+      --env VLLM_NEMO_FLASHINFER_PREFILL=1
+      --env VLLM_NEMO_FLASHQLA_PREFILL=1
+      --env VLLM_USE_BREAKABLE_CUDAGRAPH=1
+    )
+    if [[ -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_PP_LAYER_PARTITION=$NEMO_PP_LAYER_PARTITION")
+    fi
+  fi
+  if [[ "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_KV_GPU_MIB:-}" ]]; then
+    DOCKER_RUNTIME_OPTIONS+=(
+      --env "VLLM_NEMO_KV_GPU_MIB=$NEMO_KV_GPU_MIB"
+      --env "VLLM_NEMO_KV_CPU_MIB=$((KV_CACHE_MIB - NEMO_KV_GPU_MIB))"
+    )
+    if [[ "${PP_SIZE:-1}" == 4 ]]; then
+      # Host-backed PP4 can spend several minutes in a multimodal worker RPC
+      # while the vision encoder and pinned KV pages are active together.
+      DOCKER_RUNTIME_OPTIONS+=(
+        --env "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=${VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS:-600}"
+      )
+    fi
+  fi
+  if [[ "${MODEL_FAMILY:-}" == nemochonk && "${MESSAGE_TYPE:-}" == text+image ]]; then
+    DOCKER_RUNTIME_OPTIONS+=(--env VLLM_MAX_IMAGE_PIXELS=262144)
+  fi
   if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
     DOCKER_RUNTIME_OPTIONS+=(
       --env VLLM_QWEN4_NVFP4_KV=1
@@ -218,7 +245,7 @@ docker_server_options() {
     --env "CUDA_VISIBLE_DEVICES=$gpu_uuids"
     --env "HF_ENDPOINT=${HF_ACTIVE_ENDPOINT:-${HF_ENDPOINT:-$HF_OFFICIAL_ENDPOINT}}"
   )
-  cache_dir="$RUNTIME_ROOT/.cache/vllm-docker-cu130-$DOCKER_VLLM_VERSION"
+  cache_dir="$RUNTIME_ROOT/.cache/vllm-docker-${DOCKER_RUNTIME_IDENTITY##*-}-$DOCKER_VLLM_VERSION"
   mkdir -p -- "$cache_dir" || return 1
   docker_runtime_mount "$cache_dir" || return 1
   DOCKER_RUNTIME_OPTIONS+=(--env "XDG_CACHE_HOME=$cache_dir"

@@ -207,6 +207,7 @@ def image_card_text_correct(text: str) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-dir", required=True)
+    parser.add_argument("--tokenizer-mode", choices=("auto", "mistral"), default="auto")
     parser.add_argument("--served-name", required=True)
     parser.add_argument("--base-url", required=True)
     parser.add_argument(
@@ -243,7 +244,12 @@ def main() -> None:
     args = parser.parse_args()
 
     prepare_start = time.perf_counter()
-    tokenizer = AutoTokenizer.from_pretrained(args.model_dir, trust_remote_code=True)
+    if args.tokenizer_mode == "mistral":
+        from vllm.tokenizers.mistral import MistralTokenizer
+
+        tokenizer = MistralTokenizer.from_pretrained(args.model_dir)
+    else:
+        tokenizer = AutoTokenizer.from_pretrained(args.model_dir, trust_remote_code=True)
     is_image = args.endpoint == "chat-image"
     if args.pure_filler and args.endpoint != "completions":
         raise SystemExit("--pure-filler is only valid with --endpoint completions")
