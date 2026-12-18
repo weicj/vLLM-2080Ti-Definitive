@@ -21,6 +21,11 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 运行时基座，镜像 digest 固定于 [PROJECT_RELEASE.env](PROJECT_RELEASE.env)。
 [上游提交](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
 
+发布后的镜像恢复构建当前只发布已经验证过的 NemoChonk `nemo-runtime` 阶段。
+Qwen4、DeepSeek V4.1 和 Flash Next 的旧阶段仍保留在 Dockerfile 中，相关补丁
+正在针对这个 nightly 基线重新整理。在新的补丁镜像发布前，这些路线请继续使用
+v0.3.5-post8 镜像。
+
 仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。

@@ -127,7 +127,7 @@ FROM scratch AS marlin-sources
 ADD --checksum=sha256:d34df355804b31cb1f7d0aaadc7bbded1df2cece1427c6f43c1fee9ebadec0af \
     https://codeload.github.com/vllm-project/vllm/tar.gz/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca /vllm.tar.gz
 
-FROM nemo-runtime
+FROM nemo-runtime AS legacy-runtime
 LABEL io.github.weicj.vllm.gguf-plugin-source="https://github.com/vllm-project/vllm-gguf-plugin/tree/497542d12327a67f806345438238ea702cadd824"
 RUN --mount=type=bind,from=gguf-wheel,source=/wheels,target=/wheels \
     --mount=type=bind,source=docker/sm75/qwen-flash,target=/flash-next \
@@ -204,3 +204,9 @@ RUN --mount=type=bind,from=marlin-sources,source=/vllm.tar.gz,target=/vllm.tar.g
     install -m 0644 "$work/LICENSE" /usr/share/doc/vllm-sm75/marlin-upstream-LICENSE; \
     python3 -c 'from vllm_sm75_marlin import nvfp4_moe_gemm'; \
     rm -rf "$work"
+
+# v0.3.6 publishes the nightly NemoChonk runtime while the legacy Qwen4,
+# DeepSeek V4.1, and Flash Next layers are being re-rolled against the same
+# upstream baseline. Keep the legacy chain in a named stage without making
+# the default release image depend on stale patches.
+FROM nemo-runtime
