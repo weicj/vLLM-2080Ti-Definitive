@@ -86,7 +86,7 @@ RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
     tar -xf /nemo-sources/vllm.tar.gz -C "$site" --strip-components=1 \
         "$src/vllm/models/mistral/mistral_large5" \
         "$src/vllm/models/mistral/common/layer_pattern.py"; \
-    for name in upstream sm75 mtp host-kv prefill fp8 pipeline nvfp4 vision; do \
+    for name in upstream sm75 mtp host-kv prefill fp8 pipeline nvfp4 vision draft-head humming-overlap; do \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "/nemo/$name.patch"; \
     done; \
     install -m 0644 /nemo/sm75_prefill.py "$site/vllm/models/mistral/mistral_large5/nvidia/"; \

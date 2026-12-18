@@ -1,0 +1,119 @@
+--- a/vllm/models/mistral/mistral_large5/nvidia/mtp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mtp.py
+@@ -14,11 +14,16 @@
+
+ from vllm.compilation.decorators import support_torch_compile
+ from vllm.config import VllmConfig
++from vllm.config.quantization import QuantizationConfigArgs
+ from vllm.forward_context import get_forward_context
++from vllm.logger import init_logger
+ from vllm.model_executor.layers.attention.attention import unified_kv_cache_update
+ from vllm.model_executor.layers.layernorm import RMSNorm
+ from vllm.model_executor.layers.linear import RowParallelLinear
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
++from vllm.model_executor.layers.quantization.online.lm_head import (
++    quantized_lm_head_copy,
++)
+ from vllm.model_executor.model_loader.utils import configure_quant_config
+ from vllm.model_executor.models.interfaces import (
+     MultiModalEmbeddings,
+@@ -45,6 +50,9 @@
+     MistralSparseMQAAttention,
+ )
+ from vllm.platforms import current_platform
++from vllm.v1.worker.gpu.sample.greedy_argmax import greedy_argmax
++
++logger = init_logger(__name__)
+
+ _MTP_LAYER_WEIGHT = re.compile(r"^mtp_layers\.(\d+)\.(.+)$")
+
+@@ -363,6 +371,7 @@
+             vllm_config.quant_config = target_quant_config
+
+         self.lm_head: nn.Module | None = None
++        self.packed_lm_head: nn.Module | None = None
+         indexer = self.model.layers[str(layer_offset)].self_attn.indexer
+         self.supports_context_kv_only = (
+             draft_hf_config.num_hidden_layers == 1
+@@ -450,6 +459,46 @@
+         assert self.lm_head is not None
+         return self.logits_processor(self.lm_head, hidden_states)
+
++    def prepare_packed_lm_head(self) -> None:
++        assert self.lm_head is not None
++        processor = self.logits_processor
++        if (
++            os.getenv("VLLM_NEMO_MTP_PACKED_HEAD") != "1"
++            or not current_platform.is_device_capability(75)
++            or self.lm_head.tp_size != 1
++            or getattr(self.lm_head, "weight", None) is None
++            or self.lm_head.weight.dtype != torch.float16
++            or processor.soft_cap is not None
++            or processor.scale != 1.0
++        ):
++            return
++        spec = QuantizationConfigArgs(lm_head="int4_per_group_32_asym").lm_head
++        try:
++            self.packed_lm_head = quantized_lm_head_copy(self.lm_head, spec)
++        except torch.OutOfMemoryError:
++            logger.warning(
++                "Insufficient GPU memory to pack the NemoChonk MTP head. "
++                "Using the original draft head."
++            )
++
++    def get_top_tokens(self, hidden_states: torch.Tensor) -> torch.Tensor:
++        assert self.lm_head is not None
++        if self.packed_lm_head is None:
++            return self.logits_processor.get_top_tokens(self.lm_head, hidden_states)
++
++        # Scan the full vocabulary through the packed head, then rescore
++        # the strongest candidates with the original head weights.
++        packed = self.packed_lm_head
++        logits = packed.quant_method.apply(packed, hidden_states)
++        logits = logits[..., :self.logits_processor.org_vocab_size]
++        try:
++            top_k = int(os.getenv("VLLM_NEMO_MTP_PACKED_HEAD_TOPK", "8"))
++        except ValueError:
++            top_k = 8
++        top_k = max(1, min(top_k, 32))
++        candidates = logits.topk(top_k, dim=-1).indices.sort(dim=-1).values
++        scores = torch.bmm(
++            self.lm_head.weight[candidates],
++            hidden_states.unsqueeze(-1),
++            out_dtype=self.logits_processor.head_dtype,
++        ).squeeze(-1)
++        return candidates.gather(1, greedy_argmax(scores).unsqueeze(1)).squeeze(1)
++
+     def is_checkpoint_tensor_used(self, name: str) -> bool:
+         return name.startswith("mtp_")
+
+--- a/vllm/v1/worker/gpu/spec_decode/mtp/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/mtp/speculator.py
+@@ -18,6 +18,10 @@
+         target_attn_layer_names: set[str],
+     ) -> nn.Module:
+         draft_model = load_eagle_model(target_model, self.vllm_config)
++        if self.use_local_argmax_reduction and hasattr(
++            draft_model, "prepare_packed_lm_head"
++        ):
++            draft_model.prepare_packed_lm_head()
+         if hasattr(draft_model.model, "set_prefill_rows"):
+             # bind before capture; replay reads the indices updated in place
+             # by prepare_prefill_inputs, including rejected and padded rows.
+--- a/vllm/model_executor/layers/logits_processor.py	2026-12-19 01:52:01.677212613 +0800
++++ b/vllm/model_executor/layers/logits_processor.py	2026-12-19 01:52:15.379152535 +0800
+@@ -155,9 +155,11 @@
+         if not isinstance(
+             lm_head.quant_method, (UnquantizedEmbeddingMethod, UnquantizedLinearMethod)
+         ):
+-            raise ValueError(
+-                "A head_dtype different from the model dtype is only "
+-                "supported for an unquantized lm_head."
++            # Quantized heads select their accumulation and output dtype in the
++            # quantization method. Let that method handle the projection when
++            # an fp32 head is requested by the model configuration.
++            return lm_head.quant_method.apply(
++                lm_head, hidden_states, bias=embedding_bias
+             )
+         if (
+             self.head_dtype == torch.float32

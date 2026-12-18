@@ -1,0 +1,239 @@
+--- a/vllm/model_executor/layers/fused_moe/modular_kernel.py
++++ b/vllm/model_executor/layers/fused_moe/modular_kernel.py
+@@ -1,7 +1,9 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ from abc import ABC, abstractmethod
+-from collections.abc import Callable
++from collections.abc import Callable, Iterator
++from contextlib import contextmanager
++from contextvars import ContextVar
+ from dataclasses import dataclass
+ from enum import Enum
+ from math import prod
+@@ -47,6 +49,19 @@
+ )
+ from vllm.v1.worker.workspace import current_workspace_manager
+ 
++_private_workspace = ContextVar("fused_moe_private_workspace", default=False)
++
++
++@contextmanager
++def use_private_moe_workspace() -> Iterator[None]:
++    """Keep the routed MoE's scratch independent of concurrent GPU work."""
++    token = _private_workspace.set(True)
++    try:
++        yield
++    finally:
++        _private_workspace.reset(token)
++
++
+ if TYPE_CHECKING:
+     pass
+ 
+@@ -1392,10 +1407,18 @@
+             fused_out = _resize_cache(common_workspace, fused_out_shape)
+             return workspace13, workspace2, fused_out, False
+ 
+-        common_workspace, workspace2 = current_workspace_manager().get_simultaneous(
+-            ((max_shape_size,), workspace_dtype),
+-            (workspace2_shape, workspace_dtype),
+-        )
++        if _private_workspace.get():
++            common_workspace = torch.empty(
++                (max_shape_size,), dtype=workspace_dtype, device=device
++            )
++            workspace2 = torch.empty(
++                workspace2_shape, dtype=workspace_dtype, device=device
++            )
++        else:
++            common_workspace, workspace2 = current_workspace_manager().get_simultaneous(
++                ((max_shape_size,), workspace_dtype),
++                (workspace2_shape, workspace_dtype),
++            )
+         workspace13 = _resize_cache(common_workspace, workspace13_shape)
+         if fused_out_alias is None:
+             fused_out = _resize_cache(common_workspace, fused_out_shape)
+--- a/vllm/models/mistral/mistral_large5/nvidia/model.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/model.py
+@@ -465,6 +465,8 @@
+                 local = None
+         reduce_update = self.fuse_wide_ar and not sp_residual
+         overlap = self.routed_moe_overlap
++        if overlap is not None and not overlap.supports_rows(num_tokens):
++            overlap = None
+ 
+         def reads_for(reads: tuple[WideRead, ...]) -> tuple[WideRead, ...]:
+             if gather is None:
+--- a/vllm/models/mistral/mistral_large5/nvidia/routed_moe_overlap.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/routed_moe_overlap.py
+@@ -48,6 +48,7 @@
+ import json
+ import os
+ from collections.abc import Callable
++from contextlib import nullcontext
+ from dataclasses import dataclass
+ from pathlib import Path
+ from typing import Any, Self
+@@ -63,6 +64,10 @@
+ from vllm.forward_context import get_forward_context
+ from vllm.logger import init_logger
+ from vllm.model_executor.layers.fused_moe import MoERunner
++from vllm.model_executor.layers.fused_moe.experts.fused_humming_moe import (
++    HummingIndexedExperts,
++)
++from vllm.model_executor.layers.fused_moe.modular_kernel import use_private_moe_workspace
+ from vllm.models.mistral.mistral_large5.nvidia.cute_dsl_moe import override_clc
+ from vllm.models.mistral.mistral_large5.nvidia.flashinfer_cutedsl_mxfp4_moe import (
+     FlashInferCuteDSLMxfp4Experts,
+@@ -114,7 +119,17 @@
+ 
+ 
+ CONFIGS_DIR = Path(__file__).with_name("routed_moe_overlap_configs")
+-_SUPPORTED_EXPERTS = (FlashInferCuteDSLMxfp4Experts,)
++_SUPPORTED_EXPERTS = (FlashInferCuteDSLMxfp4Experts, HummingIndexedExperts)
++_SM75_MAX_VERIFY_ROWS = 4
++
++
++def _sm75_humming_overlap_enabled() -> bool:
++    return (
++        os.getenv("VLLM_NEMO_SM75_HUMMING_OVERLAP") == "1"
++        and current_platform.is_cuda()
++        and current_platform.is_device_capability(75)
++        and get_tensor_model_parallel_world_size() == 1
++    )
+ 
+ 
+ def _config_device_name() -> str:
+@@ -140,7 +155,10 @@
+     """The policy for a routed experts class and MoE shape on this GPU, or None
+     to run single-stream.
+ 
+-    Only FlashInfer's CuTe-DSL experts can share the GPU with the mixer: they
++    SM75 Humming is restricted to small, single-TP FULL decode graphs and
++    allocates private scratch while it runs beside the mixer.
++
++    FlashInfer's CuTe-DSL experts can share the GPU with the mixer: they
+     write only the output that the modular kernel allocates (their scratch is
+     FlashInfer's, each layer's own CuteDslMoEWrapper's, which one block at a
+     time uses: its join comes before the next block's fork), while other
+@@ -152,6 +170,14 @@
+     `VLLM_MISTRAL_ROUTED_MOE_OVERLAP_CONFIG_DIR` if set (or directly if it
+     points to a JSON file), else `routed_moe_overlap_configs/`. Missing configs
+     disable overlap with a warning."""
++    if experts_cls is HummingIndexedExperts:
++        if not _sm75_humming_overlap_enabled():
++            return None
++        return _OverlapPolicy(
++            side_all_reduce_max_tokens=0,
++            green_min_tokens=_SM75_MAX_VERIFY_ROWS + 1,
++            clc_min_tokens=_SM75_MAX_VERIFY_ROWS + 1,
++        )
+     if experts_cls not in _SUPPORTED_EXPERTS:
+         return None
+     # FlashInfer's swap-AB CuTe-DSL MoE can hang when its idle gather warps
+@@ -376,6 +402,9 @@
+         latent_size: int,
+     ) -> None:
+         self.runner = runner
++        self.sm75_humming = (
++            getattr(runner._quant_method, "experts_cls", None) is HummingIndexedExperts
++        )
+         self.policy = policy
+         self.side_stream = side_stream
+         self.name = name
+@@ -402,6 +431,9 @@
+         self.keep: tuple[torch.Tensor, ...] = ()
+         self.checked_experts = False
+ 
++    def supports_rows(self, num_tokens: int) -> bool:
++        return not self.sm75_humming or num_tokens <= _SM75_MAX_VERIFY_ROWS
++
+     @property
+     def runs_side_all_reduce(self) -> bool:
+         """Whether the block uses the side-epilogue structure: unreduced shared experts,
+@@ -429,12 +461,16 @@
+             if experts_cls not in _SUPPORTED_EXPERTS:
+                 logger.info_once(
+                     "Routed MoE side stream not used: the routed experts are %s, not "
+-                    "FlashInfer's CuTe-DSL experts.",
++                    "a supported experts backend.",
+                     experts_name,
+                 )
+             return None
++        sm75_humming = experts_cls is HummingIndexedExperts
++        has_full_graphs = compilation_config.cudagraph_mode.has_full_cudagraphs()
++        if sm75_humming and not has_full_graphs:
++            return None
+         if (
+-            not compilation_config.cudagraph_mode.has_full_cudagraphs()
++            not has_full_graphs
+             or get_tensor_model_parallel_world_size() == 1
+         ):
+             # The side epilogue runs in FULL graphs only, to overlap the routed
+@@ -452,8 +488,9 @@
+         # Read at forward time; the runner asserts that its kernel does not
+         # reduce the output either.
+         runner.moe_config.skip_final_all_reduce = True
+-        _install_main_stream_priority()
+-        _install_node_priorities()
++        if not sm75_humming:
++            _install_main_stream_priority()
++            _install_node_priorities()
+         name = f"{prefix}.routed_moe_overlap"
+         if name in compilation_config.static_forward_context:
+             raise ValueError(f"Duplicate layer name: {name}")
+@@ -478,7 +515,7 @@
+         self.fork_stream = self.side_stream
+         if _captures_whole_forward():
+             num_tokens = shortcut.shape[0]
+-            if self.policy.runs_green_side_stream(num_tokens):
++            if not self.sm75_humming and self.policy.runs_green_side_stream(num_tokens):
+                 assert self.policy.green_sm_count is not None
+                 self.fork_stream = _green_side_stream(
+                     shortcut.device.index, self.policy.green_sm_count
+@@ -486,6 +523,8 @@
+             self._launch(
+                 shortcut, True, num_tokens <= self.policy.side_all_reduce_max_tokens
+             )
++        elif self.sm75_humming:
++            self.deferred = True
+         elif not torch.cuda.is_current_stream_capturing():
+             self._launch(shortcut, False, False)
+         else:
+@@ -524,7 +563,12 @@
+         stream would run: no two all-reduces ever run at once."""
+         if stage == 1 and self.deferred:
+             self.deferred = False
+-            self._launch(shortcut, False, False)
++            if self.sm75_humming:
++                routed_input, router_logits = self.prologue(shortcut, self.quantized)
++                self.pending = self.runner(routed_input, router_logits)
++                self.fork_stream = current_stream()
++            else:
++                self._launch(shortcut, False, False)
+         if stage == 2 and self.deferred_side_epilogue:
+             self.deferred_side_epilogue = False
+             assert self.pending is not None, f"{self.name}: side epilogue, no fork"
+@@ -558,7 +602,10 @@
+             self.fork_stream.wait_event(self.fork_event)
+             if side_prologue:
+                 routed_input, router_logits = self.prologue(shortcut, self.quantized)
+-            with override_clc(self.policy.forces_clc(routed_input.shape[0])):
++            workspace = (
++                use_private_moe_workspace() if self.sm75_humming else nullcontext()
++            )
++            with workspace, override_clc(self.policy.forces_clc(routed_input.shape[0])):
+                 self.pending = self.runner(routed_input, router_logits)
+             if side_epilogue:
+                 # Waits for the mixer's all-reduce: `late_fork` stage 2.
+@@ -580,7 +627,8 @@
+         )
+         output = self.pending
+         assert output is not None, f"{self.name}: join without a fork"
+-        current_stream().wait_event(self.join_event)
++        if not self.sm75_humming or self.fork_stream is not current_stream():
++            current_stream().wait_event(self.join_event)
+         self.pending = None
+         self.keep = ()
+         self.quantized = None
