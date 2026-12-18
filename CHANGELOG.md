@@ -2,6 +2,13 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## Unreleased
+
+- Makes the post-release v0.3.6 image recovery build stop at the validated
+  NemoChonk nightly runtime. Keeps the legacy Qwen4, DeepSeek V4.1, and Flash
+  Next stages out of the default image until their patch layers are re-rolled
+  against vLLM `0.36.0rc1.dev217`.
+
 ## v0.3.6
 
 - Moves the runtime and test baseline to the official vLLM nightly

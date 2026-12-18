@@ -22,6 +22,12 @@ Version `v0.3.6` targets the official vLLM nightly `0.36.0rc1.dev217` with
 CUDA 13.2, pinned by image digest in [PROJECT_RELEASE.env](PROJECT_RELEASE.env).
 [Upstream commit](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
 
+The post-release image recovery build currently publishes the validated
+NemoChonk `nemo-runtime` stage. The legacy Qwen4, DeepSeek V4.1, and Flash Next
+stages remain in the Dockerfile while their patch layers are re-rolled against
+this nightly baseline. Use the v0.3.5-post8 image for those routes until the
+re-rolled image is published.
+
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
 and hardware profiles.
 
