@@ -9,7 +9,7 @@
 
      # quant param config
      input_scale_group_size: int = 0
-@@ -368,7 +370,13 @@
+@@ -350,7 +352,13 @@
          has_e0m3_operand = dtypes.float4e0m3 in (self.a_dtype, self.b_dtype)
          if self.sm_version // 10 in (10, 11) and self.use_block_scaled_mma and has_e0m3_operand:
              assert self.mma_scale_group_size == 16, "E0M3 UMMA requires scale group size 16"
@@ -26,7 +26,7 @@
              assert self.input_scale_group_size == self.weight_scale_group_size
 --- a/humming/kernel/humming.py
 +++ b/humming/kernel/humming.py
-@@ -608,6 +608,9 @@
+@@ -611,6 +611,9 @@
              assert self.warp_shape[2] == self.block_shape[2], (
                  "batch-invariant kernels require warp_shape_k == block_shape_k"
              )
@@ -85,9 +85,9 @@
 @@ -216,7 +237,7 @@
 
      if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && kHasBias && !kIsF16Accum) {
-       regs_half2[0] = fma_f162(regs_half2[0], cs_half2[col], bias_half2[col]);
+       regs_half2[0] = __hfma2(regs_half2[0], cs_half2[col], bias_half2[col]);
 -    } else if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale) {
 +    } else if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && !kUseF32Nvfp4ChannelScale) {
-       regs_half2[0] = mul_f162(regs_half2[0], cs_half2[col]);
+       regs_half2[0] = __hmul2(regs_half2[0], cs_half2[col]);
      } else if constexpr (kHasBias && !kIsF16Accum) {
-       regs_half2[0] = add_f162(regs_half2[0], bias_half2[col]);
+       regs_half2[0] = __hadd2(regs_half2[0], bias_half2[col]);

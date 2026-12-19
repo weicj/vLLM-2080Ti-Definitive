@@ -17,6 +17,7 @@ source "$PROJECT_RELEASE_FILE"
 REQUESTED_VLLM_DOCKER_IMAGE=${VLLM_DOCKER_IMAGE:-}
 # shellcheck source=tools/docker_runtime.sh
 source "$MANAGER_ROOT/tools/docker_runtime.sh"
+DEFAULT_VLLM_DOCKER_IMAGE=$VLLM_DOCKER_IMAGE
 RUNTIME_ROOT=${RUNTIME_ROOT:-"$MANAGER_ROOT"}
 PROFILE_DIR=${PROFILE_DIR:-"$MANAGER_ROOT/profiles"}
 TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
@@ -515,6 +516,8 @@ current_cudagraph_capture_label() {
   elif [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     local query_len=$(($(effective_speculative_tokens) + 1))
     printf 'PIECEWISE (%s tokens per request, up to %s requests)\n' "$query_len" "$MAX_NUM_SEQS"
+  elif [[ "${MODEL_FAMILY:-}" == muse_glimmer && "$(effective_speculative_method)" == dflash ]]; then
+    printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
   elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$MODE" == fast ]]; then
     printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
   elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
@@ -558,6 +561,8 @@ spec_graph_policy_label() {
     printf 'custom'
   elif [[ "$MODE" == safe ]]; then
     printf 'eager'
+  elif [[ "${MODEL_FAMILY:-}" == muse_glimmer && "$(effective_speculative_method)" == dflash ]]; then
+    printf 'FULL_DECODE_ONLY'
   elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     printf 'FULL_AND_PIECEWISE'
@@ -4967,6 +4972,8 @@ if "deepseek_v41" in normalized or "deepseekv41" in normalized:
     print("deepseek_v41")
 elif "mistral_large5" in normalized or "mistrallarge5" in normalized:
     print("nemochonk")
+elif "muse_glimmer" in normalized or "museglimmer" in normalized:
+    print("muse_glimmer")
 elif "qwen4_moe" in normalized or "qwen4moe" in normalized:
     print("qwen4_moe")
 elif "qwen4" in normalized:
@@ -5004,6 +5011,7 @@ guess_model_family() {
     *gemma*) echo gemma4 ;;
     *inkling-2*|*inkling2*) echo inkling2 ;;
     *nemochonk*) echo nemochonk ;;
+    *muse-glimmer*|*muse_glimmer*|*museglimmer*) echo muse_glimmer ;;
     *deepseek*v4.1*|*deepseek*v41*) echo deepseek_v41 ;;
     *) echo qwen ;;
   esac
@@ -5413,6 +5421,9 @@ build_args() {
       VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
     fi
   fi
+  if [[ "$MODEL_FAMILY" == muse_glimmer && -n "${KV_CACHE_MIB:-}" ]]; then
+    VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
+  fi
   QWEN_SM75_PREFER_HUMMING=0
   if qwen_sm75_prefers_humming; then
     QWEN_SM75_PREFER_HUMMING=1
@@ -5474,6 +5485,7 @@ build_args() {
     fi
   fi
   if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == inkling2 ||
+        "${MODEL_FAMILY:-}" == muse_glimmer ||
         ( "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 ) ]] ||
      is_qwen4_t10_dcp2_static_kv_profile ||
      { [[ -z "${KV_DISK_CACHE_DIR:-}" ]] && is_docker_tp4_t10_qwen_profile; }; then
@@ -5616,7 +5628,8 @@ else:
     VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"use_breakable_cudagraph\":true,\"cudagraph_mode\":\"PIECEWISE\",\"cudagraph_capture_sizes\":[$sizes]}")
   elif [[ "$MODEL_FAMILY" == qwen4_moe && "$MODE" == fast ]]; then
     VLLM_ARGS+=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY"}')
-  elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "${MODE:-fast}" == fast ]]; then
+  elif [[ "$MODEL_FAMILY" == muse_glimmer && "$spec_method" == dflash && "${ENFORCE_EAGER:-0}" != 1 ]] ||
+       [[ -n "${FLASH_NEXT_ROUTE:-}" && "${MODE:-fast}" == fast ]]; then
     local sizes
     sizes=$(seq -s, 1 "$MAX_NUM_SEQS")
     VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"cudagraph_mode\":\"FULL_DECODE_ONLY\",\"decode_cudagraph_capture_request_sizes\":[$sizes]}")
@@ -6288,9 +6301,8 @@ maybe_run_startup_performance_test() {
 }
 
 select_model_runtime_image() {
-  if [[ -n "$REQUESTED_VLLM_DOCKER_IMAGE" ]]; then
-    VLLM_DOCKER_IMAGE=$REQUESTED_VLLM_DOCKER_IMAGE
-  elif [[ "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_DOCKER_IMAGE:-}" ]]; then
+  VLLM_DOCKER_IMAGE=$DEFAULT_VLLM_DOCKER_IMAGE
+  if [[ -z "$REQUESTED_VLLM_DOCKER_IMAGE" && "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_DOCKER_IMAGE:-}" ]]; then
     VLLM_DOCKER_IMAGE=$NEMO_DOCKER_IMAGE
   fi
 }
@@ -6762,6 +6774,11 @@ prepare_runtime_defaults() {
   TP_SIZE=${TP_SIZE:-$(gpu_device_count "$GPU_DEVICES")}
   if [[ "$MODEL_FAMILY" != deepseek_v41 ]]; then
     QUANTIZATION=${QUANTIZATION:-$(guess_quantization "$MODEL_DIR")}
+  fi
+  if [[ "$MODEL_FAMILY" == muse_glimmer && -n "${KV_CACHE_MIB:-}" &&
+        ! "$KV_CACHE_MIB" =~ ^[1-9][0-9]{0,6}$ ]]; then
+    echo "ERROR: KV_CACHE_MIB must be a positive integer." >&2
+    return 1
   fi
   MAX_MODEL_LEN=${MAX_MODEL_LEN:-$(default_context_tokens)}
   GPU_UTIL=${GPU_UTIL:-$(default_gpu_util)}
@@ -7379,7 +7396,8 @@ run_start_flow() {
   print_review
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
     if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ||
-          "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == nemochonk ]]; then
+          "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == nemochonk ||
+          "$MODEL_FAMILY" == muse_glimmer ]]; then
       local host_arg=127.0.0.1
       [[ "$SERVICE_SCOPE" == lan ]] && host_arg=0.0.0.0
       build_args "$host_arg"

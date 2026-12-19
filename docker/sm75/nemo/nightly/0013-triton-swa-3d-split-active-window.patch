@@ -1,0 +1,122 @@
+# Based on cghgoe’s vLLM-2080Ti-Definitive PR #291.
+# Spread the pruned SWA tiles across Split-KV segments.
+# This targets underutilization on SM75 and applies to this Triton
+# backend once the sequence exceeds the sliding window.
+--- a/vllm/v1/attention/ops/triton_attention_helpers.py
++++ b/vllm/v1/attention/ops/triton_attention_helpers.py
+@@ -197,6 +197,7 @@
+     mm_prefix_range_ptr=None,
+     seq_idx=0,
+     segm_base_tile_or_0=0,
++    NUM_PRUNED_SEGMENTS: tl.constexpr = 0,
+ ):
+     """Compute the tile-loop bounds `(loop_lo, loop_hi)` and the
+     derived `max_seq_prefix_len` used for per-tile masking.
+@@ -306,9 +307,14 @@
+         tile_end = tl.minimum((last_allowed_key // TILE_SIZE) + 1, num_tiles)
+
+     if IS_3D:
+-        segm_lo = segm_base_tile_or_0 + segm_idx_or_0 * tiles_per_segment_or_0
+-        loop_lo = max(segm_lo, tile_start)
+-        loop_hi = min(segm_lo + tiles_per_segment_or_0, tile_end)
++        if NUM_PRUNED_SEGMENTS > 0 and seq_len > SLIDING_WINDOW:
++            active_tiles = tl.maximum(0, tile_end - tile_start)
++            loop_lo = tile_start + segm_idx_or_0 * active_tiles // NUM_PRUNED_SEGMENTS
++            loop_hi = tile_start + (segm_idx_or_0 + 1) * active_tiles // NUM_PRUNED_SEGMENTS
++        else:
++            segm_lo = segm_base_tile_or_0 + segm_idx_or_0 * tiles_per_segment_or_0
++            loop_lo = max(segm_lo, tile_start)
++            loop_hi = min(segm_lo + tiles_per_segment_or_0, tile_end)
+     else:
+         loop_lo = tile_start
+         loop_hi = tile_end
+--- a/vllm/v1/attention/ops/triton_unified_attention.py
++++ b/vllm/v1/attention/ops/triton_unified_attention.py
+@@ -411,6 +411,7 @@
+     # window. Enabled by the launcher for plain causal sliding windows only;
+     # ``reduce_segments`` must be launched with the same value.
+     WINDOW_SEGMENTS: tl.constexpr = False,
++    PRUNED_SEGMENTS: tl.constexpr = False,
+     # Per-token-head K/V alignment and offset of V from K (kv_tile_alignment).
+     v_cache_delta: tl.int64 = 0,
+     K_ALIGN: tl.constexpr = 1,
+@@ -471,6 +472,8 @@
+         segm_base_tile, tiles_per_segment, num_active_segments = split_k_segment_layout(
+             seq_len, NUM_SEGMENTS_PER_SEQ, SLIDING_WINDOW, TILE_SIZE, WINDOW_SEGMENTS
+         )
++        if PRUNED_SEGMENTS and seq_len > SLIDING_WINDOW:
++            num_active_segments = NUM_SEGMENTS_PER_SEQ
+         if segm_idx >= num_active_segments:
+             return
+     else:
+@@ -571,6 +574,7 @@
+         mm_prefix_range_ptr,
+         seq_idx,
+         segm_base_tile_or_0=segm_base_tile,
++        NUM_PRUNED_SEGMENTS=NUM_SEGMENTS_PER_SEQ if PRUNED_SEGMENTS else 0,
+     )
+
+     # iterate through tiles (now limited to the sliding window range)
+@@ -879,6 +883,7 @@
+     # Must match the WINDOW_SEGMENTS / SLIDING_WINDOW the segments were
+     # produced with (see kernel_unified_attention).
+     WINDOW_SEGMENTS: tl.constexpr = False,
++    PRUNED_SEGMENTS: tl.constexpr = False,
+     SLIDING_WINDOW: tl.constexpr = 0,
+ ):
+     query_token_idx = tl.program_id(0)
+@@ -903,6 +908,8 @@
+     )
+
+     # create masks for subsequent loads
++    if PRUNED_SEGMENTS and seq_len > SLIDING_WINDOW:
++        act_num_segments = NUM_SEGMENTS_PER_SEQ
+     segm_mask = tl.arange(0, NUM_SEGMENTS_PER_SEQ) < tl.full(
+         [NUM_SEGMENTS_PER_SEQ], act_num_segments, dtype=tl.int32
+     )
+@@ -937,7 +944,7 @@
+     )
+     segm_output = tl.load(
+         segm_output_ptr + segm_output_offset,
+-        mask=segm_mask[:, None] & dim_mask[None, :],
++        mask=valid_segment[:, None] & dim_mask[None, :],
+         other=0.0,
+     )
+     segm_output *= segment_scale[:, None]
+@@ -1449,6 +1456,19 @@
+         and not use_rswa
+     )
+
++    # SM75 can also distribute the pruned tiles for multi-token verification
++    # and window-clamped multimodal attention, where the tile span varies by Q block.
++    pruned_segments = (
++        use_3d
++        and window_aware_segments
++        and not window_segments
++        and sliding_window_val > 0
++        and not use_rswa
++        and (not use_mm_prefix or mm_prefix_clamp_sliding_window)
++        and current_platform.is_cuda()
++        and current_platform.is_device_capability(75)
++    )
++
+     # The kernel signature is the same for 2D and 3D — only the launch
+     # grid + a handful of constexpr toggles differ.  Per-token-head scale
+     # caches and their strides are passed as ``None`` when the
+@@ -1588,6 +1608,7 @@
+         USE_TD_QO=use_td_qo,
+         MM_PREFIX_CLAMP_SW=mm_prefix_clamp_sliding_window,
+         WINDOW_SEGMENTS=window_segments,
++        PRUNED_SEGMENTS=pruned_segments,
+         v_cache_delta=v_cache_delta,
+         K_ALIGN=k_align,
+         V_ALIGN=v_align,
+@@ -1614,6 +1635,7 @@
+             BLOCK_Q=BLOCK_Q,
+             NUM_SEGMENTS_PER_SEQ=num_par_softmax_segments,
+             WINDOW_SEGMENTS=window_segments,
+-            SLIDING_WINDOW=sliding_window_val if window_segments else 0,
++            PRUNED_SEGMENTS=pruned_segments,
++            SLIDING_WINDOW=sliding_window_val if window_segments or pruned_segments else 0,
+             USE_FP8=output_scale is not None,
+         )

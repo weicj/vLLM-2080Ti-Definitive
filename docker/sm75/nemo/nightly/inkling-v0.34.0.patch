@@ -1,0 +1,469 @@
+--- a/vllm/distributed/device_communicators/custom_all_reduce.py
++++ b/vllm/distributed/device_communicators/custom_all_reduce.py
+@@ -518,6 +518,9 @@
+             return False
+         if inp.dtype not in (torch.float32, torch.float16, torch.bfloat16):
+             return False
++        # The CUDA custom kernel is compiled without BF16 support on SM75.
++        if inp.dtype == torch.bfloat16 and current_platform.is_device_capability(75):
++            return False
+         inp_size = inp.numel() * inp.element_size()
+         # custom allreduce requires input byte size to be multiples of 16
+         if inp_size % 16 != 0:
+--- a/vllm/entrypoints/openai/responses/protocol.py
++++ b/vllm/entrypoints/openai/responses/protocol.py
+@@ -775,6 +775,9 @@
+     _grammar_from_parser: bool = PrivateAttr(default=False)
+     """CAUTION: Should only be set by the parser's adjust_request."""
+
++    _parser_bad_words: list[str] | None = PrivateAttr(default=None)
++    """Output tokens blocked by the model parser for this request."""
++
+     _parser_structured_outputs: StructuredOutputsParams | None = PrivateAttr(
+         default=None
+     )
+@@ -903,6 +906,7 @@
+             ),
+             structured_outputs=self.extract_structured_outputs(),
+             logit_bias=self.logit_bias,
++            bad_words=self._parser_bad_words,
+             thinking_token_budget=self.thinking_token_budget,
+             extra_args=extra_args,
+             skip_clone=True,  # Created fresh per request, safe to skip clone
+--- a/vllm/models/inkling2/nvidia/dspark.py
++++ b/vllm/models/inkling2/nvidia/dspark.py
+@@ -30,6 +30,7 @@
+ from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend
+
+ from ..configs import Inkling2DSparkConfig
++from ..speculator_config import Inkling2DSparkSpeculatorConfig
+ from .ops.dspark import (
+     add_softcap,
+     markov_gate,
+@@ -420,8 +421,7 @@
+ class Inkling2DSparkModel(nn.Module):
+     """DSpark draft for Inkling2; plugged in by `Inkling2DSparkSpeculator`."""
+
+-    # Selected by init_speculator from the draft model_type, not this attribute.
+-    speculator_config_class = None
++    speculator_config_class = Inkling2DSparkSpeculatorConfig
+     allow_patterns_overrides = ["mtp.safetensors"]
+     has_own_embed_tokens = False
+     has_own_lm_head = False
+--- a/vllm/models/inkling2/nvidia/model.py
++++ b/vllm/models/inkling2/nvidia/model.py
+@@ -830,30 +830,7 @@
+         if missing := params.keys() - loaded:
+             raise ValueError(f"Missing checkpoint tensors: {sorted(missing)}")
+         to_turing_gemm_dtype(self.lm_head.weight)
+-        _run_post_load_hooks(self)
+         return loaded
+
+
+-def _run_post_load_hooks(model: nn.Module) -> None:
+-    """Upstream `finalize_model_weights`: each module's own no-argument
+-    `process_weights_after_loading`, after all of its submodules. The fork's
+-    loader runs only the attention-layer hooks (with a dtype), so those are
+-    left to it."""
+-    from vllm.model_executor.layers.attention import is_deferred_attention_layer
+-
+-    seen: set[nn.Module] = set()
+-
+-    def children_first(module: nn.Module) -> Iterable[nn.Module]:
+-        for child in module.children():
+-            if child not in seen:
+-                seen.add(child)
+-                yield from children_first(child)
+-        yield module
+-
+-    for module in children_first(model):
+-        hook = getattr(module, "process_weights_after_loading", None)
+-        if callable(hook) and not is_deferred_attention_layer(module):
+-            hook()
+-
+-
+ __all__ = ["Inkling2ForConditionalGeneration"]
+--- /dev/null
++++ b/vllm/models/inkling2/nvidia/ops/gemv.py
+@@ -0,0 +1,113 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Low-M BF16 tensor-core projections for SM120/SM121."""
++
++import torch
++
++from vllm.platforms import current_platform
++from vllm.triton_utils import tl, triton
++
++MAX_M = 16
++_BN, _BK = 32, 256
++
++
++@triton.jit
++def _gemv_kernel(
++    X,
++    W,
++    B,
++    Y,
++    M,
++    N,
++    K,
++    SX,
++    SW,
++    SY,
++    HAS_BIAS: tl.constexpr,
++    BN: tl.constexpr,
++    BK: tl.constexpr,
++    MP: tl.constexpr,
++):
++    pid = tl.program_id(0)
++    cols = pid * BN + tl.arange(0, BN)
++    rows = tl.arange(0, MP)
++    acc = tl.zeros((MP, BN), tl.float32)
++    for k0 in range(0, K, BK):
++        ks = k0 + tl.arange(0, BK)
++        w = tl.load(
++            W + cols[None, :].to(tl.int64) * SW + ks[:, None],
++            (cols[None, :] < N) & (ks[:, None] < K),
++            other=0,
++        )
++        x = tl.load(
++            X + rows[:, None] * SX + ks[None, :],
++            (rows[:, None] < M) & (ks[None, :] < K),
++            other=0,
++        )
++        acc += tl.dot(x, w)
++    if HAS_BIAS:
++        acc += tl.load(B + cols, cols < N, other=0).to(tl.float32)[None, :]
++    tl.store(
++        Y + rows[:, None] * SY + cols[None, :],
++        acc.to(Y.dtype.element_ty),
++        (rows[:, None] < M) & (cols[None, :] < N),
++    )
++
++
++def sm12x_bf16_gemv(
++    x: torch.Tensor,
++    weight: torch.Tensor,
++    bias: torch.Tensor | None = None,
++    out_dtype: torch.dtype | None = None,
++    out: torch.Tensor | None = None,
++) -> torch.Tensor:
++    lead = x.shape[:-1]
++    x2 = x.reshape(-1, x.shape[-1])
++    m, k = x2.shape
++    assert m <= MAX_M
++    n = weight.shape[0]
++    if out is None:
++        out = torch.empty((m, n), device=x.device, dtype=out_dtype or x.dtype)
++    if m:
++        _gemv_kernel[(triton.cdiv(n, _BN),)](
++            x2,
++            weight,
++            bias,
++            out,
++            m,
++            n,
++            k,
++            x2.stride(0),
++            weight.stride(0),
++            out.stride(0),
++            HAS_BIAS=bias is not None,
++            BN=_BN,
++            BK=_BK,
++            MP=16,
++            num_warps=4,
++        )
++    return out.view(*lead, n)
++
++
++def use_sm12x_bf16_gemv(
++    x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None = None
++) -> bool:
++    return (
++        x.is_cuda
++        and weight.device == x.device
++        and x.dtype == weight.dtype == torch.bfloat16
++        and x.ndim >= 2
++        and weight.ndim == 2
++        and x.shape[-1] == weight.shape[1]
++        and x.stride(-1) == weight.stride(-1) == 1
++        and 0 < x.numel() // x.shape[-1] <= MAX_M
++        and (
++            bias is None
++            or (
++                bias.dtype == torch.bfloat16
++                and bias.device == x.device
++                and bias.stride(0) == 1
++            )
++        )
++        and current_platform.is_device_capability_family(120)
++    )
+--- a/vllm/models/inkling2/processing.py
++++ b/vllm/models/inkling2/processing.py
+@@ -2,7 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Inkling2 image preprocessing and vLLM multimodal processing.
+
+-The checkpoint's chat template emits `<|content_image|><|unused_200054|>` per
++The vLLM Inkling renderer emits `<|content_image|>` per
+ image. The processor replaces that pair with `<|content_image|>` followed by
+ `rows * cols` copies of `IMAGE_PAD_ID`; only the pad positions receive vision
+ embeddings.
+@@ -21,7 +21,7 @@
+ from PIL import Image
+ from transformers.feature_extraction_utils import BatchFeature
+
+-from vllm.config.multimodal import MMDummyOptions as MultiModalDummyOptions
++from vllm.config.multimodal import MultiModalDummyOptions
+ from vllm.inputs import MultiModalDataDict
+ from vllm.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItems
+ from vllm.multimodal.media import MediaWithBytes
+@@ -45,8 +45,8 @@
+ IMAGE_PLACEHOLDER = "<|content_image|>"
+ # <|unused_200054|>: one per decoder image token, overwritten by embeddings.
+ IMAGE_PAD_ID = 200054
+-# What the chat template emits per image.
+-IMAGE_TARGET = [IMAGE_MARKER_ID, IMAGE_PAD_ID]
++# What the vLLM Inkling renderer emits per image.
++IMAGE_TARGET = [IMAGE_MARKER_ID]
+
+ PATCH_SIZE = 40
+ # Dummy (profiling) images are at most this many pixels per side.
+@@ -167,19 +167,6 @@
+     def get_dummy_text(self, mm_counts: Mapping[str, int]) -> str:
+         return IMAGE_PLACEHOLDER * mm_counts.get("image", 0)
+
+-    def get_dummy_processor_inputs(
+-        self,
+-        seq_len: int,
+-        mm_counts: Mapping[str, int],
+-        mm_options: Mapping[str, MultiModalDummyOptions],
+-    ) -> ProcessorInputs:
+-        # Build marker ids directly: the tokenizer may not parse special text.
+-        mm_data = self.get_dummy_mm_data(seq_len, mm_counts, mm_options)
+-        return ProcessorInputs(
+-            prompt=IMAGE_TARGET * mm_counts.get("image", 0),
+-            mm_data_items=self.info.parse_mm_data(mm_data, validate=False),
+-        )
+-
+     def get_dummy_mm_data(
+         self,
+         seq_len: int,
+@@ -202,12 +189,25 @@
+     # Prompts arrive as token ids and the update target is a single token id.
+     requires_tokenizer = False
+
++    def get_dummy_inputs(
++        self,
++        seq_len: int,
++        mm_counts: Mapping[str, int],
++        mm_options: Mapping[str, MultiModalDummyOptions],
++    ) -> ProcessorInputs:
++        # Build marker ids directly: the tokenizer may not parse special text.
++        mm_data = self.dummy_inputs.get_dummy_mm_data(seq_len, mm_counts, mm_options)
++        return ProcessorInputs(
++            prompt=IMAGE_TARGET * mm_counts.get("image", 0),
++            mm_data_items=self.info.parse_mm_data(mm_data, validate=False),
++        )
++
+     def _apply_hf_processor_main(
+         self,
+         mm_items: MultiModalDataItems,
+-        hf_processor_mm_kwargs: Mapping[str, object],
++        hf_kwargs: Mapping[str, object],
+     ) -> BatchFeature:
+-        _, passthrough_data = self._get_hf_mm_data(mm_items)
++        _, _, passthrough_data = self._get_hf_mm_inputs(mm_items, hf_kwargs)
+         processed = BatchFeature(dict(passthrough_data))
+         images = mm_items.get("image")
+         if isinstance(images, ImageProcessorItems) and images.get_count():
+--- a/vllm/v1/worker/gpu_worker.py
++++ b/vllm/v1/worker/gpu_worker.py
+@@ -533,7 +533,12 @@
+             # cached later (e.g. main_stream) are the one the model runs on.
+             current_stream()
+
+-            current_platform.check_if_supports_dtype(self.model_config.dtype)
++            inkling_on_sm75 = (
++                current_platform.is_device_capability(75)
++                and self.model_config.hf_config.model_type in ("inkling2", "inkling2_loop")
++            )
++            if not inkling_on_sm75:
++                current_platform.check_if_supports_dtype(self.model_config.dtype)
+
+             # Initialize the distributed environment BEFORE taking
+             # memory snapshot
+--- a/vllm/models/inkling2/nvidia/ops/attention_sm90.py
++++ b/vllm/models/inkling2/nvidia/ops/attention_sm90.py
+@@ -447,16 +447,22 @@
+ def _efficient_attn(q_chunk, k, v, bias, scale):
+     """q/k/v are `(tokens, heads, dim)` / `(keys, heads, dim)` fp16.
+     Returns fp32 output `(tokens, heads, dim)` and lse `(heads, tokens)`."""
++    tokens, num_heads, _ = q_chunk.shape
++    num_kv_heads = k.shape[1]
++    group = num_heads // num_kv_heads
++    # CUTLASS accepts stride-zero batch views. Put the GQA query groups on
++    # that axis so a long prefix needs one copy of each KV head.
++    q = q_chunk.unflatten(1, (num_kv_heads, group)).permute(2, 1, 0, 3)
++    k = k.transpose(0, 1).unsqueeze(0).expand(group, -1, -1, -1)
++    v = v.transpose(0, 1).unsqueeze(0).expand(group, -1, -1, -1)
++    if bias is not None:
++        bias = bias[0].unflatten(0, (num_kv_heads, group)).transpose(0, 1)
+     out, lse = torch.ops.aten._scaled_dot_product_efficient_attention(
+-        q_chunk.transpose(0, 1).unsqueeze(0),
+-        k.transpose(0, 1).unsqueeze(0),
+-        v.transpose(0, 1).unsqueeze(0),
+-        bias,
+-        True,
+-        scale=scale,
++        q, k, v, bias, True, scale=scale
+     )[:2]
+-    tokens = q_chunk.shape[0]
+-    return out[0, :, :tokens].transpose(0, 1).contiguous(), lse[0, :, :tokens]
++    out = out.permute(2, 1, 0, 3).flatten(1, 2).contiguous()
++    lse = lse[..., :tokens].transpose(0, 1).flatten(0, 1)
++    return out, lse
+
+
+ def _merge_lse(o_a, lse_a, o_b, lse_b):
+@@ -495,29 +501,32 @@
+     chunk: int = 512,
+ ) -> None:
+     """`rel_attention` `MODE_OUT_LSE` for pre-SM80 GPUs, where Triton emits
+-    no MMA. K/V are gathered once per request. Full layers split off keys
+-    farther than `rel_extent` only once that prefix is at least 4096 long:
++    no MMA. Gather the active local window and tile the full-attention
++    prefix to bound the temporary FP16 K/V on long prompts. Full layers
++    split off keys farther than `rel_extent` once the prefix is 4096 long:
+     on shorter prompts the second launch costs more than the dense bias.
+     `query_lens` / `seq_lens` are the host copies of the requests' lengths
+     (exact without speculative decoding)."""
+     num_heads, head_dim = q.shape[1:]
+-    page, num_kv_heads = key_cache.shape[1:3]
+-    group = num_heads // num_kv_heads
++    page = key_cache.shape[1]
+     extent = rel_logits.shape[2] - 256
+     assert rel_logits.stride(1) == rel_logits.shape[2] and rel_logits.stride(2) == 1
+     # E4M3 gathers cast in PyTorch; the hardware cvt is sm_89 only.
+     keys_flat = key_cache.flatten(0, 1)
+     values_flat = value_cache.flatten(0, 1)
+     q_start = 0
+-    # One extra alignment quantum: a chunk's padded key span can extend
+-    # seven past `seqlen_k`.
++    # Limit the FP16 gather independently of the prompt length.
++    max_prefix_tile = 16_384
++
++    def gather_kv(table, start, stop, seq_len):
++        # The relative-bias kernel masks padding after the last real key.
++        idx = torch.arange(start, stop, device=q.device).clamp(max=seq_len - 1)
++        slots = table[idx // page].long() * page + idx % page
++        return keys_flat[slots].to(torch.float16), values_flat[slots].to(torch.float16)
++
+     for req, (q_len, seqlen_k) in enumerate(zip(query_lens, seq_lens)):
+         past = seqlen_k - q_len
+-        n_pad = (seqlen_k + 15) // 8 * 8
+-        idx = torch.arange(n_pad, device=q.device).clamp(max=seqlen_k - 1)
+-        slots = block_table[req, idx // page].long() * page + idx % page
+-        k_all = keys_flat[slots].to(torch.float16).repeat_interleave(group, dim=1)
+-        v_all = values_flat[slots].to(torch.float16).repeat_interleave(group, dim=1)
++        table = block_table[req]
+         for c0 in range(0, q_len, chunk):
+             c1 = min(c0 + chunk, q_len)
+             k_hi = past + c1
+@@ -534,10 +543,15 @@
+                     k_lo, far_hi = 0, 0
+             qc = q[q_start + c0 : q_start + c1].to(torch.float16)
+             o_far = lse_far = None
+-            if far_hi:
+-                o_far, lse_far = _efficient_attn(
+-                    qc, k_all[:far_hi], v_all[:far_hi], None, softmax_scale
+-                )
++            for p0 in range(0, far_hi, max_prefix_tile):
++                p1 = min(p0 + max_prefix_tile, far_hi)
++                k, v = gather_kv(table, p0, p1, seqlen_k)
++                o_tile, lse_tile = _efficient_attn(qc, k, v, None, softmax_scale)
++                if o_far is None:
++                    o_far, lse_far = o_tile, lse_tile
++                else:
++                    o_far, lse_far = _merge_lse(o_far, lse_far, o_tile, lse_tile)
++                del k, v
+             num_keys = (k_hi - k_lo + 7) // 8 * 8
+             bias = q.new_empty((1, num_heads, c1 - c0, num_keys), dtype=torch.float16)
+             _rel_bias_kernel[(triton.cdiv(c1 - c0, 64), num_heads, triton.cdiv(num_keys, 64))](
+@@ -557,13 +571,9 @@
+                 BLOCK_M=64,
+                 BLOCK_N=64,
+             )
+-            o_near, lse_near = _efficient_attn(
+-                qc,
+-                k_all[k_lo : k_lo + num_keys],
+-                v_all[k_lo : k_lo + num_keys],
+-                bias,
+-                softmax_scale,
+-            )
++            k, v = gather_kv(table, k_lo, k_lo + num_keys, seqlen_k)
++            o_near, lse_near = _efficient_attn(qc, k, v, bias, softmax_scale)
++            del k, v
+             if o_far is None:
+                 o, chunk_lse = o_near, lse_near
+             else:
+--- a/vllm/renderers/inkling.py
++++ b/vllm/renderers/inkling.py
+@@ -156,8 +156,12 @@
+                     tools=kwargs.get("tools"),
+                     tool_choice=params.tool_choice,
+                     parallel_tool_calls=params.parallel_tool_calls,
+-                    reasoning_effort=_resolve_inkling2_reasoning_effort(
+-                        kwargs.get("reasoning_effort")
++                    reasoning_effort=(
++                        0.0
++                        if kwargs.get("enable_thinking") is False
++                        else _resolve_inkling2_reasoning_effort(
++                            kwargs.get("reasoning_effort")
++                        )
+                     ),
+                     continue_final_message=bool(kwargs.get("continue_final_message")),
+                 )
+--- a/vllm/parser/inkling.py
++++ b/vllm/parser/inkling.py
+@@ -273,6 +273,11 @@
+         # Its prompts end between messages: the model opens its own turn.
+         vocab = self.vocab
+         self._is_inkling2 = CONTENT_XML in vocab and CONTENT_AUDIO_INPUT not in vocab
++        template_kwargs = kwargs.get("chat_template_kwargs") or {}
++        self._thinking_disabled = (
++            template_kwargs.get("enable_thinking") is False
++            or template_kwargs.get("reasoning_effort") == "none"
++        )
+
+     def adjust_request(
+         self, request: ChatCompletionRequest | ResponsesRequest
+@@ -286,6 +291,14 @@
+         request = super().adjust_request(request)
+         if not self._is_inkling2:
+             return request
++        if self._thinking_disabled:
++            # Effort zero conditions the model but can still emit a thinking
++            # block. Mask its opening token so the answer has the full budget.
++            if isinstance(request, ChatCompletionRequest):
++                if CONTENT_THINKING not in request.bad_words:
++                    request.bad_words = [*request.bad_words, CONTENT_THINKING]
++            else:
++                request._parser_bad_words = [CONTENT_THINKING]
+         structured_outputs = request.extract_structured_outputs()
+         if structured_outputs is None or (
+             structured_outputs.json is None and not structured_outputs.json_object
+--- a/vllm/models/inkling2/speculator_config.py
++++ b/vllm/models/inkling2/speculator_config.py
+@@ -13,8 +13,8 @@
+     speculator_class = "vllm.models.inkling2.speculator.Inkling2DSparkSpeculator"
+
+     @classmethod
+-    def adapt_draft_model_config(cls, spec: "SpeculativeConfig") -> None:
+-        super().adapt_draft_model_config(spec)
++    def apply_options(cls, spec: "SpeculativeConfig") -> None:
++        super().apply_options(spec)
+         if current_platform.is_device_capability_family(120):
+             # The target's clipped, unit-scale FP8 cache does not describe the
+             # draft's unnormalized values. Keep the draft cache in BF16.

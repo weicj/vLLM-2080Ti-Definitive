@@ -1,0 +1,34 @@
+# Adapt upstream vLLM #72450 to the KV cache group interface.
+# https://github.com/vllm-project/vllm/pull/72450
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -471,11 +471,18 @@
+         self.need_mamba_block_aligned_split = (
+             self.has_mamba_layers and self.cache_config.enable_prefix_caching
+         )
+-        mamba_params = [
+-            group.manager_config.params
++        mamba_groups = [
++            group
+             for group in kv_cache_config.kv_cache_groups
+             if isinstance(group.manager_config.params, MambaManager.Params)
+         ]
++        mamba_params = [group.manager_config.params for group in mamba_groups]
++        # The attention page size can differ from the recurrent block size.
++        self.mamba_block_size = (
++            lcm(*(group.block_size for group in mamba_groups))
++            if mamba_groups
++            else self.cache_config.block_size
++        )
+         self.prefill_chunk_alignment = max(
+             (p.prefill_chunk_alignment for p in mamba_params), default=1
+         )
+@@ -673,7 +680,7 @@
+         if start >= prefill_end:
+             return num_new_tokens
+
+-        block_size = self.cache_config.block_size
++        block_size = self.mamba_block_size
+         ckpt_block_size = (
+             self.hash_block_size if self.mamba_partial_cache_hit else self.block_size
+         )
