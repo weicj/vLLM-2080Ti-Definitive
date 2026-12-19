@@ -68,7 +68,9 @@ RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
     install -m 0644 /inkling-sources/upstream/speculator_config.py "$site/vllm/models/inkling2/"; \
     tar -xOf /inkling-sources/community.tar.gz "$community/LICENSE" > "$authors/inkling-sm75-LICENSE"; \
     install -m 0644 /inkling-sources/upstream/LICENSE "$authors/inkling-upstream-LICENSE"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /inkling-patches/inkling-v0.34.0.patch; \
+    # Keep the parser patch exact. Fuzzy matching previously inserted the
+    # thinking flags into count_reasoning_tokens and broke every Qwen4 launch.
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-v0.34.0.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /inkling-patches/inkling-dflash2.patch; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /inkling-sources/humming_kernels-*.whl; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /humming-nvfp4-gemm2.patch; \
