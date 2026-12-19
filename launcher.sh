@@ -511,6 +511,8 @@ current_cudagraph_capture_label() {
   elif [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     local query_len=$(($(effective_speculative_tokens) + 1))
     printf 'PIECEWISE (%s tokens per request, up to %s requests)\n' "$query_len" "$MAX_NUM_SEQS"
+  elif [[ "${MODEL_FAMILY:-}" == muse_glimmer ]]; then
+    printf 'FULL_DECODE_ONLY (1 request)\n'
   elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$MODE" == fast ]]; then
     printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
   elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
@@ -527,7 +529,8 @@ docker_default_cudagraph_mode() {
   local tokens=${1:-$(effective_speculative_tokens)}
   local method=${2:-$(effective_speculative_method)}
 
-  if [[ "$MODE" == fast && ( -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == qwen4_moe ) ]]; then
+  if [[ "${MODEL_FAMILY:-}" == muse_glimmer ||
+        ( "$MODE" == fast && ( -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == qwen4_moe ) ) ]]; then
     printf 'FULL_DECODE_ONLY'
   elif [[ "$MODE" == normal ]]; then
     if [[ "$tokens" -gt 0 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
@@ -1756,6 +1759,7 @@ profile_family_dir() {
   fi
   case "${MODEL_FAMILY:-}" in
     gemma*) echo gemma31b ;;
+    muse_glimmer) echo muse-glimmer-1.5-30b ;;
     qwen4_moe) echo qwen4-35b-a3b ;;
     qwen4) echo qwen38-flash-next ;;
     qwen35moe)
@@ -1891,6 +1895,8 @@ apply_family_reasoning_defaults() {
   fi
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     REASONING_PARSER=qwen4
+  elif [[ "$MODEL_FAMILY" == muse_glimmer ]]; then
+    REASONING_PARSER=muse_glimmer
   elif default_qwen_reasoning_parser_applies; then
     case "${REASONING_PARSER:-}" in
       qwen4|mistral) REASONING_PARSER="" ;;
@@ -1903,7 +1909,8 @@ apply_family_reasoning_defaults() {
     REASONING_PARSER=inkling
   elif [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
     REASONING_PARSER=deepseek_v41
-  elif [[ "${REASONING_PARSER:-}" == qwen3 || "${REASONING_PARSER:-}" == inkling ||
+  elif [[ "${REASONING_PARSER:-}" == muse_glimmer ||
+          "${REASONING_PARSER:-}" == qwen3 || "${REASONING_PARSER:-}" == inkling ||
           "${REASONING_PARSER:-}" == deepseek_v41 || "${REASONING_PARSER:-}" == qwen4 ||
           "${REASONING_PARSER:-}" == mistral ]]; then
     REASONING_PARSER=""
@@ -4961,6 +4968,8 @@ if "deepseek_v41" in normalized or "deepseekv41" in normalized:
     print("deepseek_v41")
 elif "mistral_large5" in normalized or "mistrallarge5" in normalized:
     print("nemochonk")
+elif "muse_glimmer" in normalized or "museglimmer" in normalized:
+    print("muse_glimmer")
 elif "qwen4_moe" in normalized or "qwen4moe" in normalized:
     print("qwen4_moe")
 elif "qwen4" in normalized:
@@ -5377,6 +5386,9 @@ build_args() {
     --max-num-batched-tokens "$MAX_BATCHED_TOKENS"
   )
 
+  if [[ "$MODEL_FAMILY" == muse_glimmer ]]; then
+    VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
+  fi
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then
     VLLM_ARGS+=(--tokenizer-mode mistral --config-format mistral --load-format mistral
       --moe-backend humming --linear-backend humming --no-enable-extensible-kv-cache
@@ -5596,6 +5608,8 @@ else:
   local cudagraph_mode
   if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     VLLM_ARGS+=(--compilation-config "$COMPILATION_CONFIG_JSON")
+  elif [[ "$MODEL_FAMILY" == muse_glimmer ]]; then
+    VLLM_ARGS+=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1]}')
   elif [[ "$MODEL_FAMILY" == nemochonk && ( "$spec_method" == mtp ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     local prefill_sizes decode_sizes
@@ -5668,6 +5682,10 @@ start_server_process() {
 server_command_summary() {
   flash_next_docker_entrypoint
   printf '%q ' "$VLLM_DOCKER_COMMAND" run --network host
+  if [[ "$MODEL_FAMILY" == muse_glimmer ]]; then
+    muse_runtime_options
+    printf '%q ' "${MUSE_RUNTIME_OPTIONS[@]}" --env "VLLM_KV_CACHE_LAYOUT=$VLLM_KV_CACHE_LAYOUT"
+  fi
   if [[ "$MODEL_FAMILY" == nemochonk && -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
     printf '%q ' --env "VLLM_PP_LAYER_PARTITION=$NEMO_PP_LAYER_PARTITION"
   fi
@@ -6761,6 +6779,32 @@ prepare_runtime_defaults() {
     echo "ERROR: TP_SIZE and PP_SIZE must be positive integers." >&2
     return 1
   fi
+  if [[ "$MODEL_FAMILY" == muse_glimmer ]]; then
+    if [[ "$detected_model_family" != muse_glimmer || "$TP_SIZE" != 2 ||
+          "$effective_pp_size" != 1 || "$MAX_NUM_SEQS" != 1 ||
+          "$QUANTIZATION" != modelopt_mixed || "${KV_CACHE_DTYPE:-}" != float16 ||
+          "${VLLM_KV_CACHE_LAYOUT:-}" != BLNHC || "${MESSAGE_TYPE:-}" != text-only ||
+          ! "${KV_CACHE_MIB:-}" =~ ^[1-9][0-9]{0,5}$ ]]; then
+      echo "ERROR: select the Muse Glimmer NVFP4 text-only TP2 profile with FP16 KV." >&2
+      return 1
+    fi
+    case "${SM75_MUSE_LONG_QK:-off}" in
+      off|fp16|fp32) ;;
+      *) echo "ERROR: SM75_MUSE_LONG_QK must be off, fp32 or fp16." >&2; return 1 ;;
+    esac
+    case "${SM75_MUSE_SWA_TAIL:-0}" in
+      0|1) ;;
+      *) echo "ERROR: SM75_MUSE_SWA_TAIL must be 0 or 1." >&2; return 1 ;;
+    esac
+    if [[ "${NCCL_P2P_DISABLE:-0}" == 1 || "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 ||
+          "${SPECULATIVE_DRAFT_TP_SIZE:-2}" != 2 || "$MAX_MODEL_LEN" -gt 262144 ]]; then
+      echo "ERROR: Muse TP2 requires P2P, DCP1, draft TP2 and context <= 262144." >&2
+      return 1
+    fi
+    VLLM_DOCKER_IMAGE=$MUSE_RUNTIME_IMAGE
+  else
+    VLLM_DOCKER_IMAGE=$DEFAULT_RUNTIME_IMAGE
+  fi
   selected_gpu_count=$(gpu_device_count "$GPU_DEVICES")
   if (( selected_gpu_count != TP_SIZE * effective_pp_size )); then
     echo "ERROR: selected GPU count ($selected_gpu_count) must equal TP_SIZE x PP_SIZE ($TP_SIZE x $effective_pp_size)." >&2
@@ -6825,6 +6869,16 @@ prepare_runtime_defaults() {
     fi
   fi
   normalize_message_type_defaults || return 1
+  if [[ "$MODEL_FAMILY" == muse_glimmer ]]; then
+    # Keep the text tower in the multimodal wrapper for DFlash2 weight sharing.
+    MESSAGE_TYPE=text-only
+    MM_LIMIT_JSON='{"image":0,"video":0}'
+    LANGUAGE_MODEL_ONLY=0
+    SKIP_MM_PROFILING=0
+    if [[ "$(effective_speculative_method)" == dflash ]]; then
+      SPECULATIVE_DRAFT_TP_SIZE=2
+    fi
+  fi
   prepare_nemochonk_profile || return 1
   if [[ "$MODEL_FAMILY" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MESSAGE_TYPE" == text+image ]]; then
     MM_PROCESSOR_KWARGS='{"size":{"shortest_edge":50176,"longest_edge":50176}}'
@@ -7364,7 +7418,7 @@ run_start_flow() {
   print_review
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
     if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ||
-          "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == nemochonk ]]; then
+          "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == nemochonk || "$MODEL_FAMILY" == muse_glimmer ]]; then
       local host_arg=127.0.0.1
       [[ "$SERVICE_SCOPE" == lan ]] && host_arg=0.0.0.0
       build_args "$host_arg"
