@@ -2308,7 +2308,7 @@
 -                refresh = getattr(draft_model, "refresh_derived_weights", None)
 -                if refresh is not None:
 -                    refresh()
-
+ 
      def reload_weights(
          self,
 @@ -692,7 +687,7 @@
@@ -2334,7 +2334,7 @@
              num_blocks=self.kv_cache_config.num_blocks,
 +            num_blocks_per_group=self.kv_cache_config.num_blocks_per_group,
          )
-
+ 
      @torch.inference_mode()
 @@ -1991,6 +1988,7 @@
                          num_blocks,
@@ -2342,7 +2342,7 @@
                          input_block_tables=block_tables,
 +                        num_blocks_per_group=self.kv_cache_config.num_blocks_per_group,
                      )
-
+ 
          if self.dcp_size > 1 and not (dummy_run and skip_attn_for_dummy_run):
 --- a/vllm/v1/worker/gpu/spec_decode/speculator.py
 +++ b/vllm/v1/worker/gpu/spec_decode/speculator.py
