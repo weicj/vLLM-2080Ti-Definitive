@@ -35,7 +35,7 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
         # from the post8 v0.34 base.
         [ "$name" = 0006-sm75-marlin-fp8-w8a16.patch ] && continue; \
         fuzz=0; \
-        if [ "$name" = 0005-sm75-dflash2-bf16-transport.patch ] || [ "$name" = 0009-compressed-tensors-unquantized-kv-scales.patch ]; then fuzz=3; fi; \
+        if [ "$name" = 0005-sm75-dflash2-bf16-transport.patch ] || [ "$name" = 0009-compressed-tensors-unquantized-kv-scales.patch ] || [ "$name" = 0010-sm75-dflash-kv-groups.patch ]; then fuzz=3; fi; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz="$fuzz" < "$file"; \
     done
 
