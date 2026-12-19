@@ -111,7 +111,7 @@ RUN --mount=type=bind,from=gguf-wheel,source=/wheels,target=/wheels \
     --mount=type=bind,source=docker/sm75/qwen-flash,target=/flash-next \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /flash-next/runtime.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /flash-next/runtime.patch; \
     install -m 0644 /flash-next/serve.py "$site/vllm_sm75_flash_next.py"; \
     install -m 0644 /flash-next/kv_spill.py "$site/vllm/v1/worker/gguf_kv_spill.py"; \
     bash /flash-next/install-gguf.sh "$site" /wheels/*.whl; \
