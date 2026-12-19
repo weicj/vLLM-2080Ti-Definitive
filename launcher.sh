@@ -6447,6 +6447,14 @@ launch_server() {
   fi
 
   echo "Health check: OK"
+  # /health may be available before KV-cache profiling has completed.
+  local kv_wait_deadline=$((SECONDS + 180))
+  while ! grep -qE 'GPU KV cache size:|GPU KV cache capacity:' "$log_file"; do
+    if (( SECONDS >= kv_wait_deadline )); then
+      break
+    fi
+    sleep 1
+  done
   if ! validate_configured_kv_concurrency "$log_file"; then
     echo "Cleaning up service that cannot satisfy configured concurrency..."
     cleanup_failed_launch "$pid_file"
