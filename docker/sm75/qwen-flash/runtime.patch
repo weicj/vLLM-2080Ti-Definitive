@@ -2297,53 +2297,6 @@
          )
          block_table[:num_reqs, :num_blocks] = block_ids.view(num_reqs, num_blocks)
  
---- a/vllm/v1/worker/gpu/model_runner.py
-+++ b/vllm/v1/worker/gpu/model_runner.py
-@@ -603,11 +603,6 @@
-         if draft_model is not None:
-             with set_current_vllm_config(self.vllm_config):
-                 refresh_quantized_lm_heads(draft_model)
--                # Drafts that precompute weights from the target's (e.g. a
--                # folded LM head) re-derive them in place.
--                refresh = getattr(draft_model, "refresh_derived_weights", None)
--                if refresh is not None:
--                    refresh()
- 
-     def reload_weights(
-         self,
-@@ -692,7 +687,7 @@
-             layer_spec = (
-                 spec.first_spec if isinstance(spec, UniformTypeKVCacheSpecs) else spec
-             )
--            slot_mapping_enabled.append(layer_spec.uses_slot_mapping)
-+            slot_mapping_enabled.append(spec.uses_slot_mapping)
-             dcp_sharded.append(spec.dcp_sharded)
-             sliding_window_reach.append(
-                 layer_spec.num_retained_tokens
-@@ -735,6 +730,7 @@
-                 self.vllm_config,
-                 self.device,
-                 draft_layer_names=draft_attn_layer_names,
-+                block_table_widths=max_num_blocks_per_group,
-             )
-         additional_attn_cg_support = self.model_state.get_additional_cg_support()
-         attn_cg_support = attn_cg_support.narrow(*additional_attn_cg_support)
-@@ -886,6 +882,7 @@
-             kernel_block_sizes=self.kernel_block_sizes,
-             static_forward_context=self.compilation_config.static_forward_context,
-             num_blocks=self.kv_cache_config.num_blocks,
-+            num_blocks_per_group=self.kv_cache_config.num_blocks_per_group,
-         )
- 
-     @torch.inference_mode()
-@@ -1991,6 +1988,7 @@
-                         num_blocks,
-                         self.max_model_len,
-                         input_block_tables=block_tables,
-+                        num_blocks_per_group=self.kv_cache_config.num_blocks_per_group,
-                     )
- 
-         if self.dcp_size > 1 and not (dummy_run and skip_attn_for_dummy_run):
 --- a/vllm/v1/worker/gpu/spec_decode/speculator.py
 +++ b/vllm/v1/worker/gpu/spec_decode/speculator.py
 @@ -402,6 +402,10 @@
