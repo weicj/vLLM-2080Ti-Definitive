@@ -30,7 +30,13 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     for file in /vllm-sm75-patches/*.patch; do \
-        patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
+        name=$(basename "$file"); \
+        # This Marlin FP8 helper belongs to the nightly-only tree and is absent
+        # from the post8 v0.34 base.
+        [ "$name" = 0006-sm75-marlin-fp8-w8a16.patch ] || [ "$name" = 0013-triton-swa-3d-split-active-window.patch ] && continue; \
+        fuzz=3; \
+        [ "$name" = 0010-sm75-dflash-kv-groups.patch ] && fuzz=0; \
+        patch --directory="$site" --strip=1 --batch --forward --fuzz="$fuzz" < "$file"; \
     done
 
 FROM scratch AS inkling-sources
@@ -62,10 +68,12 @@ RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
     install -m 0644 /inkling-sources/upstream/speculator_config.py "$site/vllm/models/inkling2/"; \
     tar -xOf /inkling-sources/community.tar.gz "$community/LICENSE" > "$authors/inkling-sm75-LICENSE"; \
     install -m 0644 /inkling-sources/upstream/LICENSE "$authors/inkling-upstream-LICENSE"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-v0.34.0.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-dflash2.patch; \
+    # Keep the parser patch exact. Fuzzy matching previously inserted the
+    # thinking flags into count_reasoning_tokens and broke every Qwen4 launch.
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /inkling-patches/inkling-v0.34.0.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /inkling-patches/inkling-dflash2.patch; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /inkling-sources/humming_kernels-*.whl; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-nvfp4-gemm2.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /humming-nvfp4-gemm2.patch; \
     python3 -m compileall -q "$site/vllm/models/inkling2"
 
 FROM scratch AS gguf-sources
@@ -103,7 +111,7 @@ RUN --mount=type=bind,from=gguf-wheel,source=/wheels,target=/wheels \
     --mount=type=bind,source=docker/sm75/qwen-flash,target=/flash-next \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /flash-next/runtime.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /flash-next/runtime.patch; \
     install -m 0644 /flash-next/serve.py "$site/vllm_sm75_flash_next.py"; \
     install -m 0644 /flash-next/kv_spill.py "$site/vllm/v1/worker/gguf_kv_spill.py"; \
     bash /flash-next/install-gguf.sh "$site" /wheels/*.whl; \
@@ -169,7 +177,7 @@ RUN --mount=type=bind,from=marlin-sources,source=/vllm.tar.gz,target=/vllm.tar.g
     tar -xzf /vllm.tar.gz --directory="$work" --strip-components=1 --wildcards '*/csrc/*' '*/LICENSE'; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /marlin/build.py \
         "$work" "$work/build" "$site/_vllm_sm75_nvfp4_marlin.so"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /marlin/runtime.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /marlin/runtime.patch; \
     install -m 0644 /marlin/vllm_sm75_marlin.py "$site/vllm_sm75_marlin.py"; \
     install -m 0644 "$work/LICENSE" /usr/share/doc/vllm-sm75/marlin-upstream-LICENSE; \
     python3 -c 'from vllm_sm75_marlin import nvfp4_moe_gemm'; \
@@ -198,8 +206,6 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
         < /muse/post8-registration.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/post8-compat.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
-        < /muse/kv-builder-complete-partition.patch; \
     install -m 0644 /muse/int4_group32.py "$site/vllm/v1/attention/ops/"; \
     python3 -m compileall -q \
         "$site/vllm/model_executor/layers/quantization/fractional_q4.py" \
