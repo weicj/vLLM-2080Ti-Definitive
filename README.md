@@ -202,6 +202,10 @@ per GPU and the number of cards.
 
 ## Experimental Features
 
+### [Muse Glimmer 1.5 30B NVFP4](profiles/experimental/muse-glimmer-1.5-30b/README.md)
+
+Text-only TP2 profiles for two T10 GPUs, with DFlash2 and optional long-context prefill kernels.
+
 ### GGUF
 
 These profiles test how much context and throughput fit on SM75 GPUs when serving Qwen3.8 Flash Next and DeepSeek V4.1 Flash 1017 Coder with low-bit GGUF weights in vLLM. [Qwen3.8 Flash Next guide](profiles/experimental/qwen38-flash-next-gguf/README.md) · [DeepSeek V4.1 Flash 1017 Coder guide](profiles/experimental/deepseek-v41-flash-1017/README.md)
