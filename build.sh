@@ -25,6 +25,11 @@ source "$ROOT/tools/docker_runtime.sh"
 
 command -v "$VLLM_DOCKER_COMMAND" >/dev/null || fail "Docker is required for the container build."
 "$VLLM_DOCKER_COMMAND" info >/dev/null || fail "Docker daemon is unavailable."
+stage_args=()
+if [[ ${1:-} == --muse ]]; then
+  stage_args=(--target muse-runtime)
+  VLLM_DOCKER_IMAGE=$MUSE_RUNTIME_IMAGE
+fi
 docker_base=${VLLM_DOCKER_BASE_IMAGE:-$DOCKER_BASE_IMAGE}
 if [[ -n "${VLLM_DOCKER_MIRROR:-}" ]]; then
   [[ -z "${VLLM_DOCKER_BASE_IMAGE:-}" ]] || fail "Set only one of VLLM_DOCKER_MIRROR and VLLM_DOCKER_BASE_IMAGE."
@@ -42,7 +47,7 @@ cp -a docker/sm75 "$docker_context/docker/"
 cp -a tools/flashqla_sm75_patches "$docker_context/tools/"
 cp LICENSE "$docker_context/"
 "$VLLM_DOCKER_COMMAND" build \
-  --platform linux/amd64 --file docker/sm75/Dockerfile \
+  "${stage_args[@]}" --platform linux/amd64 --file docker/sm75/Dockerfile \
   --build-arg "BASE_IMAGE=$docker_base" --build-arg "UPSTREAM_VERSION=$DOCKER_VLLM_VERSION" \
   --build-arg "FORK_RELEASE=$FORK_RELEASE" --build-arg "MAX_JOBS=${MAX_JOBS:-2}" \
   --tag "$VLLM_DOCKER_IMAGE" "$docker_context" || fail "Container build failed."
