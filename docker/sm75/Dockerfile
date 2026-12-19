@@ -30,8 +30,12 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     for file in /vllm-sm75-patches/*.patch; do \
+        name=$(basename "$file"); \
+        # This Marlin FP8 helper belongs to the nightly-only tree and is absent
+        # from the post8 v0.34 base.
+        [ "$name" = 0006-sm75-marlin-fp8-w8a16.patch ] && continue; \
         fuzz=0; \
-        if [ "$(basename "$file")" = 0005-sm75-dflash2-bf16-transport.patch ]; then fuzz=3; fi; \
+        if [ "$name" = 0005-sm75-dflash2-bf16-transport.patch ]; then fuzz=3; fi; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz="$fuzz" < "$file"; \
     done
 
