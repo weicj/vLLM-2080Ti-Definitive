@@ -174,7 +174,7 @@ RUN --mount=type=bind,from=marlin-sources,source=/vllm.tar.gz,target=/vllm.tar.g
     tar -xzf /vllm.tar.gz --directory="$work" --strip-components=1 --wildcards '*/csrc/*' '*/LICENSE'; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /marlin/build.py \
         "$work" "$work/build" "$site/_vllm_sm75_nvfp4_marlin.so"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /marlin/runtime.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /marlin/runtime.patch; \
     install -m 0644 /marlin/vllm_sm75_marlin.py "$site/vllm_sm75_marlin.py"; \
     install -m 0644 "$work/LICENSE" /usr/share/doc/vllm-sm75/marlin-upstream-LICENSE; \
     python3 -c 'from vllm_sm75_marlin import nvfp4_moe_gemm'; \
