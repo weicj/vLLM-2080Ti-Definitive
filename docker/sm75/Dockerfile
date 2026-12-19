@@ -35,6 +35,7 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
         # from the post8 v0.34 base.
         [ "$name" = 0006-sm75-marlin-fp8-w8a16.patch ] || [ "$name" = 0013-triton-swa-3d-split-active-window.patch ] || [ "$name" = 0017-mamba-align-prefill-to-cache-group.patch ] && continue; \
         fuzz=3; \
+        [ "$name" = 0010-sm75-dflash-kv-groups.patch ] && fuzz=0; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz="$fuzz" < "$file"; \
     done
 

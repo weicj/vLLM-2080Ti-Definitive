@@ -57,7 +57,7 @@ expected_profiles=(
   2xT10/muse-glimmer-1.5-30b-int4/dflash15-fp8kv-1x262K-text-image.env
   2xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-1x1048K-text-image.env
   2xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-2x477K-text-image.env
-  4xT10/muse-glimmer-1.5-30b-int4/dflash15-fp8kv-2x262K-text-image.env
+  4xT10/muse-glimmer-1.5-30b-int4/dflash15-fp8kv-2x259K-text-image.env
   4xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-2x1048K-text-image.env
   4xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-4x524K-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
