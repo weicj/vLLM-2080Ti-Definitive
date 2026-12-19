@@ -187,21 +187,21 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     install -m 0644 /muse/fractional_q4.py \
         "$site/vllm/model_executor/layers/quantization/fractional_q4.py"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/fractional-q4-quantization.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/muse-glimmer.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/vision-fp16-range.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/dflash-embedding.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/int4-group32-kv.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/post8-int4-registration.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/post8-registration.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
         < /muse/post8-compat.patch; \
     install -m 0644 /muse/int4_group32.py "$site/vllm/v1/attention/ops/"; \
     python3 -m compileall -q \
