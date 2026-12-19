@@ -408,35 +408,6 @@
              if o_far is None:
                  o, chunk_lse = o_near, lse_near
              else:
---- a/vllm/parser/inkling.py
-+++ b/vllm/parser/inkling.py
-@@ -273,6 +273,11 @@
-         # Its prompts end between messages: the model opens its own turn.
-         vocab = self.vocab
-         self._is_inkling2 = CONTENT_XML in vocab and CONTENT_AUDIO_INPUT not in vocab
-+        template_kwargs = kwargs.get("chat_template_kwargs") or {}
-+        self._thinking_disabled = (
-+            template_kwargs.get("enable_thinking") is False
-+            or template_kwargs.get("reasoning_effort") == "none"
-+        )
-
-     def adjust_request(
-         self, request: ChatCompletionRequest | ResponsesRequest
-@@ -286,6 +291,14 @@
-         request = super().adjust_request(request)
-         if not self._is_inkling2:
-             return request
-+        if self._thinking_disabled:
-+            # Effort zero conditions the model but can still emit a thinking
-+            # block. Mask its opening token so the answer has the full budget.
-+            if isinstance(request, ChatCompletionRequest):
-+                if CONTENT_THINKING not in request.bad_words:
-+                    request.bad_words = [*request.bad_words, CONTENT_THINKING]
-+            else:
-+                request._parser_bad_words = [CONTENT_THINKING]
-         structured_outputs = request.extract_structured_outputs()
-         if structured_outputs is None or (
-             structured_outputs.json is None and not structured_outputs.json_object
 --- a/vllm/models/inkling2/speculator_config.py
 +++ b/vllm/models/inkling2/speculator_config.py
 @@ -13,8 +13,8 @@
