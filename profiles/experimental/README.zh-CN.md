@@ -4,6 +4,10 @@
 
 [返回 Profile 指南](../README.zh-CN.md)
 
+## Muse Glimmer 1.5 30B NVFP4
+
+- [2 × T10 · DFlash2 · 16K / 262K](muse-glimmer-1.5-30b/README.zh-CN.md)
+
 ## Qwen4-35B-A3B 实验性功能
 
 - [2 × T10 的 MoE Top-4、Top-16 与 Token Alpha 校准](../2xT10/qwen4-35b-a3b/README.zh-CN.md#实验性路由专家数量)

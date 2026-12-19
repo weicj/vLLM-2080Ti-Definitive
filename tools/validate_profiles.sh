@@ -54,6 +54,8 @@ total=0
 errors=0
 
 expected_profiles=(
+  experimental/muse-glimmer-1.5-30b/2xT10/nvfp4/dflash2-fp16kv-1x16K-text-only.env
+  experimental/muse-glimmer-1.5-30b/2xT10/nvfp4/dflash2-fp16kv-1x262K-text-only.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env

@@ -196,6 +196,10 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 ## 实验性功能
 
+### [Muse Glimmer 1.5 30B NVFP4](profiles/experimental/muse-glimmer-1.5-30b/README.zh-CN.md)
+
+双 T10 纯文本预设，支持 DFlash2 投机解码和长上下文预填充。
+
 ### GGUF
 
 在 SM75 显卡上用 vLLM 运行 Qwen3.8 Flash Next 和 DeepSeek V4.1 Flash 1017 Coder 的低比特 GGUF 权重，评估有限显存下的可用上下文和吞吐。 [Qwen3.8 Flash Next 指南](profiles/experimental/qwen38-flash-next-gguf/README.zh-CN.md) · [DeepSeek V4.1 Flash 1017 Coder 指南](profiles/experimental/deepseek-v41-flash-1017/README.zh-CN.md)
