@@ -31,7 +31,7 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     for file in /vllm-sm75-patches/*.patch; do \
         fuzz=0; \
-        [[ "$(basename "$file")" == 0005-sm75-dflash2-bf16-transport.patch ]] && fuzz=3; \
+        if [ "$(basename "$file")" = 0005-sm75-dflash2-bf16-transport.patch ]; then fuzz=3; fi; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz="$fuzz" < "$file"; \
     done
 
