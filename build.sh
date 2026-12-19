@@ -32,6 +32,8 @@ fail() {
 
 # shellcheck source=tools/docker_runtime.sh
 source "$ROOT/tools/docker_runtime.sh"
+# The SM75 Dockerfiles use RUN --mount for patch and source stages.
+export DOCKER_BUILDKIT=${DOCKER_BUILDKIT:-1}
 
 command -v "$VLLM_DOCKER_COMMAND" >/dev/null || fail "Docker is required for the container build."
 "$VLLM_DOCKER_COMMAND" info >/dev/null || fail "Docker daemon is unavailable."
