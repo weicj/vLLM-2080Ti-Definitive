@@ -408,23 +408,6 @@
              if o_far is None:
                  o, chunk_lse = o_near, lse_near
              else:
---- a/vllm/renderers/inkling.py
-+++ b/vllm/renderers/inkling.py
-@@ -156,8 +156,12 @@
-                     tools=kwargs.get("tools"),
-                     tool_choice=params.tool_choice,
-                     parallel_tool_calls=params.parallel_tool_calls,
--                    reasoning_effort=_resolve_inkling2_reasoning_effort(
--                        kwargs.get("reasoning_effort")
-+                    reasoning_effort=(
-+                        0.0
-+                        if kwargs.get("enable_thinking") is False
-+                        else _resolve_inkling2_reasoning_effort(
-+                            kwargs.get("reasoning_effort")
-+                        )
-                     ),
-                     continue_final_message=bool(kwargs.get("continue_final_message")),
-                 )
 --- a/vllm/parser/inkling.py
 +++ b/vllm/parser/inkling.py
 @@ -273,6 +273,11 @@
