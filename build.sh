@@ -8,6 +8,16 @@ PROJECT_RELEASE_FILE=${PROJECT_RELEASE_FILE:-"$ROOT/PROJECT_RELEASE.env"}
 # shellcheck source=/dev/null
 source "$PROJECT_RELEASE_FILE"
 
+BUILD_NEMO=0
+if [[ "${1:-}" == "--with-nemochonk" ]]; then
+  BUILD_NEMO=1
+  shift
+fi
+if (( $# != 0 )); then
+  echo "Usage: $0 [--with-nemochonk]" >&2
+  exit 2
+fi
+
 LOG_DIR=${BUILD_LOG_DIR:-"$ROOT/build-logs"}
 mkdir -p "$LOG_DIR"
 STAMP=$(date +%Y%m%d-%H%M%S)
@@ -25,7 +35,17 @@ source "$ROOT/tools/docker_runtime.sh"
 
 command -v "$VLLM_DOCKER_COMMAND" >/dev/null || fail "Docker is required for the container build."
 "$VLLM_DOCKER_COMMAND" info >/dev/null || fail "Docker daemon is unavailable."
-docker_base=${VLLM_DOCKER_BASE_IMAGE:-$DOCKER_BASE_IMAGE}
+if (( BUILD_NEMO )); then
+  dockerfile="$ROOT/docker/sm75/Dockerfile.nemo"
+  docker_base=${VLLM_NEMO_DOCKER_BASE_IMAGE:-$NEMO_DOCKER_BASE_IMAGE}
+  upstream_version=${VLLM_NEMO_DOCKER_VLLM_VERSION:-$NEMO_DOCKER_VLLM_VERSION}
+  fork_image=${VLLM_NEMO_DOCKER_IMAGE:-$NEMO_DOCKER_IMAGE}
+else
+  dockerfile="$ROOT/docker/sm75/Dockerfile"
+  docker_base=${VLLM_DOCKER_BASE_IMAGE:-$DOCKER_BASE_IMAGE}
+  upstream_version=$DOCKER_VLLM_VERSION
+  fork_image=${VLLM_DOCKER_IMAGE:-vllm-2080ti:${FORK_RELEASE}-vllm${DOCKER_VLLM_VERSION}}
+fi
 if [[ -n "${VLLM_DOCKER_MIRROR:-}" ]]; then
   [[ -z "${VLLM_DOCKER_BASE_IMAGE:-}" ]] || fail "Set only one of VLLM_DOCKER_MIRROR and VLLM_DOCKER_BASE_IMAGE."
   [[ "$VLLM_DOCKER_MIRROR" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]+)?$ ]] ||
@@ -34,7 +54,7 @@ if [[ -n "${VLLM_DOCKER_MIRROR:-}" ]]; then
   "$VLLM_DOCKER_COMMAND" pull --platform linux/amd64 "$docker_base" ||
     fail "Could not pull the official image digest from $VLLM_DOCKER_MIRROR."
 fi
-printf '%s\n' "$PROJECT_NAME v$FORK_RELEASE" "Official base: $docker_base" "Runtime image: $VLLM_DOCKER_IMAGE"
+printf '%s\n' "$PROJECT_NAME v$FORK_RELEASE" "Build target: $([[ $BUILD_NEMO == 1 ]] && echo nemochonk || echo default)" "Official base: $docker_base" "Runtime image: $fork_image"
 docker_context=$(mktemp -d)
 trap 'rm -rf -- "$docker_context"' EXIT
 mkdir -p "$docker_context/docker" "$docker_context/tools"
@@ -42,8 +62,8 @@ cp -a docker/sm75 "$docker_context/docker/"
 cp -a tools/flashqla_sm75_patches "$docker_context/tools/"
 cp LICENSE "$docker_context/"
 "$VLLM_DOCKER_COMMAND" build \
-  --platform linux/amd64 --file docker/sm75/Dockerfile \
-  --build-arg "BASE_IMAGE=$docker_base" --build-arg "UPSTREAM_VERSION=$DOCKER_VLLM_VERSION" \
+  --platform linux/amd64 --file "$dockerfile" \
+  --build-arg "BASE_IMAGE=$docker_base" --build-arg "UPSTREAM_VERSION=$upstream_version" \
   --build-arg "FORK_RELEASE=$FORK_RELEASE" --build-arg "MAX_JOBS=${MAX_JOBS:-2}" \
-  --tag "$VLLM_DOCKER_IMAGE" "$docker_context" || fail "Container build failed."
+  --tag "$fork_image" "$docker_context" || fail "Container build failed."
 printf '%s\n' "Build complete. Start with ./launcher.sh"

@@ -1,0 +1,11 @@
+--- a/vllm/model_executor/models/muse_glimmer.py
++++ b/vllm/model_executor/models/muse_glimmer.py
+@@ -789,7 +789,7 @@
+                 inverse = torch.empty_like(permutation)
+                 inverse[permutation] = torch.arange(len(permutation), device=device)
+                 item = item[:, inverse]
+-            item = self.ln_post(item.view(-1, self.hidden_size)).view(
++            item = self.ln_post(item.view(-1, self.hidden_size)).to(dtype).view(
+                 1, -1, self.hidden_size
+             )
+             features.append(

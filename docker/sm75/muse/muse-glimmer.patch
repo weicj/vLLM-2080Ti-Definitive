@@ -1,0 +1,96 @@
+--- a/vllm/model_executor/models/muse_glimmer.py
++++ b/vllm/model_executor/models/muse_glimmer.py
+@@ -1207,6 +1207,8 @@
+         self.embed_tokens = VocabParallelEmbedding(
+             config.vocab_size,
+             config.hidden_size,
++            quant_config=quant_config,
++            prefix=maybe_prefix(prefix, "embed_tokens"),
+         )
+         # MuseGlimmer normalizes token embeddings with a weightless RMSNorm instead of
+         # Gemma's sqrt(hidden_size) multiplier.
+@@ -1329,6 +1331,8 @@
+             ".mlp.fc1.": ".mlp.c_fc.",
+             ".mlp.fc2.": ".mlp.c_proj.",
+             ".self_attn.gate_proj": ".self_attn.output_gate_proj",
++            ".weight_packed": ".weight",
++            ".weight_offset": ".zero_point",
+         },
+         orig_to_new_prefix={
+             "model.rotary_emb.": None,
+@@ -1517,8 +1521,74 @@
+         return logits
+ 
+     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
++        # The INT4 vision tower is exported with the same packed tensors as the
++        # language model, while the native vision modules intentionally remain
++        # ordinary ``nn.Linear`` layers.  Dequantize those 300 vision matrices
++        # one module at a time before handing them to the normal mapper.  This
++        # keeps the exact checkpoint values and avoids a second quantized vision
++        # implementation just for the SM75 path.
++        pending: dict[str, dict[str, torch.Tensor]] = {}
++
++        def dequantized_weights():
++            for name, tensor in weights:
++                if not name.startswith("model.vision_tower.layers."):
++                    yield name, tensor
++                    continue
++
++                if name.endswith(".weight_packed"):
++                    base = name.removesuffix(".weight_packed")
++                    pending.setdefault(base, {})["packed"] = tensor
++                elif name.endswith(".weight_min"):
++                    base = name.removesuffix(".weight_min")
++                    pending.setdefault(base, {})["min"] = tensor
++                elif name.endswith(".weight_scale"):
++                    base = name.removesuffix(".weight_scale")
++                    pending.setdefault(base, {})["scale"] = tensor
++                elif name.endswith(".weight") and tensor.dtype == torch.int8:
++                    base = name.removesuffix(".weight")
++                    pending.setdefault(base, {})["weight"] = tensor
++                else:
++                    yield name, tensor
++                    continue
++
++                entry = pending.get(base)
++                if entry is None:
++                    continue
++                if "packed" in entry and "scale" in entry and "min" in entry:
++                    packed = entry.pop("packed")
++                    scale = entry.pop("scale")
++                    minimum = entry.pop("min")
++                    even = packed.to(torch.uint8) & 0x0F
++                    odd = packed.to(torch.uint8) >> 4
++                    codes = torch.stack((even, odd), dim=-1).reshape(
++                        packed.shape[0], -1
++                    )
++                    group = codes.shape[-1] // scale.shape[-1]
++                    weight = (
++                        codes.reshape(codes.shape[0], -1, group).float()
++                        * scale.float().unsqueeze(-1)
++                        + minimum.float().unsqueeze(-1)
++                    ).reshape_as(codes).to(torch.bfloat16)
++                    yield f"{base}.weight", weight
++                elif "weight" in entry and "scale" in entry:
++                    raw = entry.pop("weight")
++                    scale = entry.pop("scale")
++                    group = raw.shape[-1] // scale.shape[-1]
++                    weight = (
++                        raw.float().reshape(raw.shape[0], -1, group)
++                        * scale.float().unsqueeze(-1)
++                    ).reshape_as(raw).to(torch.bfloat16)
++                    yield f"{base}.weight", weight
++
++                if not entry:
++                    pending.pop(base, None)
++
++            if pending:
++                missing = ", ".join(sorted(pending)[:3])
++                raise ValueError(f"incomplete MuseGlimmer vision quantization tensors: {missing}")
++
+         loader = AutoWeightsLoader(self)
+-        return loader.load_weights(weights, mapper=self.hf_to_vllm_mapper)
++        return loader.load_weights(dequantized_weights(), mapper=self.hf_to_vllm_mapper)
+ 
+     def get_mm_mapping(self) -> MultiModelKeys:
+         """Get the module prefix in multimodal models"""

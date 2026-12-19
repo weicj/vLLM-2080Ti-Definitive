@@ -1,0 +1,123 @@
+--- a/vllm/utils/torch_utils.py
++++ b/vllm/utils/torch_utils.py
+@@ -49,6 +49,7 @@
+     "fp8_e5m2": torch.uint8,
+     "int8": torch.int8,
+     "int4_per_token_head": torch.uint8,
++    "int4_group32": torch.uint8,
+     "int8_per_token_head": torch.int8,
+     "fp8_per_token_head": torch.uint8,
+     "fp8_inc": torch.float8_e4m3fn,
+--- a/vllm/v1/attention/backends/triton_attn.py
++++ b/vllm/v1/attention/backends/triton_attn.py
+@@ -315,6 +315,14 @@
+         """Per-token-head modes pack inline fp32 scales after each head's
+         data, so the content is (data + one scale) per K/V side."""
+         mode = spec.kv_quant_mode
++        if mode == KVQuantMode.INT4_GROUP32:
++            from vllm.v1.attention.ops.int4_group32 import int4_group32_row_bytes
++
++            return replace(
++                spec,
++                state_content_bytes=int4_group32_row_bytes(spec.head_size)
++                + int4_group32_row_bytes(spec.head_size_v),
++            )
+         if spec.state_content_bytes is not None or not mode.is_per_token_head:
+             return spec
+         hs_k, hs_v = spec.head_size, spec.head_size_v
+@@ -337,6 +345,7 @@
+         "fp8_e4m3",
+         "fp8_e5m2",
+         "int4_per_token_head",
++        "int4_group32",
+         "int8_per_token_head",
+         "fp8_per_token_head",
+     ]
+@@ -673,6 +682,10 @@
+             k_scale_cache = self._k_scale_cache
+             v_scale_cache = self._v_scale_cache
+             q_descale = k_descale = v_descale = None
++        elif self._kv_quant_mode == KVQuantMode.INT4_GROUP32:
++            key_cache, value_cache = kv_cache.transpose(1, 2).chunk(2, dim=-1)
++            k_scale_cache = v_scale_cache = None
++            q_descale = k_descale = v_descale = None
+         # FP8 per-tensor / auto path (original flow).
+         else:
+             kv_cache = kv_cache.transpose(1, 2)
+@@ -836,6 +849,13 @@
+             # we use direct Q, K, V tensors without caching
+             return
+         # Reshape the input keys and values and store them in the cache.
++        if self._kv_quant_mode == KVQuantMode.INT4_GROUP32:
++            from vllm.v1.attention.ops.int4_group32 import store_int4_group32
++
++            key_cache, value_cache = kv_cache.transpose(1, 2).chunk(2, dim=-1)
++            store_int4_group32(key, key_cache, slot_mapping)
++            store_int4_group32(value, value_cache, slot_mapping)
++            return
+         if self._is_per_token_head_quant:
+             key_cache, value_cache = self._pth_key_value_caches(kv_cache)
+             k_scale_cache = self._k_scale_cache
+--- a/vllm/v1/attention/ops/triton_unified_attention.py
++++ b/vllm/v1/attention/ops/triton_unified_attention.py
+@@ -16,6 +16,7 @@
+ from vllm.logger import init_logger
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
++from vllm.v1.attention.ops.int4_group32 import load_int4_group32
+ from vllm.v1.attention.ops.triton_attention_helpers import (
+     apply_alibi_to_score,
+     apply_softcap,
+@@ -389,6 +390,7 @@
+     # FP8_PER_TOKEN_HEAD (3). Sub-byte INT4 (4) uses its own
+     # int4_per_token_head kernel, not this one.
+     KV_QUANT_MODE: tl.constexpr = 0,
++    USE_INT4_GROUP32: tl.constexpr = False,
+     FP8_MIN: tl.constexpr = float8_info.min,
+     FP8_MAX: tl.constexpr = float8_info.max,
+     # Chunked / block-local attention.  ``CHUNK_LOOKBACK >= 0`` enables
+@@ -620,6 +622,24 @@
+                 TILE_SIZE,
+                 HEAD_SIZE,
+                 HEAD_SIZE_PADDED,
++            )
++        elif USE_INT4_GROUP32:
++            k_row = (
++                physical_block_idx * stride_k_cache_0
++                + kv_head_idx * stride_k_cache_2
++                + (seq_offset % BLOCK_SIZE) * stride_k_cache_1
++            )
++            v_row = (
++                physical_block_idx * stride_v_cache_0
++                + kv_head_idx * stride_v_cache_2
++                + (seq_offset % BLOCK_SIZE) * stride_v_cache_1
++            )
++            mask = tile_mask[:, None] & dim_mask[None, :]
++            K_load = load_int4_group32(
++                key_cache_ptr + k_row[:, None], offs_d[None, :], mask
++            ).T
++            V_load = load_int4_group32(
++                value_cache_ptr + v_row[:, None], offs_d[None, :], mask
+             )
+         else:
+             v_offset = (
+@@ -1265,6 +1285,11 @@
+ 
+     if sinks is not None:
+         assert sinks.shape[0] == q.shape[1], "Sinks must be num_query_heads size"
++
++    use_int4_group32 = kv_quant_mode == KVQuantMode.INT4_GROUP32
++    if use_int4_group32:
++        assert not use_td
++        assert k.stride(-1) == v.stride(-1) == 1
+ 
+     use_per_token_head_scales = kv_quant_mode in (
+         KVQuantMode.INT8_PER_TOKEN_HEAD,
+@@ -1780,6 +1805,7 @@
+         USE_FP8=output_scale is not None,
+         IS_3D=use_3d,
+         KV_QUANT_MODE=kv_quant_mode,
++        USE_INT4_GROUP32=use_int4_group32,
+         Q_IS_FP8=(q.dtype == current_platform.fp8_dtype()),
+         CHUNK_LOOKBACK=chunk_lookback,
+         CHUNK_SIZE=chunk_size,

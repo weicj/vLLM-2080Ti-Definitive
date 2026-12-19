@@ -11,6 +11,10 @@ PROJECT_ROOT="$MANAGER_ROOT"
 PROJECT_RELEASE_FILE=${PROJECT_RELEASE_FILE:-"$MANAGER_ROOT/PROJECT_RELEASE.env"}
 # shellcheck source=/dev/null
 source "$PROJECT_RELEASE_FILE"
+# Keep an explicit image override separate from the default selected by the
+# shared runtime helper. NemoChonk can then opt into its nightly image without
+# changing the default 0.34 image used by every other model family.
+REQUESTED_VLLM_DOCKER_IMAGE=${VLLM_DOCKER_IMAGE:-}
 # shellcheck source=tools/docker_runtime.sh
 source "$MANAGER_ROOT/tools/docker_runtime.sh"
 RUNTIME_ROOT=${RUNTIME_ROOT:-"$MANAGER_ROOT"}
@@ -911,6 +915,7 @@ ROUTE_PROFILE_KEYS=(
   LONG_PREFILL_TOKEN_THRESHOLD
   NO_ASYNC_SCHEDULING
   SPECULATIVE_METHOD
+  SPECULATIVE_MODEL
   QWEN4_LOOP
   QWEN4_MOE_TOP_K
   QWEN4_MOE_NORM_CALIBRATION
@@ -939,6 +944,7 @@ PROFILE_RESET_KEYS=(
   LONG_PREFILL_TOKEN_THRESHOLD
   NO_ASYNC_SCHEDULING
   SPECULATIVE_METHOD
+  SPECULATIVE_MODEL
   QWEN4_LOOP
   QWEN4_MOE_TOP_K
   QWEN4_MOE_NORM_CALIBRATION
@@ -1278,7 +1284,7 @@ profile_key_is_allowed() {
   case "$1" in
 MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
+SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
       ;;
     *)
@@ -6281,6 +6287,14 @@ maybe_run_startup_performance_test() {
   run_startup_performance_test "$url_host" || true
 }
 
+select_model_runtime_image() {
+  if [[ -n "$REQUESTED_VLLM_DOCKER_IMAGE" ]]; then
+    VLLM_DOCKER_IMAGE=$REQUESTED_VLLM_DOCKER_IMAGE
+  elif [[ "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_DOCKER_IMAGE:-}" ]]; then
+    VLLM_DOCKER_IMAGE=$NEMO_DOCKER_IMAGE
+  fi
+}
+
 launch_server() {
   mkdir -p "$LOG_DIR"
   local safe_name log_file pid_file host_arg url_host
@@ -6289,6 +6303,7 @@ launch_server() {
   fi
   GPU_DEVICES=${GPU_DEVICES:-$(detect_default_gpu_devices)}
   TP_SIZE=${TP_SIZE:-$(gpu_device_count "$GPU_DEVICES")}
+  select_model_runtime_image
   if [[ -z "${SERVED_NAME:-}" || "$SERVED_NAME" == "." || "$SERVED_NAME" == "/" ]]; then
     echo "ERROR: Served model name is empty. Set SERVED_NAME or choose a valid checkpoint directory." >&2
     return 1

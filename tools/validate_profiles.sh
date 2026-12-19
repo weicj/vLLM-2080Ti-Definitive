@@ -41,7 +41,7 @@ allowed_key() {
   case "$1" in
     MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
+MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
       ;;
     *)
@@ -54,6 +54,12 @@ total=0
 errors=0
 
 expected_profiles=(
+  2xT10/muse-glimmer-1.5-30b-int4/dflash15-fp8kv-1x262K-text-image.env
+  2xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-1x1048K-text-image.env
+  2xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-2x477K-text-image.env
+  4xT10/muse-glimmer-1.5-30b-int4/dflash15-fp8kv-2x262K-text-image.env
+  4xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-2x1048K-text-image.env
+  4xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-4x524K-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env
@@ -187,7 +193,7 @@ while IFS= read -r -d '' file; do
 
   kv=$(read_profile_value "$file" KV_CACHE_DTYPE)
   case "$kv" in
-    float16|fp8|fp8_ds_mla|nvfp4|nvfp4_ds_mla|turboquant_4bit_nc|turboquant_k8v4) ;;
+    float16|fp8|int4_group32_swa_fp16|fp8_ds_mla|nvfp4|nvfp4_ds_mla|turboquant_4bit_nc|turboquant_k8v4) ;;
     auto|default|"")
       profile_error "$rel" "KV_CACHE_DTYPE must explicitly name the stored KV precision"
       ;;

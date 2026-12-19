@@ -18,9 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Version `v0.3.6` targets the official vLLM nightly `0.36.0rc1.dev217` with
-CUDA 13.2, pinned by image digest in [PROJECT_RELEASE.env](PROJECT_RELEASE.env).
-[Upstream commit](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
+Version `v0.3.7` keeps the v0.34.0 post8 runtime as the default build target. NemoChonk is available through the optional `./build.sh --with-nemochonk` nightly image, while Qwen4, Qwen3.8, Inkling2, and Muse use the default SM75 runtime.
 
 This repository maintains the SM75 patches, FlashQLA extension, launcher,
 and hardware profiles.
@@ -64,7 +62,7 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
-**December 18 update** · v0.3.6 preview · 4 × T10 · PP4 · MXFP8 + MXFP4 weights
+**December 18 update** · v0.3.7 optional preview · 4 × T10 · PP4 · MXFP8 + MXFP4 weights
 
 - **Context capacity** · Up to 368K with text-only NVFP4 KV and autoregressive decoding, or 210K with MTP/3. Image and text support reaches 72K with NVFP4 KV.
 - **Prefill and decode** · The NVFP4 image-and-text MTP/3 profile reaches 5400 / 44 tok/s at 32K/512. The experimental FP8 host-KV profile supports two 500K streams and reaches 4609 / 62.6 tok/s in the same concurrent test.
@@ -94,6 +92,19 @@ per GPU and the number of cards.
 **Model card** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
 
 </details>
+
+### <img src="docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
+
+**New in v0.3.7** · 2 × / 4 × T10 · fractional INT4 weights · DFlash/15
+
+Muse-Glimmer 1.5 is supported on the post8 v0.34 runtime with the model-card INT4 group32 KV route and an FP8 KV alternative. The INT4 route is the measured reference profile, while FP8 KV is shipped as a conservative capacity profile pending a fresh 0.3.7 container run.
+
+| Hardware | KV | Context | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | ---: | ---: | ---: |
+| 2 × T10 | INT4 group32 | **1 × 1,048K** | 922 / 225.0 | 377 / 89.8 |
+| 4 × T10 | INT4 group32 | **2 × 1,048K** | 1,249 / 228.2 | 641 / 90.7 |
+
+[2 × T10 Muse profiles](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.md) · [4 × T10 Muse profiles](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.md)
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 

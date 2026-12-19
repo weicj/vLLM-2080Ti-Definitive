@@ -2,6 +2,13 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.7
+
+- Restores the v0.3.5-post8 vLLM 0.34.0 runtime as the default build target, preserving the validated Qwen4, Qwen3.8, and Inkling2 SM75 routes.
+- Adds Muse-Glimmer 1.5 support on the default runtime with FP8 KV as the recommended route and INT4 group32 KV as an experimental route. The shipped 2 × T10 and 4 × T10 profiles include image requests, DFlash speculative decoding, and concurrent capacity presets.
+- Keeps NemoChonk Nano support as an opt-in nightly build via `./build.sh --with-nemochonk`, so the default image does not inherit the nightly API surface.
+- Credits upstream vLLM, the NemoChonk implementation, and the contributors whose post8 fixes are retained in this release, including PRs #300, #306, #307, #309, #310, and #312.
+
 ## v0.3.6
 
 - Moves the runtime and test baseline to the official vLLM nightly

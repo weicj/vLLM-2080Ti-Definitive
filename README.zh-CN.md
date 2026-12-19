@@ -17,6 +17,8 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
+`v0.3.7` 默认使用 post8 的 vLLM 0.34.0 运行时。NemoChonk 通过可选的 `./build.sh --with-nemochonk` nightly 镜像构建，Qwen4、Qwen3.8、Inkling2 和 Muse 使用默认 SM75 运行时。
+
 `v0.3.6` 以官方 vLLM nightly `0.36.0rc1.dev217` 和 CUDA 13.2 为
 运行时基座，镜像 digest 固定于 [PROJECT_RELEASE.env](PROJECT_RELEASE.env)。
 [上游提交](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
@@ -58,7 +60,7 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
-**12 月 18 日更新** · v0.3.6 技术验证 · 4 × T10 · PP4 · MXFP8 + MXFP4 权重
+**12 月 18 日更新** · v0.3.7 可选技术验证 · 4 × T10 · PP4 · MXFP8 + MXFP4 权重
 
 - **上下文容量** · NVFP4 KV 纯文本自回归档支持 368K，开启 MTP/3 后支持 210K，图文 MTP/3 档支持 72K。
 - **预填充与解码** · NVFP4 图文 MTP/3 档在 32K/512 达到 5400 / 44 tok/s。FP8 主存实验档支持双路 500K，同口径双路吞吐达 4609 / 62.6 tok/s。
@@ -88,6 +90,19 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 **模型卡** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
 
 </details>
+
+### <img src="docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
+
+**v0.3.7 新增** · 2 × / 4 × T10 · fractional INT4 权重 · DFlash/15
+
+Muse-Glimmer 1.5 在 post8 v0.34 运行时提供模型卡推荐的 INT4 group32 KV 路线，同时提供 FP8 KV 备选档。INT4 路线有实测数据，FP8 KV 档已加入配置，等待 0.3.7 容器完成新一轮实测。
+
+| 硬件 | KV | 上下文 | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | ---: | ---: | ---: |
+| 2 × T10 | INT4 group32 | **1 × 1,048K** | 922 / 225.0 | 377 / 89.8 |
+| 4 × T10 | INT4 group32 | **2 × 1,048K** | 1,249 / 228.2 | 641 / 90.7 |
+
+[2 × T10 Muse 配置](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.zh-CN.md) · [4 × T10 Muse 配置](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.zh-CN.md)
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
