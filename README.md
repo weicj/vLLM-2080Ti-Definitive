@@ -62,7 +62,7 @@ per GPU and the number of cards.
 **4 × T10 16G · PP4 · MXFP8 + MXFP4 weights**
 
 - **Context capacity** · Up to 368K with text-only NVFP4 KV and autoregressive decoding, or 210K with MTP/3. Image and text support reaches 72K with NVFP4 KV.
-- **Prefill and decode** · The NVFP4 image-and-text MTP/3 profile reaches 5400 / 44 tok/s at 32K/512. The experimental FP8 host-KV profile supports two 500K streams and reaches 4609 / 62.6 tok/s in the same concurrent test.
+- **Prefill** · The NVFP4 image-and-text MTP/3 profile reaches 5400 tok/s at 32K/512. Host-KV fallback supports two 500K streams for concurrent long-context service.
 
 <details>
 <summary>View benchmark results</summary>

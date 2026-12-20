@@ -57,7 +57,7 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 **4 × T10 16G · PP4 · MXFP8 + MXFP4 权重**
 
 - **上下文容量** · NVFP4 KV 纯文本自回归档支持 368K，开启 MTP/3 后支持 210K，图文 MTP/3 档支持 72K。
-- **预填充与解码** · NVFP4 图文 MTP/3 档在 32K/512 达到 5400 / 44 tok/s。FP8 主存实验档支持双路 500K，同口径双路吞吐达 4609 / 62.6 tok/s。
+- **预填充** · NVFP4 图文 MTP/3 档在 32K/512 达到 5400 tok/s。主存 KV 回落支持双路 500K，可满足多并发长上下文服务。
 
 <details>
 <summary>展开测速数据</summary>
