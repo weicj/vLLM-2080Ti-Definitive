@@ -121,15 +121,6 @@ muse_runtime_options() {
   fi
 }
 
-muse_prefill_batch_tokens() {
-  if muse_fast_runtime_selected && [[ "${KV_CACHE_DTYPE:-}" == nvfp4 &&
-        "${MAX_NUM_SEQS:-1}" == 2 ]]; then
-    printf '2048\n'
-  else
-    printf '%s\n' "${MAX_BATCHED_TOKENS:-2048}"
-  fi
-}
-
 docker_server_options() {
   local draft file cache_dir gpu_uuids gpu uuid layout
   local -a indices=() uuids=()

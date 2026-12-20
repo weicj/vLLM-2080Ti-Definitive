@@ -5394,7 +5394,7 @@ build_args() {
     --max-model-len "$MAX_MODEL_LEN"
     --enable-chunked-prefill
     --max-num-seqs "$MAX_NUM_SEQS"
-    --max-num-batched-tokens "$(muse_prefill_batch_tokens)"
+    --max-num-batched-tokens "$MAX_BATCHED_TOKENS"
   )
 
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then
@@ -6818,10 +6818,6 @@ prepare_runtime_defaults() {
   MAX_MODEL_LEN=${MAX_MODEL_LEN:-$(default_context_tokens)}
   GPU_UTIL=${GPU_UTIL:-$(default_gpu_util)}
   MAX_BATCHED_TOKENS=${MAX_BATCHED_TOKENS:-2048}
-  if muse_fast_runtime_selected && [[ "${KV_CACHE_DTYPE:-}" == nvfp4 &&
-        "${MAX_NUM_SEQS:-1}" == 2 && "$MAX_BATCHED_TOKENS" -gt 2048 ]]; then
-    MAX_BATCHED_TOKENS=2048
-  fi
   MAX_NUM_SEQS=${MAX_NUM_SEQS:-1}
   MTP_K=${MTP_K:-0}
   SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=${SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:-0}
