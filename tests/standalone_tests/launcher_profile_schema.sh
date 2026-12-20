@@ -386,6 +386,19 @@ grep -Fxq -- 'auto' <<<"$args"
 )
 
 (
+  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env"
+  SM75_MUSE_TP2=1
+  TP_SIZE=2
+  PP_SIZE=1
+  MESSAGE_TYPE=text+image
+  VLLM_ARGS=()
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kernel-config' <<<"$args" |
+    grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+)
+
+(
   unset API_ALLOWED_ORIGINS
   SERVICE_SCOPE=local
   build_args 127.0.0.1

@@ -5429,6 +5429,9 @@ build_args() {
   fi
   if [[ "$MODEL_FAMILY" == muse_glimmer && -n "${KV_CACHE_MIB:-}" ]]; then
     VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
+    if muse_fast_runtime_selected; then
+      VLLM_ARGS+=(--kernel-config '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}')
+    fi
   fi
   QWEN_SM75_PREFER_HUMMING=0
   if qwen_sm75_prefers_humming; then

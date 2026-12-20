@@ -7,6 +7,9 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 - Adds optional Muse-Glimmer SM75 embedding and RMSNorm kernels adapted from
   finty1k0's PR #318. Build with `./build.sh --with-muse` and set `SM75_MUSE_TP2=1` to
   opt in on the Muse-Glimmer NVFP4 TP2 profiles with FP8 KV or NVFP4 KV.
+- Selects Humming for Muse NVFP4 W4A16 and W4A4 linear layers on the optional
+  SM75 image. FP8 KV continues to use FlashInfer attention and NVFP4 KV uses
+  the Triton attention backend.
 
 ## v0.3.7
 

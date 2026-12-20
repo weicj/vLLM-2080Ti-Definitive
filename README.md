@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7-post1** uses vLLM 0.34.0 and CUDA 13.0 in the default image. The optional Muse-Glimmer NVFP4 image adds SM75 decode kernels for the existing TP2 FP8 KV and NVFP4 KV profiles. The dedicated NemoChonk image uses vLLM 0.36.0rc1.dev217 and CUDA 13.2. [Image versions and digests](PROJECT_RELEASE.env)
+**v0.3.7-post1** uses vLLM 0.34.0 and CUDA 13.0 in the default image. The optional Muse-Glimmer NVFP4 image adds SM75 decode kernels and selects Humming for Muse NVFP4 linear layers on the existing TP2 FP8 KV and NVFP4 KV profiles. The dedicated NemoChonk image uses vLLM 0.36.0rc1.dev217 and CUDA 13.2. [Image versions and digests](PROJECT_RELEASE.env)
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 
