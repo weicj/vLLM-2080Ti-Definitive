@@ -34,20 +34,11 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
     done
 
 # Experimental Muse SM75 kernels adapted from finty1k0’s PR #318.
-FROM ${BASE_IMAGE} AS muse-runtime
-USER root
-ARG UPSTREAM_VERSION
-ARG FORK_RELEASE
-LABEL org.opencontainers.image.title="vLLM 2080 Ti Definitive Edition" \
-      org.opencontainers.image.authors="github.com/weicj" \
-      org.opencontainers.image.source="https://github.com/weicj/vLLM-2080Ti-Definitive" \
-      org.opencontainers.image.licenses="Apache-2.0 AND MIT" \
-      org.opencontainers.image.version="${FORK_RELEASE}" \
-      io.github.weicj.vllm.upstream-version="${UPSTREAM_VERSION}" \
-      io.github.weicj.vllm.runtime="muse-sm75"
+FROM runtime AS muse-runtime
 RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /muse/dflash-swa-current.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/fast-runtime.patch; \
     bash /muse/build.sh "$site"; \
     python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast, muse_ipc'

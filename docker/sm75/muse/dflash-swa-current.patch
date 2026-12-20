@@ -1,0 +1,21 @@
+--- a/vllm/v1/core/kv_cache_planning.py
++++ b/vllm/v1/core/kv_cache_planning.py
+@@ -997,6 +997,20 @@
+         else:
+             buckets.append({name: spec})
++
++    if vllm_config.model_config.hf_config.model_type == "muse_glimmer":
++        # Muse target and DFlash2 draft have different SWA page widths.
++        # Split the sliding-window buckets before the repeating-pattern zip.
++        split_buckets = []
++        for bucket in buckets:
++            if not isinstance(next(iter(bucket.values())), SlidingWindowSpec):
++                split_buckets.append(bucket)
++                continue
++            by_page = defaultdict(dict)
++            for name, spec in bucket.items():
++                by_page[spec.page_size_bytes][name] = spec
++            split_buckets.extend(by_page.values())
++        buckets = split_buckets
+ 
+     bucketed = []
