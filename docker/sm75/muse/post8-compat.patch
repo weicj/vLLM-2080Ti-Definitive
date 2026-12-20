@@ -9,3 +9,17 @@
                  1, -1, self.hidden_size
              )
              features.append(
+@@ -953,6 +953,13 @@
+
+         is_sliding = config.layer_types[self.layer_idx] == "sliding_attention"
+         sliding_window = config.sliding_window if is_sliding else None
++        # v0.34 skip-layer padding uses the target's head count. The DFlash
++        # draft has wider pages, so let the planner size each SWA group.
++        if is_sliding and cache_config is not None and cache_config.cache_dtype == "int4_group32":
++            from copy import copy
++
++            cache_config = copy(cache_config)
++            cache_config.cache_dtype = "float16"
+         self.attn = Attention(
+             self.num_heads,
+             self.head_dim,

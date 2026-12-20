@@ -35,7 +35,7 @@
          indexer = self.model.layers[str(layer_offset)].self_attn.indexer
          self.supports_context_kv_only = (
              draft_hf_config.num_hidden_layers == 1
-@@ -450,5 +459,50 @@
+@@ -451,6 +460,51 @@
          assert self.lm_head is not None
          return self.logits_processor(self.lm_head, hidden_states)
 

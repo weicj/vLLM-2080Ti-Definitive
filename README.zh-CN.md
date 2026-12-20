@@ -17,13 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-`v0.3.7` 默认使用 post8 的 vLLM 0.34.0 运行时。NemoChonk 通过可选的 `./build.sh --with-nemochonk` nightly 镜像构建，Qwen4、Qwen3.8、Inkling2 和 Muse 使用默认 SM75 运行时。
-
-`v0.3.6` 以官方 vLLM nightly `0.36.0rc1.dev217` 和 CUDA 13.2 为
-运行时基座，镜像 digest 固定于 [PROJECT_RELEASE.env](PROJECT_RELEASE.env)。
-[上游提交](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
-
-仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
+**v0.3.7** 沿用 v0.3.5-post8 的 vLLM 0.34.0 和 CUDA 13.0 底座，在默认镜像中加入 Muse-Glimmer 1.5 的 INT4 和 NVFP4 权重支持。NemoChonk 使用独立构建的 vLLM 0.36.0rc1.dev217 和 CUDA 13.2 镜像。两个底座均按 digest 固定。 [版本与镜像](PROJECT_RELEASE.env)
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
 
@@ -60,7 +54,7 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
-**12 月 18 日更新** · v0.3.7 可选技术验证 · 4 × T10 · PP4 · MXFP8 + MXFP4 权重
+**v0.3.7 可选镜像** · v0.3.6 技术验证数据 · 4 × T10 · PP4 · MXFP8 + MXFP4 权重
 
 - **上下文容量** · NVFP4 KV 纯文本自回归档支持 368K，开启 MTP/3 后支持 210K，图文 MTP/3 档支持 72K。
 - **预填充与解码** · NVFP4 图文 MTP/3 档在 32K/512 达到 5400 / 44 tok/s。FP8 主存实验档支持双路 500K，同口径双路吞吐达 4609 / 62.6 tok/s。
@@ -93,16 +87,28 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 ### <img src="docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.7 新增** · 2 × / 4 × T10 · fractional INT4 权重 · DFlash/15
+**v0.3.7 新增** · 2 × / 4 × T10 · 图文 · DFlash2
 
-Muse-Glimmer 1.5 在 post8 v0.34 运行时提供模型卡推荐的 INT4 group32 KV 路线，同时提供 FP8 KV 备选档。INT4 路线有实测数据，FP8 KV 档已加入配置，等待 0.3.7 容器完成新一轮实测。
+两张 16 GiB T10 运行官方 NVFP4 权重时，FP8 KV 档提供单路 320K 上下文，32K 输入的 prefill 达到 972 tok/s。需要更长上下文或双并发时，可选 NVFP4 KV 的单路 600K 或双路 2 × 260K。官方 INT4 权重另有双卡和四卡配置。
 
-| 硬件 | KV | 上下文 | 4K/128 prefill / decode | 32K/512 prefill / decode |
-| --- | --- | ---: | ---: | ---: |
-| 2 × T10 | INT4 group32 | **1 × 1,048K** | 922 / 225.0 | 377 / 89.8 |
-| 4 × T10 | INT4 group32 | **2 × 1,048K** | 1,249 / 228.2 | 641 / 90.7 |
+<details>
+<summary>展开测速数据</summary>
 
-[2 × T10 Muse 配置](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.zh-CN.md) · [4 × T10 Muse 配置](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.zh-CN.md)
+| 硬件 | 权重 | 目标 KV | 草稿步数 | 上下文 | 测速并发 | 4K/128 | 32K/512 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | NVFP4 | FP8 | 7 | **1 × 320K** | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| 2 × T10 | NVFP4 | NVFP4 | 7 | **1 × 600K** | 1 | 754 / 160.6 | 447 / 127.2 |
+| 2 × T10 | NVFP4 | NVFP4 | 7 | **2 × 260K** | 2 | 710 / 304.3 | 434 / 197.6 |
+| 2 × T10 | INT4 | FP8 | 15 | **1 × 262K** | 1 | 1,184 / 267.3 | 1,093 / 301.3 |
+| 2 × T10 | INT4 | INT4 group32 | 15 | **1 × 1,048K** | 1 | 922 / 225.0 | 377 / 89.8 |
+| 4 × T10 | INT4 | FP8 | 15 | **2 × 259K** | 2 | 1,440 / 492.9 | 1,421 / 540.7 |
+| 4 × T10 | INT4 | INT4 group32 | 15 | **2 × 1,048K** | 1 | 1,249 / 228.2 | 641 / 90.7 |
+
+表中为 prefill / decode，单位 tok/s。并发档报告合计吞吐。INT4 group32 KV 行保留此前 Muse 验证环境的实测数据，其余各行使用 v0.3.7 默认镜像。上下文为配置上限，速度使用关闭前缀缓存的高命中合成文本续写测得。图文质量单独检查。
+
+[双卡 NVFP4](profiles/2xT10/muse-glimmer-1.5-30b-nvfp4/README.zh-CN.md) · [双卡 INT4](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.zh-CN.md) · [四卡 INT4](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.zh-CN.md)
+
+</details>
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
@@ -230,40 +236,31 @@ git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
 
-### 拉取 GHCR 预构建镜像
+### 本地构建
 
-在运行 Launcher 的同一终端进入仓库目录，执行以下命令。镜像标签会从当前仓库的 `VERSION` 文件读取。
+在仓库根目录按模型选择构建命令。只运行一种模型时，执行对应的一行即可。构建需要 Linux x86-64、Docker、BuildKit 和 Buildx。运行服务还需要 Python 3、NVIDIA Container Toolkit 和兼容对应 CUDA 版本的驱动。
+
+| 模型 | 构建命令 | 上游 vLLM | PyTorch / CUDA |
+| --- | --- | --- | --- |
+| Qwen、Inkling 2、Muse-Glimmer、Flash Next GGUF、DeepSeek V4.1 | `./build.sh` | 0.34.0 | 2.14.0 / 13.0 |
+| NemoChonk Nano | `./build.sh --with-nemochonk` | 0.36.0rc1.dev217 | 2.14.0 / 13.2 |
+
+Launcher 按模型选择本地镜像。可用 `--print-config` 查看镜像名、底座版本和启动参数。使用自定义镜像时，默认镜像用 `VLLM_DOCKER_IMAGE`，NemoChonk 专用镜像用 `VLLM_NEMO_DOCKER_IMAGE`。切换回本地默认标签前执行 `unset VLLM_DOCKER_IMAGE VLLM_NEMO_DOCKER_IMAGE`。
+
+如需通过 Docker Hub 镜像站拉取底座，在构建命令前加 `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`。镜像站需提供对应的 digest。GitHub 源码和 Python 包仍从各自来源下载。
+
+### GHCR 预构建镜像
+
+已发布且镜像构建成功的版本可从 GHCR 拉取默认镜像。开发工作区和带本地补丁的版本请按上表构建。以下命令仅在拉取成功后为当前终端设置镜像名。
 
 ```bash
-export VLLM_DOCKER_IMAGE="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
-docker pull "$VLLM_DOCKER_IMAGE"
+image="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
+docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 ```
-
-### 本地构建镜像
-
-```bash
-./build.sh
-```
-
-可设置 `VLLM_DOCKER_MIRROR`，通过国内 Docker 镜像拉取相同 digest 的官方底座。
-构建中的 GitHub 和 Python 包下载仍使用各自的来源。
-
-```bash
-VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
-```
-
-本地构建需要启用 BuildKit 的 Docker 和 Buildx 插件。构建使用
-[锁定的官方镜像](PROJECT_RELEASE.env)提供的 Torch 和 CUDA，应用 SM75 补丁、编译 FlashQLA，
-并加入 NemoChonk Nano 95B、Qwen4 35B-A3B、Inkling 2 Mini、Qwen Flash Next 和 DeepSeek V4.1 Coder 支持。
 
 ### 更新与启动
 
-运行这两种镜像均需要 NVIDIA Container Toolkit 和兼容 CUDA 13.2 的 NVIDIA 驱动。
-Python、PyTorch 和 CUDA 用户态依赖由镜像提供。
-
-运行 `./update.sh` 更新。Git 工作树对跟踪分支执行快进更新，归档安装查找稳定的
-0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`，
-并询问是否运行 `build.sh`。使用 GHCR 时，可跳过本地构建，更新后重新执行上面的拉取命令。
+`./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`，可按提示构建默认镜像。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
 
 启动和管理服务。
 
@@ -298,7 +295,7 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 目录结构和路线字段见 [Profile 指南](profiles/README.zh-CN.md)。
 
-有多个权重版本的模型使用 `profiles/<硬件>/<模型>/<权重>/`。
+有多个权重版本的 Qwen 模型使用 `profiles/<硬件>/<模型>/<权重>/`。
 启动模式默认为 `MODE=fast`，可以由 launcher 或 profile 显式设置。
 
 可用模式：
@@ -342,7 +339,7 @@ KV cache dtype 和 CUDA Graph 行为独立验证。
 
 **应该使用哪些 CUDA 和 PyTorch 版本？**
 
-v0.3.6 使用官方镜像内的 CUDA 13.2 和 PyTorch。宿主机需要兼容的 NVIDIA 驱动、Docker、NVIDIA Container Toolkit 和 Python 3。性能表记录了具体的测试版本。
+默认镜像提供 PyTorch 2.14.0 和 CUDA 13.0，NemoChonk 专用镜像提供 PyTorch 2.14.0 和 CUDA 13.2。各模型的测试版本见对应 Profile 说明。
 
 **还有哪些硬件风险？**
 

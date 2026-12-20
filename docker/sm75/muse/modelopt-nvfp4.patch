@@ -1,0 +1,102 @@
+--- a/vllm/model_executor/models/muse_glimmer.py
++++ b/vllm/model_executor/models/muse_glimmer.py
+@@ -1059,9 +1059,15 @@
+         self.config = config
+         self.quant_config = quant_config
+
++        embed_method = None
++        if quant_config is not None and quant_config.get_name() == "modelopt_mixed":
++            from .muse_nvfp4 import PackedMuseEmbedding
++
++            embed_method = PackedMuseEmbedding()
+         self.embed_tokens = VocabParallelEmbedding(
+             config.vocab_size,
+             config.hidden_size,
++            quant_method=embed_method,
+             quant_config=quant_config,
+             prefix=maybe_prefix(prefix, "embed_tokens"),
+         )
+@@ -1443,6 +1449,10 @@
+                 raise ValueError(f"incomplete MuseGlimmer vision quantization tensors: {missing}")
+
+         loader = AutoWeightsLoader(self)
++        if self.quant_config is not None and self.quant_config.get_name() == "modelopt_mixed":
++            from .muse_nvfp4 import unpack_vision_weights
++
++            return loader.load_weights(unpack_vision_weights(weights), mapper=self.hf_to_vllm_mapper)
+         return loader.load_weights(dequantized_weights(), mapper=self.hf_to_vllm_mapper)
+
+     def get_mm_mapping(self) -> MultiModelKeys:
+--- a/vllm/model_executor/models/qwen3_dflash.py
++++ b/vllm/model_executor/models/qwen3_dflash.py
+@@ -420,6 +420,20 @@
+
+
++def _share_target_vocab(vllm_config: VllmConfig, draft) -> bool:
++    # This assistant has no independent vocabulary tensors. The DFlash loader
++    # binds the target modules after loading the draft checkpoint.
++    return (
++        vllm_config.model_config.hf_config.model_type == "muse_glimmer"
++        and vllm_config.model_config.quantization == "modelopt_mixed"
++        and getattr(draft, "dflash_config", {}).get("target_layer_ids")
++        == [1, 13, 25, 37, 49]
++        and not getattr(draft, "has_own_embed_tokens", False)
++        and not getattr(draft, "has_own_lm_head", False)
++        and draft.vocab_size == vllm_config.model_config.get_vocab_size()
++    )
++
++
+ @support_torch_compile
+ class DFlashQwen3Model(nn.Module):
+     decoder_layer_cls = DFlashQwen3DecoderLayer
+
+@@ -492,11 +506,14 @@
+
+         current_vllm_config = get_current_vllm_config()
+
+-        self.embed_tokens = VocabParallelEmbedding(
+-            self.config.vocab_size,
+-            self.config.hidden_size,
+-            prefix=maybe_prefix(prefix, "embed_tokens"),
+-        )
++        if _share_target_vocab(vllm_config, self.config):
++            self.embed_tokens = None
++        else:
++            self.embed_tokens = VocabParallelEmbedding(
++                self.config.vocab_size,
++                self.config.hidden_size,
++                prefix=maybe_prefix(prefix, "embed_tokens"),
++            )
+
+         # Masked query slots are fed to the draft as `mask_token_id`. Most DFlash
+         # checkpoints will have the mask embedding in the vocabulary embedding table
+@@ -892,16 +909,19 @@
+         )
+
+         logit_scale = getattr(self.config, "logit_scale", 1.0)
+-        self.lm_head = ParallelLMHead(
+-            self.config.draft_vocab_size,
+-            self.config.hidden_size,
+-            quant_config=(
+-                get_draft_quant_config(vllm_config)
+-                if getattr(self.config, "has_own_lm_head", False)
+-                else None
+-            ),
+-            prefix=maybe_prefix(prefix, "lm_head"),
+-        )
++        if _share_target_vocab(vllm_config, self.config):
++            self.lm_head = None
++        else:
++            self.lm_head = ParallelLMHead(
++                self.config.draft_vocab_size,
++                self.config.hidden_size,
++                quant_config=(
++                    get_draft_quant_config(vllm_config)
++                    if getattr(self.config, "has_own_lm_head", False)
++                    else None
++                ),
++                prefix=maybe_prefix(prefix, "lm_head"),
++            )
+         self.logits_processor = LogitsProcessor(
+             self.config.draft_vocab_size, scale=logit_scale
+         )

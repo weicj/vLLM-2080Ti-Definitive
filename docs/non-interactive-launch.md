@@ -1,8 +1,6 @@
 # Non-Interactive Launch
 
-Build the runtime with `./build.sh`, then pass a flat profile path. Profile
-files contain route parameters only; checkpoint, GPU topology, port, and mode
-remain launcher options.
+Build the default image with `./build.sh` or the NemoChonk image with `./build.sh --with-nemochonk`. Supply the profile path relative to `profiles/`. Use `--print-config` to check the selected image and upstream version.
 
 ```bash
 ./launcher.sh \

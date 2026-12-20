@@ -57,6 +57,9 @@ expected_profiles=(
   2xT10/muse-glimmer-1.5-30b-int4/dflash15-fp8kv-1x262K-text-image.env
   2xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-1x1048K-text-image.env
   2xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-2x477K-text-image.env
+  2xT10/muse-glimmer-1.5-30b-nvfp4/dflash7-fp8kv-1x320K-text-image.env
+  2xT10/muse-glimmer-1.5-30b-nvfp4/dflash7-nvfp4kv-1x600K-text-image.env
+  2xT10/muse-glimmer-1.5-30b-nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
   4xT10/muse-glimmer-1.5-30b-int4/dflash15-fp8kv-2x259K-text-image.env
   4xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-2x1048K-text-image.env
   4xT10/muse-glimmer-1.5-30b-int4/dflash15-int4kv-4x524K-text-image.env
@@ -347,7 +350,7 @@ while IFS= read -r -d '' file; do
   fi
   case "$profile_name" in
     *fp16kv-*) [[ "$kv" == float16 ]] || profile_error "$rel" "fp16kv filename requires KV_CACHE_DTYPE=float16" ;;
-    dflash2-nvfp4kv-*|mtp[1-9]*-nvfp4kv-*|nomtp-nvfp4kv-*) [[ "$kv" == nvfp4 ]] || profile_error "$rel" "nvfp4kv filename requires KV_CACHE_DTYPE=nvfp4" ;;
+    dflash2-nvfp4kv-*|dflash7-nvfp4kv-*|mtp[1-9]*-nvfp4kv-*|nomtp-nvfp4kv-*) [[ "$kv" == nvfp4 ]] || profile_error "$rel" "nvfp4kv filename requires KV_CACHE_DTYPE=nvfp4" ;;
     *fp8kv-*) [[ "$kv" == fp8 || "$kv" == fp8_ds_mla ]] || profile_error "$rel" "fp8kv filename requires FP8 KV" ;;
     *tq4nc-*) [[ "$kv" == turboquant_4bit_nc ]] || profile_error "$rel" "tq4nc filename requires KV_CACHE_DTYPE=turboquant_4bit_nc" ;;
     *tqk8v4-*) [[ "$kv" == turboquant_k8v4 ]] || profile_error "$rel" "tqk8v4 filename requires KV_CACHE_DTYPE=turboquant_k8v4" ;;

@@ -84,6 +84,8 @@ jobs:
             exit 1
           }
           source PROJECT_RELEASE.env
+          grep -Fxq "ARG BASE_IMAGE=$DOCKER_BASE_IMAGE" docker/sm75/Dockerfile
+          grep -Fxq "ARG BASE_IMAGE=$NEMO_DOCKER_BASE_IMAGE" docker/sm75/Dockerfile.nemo
           [[ "${REF#v}" == "$FORK_RELEASE" ]] || {
             echo "Tag $REF does not match PROJECT_RELEASE.env (v$FORK_RELEASE)." >&2
             exit 1
@@ -108,12 +110,14 @@ jobs:
           }
 
       - name: Validate repository before publishing
-        # AGENTS.md "Validation Before Publishing" gate. py_compile is omitted
-        # because this workflow does not modify Python sources.
+        # Check each entry point separately. Bash treats trailing filenames as arguments.
         run: |
           set -euo pipefail
-          bash -n build.sh launcher.sh tools/validate_profiles.sh
+          for script in build.sh launcher.sh update.sh tools/docker_runtime.sh tools/validate_profiles.sh; do
+            bash -n "$script"
+          done
           bash tools/validate_profiles.sh
+          bash tests/standalone_tests/launcher_profile_schema.sh
           git diff --check
 
       - name: Check build disk capacity

@@ -1,4 +1,4 @@
-ARG BASE_IMAGE
+ARG BASE_IMAGE=docker.io/vllm/vllm-openai@sha256:8f3e602c198af99520767793d6668eccdfa9a94a802e46e908a979008f23074a
 FROM ${BASE_IMAGE} AS runtime
 USER root
 ARG UPSTREAM_VERSION
@@ -34,8 +34,7 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
         name=${file##*/}; \
         [ "$name" = 0016-mamba-mid-block-cache-mask.patch ] && continue; \
         if [ -f "/nightly/$name" ]; then file="/nightly/$name"; fi; \
-        fuzz=0; [ "$name" = draft-head ] && fuzz=3; \
-        patch --directory="$site" --strip=1 --batch --forward --fuzz="$fuzz" < "$file"; \
+        patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done
 
 FROM scratch AS inkling-sources
@@ -95,14 +94,14 @@ RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
     for name in upstream sm75 mtp host-kv prefill fp8 pipeline nvfp4 vision draft-head humming-overlap; do \
         file="/nemo/$name.patch"; \
         [ -f "/nightly/$name.patch" ] && file="/nightly/$name.patch"; \
-        fuzz=0; [ "$name" = draft-head ] && fuzz=3; \
-        patch --directory="$site" --strip=1 --batch --forward --fuzz="$fuzz" < "$file"; \
+        patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done; \
     install -m 0644 /nemo/sm75_prefill.py "$site/vllm/models/mistral/mistral_large5/nvidia/"; \
     install -m 0644 /nemo/sm75_indexer.py "$site/vllm/models/mistral/mistral_large5/nvidia/"; \
     install -m 0644 /sm75_nvfp4.py "$site/vllm/models/mistral/mistral_large5/nvidia/sm75_nvfp4.py"; \
     install -m 0644 /nemo/nemo_kv_spill.py "$site/vllm/v1/worker/"; \
     install -m 0644 /kv_spill.py "$site/vllm/v1/worker/gguf_kv_spill.py"; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo/host-only.patch; \
     tar -xOf /nemo-sources/vllm.tar.gz "$src/LICENSE" > /usr/share/doc/vllm-sm75/nemo-upstream-LICENSE; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /nemo-sources/*.whl; \
     python3 -m compileall -q "$site/vllm/models/mistral/mistral_large5" "$site/vllm/v1/worker/nemo_kv_spill.py"

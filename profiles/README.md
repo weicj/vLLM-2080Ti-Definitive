@@ -3,7 +3,7 @@
 Language: English | [简体中文](README.zh-CN.md)
 
 Inkling profiles are stored as `profiles/<hardware>/inkling-2-mini/<route>.env`.
-Profiles for models with multiple weight variants use `profiles/<hardware>/<model>/<weights>/<route>.env`.
+Muse uses separate `muse-glimmer-1.5-30b-int4/` and `muse-glimmer-1.5-30b-nvfp4/` directories. Qwen profiles with multiple weight variants use `profiles/<hardware>/<model>/<weights>/<route>.env`.
 Select a hardware guide for model weights, Profile files, and benchmarks.
 
 Experimental profiles use `profiles/experimental/<experiment>/<hardware>/<weights>/<route>.env`.

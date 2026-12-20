@@ -1,4 +1,4 @@
-ARG BASE_IMAGE
+ARG BASE_IMAGE=public.ecr.aws/q9t5s3a7/vllm-release-repo@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484
 FROM ${BASE_IMAGE} AS runtime
 USER root
 ARG UPSTREAM_VERSION
@@ -182,24 +182,37 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     install -m 0644 /muse/fractional_q4.py \
         "$site/vllm/model_executor/layers/quantization/fractional_q4.py"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/fractional-q4-quantization.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/muse-glimmer.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/vision-fp16-range.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/dflash-embedding.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/int4-group32-kv.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/post8-int4-registration.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/post8-registration.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/post8-compat.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/dflash-swa-pages.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/modelopt-nvfp4.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/nvfp4-kv-triton.patch; \
+    install -m 0644 /muse/muse_nvfp4.py "$site/vllm/model_executor/models/"; \
     install -m 0644 /muse/int4_group32.py "$site/vllm/v1/attention/ops/"; \
     python3 -m compileall -q \
         "$site/vllm/model_executor/layers/quantization/fractional_q4.py" \
         "$site/vllm/model_executor/models/muse_glimmer.py" \
-        "$site/vllm/v1/attention/ops/int4_group32.py"
+        "$site/vllm/model_executor/models/muse_nvfp4.py" \
+        "$site/vllm/v1/attention/ops/int4_group32.py" \
+        "$site/vllm/v1/attention/ops/triton_unified_attention.py" \
+        "$site/vllm/v1/attention/backends/triton_attn.py" \
+        "$site/vllm/v1/core/kv_cache_planning.py" \
+        "$site/vllm/model_executor/models/qwen3_dflash.py"; \
+    python3 -c 'from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model; from vllm.model_executor.models.muse_nvfp4 import PackedMuseEmbedding; from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend'

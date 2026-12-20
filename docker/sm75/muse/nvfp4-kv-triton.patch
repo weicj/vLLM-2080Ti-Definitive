@@ -1,0 +1,153 @@
+diff --git a/vllm/v1/attention/backends/triton_attn.py b/vllm/v1/attention/backends/triton_attn.py
+--- a/vllm/v1/attention/backends/triton_attn.py
++++ b/vllm/v1/attention/backends/triton_attn.py
+@@ -19,7 +19,7 @@
+ from vllm.platforms import current_platform
+ from vllm.platforms.interface import DeviceCapability
+ from vllm.utils.math_utils import cdiv, next_power_of_2
+-from vllm.utils.torch_utils import get_dtype_size
++from vllm.utils.torch_utils import get_dtype_size, nvfp4_kv_cache_full_dim
+ from vllm.v1.attention.backend import (
+     AttentionBackend,
+     AttentionCGSupport,
+@@ -317,6 +317,11 @@
+                 state_content_bytes=int4_group32_row_bytes(spec.head_size)
+                 + int4_group32_row_bytes(spec.head_size_v),
+             )
++        if mode == KVQuantMode.NVFP4:
++            return replace(
++                spec,
++                state_content_bytes=2 * nvfp4_kv_cache_full_dim(spec.head_size),
++            )
+         if spec.state_content_bytes is not None or not mode.is_per_token_head:
+             return spec
+         hs_k, hs_v = spec.head_size, spec.head_size_v
+@@ -340,9 +345,23 @@
+         "fp8_e5m2",
+         "int4_per_token_head",
+         "int4_group32",
++        "nvfp4",
+         "int8_per_token_head",
+         "fp8_per_token_head",
+     ]
++
++    @classmethod
++    def supports_combination(
++        cls, head_size, dtype, kv_cache_dtype, block_size, use_mla,
++        has_sink, use_sparse, use_mm_prefix, device_capability,
++    ):
++        if kv_cache_dtype == "nvfp4" and (
++            device_capability != DeviceCapability(7, 5)
++            or dtype != torch.float16
++            or head_size != 128
++        ):
++            return "Triton NVFP4 KV requires SM75, FP16 queries and 128-wide heads"
++        return None
+
+     @staticmethod
+     def get_supported_kernel_block_sizes(kv_cache_spec=None) -> list[int | MultipleOf]:
+@@ -571,6 +590,8 @@
+
+         self._kv_quant_mode = get_kv_quant_mode(kv_cache_dtype)
+         self._is_per_token_head_quant = self._kv_quant_mode.is_per_token_head
++        if self._kv_quant_mode == KVQuantMode.NVFP4:
++            self.supports_quant_query_input = False
+
+         # Enable tensor descriptors for Q/K/V load/store on platforms that
+         # benefit from HW 2D block reads (Intel XPU).  The dead branch
+@@ -662,7 +683,7 @@
+             k_scale_cache = self._k_scale_cache
+             v_scale_cache = self._v_scale_cache
+             q_descale = k_descale = v_descale = None
+-        elif self._kv_quant_mode == KVQuantMode.INT4_GROUP32:
++        elif self._kv_quant_mode in (KVQuantMode.INT4_GROUP32, KVQuantMode.NVFP4):
+             key_cache, value_cache = kv_cache.transpose(1, 2).chunk(2, dim=-1)
+             k_scale_cache = v_scale_cache = None
+             q_descale = k_descale = v_descale = None
+@@ -834,6 +855,11 @@
+             store_int4_group32(key, key_cache, slot_mapping)
+             store_int4_group32(value, value_cache, slot_mapping)
+             return
++        if self._kv_quant_mode == KVQuantMode.NVFP4:
++            from vllm.models.qwen4_exp.nvidia.ops.qsa_nvfp4 import store_nvfp4
++
++            store_nvfp4(key, value, kv_cache, slot_mapping)
++            return
+         if self._is_per_token_head_quant:
+             key_cache, value_cache = self._pth_key_value_caches(kv_cache)
+             k_scale_cache = self._k_scale_cache
+diff --git a/vllm/v1/attention/ops/triton_unified_attention.py b/vllm/v1/attention/ops/triton_unified_attention.py
+--- a/vllm/v1/attention/ops/triton_unified_attention.py
++++ b/vllm/v1/attention/ops/triton_unified_attention.py
+@@ -13,6 +13,7 @@
+
+ import vllm.envs as envs
+ from vllm.logger import init_logger
++from vllm.models.qwen4_exp.nvidia.ops.qsa_nvfp4 import load_nvfp4
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
+ from vllm.v1.attention.ops.int4_group32 import load_int4_group32
+@@ -390,6 +391,7 @@
+     # int4_per_token_head kernel, not this one.
+     KV_QUANT_MODE: tl.constexpr = 0,
+     USE_INT4_GROUP32: tl.constexpr = False,
++    USE_NVFP4: tl.constexpr = False,
+     FP8_MIN: tl.constexpr = float8_info.min,
+     FP8_MAX: tl.constexpr = float8_info.max,
+     # Chunked / block-local attention.  ``CHUNK_LOOKBACK >= 0`` enables
+@@ -599,6 +601,24 @@
+                 HEAD_SIZE,
+                 HEAD_SIZE_PADDED,
+             )
++        elif USE_NVFP4:
++            k_row = (
++                physical_block_idx * stride_k_cache_0
++                + kv_head_idx * stride_k_cache_2
++                + (seq_offset % BLOCK_SIZE) * stride_k_cache_1
++            )
++            v_row = (
++                physical_block_idx * stride_v_cache_0
++                + kv_head_idx * stride_v_cache_2
++                + (seq_offset % BLOCK_SIZE) * stride_v_cache_1
++            )
++            mask = tile_mask[:, None] & dim_mask[None, :]
++            K_load = load_nvfp4(
++                key_cache_ptr + k_row[None, :], offs_d[:, None], mask.T, HEAD_SIZE
++            )
++            V_load = load_nvfp4(
++                value_cache_ptr + v_row[:, None], offs_d[None, :], mask, HEAD_SIZE
++            )
+         elif USE_INT4_GROUP32:
+             k_row = (
+                 physical_block_idx * stride_k_cache_0
+@@ -736,10 +756,8 @@
+         else:
+             # Keep softmax weights representable when the P @ V dot uses FP8
+             # tensor cores. Undo the power-of-two scale after the dot.
+-            if V.dtype == tl.float8e4nv:
+-                p_scale = 256.0
+-            elif V.dtype.is_fp8():
+-                p_scale = 128.0
++            if V.dtype.is_fp8():
++                p_scale = 256.0 if V.dtype == tl.float8e4nv else 128.0
+             else:
+                 p_scale = 1.0
+             acc += tl.dot((P * p_scale).to(V.dtype), V) / p_scale
+@@ -1074,7 +1092,8 @@
+         assert sinks.shape[0] == q.shape[1], "Sinks must be num_query_heads size"
+
+     use_int4_group32 = kv_quant_mode == KVQuantMode.INT4_GROUP32
+-    if use_int4_group32:
++    use_nvfp4 = kv_quant_mode == KVQuantMode.NVFP4
++    if use_int4_group32 or use_nvfp4:
+         assert not use_td
+         assert k.stride(-1) == v.stride(-1) == 1
+
+@@ -1504,6 +1523,7 @@
+         IS_3D=use_3d,
+         KV_QUANT_MODE=kv_quant_mode,
+         USE_INT4_GROUP32=use_int4_group32,
++        USE_NVFP4=use_nvfp4,
+         Q_IS_FP8=(q.dtype == current_platform.fp8_dtype()),
+         CHUNK_LOOKBACK=chunk_lookback,
+         CHUNK_SIZE=chunk_size,

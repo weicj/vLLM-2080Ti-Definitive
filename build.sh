@@ -39,20 +39,22 @@ command -v "$VLLM_DOCKER_COMMAND" >/dev/null || fail "Docker is required for the
 "$VLLM_DOCKER_COMMAND" info >/dev/null || fail "Docker daemon is unavailable."
 if (( BUILD_NEMO )); then
   dockerfile="$ROOT/docker/sm75/Dockerfile.nemo"
-  docker_base=${VLLM_NEMO_DOCKER_BASE_IMAGE:-$NEMO_DOCKER_BASE_IMAGE}
+  base_override=${VLLM_NEMO_DOCKER_BASE_IMAGE:-}
+  docker_base=${base_override:-$NEMO_DOCKER_BASE_IMAGE}
   upstream_version=${VLLM_NEMO_DOCKER_VLLM_VERSION:-$NEMO_DOCKER_VLLM_VERSION}
   fork_image=${VLLM_NEMO_DOCKER_IMAGE:-$NEMO_DOCKER_IMAGE}
 else
   dockerfile="$ROOT/docker/sm75/Dockerfile"
-  docker_base=${VLLM_DOCKER_BASE_IMAGE:-$DOCKER_BASE_IMAGE}
+  base_override=${VLLM_DOCKER_BASE_IMAGE:-}
+  docker_base=${base_override:-$DOCKER_BASE_IMAGE}
   upstream_version=$DOCKER_VLLM_VERSION
   fork_image=${VLLM_DOCKER_IMAGE:-vllm-2080ti:${FORK_RELEASE}-vllm${DOCKER_VLLM_VERSION}}
 fi
 if [[ -n "${VLLM_DOCKER_MIRROR:-}" ]]; then
-  [[ -z "${VLLM_DOCKER_BASE_IMAGE:-}" ]] || fail "Set only one of VLLM_DOCKER_MIRROR and VLLM_DOCKER_BASE_IMAGE."
+  [[ -z "$base_override" ]] || fail "Set either VLLM_DOCKER_MIRROR or a base image override for this target."
   [[ "$VLLM_DOCKER_MIRROR" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]+)?$ ]] ||
     fail "VLLM_DOCKER_MIRROR must be a registry hostname with an optional port."
-  docker_base="$VLLM_DOCKER_MIRROR/vllm/vllm-openai@${DOCKER_BASE_IMAGE##*@}"
+  docker_base="$VLLM_DOCKER_MIRROR/vllm/vllm-openai@${docker_base##*@}"
   "$VLLM_DOCKER_COMMAND" pull --platform linux/amd64 "$docker_base" ||
     fail "Could not pull the official image digest from $VLLM_DOCKER_MIRROR."
 fi

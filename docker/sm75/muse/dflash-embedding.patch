@@ -8,8 +8,15 @@
  
          self.layers = nn.ModuleList(
              [
+@@ -552,6 +553,8 @@
+     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
+         embeds = self.embed_tokens(input_ids)
++        if self.target_embed_norm is not None:
++            embeds = self.target_embed_norm(embeds).to(self.mask_embedding.dtype)
+         if self.has_separate_mask_embedding and self.mask_token_id is not None:
              # Replace masked slots with the dedicated mask embedding.
              is_mask = (input_ids == self.mask_token_id).unsqueeze(-1)
+             embeds = torch.where(is_mask, self.mask_embedding.to(embeds.dtype), embeds)
 --- a/vllm/model_executor/models/qwen3_dflash.py
 +++ b/vllm/model_executor/models/qwen3_dflash.py
 @@ -626,6 +626,13 @@

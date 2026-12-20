@@ -18,10 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-Version `v0.3.7` keeps the v0.34.0 post8 runtime as the default build target. NemoChonk is available through the optional `./build.sh --with-nemochonk` nightly image, while Qwen4, Qwen3.8, Inkling2, and Muse use the default SM75 runtime.
-
-This repository maintains the SM75 patches, FlashQLA extension, launcher,
-and hardware profiles.
+**v0.3.7** builds on the vLLM 0.34.0 and CUDA 13.0 base from v0.3.5-post8. The default image adds Muse-Glimmer 1.5 INT4 and NVFP4 support. NemoChonk uses a separate vLLM 0.36.0rc1.dev217 image with CUDA 13.2. Both base images are pinned by digest. [Versions and images](PROJECT_RELEASE.env)
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 
@@ -62,7 +59,7 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
-**December 18 update** · v0.3.7 optional preview · 4 × T10 · PP4 · MXFP8 + MXFP4 weights
+**v0.3.7 optional image** · v0.3.6 preview measurements · 4 × T10 · PP4 · MXFP8 + MXFP4 weights
 
 - **Context capacity** · Up to 368K with text-only NVFP4 KV and autoregressive decoding, or 210K with MTP/3. Image and text support reaches 72K with NVFP4 KV.
 - **Prefill and decode** · The NVFP4 image-and-text MTP/3 profile reaches 5400 / 44 tok/s at 32K/512. The experimental FP8 host-KV profile supports two 500K streams and reaches 4609 / 62.6 tok/s in the same concurrent test.
@@ -95,16 +92,28 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**New in v0.3.7** · 2 × / 4 × T10 · fractional INT4 weights · DFlash/15
+**New in v0.3.7** · 2 × / 4 × T10 · Text and images · DFlash2
 
-Muse-Glimmer 1.5 is supported on the post8 v0.34 runtime with the model-card INT4 group32 KV route and an FP8 KV alternative. The INT4 route is the measured reference profile, while FP8 KV is shipped as a conservative capacity profile pending a fresh 0.3.7 container run.
+On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context and 972 tok/s prefill at 32K input. For longer contexts or concurrent use, NVFP4 KV offers 600K for one request or 260K each for two. Official INT4 weights have separate two- and four-card profiles.
 
-| Hardware | KV | Context | 4K/128 prefill / decode | 32K/512 prefill / decode |
-| --- | --- | ---: | ---: | ---: |
-| 2 × T10 | INT4 group32 | **1 × 1,048K** | 922 / 225.0 | 377 / 89.8 |
-| 4 × T10 | INT4 group32 | **2 × 1,048K** | 1,249 / 228.2 | 641 / 90.7 |
+<details>
+<summary>View benchmark results</summary>
 
-[2 × T10 Muse profiles](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.md) · [4 × T10 Muse profiles](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.md)
+| Hardware | Weights | Target KV | Draft tokens | Context | Benchmark concurrency | 4K/128 | 32K/512 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | NVFP4 | FP8 | 7 | **1 × 320K** | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| 2 × T10 | NVFP4 | NVFP4 | 7 | **1 × 600K** | 1 | 754 / 160.6 | 447 / 127.2 |
+| 2 × T10 | NVFP4 | NVFP4 | 7 | **2 × 260K** | 2 | 710 / 304.3 | 434 / 197.6 |
+| 2 × T10 | INT4 | FP8 | 15 | **1 × 262K** | 1 | 1,184 / 267.3 | 1,093 / 301.3 |
+| 2 × T10 | INT4 | INT4 group32 | 15 | **1 × 1,048K** | 1 | 922 / 225.0 | 377 / 89.8 |
+| 4 × T10 | INT4 | FP8 | 15 | **2 × 259K** | 2 | 1,440 / 492.9 | 1,421 / 540.7 |
+| 4 × T10 | INT4 | INT4 group32 | 15 | **2 × 1,048K** | 1 | 1,249 / 228.2 | 641 / 90.7 |
+
+Throughput is prefill / decode in tok/s, aggregated for concurrent runs. The INT4 group32 KV rows retain measurements from the earlier Muse validation runtime. The other rows use the v0.3.7 default image. Context is the configured limit. Tests use high-acceptance synthetic text continuation with prefix caching disabled. Image quality is checked separately.
+
+[2 × T10 NVFP4](profiles/2xT10/muse-glimmer-1.5-30b-nvfp4/README.md) · [2 × T10 INT4](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.md) · [4 × T10 INT4](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.md)
+
+</details>
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
@@ -232,45 +241,31 @@ git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
 
-### Pull the prebuilt GHCR image
+### Build locally
 
-Run these commands from the repository directory in the same terminal you
-use for the Launcher. The image tag comes from the checkout's `VERSION` file.
+Choose the command for your models from the repository root. Each command builds one image. Building requires Linux x86-64, Docker, BuildKit and Buildx. Serving also requires Python 3, the NVIDIA Container Toolkit and a driver compatible with the selected CUDA version.
 
-```bash
-export VLLM_DOCKER_IMAGE="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
-docker pull "$VLLM_DOCKER_IMAGE"
-```
+| Models | Build command | Upstream vLLM | PyTorch / CUDA |
+| --- | --- | --- | --- |
+| Qwen, Inkling 2, Muse-Glimmer, Flash Next GGUF, DeepSeek V4.1 | `./build.sh` | 0.34.0 | 2.14.0 / 13.0 |
+| NemoChonk Nano | `./build.sh --with-nemochonk` | 0.36.0rc1.dev217 | 2.14.0 / 13.2 |
 
-### Build the image locally
+Launcher selects the local image by model. Use `--print-config` to check the image, upstream version and arguments. For custom tags, use `VLLM_DOCKER_IMAGE` for the default image and `VLLM_NEMO_DOCKER_IMAGE` for NemoChonk. Run `unset VLLM_DOCKER_IMAGE VLLM_NEMO_DOCKER_IMAGE` to return to automatic local tag selection.
 
-```bash
-./build.sh
-```
+To fetch the base through a Docker Hub mirror, prefix the build command with `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`. The mirror must serve the selected digest. GitHub sources and Python packages use their own download locations.
 
-To fetch the same digest-pinned base through a Docker Hub mirror, set
-`VLLM_DOCKER_MIRROR`. GitHub and Python package downloads use their own sources.
+### Pull a prebuilt GHCR image
+
+For releases with a successful image publication, GHCR provides the default image. Use the local build above for development checkouts and local patches. These commands select the image in the current terminal after a successful pull.
 
 ```bash
-VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
+image="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
+docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 ```
-
-Building locally requires Docker with BuildKit and the Buildx plugin.
-The build uses the Torch and CUDA stack from the pinned [upstream image](PROJECT_RELEASE.env),
-applies the SM75 patches, compiles FlashQLA, and includes support for
-NemoChonk Nano 95B, Qwen4 35B-A3B, Inkling 2 Mini, Qwen Flash Next, and DeepSeek V4.1 Coder.
 
 ### Update and launch
 
-Running either image requires NVIDIA Container Toolkit and a host driver
-compatible with CUDA 13.2. The image supplies Python, PyTorch, and the CUDA
-user-space dependencies.
-
-Run `./update.sh` to update. Git checkouts fast-forward their tracking branch.
-Archive installs look for a stable 0.3.x release. The updater preserves local
-caches, virtual environments, logs, and `profiles/local`, and offers to run
-`build.sh`. If you use GHCR, skip the local build and run the pull commands
-above again after updating.
+`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`, and offers to build the default image. After updating, run `./build.sh --with-nemochonk` for NemoChonk or repeat the pull above for GHCR.
 
 Start and manage the service.
 
@@ -307,7 +302,7 @@ Use `./launcher.sh --print-config` to preview a route. See the
 
 The [Profile Guide](profiles/README.md) explains the layout and route fields.
 
-Models with multiple weight variants use `profiles/<hardware>/<model>/<weight>/`.
+Qwen models with multiple weight variants use `profiles/<hardware>/<model>/<weight>/`.
 The launcher selects the startup mode and defaults to `MODE=fast`. The launcher or profile can also set the mode explicitly.
 
 Available modes:
@@ -356,9 +351,7 @@ confirmed PCIe P2P and a separate profile validation.
 
 **Which CUDA and PyTorch versions apply?**
 
-The v0.3.6 image supplies CUDA 13.2 and PyTorch. The host needs a compatible
-NVIDIA driver, Docker, the NVIDIA Container Toolkit, and Python 3. The
-profile guides record the exact versions used for their benchmarks.
+The default image ships PyTorch 2.14.0 with CUDA 13.0. The NemoChonk image ships PyTorch 2.14.0 with CUDA 13.2. Each profile guide identifies the runtime used for its benchmarks.
 
 **What other hardware risks matter?**
 
