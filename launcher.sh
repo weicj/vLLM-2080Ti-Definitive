@@ -21,7 +21,6 @@ DEFAULT_VLLM_DOCKER_IMAGE=$VLLM_DOCKER_IMAGE
 DEFAULT_DOCKER_RUNTIME_IDENTITY=$DOCKER_RUNTIME_IDENTITY
 DEFAULT_DOCKER_VLLM_VERSION=$DOCKER_VLLM_VERSION
 DEFAULT_MUSE_DOCKER_IMAGE=$MUSE_DOCKER_IMAGE
-DEFAULT_MUSE_DOCKER_RUNTIME_IDENTITY=$MUSE_DOCKER_RUNTIME_IDENTITY
 DEFAULT_MUSE_DOCKER_VLLM_VERSION=$MUSE_DOCKER_VLLM_VERSION
 RUNTIME_ROOT=${RUNTIME_ROOT:-"$MANAGER_ROOT"}
 PROFILE_DIR=${PROFILE_DIR:-"$MANAGER_ROOT/profiles"}
@@ -527,7 +526,6 @@ current_cudagraph_capture_label() {
   elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$MODE" == fast ]]; then
     printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
   elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
-          "$(effective_speculative_method)" == dflash ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     printf 'FULL_AND_PIECEWISE (prefill %s; decode %s)\n' "$(nemochonk_prefill_capture_sizes)" "$(nemochonk_decode_capture_sizes)"
   elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
@@ -571,7 +569,6 @@ spec_graph_policy_label() {
   elif [[ "${MODEL_FAMILY:-}" == muse_glimmer && "$(effective_speculative_method)" == dflash ]]; then
     printf 'FULL_DECODE_ONLY'
   elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
-          "$(effective_speculative_method)" == dflash ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     printf 'FULL_AND_PIECEWISE'
   else
@@ -5405,7 +5402,7 @@ build_args() {
       --moe-backend humming --linear-backend humming --no-enable-extensible-kv-cache
       --kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
     if [[ ( "${KV_CACHE_DTYPE:-}" == fp8_ds_mla || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
-          ( "$(effective_speculative_method)" == mtp || "$(effective_speculative_method)" == dflash ) ]]; then
+          "$(effective_speculative_method)" == mtp ]]; then
       VLLM_ARGS+=(--kv-cache-dtype-skip-layers 40)
     fi
     if [[ "${PP_SIZE:-1}" == 4 ]]; then
@@ -5626,7 +5623,7 @@ else:
   local cudagraph_mode
   if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     VLLM_ARGS+=(--compilation-config "$COMPILATION_CONFIG_JSON")
-  elif [[ "$MODEL_FAMILY" == nemochonk && ( "$spec_method" == mtp || "$spec_method" == dflash ||
+  elif [[ "$MODEL_FAMILY" == nemochonk && ( "$spec_method" == mtp ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     local prefill_sizes decode_sizes
     prefill_sizes=$(nemochonk_prefill_capture_sizes)
@@ -5699,7 +5696,7 @@ start_server_process() {
 server_command_summary() {
   flash_next_docker_entrypoint
   printf '%q ' "$VLLM_DOCKER_COMMAND" run --network host
-  if [[ "$MODEL_FAMILY" == muse_glimmer ]]; then
+  if muse_fast_runtime_selected; then
     muse_runtime_options
     printf '%q ' "${MUSE_RUNTIME_OPTIONS[@]}"
   fi
@@ -6320,7 +6317,7 @@ select_model_runtime_image() {
   VLLM_DOCKER_IMAGE=$DEFAULT_VLLM_DOCKER_IMAGE
   DOCKER_RUNTIME_IDENTITY=$DEFAULT_DOCKER_RUNTIME_IDENTITY
   DOCKER_VLLM_VERSION=$DEFAULT_DOCKER_VLLM_VERSION
-  if [[ "${MODEL_FAMILY:-}" == muse_glimmer && -n "${MUSE_DOCKER_IMAGE:-}" ]]; then
+  if muse_fast_runtime_selected; then
     VLLM_DOCKER_IMAGE=${VLLM_MUSE_DOCKER_IMAGE:-${REQUESTED_VLLM_DOCKER_IMAGE:-$MUSE_DOCKER_IMAGE}}
     DOCKER_RUNTIME_IDENTITY=$MUSE_DOCKER_RUNTIME_IDENTITY
     DOCKER_VLLM_VERSION=$MUSE_DOCKER_VLLM_VERSION
@@ -6385,7 +6382,7 @@ launch_server() {
   "$VLLM_DOCKER_COMMAND" image inspect "$VLLM_DOCKER_IMAGE" >/dev/null || {
     local build_command=./build.sh
     [[ "$MODEL_FAMILY" == nemochonk ]] && build_command+=" --with-nemochonk"
-    [[ "$MODEL_FAMILY" == muse_glimmer ]] && build_command+=" --with-muse"
+    muse_fast_runtime_selected && build_command+=" --with-muse"
     echo "ERROR: Docker runtime image $VLLM_DOCKER_IMAGE unavailable. Run $build_command first." >&2
     return 1
   }

@@ -27,6 +27,10 @@ assert_eq() {
 
   MODEL_FAMILY=muse_glimmer
   select_model_runtime_image
+  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Existing Muse profile image"
+  SM75_MUSE_TP2=1 TP_SIZE=2 PP_SIZE=1 MODEL_VARIANT=nvfp4
+  KV_CACHE_DTYPE=float16 MESSAGE_TYPE=text-only MAX_NUM_SEQS=1 MAX_MODEL_LEN=262144
+  select_model_runtime_image
   assert_eq "$DEFAULT_MUSE_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse dedicated image"
   assert_eq "$DEFAULT_MUSE_DOCKER_VLLM_VERSION" "$DOCKER_VLLM_VERSION" "Muse runtime"
   apply_family_reasoning_defaults

@@ -3,10 +3,6 @@
 import os
 
 ENABLED = os.getenv("SM75_MUSE_TP2") == "1"
-LONG_QK = os.getenv("SM75_MUSE_LONG_QK", "off") if ENABLED else "off"
-TAIL_BLOCKS = 8 if ENABLED and os.getenv("SM75_MUSE_SWA_TAIL") == "1" else 0
-if LONG_QK not in {"off", "fp16", "fp32"}:
-    raise ValueError("SM75_MUSE_LONG_QK must be off, fp32 or fp16")
 
 
 def check_target(config, quant):

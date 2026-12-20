@@ -33,13 +33,7 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done
 
-# Keep Muse on the dedicated SM75 implementation validated in PR #318. This
-# target branches from the common SM75 runtime before the generic model
-# overlays, so the fast MQA, embedding, norm, IPC and prefill kernels remain
-# active without changing the default image.
-# Build the dedicated Muse image from the pinned upstream wheel. The generic
-# SM75 overlay changes several of the same vLLM files and cannot be applied on
-# top of the Muse runtime patch without dropping its fast-path hunks.
+# Experimental Muse SM75 kernels adapted from finty1k0’s PR #318.
 FROM ${BASE_IMAGE} AS muse-runtime
 USER root
 ARG UPSTREAM_VERSION
@@ -50,13 +44,13 @@ LABEL org.opencontainers.image.title="vLLM 2080 Ti Definitive Edition" \
       org.opencontainers.image.licenses="Apache-2.0 AND MIT" \
       org.opencontainers.image.version="${FORK_RELEASE}" \
       io.github.weicj.vllm.upstream-version="${UPSTREAM_VERSION}" \
-      io.github.weicj.vllm.runtime="muse-sm75-pr318"
+      io.github.weicj.vllm.runtime="muse-sm75"
 RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/fast-runtime.patch; \
     bash /muse/build.sh "$site"; \
-    python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast, muse_ipc, mqa'
+    python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast, muse_ipc'
 
 FROM scratch AS inkling-sources
 ADD --checksum=sha256:0a9c5e743c075c728dea20c2d3fca1b23ac7da09324bcc4e74302c1a036ec6f1 \
