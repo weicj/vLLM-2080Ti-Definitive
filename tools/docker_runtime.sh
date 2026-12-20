@@ -99,9 +99,15 @@ docker_resolved_kv_cache_layout() {
 muse_fast_runtime_selected() {
   [[ "${SM75_MUSE_TP2:-0}" == 1 && "${MODEL_FAMILY:-}" == muse_glimmer &&
      "${TP_SIZE:-1}" == 2 && "${PP_SIZE:-1}" == 1 &&
-     "${MODEL_VARIANT:-}" == nvfp4 && "${KV_CACHE_DTYPE:-}" == float16 &&
-     "${MESSAGE_TYPE:-}" == text-only && "${MAX_NUM_SEQS:-1}" == 1 &&
-     "${MAX_MODEL_LEN:-0}" =~ ^[0-9]+$ && "${MAX_MODEL_LEN:-0}" -le 262144 ]]
+     "${MODEL_VARIANT:-}" == nvfp4 && "${QUANTIZATION:-}" == modelopt_mixed ]] || return 1
+  case "${KV_CACHE_DTYPE:-}" in
+    fp8|nvfp4) return 0 ;;
+    float16)
+      [[ "${MESSAGE_TYPE:-}" == text-only && "${MAX_NUM_SEQS:-1}" == 1 &&
+         "${MAX_MODEL_LEN:-0}" =~ ^[0-9]+$ && "${MAX_MODEL_LEN:-0}" -le 262144 ]]
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 muse_runtime_options() {

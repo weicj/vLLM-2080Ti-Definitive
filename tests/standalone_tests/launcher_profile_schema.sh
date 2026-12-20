@@ -16,7 +16,7 @@ assert_eq() {
 }
 
 (
-  unset REASONING_PARSER VLLM_DOCKER_IMAGE VLLM_MUSE_DOCKER_IMAGE
+  unset REASONING_PARSER VLLM_DOCKER_IMAGE VLLM_MUSE_DOCKER_IMAGE SM75_MUSE_TP2
   REQUESTED_VLLM_DOCKER_IMAGE=""
   export REQUESTED_VLLM_DOCKER_IMAGE
   MODEL_FAMILY=nemochonk
@@ -30,11 +30,17 @@ assert_eq() {
   MODEL_FAMILY=muse_glimmer
   select_model_runtime_image
   assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Existing Muse profile image"
-  SM75_MUSE_TP2=1 TP_SIZE=2 PP_SIZE=1 MODEL_VARIANT=nvfp4
-  KV_CACHE_DTYPE=float16 MESSAGE_TYPE=text-only MAX_NUM_SEQS=1 MAX_MODEL_LEN=262144
+  SM75_MUSE_TP2=1 TP_SIZE=2 PP_SIZE=1 MODEL_VARIANT=nvfp4 QUANTIZATION=modelopt_mixed
+  KV_CACHE_DTYPE=fp8 MESSAGE_TYPE=text+image MAX_NUM_SEQS=1 MAX_MODEL_LEN=320000
   select_model_runtime_image
   assert_eq "$DEFAULT_MUSE_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse dedicated image"
   assert_eq "$DEFAULT_MUSE_DOCKER_VLLM_VERSION" "$DOCKER_VLLM_VERSION" "Muse runtime"
+  KV_CACHE_DTYPE=nvfp4 MAX_NUM_SEQS=2 MAX_MODEL_LEN=260000
+  select_model_runtime_image
+  assert_eq "$DEFAULT_MUSE_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse NVFP4 KV dedicated image"
+  MODEL_VARIANT=int4 QUANTIZATION=fractional_q4
+  select_model_runtime_image
+  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse INT4 default image"
   apply_family_reasoning_defaults
   assert_eq muse_glimmer "$REASONING_PARSER" "Muse default reasoning parser"
 

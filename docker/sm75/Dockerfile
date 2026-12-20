@@ -33,17 +33,6 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done
 
-# Experimental Muse SM75 kernels adapted from finty1k0’s PR #318.
-FROM runtime AS muse-runtime
-COPY LICENSE /usr/share/doc/vllm-sm75/LICENSE
-RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
-    set -eux; \
-    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=3 < /muse/dflash-swa-current.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/fast-runtime.patch; \
-    bash /muse/build.sh "$site"; \
-    python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast, muse_ipc'
-
 FROM scratch AS inkling-sources
 ADD --checksum=sha256:0a9c5e743c075c728dea20c2d3fca1b23ac7da09324bcc4e74302c1a036ec6f1 \
     https://codeload.github.com/lvb-s/vllm-inkling-sm75/tar.gz/811e9b7f40fd9c6990a6b7ed2a1016ef050f0c36 /community.tar.gz
@@ -108,7 +97,7 @@ FROM scratch AS marlin-sources
 ADD --checksum=sha256:d34df355804b31cb1f7d0aaadc7bbded1df2cece1427c6f43c1fee9ebadec0af \
     https://codeload.github.com/vllm-project/vllm/tar.gz/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca /vllm.tar.gz
 
-FROM inkling-runtime
+FROM inkling-runtime AS standard-runtime
 LABEL io.github.weicj.vllm.gguf-plugin-source="https://github.com/vllm-project/vllm-gguf-plugin/tree/497542d12327a67f806345438238ea702cadd824"
 RUN --mount=type=bind,from=gguf-wheel,source=/wheels,target=/wheels \
     --mount=type=bind,source=docker/sm75/qwen-flash,target=/flash-next \
@@ -227,3 +216,14 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
         "$site/vllm/v1/core/kv_cache_planning.py" \
         "$site/vllm/model_executor/models/qwen3_dflash.py"; \
     python3 -c 'from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model; from vllm.model_executor.models.muse_nvfp4 import PackedMuseEmbedding; from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend'
+
+# SM75 Muse decode kernels adapted from finty1k0's PR #318.
+FROM standard-runtime AS muse-runtime
+RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/fast-runtime.patch; \
+    bash /muse/build.sh "$site"; \
+    python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast'
+
+FROM standard-runtime AS default-runtime

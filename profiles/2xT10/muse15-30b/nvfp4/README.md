@@ -27,12 +27,68 @@ The single-stream comparison used the same v0.3.7 image, FP8 KV, a 131,072-token
 
 Both FP8 KV configurations and both NVFP4 KV presets passed arithmetic, Python, and image checks with the Muse Glimmer reasoning parser. The dual-stream preset identified two different images concurrently. The 320K and 600K presets each retrieved a marked value from a 62,838-token prompt. The 600K preset also passed a streaming answer check. The packed embedding loader is based on finty1k0's contribution to vLLM 2080 Ti Definitive Edition. [PR #318](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/318)
 
+### v0.3.7-post1 TP2 comparison
+
+The original Muse validation image (`0.3.7-muse-nvfp4-final`) and the post1
+optional image ran on the same two 16 GiB T10s with the profiles above.
+Both used the official NVFP4 checkpoint, its DFlash2/7 assistant with
+FP16 draft KV, Launcher fast mode, decode CUDA Graphs, and prefix caching
+disabled. The three shipped profile files provide the target KV type, batch
+limit and context settings for both images.
+
+| Profile | Startup KV tokens, both images | 4K/128 old → post1 | 32K/512 old → post1 |
+| --- | ---: | ---: | ---: |
+| FP8 KV · 1 × 320,000 | 383,988 | 1,031.07 / 163.16 → 1,025.09 / 182.74 | 981.31 / 166.60 → 972.26 / 190.85 |
+| NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 745.46 / 182.86 | 445.38 / 128.32 → 444.87 / 141.44 |
+| NVFP4 KV · 2 × 260,000 | 547,307 | 737.63 / 287.62 → 735.05 / 327.78 | 436.80 / 198.79 → 434.69 / 219.41 |
+
+Each cell reports prefill / decode in tok/s. Prefill uses input tokens
+divided by time to first token. Decode uses streamed tokens after the first
+batch, counting both requests in their shared decode interval for the dual
+profile. The 4K/128 results are three-run medians after warm-up. At 32K/512,
+the single-stream profiles use one measured run and the dual-stream
+profile uses three. All measured synthetic requests generated the expected
+`1 2 3 4` continuation. Startup KV tokens are the allocated capacity.
+
+Post1 correctly identified the color in an image on both single-stream
+profiles and red and green in two concurrent requests on the dual-stream
+profile. Those requests used `reasoning_effort=low` and a 256-token cap.
+
+The real-task comparison used a Python LRU implementation with tests and
+Chinese autumn-city prose. The model chat template produced 201 and 187
+prompt tokens respectively. Both tasks used greedy sampling, the template's
+default `reasoning_effort=xhigh`, and a 512-token cap. Decode includes
+reasoning tokens. Some requests reached the cap while still generating
+reasoning. Each row gives three-run medians after warm-up and counts
+accepted drafts across those three runs.
+
+| Target KV | Task | Prefill tok/s old → post1 | Decode tok/s old → post1 | Accepted / drafted old → post1 |
+| --- | --- | ---: | ---: | ---: |
+| FP8 | Python LRU | 811.99 → 963.66 | 75.02 → 86.25 | 1,083 / 3,150 → 1,083 / 3,150 |
+| FP8 | Chinese prose | 834.75 → 983.39 | 39.74 → 60.75 | 684 / 5,964 → 903 / 4,536 |
+| NVFP4 | Python LRU | 817.64 → 949.91 | 74.16 → 95.47 | 1,047 / 3,549 → 1,089 / 3,213 |
+| NVFP4 | Chinese prose | 833.64 → 973.41 | 49.40 → 56.65 | 774 / 5,313 → 762 / 5,397 |
+
+The Chat Completions retest used the same prompts, explicit
+`reasoning_effort=low`, and a 1,024-token cap. Each KV type used one fixed
+pair of 16 GiB T10s across the two images. The Python requests reached the
+cap while generating code. The prose requests stopped normally. Each row
+gives three-run medians after warm-up, with reasoning tokens included in
+decode and draft counts summed across all three runs.
+
+| Target KV | Task | Prefill tok/s old → post1 | Decode tok/s old → post1 | Accepted / drafted old → post1 |
+| --- | --- | ---: | ---: | ---: |
+| FP8 | Python LRU | 805.25 → 962.81 | 117.79 → 135.09 | 2,517 / 3,990 → 2,499 / 4,032 |
+| FP8 | Chinese prose | 805.49 → 960.65 | 32.05 → 35.14 | 903 / 13,692 → 837 / 14,910 |
+| NVFP4 | Python LRU | 796.16 → 951.07 | 117.91 → 137.15 | 2,445 / 4,368 → 2,451 / 4,368 |
+| NVFP4 | Chinese prose | 741.48 → 914.65 | 34.42 → 39.88 | 825 / 13,356 → 912 / 14,490 |
+
 ### Launch example
 
-Run `./build.sh` at the repository root. Set the local paths and GPU indices below, then remove `--print-config` to start the service.
+Run `./build.sh --with-muse` at the repository root to build the optional post1 decode kernels. The same launch command works with each of the three FP8 KV and NVFP4 KV profiles above. Set the local paths and GPU indices, then remove `--print-config` to start the service.
 
 ```bash
-./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+SM75_MUSE_TP2=1 ./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast --print-config

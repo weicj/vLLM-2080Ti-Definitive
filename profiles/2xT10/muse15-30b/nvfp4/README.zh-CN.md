@@ -27,12 +27,57 @@
 
 两个 FP8 KV 配置和两个 NVFP4 KV 档都在 Muse Glimmer 推理解析器下通过算术、Python 和图文检查。双路档并发识别了两张不同图片。320K 和 600K 档都从 62,838 token 的输入里找回了指定标记。600K 档的流式检查也只在回答字段返回了最终答案。打包词嵌入加载基于 finty1k0 对 vLLM 2080 Ti Definitive Edition 的贡献。 [PR #318](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/318)
 
+### v0.3.7-post1 TP2 对照
+
+旧 Muse 验证镜像（`0.3.7-muse-nvfp4-final`）和 post1 可选镜像在同一对
+16 GiB T10 上使用上述 profile。两轮均使用官方 NVFP4 权重、FP16 草稿 KV 的
+DFlash2/7、Launcher fast 模式和解码 CUDA Graph，并关闭前缀缓存。
+主模型 KV 类型、批处理预算和上下文上限均沿用这三个随仓库提供的 profile。
+
+| Profile | 两版启动 KV token | 4K/128 旧版 → post1 | 32K/512 旧版 → post1 |
+| --- | ---: | ---: | ---: |
+| FP8 KV · 1 × 320,000 | 383,988 | 1,031.07 / 163.16 → 1,025.09 / 182.74 | 981.31 / 166.60 → 972.26 / 190.85 |
+| NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 745.46 / 182.86 | 445.38 / 128.32 → 444.87 / 141.44 |
+| NVFP4 KV · 2 × 260,000 | 547,307 | 737.63 / 287.62 → 735.05 / 327.78 | 436.80 / 198.79 → 434.69 / 219.41 |
+
+吞吐单元格依次为 prefill / decode，单位为 tok/s。Prefill 为输入 token 数除以首
+token 延迟。Decode 统计首批 token 之后的流式输出，双路档统计共同解码时段内两路
+合计吞吐。4K/128 预热后取三轮中位数。32K/512 单路测一轮，双路取三轮中位数。
+所有正式合成请求均生成了预期的 `1 2 3 4` 续写。启动 KV token 数为分配容量。
+
+两个单路档均正确识别图片颜色，双路档也同时正确识别了红、绿两张图片。
+图像请求使用 `reasoning_effort=low`，单个请求的输出上限为 256 tokens。
+
+真实任务分别为带测试的 Python LRU 实现和中文秋日城市散文。经模型模板处理后，
+输入分别为 201 和 187 tokens。两项任务均使用贪心采样、模型模板默认的
+`reasoning_effort=xhigh`，输出上限为 512 tokens。解码吞吐包含思考 token，部分请求
+在思考阶段用完了输出预算。吞吐取预热后三轮中位数，草稿接受数为三轮合计。
+
+| 主模型 KV | 任务 | Prefill tok/s 旧版 → post1 | Decode tok/s 旧版 → post1 | 接受数 / 草稿数 旧版 → post1 |
+| --- | --- | ---: | ---: | ---: |
+| FP8 | Python LRU | 811.99 → 963.66 | 75.02 → 86.25 | 1,083 / 3,150 → 1,083 / 3,150 |
+| FP8 | 中文散文 | 834.75 → 983.39 | 39.74 → 60.75 | 684 / 5,964 → 903 / 4,536 |
+| NVFP4 | Python LRU | 817.64 → 949.91 | 74.16 → 95.47 | 1,047 / 3,549 → 1,089 / 3,213 |
+| NVFP4 | 中文散文 | 833.64 → 973.41 | 49.40 → 56.65 | 774 / 5,313 → 762 / 5,397 |
+
+Chat Completions 复测沿用同样的提示词，显式设置 `reasoning_effort=low`，输出上限
+为 1,024 tokens。每种 KV 的新旧镜像都在同一对 16 GiB T10 上对照。Python 请求都在
+生成代码时达到输出上限，散文请求正常结束。吞吐取预热后三轮中位数，解码吞吐
+包含思考 token，草稿接受数为三轮合计。
+
+| 主模型 KV | 任务 | Prefill tok/s 旧版 → post1 | Decode tok/s 旧版 → post1 | 接受数 / 草稿数 旧版 → post1 |
+| --- | --- | ---: | ---: | ---: |
+| FP8 | Python LRU | 805.25 → 962.81 | 117.79 → 135.09 | 2,517 / 3,990 → 2,499 / 4,032 |
+| FP8 | 中文散文 | 805.49 → 960.65 | 32.05 → 35.14 | 903 / 13,692 → 837 / 14,910 |
+| NVFP4 | Python LRU | 796.16 → 951.07 | 117.91 → 137.15 | 2,445 / 4,368 → 2,451 / 4,368 |
+| NVFP4 | 中文散文 | 741.48 → 914.65 | 34.42 → 39.88 | 825 / 13,356 → 912 / 14,490 |
+
 ### 启动示例
 
-在仓库根目录执行 `./build.sh`。将下面的路径和 GPU 编号换成本机设置，检查配置后去掉 `--print-config` 启动。
+在仓库根目录执行 `./build.sh --with-muse` 构建包含 post1 解码优化的可选镜像。上面三个 FP8 KV 和 NVFP4 KV 档都使用相同启动方式。将下面的路径和 GPU 编号换成本机设置，检查配置后去掉 `--print-config` 启动。
 
 ```bash
-./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+SM75_MUSE_TP2=1 ./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast --print-config

@@ -4,11 +4,9 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 
 ## v0.3.7-post1
 
-- Restores the dedicated Muse-Glimmer SM75 runtime from PR #318 for the
-  optimized embedding, norm, NVFP4 and peer IPC paths. Build it with
-  `./build.sh --with-muse`.
-- Fixes the Muse DFlash KV partition path and keeps Muse runtime selection
-  limited to the validated TP2 NVFP4 route.
+- Adds optional Muse-Glimmer SM75 embedding and RMSNorm kernels adapted from
+  finty1k0's PR #318. Build with `./build.sh --with-muse` and set `SM75_MUSE_TP2=1` to
+  opt in on the Muse-Glimmer NVFP4 TP2 profiles with FP8 KV or NVFP4 KV.
 
 ## v0.3.7
 
@@ -20,7 +18,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 
 ### Build and launcher
 
-- `./build.sh` builds the default SM75 image with vLLM 0.34.0 and CUDA 13.0 for Qwen4, Qwen3.8 and Inkling 2. Muse-Glimmer NVFP4 uses the dedicated image built with `./build.sh --with-muse`. NemoChonk Nano has a dedicated nightly image built with `./build.sh --with-nemochonk`.
+- `./build.sh` builds the default SM75 image with vLLM 0.34.0 and CUDA 13.0 for Qwen4, Qwen3.8, Inkling 2 and Muse-Glimmer. NemoChonk Nano has a dedicated nightly image built with `./build.sh --with-nemochonk`.
 - Docker mirror builds use the pinned digest for the selected target. Launcher displays the image and runtime version and honors `VLLM_NEMO_DOCKER_IMAGE` for custom NemoChonk builds.
 
 ### Credits

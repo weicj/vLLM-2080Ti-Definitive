@@ -1,88 +1,42 @@
 --- a/vllm/model_executor/models/muse_glimmer.py
 +++ b/vllm/model_executor/models/muse_glimmer.py
-@@ -39,6 +39,7 @@
- from typing import Annotated, Literal
-
- import numpy as np
-+import vllm_sm75_muse as sm75_muse
+@@ -40,4 +40,5 @@
  import torch
  import torch.nn.functional as F
++import vllm_sm75_muse as sm75_muse
  from torch import nn
-@@ -1113,6 +1114,7 @@
-         self,
-         positions: torch.Tensor,
-         hidden_states: torch.Tensor,
-+        skip_out: bool = False,
-     ) -> torch.Tensor:
-         qkv, _ = self.qkv_proj(hidden_states)
-         q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
-@@ -1134,6 +1136,8 @@
-         gate, _ = self.output_gate_proj(hidden_states)
-         attn_output = torch.sigmoid(gate) * attn_output
-
-+        if skip_out:
-+            return attn_output
-         output, _ = self.o_proj(attn_output)
-         return output
-
-@@ -1179,6 +1183,17 @@
-         hidden_states: torch.Tensor,
+ from transformers import BatchFeature, MuseGlimmerConfig, MuseGlimmerProcessor
+@@ -1003,4 +1004,5 @@
+     ) -> None:
+         super().__init__()
++        self.use_sm75_muse = sm75_muse.use_fast_kernels(quant_config)
+         self.self_attn = MuseGlimmerAttention(
+             config=config,
+@@ -1035,4 +1037,12 @@
          residual: torch.Tensor | None,
      ) -> tuple[torch.Tensor, torch.Tensor]:
-+        if sm75_muse.ENABLED:
-+            from vllm_sm75_muse.muse_fast import norm, pipelined
++        if self.use_sm75_muse and hidden_states.size(0) < 512:
++            from vllm_sm75_muse.muse_fast import norm
 +
-+            if hidden_states.size(0) >= 2048:
-+                return pipelined(self, positions, hidden_states)
-+            if hidden_states.size(0) < 512:
-+                x = self.self_attn(positions, norm(self.input_layernorm, hidden_states))
-+                residual = norm(self.post_attention_layernorm, x, hidden_states)
-+                x = self.mlp(norm(self.pre_feedforward_layernorm, residual))
-+                return norm(self.post_feedforward_layernorm, x, residual), residual
++            x = self.self_attn(positions, norm(self.input_layernorm, hidden_states))
++            residual = norm(self.post_attention_layernorm, x, hidden_states)
++            x = self.mlp(norm(self.pre_feedforward_layernorm, residual))
++            return norm(self.post_feedforward_layernorm, x, residual), residual
 +
          # Gemma2-style sandwich, replicated explicitly (matches HF MuseGlimmer).
          residual = hidden_states
-         hidden_states = self.input_layernorm(hidden_states)
-@@ -1204,9 +1219,16 @@
-         self.config = config
-         self.quant_config = quant_config
+@@ -1061,8 +1071,13 @@
 
-+        embed_method = None
-+        if sm75_muse.ENABLED:
+         embed_method = None
+-        if quant_config is not None and quant_config.get_name() == "modelopt_mixed":
++        if sm75_muse.use_fast_kernels(quant_config):
 +            from vllm_sm75_muse.muse_embed import PackedMuseEmbedding
 +
-+            sm75_muse.check_target(config, quant_config)
++            sm75_muse.check_target(config)
 +            embed_method = PackedMuseEmbedding()
++        elif quant_config is not None and quant_config.get_name() == "modelopt_mixed":
+             from .muse_nvfp4 import PackedMuseEmbedding
+
+             embed_method = PackedMuseEmbedding()
          self.embed_tokens = VocabParallelEmbedding(
              config.vocab_size,
-             config.hidden_size,
-+            quant_method=embed_method,
-         )
-         # MuseGlimmer normalizes token embeddings with a weightless RMSNorm instead of
-         # Gemma's sqrt(hidden_size) multiplier.
---- a/vllm/model_executor/kernels/linear/nvfp4/marlin.py
-+++ b/vllm/model_executor/kernels/linear/nvfp4/marlin.py
-@@ -2,6 +2,7 @@
- # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-
- import torch
-+import vllm_sm75_muse as sm75_muse
-
- from vllm.logger import init_logger
- from vllm.model_executor.layers.quantization.utils.marlin_utils_fp4 import (
-@@ -52,6 +53,15 @@
-         x: torch.Tensor,
-         bias: torch.Tensor | None = None,
-     ) -> torch.Tensor:
-+        if (
-+            sm75_muse.ENABLED and x.ndim == 2 and x.size(0) >= 512
-+            and x.dtype == torch.float16 and bias is None
-+            and layer.output_size_per_partition % 64 == 0
-+            and layer.input_size_per_partition % 64 == 0
-+        ):
-+            from vllm_sm75_muse.muse_fast import forward
-+
-+            return forward(layer, x, bias)
-         return apply_fp4_marlin_linear(
-             input=x,
-             weight=layer.weight,
