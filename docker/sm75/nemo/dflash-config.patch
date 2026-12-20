@@ -1,19 +1,24 @@
 --- a/vllm/v1/worker/gpu/spec_decode/speculator_config.py
 +++ b/vllm/v1/worker/gpu/spec_decode/speculator_config.py
-@@ -249,4 +249,9 @@
+@@ -249,4 +249,12 @@
          target = spec.target_model_config
          draft_hf_overrides = cls.draft_hf_overrides(spec)
 +        draft_config_format = target.config_format
-+        if cls.base_method == "dflash" and target.hf_text_config.model_type == "mistral_large5":
++        if (
++            cls.base_method == "dflash"
++            and target.hf_text_config.model_type == "mistral_large5"
++        ):
 +            # External DFlash drafts ship Hugging Face configs. Keep Mistral
 +            # format for the target and its built-in MTP draft.
 +            draft_config_format = "hf"
          spec.draft_model_config = ModelConfig(
              model=spec.model,
-@@ -269,5 +274,5 @@
+@@ -269,7 +277,7 @@
              max_logprobs=target.max_logprobs,
              hf_overrides=draft_hf_overrides,
 -            config_format=target.config_format,
 +            config_format=draft_config_format,
          )
- 
+
+         config_cls = _resolve_checkpoint_config_class(spec, cls)
+         if spec.method is None:
