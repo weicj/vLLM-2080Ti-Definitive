@@ -15,7 +15,7 @@
      # rather than reusing an upstream kernel path. See KVCacheDTypeHandler.
      CUSTOM = 12
 +    INT4_GROUP32 = 15  # packed unsigned INT4 with FP16 group scales
- 
+
      @property
      def is_per_token_head(self) -> bool:
 @@ -114,6 +115,8 @@

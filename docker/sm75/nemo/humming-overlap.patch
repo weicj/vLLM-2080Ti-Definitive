@@ -14,7 +14,7 @@
 @@ -47,6 +49,19 @@
  )
  from vllm.v1.worker.workspace import current_workspace_manager
- 
+
 +_private_workspace = ContextVar("fused_moe_private_workspace", default=False)
 +
 +
@@ -30,11 +30,11 @@
 +
  if TYPE_CHECKING:
      pass
- 
+
 @@ -1392,10 +1407,18 @@
              fused_out = _resize_cache(common_workspace, fused_out_shape)
              return workspace13, workspace2, fused_out, False
- 
+
 -        common_workspace, workspace2 = current_workspace_manager().get_simultaneous(
 -            ((max_shape_size,), workspace_dtype),
 -            (workspace2_shape, workspace_dtype),
@@ -62,7 +62,7 @@
          overlap = self.routed_moe_overlap
 +        if overlap is not None and not overlap.supports_rows(num_tokens):
 +            overlap = None
- 
+
          def reads_for(reads: tuple[WideRead, ...]) -> tuple[WideRead, ...]:
              if gather is None:
 --- a/vllm/models/mistral/mistral_large5/nvidia/routed_moe_overlap.py
@@ -87,8 +87,8 @@
  from vllm.models.mistral.mistral_large5.nvidia.flashinfer_cutedsl_mxfp4_moe import (
      FlashInferCuteDSLMxfp4Experts,
 @@ -114,7 +119,17 @@
- 
- 
+
+
  CONFIGS_DIR = Path(__file__).with_name("routed_moe_overlap_configs")
 -_SUPPORTED_EXPERTS = (FlashInferCuteDSLMxfp4Experts,)
 +_SUPPORTED_EXPERTS = (FlashInferCuteDSLMxfp4Experts, HummingIndexedExperts)
@@ -102,13 +102,13 @@
 +        and current_platform.is_device_capability(75)
 +        and get_tensor_model_parallel_world_size() == 1
 +    )
- 
- 
+
+
  def _config_device_name() -> str:
 @@ -140,7 +155,10 @@
      """The policy for a routed experts class and MoE shape on this GPU, or None
      to run single-stream.
- 
+
 -    Only FlashInfer's CuTe-DSL experts can share the GPU with the mixer: they
 +    SM75 Humming is restricted to small, single-TP FULL decode graphs and
 +    allocates private scratch while it runs beside the mixer.
@@ -145,7 +145,7 @@
 @@ -402,6 +431,9 @@
          self.keep: tuple[torch.Tensor, ...] = ()
          self.checked_experts = False
- 
+
 +    def supports_rows(self, num_tokens: int) -> bool:
 +        return not self.sm75_humming or num_tokens <= _SM75_MAX_VERIFY_ROWS
 +

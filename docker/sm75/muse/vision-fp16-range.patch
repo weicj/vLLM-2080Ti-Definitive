@@ -10,8 +10,8 @@
      AutoWeightsLoader,
      WeightsMapper,
 @@ -576,13 +578,19 @@
- 
- 
+
+
  class MuseGlimmerVisionMLP(nn.Module):
 -    def __init__(self, hidden_size: int, intermediate_size: int) -> None:
 +    def __init__(
@@ -24,13 +24,13 @@
 +            intermediate_size, hidden_size, bias=True,
 +            dtype=torch.float32 if fp32_output else None,
 +        )
- 
+
      def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
 -        return self.c_proj(F.gelu(self.c_fc(hidden_states)))
 +        intermediate = F.gelu(self.c_fc(hidden_states))
 +        return self.c_proj(intermediate.to(self.c_proj.weight.dtype))
- 
- 
+
+
  class MuseGlimmerVisionBlock(nn.Module):
 @@ -592,6 +600,7 @@
          num_heads: int,
@@ -48,7 +48,7 @@
 +        self.mlp = MuseGlimmerVisionMLP(
 +            hidden_size, intermediate_size, fp32_output=fp32_mlp_output
 +        )
- 
+
      def forward(
          self,
 @@ -653,6 +664,13 @@
@@ -83,6 +83,6 @@
 +        self.ln_post = nn.LayerNorm(
 +            hidden_size, dtype=torch.float32 if fp32_output else None
 +        )
- 
+
          expected_output = hidden_size * self.merge_size**2
          if out_hidden_size != expected_output:

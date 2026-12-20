@@ -102,7 +102,7 @@
          else:
              v_offset = (
 @@ -1265,6 +1285,11 @@
- 
+
      if sinks is not None:
          assert sinks.shape[0] == q.shape[1], "Sinks must be num_query_heads size"
 +
@@ -110,7 +110,7 @@
 +    if use_int4_group32:
 +        assert not use_td
 +        assert k.stride(-1) == v.stride(-1) == 1
- 
+
      use_per_token_head_scales = kv_quant_mode in (
          KVQuantMode.INT8_PER_TOKEN_HEAD,
 @@ -1780,6 +1805,7 @@

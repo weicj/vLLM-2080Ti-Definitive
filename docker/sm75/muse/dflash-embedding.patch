@@ -5,7 +5,7 @@
          )
          self.has_separate_mask_embedding = False
 +        self.target_embed_norm: nn.Module | None = None
- 
+
          self.layers = nn.ModuleList(
              [
 @@ -552,6 +553,8 @@
@@ -37,7 +37,7 @@
 +++ b/vllm/v1/worker/gpu/spec_decode/dflash/utils.py
 @@ -58,6 +58,10 @@
      draft_inner = dflash_model.model
- 
+
      maybe_share_target_embed(dflash_model, draft_inner, target_inner)
 +    if vllm_config.model_config.hf_config.model_type == "muse_glimmer":
 +        # The official Muse assistant receives the target's normalized token

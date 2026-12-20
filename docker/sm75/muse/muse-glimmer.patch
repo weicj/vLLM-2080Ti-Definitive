@@ -20,7 +20,7 @@
              "model.rotary_emb.": None,
 @@ -1517,8 +1521,74 @@
          return logits
- 
+
      def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
 +        # The INT4 vision tower is exported with the same packed tensors as the
 +        # language model, while the native vision modules intentionally remain
@@ -91,6 +91,6 @@
          loader = AutoWeightsLoader(self)
 -        return loader.load_weights(weights, mapper=self.hf_to_vllm_mapper)
 +        return loader.load_weights(dequantized_weights(), mapper=self.hf_to_vllm_mapper)
- 
+
      def get_mm_mapping(self) -> MultiModelKeys:
          """Get the module prefix in multimodal models"""
