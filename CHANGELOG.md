@@ -4,12 +4,21 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 
 ## v0.3.7
 
-- Uses vLLM 0.34.0 with CUDA 13.0 for the default SM75 image, including Qwen4, Qwen3.8, Inkling 2 and Muse-Glimmer.
-- Adds Muse-Glimmer 1.5 NVFP4 on 2 × T10 with DFlash2/7 and image input. FP8 KV provides a 320K single-stream preset. NVFP4 KV provides 600K single-stream and 2 × 260K presets. The packed embedding loader draws on finty1k0’s implementation. [Profiles and measurements](profiles/2xT10/muse15-30b/nvfp4/README.md) · [PR #318](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/318)
-- Adds fractional INT4 Muse profiles on 2 × and 4 × T10 with DFlash2/7. The group-32 recipe uses INT4 for global attention and FP16 for sliding windows. FP8 KV is also available. Launcher selects the Muse Glimmer reasoning parser for both weight formats.
-- Keeps NemoChonk Nano support as an opt-in nightly build via `./build.sh --with-nemochonk`, so the default image does not inherit the nightly API surface.
-- Selects the correct base digest for each build through Docker mirrors. Launcher reports the selected image and runtime version and honors `VLLM_NEMO_DOCKER_IMAGE` for custom NemoChonk builds.
-- Credits upstream vLLM, the NemoChonk implementation, and the contributors to this release, including PRs #300, #306, #307, #309, #310, and #312.
+### Muse-Glimmer 1.5 30B
+
+- Adds text and image support with DFlash2/7 and automatic reasoning parsing for NVFP4 and fractional INT4 weights.
+- On 2 × T10, NVFP4 weights support 320K with FP8 KV, or 600K single-stream and 2 × 260K with NVFP4 KV. [NVFP4 profiles and measurements](profiles/2xT10/muse15-30b/nvfp4/README.md)
+- INT4 weights support FP8 KV or group-32 INT4 KV for global attention with FP16 KV for sliding windows. [2 × T10 INT4 profiles](profiles/2xT10/muse15-30b/int4/README.md) · [4 × T10 INT4 profiles](profiles/4xT10/muse15-30b/int4/README.md)
+
+### Build and launcher
+
+- `./build.sh` builds the default SM75 image with vLLM 0.34.0 and CUDA 13.0 for Qwen4, Qwen3.8, Inkling 2 and Muse-Glimmer. NemoChonk Nano has a dedicated nightly image built with `./build.sh --with-nemochonk`.
+- Docker mirror builds use the pinned digest for the selected target. Launcher displays the image and runtime version and honors `VLLM_NEMO_DOCKER_IMAGE` for custom NemoChonk builds.
+
+### Credits
+
+- Thanks to [@finty1k0](https://github.com/finty1k0) for the packed NVFP4 embedding implementation adapted for Muse-Glimmer on dual Tesla T10s. [PR #318](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/318)
+- Thanks to upstream vLLM, the NemoChonk implementation team and the contributors to PRs #300, #306, #307, #309, #310 and #312.
 
 ## v0.3.6
 

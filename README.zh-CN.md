@@ -274,6 +274,8 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 
 [启动器使用说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md)
 
+![0.2.x launcher.sh 交互式主菜单](docs/assets/launcher-main-menu.png)
+
 ## 🧭 Profile 与推荐路线
 
 目录结构和路线字段见 [Profile 指南](profiles/README.zh-CN.md)。

@@ -279,6 +279,8 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 
 [Launcher guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md)
 
+![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
+
 ## 🧭 Profiles
 
 The [Profile Guide](profiles/README.md) explains the layout and route fields.
