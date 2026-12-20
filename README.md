@@ -94,7 +94,7 @@ per GPU and the number of cards.
 
 **New in v0.3.7** · 2 × / 4 × T10 · Text and images
 
-On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context and 972 tok/s prefill at 32K input. For longer contexts or concurrent use, NVFP4 KV offers 600K for one request or 260K each for two. Official INT4 weights have separate two- and four-card profiles.
+On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context. NVFP4 KV offers 600K for one request or 260K each for two. Real-task DFlash2/7 tests covered Chinese prose and Python code, reaching roughly 34–54 tok/s on prose and 97–122 tok/s on code. Official INT4 weights have separate two- and four-card profiles.
 
 <details>
 <summary>View benchmark results</summary>

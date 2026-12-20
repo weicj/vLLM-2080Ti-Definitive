@@ -89,7 +89,7 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 **v0.3.7 新增** · 2 × / 4 × T10 · 图文
 
-两张 16 GiB T10 运行官方 NVFP4 权重时，FP8 KV 档提供单路 320K 上下文，32K 输入的 prefill 达到 972 tok/s。需要更长上下文或双并发时，可选 NVFP4 KV 的单路 600K 或双路 2 × 260K。官方 INT4 权重另有双卡和四卡配置。
+两张 16 GiB T10 运行官方 NVFP4 权重时，FP8 KV 档提供单路 320K 上下文。需要更长上下文或双并发时，可选 NVFP4 KV 的单路 600K 或双路 2 × 260K。DFlash2/7 真实任务覆盖中文散文和 Python 代码，散文解码约 34–54 tok/s，代码解码约 97–122 tok/s。官方 INT4 权重另有双卡和四卡配置。
 
 <details>
 <summary>展开测速数据</summary>
