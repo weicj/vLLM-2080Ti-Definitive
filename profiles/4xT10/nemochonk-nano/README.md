@@ -30,3 +30,21 @@ All profiles use the official MXFP8/MXFP4 checkpoint on 4 × 16 GiB Tesla T10 in
 - NVFP4 and FP8 refer to target sparse MQA KV. DSA indexers use FP16. Prefill uses FlashQLA GDP and FlashInfer FA2 for sparse MQA on supported shapes.
 
 [Upstream vLLM model support](https://github.com/vllm-project/vllm/pull/75326)
+
+### Measure the v0.3.6-post1 MTP optimizations
+
+The NemoChonk image already includes the opt-in packed MTP head and SM75
+Humming overlap from v0.3.6-post1. Use the same 4 × T10 PP4 MTP/3 GPU-KV
+profile, checkpoint and image in each run. Set these environment variables
+before invoking Launcher, then restart between runs.
+
+| Run | `VLLM_NEMO_MTP_PACKED_HEAD` | `VLLM_NEMO_SM75_HUMMING_OVERLAP` |
+| --- | ---: | ---: |
+| Baseline | 0 | 0 |
+| Packed head | 1 | 0 |
+| Humming overlap | 0 | 1 |
+| Both | 1 | 1 |
+
+Keep prefix caching disabled and record 4K/128 and 32K/512 prefill and
+decode, draft acceptance, and the text and image smoke results. Compare
+each setting against the baseline before attributing a throughput change.
