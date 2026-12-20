@@ -41,7 +41,7 @@ FlashInfer attention and NVFP4 KV uses Triton attention.
 | Profile | Startup KV tokens, both images | 4K/128 old → post1 | 32K/512 old → post1 |
 | --- | ---: | ---: | ---: |
 | FP8 KV · 1 × 320,000 | 383,988 | 1,031.07 / 163.16 → 1,217.89 / 188.84 | 981.31 / 166.60 → 1,139.12 / 190.25 |
-| NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 834.86 / 185.78 | 445.34 / 128.32 → 476.49 / 142.78 |
+| NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 834.86 / 185.78 | 445.38 / 128.32 → 476.49 / 142.78 |
 | NVFP4 KV · 2 × 260,000 | 547,307 | 737.63 / 287.62 → 832.76 / 337.14 | 436.80 / 198.79 → 466.06 / 220.06 |
 
 Each cell reports prefill / decode in tok/s. Prefill divides total input
@@ -50,18 +50,19 @@ receives its first token. Single-stream decode counts tokens after the
 first emitted batch. Dual-stream decode counts both streams between the
 later first batch and the earlier last batch, trimming 10% of that interval
 up to 250 ms from each end. The 4K/128 results are three-run medians after
-warm-up. At 32K/512, the single-stream profiles use one measured run and
-the dual-stream profile uses three. All measured synthetic requests generated
-the expected `1 2 3 4` continuation. Startup KV tokens are the allocated
-capacity.
+warm-up. At 32K/512, the old image used one run for single-stream profiles
+and three for dual-stream. Post1 used three runs for FP8 KV and one for each
+NVFP4 KV profile. All measured synthetic requests generated the expected
+`1 2 3 4` continuation. Startup KV tokens are the allocated capacity.
 
 Post1 correctly identified the color in an image on both single-stream
 profiles and red and green in two concurrent requests on the dual-stream
 profile. Those requests used `reasoning_effort=low` and a 256-token cap.
 
-The post1 Humming measurements used the same profiles and a separate Python
-source-review prompt. This prompt used a 10,240-token source context and a
-128-token completion cap. The rates below are three-run medians after warm-up.
+The post1 Humming runs also measured one Python source-review request at a
+time on each profile. Each request used 10,240 input tokens and a 128-token
+completion cap. Throughput is the median of three runs, and the draft counts
+are summed across those runs.
 
 | Target KV profile | Prefill tok/s | Decode tok/s | Accepted / drafted |
 | --- | ---: | ---: | ---: |
@@ -69,7 +70,9 @@ source-review prompt. This prompt used a 10,240-token source context and a
 | NVFP4 KV · 1 × 600,000 | 693.22 | 58.15 | 203 / 1,246 |
 | NVFP4 KV · 2 × 260,000 | 690.12 | 53.69 | 173 / 1,484 |
 
-The real-task comparison used a Python LRU implementation with tests and
+### Real tasks on post1 before Humming
+
+This comparison used a Python LRU implementation with tests and
 Chinese autumn-city prose. The model chat template produced 201 and 187
 prompt tokens respectively. Both tasks used greedy sampling, the template's
 default `reasoning_effort=xhigh`, and a 512-token cap. Decode includes

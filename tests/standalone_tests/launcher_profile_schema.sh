@@ -390,12 +390,20 @@ grep -Fxq -- 'auto' <<<"$args"
   SM75_MUSE_TP2=1
   TP_SIZE=2
   PP_SIZE=1
-  MESSAGE_TYPE=text+image
-  VLLM_ARGS=()
+  for KV_CACHE_DTYPE in fp8 nvfp4; do
+    build_args 127.0.0.1
+    args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+    grep -A1 -Fx -- '--kernel-config' <<<"$args" |
+      grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+    unset KV_CACHE_MIB
+  done
+  SM75_MUSE_TP2=0
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
-  grep -A1 -Fx -- '--kernel-config' <<<"$args" |
-    grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+  if grep -Fxq -- '--kernel-config' <<<"$args"; then
+    echo 'Muse Humming configuration requires the optional runtime' >&2
+    exit 1
+  fi
 )
 
 (
