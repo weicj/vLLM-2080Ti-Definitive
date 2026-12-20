@@ -67,16 +67,18 @@ per GPU and the number of cards.
 <details>
 <summary>View benchmark results</summary>
 
-| Hardware | KV / inputs / decoding | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 4 x T10 16G | NVFP4 / text / AR | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
-| 4 x T10 16G | NVFP4 / text / AR | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
-| 4 x T10 16G | NVFP4 / text / AR | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
-| 4 x T10 16G | NVFP4 / text / MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
-| 4 x T10 16G | NVFP4 / text + image / MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
-| 4 x T10 16G | FP8 / text + image / MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
-| 4 x T10 16G | FP8 host KV / text + image / MTP/3 (experimental) | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
-| 4 x T10 16G | FP8 host KV / text + image / MTP/3 (experimental) | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+All rows use MXFP8 + MXFP4 weights and PP4 on 4 × T10.
+
+| Hardware | KV precision | KV placement | Inputs | Decoding | Context | Benchmark concurrency | 4K/128 | 32K/512 |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | NVFP4 | GPU | text | AR | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
+| 4 x T10 16G | NVFP4 | GPU | text | AR | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
+| 4 x T10 16G | NVFP4 | GPU | text | AR | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
+| 4 x T10 16G | NVFP4 | GPU | text | MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
+| 4 x T10 16G | NVFP4 | GPU | text + image | MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
+| 4 x T10 16G | FP8 | GPU | text + image | MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
+| 4 x T10 16G | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
+| 4 x T10 16G | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
 · **Runtime** · Tests use the v0.3.6 preview environment based on vLLM `0.36.0rc1.dev217`, PP4, Humming, FlashQLA, FlashInfer, and FULL_AND_PIECEWISE CUDA graphs. The host-KV results use experimental indexer and prefill fixes; integrated runtime validation is pending.
 
