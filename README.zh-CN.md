@@ -21,11 +21,6 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
 
-Launcher 在 SM75 上为 Qwen4-35B-A3B、Qwen3.8-27B 和 Qwen3.6-35B-A3B
-优先选择 Humming。遇到不支持的权重格式或矩阵形状时，运行时按层回退。
-SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用路由权重。
-设置 `VLLM_SM75_PREFER_HUMMING=0` 可以恢复此前的后端选择。
-
 版本记录：[CHANGELOG.md](CHANGELOG.md)
 
 ## 💡 主要支持架构
@@ -243,7 +238,7 @@ git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
 
-### 本地构建
+### 构建
 
 在仓库根目录执行默认构建。需要 Linux x86-64、Docker、BuildKit 和 Buildx。
 
@@ -251,22 +246,20 @@ cd vLLM-2080Ti-Definitive
 ./build.sh
 ```
 
-仅在使用 NemoChonk 时，执行 `./build.sh --with-nemochonk` 构建专用镜像。两类模型都要运行时，两条命令各执行一次。
+默认镜像支持 Qwen、Inkling 2、Muse-Glimmer、Flash Next GGUF 和 DeepSeek V4.1。仅在使用 NemoChonk 时，执行 `./build.sh --with-nemochonk` 构建专用镜像。
 
-如需通过 Docker Hub 镜像站拉取底座，在构建命令前加 `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`。镜像站需提供对应的 digest。GitHub 源码和 Python 包仍从各自来源下载。
-
-### GHCR 预构建镜像
-
-已发布且镜像构建成功的版本可从 GHCR 拉取默认镜像。开发工作区和带本地补丁的版本请在本地构建。以下命令仅在拉取成功后为当前终端设置镜像名。
+已发布且镜像构建成功的版本可从 GHCR 拉取默认镜像。开发工作区和带本地补丁的版本请在本地构建。
 
 ```bash
 image="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
 docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 ```
 
-### 更新与启动
+如需通过 Docker Hub 镜像站拉取底座，在构建命令前加 `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`。镜像站需提供对应的 digest。GitHub 源码和 Python 包仍从各自来源下载。
 
-`./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`，可按提示构建默认镜像。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
+### 启动
+
+Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 Profile 选择镜像、KV 路线、投机解码和必要的兼容参数，同时负责 GPU/TP/PP、网络范围、健康检查、smoke 测试和服务停止。既可以交互式启动，也可以用命令行非交互式启动。
 
 ```bash
 ./launcher.sh
@@ -275,6 +268,10 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 [启动器使用说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md)
 
 ![0.2.x launcher.sh 交互式主菜单](docs/assets/launcher-main-menu.png)
+
+### 更新
+
+`./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
 
 ## 🧭 Profile 与推荐路线
 

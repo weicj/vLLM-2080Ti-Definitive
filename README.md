@@ -22,12 +22,6 @@ For usage feedback, feature requests, and community discussion, join the
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 
-The Launcher prefers Humming on SM75 for Qwen4-35B-A3B, Qwen3.8-27B,
-and Qwen3.6-35B-A3B. Kernel selection falls back per layer when a weight
-format or shape is unsupported. On SM75, Humming's indexed NVFP4 expert
-kernel applies routing weights in FP32 before writing its FP16 results.
-Set `VLLM_SM75_PREFER_HUMMING=0` to restore the previous selection.
-
 Release history: [CHANGELOG.md](CHANGELOG.md)
 
 ## 💡 Primary GPU Architecture
@@ -248,7 +242,7 @@ git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
 
-### Build locally
+### Build
 
 Run the default build from the repository root. It requires Linux x86-64, Docker, BuildKit and Buildx.
 
@@ -256,22 +250,20 @@ Run the default build from the repository root. It requires Linux x86-64, Docker
 ./build.sh
 ```
 
-Only NemoChonk needs a dedicated image. Build it with `./build.sh --with-nemochonk`. Run both commands to serve both model families.
+The default image supports Qwen, Inkling 2, Muse-Glimmer, Flash Next GGUF and DeepSeek V4.1. Build the dedicated NemoChonk image with `./build.sh --with-nemochonk` when serving NemoChonk.
 
-To fetch the base through a Docker Hub mirror, prefix the build command with `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`. The mirror must serve the selected digest. GitHub sources and Python packages use their own download locations.
-
-### Pull a prebuilt GHCR image
-
-For releases with a successful image publication, GHCR provides the default image. Use the local build above for development checkouts and local patches. These commands select the image in the current terminal after a successful pull.
+For releases with a successful image publication, GHCR provides the default image. Build locally for development checkouts and local patches.
 
 ```bash
 image="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
 docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 ```
 
-### Update and launch
+To fetch the base through a Docker Hub mirror, prefix the build command with `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`. The mirror must serve the selected digest. GitHub sources and Python packages use their own download locations.
 
-`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`, and offers to build the default image. After updating, run `./build.sh --with-nemochonk` for NemoChonk or repeat the pull above for GHCR.
+### Launch
+
+Launcher is a runtime parameter orchestrator, not only a TUI. It selects the image, KV route, speculative decoding and compatibility parameters for the selected model and profile. It also manages GPU/TP/PP topology, network scope, health checks, smoke tests and service shutdown. You can launch interactively or use the non-interactive command line.
 
 ```bash
 ./launcher.sh
@@ -280,6 +272,10 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 [Launcher guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md)
 
 ![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
+
+### Update
+
+`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`. Run `./build.sh --with-nemochonk` after updating when NemoChonk is needed. Pull the matching GHCR image again when using GHCR.
 
 ## 🧭 Profiles
 
