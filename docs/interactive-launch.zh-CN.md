@@ -1,0 +1,42 @@
+# 交互式 Launcher
+
+在仓库根目录运行 `./launcher.sh`。菜单会把当前运行配置保存到本地状态文件，Profile 作为可编辑的路线预设使用。
+
+## 主菜单
+
+1. 选择主模型权重和可选的 DFlash 草稿权重。
+2. 应用 Profile，选择 chat template，编辑运行参数。
+3. 选择 GPU 并设置 TP/PP 拓扑。Launcher 会检查 P2P，并显示 rank 布局。
+4. 选择启动模式。已验证 Profile 默认使用 `fast`，另外提供 `normal`、`safe` 和 `aggressive`。
+5. 设置 API 端口。
+6. 选择 `local only` 或 `local + LAN`。LAN 模式默认启用浏览器 CORS 和 Private Network Access 预检。
+7. 查看帮助。
+8. 启动服务。Launcher 等待 `/health`，发送 smoke 请求，并输出 API 地址和日志路径。
+9. 停止 Launcher 记录的服务。
+
+Profile manager 将路线参数和部署参数分开。Profile 负责模型类型、权重类型、KV 精度、上下文、批次和投机解码。GPU、端口、模型路径、模板、reasoning 默认值和服务范围由 Launcher 管理。
+
+## 运行参数
+
+Profile manager 可以编辑 chat template、reasoning、tool calling、prefix cache、PLE 放置、投机解码、显存 KV 预算和高级运行时变量。PLE 放置支持 `auto`、`ram` 和 `ssd`。Qwen4 默认使用 `auto`，Qwen Flash Next 默认使用 `ssd`。
+
+NemoChonk 使用 `./build.sh --with-nemochonk` 构建的 nightly 镜像。其它模型仍使用默认镜像。测试自定义 NemoChonk 镜像时设置 `VLLM_NEMO_DOCKER_IMAGE`。
+
+## 常用命令
+
+预览路线而不启动服务。
+
+```bash
+./launcher.sh --print-config
+```
+
+不进入菜单直接启动路线。
+
+```bash
+./launcher.sh \
+  --model-dir /path/to/model \
+  --profile 2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env \
+  --gpu-devices 0,1 --tp-size 2 --pp-size 1 --mode fast
+```
+
+[非交互启动说明](non-interactive-launch.zh-CN.md) 介绍自动化、局域网访问、磁盘 KV 和实验性的主存配置。

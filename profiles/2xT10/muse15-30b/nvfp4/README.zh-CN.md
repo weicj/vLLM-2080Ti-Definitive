@@ -1,4 +1,4 @@
-# <img src="../../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B NVFP4 · 2 × T10
+# <img src="../../../../docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B NVFP4 · 2 × T10
 
 语言 · [English](README.md) | 简体中文
 

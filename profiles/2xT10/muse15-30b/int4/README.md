@@ -1,4 +1,4 @@
-# <img src="../../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B INT4 · 2 × T10
+# <img src="../../../../docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B INT4 · 2 × T10
 
 Language: English | [简体中文](README.zh-CN.md)
 

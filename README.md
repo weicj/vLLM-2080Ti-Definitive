@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7** builds on the vLLM 0.34.0 and CUDA 13.0 base from v0.3.5-post8. The default image adds Muse-Glimmer 1.5 INT4 and NVFP4 support. NemoChonk uses a separate vLLM 0.36.0rc1.dev217 image with CUDA 13.2. Both base images are pinned by digest. [Versions and images](PROJECT_RELEASE.env)
+**v0.3.7** uses vLLM 0.34.0 and CUDA 13.0 in the default image for Qwen, Inkling 2, Muse-Glimmer 1.5 and other models. The dedicated NemoChonk image uses vLLM 0.36.0rc1.dev217 and CUDA 13.2. [Image versions and digests](PROJECT_RELEASE.env)
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 
@@ -59,7 +59,7 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
-**v0.3.7 optional image** · v0.3.6 preview measurements · 4 × T10 · PP4 · MXFP8 + MXFP4 weights
+**4 × T10 16G · PP4 · MXFP8 + MXFP4 weights**
 
 - **Context capacity** · Up to 368K with text-only NVFP4 KV and autoregressive decoding, or 210K with MTP/3. Image and text support reaches 72K with NVFP4 KV.
 - **Prefill and decode** · The NVFP4 image-and-text MTP/3 profile reaches 5400 / 44 tok/s at 32K/512. The experimental FP8 host-KV profile supports two 500K streams and reaches 4609 / 62.6 tok/s in the same concurrent test.
@@ -67,20 +67,18 @@ per GPU and the number of cards.
 <details>
 <summary>View benchmark results</summary>
 
-All rows use MXFP8 + MXFP4 weights and PP4 on 4 × T10.
+| KV precision | KV placement | Message type | Decoding | Context | Benchmark concurrency | 4K/128 | 32K/512 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| NVFP4 | GPU | text | AR | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
+| NVFP4 | GPU | text | AR | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
+| NVFP4 | GPU | text | AR | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
+| NVFP4 | GPU | text | MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
+| NVFP4 | GPU | text + image | MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
+| FP8 | GPU | text + image | MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
+| FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
+| FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-| Hardware | KV precision | KV placement | Inputs | Decoding | Context | Benchmark concurrency | 4K/128 | 32K/512 |
-| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 4 x T10 16G | NVFP4 | GPU | text | AR | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
-| 4 x T10 16G | NVFP4 | GPU | text | AR | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
-| 4 x T10 16G | NVFP4 | GPU | text | AR | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
-| 4 x T10 16G | NVFP4 | GPU | text | MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
-| 4 x T10 16G | NVFP4 | GPU | text + image | MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
-| 4 x T10 16G | FP8 | GPU | text + image | MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
-| 4 x T10 16G | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
-| 4 x T10 16G | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
-
-· **Runtime** · Tests use the v0.3.6 preview environment based on vLLM `0.36.0rc1.dev217`, PP4, Humming, FlashQLA, FlashInfer, and FULL_AND_PIECEWISE CUDA graphs. The host-KV results use experimental indexer and prefill fixes; integrated runtime validation is pending.
+· **Runtime** · Tests used vLLM `0.36.0rc1.dev217`, Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA graphs. The host KV configuration is experimental. [Test environment and provenance](profiles/4xT10/nemochonk-nano/README.md)
 
 · **KV and inputs** · The six profiles include five GPU-KV routes and one pinned host-KV route. Throughput tests use text prompts, with separate text and image quality checks.
 
@@ -92,32 +90,35 @@ All rows use MXFP8 + MXFP4 weights and PP4 on 4 × T10.
 
 </details>
 
-### <img src="docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
+### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**New in v0.3.7** · 2 × / 4 × T10 · Text and images · DFlash2
+**New in v0.3.7** · 2 × / 4 × T10 · Text and images
 
 On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context and 972 tok/s prefill at 32K input. For longer contexts or concurrent use, NVFP4 KV offers 600K for one request or 260K each for two. Official INT4 weights have separate two- and four-card profiles.
-
-**Model cards** · [NemoChonk-style NVFP4 checkpoint](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [INT4 checkpoint](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4)
 
 <details>
 <summary>View benchmark results</summary>
 
-| Hardware | Weights | Target KV | Draft tokens | Context | Benchmark concurrency | 4K/128 | 32K/512 |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | NVFP4 | FP8 | 7 | **1 × 320K** | 1 | 1,031 / 160.6 | 972 / 161.7 |
-| 2 × T10 | NVFP4 | NVFP4 | 7 | **1 × 600K** | 1 | 754 / 160.6 | 447 / 127.2 |
-| 2 × T10 | NVFP4 | NVFP4 | 7 | **2 × 260K** | 2 | 710 / 304.3 | 434 / 197.6 |
-| 2 × T10 | INT4 | FP8 | 7 | **1 × 262K** | 1 | 1,184 / 267.3 | 1,093 / 301.3 |
-| 2 × T10 | INT4 | INT4 group32 | 7 | **1 × 1,048K** | 1 | 922 / 225.0 | 377 / 89.8 |
-| 4 × T10 | INT4 | FP8 | 7 | **2 × 259K** | 2 | 1,440 / 492.9 | 1,421 / 540.7 |
-| 4 × T10 | INT4 | INT4 group32 | 7 | **2 × 1,048K** | 1 | 1,249 / 228.2 | 641 / 90.7 |
+| Hardware | Weights | Target KV | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 754 / 160.6 | 447 / 127.2 |
+| 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 710 / 304.3 | 434 / 197.6 |
+| 2 × T10 | INT4 | FP8 | **1 × 262K** | 1 | 1,180 / 166.5 | 1,096 / 166.0 |
+| 2 × T10 | INT4 | INT4 group32 | **1 × 1,048K** | 1 | 937 / 144.9 | 378 / 92.6 |
+| 4 × T10 | INT4 | FP8 | **2 × 259K** | 2 | 1,437 / 349.8 | 1,404 / 337.4 |
 
-Throughput is prefill / decode in tok/s, aggregated for concurrent runs. The INT4 group32 KV rows retain measurements from the earlier Muse validation runtime. The other rows use the v0.3.7 default image. Context is the configured limit. Tests use high-acceptance synthetic text continuation with prefix caching disabled. Image quality is checked separately.
+· **Runtime** · Tests used the v0.3.7 default image in Launcher fast mode with decode CUDA Graphs.
 
-The shipped Muse profiles use DFlash2/7. The INT4 table rows retain historical measurements from an earlier draft-length setting. They are archival reference values, not fresh DFlash2/7 throughput claims.
+· **KV and inputs** · All profiles support text and images. Throughput tests use text prompts. INT4 group32 profiles use INT4 KV for global attention and FP16 KV for sliding windows.
+
+· **Speculative decoding** · Each profile uses its matching DFlash2 assistant with up to 7 draft tokens per step and FP16 draft KV.
+
+· **Throughput** · Results show prefill / decode in tok/s using high-acceptance synthetic continuation with prefix caching disabled. Concurrent runs report aggregate rates.
 
 [2 × T10 NVFP4](profiles/2xT10/muse15-30b/nvfp4/README.md) · [2 × T10 INT4](profiles/2xT10/muse15-30b/int4/README.md) · [4 × T10 INT4](profiles/4xT10/muse15-30b/int4/README.md)
+
+**Model cards** · [NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2 draft](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant) · [INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [INT4 DFlash2 draft](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
 
 </details>
 
@@ -249,23 +250,13 @@ cd vLLM-2080Ti-Definitive
 
 ### Build locally
 
-The normal local build is:
+Run the default build from the repository root. It requires Linux x86-64, Docker, BuildKit and Buildx.
 
 ```bash
 ./build.sh
 ```
 
-It builds the default vLLM 0.34.0 image used by Qwen, Inkling 2, Muse-Glimmer, Flash Next GGUF and DeepSeek V4.1. The image contains PyTorch 2.14.0 with CUDA 13.0.
-
-NemoChonk has a separate build target:
-
-```bash
-./build.sh --with-nemochonk
-```
-
-This builds the vLLM 0.36.0rc1.dev217 image with PyTorch 2.14.0 and CUDA 13.2. It leaves the default image unchanged. Building requires Linux x86-64, Docker, BuildKit and Buildx. Serving requires Python 3, the NVIDIA Container Toolkit and a driver compatible with the selected CUDA version.
-
-Launcher selects the local image by model. Use `--print-config` to check the image, upstream version and arguments. For custom tags, use `VLLM_DOCKER_IMAGE` for the default image and `VLLM_NEMO_DOCKER_IMAGE` for NemoChonk. Run `unset VLLM_DOCKER_IMAGE VLLM_NEMO_DOCKER_IMAGE` to return to automatic local tag selection.
+Only NemoChonk needs a dedicated image. Build it with `./build.sh --with-nemochonk`. Run both commands to serve both model families.
 
 To fetch the base through a Docker Hub mirror, prefix the build command with `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`. The mirror must serve the selected digest. GitHub sources and Python packages use their own download locations.
 
@@ -282,42 +273,17 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 
 `./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`, and offers to build the default image. After updating, run `./build.sh --with-nemochonk` for NemoChonk or repeat the pull above for GHCR.
 
-Start and manage the service.
-
 ```bash
 ./launcher.sh
 ```
 
-The interactive launcher selects target and DFlash draft checkpoints, applies a
-profile, configures GPU and TP/PP topology, chooses the launch mode and network
-settings, starts the service with health and smoke checks, and stops a running
-service.
-
-Choose **Profile → Edit current runtime parameters → PLE placement** to set
-`auto`, `ram`, or `ssd`. Qwen4 35B-A3B defaults to `auto` and uses pinned
-RAM when the Engram table leaves at least 32 GiB of available system memory.
-It reads the table from SSD on demand when less memory is available. Qwen
-Flash Next defaults to SSD. Use `--ple-placement` for automated launches.
-
-![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
-
-For automated deployment, pass the configuration non-interactively:
-
-```bash
-MODEL_DIR=/path/to/Qwen3.8-27B-INT4 \
-PROFILE=2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env \
-MODE=fast GPU_DEVICES=0,1 TP_SIZE=2 \
-NON_INTERACTIVE=1 ./launcher.sh
-```
-
-Use `./launcher.sh --print-config` to preview a route. See the
-[non-interactive launch guide](docs/non-interactive-launch.md) for automation.
+[Launcher guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md)
 
 ## 🧭 Profiles
 
 The [Profile Guide](profiles/README.md) explains the layout and route fields.
 
-Qwen models with multiple weight variants use `profiles/<hardware>/<model>/<weight>/`.
+Qwen and Muse models with multiple weight variants use `profiles/<hardware>/<model>/<weight>/`.
 The launcher selects the startup mode and defaults to `MODE=fast`. The launcher or profile can also set the mode explicitly.
 
 Available modes:
@@ -366,7 +332,7 @@ confirmed PCIe P2P and a separate profile validation.
 
 **Which CUDA and PyTorch versions apply?**
 
-The default image ships PyTorch 2.14.0 with CUDA 13.0. The NemoChonk image ships PyTorch 2.14.0 with CUDA 13.2. Each profile guide identifies the runtime used for its benchmarks.
+Serving requires Python 3, the NVIDIA Container Toolkit and a compatible driver. The default image ships PyTorch 2.14.0 with CUDA 13.0. The NemoChonk image ships PyTorch 2.14.0 with CUDA 13.2. Each profile guide identifies the runtime used for its benchmarks.
 
 **What other hardware risks matter?**
 
