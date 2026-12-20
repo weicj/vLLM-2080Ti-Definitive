@@ -1,7 +1,0 @@
---- a/vllm/model_executor/models/registry.py
-+++ b/vllm/model_executor/models/registry.py
-@@ -724,6 +724,10 @@
-     "DFlash2DraftModel": ("qwen3_dflash2", "DFlash2Qwen3ForCausalLM"),
-+    # NemoChonk DFlash2 checkpoints use the generic Qwen3 draft implementation
-+    # while the target-specific resolver asks for this Mistral architecture.
-+    "DFlashMistralForCausalLM": ("qwen3_dflash2", "DFlash2Qwen3ForCausalLM"),
