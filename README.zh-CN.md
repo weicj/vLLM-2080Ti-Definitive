@@ -17,7 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7** 默认镜像使用 vLLM 0.34.0 和 CUDA 13.0，支持 Qwen、Inkling 2、Muse-Glimmer 1.5 等模型。NemoChonk 专用镜像使用 vLLM 0.36.0rc1.dev217 和 CUDA 13.2。 [镜像版本与 digest](PROJECT_RELEASE.env)
+**v0.3.7-post1** 默认镜像使用 vLLM 0.34.0 和 CUDA 13.0。Muse-Glimmer NVFP4 使用 `./build.sh --with-muse` 构建的专用 SM75 镜像。NemoChonk 专用镜像使用 vLLM 0.36.0rc1.dev217 和 CUDA 13.2。 [镜像版本与 digest](PROJECT_RELEASE.env)
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
 
@@ -82,7 +82,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.7 新增** · 2 × / 4 × T10 · 图文
+**v0.3.7-post1 新增** · 2 × / 4 × T10 · 图文
 
 两张 16 GiB T10 运行官方 NVFP4 权重时，FP8 KV 档提供单路 320K 上下文。需要更长上下文或双并发时，可选 NVFP4 KV 的单路 600K 或双路 2 × 260K。DFlash2/7 真实任务覆盖中文散文和 Python 代码，散文解码约 34–54 tok/s，代码解码约 97–122 tok/s。官方 INT4 权重另有双卡和四卡配置。
 
@@ -98,7 +98,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 2 × T10 | INT4 | INT4 group32 | **1 × 1,048K** | 1 | 937 / 144.9 | 378 / 92.6 |
 | 4 × T10 | INT4 | FP8 | **2 × 259K** | 2 | 1,437 / 349.8 | 1,404 / 337.4 |
 
-· **运行时** · 使用 v0.3.7 默认镜像和 Launcher fast 模式，开启解码 CUDA Graph。
+· **运行时** · Muse NVFP4 测试使用 `./build.sh --with-muse` 构建的专用镜像和 Launcher fast 模式，开启解码 CUDA Graph。
 
 · **KV 与输入** · 所有配置支持图文，测速使用纯文本。INT4 group32 档的全局注意力使用 INT4 KV，滑窗注意力使用 FP16 KV。
 
@@ -246,7 +246,7 @@ cd vLLM-2080Ti-Definitive
 ./build.sh
 ```
 
-默认镜像支持 Qwen、Inkling 2、Muse-Glimmer、Flash Next GGUF 和 DeepSeek V4.1。仅在使用 NemoChonk 时，执行 `./build.sh --with-nemochonk` 构建专用镜像。
+默认镜像支持 Qwen、Inkling 2、Flash Next GGUF 和 DeepSeek V4.1。使用 Muse-Glimmer NVFP4 时执行 `./build.sh --with-muse`，使用 NemoChonk 时执行 `./build.sh --with-nemochonk`。
 
 已发布且镜像构建成功的版本可从 GHCR 拉取默认镜像。开发工作区和带本地补丁的版本请在本地构建。
 

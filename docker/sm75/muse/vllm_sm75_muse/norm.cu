@@ -41,6 +41,7 @@ __global__ void gemma(const half2* x, const half2* w, const half2* residual,
 }
 extern "C" int muse_norm(const half2* x, const half2* w, const half2* r,
                          half2* y, int rows, float eps, cudaStream_t stream) {
+  if (rows <= 0) return cudaSuccess;
   if (r)
     gemma<true><<<rows, 256, 0, stream>>>(x, w, r, y, eps);
   else

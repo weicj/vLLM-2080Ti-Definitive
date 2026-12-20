@@ -16,7 +16,9 @@ assert_eq() {
 }
 
 (
-  unset REASONING_PARSER
+  unset REASONING_PARSER VLLM_DOCKER_IMAGE VLLM_MUSE_DOCKER_IMAGE
+  REQUESTED_VLLM_DOCKER_IMAGE=""
+  export REQUESTED_VLLM_DOCKER_IMAGE
   MODEL_FAMILY=nemochonk
   apply_family_reasoning_defaults
   assert_eq mistral "$REASONING_PARSER" "NemoChonk default reasoning parser"

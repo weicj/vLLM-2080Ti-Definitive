@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7** uses vLLM 0.34.0 and CUDA 13.0 in the default image for Qwen, Inkling 2, Muse-Glimmer 1.5 and other models. The dedicated NemoChonk image uses vLLM 0.36.0rc1.dev217 and CUDA 13.2. [Image versions and digests](PROJECT_RELEASE.env)
+**v0.3.7-post1** uses vLLM 0.34.0 and CUDA 13.0 in the default image. Muse-Glimmer NVFP4 uses a dedicated SM75 image built with `./build.sh --with-muse`. The dedicated NemoChonk image uses vLLM 0.36.0rc1.dev217 and CUDA 13.2. [Image versions and digests](PROJECT_RELEASE.env)
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 
@@ -86,7 +86,7 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**New in v0.3.7** · 2 × / 4 × T10 · Text and images
+**New in v0.3.7-post1** · 2 × / 4 × T10 · Text and images
 
 On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context. NVFP4 KV offers 600K for one request or 260K each for two. Real-task DFlash2/7 tests covered Chinese prose and Python code, reaching roughly 34–54 tok/s on prose and 97–122 tok/s on code. Official INT4 weights have separate two- and four-card profiles.
 
@@ -102,7 +102,7 @@ On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context. NVF
 | 2 × T10 | INT4 | INT4 group32 | **1 × 1,048K** | 1 | 937 / 144.9 | 378 / 92.6 |
 | 4 × T10 | INT4 | FP8 | **2 × 259K** | 2 | 1,437 / 349.8 | 1,404 / 337.4 |
 
-· **Runtime** · Tests used the v0.3.7 default image in Launcher fast mode with decode CUDA Graphs.
+· **Runtime** · Muse NVFP4 tests used the dedicated `./build.sh --with-muse` image in Launcher fast mode with decode CUDA Graphs.
 
 · **KV and inputs** · All profiles support text and images. Throughput tests use text prompts. INT4 group32 profiles use INT4 KV for global attention and FP16 KV for sliding windows.
 
@@ -250,7 +250,7 @@ Run the default build from the repository root. It requires Linux x86-64, Docker
 ./build.sh
 ```
 
-The default image supports Qwen, Inkling 2, Muse-Glimmer, Flash Next GGUF and DeepSeek V4.1. Build the dedicated NemoChonk image with `./build.sh --with-nemochonk` when serving NemoChonk.
+The default image supports Qwen, Inkling 2, Flash Next GGUF and DeepSeek V4.1. Build the dedicated Muse image with `./build.sh --with-muse` for Muse-Glimmer NVFP4, or build the NemoChonk image with `./build.sh --with-nemochonk`.
 
 For releases with a successful image publication, GHCR provides the default image. Build locally for development checkouts and local patches.
 

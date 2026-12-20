@@ -20,7 +20,8 @@ __global__ void deq(const uint4* __restrict__ w,
   int perm = (lane % 8) * 8 + lane / 8;
   int si = (perm & ~3) | ((perm & 1) << 1) | ((perm & 2) >> 1);
   unsigned char s = scales[base + si];
-  float scale = __half2float(__ushort_as_half(unsigned(s) << 7)) * (*g);
+  // Convert E4M3's exponent bias 7 to FP16's exponent bias 15.
+  float scale = __half2float(__ushort_as_half((unsigned(s) + 64u) << 7)) * (*g);
   // group scale times 128, global scale times 128.
   int i = base * 2 + (lane % 8) * 16 + lane / 16;
   int sh = ((lane / 8) & 1) * 8;

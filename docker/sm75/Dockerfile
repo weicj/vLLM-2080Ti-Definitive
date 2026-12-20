@@ -35,6 +35,7 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
 
 # Experimental Muse SM75 kernels adapted from finty1k0’s PR #318.
 FROM runtime AS muse-runtime
+COPY LICENSE /usr/share/doc/vllm-sm75/LICENSE
 RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \

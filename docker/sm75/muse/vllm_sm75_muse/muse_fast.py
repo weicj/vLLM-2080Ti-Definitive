@@ -10,6 +10,9 @@ unpack.restype = ct.c_int
 
 
 def dense(layer):
+    cached = getattr(layer, "_sm75_muse_dense_weight", None)
+    if cached is not None:
+        return cached
     n, k = layer.output_size_per_partition, layer.input_size_per_partition
     if (
         n % 64
@@ -36,6 +39,7 @@ def dense(layer):
     )
     if rc:
         raise RuntimeError(f"Marlin unpack failed with CUDA status {rc}")
+    layer._sm75_muse_dense_weight = w
     return w
 
 
