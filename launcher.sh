@@ -5623,7 +5623,7 @@ else:
   local cudagraph_mode
   if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     VLLM_ARGS+=(--compilation-config "$COMPILATION_CONFIG_JSON")
-  elif [[ "$MODEL_FAMILY" == nemochonk && ( "$spec_method" == mtp ||
+  elif [[ "$MODEL_FAMILY" == nemochonk && ( "$spec_method" == mtp || "$spec_method" == dflash ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     local prefill_sizes decode_sizes
     prefill_sizes=$(nemochonk_prefill_capture_sizes)
