@@ -104,12 +104,14 @@ On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context and 
 | 2 × T10 | NVFP4 | FP8 | 7 | **1 × 320K** | 1 | 1,031 / 160.6 | 972 / 161.7 |
 | 2 × T10 | NVFP4 | NVFP4 | 7 | **1 × 600K** | 1 | 754 / 160.6 | 447 / 127.2 |
 | 2 × T10 | NVFP4 | NVFP4 | 7 | **2 × 260K** | 2 | 710 / 304.3 | 434 / 197.6 |
-| 2 × T10 | INT4 | FP8 | 15 | **1 × 262K** | 1 | 1,184 / 267.3 | 1,093 / 301.3 |
-| 2 × T10 | INT4 | INT4 group32 | 15 | **1 × 1,048K** | 1 | 922 / 225.0 | 377 / 89.8 |
-| 4 × T10 | INT4 | FP8 | 15 | **2 × 259K** | 2 | 1,440 / 492.9 | 1,421 / 540.7 |
-| 4 × T10 | INT4 | INT4 group32 | 15 | **2 × 1,048K** | 1 | 1,249 / 228.2 | 641 / 90.7 |
+| 2 × T10 | INT4 | FP8 | 7 | **1 × 262K** | 1 | 1,184 / 267.3 | 1,093 / 301.3 |
+| 2 × T10 | INT4 | INT4 group32 | 7 | **1 × 1,048K** | 1 | 922 / 225.0 | 377 / 89.8 |
+| 4 × T10 | INT4 | FP8 | 7 | **2 × 259K** | 2 | 1,440 / 492.9 | 1,421 / 540.7 |
+| 4 × T10 | INT4 | INT4 group32 | 7 | **2 × 1,048K** | 1 | 1,249 / 228.2 | 641 / 90.7 |
 
 Throughput is prefill / decode in tok/s, aggregated for concurrent runs. The INT4 group32 KV rows retain measurements from the earlier Muse validation runtime. The other rows use the v0.3.7 default image. Context is the configured limit. Tests use high-acceptance synthetic text continuation with prefix caching disabled. Image quality is checked separately.
+
+The shipped Muse profiles use DFlash2/7. The INT4 table rows retain historical measurements from an earlier draft-length setting. They are archival reference values, not fresh DFlash2/7 throughput claims.
 
 [2 × T10 NVFP4](profiles/2xT10/muse-glimmer-1.5-30b-nvfp4/README.md) · [2 × T10 INT4](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.md) · [4 × T10 INT4](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.md)
 
