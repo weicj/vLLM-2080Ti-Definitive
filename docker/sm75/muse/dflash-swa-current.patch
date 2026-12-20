@@ -17,5 +17,5 @@
 +                by_page[spec.page_size_bytes][name] = spec
 +            split_buckets.extend(by_page.values())
 +        buckets = split_buckets
- 
+
      bucketed = []
