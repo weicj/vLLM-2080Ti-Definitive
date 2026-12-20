@@ -244,14 +244,21 @@ cd vLLM-2080Ti-Definitive
 
 ### 本地构建
 
-在仓库根目录按模型选择构建命令。只运行一种模型时，执行对应的一行即可。构建需要 Linux x86-64、Docker、BuildKit 和 Buildx。运行服务还需要 Python 3、NVIDIA Container Toolkit 和兼容对应 CUDA 版本的驱动。
+本地默认构建命令是：
 
-| 模型 | 构建命令 | 上游 vLLM | PyTorch / CUDA |
-| --- | --- | --- | --- |
-| Qwen、Inkling 2、Muse-Glimmer、Flash Next GGUF、DeepSeek V4.1 | `./build.sh` | 0.34.0 | 2.14.0 / 13.0 |
-| NemoChonk Nano | `./build.sh --with-nemochonk` | 0.36.0rc1.dev217 | 2.14.0 / 13.2 |
+```bash
+./build.sh
+```
 
-每次执行只构建表格中的一个目标。`./build.sh` 构建默认的 vLLM 0.34.0 镜像，`./build.sh --with-nemochonk` 构建独立的 NemoChonk nightly 镜像。第二条命令不会重建或替换默认镜像。如果同一台主机需要运行两类模型，请把两条命令都执行一次。
+它构建 Qwen、Inkling 2、Muse-Glimmer、Flash Next GGUF 和 DeepSeek V4.1 使用的 vLLM 0.34.0 默认镜像，镜像内为 PyTorch 2.14.0 和 CUDA 13.0。
+
+NemoChonk 使用单独的构建目标：
+
+```bash
+./build.sh --with-nemochonk
+```
+
+该命令构建 vLLM 0.36.0rc1.dev217 镜像，镜像内为 PyTorch 2.14.0 和 CUDA 13.2，不会修改默认镜像。构建需要 Linux x86-64、Docker、BuildKit 和 Buildx。运行服务还需要 Python 3、NVIDIA Container Toolkit 和兼容对应 CUDA 版本的驱动。
 
 Launcher 按模型选择本地镜像。可用 `--print-config` 查看镜像名、底座版本和启动参数。使用自定义镜像时，默认镜像用 `VLLM_DOCKER_IMAGE`，NemoChonk 专用镜像用 `VLLM_NEMO_DOCKER_IMAGE`。切换回本地默认标签前执行 `unset VLLM_DOCKER_IMAGE VLLM_NEMO_DOCKER_IMAGE`。
 

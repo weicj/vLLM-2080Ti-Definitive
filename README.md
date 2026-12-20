@@ -249,14 +249,21 @@ cd vLLM-2080Ti-Definitive
 
 ### Build locally
 
-Choose the command for your models from the repository root. Each command builds one image. Building requires Linux x86-64, Docker, BuildKit and Buildx. Serving also requires Python 3, the NVIDIA Container Toolkit and a driver compatible with the selected CUDA version.
+The normal local build is:
 
-| Models | Build command | Upstream vLLM | PyTorch / CUDA |
-| --- | --- | --- | --- |
-| Qwen, Inkling 2, Muse-Glimmer, Flash Next GGUF, DeepSeek V4.1 | `./build.sh` | 0.34.0 | 2.14.0 / 13.0 |
-| NemoChonk Nano | `./build.sh --with-nemochonk` | 0.36.0rc1.dev217 | 2.14.0 / 13.2 |
+```bash
+./build.sh
+```
 
-Each invocation builds the target shown in one row. `./build.sh` builds the default vLLM 0.34.0 image and `./build.sh --with-nemochonk` builds the separate NemoChonk nightly image. The second command leaves the default image unchanged. Build both images when the same host will serve both model families.
+It builds the default vLLM 0.34.0 image used by Qwen, Inkling 2, Muse-Glimmer, Flash Next GGUF and DeepSeek V4.1. The image contains PyTorch 2.14.0 with CUDA 13.0.
+
+NemoChonk has a separate build target:
+
+```bash
+./build.sh --with-nemochonk
+```
+
+This builds the vLLM 0.36.0rc1.dev217 image with PyTorch 2.14.0 and CUDA 13.2. It leaves the default image unchanged. Building requires Linux x86-64, Docker, BuildKit and Buildx. Serving requires Python 3, the NVIDIA Container Toolkit and a driver compatible with the selected CUDA version.
 
 Launcher selects the local image by model. Use `--print-config` to check the image, upstream version and arguments. For custom tags, use `VLLM_DOCKER_IMAGE` for the default image and `VLLM_NEMO_DOCKER_IMAGE` for NemoChonk. Run `unset VLLM_DOCKER_IMAGE VLLM_NEMO_DOCKER_IMAGE` to return to automatic local tag selection.
 
