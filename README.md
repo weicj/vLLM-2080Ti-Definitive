@@ -256,6 +256,8 @@ Choose the command for your models from the repository root. Each command builds
 | Qwen, Inkling 2, Muse-Glimmer, Flash Next GGUF, DeepSeek V4.1 | `./build.sh` | 0.34.0 | 2.14.0 / 13.0 |
 | NemoChonk Nano | `./build.sh --with-nemochonk` | 0.36.0rc1.dev217 | 2.14.0 / 13.2 |
 
+Each invocation builds the target shown in one row. `./build.sh` builds the default vLLM 0.34.0 image and `./build.sh --with-nemochonk` builds the separate NemoChonk nightly image. The second command leaves the default image unchanged. Build both images when the same host will serve both model families.
+
 Launcher selects the local image by model. Use `--print-config` to check the image, upstream version and arguments. For custom tags, use `VLLM_DOCKER_IMAGE` for the default image and `VLLM_NEMO_DOCKER_IMAGE` for NemoChonk. Run `unset VLLM_DOCKER_IMAGE VLLM_NEMO_DOCKER_IMAGE` to return to automatic local tag selection.
 
 To fetch the base through a Docker Hub mirror, prefix the build command with `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`. The mirror must serve the selected digest. GitHub sources and Python packages use their own download locations.

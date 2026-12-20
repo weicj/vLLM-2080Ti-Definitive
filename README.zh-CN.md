@@ -251,6 +251,8 @@ cd vLLM-2080Ti-Definitive
 | Qwen、Inkling 2、Muse-Glimmer、Flash Next GGUF、DeepSeek V4.1 | `./build.sh` | 0.34.0 | 2.14.0 / 13.0 |
 | NemoChonk Nano | `./build.sh --with-nemochonk` | 0.36.0rc1.dev217 | 2.14.0 / 13.2 |
 
+每次执行只构建表格中的一个目标。`./build.sh` 构建默认的 vLLM 0.34.0 镜像，`./build.sh --with-nemochonk` 构建独立的 NemoChonk nightly 镜像。第二条命令不会重建或替换默认镜像。如果同一台主机需要运行两类模型，请把两条命令都执行一次。
+
 Launcher 按模型选择本地镜像。可用 `--print-config` 查看镜像名、底座版本和启动参数。使用自定义镜像时，默认镜像用 `VLLM_DOCKER_IMAGE`，NemoChonk 专用镜像用 `VLLM_NEMO_DOCKER_IMAGE`。切换回本地默认标签前执行 `unset VLLM_DOCKER_IMAGE VLLM_NEMO_DOCKER_IMAGE`。
 
 如需通过 Docker Hub 镜像站拉取底座，在构建命令前加 `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`。镜像站需提供对应的 digest。GitHub 源码和 Python 包仍从各自来源下载。
