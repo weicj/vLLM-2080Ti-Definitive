@@ -524,6 +524,7 @@ current_cudagraph_capture_label() {
   elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$MODE" == fast ]]; then
     printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
   elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
+          "$(effective_speculative_method)" == dflash ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     printf 'FULL_AND_PIECEWISE (prefill %s; decode %s)\n' "$(nemochonk_prefill_capture_sizes)" "$(nemochonk_decode_capture_sizes)"
   elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
@@ -567,6 +568,7 @@ spec_graph_policy_label() {
   elif [[ "${MODEL_FAMILY:-}" == muse_glimmer && "$(effective_speculative_method)" == dflash ]]; then
     printf 'FULL_DECODE_ONLY'
   elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
+          "$(effective_speculative_method)" == dflash ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     printf 'FULL_AND_PIECEWISE'
   else
