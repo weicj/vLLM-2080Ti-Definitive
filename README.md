@@ -273,6 +273,15 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 
 ![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
 
+For a direct non-interactive launch, pass the target checkpoint, profile and topology in one command.
+
+```bash
+MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
+NON_INTERACTIVE=1 ./launcher.sh
+```
+
 ### Update
 
 `./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`. Run `./build.sh --with-nemochonk` after updating when NemoChonk is needed. Pull the matching GHCR image again when using GHCR.

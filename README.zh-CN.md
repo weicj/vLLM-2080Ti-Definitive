@@ -269,6 +269,15 @@ Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 
 
 ![0.2.x launcher.sh 交互式主菜单](docs/assets/launcher-main-menu.png)
 
+需要直接启动时，可以在一条命令中传入模型路径、Profile 和 GPU 拓扑。
+
+```bash
+MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
+NON_INTERACTIVE=1 ./launcher.sh
+```
+
 ### 更新
 
 `./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
