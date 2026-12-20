@@ -397,6 +397,11 @@ grep -Fxq -- 'auto' <<<"$args"
       grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
     unset KV_CACHE_MIB
   done
+  MAX_NUM_SEQS=2
+  KV_CACHE_DTYPE=nvfp4
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 2048
   SM75_MUSE_TP2=0
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")

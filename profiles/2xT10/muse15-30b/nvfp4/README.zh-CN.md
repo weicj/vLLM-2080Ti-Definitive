@@ -4,7 +4,7 @@
 
 [返回 2 × T10 Profile](../../README.zh-CN.md)
 
-官方 NVFP4 权重在两张 16 GiB Tesla T10 上用 TP2 运行，使用基于 vLLM 0.34.0 的 0.3.7 镜像。三个档都支持图文输入，DFlash2 每步最多提议 7 个 token，解码使用 CUDA Graph。post1 的 Muse NVFP4 线性层使用 Humming。草稿端使用 FP16 KV。目标端 NVFP4 KV 在 SM75 Triton attention 中使用打包的 E2M1 值，每 16 个值配一个 E4M3 缩放因子。 [模型卡](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [DFlash2 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
+官方 NVFP4 权重在两张 16 GiB Tesla T10 上用 TP2 运行，使用基于 vLLM 0.34.0 的 0.3.7 镜像。三个档都支持图文输入，DFlash2 每步最多提议 7 个 token，解码使用 CUDA Graph。post1 的 Muse NVFP4 线性层使用 Humming。草稿端使用 FP16 KV。目标端 NVFP4 KV 在 SM75 FlashInfer FA2 attention 中使用打包的 E2M1 值，每 16 个值配一个 E4M3 缩放因子。 [模型卡](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [DFlash2 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
 
 显存 KV 预算为每卡 1,408 MiB。上下文上限含输入与生成。启动容量按实际分配的 KV 池统计，吞吐按表中的请求长度实测。
 
@@ -34,13 +34,14 @@
 DFlash2/7、Launcher fast 模式和解码 CUDA Graph，并关闭前缀缓存。
 主模型 KV 类型、批处理预算和上下文上限均沿用这三个随仓库提供的 profile。
 post1 通过 `kernel-config` 为 Muse NVFP4 的 W4A16 和 W4A4 线性层选择 Humming。
-FP8 KV 的 attention 使用 FlashInfer，NVFP4 KV 的 attention 使用 Triton。
+Muse NVFP4 KV 在 SM75 上使用 FlashInfer FA2。双路档将 prefill batch 调为 2,048，
+并将 FlashInfer workspace 调为 64 MiB，以适应两张 T10 的显存预算。
 
 | Profile | 两版启动 KV token | 4K/128 旧版 → post1 | 32K/512 旧版 → post1 |
 | --- | ---: | ---: | ---: |
 | FP8 KV · 1 × 320,000 | 383,988 | 1,031.07 / 163.16 → 1,217.89 / 188.84 | 981.31 / 166.60 → 1,139.12 / 190.25 |
-| NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 834.86 / 185.78 | 445.38 / 128.32 → 476.49 / 142.78 |
-| NVFP4 KV · 2 × 260,000 | 547,307 | 737.63 / 287.62 → 832.76 / 337.14 | 436.80 / 198.79 → 466.06 / 220.06 |
+| NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 1,220.39 / 188.70 | 445.38 / 128.32 → 1,127.49 / 191.98 |
+| NVFP4 KV · 2 × 260,000 | 605,215 | 737.63 / 287.62 → 1,196.84 / 366.02 | 436.80 / 198.79 → 1,076.86 / 347.76 |
 
 吞吐单元格依次为 prefill / decode，单位为 tok/s。Prefill 用总输入 token 数除以从
 提交第一路请求到所有请求都收到首个 token 的时间。单路 decode 统计首批之后的
@@ -58,8 +59,8 @@ Post1 的 Humming 实测在每个 profile 上逐个发送 Python 源码审查请
 | 主模型 KV Profile | Prefill tok/s | Decode tok/s | 接受数 / 草稿数 |
 | --- | ---: | ---: | ---: |
 | FP8 KV · 1 × 320,000 | 1,169.44 | 56.53 | 164 / 1,547 |
-| NVFP4 KV · 1 × 600,000 | 693.22 | 58.15 | 203 / 1,246 |
-| NVFP4 KV · 2 × 260,000 | 690.12 | 53.69 | 173 / 1,484 |
+| NVFP4 KV · 1 × 600,000 | 1,172.78 | 60.57 | 189 / 1,358 |
+| NVFP4 KV · 2 × 260,000 | 1,165.40 | 26.63 | 77 / 2,128 |
 
 ### 启用 Humming 前的 post1 真实任务
 

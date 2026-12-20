@@ -5394,7 +5394,7 @@ build_args() {
     --max-model-len "$MAX_MODEL_LEN"
     --enable-chunked-prefill
     --max-num-seqs "$MAX_NUM_SEQS"
-    --max-num-batched-tokens "$MAX_BATCHED_TOKENS"
+    --max-num-batched-tokens "$(muse_prefill_batch_tokens)"
   )
 
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then

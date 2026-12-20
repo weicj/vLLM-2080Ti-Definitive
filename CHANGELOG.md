@@ -8,8 +8,9 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
   finty1k0's PR #318. Build with `./build.sh --with-muse` and set `SM75_MUSE_TP2=1` to
   opt in on the Muse-Glimmer NVFP4 TP2 profiles with FP8 KV or NVFP4 KV.
 - Selects Humming for Muse NVFP4 W4A16 and W4A4 linear layers on the optional
-  SM75 image. FP8 KV continues to use FlashInfer attention and NVFP4 KV uses
-  the Triton attention backend.
+  SM75 image. Muse NVFP4 KV uses the FlashInfer FA2 path on SM75. The dual-
+  stream route uses a 2,048-token prefill batch and a reduced FlashInfer
+  workspace to stay within the two-T10 memory budget.
 
 ## v0.3.7
 

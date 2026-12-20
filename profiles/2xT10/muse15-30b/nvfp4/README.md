@@ -4,7 +4,7 @@ Language · English | [简体中文](README.zh-CN.md)
 
 [Back to 2 × T10 profiles](../../README.md)
 
-The official NVFP4 checkpoint runs with TP2 on two 16 GiB Tesla T10s using the v0.3.7 build based on vLLM 0.34.0. All three presets enable text and image inputs, DFlash2 with up to seven proposals, and decode CUDA Graphs. The draft uses FP16 KV. Muse NVFP4 linear layers use Humming in post1. NVFP4 target KV uses packed E2M1 values and one E4M3 scale per 16 values in the SM75 Triton attention backend. [Model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [DFlash2 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
+The official NVFP4 checkpoint runs with TP2 on two 16 GiB Tesla T10s using the v0.3.7 build based on vLLM 0.34.0. All three presets enable text and image inputs, DFlash2 with up to seven proposals, and decode CUDA Graphs. The draft uses FP16 KV. Muse NVFP4 linear layers use Humming in post1. NVFP4 target KV uses packed E2M1 values and one E4M3 scale per 16 values in the SM75 FlashInfer FA2 attention backend. [Model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [DFlash2 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
 
 The KV budget is 1,408 MiB per GPU. The context limit includes input and generated tokens. Startup capacity measures the allocated KV pool. Throughput tests exercise the input lengths shown in the table.
 
@@ -35,14 +35,15 @@ Both used the official NVFP4 checkpoint, its DFlash2/7 assistant with
 FP16 draft KV, Launcher fast mode, decode CUDA Graphs, and prefix caching
 disabled. The three shipped profile files provide the target KV type, batch
 limit and context settings for both images. Post1 selects Humming for the
-Muse NVFP4 W4A16 and W4A4 linear layers through `kernel-config`. FP8 KV uses
-FlashInfer attention and NVFP4 KV uses Triton attention.
+Muse NVFP4 W4A16 and W4A4 linear layers through `kernel-config`. Muse NVFP4 KV
+uses FlashInfer FA2 on SM75. The dual-stream route uses a 2,048-token prefill
+batch and a 64 MiB FlashInfer workspace to fit the two-T10 memory budget.
 
 | Profile | Startup KV tokens, both images | 4K/128 old → post1 | 32K/512 old → post1 |
 | --- | ---: | ---: | ---: |
 | FP8 KV · 1 × 320,000 | 383,988 | 1,031.07 / 163.16 → 1,217.89 / 188.84 | 981.31 / 166.60 → 1,139.12 / 190.25 |
-| NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 834.86 / 185.78 | 445.38 / 128.32 → 476.49 / 142.78 |
-| NVFP4 KV · 2 × 260,000 | 547,307 | 737.63 / 287.62 → 832.76 / 337.14 | 436.80 / 198.79 → 466.06 / 220.06 |
+| NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 1,220.39 / 188.70 | 445.38 / 128.32 → 1,127.49 / 191.98 |
+| NVFP4 KV · 2 × 260,000 | 605,215 | 737.63 / 287.62 → 1,196.84 / 366.02 | 436.80 / 198.79 → 1,076.86 / 347.76 |
 
 Each cell reports prefill / decode in tok/s. Prefill divides total input
 tokens by the time from the first request submission until every request
@@ -59,7 +60,7 @@ Post1 correctly identified the color in an image on both single-stream
 profiles and red and green in two concurrent requests on the dual-stream
 profile. Those requests used `reasoning_effort=low` and a 256-token cap.
 
-The post1 Humming runs also measured one Python source-review request at a
+The post1 Humming and FlashInfer runs also measured one Python source-review request at a
 time on each profile. Each request used 10,240 input tokens and a 128-token
 completion cap. Throughput is the median of three runs, and the draft counts
 are summed across those runs.
@@ -67,8 +68,8 @@ are summed across those runs.
 | Target KV profile | Prefill tok/s | Decode tok/s | Accepted / drafted |
 | --- | ---: | ---: | ---: |
 | FP8 KV · 1 × 320,000 | 1,169.44 | 56.53 | 164 / 1,547 |
-| NVFP4 KV · 1 × 600,000 | 693.22 | 58.15 | 203 / 1,246 |
-| NVFP4 KV · 2 × 260,000 | 690.12 | 53.69 | 173 / 1,484 |
+| NVFP4 KV · 1 × 600,000 | 1,172.78 | 60.57 | 189 / 1,358 |
+| NVFP4 KV · 2 × 260,000 | 1,165.40 | 26.63 | 77 / 2,128 |
 
 ### Real tasks on post1 before Humming
 

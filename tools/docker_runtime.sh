@@ -115,6 +115,19 @@ muse_runtime_options() {
     --env SM75_MUSE_TP2=1
     --env VLLM_USE_FLASHINFER_SAMPLER=0
   )
+  if [[ "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+    MUSE_RUNTIME_OPTIONS+=(--env VLLM_MUSE_NVFP4_FLASHINFER=1)
+    MUSE_RUNTIME_OPTIONS+=(--env VLLM_FLASHINFER_WORKSPACE_BUFFER_SIZE=67108864)
+  fi
+}
+
+muse_prefill_batch_tokens() {
+  if muse_fast_runtime_selected && [[ "${KV_CACHE_DTYPE:-}" == nvfp4 &&
+        "${MAX_NUM_SEQS:-1}" == 2 ]]; then
+    printf '2048\n'
+  else
+    printf '%s\n' "${MAX_BATCHED_TOKENS:-2048}"
+  fi
 }
 
 docker_server_options() {

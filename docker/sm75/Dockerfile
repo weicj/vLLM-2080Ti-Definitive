@@ -204,6 +204,8 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
         < /muse/modelopt-nvfp4.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/nvfp4-kv-triton.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/flashinfer-nvfp4-sm75.patch; \
     install -m 0644 /muse/muse_nvfp4.py "$site/vllm/model_executor/models/"; \
     install -m 0644 /muse/int4_group32.py "$site/vllm/v1/attention/ops/"; \
     python3 -m compileall -q \
