@@ -54,15 +54,15 @@ total=0
 errors=0
 
 expected_profiles=(
-  2xT10/muse-glimmer-1.5-30b-int4/dflash7-fp8kv-1x262K-text-image.env
-  2xT10/muse-glimmer-1.5-30b-int4/dflash7-int4kv-1x1048K-text-image.env
-  2xT10/muse-glimmer-1.5-30b-int4/dflash7-int4kv-2x477K-text-image.env
-  2xT10/muse-glimmer-1.5-30b-nvfp4/dflash7-fp8kv-1x320K-text-image.env
-  2xT10/muse-glimmer-1.5-30b-nvfp4/dflash7-nvfp4kv-1x600K-text-image.env
-  2xT10/muse-glimmer-1.5-30b-nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
-  4xT10/muse-glimmer-1.5-30b-int4/dflash7-fp8kv-2x259K-text-image.env
-  4xT10/muse-glimmer-1.5-30b-int4/dflash7-int4kv-2x1048K-text-image.env
-  4xT10/muse-glimmer-1.5-30b-int4/dflash7-int4kv-4x524K-text-image.env
+  2xT10/muse15-30b/int4/dflash7-fp8kv-1x262K-text-image.env
+  2xT10/muse15-30b/int4/dflash7-int4kv-1x1048K-text-image.env
+  2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env
+  2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env
+  2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env
+  2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
+  4xT10/muse15-30b/int4/dflash7-fp8kv-2x259K-text-image.env
+  4xT10/muse15-30b/int4/dflash7-int4kv-2x1048K-text-image.env
+  4xT10/muse15-30b/int4/dflash7-int4kv-4x524K-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env

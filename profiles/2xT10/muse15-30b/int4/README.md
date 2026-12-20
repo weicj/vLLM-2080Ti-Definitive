@@ -1,8 +1,8 @@
-# <img src="../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B INT4 · 2 × T10
+# <img src="../../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B INT4 · 2 × T10
 
 Language: English | [简体中文](README.zh-CN.md)
 
-[Back to 2 × T10 profiles](../README.md)
+[Back to 2 × T10 profiles](../../README.md)
 
 The official INT4 checkpoint runs in TP2 on 2 × 16 GiB T10. SM75 Humming preserves the packed language weights and group parameters with FP16 activations. The target follows Meta’s KV recipe with asymmetric INT4 in groups of 32 for 13 global attention layers and FP16 for 39 layers with 2,048-token sliding windows. The official DFlash2 assistant uses FP16 KV and proposes up to 7 tokens per step. [Model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [DFlash assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
 

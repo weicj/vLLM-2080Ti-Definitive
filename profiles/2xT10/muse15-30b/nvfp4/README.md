@@ -1,8 +1,8 @@
-# <img src="../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B NVFP4 · 2 × T10
+# <img src="../../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B NVFP4 · 2 × T10
 
 Language · English | [简体中文](README.zh-CN.md)
 
-[Back to 2 × T10 profiles](../README.md)
+[Back to 2 × T10 profiles](../../README.md)
 
 The official NVFP4 checkpoint runs with TP2 on two 16 GiB Tesla T10s using the v0.3.7 build based on vLLM 0.34.0. All three presets enable text and image inputs, DFlash2 with up to seven proposals, and decode CUDA Graphs. The draft uses FP16 KV. NVFP4 target KV uses packed E2M1 values and one E4M3 scale per 16 values in the SM75 Triton attention backend. [Model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [DFlash2 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
 
@@ -32,7 +32,7 @@ Both FP8 KV configurations and both NVFP4 KV presets passed arithmetic, Python, 
 Run `./build.sh` at the repository root. Set the local paths and GPU indices below, then remove `--print-config` to start the service.
 
 ```bash
-./launcher.sh --profile 2xT10/muse-glimmer-1.5-30b-nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast --print-config

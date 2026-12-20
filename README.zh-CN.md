@@ -62,16 +62,16 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 <details>
 <summary>展开测速数据</summary>
 
-| 硬件 | 权重 | KV / 输入 / 解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 图文 / MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 / 图文 / MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 主存 KV / 图文 / MTP/3（实验） | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 主存 KV / 图文 / MTP/3（实验） | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+| 硬件 | KV / 输入 / 解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | NVFP4 / 纯文本 / 自回归 | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
+| 4 x T10 16G | NVFP4 / 纯文本 / 自回归 | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
+| 4 x T10 16G | NVFP4 / 纯文本 / 自回归 | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
+| 4 x T10 16G | NVFP4 / 纯文本 / MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
+| 4 x T10 16G | NVFP4 / 图文 / MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
+| 4 x T10 16G | FP8 / 图文 / MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
+| 4 x T10 16G | FP8 主存 KV / 图文 / MTP/3（实验） | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
+| 4 x T10 16G | FP8 主存 KV / 图文 / MTP/3（实验） | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
 · **运行时** · 使用基于 vLLM `0.36.0rc1.dev217` 的 v0.3.6 技术验证环境，开启 PP4、Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。主存档采用实验性 indexer 与 prefill 修复，整合 runtime 仍需复验。
 
@@ -91,6 +91,8 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 两张 16 GiB T10 运行官方 NVFP4 权重时，FP8 KV 档提供单路 320K 上下文，32K 输入的 prefill 达到 972 tok/s。需要更长上下文或双并发时，可选 NVFP4 KV 的单路 600K 或双路 2 × 260K。官方 INT4 权重另有双卡和四卡配置。
 
+**模型卡** · [NVFP4 权重](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [INT4 权重](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4)
+
 <details>
 <summary>展开测速数据</summary>
 
@@ -108,7 +110,7 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 当前发布的 Muse Profile 统一使用 DFlash2/7。INT4 表格保留早期草稿长度设置下的历史数据，仅作归档参考，不代表最新 DFlash2/7 吞吐。
 
-[双卡 NVFP4](profiles/2xT10/muse-glimmer-1.5-30b-nvfp4/README.zh-CN.md) · [双卡 INT4](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.zh-CN.md) · [四卡 INT4](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.zh-CN.md)
+[双卡 NVFP4](profiles/2xT10/muse15-30b/nvfp4/README.zh-CN.md) · [双卡 INT4](profiles/2xT10/muse15-30b/int4/README.zh-CN.md) · [四卡 INT4](profiles/4xT10/muse15-30b/int4/README.zh-CN.md)
 
 </details>
 
@@ -195,15 +197,15 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 <details>
 <summary>展开测速数据</summary>
 
-| 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **1 x 870K** | 1 | 2793 / 275 | 2580 / 207 |
-| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **4 x 140K** | 4 | 2736 / 594 | 2427 / 369 |
-| 2 x T10 16G | NVFP4 + MXFP8 | **1 x 262K** | 1 | 2465 / 237 | 2418 / 174 |
-| 2 x T10 16G | NVFP4 + MXFP8 | **2 x 176K** | 2 | 2370 / 384 | 2108 / 238 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **1 x 1M** | 1 | 3729 / 290 | 3480 / 232 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
+| 硬件 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | ---: | ---: | ---: | ---: |
+| 2 x 2080Ti 22G | **1 x 870K** | 1 | 2793 / 275 | 2580 / 207 |
+| 2 x 2080Ti 22G | **4 x 140K** | 4 | 2736 / 594 | 2427 / 369 |
+| 2 x T10 16G | **1 x 262K** | 1 | 2465 / 237 | 2418 / 174 |
+| 2 x T10 16G | **2 x 176K** | 2 | 2370 / 384 | 2108 / 238 |
+| 4 x T10 16G | **1 x 1M** | 1 | 3729 / 290 | 3480 / 232 |
+| 4 x T10 16G | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
+| 4 x T10 16G | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
 · **运行时** · 使用 v0.3.0。
 

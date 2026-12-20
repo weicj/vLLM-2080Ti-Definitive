@@ -67,16 +67,16 @@ per GPU and the number of cards.
 <details>
 <summary>View benchmark results</summary>
 
-| Hardware | Weights | KV / inputs / decoding | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text / AR | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text / AR | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text / AR | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text / MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / text + image / MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 / text + image / MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 host KV / text + image / MTP/3 (experimental) | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 host KV / text + image / MTP/3 (experimental) | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+| Hardware | KV / inputs / decoding | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | NVFP4 / text / AR | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
+| 4 x T10 16G | NVFP4 / text / AR | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
+| 4 x T10 16G | NVFP4 / text / AR | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
+| 4 x T10 16G | NVFP4 / text / MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
+| 4 x T10 16G | NVFP4 / text + image / MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
+| 4 x T10 16G | FP8 / text + image / MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
+| 4 x T10 16G | FP8 host KV / text + image / MTP/3 (experimental) | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
+| 4 x T10 16G | FP8 host KV / text + image / MTP/3 (experimental) | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
 · **Runtime** · Tests use the v0.3.6 preview environment based on vLLM `0.36.0rc1.dev217`, PP4, Humming, FlashQLA, FlashInfer, and FULL_AND_PIECEWISE CUDA graphs. The host-KV results use experimental indexer and prefill fixes; integrated runtime validation is pending.
 
@@ -96,6 +96,8 @@ per GPU and the number of cards.
 
 On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context and 972 tok/s prefill at 32K input. For longer contexts or concurrent use, NVFP4 KV offers 600K for one request or 260K each for two. Official INT4 weights have separate two- and four-card profiles.
 
+**Model cards** · [NemoChonk-style NVFP4 checkpoint](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [INT4 checkpoint](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4)
+
 <details>
 <summary>View benchmark results</summary>
 
@@ -113,7 +115,7 @@ Throughput is prefill / decode in tok/s, aggregated for concurrent runs. The INT
 
 The shipped Muse profiles use DFlash2/7. The INT4 table rows retain historical measurements from an earlier draft-length setting. They are archival reference values, not fresh DFlash2/7 throughput claims.
 
-[2 × T10 NVFP4](profiles/2xT10/muse-glimmer-1.5-30b-nvfp4/README.md) · [2 × T10 INT4](profiles/2xT10/muse-glimmer-1.5-30b-int4/README.md) · [4 × T10 INT4](profiles/4xT10/muse-glimmer-1.5-30b-int4/README.md)
+[2 × T10 NVFP4](profiles/2xT10/muse15-30b/nvfp4/README.md) · [2 × T10 INT4](profiles/2xT10/muse15-30b/int4/README.md) · [4 × T10 INT4](profiles/4xT10/muse15-30b/int4/README.md)
 
 </details>
 
@@ -200,15 +202,15 @@ The shipped Muse profiles use DFlash2/7. The INT4 table rows retain historical m
 <details>
 <summary>View benchmark results</summary>
 
-| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **1 x 870K** | 1 | 2793 / 275 | 2580 / 207 |
-| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **4 x 140K** | 4 | 2736 / 594 | 2427 / 369 |
-| 2 x T10 16G | NVFP4 + MXFP8 | **1 x 262K** | 1 | 2465 / 237 | 2418 / 174 |
-| 2 x T10 16G | NVFP4 + MXFP8 | **2 x 176K** | 2 | 2370 / 384 | 2108 / 238 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **1 x 1M** | 1 | 3729 / 290 | 3480 / 232 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
+| Hardware | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | ---: | ---: | ---: | ---: |
+| 2 x 2080Ti 22G | **1 x 870K** | 1 | 2793 / 275 | 2580 / 207 |
+| 2 x 2080Ti 22G | **4 x 140K** | 4 | 2736 / 594 | 2427 / 369 |
+| 2 x T10 16G | **1 x 262K** | 1 | 2465 / 237 | 2418 / 174 |
+| 2 x T10 16G | **2 x 176K** | 2 | 2370 / 384 | 2108 / 238 |
+| 4 x T10 16G | **1 x 1M** | 1 | 3729 / 290 | 3480 / 232 |
+| 4 x T10 16G | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
+| 4 x T10 16G | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
 · **Runtime** · Tests use v0.3.0.
 

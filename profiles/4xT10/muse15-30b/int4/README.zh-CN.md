@@ -1,8 +1,8 @@
-# <img src="../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B INT4 · 4 × T10
+# <img src="../../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B INT4 · 4 × T10
 
 Language: [English](README.md) | 简体中文
 
-[返回 4 × T10 Profile](../README.zh-CN.md)
+[返回 4 × T10 Profile](../../README.zh-CN.md)
 
 官方 INT4 模型在 4 张 16 GiB T10 上使用 TP4。Humming 保留打包的语言权重与分组参数，使用 FP16 激活。按模型卡推荐，13 层全局注意力使用每组 32 个值的非对称 INT4 KV，39 层 2,048-token 滑窗注意力使用 FP16 KV。官方 DFlash2 草稿使用 FP16 KV，每步最多提议 7 个 token。 [模型卡](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [草稿模型](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
 

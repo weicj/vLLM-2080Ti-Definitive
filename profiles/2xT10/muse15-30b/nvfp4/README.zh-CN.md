@@ -1,8 +1,8 @@
-# <img src="../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B NVFP4 · 2 × T10
+# <img src="../../../../docs/assets/meta-mark.svg" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B NVFP4 · 2 × T10
 
 语言 · [English](README.md) | 简体中文
 
-[返回 2 × T10 Profile](../README.zh-CN.md)
+[返回 2 × T10 Profile](../../README.zh-CN.md)
 
 官方 NVFP4 权重在两张 16 GiB Tesla T10 上用 TP2 运行，使用基于 vLLM 0.34.0 的 0.3.7 镜像。三个档都支持图文输入，DFlash2 每步最多提议 7 个 token，解码使用 CUDA Graph。草稿端使用 FP16 KV。目标端 NVFP4 KV 在 SM75 Triton attention 中使用打包的 E2M1 值，每 16 个值配一个 E4M3 缩放因子。 [模型卡](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [DFlash2 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
 
@@ -32,7 +32,7 @@
 在仓库根目录执行 `./build.sh`。将下面的路径和 GPU 编号换成本机设置，检查配置后去掉 `--print-config` 启动。
 
 ```bash
-./launcher.sh --profile 2xT10/muse-glimmer-1.5-30b-nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast --print-config

@@ -366,7 +366,7 @@ grep -Fxq -- '--generation-config' <<<"$args"
 grep -Fxq -- 'auto' <<<"$args"
 
 (
-  apply_profile_overrides "$PROFILE_DIR/2xT10/muse-glimmer-1.5-30b-int4/dflash7-int4kv-2x477K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env"
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
