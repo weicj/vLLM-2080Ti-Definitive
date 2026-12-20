@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7** uses vLLM 0.34.0 and CUDA 13.0 in the default image for Qwen, Inkling 2, Muse-Glimmer 1.5 and other models. The dedicated NemoChonk image uses vLLM 0.36.0rc1.dev217 and CUDA 13.2. [Image versions and digests](PROJECT_RELEASE.env)
+**v0.3.7-post1** uses vLLM 0.34.0 and CUDA 13.0 in the default image. Muse-Glimmer uses a dedicated SM75 image with the PR #318 fast kernels. The dedicated NemoChonk image uses vLLM 0.36.0rc1.dev217 and CUDA 13.2. [Image versions and digests](PROJECT_RELEASE.env)
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 

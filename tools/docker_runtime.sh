@@ -6,6 +6,7 @@ if [[ "${VLLM_RUNTIME_BACKEND:-docker}" != docker ]]; then
   exit 1
 fi
 VLLM_DOCKER_IMAGE=${VLLM_DOCKER_IMAGE:-vllm-2080ti:${FORK_RELEASE}-vllm${DOCKER_VLLM_VERSION}}
+MUSE_DOCKER_IMAGE=${MUSE_DOCKER_IMAGE:-vllm-2080ti:${FORK_RELEASE}-muse-vllm${MUSE_DOCKER_VLLM_VERSION:-$DOCKER_VLLM_VERSION}}
 
 docker_runtime_options() {
   local hf_dir hf_hub_dir var
@@ -96,10 +97,23 @@ docker_resolved_kv_cache_layout() {
   fi
 }
 
+muse_runtime_options() {
+  MUSE_RUNTIME_OPTIONS=(
+    --env SM75_MUSE_TP2=1
+    --env VLLM_USE_FLASHINFER_SAMPLER=0
+    --env "SM75_MUSE_LONG_QK=${SM75_MUSE_LONG_QK:-off}"
+    --env "SM75_MUSE_SWA_TAIL=${SM75_MUSE_SWA_TAIL:-0}"
+  )
+}
+
 docker_server_options() {
   local draft file cache_dir gpu_uuids gpu uuid layout
   local -a indices=() uuids=()
   docker_runtime_options || return 1
+  if [[ "${MODEL_FAMILY:-}" == muse_glimmer ]]; then
+    muse_runtime_options
+    DOCKER_RUNTIME_OPTIONS+=("${MUSE_RUNTIME_OPTIONS[@]}")
+  fi
   if [[ "${QWEN_SM75_PREFER_HUMMING:-0}" == 1 ]]; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_PREFER_HUMMING=1)
   fi

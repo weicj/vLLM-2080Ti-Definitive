@@ -2,6 +2,14 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.7-post1
+
+- Restores the dedicated Muse-Glimmer SM75 runtime from PR #318 for the
+  fused decoder, packed embedding, norm, IPC and SM75 kernel path. Launcher now
+  selects the Muse image automatically and `./build.sh --with-muse` builds it.
+- Adds an experimental NemoChonk DFlash2 profile using the existing SM75
+  DFlash2 transport. Launches require a compatible draft model path.
+
 ## v0.3.7
 
 ### Muse-Glimmer 1.5 30B

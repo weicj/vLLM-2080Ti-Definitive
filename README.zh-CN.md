@@ -17,7 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7** 默认镜像使用 vLLM 0.34.0 和 CUDA 13.0，支持 Qwen、Inkling 2、Muse-Glimmer 1.5 等模型。NemoChonk 专用镜像使用 vLLM 0.36.0rc1.dev217 和 CUDA 13.2。 [镜像版本与 digest](PROJECT_RELEASE.env)
+**v0.3.7-post1** 默认镜像使用 vLLM 0.34.0 和 CUDA 13.0。Muse-Glimmer 使用包含 PR #318 高性能 kernel 的专用 SM75 镜像。NemoChonk 专用镜像使用 vLLM 0.36.0rc1.dev217 和 CUDA 13.2。 [镜像版本与 digest](PROJECT_RELEASE.env)
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
 

@@ -27,8 +27,8 @@ assert_eq() {
 
   MODEL_FAMILY=muse_glimmer
   select_model_runtime_image
-  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse default image"
-  assert_eq "$DEFAULT_DOCKER_VLLM_VERSION" "$DOCKER_VLLM_VERSION" "Muse runtime"
+  assert_eq "$DEFAULT_MUSE_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse dedicated image"
+  assert_eq "$DEFAULT_MUSE_DOCKER_VLLM_VERSION" "$DOCKER_VLLM_VERSION" "Muse runtime"
   apply_family_reasoning_defaults
   assert_eq muse_glimmer "$REASONING_PARSER" "Muse default reasoning parser"
 
