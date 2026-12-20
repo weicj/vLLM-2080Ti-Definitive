@@ -87,7 +87,7 @@
          residual: torch.Tensor | None = None
          for i in range(self.config.num_hidden_layers):
              layer = self.layers[str(self.layer_offset + i)]
-@@ -357,12 +362,15 @@
+@@ -357,12 +362,16 @@
              vllm_config.model_config = target_model_config
              vllm_config.quant_config = target_quant_config
  
@@ -105,6 +105,7 @@
 +            and vllm_config.parallel_config.tensor_parallel_size == 1
 +            and indexer is not None
 +            and indexer.use_sm75
++            and os.getenv("VLLM_NEMO_MTP_CONTEXT_KV_ONLY", "1") != "0"
 +            and os.getenv("VLLM_NEMO_KV_GPU_MIB", "0") == "0"
          )
          self.logits_processor = LogitsProcessor(

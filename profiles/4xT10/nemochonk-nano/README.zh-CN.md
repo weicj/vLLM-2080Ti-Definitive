@@ -4,6 +4,8 @@
 
 [返回 Profile 指南](../README.zh-CN.md)
 
+在 v0.3.7 仓库根目录执行 `./build.sh --with-nemochonk`，然后用 Launcher 选择 PP4 配置。下表保留 v0.3.6 技术验证环境的实测数据。
+
 使用官方 MXFP8/MXFP4 权重和 4 张 16 GiB Tesla T10，全部采用 PP4。Humming 执行量化线性层和 MoE。CUDA Graph 捕获 1,024-token 的 PIECEWISE prefill 和 FULL decode。MTP/3 档启用三 token 投机解码，草稿注意力 KV 使用 FP16。[官方权重](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
 
 | Profile | 上下文 | KV 预算 / 卡 | 启动 KV token | 并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |

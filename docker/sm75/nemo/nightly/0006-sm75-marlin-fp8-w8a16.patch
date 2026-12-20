@@ -1,0 +1,19 @@
+--- a/vllm/model_executor/kernels/linear/fp8/humming.py
++++ b/vllm/model_executor/kernels/linear/fp8/humming.py
+@@ -30,12 +30,14 @@
+             return False, "Humming only supported on CUDA"
+
+         if not has_humming():
+             return False, "Humming is not installed"
+
+-        if not current_platform.has_device_capability(75):
+-            return False, "Humming only supported on SM75+"
++        # Use Marlin for FP8 weight-only layers on Turing. Mixed FP8/NVFP4
++        # checkpoints also go through this selection for their FP8 layers.
++        if not current_platform.has_device_capability(80):
++            return False, "Humming FP8 W8A16 requires SM80+"
+
+         return True, None
+
+     @classmethod
+     def executed_activation_key(

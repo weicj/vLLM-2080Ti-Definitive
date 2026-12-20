@@ -17,18 +17,9 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-`v0.3.6` 以官方 vLLM nightly `0.36.0rc1.dev217` 和 CUDA 13.2 为
-运行时基座，镜像 digest 固定于 [PROJECT_RELEASE.env](PROJECT_RELEASE.env)。
-[上游提交](https://github.com/vllm-project/vllm/commit/124544149d2b97548cbac09ded95dbe51da9255f)
-
-仓库维护 SM75 补丁、FlashQLA 扩展、启动脚本和硬件 profile。
+**v0.3.7** 默认镜像使用 vLLM 0.34.0 和 CUDA 13.0，支持 Qwen、Inkling 2、Muse-Glimmer 1.5 等模型。NemoChonk 专用镜像使用 vLLM 0.36.0rc1.dev217 和 CUDA 13.2。 [镜像版本与 digest](PROJECT_RELEASE.env)
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
-
-Launcher 在 SM75 上为 Qwen4-35B-A3B、Qwen3.8-27B 和 Qwen3.6-35B-A3B
-优先选择 Humming。遇到不支持的权重格式或矩阵形状时，运行时按层回退。
-SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用路由权重。
-设置 `VLLM_SM75_PREFER_HUMMING=0` 可以恢复此前的后端选择。
 
 版本记录：[CHANGELOG.md](CHANGELOG.md)
 
@@ -58,26 +49,26 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
-**12 月 18 日更新** · v0.3.6 技术验证 · 4 × T10 · PP4 · MXFP8 + MXFP4 权重
+**4 × T10 16G · PP4 · MXFP8 + MXFP4 权重**
 
 - **上下文容量** · NVFP4 KV 纯文本自回归档支持 368K，开启 MTP/3 后支持 210K，图文 MTP/3 档支持 72K。
-- **预填充与解码** · NVFP4 图文 MTP/3 档在 32K/512 达到 5400 / 44 tok/s。FP8 主存实验档支持双路 500K，同口径双路吞吐达 4609 / 62.6 tok/s。
+- **预填充** · NVFP4 图文 MTP/3 档在 32K/512 达到 5400 tok/s。主存 KV 回落支持双路 500K，可满足多并发长上下文服务。
 
 <details>
 <summary>展开测速数据</summary>
 
-| 硬件 | 权重 | KV / 输入 / 解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / 自回归 | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 纯文本 / MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
-| 4 x T10 16G | MXFP8 + MXFP4 | NVFP4 / 图文 / MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 / 图文 / MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 主存 KV / 图文 / MTP/3（实验） | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
-| 4 x T10 16G | MXFP8 + MXFP4 | FP8 主存 KV / 图文 / MTP/3（实验） | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+| KV 精度 | KV 放置 | 消息类型 | 解码方式 | 上下文 | 测速并发 | 4K/128 | 32K/512 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| NVFP4 | 显存 | 纯文本 | 自回归 | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
+| NVFP4 | 显存 | 纯文本 | 自回归 | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
+| NVFP4 | 显存 | 纯文本 | 自回归 | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
+| NVFP4 | 显存 | 纯文本 | MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
+| NVFP4 | 显存 | 图文 | MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
+| FP8 | 显存 | 图文 | MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
+| FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
+| FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **运行时** · 使用基于 vLLM `0.36.0rc1.dev217` 的 v0.3.6 技术验证环境，开启 PP4、Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。主存档采用实验性 indexer 与 prefill 修复，整合 runtime 仍需复验。
+· **运行时** · 测速使用 vLLM `0.36.0rc1.dev217`、Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。主存 KV 为实验配置。 [测试环境与数据来源](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
 
 · **KV 与输入** · 六个 profile 包含五个显存 KV 档和一个锁页主存 KV 档。测速请求为纯文本，另行验证文本和图文质量。
 
@@ -86,6 +77,38 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 · **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。并发 prefill 统计到所有请求收到首 token 时的总输入吞吐，decode 统计共同解码窗口内的总吞吐。[Profile 与测试口径](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
 
 **模型卡** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
+
+</details>
+
+### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
+
+**v0.3.7 新增** · 2 × / 4 × T10 · 图文
+
+两张 16 GiB T10 运行官方 NVFP4 权重时，FP8 KV 档提供单路 320K 上下文。需要更长上下文或双并发时，可选 NVFP4 KV 的单路 600K 或双路 2 × 260K。DFlash2/7 真实任务覆盖中文散文和 Python 代码，散文解码约 34–54 tok/s，代码解码约 97–122 tok/s。官方 INT4 权重另有双卡和四卡配置。
+
+<details>
+<summary>展开测速数据</summary>
+
+| 硬件 | 权重 | 目标 KV | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 754 / 160.6 | 447 / 127.2 |
+| 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 710 / 304.3 | 434 / 197.6 |
+| 2 × T10 | INT4 | FP8 | **1 × 262K** | 1 | 1,180 / 166.5 | 1,096 / 166.0 |
+| 2 × T10 | INT4 | INT4 group32 | **1 × 1,048K** | 1 | 937 / 144.9 | 378 / 92.6 |
+| 4 × T10 | INT4 | FP8 | **2 × 259K** | 2 | 1,437 / 349.8 | 1,404 / 337.4 |
+
+· **运行时** · 使用 v0.3.7 默认镜像和 Launcher fast 模式，开启解码 CUDA Graph。
+
+· **KV 与输入** · 所有配置支持图文，测速使用纯文本。INT4 group32 档的全局注意力使用 INT4 KV，滑窗注意力使用 FP16 KV。
+
+· **投机解码** · 所有配置使用配套的 DFlash2 草稿模型，每步最多提议 7 个 token，草稿 KV 为 FP16。
+
+· **吞吐统计** · 表中为 prefill / decode，单位 tok/s。测速关闭前缀缓存，使用高接受率合成续写。并发档报告合计吞吐。
+
+[双卡 NVFP4](profiles/2xT10/muse15-30b/nvfp4/README.zh-CN.md) · [双卡 INT4](profiles/2xT10/muse15-30b/int4/README.zh-CN.md) · [四卡 INT4](profiles/4xT10/muse15-30b/int4/README.zh-CN.md)
+
+**模型卡** · [NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant) · [INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [INT4 DFlash2 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
 
 </details>
 
@@ -172,15 +195,15 @@ SM75 上的 Humming NVFP4 indexed 专家算子在写回 FP16 前以 FP32 应用�
 <details>
 <summary>展开测速数据</summary>
 
-| 硬件 | 权重 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **1 x 870K** | 1 | 2793 / 275 | 2580 / 207 |
-| 2 x 2080Ti 22G | NVFP4 + MXFP8 | **4 x 140K** | 4 | 2736 / 594 | 2427 / 369 |
-| 2 x T10 16G | NVFP4 + MXFP8 | **1 x 262K** | 1 | 2465 / 237 | 2418 / 174 |
-| 2 x T10 16G | NVFP4 + MXFP8 | **2 x 176K** | 2 | 2370 / 384 | 2108 / 238 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **1 x 1M** | 1 | 3729 / 290 | 3480 / 232 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
-| 4 x T10 16G | NVFP4 + MXFP8 | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
+| 硬件 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
+| --- | ---: | ---: | ---: | ---: |
+| 2 x 2080Ti 22G | **1 x 870K** | 1 | 2793 / 275 | 2580 / 207 |
+| 2 x 2080Ti 22G | **4 x 140K** | 4 | 2736 / 594 | 2427 / 369 |
+| 2 x T10 16G | **1 x 262K** | 1 | 2465 / 237 | 2418 / 174 |
+| 2 x T10 16G | **2 x 176K** | 2 | 2370 / 384 | 2108 / 238 |
+| 4 x T10 16G | **1 x 1M** | 1 | 3729 / 290 | 3480 / 232 |
+| 4 x T10 16G | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
+| 4 x T10 16G | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
 · **运行时** · 使用 v0.3.0。
 
@@ -215,75 +238,55 @@ git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
 
-### 拉取 GHCR 预构建镜像
+### 构建
 
-在运行 Launcher 的同一终端进入仓库目录，执行以下命令。镜像标签会从当前仓库的 `VERSION` 文件读取。
-
-```bash
-export VLLM_DOCKER_IMAGE="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
-docker pull "$VLLM_DOCKER_IMAGE"
-```
-
-### 本地构建镜像
+在仓库根目录执行默认构建。需要 Linux x86-64、Docker、BuildKit 和 Buildx。
 
 ```bash
 ./build.sh
 ```
 
-可设置 `VLLM_DOCKER_MIRROR`，通过国内 Docker 镜像拉取相同 digest 的官方底座。
-构建中的 GitHub 和 Python 包下载仍使用各自的来源。
+默认镜像支持 Qwen、Inkling 2、Muse-Glimmer、Flash Next GGUF 和 DeepSeek V4.1。仅在使用 NemoChonk 时，执行 `./build.sh --with-nemochonk` 构建专用镜像。
+
+已发布且镜像构建成功的版本可从 GHCR 拉取默认镜像。开发工作区和带本地补丁的版本请在本地构建。
 
 ```bash
-VLLM_DOCKER_MIRROR=docker.m.daocloud.io ./build.sh
+image="ghcr.io/weicj/vllm-2080ti-definitive:v$(cat VERSION)"
+docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 ```
 
-本地构建需要启用 BuildKit 的 Docker 和 Buildx 插件。构建使用
-[锁定的官方镜像](PROJECT_RELEASE.env)提供的 Torch 和 CUDA，应用 SM75 补丁、编译 FlashQLA，
-并加入 NemoChonk Nano 95B、Qwen4 35B-A3B、Inkling 2 Mini、Qwen Flash Next 和 DeepSeek V4.1 Coder 支持。
+如需通过 Docker Hub 镜像站拉取底座，在构建命令前加 `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`。镜像站需提供对应的 digest。GitHub 源码和 Python 包仍从各自来源下载。
 
-### 更新与启动
+### 启动
 
-运行这两种镜像均需要 NVIDIA Container Toolkit 和兼容 CUDA 13.2 的 NVIDIA 驱动。
-Python、PyTorch 和 CUDA 用户态依赖由镜像提供。
-
-运行 `./update.sh` 更新。Git 工作树对跟踪分支执行快进更新，归档安装查找稳定的
-0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`，
-并询问是否运行 `build.sh`。使用 GHCR 时，可跳过本地构建，更新后重新执行上面的拉取命令。
-
-启动和管理服务。
+Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 Profile 选择镜像、KV 路线、投机解码和必要的兼容参数，同时负责 GPU/TP/PP、网络范围、健康检查、smoke 测试和服务停止。既可以交互式启动，也可以用命令行非交互式启动。
 
 ```bash
 ./launcher.sh
 ```
 
-交互式 launcher 可选择 target 与 DFlash draft 权重、应用 Profile、设置 GPU 和
-TP/PP 拓扑、选择启动模式与网络配置，并在启动时自动完成健康检查和 smoke 测试；
-也可以在菜单中停止已启动的服务。
-
-在 **Profile → Edit current runtime parameters → PLE placement** 中可选
-`auto`、`ram` 或 `ssd`。Qwen4 35B-A3B 默认自动判断，扣除 Engram 表的
-大小后还剩至少 32 GiB 可用内存时使用锁页主存，否则从 SSD 按需读取。
-Qwen Flash Next 默认从 SSD 读取。自动化启动可用 `--ple-placement`。
+[启动器使用说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md)
 
 ![0.2.x launcher.sh 交互式主菜单](docs/assets/launcher-main-menu.png)
 
-自动化部署可使用非交互参数：
+需要直接启动时，可以在一条命令中传入模型路径、Profile 和 GPU 拓扑。
 
 ```bash
-MODEL_DIR=/path/to/Qwen3.8-27B-INT4 \
-PROFILE=2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env \
-MODE=fast GPU_DEVICES=0,1 TP_SIZE=2 \
+MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
 NON_INTERACTIVE=1 ./launcher.sh
 ```
 
-使用 `./launcher.sh --print-config` 预览路线。自动化部署见
-[非交互启动说明](docs/non-interactive-launch.zh-CN.md)。
+### 更新
+
+`./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
 
 ## 🧭 Profile 与推荐路线
 
 目录结构和路线字段见 [Profile 指南](profiles/README.zh-CN.md)。
 
-有多个权重版本的模型使用 `profiles/<硬件>/<模型>/<权重>/`。
+有多个权重版本的 Qwen 和 Muse 模型使用 `profiles/<硬件>/<模型>/<权重>/`。
 启动模式默认为 `MODE=fast`，可以由 launcher 或 profile 显式设置。
 
 可用模式：
@@ -327,7 +330,7 @@ KV cache dtype 和 CUDA Graph 行为独立验证。
 
 **应该使用哪些 CUDA 和 PyTorch 版本？**
 
-v0.3.6 使用官方镜像内的 CUDA 13.2 和 PyTorch。宿主机需要兼容的 NVIDIA 驱动、Docker、NVIDIA Container Toolkit 和 Python 3。性能表记录了具体的测试版本。
+宿主机需要 Python 3、NVIDIA Container Toolkit 和兼容对应 CUDA 版本的驱动。默认镜像提供 PyTorch 2.14.0 和 CUDA 13.0，NemoChonk 专用镜像提供 PyTorch 2.14.0 和 CUDA 13.2。各模型的测试版本见对应 Profile 说明。
 
 **还有哪些硬件风险？**
 

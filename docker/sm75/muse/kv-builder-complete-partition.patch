@@ -1,0 +1,23 @@
+--- a/vllm/v1/core/kv_cache_planning.py
++++ b/vllm/v1/core/kv_cache_planning.py
+@@ -1255,6 +1255,21 @@
+     model's ``SupportsKVCacheGrouping`` or a platform builder.
+     """
+     groups = builder.get_kv_cache_groups(vllm_config, kv_cache_spec)
++    # The auxiliary SM75 builder needs this completion only for Muse Glimmer.
++    # Qwen4's DFlash grouping is handled by the preceding DFlash-specific patch.
++    model_type = getattr(vllm_config.model_config.hf_config, "model_type", "")
++    grouped_layers = {name for group in groups for name in group.layer_names}
++    missing = set(kv_cache_spec) - grouped_layers
++    if missing and model_type == "muse_glimmer":
++        # Some SM75 auxiliary builders return only their packed groups. Keep
++        # unclaimed layers in ordinary groups, coalesced by cache spec.
++        missing_by_spec: dict[KVCacheSpec, list[str]] = defaultdict(list)
++        for name in sorted(missing):
++            missing_by_spec[kv_cache_spec[name]].append(name)
++        groups.extend(
++            KVCacheGroupSpec(names, spec)
++            for spec, names in missing_by_spec.items()
++        )
+     _check_exact_partition(groups, kv_cache_spec)
+     return groups

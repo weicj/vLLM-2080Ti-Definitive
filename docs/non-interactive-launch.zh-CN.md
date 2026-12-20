@@ -1,6 +1,6 @@
 # 非交互启动
 
-先执行 `./build.sh`，再传入扁平化的 profile 路径。Profile 只包含路线参数；检查点、GPU 拓扑、端口和 mode 都由 launcher 管理。
+默认镜像使用 `./build.sh` 构建，NemoChonk 使用 `./build.sh --with-nemochonk`。传入相对 `profiles/` 的配置路径。用 `--print-config` 检查当前镜像与上游版本。
 
 ```bash
 ./launcher.sh \

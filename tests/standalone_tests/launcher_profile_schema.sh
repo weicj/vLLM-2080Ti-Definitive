@@ -20,6 +20,17 @@ assert_eq() {
   MODEL_FAMILY=nemochonk
   apply_family_reasoning_defaults
   assert_eq mistral "$REASONING_PARSER" "NemoChonk default reasoning parser"
+  VLLM_NEMO_DOCKER_IMAGE=local/nemo:test
+  select_model_runtime_image
+  assert_eq local/nemo:test "$VLLM_DOCKER_IMAGE" "NemoChonk custom build tag"
+  assert_eq "$NEMO_DOCKER_VLLM_VERSION" "$DOCKER_VLLM_VERSION" "NemoChonk runtime"
+
+  MODEL_FAMILY=muse_glimmer
+  select_model_runtime_image
+  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse default image"
+  assert_eq "$DEFAULT_DOCKER_VLLM_VERSION" "$DOCKER_VLLM_VERSION" "Muse runtime"
+  apply_family_reasoning_defaults
+  assert_eq muse_glimmer "$REASONING_PARSER" "Muse default reasoning parser"
 
   MODEL_FAMILY=qwen35
   MODEL_DIR=/models/qwen
@@ -353,6 +364,14 @@ grep -Fxq -- '--per-request-spec-decode-metrics' <<<"$args"
 grep -Fxq -- 'detailed' <<<"$args"
 grep -Fxq -- '--generation-config' <<<"$args"
 grep -Fxq -- 'auto' <<<"$args"
+
+(
+  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
+  ! grep -Fxq -- '--kv-cache-dtype-skip-layers' <<<"$args"
+)
 
 (
   unset API_ALLOWED_ORIGINS

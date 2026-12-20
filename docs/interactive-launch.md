@@ -1,0 +1,42 @@
+# Interactive Launcher
+
+Run `./launcher.sh` from the repository root. The menu keeps the current runtime configuration in a local state file and applies profiles as editable presets.
+
+## Main menu
+
+1. Choose target model weights and the optional DFlash draft checkpoint.
+2. Apply a profile, select a chat template, and edit runtime parameters.
+3. Select GPU devices and choose the TP/PP topology. The launcher checks peer access and shows the rank layout.
+4. Select a launch mode. `fast` is the default for validated profiles. `normal`, `safe`, and `aggressive` provide the other runtime policies.
+5. Set the API port.
+6. Choose `local only` or `local + LAN`. LAN mode enables browser CORS and Private Network Access preflights by default.
+7. Open help.
+8. Start the service. The launcher waits for `/health`, sends a smoke request, and prints the API address and log path.
+9. Stop a service recorded by the launcher.
+
+The profile manager separates route fields from deployment settings. Profiles provide model family, weight type, KV precision, context, batching and speculative decoding. GPU selection, ports, model paths, templates, reasoning defaults and service scope stay in the launcher.
+
+## Runtime parameters
+
+The profile manager can edit chat template, reasoning, tool calling, prefix caching, PLE placement, speculative decoding, GPU memory budget and advanced runtime variables. PLE placement accepts `auto`, `ram`, or `ssd`. Qwen4 defaults to `auto`. Qwen Flash Next defaults to `ssd`.
+
+NemoChonk uses the nightly image selected by `./build.sh --with-nemochonk`. The default image remains selected for other model families. Set `VLLM_NEMO_DOCKER_IMAGE` when testing a custom NemoChonk image.
+
+## Useful commands
+
+Preview a route without starting the service.
+
+```bash
+./launcher.sh --print-config
+```
+
+Start a route without entering the menu.
+
+```bash
+./launcher.sh \
+  --model-dir /path/to/model \
+  --profile 2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env \
+  --gpu-devices 0,1 --tp-size 2 --pp-size 1 --mode fast
+```
+
+The [non-interactive launch guide](non-interactive-launch.md) covers automation, LAN access, disk KV settings and experimental host-memory options.

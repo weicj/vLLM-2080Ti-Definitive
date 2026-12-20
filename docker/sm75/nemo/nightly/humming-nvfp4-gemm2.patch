@@ -1,0 +1,93 @@
+--- a/humming/config/config.py
++++ b/humming/config/config.py
+@@ -47,6 +47,8 @@
+     bs_dtype: dtypes.DataType | None = None
+     as_dtype: dtypes.DataType | None = None
+     input_quant_mode: InputQuantizationMode | str | None = None
++    # SM75 indexed NVFP4 GEMM2 can reuse AS2 for one FP32 scale per route.
++    use_routed_output_scale: bool = False
+
+     # quant param config
+     input_scale_group_size: int = 0
+@@ -368,7 +370,13 @@
+         has_e0m3_operand = dtypes.float4e0m3 in (self.a_dtype, self.b_dtype)
+         if self.sm_version // 10 in (10, 11) and self.use_block_scaled_mma and has_e0m3_operand:
+             assert self.mma_scale_group_size == 16, "E0M3 UMMA requires scale group size 16"
+-        if self.has_input_scale_2:
++        if self.use_routed_output_scale:
++            assert self.sm_version == 75 and self.a_dtype == self.c_dtype == dtypes.float16
++            assert self.b_dtype == dtypes.float4e2m1 and self.weight_scale_group_size == 16
++            assert self.has_tensor_weight_scale and not self.has_bias and not self.has_input_scale
++            self.has_input_scale_2 = True
++            self.is_token_input_scale_2 = True
++        elif self.has_input_scale_2:
+             assert self.use_block_scaled_mma, f"{self.input_quant_mode.value} requires block-scaled MMA"
+         if self.use_block_scaled_mma and self.is_group_weight_scale and self.input_scale_group_size > 0:
+             assert self.input_scale_group_size == self.weight_scale_group_size
+--- a/humming/kernel/humming.py
++++ b/humming/kernel/humming.py
+@@ -608,6 +608,9 @@
+             assert self.warp_shape[2] == self.block_shape[2], (
+                 "batch-invariant kernels require warp_shape_k == block_shape_k"
+             )
++        if self.use_routed_output_scale:
++            assert self.is_indexed_gemm and not self.use_f16_accum
++            assert not self.use_stream_k, "routed output scaling requires a complete FP32 tile"
+         if self.use_warp_spec:
+             assert self.num_math_threads % 128 == 0
+         is_channel_weight_scale = self.is_channel_weight_scale
+--- a/humming/include/humming/arith/epilogue_arith.cuh
++++ b/humming/include/humming/arith/epilogue_arith.cuh
+@@ -44,6 +44,15 @@
+       kIsGroupWeightScale && !Ctx::kUseFusedE8m0Scale &&
+       kNativeScaleDequantSupported<ElementBS, ElementA>;
+
++  // Stacked NVFP4 gate/up scales occupy the channel-scale slot. Apply them
++  // to the full SM75 accumulator before converting to FP16.
++  static constexpr bool kUseF32Nvfp4ChannelScale =
++      Ctx::kSmVersion == 75 && Ctx::kIsIndexedGemm && !kUseStreamK &&
++      !kIsF16Accum && !kHasBias && !kHasInputScale && !kHasEpilogueInputScale &&
++      kIsGroupWeightScale && kIsChannelWeightScale2 && !kHasTensorWeightScale &&
++      std::is_same<ElementA, Float16>::value && std::is_same<ElementC, Float16>::value &&
++      std::is_same<ElementQB, Float4E2M1>::value && std::is_same<ElementBS, Float8E4M3>::value;
++
+   static constexpr uint2 kExpOffset = get_epilogue_exp_offset<
+       ElementA, ElementQB, ElementB, ElementC, ElementBS, kHasZeroPoint,
+       kIsF16Accum, kIsGroupInputScale,
+@@ -148,6 +157,17 @@
+       regs.x = regs.x * gs_f32;
+       regs.y = regs.y * gs_f32;
+     }
++    if constexpr (kUseF32Nvfp4ChannelScale) {
++      const auto *scales = reinterpret_cast<const scalar_t2 *>(bs2);
++      float2 scale = this->num22float2(scales[col]);
++      if constexpr (kExpOffset.x) {
++        const float offset = prepare_exp_scale_factor<float, kExpOffset.x>();
++        scale.x *= offset;
++        scale.y *= offset;
++      }
++      regs.x *= scale.x;
++      regs.y *= scale.y;
++    }
+   };
+
+   CUDA_INLINE
+@@ -196,7 +216,8 @@
+     may_process_on_smem_write(row, col);
+
+     auto apply_exp_offset = [&]() {
+-      if constexpr (!kHasTensorWeightScale) apply_packed_output_exp_offset(regs);
++      if constexpr (!kHasTensorWeightScale && !kUseF32Nvfp4ChannelScale)
++        apply_packed_output_exp_offset(regs);
+     };
+
+     if constexpr (!kIsF16Accum) apply_exp_offset();
+@@ -216,7 +237,7 @@
+
+     if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && kHasBias && !kIsF16Accum) {
+       regs_half2[0] = fma_f162(regs_half2[0], cs_half2[col], bias_half2[col]);
+-    } else if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale) {
++    } else if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && !kUseF32Nvfp4ChannelScale) {
+       regs_half2[0] = mul_f162(regs_half2[0], cs_half2[col]);
+     } else if constexpr (kHasBias && !kIsF16Accum) {
+       regs_half2[0] = add_f162(regs_half2[0], bias_half2[col]);

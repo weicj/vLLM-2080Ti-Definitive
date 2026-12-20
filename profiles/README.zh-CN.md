@@ -3,7 +3,7 @@
 语言：[English](README.md) | 简体中文
 
 Inkling 的 Profile 位于 `profiles/<硬件>/inkling-2-mini/<路线>.env`。
-有多个权重版本的模型使用 `profiles/<硬件>/<模型>/<权重>/<路线>.env`。
+Muse 使用 `muse15-30b/<权重类型>/` 目录。Qwen 多权重档使用 `profiles/<硬件>/<模型>/<权重>/<路线>.env`。
 模型权重、配置文件和吞吐数据见硬件指南。
 
 实验档使用 `profiles/experimental/<实验模型>/<硬件>/<量化>/<路线>.env`。

@@ -1,0 +1,29 @@
+--- a/vllm/config/cache.py
++++ b/vllm/config/cache.py
+@@ -60,6 +60,7 @@
+     "octave_k3v3_compact",
+     "ultraquant_4bit",
+     "int4_per_token_head",
++    "int4_group32",
+     "int8_per_token_head",
+     "fp8_per_token_head",
+     "nvfp4",
+--- a/vllm/v1/kv_cache_interface.py
++++ b/vllm/v1/kv_cache_interface.py
+@@ -67,6 +67,7 @@
+     # False). Registered handlers return this when they own kernel selection
+     # rather than reusing an upstream kernel path. See KVCacheDTypeHandler.
+     CUSTOM = 12
++    INT4_GROUP32 = 15  # packed unsigned INT4 with FP16 group scales
+
+     @property
+     def is_per_token_head(self) -> bool:
+@@ -114,6 +115,8 @@
+     handler = get_kv_cache_dtype_handler(kv_cache_dtype)
+     if handler is not None:
+         return handler.quant_mode()
++    if kv_cache_dtype == "int4_group32":
++        return KVQuantMode.INT4_GROUP32
+     if kv_cache_dtype == "int4_per_token_head":
+         return KVQuantMode.INT4_PER_TOKEN_HEAD
+     if kv_cache_dtype == "int8_per_token_head":

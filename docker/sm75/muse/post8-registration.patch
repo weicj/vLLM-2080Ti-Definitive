@@ -1,0 +1,10 @@
+--- a/vllm/model_executor/layers/quantization/__init__.py
++++ b/vllm/model_executor/layers/quantization/__init__.py
+@@ -182,6 +182,7 @@
+         "deepseek_v4_fp8": deepseek_config,
+         "inkling2": Inkling2QuantConfig,
+         "humming": HummingConfig,
++        "fractional_q4": MuseGlimmerFractionalQ4Config,
+         "online": OnlineQuantizationConfig,
+         # MiniMax-style checkpoints tag `quant_method: "mxfp8"`; load with the
+         # ModelOpt MXFP8 config (same format). The "mxfp8" online shorthand

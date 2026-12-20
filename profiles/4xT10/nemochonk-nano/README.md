@@ -4,6 +4,8 @@ Language: English | [简体中文](README.zh-CN.md)
 
 [Back to Profile Guide](../README.md)
 
+From the v0.3.7 repository root, run `./build.sh --with-nemochonk` and select a PP4 profile in Launcher. The table retains measurements from the v0.3.6 preview.
+
 All profiles use the official MXFP8/MXFP4 checkpoint on 4 × 16 GiB Tesla T10 in PP4. Humming runs quantized linear and MoE layers. CUDA Graphs capture PIECEWISE prefill at 1,024 tokens and FULL decode. MTP/3 enables three speculative tokens and uses FP16 draft attention KV. [Official checkpoint](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
 
 | Profile | Context | KV budget per GPU | Startup KV tokens | Concurrency | 4K/128 prefill / decode | 32K/512 prefill / decode |

@@ -1,0 +1,15 @@
+--- a/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py
++++ b/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py
+@@ -1405,6 +1405,12 @@
+             super().process_weights_after_loading(layer)
+             return
+
++        if not is_quantized_kv_cache(layer.kv_cache_dtype):
++            # An explicitly unquantized cache does not use checkpoint KV scales.
++            layer.k_scale.detach().fill_(1.0)
++            layer.v_scale.detach().fill_(1.0)
++            layer.q_scale.detach().fill_(1.0)
++
+         # k/v scales default to 1.0, so only a configured scheme means they were loaded.
+         fnuz_factor = (
+             2.0

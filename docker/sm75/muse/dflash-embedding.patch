@@ -1,0 +1,48 @@
+--- a/vllm/model_executor/models/qwen3_dflash.py
++++ b/vllm/model_executor/models/qwen3_dflash.py
+@@ -665,6 +665,7 @@
+             requires_grad=False,
+         )
+         self.has_separate_mask_embedding = False
++        self.target_embed_norm: nn.Module | None = None
+
+         self.layers = nn.ModuleList(
+             [
+@@ -552,6 +553,8 @@
+     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
+         embeds = self.embed_tokens(input_ids)
++        if self.target_embed_norm is not None:
++            embeds = self.target_embed_norm(embeds).to(self.mask_embedding.dtype)
+         if self.has_separate_mask_embedding and self.mask_token_id is not None:
+             # Replace masked slots with the dedicated mask embedding.
+             is_mask = (input_ids == self.mask_token_id).unsqueeze(-1)
+             embeds = torch.where(is_mask, self.mask_embedding.to(embeds.dtype), embeds)
+--- a/vllm/model_executor/models/qwen3_dflash.py
++++ b/vllm/model_executor/models/qwen3_dflash.py
+@@ -626,6 +626,13 @@
+         self.config = speculative_config.draft_model_config.hf_config
+         self.vocab_size = self.config.vocab_size
+         self.quant_config = get_draft_quant_config(vllm_config)
++        if self.quant_config is not None and self.quant_config.get_name() == "fractional_q4":
++            self.hf_to_vllm_mapper = self.hf_to_vllm_mapper | WeightsMapper(
++                orig_to_new_substr={
++                    ".weight_packed": ".weight",
++                    ".weight_offset": ".zero_point",
++                },
++            )
+         if self.quant_config is not None and self.quant_config_mapper is not None:
+             self.quant_config.apply_vllm_mapper(self.quant_config_mapper)
+         map_draft_quant_config(
+--- a/vllm/v1/worker/gpu/spec_decode/dflash/utils.py
++++ b/vllm/v1/worker/gpu/spec_decode/dflash/utils.py
+@@ -58,6 +58,10 @@
+     draft_inner = dflash_model.model
+
+     maybe_share_target_embed(dflash_model, draft_inner, target_inner)
++    if vllm_config.model_config.hf_config.model_type == "muse_glimmer":
++        # The official Muse assistant receives the target's normalized token
++        # embeddings for both the anchor and the mask tokens.
++        draft_inner.target_embed_norm = target_inner.embed_norm
+     if (
+         vllm_config.model_config.hf_config.model_type == "inkling2_loop"
+         and hasattr(draft_inner, "target_embed_norm")

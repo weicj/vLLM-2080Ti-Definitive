@@ -1,6 +1,6 @@
---- a/vllm/model_executor/kernels/linear/fp8/humming.py
-+++ b/vllm/model_executor/kernels/linear/fp8/humming.py
-@@ -30,12 +30,14 @@
+--- a/vllm/model_executor/kernels/linear/scaled_mm/humming.py
++++ b/vllm/model_executor/kernels/linear/scaled_mm/humming.py
+@@ -35,12 +35,14 @@
              return False, "Humming only supported on CUDA"
 
          if not has_humming():
@@ -16,4 +16,4 @@
          return True, None
 
      @classmethod
-     def executed_activation_key(
+     def can_implement(
