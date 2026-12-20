@@ -11,7 +11,7 @@ The KV budget is 1,408 MiB per GPU. The context limit includes input and generat
 | Profile | Prefill token budget | Startup KV tokens | Benchmark concurrency | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [NVFP4 KV · 1 × 600,000](dflash7-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
-| [NVFP4 KV · 2 × 260,000](dflash7-nvfp4kv-2x260K-text-image.env) | 4,096 | 547,307 | 2 | 710 / 304.3 | 434 / 197.6 |
+| [NVFP4 KV · 2 × 260,000](dflash7-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
 | [FP8 KV · 1 × 320,000](dflash7-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
 
 Throughput is in tok/s with prefix caching disabled and distinct synthetic continuation prompts. Single-stream 4K/128 is the median of three measurements and 32K/512 uses one measured run. Concurrent results use a three-run median. Concurrent prefill measures total input tokens through the last first-token response. Concurrent decode measures output in the shared decode window, trimmed by 10% on either side up to 250 ms per side. All measured requests produced the expected token sequence and accepted every draft token on this workload.
@@ -39,11 +39,11 @@ Muse NVFP4 W4A16 and W4A4 linear layers through `kernel-config`. Muse NVFP4 KV
 uses FlashInfer FA2 on SM75. The dual-stream route uses a 2,048-token prefill
 batch and a 64 MiB FlashInfer workspace to fit the two-T10 memory budget.
 
-| Profile | Startup KV tokens, both images | 4K/128 old → post1 | 32K/512 old → post1 |
+| Profile | Startup KV tokens old → post1 | 4K/128 old → post1 | 32K/512 old → post1 |
 | --- | ---: | ---: | ---: |
 | FP8 KV · 1 × 320,000 | 383,988 | 1,031.07 / 163.16 → 1,217.89 / 188.84 | 981.31 / 166.60 → 1,139.12 / 190.25 |
 | NVFP4 KV · 1 × 600,000 | 665,786 | 745.34 / 161.50 → 1,220.39 / 188.70 | 445.38 / 128.32 → 1,127.49 / 191.98 |
-| NVFP4 KV · 2 × 260,000 | 605,215 | 737.63 / 287.62 → 1,196.84 / 366.02 | 436.80 / 198.79 → 1,076.86 / 347.76 |
+| NVFP4 KV · 2 × 260,000 | 547,307 → 605,215 | 737.63 / 287.62 → 1,196.84 / 366.02 | 436.80 / 198.79 → 1,076.86 / 347.76 |
 
 Each cell reports prefill / decode in tok/s. Prefill divides total input
 tokens by the time from the first request submission until every request
