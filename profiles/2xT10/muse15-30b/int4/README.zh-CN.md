@@ -8,16 +8,13 @@ Language: [English](README.md) | 简体中文
 
 INT4 KV 单路和双路的显存 KV 预算分别为每卡 2,304 MiB 和 2,176 MiB。每张图最多 512 个图像 token。上下文上限含输入与生成。容量来自启动时的显存 KV 池和并发准入检查。吞吐使用下表的标准请求，输出质量另做抽样检查。
 
-FP8 KV 档使用 v0.3.7 默认镜像实测，每卡固定 2,176 MiB KV，prefill 预算 1,024 token。该档通过了算术、Python、图形识别和读码检查。
-
 | Profile | 启动 KV token | 并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [FP8 KV · 1 × 262,144](dflash7-fp8kv-1x262K-text-image.env) | 608,337 | 1 | 1,184 / 267.3 | 1,093 / 301.3 |
 | [INT4 KV · 1 × 1,048,576](dflash7-int4kv-1x1048K-text-image.env) | 1,096,235 | 1 | 922 / 225.0 | 377 / 89.8 |
 | [INT4 KV · 2 × 477,000](dflash7-int4kv-2x477K-text-image.env) | 969,958 | 1 | 915 / 229.2 | 375 / 90.4 |
 | [INT4 KV · 2 × 477,000](dflash7-int4kv-2x477K-text-image.env) | 969,958 | 2 | 909 / 393.3 | 373 / 122.0 |
 
-两个 INT4 KV 档都在 v0.3.7 通过了启动、图文和文本检查。上表 INT4 KV 吞吐来自此前 Muse 验证环境的 Launcher fast 模式测试。目标和草稿解码均使用 CUDA Graph。算术、Python 和图文测试通过。双路档分别识别了两张不同图片。长文单路档从 65,158 个输入 token 中找回了指定标记。
+两个 INT4 KV 档都在 v0.3.7 通过了启动、图文和文本检查。INT4 group32 attention 继续使用 SM75 Triton，因为 FlashInfer 0.7.3 没有 INT4 group32 paged-KV reader。上表 INT4 KV 吞吐来自此前 Muse 验证环境的 Launcher fast 模式测试。目标和草稿解码均使用 CUDA Graph。算术、Python 和图文测试通过。双路档分别识别了两张不同图片。长文单路档从 65,158 个输入 token 中找回了指定标记。
 
 当前发布的 Profile 统一使用 DFlash2/7。上表吞吐保留为早期草稿长度设置下的历史数据，最新真实任务 DFlash2/7 对照已记录在 NVFP4 Profile 指南中。
 
