@@ -94,7 +94,7 @@ per GPU and the number of cards.
 
 **v0.3.7-post1 · 2 × / 4 × T10 · Text and images**
 
-Post1 compared with v0.3.7 at 32K/512 shows these changes
+Historical same-condition comparison between v0.3.7 and the early post1 run at 32K/512
 
 - FP8 KV 1 × 320K rises from **981 / 166.6** to **1,139 / 190.3 tok/s**, up 16.1% / 14.2%.
 - NVFP4 KV 1 × 600K rises from **445 / 128.3** to **1,127 / 192.0 tok/s**, up 153.2% / 49.6%.

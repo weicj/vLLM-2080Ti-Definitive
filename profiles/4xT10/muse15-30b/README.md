@@ -20,7 +20,8 @@ All profiles use TP4 on 4 × 16 GiB T10, with text and image inputs, DFlash2/7, 
 ./launcher.sh --profile 4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1
 ```
 
 Measured on v0.3.7-post1 with synthetic text continuation at the listed concurrency and prefix caching disabled. Input/output lengths are per request, and throughput is aggregate tok/s. Startup KV capacity comes from the engine allocation and admission check.

@@ -385,6 +385,9 @@ grep -Fxq -- 'auto' <<<"$args"
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env
   assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 profile name'
+  PROFILE=2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env" \
+    "$(resolve_profile_file)" 'Saved Muse NVFP4 KV profile name'
 )
 
 (
@@ -415,6 +418,10 @@ grep -Fxq -- 'auto' <<<"$args"
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+  MAX_BATCHED_TOKENS=1024
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 1024
 
   apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env"
   TP_SIZE=4

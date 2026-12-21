@@ -20,7 +20,8 @@
 ./launcher.sh --profile 4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1
 ```
 
 v0.3.7-post1，以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。

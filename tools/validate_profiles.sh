@@ -389,6 +389,21 @@ while IFS= read -r -d '' file; do
 done < <(find "$PROFILE_DIR" -type f -name '*.env' -print0 | sort -z)
 
 if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
+  legacy_aliases=(
+    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env"
+  )
+  for mapping in "${legacy_aliases[@]}"; do
+    legacy=${mapping%%|*}
+    current=${mapping#*|}
+    current_file="$PROFILE_DIR/$current"
+    if [[ ! -f "$current_file" ]]; then
+      profile_error "$legacy" "legacy alias target is missing: $current"
+      continue
+    fi
+    [[ "$(read_profile_value "$current_file" KV_CACHE_DTYPE)" == nvfp4 ]] ||
+      profile_error "$legacy" "legacy nvfp4kv alias target does not use KV_CACHE_DTYPE=nvfp4"
+  done
   mapfile -t actual_profiles < <(find "$PROFILE_DIR" -type f -name '*.env' ! -path "$PROFILE_DIR/local/*" -printf '%P\n' | sort)
   if (( ${#actual_profiles[@]} != ${#expected_profiles[@]} )); then
     profile_error "<profile-matrix>" "expected exactly ${#expected_profiles[@]} official profiles, found ${#actual_profiles[@]}"

@@ -130,16 +130,18 @@ decode 都包含思考 token。Python 三轮都达到输出上限，散文三轮
 
 ## 2xT10 · INT4
 
-INT4 weights retain the group32 INT4 KV global-attention path and FP16 KV sliding-window path. Eligible prefill batches stage the referenced pages in FP16 for FlashInfer. Long contexts and decode keep the Triton path.
+INT4 权重保留全局 attention 的 group32 INT4 KV 路径，滑窗 attention 使用 FP16 KV。符合条件的 prefill batch 会先将相关页面暂存为 FP16，再交给 FlashInfer。长上下文和 decode 继续使用 Triton 路径。
 
-| Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| Profile | 上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
 | [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,167 / 146 | 1,097 / 93 |
 | [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,162 / 260 | 964 / 138 |
 
 ## 4xT10 · NVFP4
 
-| Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+四卡配置使用 TP4 和 NVFP4 KV。两档都支持图文输入、DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。
+
+| Profile | 上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
 | [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
 | [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
