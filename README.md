@@ -24,12 +24,6 @@ Starting with 0.3.x, deployments use Docker. Native builds are available in the 
 
 Release history: [CHANGELOG.md](CHANGELOG.md)
 
-## v0.3.7-post1 Update · 2026-12-21
-
-1. Muse NVFP4 reaches 1,071 prefill / 346 decode tok/s at 32K/512 with two concurrent requests on two T10s. The four-T10 NVFP4 profile reaches 1,384 / 548 tok/s with four concurrent requests.
-2. Four-T10 Muse NVFP4 profiles now cover two 1,048K streams and four 500K streams. Dual-T10 Muse INT4 uses the group32 INT4 KV profiles.
-3. Build every Muse profile with `./build.sh`. The launcher selects the Muse kernels from the same default image. NemoChonk alone uses `./build.sh --with-nemochonk`.
-
 ## 💡 Primary GPU Architecture
 
 The runtime targets the full NVIDIA Turing GPU family (SM75, CUDA compute
@@ -55,7 +49,7 @@ per GPU and the number of cards.
 | FP16 reduction arithmetic lower bound per token | 23 ns | 29 ns | 43 ns |
 | Recommended configurations | [Profile guide](profiles/2x2080Ti/README.md) | [Profile guide](profiles/2xT10/README.md) | [Profile guide](profiles/4xT10/README.md) |
 
-## ⚡ Highlights
+## 🧠 Supported Models
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
@@ -230,7 +224,7 @@ Values are prefill / decode. [2 × T10 profiles](profiles/2xT10/muse15-30b/READM
 
 </details>
 
-## Experimental Features
+## 🧪 Experimental Features
 
 ### GGUF
 

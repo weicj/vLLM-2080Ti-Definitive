@@ -23,12 +23,6 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 版本记录：[CHANGELOG.md](CHANGELOG.md)
 
-## v0.3.7-post1 更新 · 2026-12-21
-
-1. Muse NVFP4 双 T10 两路 32K/512 实测达到 1,071 prefill / 346 decode tok/s，四 T10 四路达到 1,384 / 548 tok/s。
-2. 增加四卡 T10 的 Muse NVFP4 配置，支持双路 1,048K 和四路 500K。双卡 Muse INT4 使用 group32 INT4 KV 配置。
-3. 所有 Muse Profile 都直接运行 `./build.sh` 构建，Launcher 会从同一套默认镜像启用 Muse kernel。只有 NemoChonk 使用 `./build.sh --with-nemochonk`。
-
 ## 💡 主要支持架构
 
 本项目的运行时覆盖 NVIDIA Turing（SM75，CUDA 计算能力 7.5）全系列显卡。
@@ -51,7 +45,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 每 token 的 FP16 归约加法时间下限 | 23 ns | 29 ns | 43 ns |
 | 推荐配置 | [Profile 指南](profiles/2x2080Ti/README.zh-CN.md) | [Profile 指南](profiles/2xT10/README.zh-CN.md) | [Profile 指南](profiles/4xT10/README.zh-CN.md) |
 
-## ⚡ 性能亮点
+## 🧠 支持模型
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
@@ -226,7 +220,7 @@ v0.3.7 与早期 post1 在 32K/512 下的同条件历史对照
 
 </details>
 
-## 实验性功能
+## 🧪 实验性功能
 
 ### GGUF
 
