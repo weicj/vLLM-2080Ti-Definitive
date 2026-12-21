@@ -1,8 +1,20 @@
-# <img src="../../../../docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B NVFP4 · 2 × T10
+# Muse-Glimmer 1.5 30B 测速参考
 
-语言 · [English](README.md) | 简体中文
+[English](muse-glimmer-benchmarks.md) · [2 × T10](../profiles/2xT10/muse15-30b/README.zh-CN.md) · [4 × T10](../profiles/4xT10/muse15-30b/README.zh-CN.md)
 
-[返回 2 × T10 Profile](../../README.zh-CN.md)
+当前配置与吞吐见模型指南。本文记录测试口径，并保留 v0.3.7 和早期 post1 的实测结果。
+
+## Post1 测试口径
+
+当前 Profile 表格使用 2026 年 12 月 21 日在 Superserver 上通过 `./build.sh` 构建的统一默认镜像，版本为 vLLM 0.34.0、CUDA 13.0 和 FlashInfer 0.7.3。TP2 使用 T10 8、9，TP4 使用同一 PCIe 交换芯片下的 T10 10–13。容器内可见的 GPU 和实际推理进程占用的 GPU 均核对了 UUID。每档使用官方权重和配套草稿、DFlash2/7、固定显存 KV 池和解码 CUDA Graph，测速关闭前缀缓存。
+
+4K/128 在预热后测三轮，32K/512 测一轮。每条请求使用不同前缀，检查合成续写的实际 token。Prefill 为输入 token 总数除以从发送首条请求到所有请求各收到首个 token 的时间。单路 decode 统计首批输出之后的吞吐。并发 decode 统计所有请求重叠的解码区间，两端各裁去区间的 10%，每端最多 250 ms。图像检查在各档标称并发下同时发送不同颜色的图片。
+
+四卡档的上下文以启动分配和并发准入核定，吞吐和内容检查覆盖表格中的输入长度。INT4 全局 attention 的 FlashInfer prefill 路径每次最多暂存 65,536 个 KV token（按页取整的批内合计）。更大的批次及解码复用打包 KV 的 Triton 路径。将原单路和双路 INT4 KV 预算分别降至每卡 2,048 MiB 和 1,792 MiB，为暂存缓冲留出空间，滑窗 attention 的 FlashInfer workspace 使用运行时默认值。 分块或 KV 预算超出这些实测配置时，INT4 全局层继续使用 Triton。
+
+> 以下保留旧版和早期 post1 测量。历史表格里的 profile 名称、批预算和吞吐均对应当时的运行配置。
+
+## 2xT10 · NVFP4
 
 官方 NVFP4 权重在两张 16 GiB Tesla T10 上用 TP2 运行，使用基于 vLLM 0.34.0 的 0.3.7 镜像。三个档都支持图文输入，DFlash2 每步最多提议 7 个 token，解码使用 CUDA Graph。post1 的 Muse NVFP4 线性层使用 Humming。草稿端使用 FP16 KV。目标端 NVFP4 KV 在 SM75 FlashInfer FA2 attention 中使用打包的 E2M1 值，每 16 个值配一个 E4M3 缩放因子。 [模型卡](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [DFlash2 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
 
@@ -10,9 +22,9 @@
 
 | Profile | Prefill token 预算 | 启动 KV token | 并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 1 × 600,000](dflash7-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
-| [NVFP4 KV · 2 × 260,000](dflash7-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
-| [FP8 KV · 1 × 320,000](dflash7-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| [NVFP4 KV · 1 × 600,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
+| [NVFP4 KV · 2 × 260,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
+| [FP8 KV · 1 × 320,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
 
 测速关闭前缀缓存，使用独立前缀和合成续写，单位为 tok/s。单路 4K/128 取三次中位数，32K/512 取一次长测。并发档取三次中位数。并发 prefill 统计所有请求收到首个 token 前的总输入吞吐，并发 decode 统计共同解码区间的总输出吞吐。区间两端各裁去 10%，每端最多 250 ms。所有正式测速请求都生成了预期 token 序列，此负载的草稿 token 接受率为 100%。
 
@@ -88,14 +100,46 @@ Chat Completions 复测沿用同样的提示词，显式设置 `reasoning_effort
 | NVFP4 KV · 1 × 600,000 | Python LRU | 796.16 → 951.07 | 117.91 → 137.15 | 2,445 / 4,368 → 2,451 / 4,368 |
 | NVFP4 KV · 1 × 600,000 | 中文散文 | 741.48 → 914.65 | 34.42 → 39.88 | 825 / 13,356 → 912 / 14,490 |
 
+### Superserver 统一默认镜像复测 · 2026-12-21
+
+在 Superserver 上直接执行 `./build.sh` 构建统一默认镜像，镜像标签为
+`vllm-2080ti:0.3.7-post1-unified-default`。TP2 使用 T10 8、9。Launcher 自动选择
+默认镜像、Humming 和 Muse 的 FlashInfer 路线。沿用原来的 Python LRU 和中文散文题目，
+设置 `reasoning_effort=low`，输出上限为 1,024 tokens，预热后测三轮。Prefill 和
+decode 都包含思考 token。Python 三轮都达到输出上限，散文三轮正常结束。
+
+| Profile | 任务 | 输入 token | Prefill tok/s | Decode tok/s | 接受数 / 草稿数 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| FP8 KV · 1 × 320,000 | Python LRU | 201 | 1,060.39 | 135.43 | 2,499 / 4,074 |
+| FP8 KV · 1 × 320,000 | 中文散文 | 187 | 1,059.13 | 36.38 | 828 / 13,797 |
+
+同一镜像还通过了 TP2 FP8 KV 320K、TP2 NVFP4 KV 600K 和 2 × 260K，以及 TP4 NVFP4 KV
+双路 1,048K 和四路 500K 的容量、token 和图像检查。
+
 ### 启动示例
 
-在仓库根目录执行 `./build.sh --with-muse` 构建包含 post1 解码优化的可选镜像。示例关闭前缀缓存并开启统计日志，以复现测速配置。选择 profile，配置本地路径和 GPU 编号，检查后去掉 `--print-config` 启动。
+在仓库根目录执行 `./build.sh` 构建包含 post1 Muse 解码优化的默认镜像。示例关闭前缀缓存并开启统计日志，以复现测速配置。选择 profile，配置本地路径和 GPU 编号，检查后去掉 `--print-config` 启动。
 
 ```bash
-SM75_MUSE_TP2=1 ./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast \
   --set DISABLE_PREFIX_CACHING=1 --set DISABLE_LOG_STATS=0 --print-config
 ```
+
+## 2xT10 · INT4
+
+INT4 weights retain the group32 INT4 KV global-attention path and FP16 KV sliding-window path. Eligible prefill batches stage the referenced pages in FP16 for FlashInfer. Long contexts and decode keep the Triton path.
+
+| Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: | ---: |
+| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,167 / 146 | 1,097 / 93 |
+| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,162 / 260 | 964 / 138 |
+
+## 4xT10 · NVFP4
+
+| Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: | ---: |
+| [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
+| [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |

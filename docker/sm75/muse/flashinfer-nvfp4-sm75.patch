@@ -1,18 +1,58 @@
 --- a/vllm/v1/attention/backends/flashinfer.py
 +++ b/vllm/v1/attention/backends/flashinfer.py
-@@ -4,0 +5 @@
-+import os
-@@ -116 +116 @@
--    return any(current_platform.is_device_capability_family(f) for f in (80, 90, 120))
-+    return (
-+        os.environ.get("VLLM_MUSE_NVFP4_FLASHINFER") == "1"
-+        and current_platform.is_device_capability_family(75)
-+    ) or any(current_platform.is_device_capability_family(f) for f in (80, 90, 120))
+@@ -114,6 +114,8 @@
+
+
+ def _nvfp4_kv_on_fa2() -> bool:
++    if envs.VLLM_MUSE_NVFP4_FLASHINFER and current_platform.is_device_capability(75):
++        return True
+     return any(current_platform.is_device_capability_family(f) for f in (80, 90, 120))
+
+
+@@ -2030,6 +2032,26 @@
+                 )
+                 attn_metadata.decode = FIDecode(wrapper=decode_wrapper)
+         return attn_metadata
++
++    def build_for_cudagraph_capture(
++        self, common_attn_metadata: CommonAttentionMetadata
++    ) -> FlashInferMetadata:
++        if (
++            self.nvfp4_fa2
++            and current_platform.is_device_capability(75)
++            and common_attn_metadata.max_query_len > 1
++        ):
++            # A Triton group can reduce the shared dummy KV lengths to one.
++            # FA2 needs a valid dummy KV row for every verification query.
++            query_lens = common_attn_metadata.query_start_loc.diff()
++            common_attn_metadata = common_attn_metadata.replace(
++                seq_lens=torch.maximum(common_attn_metadata.seq_lens, query_lens),
++                max_seq_len=max(
++                    common_attn_metadata.max_seq_len,
++                    common_attn_metadata.max_query_len,
++                ),
++            )
++        return super().build_for_cudagraph_capture(common_attn_metadata)
+
+     def update_draft_decode_metadata(self, _metadata: FlashInferMetadata) -> None:
+         pass
 --- a/vllm/envs.py
 +++ b/vllm/envs.py
-@@ -200,0 +201 @@
+@@ -197,6 +197,7 @@
+     VLLM_HUMMING_ONLINE_QUANT_CONFIG: dict[str, Any] | None = None
+     VLLM_HUMMING_INPUT_QUANT_CONFIG: dict[str, Any] | None = None
+     VLLM_SM75_PREFER_HUMMING: bool = False
 +    VLLM_MUSE_NVFP4_FLASHINFER: bool = False
-@@ -1655,0 +1656,3 @@
+     VLLM_HUMMING_USE_F16_ACCUM: bool = False
+     VLLM_HUMMING_MOE_GEMM_TYPE: Literal["indexed", "grouped", "auto"] | None = None
+     VLLM_B12X_MOE_FP4_FORCE_A16: bool = False
+@@ -1652,6 +1653,9 @@
+     "VLLM_SM75_PREFER_HUMMING": lambda: maybe_convert_bool(
+         os.environ.get("VLLM_SM75_PREFER_HUMMING", "0")
+     ),
 +    "VLLM_MUSE_NVFP4_FLASHINFER": lambda: maybe_convert_bool(
 +        os.environ.get("VLLM_MUSE_NVFP4_FLASHINFER", "0")
 +    ),
+     # Whether to use fp16 accumulator mma
+     "VLLM_HUMMING_USE_F16_ACCUM": lambda: maybe_convert_bool(
+         os.environ.get("VLLM_HUMMING_USE_F16_ACCUM", "0")

@@ -20,8 +20,6 @@ source "$MANAGER_ROOT/tools/docker_runtime.sh"
 DEFAULT_VLLM_DOCKER_IMAGE=$VLLM_DOCKER_IMAGE
 DEFAULT_DOCKER_RUNTIME_IDENTITY=$DOCKER_RUNTIME_IDENTITY
 DEFAULT_DOCKER_VLLM_VERSION=$DOCKER_VLLM_VERSION
-DEFAULT_MUSE_DOCKER_IMAGE=$MUSE_DOCKER_IMAGE
-DEFAULT_MUSE_DOCKER_VLLM_VERSION=$MUSE_DOCKER_VLLM_VERSION
 RUNTIME_ROOT=${RUNTIME_ROOT:-"$MANAGER_ROOT"}
 PROFILE_DIR=${PROFILE_DIR:-"$MANAGER_ROOT/profiles"}
 TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
@@ -1474,6 +1472,15 @@ resolve_profile_file() {
   fi
   # Resolve old shipped profile names in saved launcher state and scripts.
   case "${file%.env}" in
+    "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash7-int4kv-1x1048K-text-image)
+      renamed="${file%/*}/dflash2-int4kv-1x900K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image)
+      renamed="${file%/*}/dflash2-int4kv-2x360K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/*/dflash7-*)
+      renamed="${file%/*}/dflash2-${file##*/dflash7-}"
+      ;;
     "$PROFILE_DIR"/2x2080Ti/qwen27b/*|"$PROFILE_DIR"/2xT10/qwen27b/*|"$PROFILE_DIR"/4xT10/qwen27b/*)
       renamed=${file#"$PROFILE_DIR"/}
       renamed="$PROFILE_DIR/${renamed/\/qwen27b\//\/qwen38-27b\/}"
@@ -5430,7 +5437,7 @@ build_args() {
   if [[ "$MODEL_FAMILY" == muse_glimmer && -n "${KV_CACHE_MIB:-}" ]]; then
     VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
   fi
-  if muse_fast_runtime_selected && [[ "$KV_CACHE_DTYPE" == fp8 || "$KV_CACHE_DTYPE" == nvfp4 ]]; then
+  if muse_nvfp4_humming_selected; then
     VLLM_ARGS+=(--kernel-config '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}')
   fi
   QWEN_SM75_PREFER_HUMMING=0
@@ -5699,8 +5706,8 @@ start_server_process() {
 server_command_summary() {
   flash_next_docker_entrypoint
   printf '%q ' "$VLLM_DOCKER_COMMAND" run --network host
-  if muse_fast_runtime_selected; then
-    muse_runtime_options
+  muse_runtime_options
+  if ((${#MUSE_RUNTIME_OPTIONS[@]})); then
     printf '%q ' "${MUSE_RUNTIME_OPTIONS[@]}"
   fi
   if [[ "$MODEL_FAMILY" == nemochonk && -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
@@ -6320,11 +6327,7 @@ select_model_runtime_image() {
   VLLM_DOCKER_IMAGE=$DEFAULT_VLLM_DOCKER_IMAGE
   DOCKER_RUNTIME_IDENTITY=$DEFAULT_DOCKER_RUNTIME_IDENTITY
   DOCKER_VLLM_VERSION=$DEFAULT_DOCKER_VLLM_VERSION
-  if muse_fast_runtime_selected; then
-    VLLM_DOCKER_IMAGE=${VLLM_MUSE_DOCKER_IMAGE:-${REQUESTED_VLLM_DOCKER_IMAGE:-$MUSE_DOCKER_IMAGE}}
-    DOCKER_RUNTIME_IDENTITY=$MUSE_DOCKER_RUNTIME_IDENTITY
-    DOCKER_VLLM_VERSION=$MUSE_DOCKER_VLLM_VERSION
-  elif [[ "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_DOCKER_IMAGE:-}" ]]; then
+  if [[ "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_DOCKER_IMAGE:-}" ]]; then
     VLLM_DOCKER_IMAGE=${VLLM_NEMO_DOCKER_IMAGE:-${REQUESTED_VLLM_DOCKER_IMAGE:-$NEMO_DOCKER_IMAGE}}
     DOCKER_RUNTIME_IDENTITY=$NEMO_DOCKER_RUNTIME_IDENTITY
     DOCKER_VLLM_VERSION=$NEMO_DOCKER_VLLM_VERSION
@@ -6385,7 +6388,6 @@ launch_server() {
   "$VLLM_DOCKER_COMMAND" image inspect "$VLLM_DOCKER_IMAGE" >/dev/null || {
     local build_command=./build.sh
     [[ "$MODEL_FAMILY" == nemochonk ]] && build_command+=" --with-nemochonk"
-    muse_fast_runtime_selected && build_command+=" --with-muse"
     echo "ERROR: Docker runtime image $VLLM_DOCKER_IMAGE unavailable. Run $build_command first." >&2
     return 1
   }
@@ -6894,11 +6896,11 @@ prepare_runtime_defaults() {
   fi
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" == muse_glimmer ]]; then
     if [[ "$QUANTIZATION" != modelopt_mixed || "$MODE" != fast ||
-          "$TP_SIZE" != 2 || "${PP_SIZE:-1}" != 1 ||
+          ( "$TP_SIZE" != 2 && "$TP_SIZE" != 4 ) || "${PP_SIZE:-1}" != 1 ||
           "$(effective_speculative_method)" != dflash ||
           "$(effective_speculative_tokens)" != 7 ]] ||
        ! is_on_sm75_gpu_set || ! is_dflash2_draft "$(effective_speculative_model)"; then
-      echo "ERROR: Muse NVFP4 KV requires SM75 TP2 x PP1, fast mode and DFlash2 n=7." >&2
+      echo "ERROR: Muse NVFP4 KV requires SM75 TP2 or TP4, PP1, fast mode and DFlash2 n=7." >&2
       return 1
     fi
   fi
@@ -7021,7 +7023,7 @@ Launch summary:
   Served name:          $SERVED_NAME
   Model architecture:   $MODEL_FAMILY
   vLLM --quantization:  ${QUANTIZATION:-auto}
-  SM75 prefer Humming: $(qwen_sm75_prefers_humming && printf enabled || printf disabled)
+  SM75 prefer Humming: $({ qwen_sm75_prefers_humming || muse_nvfp4_humming_selected; } && printf enabled || printf disabled)
   W/A type:             $(guess_precision_scheme "$MODEL_DIR" "${QUANTIZATION:-}")
   GPU devices:          ${GPU_DEVICES:-$(detect_default_gpu_devices)}
   Parallel layout:      TP${TP_SIZE} x PP${PP_SIZE:-1}

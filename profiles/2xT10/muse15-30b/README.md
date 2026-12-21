@@ -1,0 +1,35 @@
+# Muse-Glimmer 1.5 30B · 2 × T10
+
+English · [简体中文](README.zh-CN.md)
+
+[Back to Profile guide](../README.md)
+
+[NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant) · [INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [INT4 DFlash2](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
+
+All profiles use TP2 on 2 × 16 GiB T10, with text and image inputs, DFlash2/7, FP16 draft KV, and decode CUDA Graphs.
+
+INT4 profiles store group32 KV in the global layers. Eligible prefill batches stage their KV pages in FP16 for FlashInfer. Long-context prefill and decode use Triton for those layers. Sliding-window layers use FP16 KV.
+
+| Profile | Weights | Target KV | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x320K-text-image.env](nvfp4/dflash2-fp8kv-1x320K-text-image.env) | NVFP4 | FP8 | 1 × 320,000 | 383,988 | 1,218.92 / 187.99 | 1,145.31 / 191.48 |
+| [dflash2-nvfp4kv-1x600K-text-image.env](nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | NVFP4 | NVFP4 | 1 × 600,000 | 665,786 | 1,201.01 / 177.64 | 1,113.07 / 187.22 |
+| [dflash2-nvfp4kv-2x260K-text-image.env](nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | NVFP4 | NVFP4 | 2 × 260,000 | 605,215 | 1,184.72 / 359.43 | 1,072.79 / 339.52 |
+| [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 | INT4 group32 | 1 × 900,000 | 965,414 | 1,167.20 / 145.76 | 1,096.63 / 93.34 |
+| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 | INT4 group32 | 2 × 360,000 | 769,909 | 1,161.76 / 259.75 | 964.04 / 137.89 |
+
+## Launch
+
+The example launches NVFP4 weights. For INT4, run `./build.sh` and select an INT4 profile with the matching checkpoint and assistant.
+
+```bash
+./build.sh
+./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --gpu-devices 0,1 --tp-size 2 --mode fast
+```
+
+Measured on v0.3.7-post1 with synthetic text continuation at the listed concurrency and prefix caching disabled. Input/output lengths are per request, and throughput is aggregate tok/s. Startup KV capacity comes from the engine allocation and admission check.
+
+[Benchmark method and historical results](../../../docs/muse-glimmer-benchmarks.md)

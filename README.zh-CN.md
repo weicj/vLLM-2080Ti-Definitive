@@ -17,11 +17,17 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7-post1** 默认镜像使用 vLLM 0.34.0 和 CUDA 13.0。可选的 Muse-Glimmer NVFP4 镜像为现有 TP2 的 FP8 KV 和 NVFP4 KV profile 增加 SM75 解码 kernel，并为 Muse NVFP4 线性层选择 Humming。NemoChonk 专用镜像使用 vLLM 0.36.0rc1.dev217 和 CUDA 13.2。 [镜像版本与 digest](PROJECT_RELEASE.env)
+**v0.3.7-post1** 使用一套 vLLM 0.34.0 和 CUDA 13.0 镜像支持 Qwen、Inkling 2、Muse-Glimmer 及其他标准路线。镜像已经包含 TP2 的 FP8 KV 和 NVFP4 KV Profile 所需的 SM75 Muse 解码 kernel。NemoChonk 使用本仓库定义的 v0.3.6 专用运行时，并放在独立的 post1 镜像中。 [镜像版本与 digest](PROJECT_RELEASE.env)
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
 
 版本记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.3.7-post1 更新 · 2026-12-21
+
+1. Muse NVFP4 处理长提示词、生成文本都更快了。双 T10 同时跑两条 32K/512 请求时，合计 prefill 约从 437 提升到 1,071 tok/s，decode 约从 199 提升到 346 tok/s。
+2. 增加四卡 T10 的 Muse NVFP4 配置，支持双路 1,048K 和四路 500K。双卡 Muse INT4 使用 group32 INT4 KV 配置。
+3. 所有 Muse Profile 都直接运行 `./build.sh` 构建，Launcher 会从同一套默认镜像启用 Muse kernel。只有 NemoChonk 使用 `./build.sh --with-nemochonk`。
 
 ## 💡 主要支持架构
 
@@ -68,7 +74,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **运行时** · 测速使用 vLLM `0.36.0rc1.dev217`、Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。主存 KV 为实验配置。 [测试环境与数据来源](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
+· **运行时** · 测速使用本仓库 v0.3.6 定义的 NemoChonk 专用运行时，其中包含本 fork 集成的 Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。主存 KV 为实验配置。 [测试环境与数据来源](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
 
 · **KV 与输入** · 六个 profile 包含五个显存 KV 档和一个锁页主存 KV 档。测速请求为纯文本，另行验证文本和图文质量。
 
@@ -82,33 +88,36 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.7 起可用** · 2 × / 4 × T10 · 图文
+**v0.3.7-post1 · 2 × / 4 × T10 · 图文**
 
-两张 16 GiB T10 运行官方 NVFP4 权重时，FP8 KV 档提供单路 320K 上下文。需要更长上下文或双并发时，可选 NVFP4 KV 的单路 600K 或双路 2 × 260K。v0.3.7 的 DFlash2/7 真实任务覆盖中文散文和 Python 代码，散文解码约 34–54 tok/s，代码解码约 97–122 tok/s。官方 INT4 权重另有双卡和四卡配置。 [Post1 NVFP4 测速与启动命令](profiles/2xT10/muse15-30b/nvfp4/README.zh-CN.md#v037-post1-tp2-对照)
+post1 相比 v0.3.7，在 32K/512 下有这些变化
+
+- FP8 KV 1 × 320K 从 **981 / 166.6** 提升到 **1,139 / 190.3 tok/s**，提升 16.1% / 14.2%。
+- NVFP4 KV 1 × 600K 从 **445 / 128.3** 提升到 **1,127 / 192.0 tok/s**，提升 153.2% / 49.6%。
+- NVFP4 KV 2 × 260K 从 **437 / 198.8** 提升到 **1,077 / 347.8 tok/s**，提升 146.5% / 74.9%。
+
+数值顺序为 prefill / decode。[双卡 Profile](profiles/2xT10/muse15-30b/README.zh-CN.md) · [四卡 Profile](profiles/4xT10/muse15-30b/README.zh-CN.md)
 
 <details>
-<summary>展开测速数据</summary>
+<summary>展开 Muse Profile 测速数据</summary>
 
-| 硬件 | 权重 | 目标 KV | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
+| 硬件 | 权重 | 目标 KV | 上下文 | 并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,031 / 160.6 | 972 / 161.7 |
-| 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 754 / 160.6 | 447 / 127.2 |
-| 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 710 / 304.3 | 434 / 197.6 |
-| 2 × T10 | INT4 | FP8 | **1 × 262K** | 1 | 1,180 / 166.5 | 1,096 / 166.0 |
-| 2 × T10 | INT4 | INT4 group32 | **1 × 1,048K** | 1 | 937 / 144.9 | 378 / 92.6 |
-| 4 × T10 | INT4 | FP8 | **2 × 259K** | 2 | 1,437 / 349.8 | 1,404 / 337.4 |
+| 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,219 / 188 | 1,145 / 191 |
+| 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 1,201 / 178 | 1,113 / 187 |
+| 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 1,185 / 359 | 1,073 / 340 |
+| 2 × T10 | INT4 | INT4 group32 | **1 × 900K** | 1 | 1,167 / 146 | 1,097 / 93 |
+| 2 × T10 | INT4 | INT4 group32 | **2 × 360K** | 2 | 1,162 / 260 | 964 / 138 |
+| 4 × T10 | NVFP4 | NVFP4 | **2 × 1,048K** | 2 | 1,394 / 349 | 1,313 / 338 |
+| 4 × T10 | NVFP4 | NVFP4 | **4 × 500K** | 4 | 1,465 / 570 | 1,388 / 550 |
 
-· **运行时** · 使用 v0.3.7 默认镜像和 Launcher fast 模式，开启解码 CUDA Graph。
+· **运行时** · post1 测速使用默认的 vLLM 0.34.0 和 CUDA 13.0 镜像、Launcher fast 模式、Muse NVFP4 线性层 Humming、NVFP4 KV 的 FlashInfer FA2 和解码 CUDA Graph。
 
-· **KV 与输入** · 所有配置支持图文，测速使用纯文本。INT4 group32 档的全局注意力使用 INT4 KV，滑窗注意力使用 FP16 KV。
+· **KV 与输入** · 所有 Muse Profile 支持图文，表格中的测速请求为纯文本。NVFP4 档使用表中标注的目标 KV。INT4 档的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
 
-· **投机解码** · 所有配置使用配套的 DFlash2 草稿模型，每步最多提议 7 个 token，草稿 KV 为 FP16。
+· **投机解码** · 每个档位使用配套的 DFlash2 草稿模型，每步最多 7 个草稿 token，草稿 KV 为 FP16。
 
-· **吞吐统计** · 表中为 prefill / decode，单位 tok/s。测速关闭前缀缓存，使用高接受率合成续写。并发档报告合计吞吐。
-
-[双卡 NVFP4](profiles/2xT10/muse15-30b/nvfp4/README.zh-CN.md) · [双卡 INT4](profiles/2xT10/muse15-30b/int4/README.zh-CN.md) · [四卡 INT4](profiles/4xT10/muse15-30b/int4/README.zh-CN.md)
-
-**模型卡** · [NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant) · [INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [INT4 DFlash2 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试按表中并发执行，完成预热后使用合成续写并关闭前缀缓存。并发档报告合计吞吐。
 
 </details>
 
@@ -225,7 +234,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### Qwen4-35B-A3B 实验性功能
 
-- **MoE Top-K 与 Token Alpha**。可在 Launcher 中调整路由专家数，测试不同专家数和 Token Alpha 校准的效果。 [配置、吞吐与质量实测](profiles/2xT10/qwen4-35b-a3b/README.zh-CN.md#实验性路由专家数量)
+- **MoE Top-K 与 Token Alpha**。可在 Launcher 中调整路由专家数，测试不同专家数和 Token Alpha 校准的效果。 [配置、吞吐与质量实测](docs/qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md#实验性路由专家数量)
 - **循环模式**用同一套 Qwen4 权重执行三轮前向，评估输出质量是否改善，以及对吞吐和 KV 显存占用的影响。 [循环配置与实测](profiles/experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
 - **DCP1** 在四张 T10 上停用解码上下文分片，对照 DCP2，评估解码速度与上下文容量的取舍。 [DCP1 配置与实测](profiles/experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
 
@@ -246,7 +255,16 @@ cd vLLM-2080Ti-Definitive
 ./build.sh
 ```
 
-默认镜像支持 Qwen、Inkling 2、Muse-Glimmer、Flash Next GGUF 和 DeepSeek V4.1。在现有 FP8 KV 或 NVFP4 KV profile 上使用 Muse-Glimmer NVFP4 TP2 解码优化时，先执行 `./build.sh --with-muse` 构建可选镜像，再在启动时设定 `SM75_MUSE_TP2=1`。使用 NemoChonk 时执行 `./build.sh --with-nemochonk`。
+默认镜像已经包含 Muse-Glimmer 权重加载、SM75 Muse 解码扩展、双 T10 Muse INT4 和全部 Muse NVFP4 Profile。`./build.sh --with-nemochonk` 是唯一的独立构建选项，它使用 vLLM 0.36.0rc1.dev217 和 CUDA 13.2 底座生成 NemoChonk 镜像。
+
+要复现某个 Profile 的性能，请使用对应的构建方式。
+
+| Profile 路线 | 构建命令 | 启动设置 |
+| --- | --- | --- |
+| 双 T10 Muse NVFP4 | `./build.sh` | 不需要额外设置 |
+| 双 T10 Muse INT4 | `./build.sh` | 不需要额外设置 |
+| 四 T10 Muse NVFP4 | `./build.sh` | 不需要额外设置 |
+| 四 T10 NemoChonk | `./build.sh --with-nemochonk` | 选择 NemoChonk Profile |
 
 已发布且镜像构建成功的版本可从 GHCR 拉取默认镜像。开发工作区和带本地补丁的版本请在本地构建。
 
@@ -269,14 +287,14 @@ Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 
 
 ![0.2.x launcher.sh 交互式主菜单](docs/assets/launcher-main-menu.png)
 
-使用可选 Muse 镜像时，可以在一条命令中传入模型路径、Profile 和 GPU 拓扑，直接非交互启动。
+双卡 Muse NVFP4 先构建默认镜像，再在一条命令中传入模型路径、Profile 和 GPU 拓扑，直接非交互启动。
 
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
-SM75_MUSE_TP2=1 NON_INTERACTIVE=1 ./launcher.sh
+NON_INTERACTIVE=1 ./launcher.sh
 ```
 
 ### 更新

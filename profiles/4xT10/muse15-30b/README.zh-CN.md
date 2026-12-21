@@ -1,0 +1,28 @@
+# Muse-Glimmer 1.5 30B · 4 × T10
+
+[English](README.md) · 简体中文
+
+[返回 Profile 指南](../README.zh-CN.md)
+
+[NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
+
+使用 4 张 16 GiB T10、TP4，支持图文。所有档均使用 DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。
+
+| Profile | 权重 | 主模型 KV | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| [dflash2-nvfp4kv-2x1048K-text-image.env](nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | NVFP4 | NVFP4 | 2 × 1,048,576 | 2,327,459 | 1,393.65 / 349.44 | 1,312.84 / 338.14 |
+| [dflash2-nvfp4kv-4x500K-text-image.env](nvfp4/dflash2-nvfp4kv-4x500K-text-image.env) | NVFP4 | NVFP4 | 4 × 500,000 | 2,217,312 | 1,465.32 / 569.61 | 1,388.05 / 550.18 |
+
+## 启动
+
+```bash
+./build.sh
+./launcher.sh --profile 4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast
+```
+
+v0.3.7-post1，以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
+
+[测试方法与历史数据](../../../docs/muse-glimmer-benchmarks.zh-CN.md)

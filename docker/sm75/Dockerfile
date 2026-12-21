@@ -206,20 +206,27 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
         < /muse/nvfp4-kv-triton.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/flashinfer-nvfp4-sm75.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/int4-kv-flashinfer-prefill.patch; \
     install -m 0644 /muse/muse_nvfp4.py "$site/vllm/model_executor/models/"; \
-    install -m 0644 /muse/int4_group32.py "$site/vllm/v1/attention/ops/"; \
+    install -m 0644 /muse/int4_group32.py /muse/int4_fi_prefill.py "$site/vllm/v1/attention/ops/"; \
     python3 -m compileall -q \
         "$site/vllm/model_executor/layers/quantization/fractional_q4.py" \
         "$site/vllm/model_executor/models/muse_glimmer.py" \
         "$site/vllm/model_executor/models/muse_nvfp4.py" \
+        "$site/vllm/envs.py" \
+        "$site/vllm/v1/attention/backends/flashinfer.py" \
+        "$site/vllm/v1/attention/ops/int4_fi_prefill.py" \
         "$site/vllm/v1/attention/ops/int4_group32.py" \
         "$site/vllm/v1/attention/ops/triton_unified_attention.py" \
         "$site/vllm/v1/attention/backends/triton_attn.py" \
         "$site/vllm/v1/core/kv_cache_planning.py" \
         "$site/vllm/model_executor/models/qwen3_dflash.py"; \
-    python3 -c 'from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model; from vllm.model_executor.models.muse_nvfp4 import PackedMuseEmbedding; from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend'
+    python3 -c 'from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model; from vllm.model_executor.models.muse_nvfp4 import PackedMuseEmbedding; from vllm.v1.attention.backends.flashinfer import FlashInferBackend; from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend'
 
 # SM75 Muse decode kernels adapted from finty1k0's PR #318.
+# Keep these kernels in the default runtime so every shipped Muse profile uses
+# the same vLLM 0.34/CUDA 13.0 image.
 FROM standard-runtime AS muse-runtime
 RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     set -eux; \
@@ -228,4 +235,4 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     bash /muse/build.sh "$site"; \
     python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast'
 
-FROM standard-runtime AS default-runtime
+FROM muse-runtime AS default-runtime

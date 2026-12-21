@@ -1,8 +1,20 @@
-# <img src="../../../../docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B NVFP4 · 2 × T10
+# Muse-Glimmer 1.5 30B benchmark reference
 
-Language · English | [简体中文](README.zh-CN.md)
+[简体中文](muse-glimmer-benchmarks.zh-CN.md) · [2 × T10](../profiles/2xT10/muse15-30b/README.md) · [4 × T10](../profiles/4xT10/muse15-30b/README.md)
 
-[Back to 2 × T10 profiles](../../README.md)
+The model guides list the current presets and throughput. This reference documents the test method and preserves the v0.3.7 and early post1 results.
+
+## Post1 benchmark method
+
+The current profile tables use the unified default image built on Superserver on 2026-12-21 with `./build.sh`, vLLM 0.34.0, CUDA 13.0 and FlashInfer 0.7.3. The launcher used T10s 8 and 9 for TP2 and T10s 10–13 for TP4. The four-card set shares a PCIe switch. GPU UUIDs were checked in the container and against the worker processes. Runs used the official checkpoint and assistant, DFlash2/7, a fixed GPU KV pool, decode CUDA Graphs, and disabled prefix caching.
+
+The 4K/128 result is the median of three runs after warm-up. The 32K/512 result is one measured run. Each request uses a distinct prefix and checks the emitted continuation tokens. Prefill divides total input tokens by time from first dispatch to the last first-token response. Single-stream decode starts after the first output batch. Concurrent decode uses the overlapping interval and trims 10% up to 250 ms at each end. Image checks submit different colors at the profile's full concurrency.
+
+The four-card context limits are backed by startup allocation and the concurrency admission check. Throughput and output checks cover the input lengths in the tables. For INT4 global attention, the FlashInfer prefill path stages up to 65,536 KV tokens per batch after page rounding. Larger batches and decode use Triton over the packed cache. The INT4 profiles reserve 2,048 MiB and 1,792 MiB of KV per GPU for one and two streams respectively, leaving room for staging alongside the default FlashInfer workspace used by the sliding layers. Larger batch or KV budgets use Triton for the INT4 global layers.
+
+> The following sections retain v0.3.7 and early post1 measurements. Their profile names, batch sizes and throughput describe the configurations tested at the time.
+
+## 2xT10 · NVFP4
 
 The official NVFP4 checkpoint runs with TP2 on two 16 GiB Tesla T10s using the v0.3.7 build based on vLLM 0.34.0. All three presets enable text and image inputs, DFlash2 with up to seven proposals, and decode CUDA Graphs. The draft uses FP16 KV. Muse NVFP4 linear layers use Humming in post1. NVFP4 target KV uses packed E2M1 values and one E4M3 scale per 16 values in the SM75 FlashInfer FA2 attention backend. [Model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [DFlash2 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
 
@@ -10,9 +22,9 @@ The KV budget is 1,408 MiB per GPU. The context limit includes input and generat
 
 | Profile | Prefill token budget | Startup KV tokens | Benchmark concurrency | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 1 × 600,000](dflash7-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
-| [NVFP4 KV · 2 × 260,000](dflash7-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
-| [FP8 KV · 1 × 320,000](dflash7-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| [NVFP4 KV · 1 × 600,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
+| [NVFP4 KV · 2 × 260,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
+| [FP8 KV · 1 × 320,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
 
 Throughput is in tok/s with prefix caching disabled and distinct synthetic continuation prompts. Single-stream 4K/128 is the median of three measurements and 32K/512 uses one measured run. Concurrent results use a three-run median. Concurrent prefill measures total input tokens through the last first-token response. Concurrent decode measures output in the shared decode window, trimmed by 10% on either side up to 250 ms per side. All measured requests produced the expected token sequence and accepted every draft token on this workload.
 
@@ -29,8 +41,8 @@ Both FP8 KV configurations and both NVFP4 KV presets passed arithmetic, Python, 
 
 ### v0.3.7-post1 TP2 comparison
 
-The original Muse validation image (`0.3.7-muse-nvfp4-final`) and the post1
-optional image ran on the same two 16 GiB T10s with the profiles above.
+The original Muse validation image (`0.3.7-muse-nvfp4-final`) and the early
+post1 Muse image ran on the same two 16 GiB T10s with the profiles above.
 Both used the official NVFP4 checkpoint, its DFlash2/7 assistant with
 FP16 draft KV, Launcher fast mode, decode CUDA Graphs, and prefix caching
 disabled. The three shipped profile files provide the target KV type, batch
@@ -102,14 +114,48 @@ decode and draft counts summed across all three runs.
 | NVFP4 KV · 1 × 600,000 | Python LRU | 796.16 → 951.07 | 117.91 → 137.15 | 2,445 / 4,368 → 2,451 / 4,368 |
 | NVFP4 KV · 1 × 600,000 | Chinese prose | 741.48 → 914.65 | 34.42 → 39.88 | 825 / 13,356 → 912 / 14,490 |
 
+### Unified default-image Superserver retest · 2026-12-21
+
+The unified image was built on Superserver with `./build.sh` and tagged
+`vllm-2080ti:0.3.7-post1-unified-default`. TP2 used T10 8 and 9. The launcher
+automatically selected the default image, Humming and the Muse FlashInfer route.
+The original Python LRU and Chinese prose prompts used `reasoning_effort=low`,
+an output cap of 1,024 tokens, and three measured runs after warm-up. Prefill
+and decode include reasoning tokens. Python reached the output cap in all three
+runs. Prose stopped normally.
+
+| Profile | Task | Prompt tokens | Prefill tok/s | Decode tok/s | Accepted / drafted |
+| --- | --- | ---: | ---: | ---: | ---: |
+| FP8 KV · 1 × 320,000 | Python LRU | 201 | 1,060.39 | 135.43 | 2,499 / 4,074 |
+| FP8 KV · 1 × 320,000 | Chinese prose | 187 | 1,059.13 | 36.38 | 828 / 13,797 |
+
+The same image passed capacity, token, and image checks for TP2 FP8 KV 320K,
+TP2 NVFP4 KV 600K and 2 × 260K, and TP4 NVFP4 KV 2 × 1,048K and 4 × 500K.
+
 ### Launch example
 
-Run `./build.sh --with-muse` at the repository root to build the optional post1 decode kernels. The launch example disables prefix caching and enables stats logging to match the benchmark. Set the profile, local paths and GPU indices, then remove `--print-config` to start the service.
+Run `./build.sh` at the repository root to build the post1 Muse decode kernels. The launch example disables prefix caching and enables stats logging to match the benchmark. Set the profile, local paths and GPU indices, then remove `--print-config` to start the service.
 
 ```bash
-SM75_MUSE_TP2=1 ./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast \
   --set DISABLE_PREFIX_CACHING=1 --set DISABLE_LOG_STATS=0 --print-config
 ```
+
+## 2xT10 · INT4
+
+INT4 weights retain the group32 INT4 KV global-attention path and FP16 KV sliding-window path. Eligible prefill batches stage the referenced pages in FP16 for FlashInfer. Long contexts and decode keep the Triton path.
+
+| Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: | ---: |
+| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,167 / 146 | 1,097 / 93 |
+| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,162 / 260 | 964 / 138 |
+
+## 4xT10 · NVFP4
+
+| Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: | ---: |
+| [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
+| [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |

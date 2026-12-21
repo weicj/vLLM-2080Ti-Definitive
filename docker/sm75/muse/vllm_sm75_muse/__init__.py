@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Opt-in runtime for Muse Glimmer 1.5 NVFP4 on two SM75 GPUs.
+# SM75 fast runtime for Muse Glimmer 1.5 NVFP4 on two GPUs.
 import os
 
 ENABLED = os.getenv("SM75_MUSE_TP2") == "1"
@@ -30,5 +30,5 @@ def check_target(config):
         != (6656, 19968, 32, 2, 128, 202048)
     ):
         raise ValueError(
-            "SM75_MUSE_TP2 requires Muse Glimmer 1.5 NVFP4, FP16, TP2 and SM75"
+            "SM75 Muse fast path requires Muse Glimmer 1.5 NVFP4, FP16, TP2 and SM75"
         )
