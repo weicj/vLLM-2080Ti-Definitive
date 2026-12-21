@@ -16,7 +16,9 @@ assert_eq() {
 }
 
 (
-  unset REASONING_PARSER
+  unset REASONING_PARSER VLLM_DOCKER_IMAGE SM75_MUSE_TP2
+  REQUESTED_VLLM_DOCKER_IMAGE=""
+  export REQUESTED_VLLM_DOCKER_IMAGE
   MODEL_FAMILY=nemochonk
   apply_family_reasoning_defaults
   assert_eq mistral "$REASONING_PARSER" "NemoChonk default reasoning parser"
@@ -27,8 +29,18 @@ assert_eq() {
 
   MODEL_FAMILY=muse_glimmer
   select_model_runtime_image
-  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse default image"
-  assert_eq "$DEFAULT_DOCKER_VLLM_VERSION" "$DOCKER_VLLM_VERSION" "Muse runtime"
+  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Existing Muse profile image"
+  TP_SIZE=2 PP_SIZE=1 MODEL_VARIANT=nvfp4 QUANTIZATION=modelopt_mixed
+  KV_CACHE_DTYPE=fp8 MESSAGE_TYPE=text+image MAX_NUM_SEQS=1 MAX_MODEL_LEN=320000
+  select_model_runtime_image
+  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse unified image"
+  assert_eq "$DEFAULT_DOCKER_VLLM_VERSION" "$DOCKER_VLLM_VERSION" "Muse unified runtime"
+  KV_CACHE_DTYPE=nvfp4 MAX_NUM_SEQS=2 MAX_MODEL_LEN=260000
+  select_model_runtime_image
+  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse NVFP4 KV unified image"
+  MODEL_VARIANT=int4 QUANTIZATION=fractional_q4
+  select_model_runtime_image
+  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse INT4 default image"
   apply_family_reasoning_defaults
   assert_eq muse_glimmer "$REASONING_PARSER" "Muse default reasoning parser"
 
@@ -366,11 +378,62 @@ grep -Fxq -- '--generation-config' <<<"$args"
 grep -Fxq -- 'auto' <<<"$args"
 
 (
-  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env"
+  unset PROFILE_FILE
+  PROFILE=2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env" \
+    "$(resolve_profile_file)" 'Saved Muse INT4 profile name'
+  PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env" \
+    "$(resolve_profile_file)" 'Saved Muse NVFP4 profile name'
+  PROFILE=2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env" \
+    "$(resolve_profile_file)" 'Saved Muse NVFP4 KV profile name'
+)
+
+(
+  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env"
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
   ! grep -Fxq -- '--kv-cache-dtype-skip-layers' <<<"$args"
+)
+
+(
+  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env"
+  TP_SIZE=2
+  PP_SIZE=1
+  for KV_CACHE_DTYPE in fp8 nvfp4; do
+    build_args 127.0.0.1
+    args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+    grep -A1 -Fx -- '--kernel-config' <<<"$args" |
+      grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+    unset KV_CACHE_MIB
+  done
+  MAX_NUM_SEQS=2
+  KV_CACHE_DTYPE=nvfp4
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 2048
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kernel-config' <<<"$args" |
+    grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+  MAX_BATCHED_TOKENS=1024
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 1024
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env"
+  TP_SIZE=4
+  select_model_runtime_image
+  assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" 'Muse TP4 standard image'
+  muse_runtime_options
+  opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_MUSE_NVFP4_FLASHINFER=1' <<<"$opts"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kernel-config' <<<"$args" |
+    grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
 )
 
 (

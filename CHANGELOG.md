@@ -2,13 +2,27 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.7-post1
+
+2026-12-21
+
+- Adds Muse-Glimmer SM75 embedding, RMSNorm and decode kernels adapted from
+  finty1k0's PR #318. The default image now includes the kernels used by every
+  Muse profile.
+- Keeps NemoChonk on a separate nightly image built with `./build.sh --with-nemochonk`.
+- Selects Humming for Muse NVFP4 W4A16 and W4A4 linear layers and FlashInfer
+  FA2 for NVFP4 KV. The dual-stream TP2 profile uses a 2,048-token prefill
+  batch to fit the two-T10 memory budget.
+- Adds four-T10 Muse NVFP4 KV profiles and stages eligible INT4 KV prefill
+  batches for FlashInfer on dual T10. [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
+
 ## v0.3.7
 
 ### Muse-Glimmer 1.5 30B
 
 - Adds text and image support with DFlash2/7 and automatic reasoning parsing for NVFP4 and fractional INT4 weights.
-- On 2 × T10, NVFP4 weights support 320K with FP8 KV, or 600K single-stream and 2 × 260K with NVFP4 KV. [NVFP4 profiles and measurements](profiles/2xT10/muse15-30b/nvfp4/README.md)
-- INT4 weights support FP8 KV or group-32 INT4 KV for global attention with FP16 KV for sliding windows. [2 × T10 INT4 profiles](profiles/2xT10/muse15-30b/int4/README.md) · [4 × T10 INT4 profiles](profiles/4xT10/muse15-30b/int4/README.md)
+- On 2 × T10, NVFP4 weights support 320K with FP8 KV, or 600K single-stream and 2 × 260K with NVFP4 KV. [NVFP4 profiles and measurements](docs/muse-glimmer-benchmarks.md#2xt10--nvfp4)
+- INT4 weights support FP8 KV or group-32 INT4 KV for global attention with FP16 KV for sliding windows. [2 × T10 INT4 profiles](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7/profiles/2xT10/muse15-30b/int4/README.md) · [4 × T10 INT4 profiles](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7/profiles/4xT10/muse15-30b/int4/README.md)
 
 ### Build and launcher
 
@@ -69,14 +83,14 @@ Mistral AI's official preview checkpoint.
 - Adds opt-in GPU prefix caching for the Qwen4-35B-A3B NVFP4 KV profile.
   The Launcher defaults to four images per request and lets users adjust the limit.
   Legacy Launcher state with the forced one-image limit migrates to the new default.
-  [#305](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/305) · [Profile and validation](profiles/2xT10/qwen4-35b-a3b/README.md#nvfp4-kv-capacity-and-throughput)
+  [#305](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/305) · [Profile and validation](docs/qwen4-35b-a3b-2xt10-benchmarks.md#nvfp4-kv-capacity-and-throughput)
 
 ## v0.3.5-post6
 
 - Adds experimental Qwen4-35B-A3B MoE Top-K controls in the Launcher and optional
   Token Alpha calibration on SM75. Includes Top-4 and Top-16 presets for 2 × T10
   with NVFP4 weights and NVFP4 KV. The checkpoint defaults to Top-8.
-  [#304](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304) · [Profiles and benchmarks](profiles/2xT10/qwen4-35b-a3b/README.md#experimental-routed-expert-count)
+  [#304](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304) · [Profiles and benchmarks](docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-routed-expert-count)
 
 ## v0.3.5-post5
 
@@ -99,7 +113,7 @@ Mistral AI's official preview checkpoint.
 
 - Adds Qwen4-35B-A3B NVFP4 KV support and a profile for 2 × T10.
   The validated 208,896-token window supports text and images with DFlash2 n=7.
-  [Profile and benchmarks](profiles/2xT10/qwen4-35b-a3b/README.md#nvfp4-kv-capacity-and-throughput)
+  [Profile and benchmarks](docs/qwen4-35b-a3b-2xt10-benchmarks.md#nvfp4-kv-capacity-and-throughput)
 ## v0.3.5-post2
 
 - Speeds up Qwen4-35B-A3B DFlash2 decode beyond its sliding window. At

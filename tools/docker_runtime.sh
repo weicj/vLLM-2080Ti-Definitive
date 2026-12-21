@@ -96,10 +96,53 @@ docker_resolved_kv_cache_layout() {
   fi
 }
 
+muse_fast_runtime_selected() {
+  [[ "${MODEL_FAMILY:-}" == muse_glimmer &&
+     "${TP_SIZE:-1}" == 2 && "${PP_SIZE:-1}" == 1 &&
+     "${MODEL_VARIANT:-}" == nvfp4 && "${QUANTIZATION:-}" == modelopt_mixed ]] || return 1
+  case "${KV_CACHE_DTYPE:-}" in
+    fp8|nvfp4) return 0 ;;
+    float16)
+      [[ "${MESSAGE_TYPE:-}" == text-only && "${MAX_NUM_SEQS:-1}" == 1 &&
+         "${MAX_MODEL_LEN:-0}" =~ ^[0-9]+$ && "${MAX_MODEL_LEN:-0}" -le 262144 ]]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+muse_runtime_options() {
+  MUSE_RUNTIME_OPTIONS=()
+  if muse_fast_runtime_selected; then
+    MUSE_RUNTIME_OPTIONS+=(--env SM75_MUSE_TP2=1 --env VLLM_USE_FLASHINFER_SAMPLER=0)
+    if [[ "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
+      MUSE_RUNTIME_OPTIONS+=(--env VLLM_FLASHINFER_WORKSPACE_BUFFER_SIZE=67108864)
+    fi
+  elif muse_nvfp4_flashinfer_selected; then
+    MUSE_RUNTIME_OPTIONS+=(--env VLLM_USE_FLASHINFER_SAMPLER=0)
+  fi
+  if muse_nvfp4_flashinfer_selected; then
+    MUSE_RUNTIME_OPTIONS+=(--env VLLM_MUSE_NVFP4_FLASHINFER=1)
+  fi
+}
+
+muse_nvfp4_flashinfer_selected() {
+  [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${MODEL_VARIANT:-}" == nvfp4 &&
+     "${QUANTIZATION:-}" == modelopt_mixed && "${KV_CACHE_DTYPE:-}" == nvfp4 &&
+     "${PP_SIZE:-1}" == 1 ]] &&
+    { [[ "${TP_SIZE:-1}" == 4 ]] || muse_fast_runtime_selected; }
+}
+
+muse_nvfp4_humming_selected() {
+  muse_nvfp4_flashinfer_selected ||
+    { muse_fast_runtime_selected && [[ "$KV_CACHE_DTYPE" == fp8 ]]; }
+}
+
 docker_server_options() {
   local draft file cache_dir gpu_uuids gpu uuid layout
   local -a indices=() uuids=()
   docker_runtime_options || return 1
+  muse_runtime_options
+  DOCKER_RUNTIME_OPTIONS+=("${MUSE_RUNTIME_OPTIONS[@]}")
   if [[ "${QWEN_SM75_PREFER_HUMMING:-0}" == 1 ]]; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_PREFER_HUMMING=1)
   fi

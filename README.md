@@ -18,11 +18,17 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7** uses vLLM 0.34.0 and CUDA 13.0 in the default image for Qwen, Inkling 2, Muse-Glimmer 1.5 and other models. The dedicated NemoChonk image uses vLLM 0.36.0rc1.dev217 and CUDA 13.2. [Image versions and digests](PROJECT_RELEASE.env)
+**v0.3.7-post1** uses one vLLM 0.34.0 and CUDA 13.0 image for Qwen, Inkling 2, Muse-Glimmer and the other standard routes. The image includes the SM75 Muse decode kernels used by the TP2 FP8 KV and NVFP4 KV profiles. NemoChonk uses this repository's dedicated v0.3.6 runtime in its separate post1 image. [Image versions and digests](PROJECT_RELEASE.env)
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 
 Release history: [CHANGELOG.md](CHANGELOG.md)
+
+## v0.3.7-post1 Update · 2026-12-21
+
+1. Muse NVFP4 reaches 1,071 prefill / 346 decode tok/s at 32K/512 with two concurrent requests on two T10s. The four-T10 NVFP4 profile reaches 1,384 / 548 tok/s with four concurrent requests.
+2. Four-T10 Muse NVFP4 profiles now cover two 1,048K streams and four 500K streams. Dual-T10 Muse INT4 uses the group32 INT4 KV profiles.
+3. Build every Muse profile with `./build.sh`. The launcher selects the Muse kernels from the same default image. NemoChonk alone uses `./build.sh --with-nemochonk`.
 
 ## 💡 Primary GPU Architecture
 
@@ -72,7 +78,7 @@ per GPU and the number of cards.
 | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **Runtime** · Tests used vLLM `0.36.0rc1.dev217`, Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA graphs. The host KV configuration is experimental. [Test environment and provenance](profiles/4xT10/nemochonk-nano/README.md)
+· **Runtime** · Tests use this repository's dedicated v0.3.6 NemoChonk runtime, with the Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA Graph integration maintained by this fork. The host KV configuration is experimental. [Test environment and provenance](profiles/4xT10/nemochonk-nano/README.md)
 
 · **KV and inputs** · The six profiles include five GPU-KV routes and one pinned host-KV route. Throughput tests use text prompts, with separate text and image quality checks.
 
@@ -86,33 +92,36 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**New in v0.3.7** · 2 × / 4 × T10 · Text and images
+**v0.3.7-post1 · 2 × / 4 × T10 · Text and images**
 
-On two 16 GiB T10s, official NVFP4 weights with FP8 KV offer a 320K context. NVFP4 KV offers 600K for one request or 260K each for two. Real-task DFlash2/7 tests covered Chinese prose and Python code, reaching roughly 34–54 tok/s on prose and 97–122 tok/s on code. Official INT4 weights have separate two- and four-card profiles.
+Historical same-condition comparison between v0.3.7 and the early post1 run at 32K/512
+
+- FP8 KV 1 × 320K rises from **981 / 166.6** to **1,139 / 190.3 tok/s**, up 16.1% / 14.2%.
+- NVFP4 KV 1 × 600K rises from **445 / 128.3** to **1,127 / 192.0 tok/s**, up 153.2% / 49.6%.
+- NVFP4 KV 2 × 260K rises from **437 / 198.8** to **1,077 / 347.8 tok/s**, up 146.5% / 74.9%.
+
+Values are prefill / decode. [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
 
 <details>
-<summary>View benchmark results</summary>
+<summary>View Muse profile benchmarks</summary>
 
-| Hardware | Weights | Target KV | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| Hardware | Weights | Target KV | Context | Concurrency | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,031 / 160.6 | 972 / 161.7 |
-| 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 754 / 160.6 | 447 / 127.2 |
-| 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 710 / 304.3 | 434 / 197.6 |
-| 2 × T10 | INT4 | FP8 | **1 × 262K** | 1 | 1,180 / 166.5 | 1,096 / 166.0 |
-| 2 × T10 | INT4 | INT4 group32 | **1 × 1,048K** | 1 | 937 / 144.9 | 378 / 92.6 |
-| 4 × T10 | INT4 | FP8 | **2 × 259K** | 2 | 1,437 / 349.8 | 1,404 / 337.4 |
+| 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,219 / 188 | 1,145 / 191 |
+| 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 1,201 / 178 | 1,113 / 187 |
+| 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 1,185 / 359 | 1,073 / 340 |
+| 2 × T10 | INT4 | INT4 group32 | **1 × 900K** | 1 | 1,167 / 146 | 1,097 / 93 |
+| 2 × T10 | INT4 | INT4 group32 | **2 × 360K** | 2 | 1,162 / 260 | 964 / 138 |
+| 4 × T10 | NVFP4 | NVFP4 | **2 × 1,048K** | 2 | 1,394 / 349 | 1,313 / 338 |
+| 4 × T10 | NVFP4 | NVFP4 | **4 × 500K** | 4 | 1,465 / 570 | 1,388 / 550 |
 
-· **Runtime** · Tests used the v0.3.7 default image in Launcher fast mode with decode CUDA Graphs.
+· **Runtime** · Post1 measurements use the default vLLM 0.34.0 and CUDA 13.0 image, Launcher fast mode, Humming for Muse NVFP4 linear layers, FlashInfer FA2 for NVFP4 KV, and decode CUDA Graphs.
 
-· **KV and inputs** · All profiles support text and images. Throughput tests use text prompts. INT4 group32 profiles use INT4 KV for global attention and FP16 KV for sliding windows.
+· **KV and inputs** · All Muse profiles support text and images. The table uses text requests. NVFP4 rows use the target KV type shown in the table. INT4 rows use group32 INT4 KV for global attention and FP16 KV for sliding-window layers, with FlashInfer prefill staging where configured.
 
-· **Speculative decoding** · Each profile uses its matching DFlash2 assistant with up to 7 draft tokens per step and FP16 draft KV.
+· **Speculative decoding** · Every row uses its matching DFlash2 assistant with up to seven draft tokens and FP16 draft KV.
 
-· **Throughput** · Results show prefill / decode in tok/s using high-acceptance synthetic continuation with prefix caching disabled. Concurrent runs report aggregate rates.
-
-[2 × T10 NVFP4](profiles/2xT10/muse15-30b/nvfp4/README.md) · [2 × T10 INT4](profiles/2xT10/muse15-30b/int4/README.md) · [4 × T10 INT4](profiles/4xT10/muse15-30b/int4/README.md)
-
-**Model cards** · [NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2 draft](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant) · [INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [INT4 DFlash2 draft](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
+· **Throughput** · Values are prefill / decode in tok/s. Tests use the listed concurrency, warm-up, synthetic continuation, and disabled prefix caching. Concurrent rows report aggregate throughput.
 
 </details>
 
@@ -229,7 +238,7 @@ These profiles test how much context and throughput fit on SM75 GPUs when servin
 
 ### Qwen4-35B-A3B Experimental Features
 
-- **MoE Top-K and Token Alpha**. The Launcher lets you test different routed expert counts and optional Token Alpha calibration. [Profiles, throughput and quality results](profiles/2xT10/qwen4-35b-a3b/README.md#experimental-routed-expert-count)
+- **MoE Top-K and Token Alpha**. The Launcher lets you test different routed expert counts and optional Token Alpha calibration. [Profiles, throughput and quality results](docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-routed-expert-count)
 - **Loop mode** runs the same Qwen4 weights for three passes. The experiment measures whether this improves output quality and what it costs in throughput and KV memory. [Loop profiles and results](profiles/experimental/qwen4-35b-a3b-loop/README.md)
 - **DCP1** disables decode context sharding on four T10s to measure the trade-off between decode speed and context capacity compared with DCP2. [DCP1 profiles and results](profiles/experimental/qwen4-35b-a3b-dcp1/README.md)
 
@@ -250,7 +259,16 @@ Run the default build from the repository root. It requires Linux x86-64, Docker
 ./build.sh
 ```
 
-The default image supports Qwen, Inkling 2, Muse-Glimmer, Flash Next GGUF and DeepSeek V4.1. Build the dedicated NemoChonk image with `./build.sh --with-nemochonk` when serving NemoChonk.
+The default image includes Muse-Glimmer model loading, the SM75 Muse decode extension, Muse INT4 and every Muse NVFP4 profile. `./build.sh --with-nemochonk` is the only alternate build and creates a separate image from the vLLM 0.36.0rc1.dev217 and CUDA 13.2 NemoChonk base.
+
+Use the build that matches the profile you want to reproduce.
+
+| Profile route | Build command | Launch setting |
+| --- | --- | --- |
+| Muse NVFP4 on 2 × T10 | `./build.sh` | No extra setting |
+| Muse INT4 on 2 × T10 | `./build.sh` | No extra setting |
+| Muse NVFP4 on 4 × T10 | `./build.sh` | No extra setting |
+| NemoChonk on 4 × T10 | `./build.sh --with-nemochonk` | Select a NemoChonk profile |
 
 For releases with a successful image publication, GHCR provides the default image. Build locally for development checkouts and local patches.
 
@@ -273,11 +291,12 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 
 ![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
 
-For a direct non-interactive launch, pass the target checkpoint, profile and topology in one command.
+For a direct non-interactive two-T10 Muse NVFP4 launch, build the default image first, then pass the target checkpoint, profile and topology in one command.
 
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
-PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env \
+SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
 NON_INTERACTIVE=1 ./launcher.sh
 ```

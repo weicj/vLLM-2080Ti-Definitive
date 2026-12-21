@@ -58,7 +58,11 @@ if [[ -n "${VLLM_DOCKER_MIRROR:-}" ]]; then
   "$VLLM_DOCKER_COMMAND" pull --platform linux/amd64 "$docker_base" ||
     fail "Could not pull the official image digest from $VLLM_DOCKER_MIRROR."
 fi
-printf '%s\n' "$PROJECT_NAME v$FORK_RELEASE" "Build target: $([[ $BUILD_NEMO == 1 ]] && echo nemochonk || echo default)" "Official base: $docker_base" "Runtime image: $fork_image"
+build_target=default
+if (( BUILD_NEMO )); then
+  build_target=nemochonk
+fi
+printf '%s\n' "$PROJECT_NAME v$FORK_RELEASE" "Build target: $build_target" "Official base: $docker_base" "Runtime image: $fork_image"
 docker_context=$(mktemp -d)
 trap 'rm -rf -- "$docker_context"' EXIT
 mkdir -p "$docker_context/docker" "$docker_context/tools"

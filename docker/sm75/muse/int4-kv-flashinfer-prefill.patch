@@ -1,0 +1,115 @@
+--- a/vllm/v1/attention/backends/triton_attn.py
++++ b/vllm/v1/attention/backends/triton_attn.py
+@@ -3,7 +3,7 @@
+ """High-Performance Triton-only Attention layer."""
+
+ from dataclasses import dataclass, replace
+-from typing import ClassVar
++from typing import TYPE_CHECKING, ClassVar
+
+ import torch
+
+@@ -51,6 +51,10 @@
+     is_quantized_kv_cache,
+ )
+
++if TYPE_CHECKING:
++    from vllm.v1.attention.ops.int4_fi_prefill import Int4FlashInferPrefill
++
++
+ logger = init_logger(__name__)
+
+
+@@ -91,6 +95,7 @@
+     mm_prefix_range_tensor: torch.Tensor | None = None
+     rswa_prefix_lens: torch.Tensor | None = None
+     rswa_window: int | None = None
++    staged_int4_prefill: "Int4FlashInferPrefill | None" = None
+
+
+ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMetadata]):
+@@ -116,6 +121,29 @@
+         ) or model_config.get_num_attention_heads(vllm_config.parallel_config)
+         self.num_heads_kv = kv_cache_spec.num_kv_heads
+         self.headdim = kv_cache_spec.head_size
++        parallel = vllm_config.parallel_config
++        scheduler = vllm_config.scheduler_config
++        kv_bytes = vllm_config.cache_config.kv_cache_memory_bytes or 0
++        # Keep room outside the persistent KV pool for the staging buffers.
++        max_kv_bytes = (2048 if scheduler.max_num_seqs == 1 else 1792) << 20
++        self.use_staged_int4_prefill = (
++            kv_cache_spec.kv_quant_mode == KVQuantMode.INT4_GROUP32
++            and current_platform.is_device_capability(75)
++            and model_config.hf_config.model_type == "muse_glimmer"
++            and model_config.dtype == torch.float16
++            and self.headdim == 128
++            and self.num_heads_kv == 1
++            and scheduler.max_num_seqs <= 2
++            and scheduler.max_num_batched_tokens <= 1024
++            and 0 < kv_bytes <= max_kv_bytes
++            and parallel.tensor_parallel_size == 2
++            and parallel.pipeline_parallel_size == 1
++            and parallel.decode_context_parallel_size == 1
++            and parallel.prefill_context_parallel_size == 1
++            and vllm_config.compilation_config.cudagraph_mode
++            in (CUDAGraphMode.NONE, CUDAGraphMode.FULL_DECODE_ONLY)
++        )
++        self.staged_int4_prefill: Int4FlashInferPrefill | None = None
+
+         # Check if CUDA Graphs are enabled for decode
+         self.decode_cudagraph_enabled = (
+@@ -296,6 +324,27 @@
+             persistent_prefix_lens.copy_(rswa_prefix_lens[:num_reqs])
+             attn_metadata.rswa_prefix_lens = persistent_prefix_lens
+             attn_metadata.rswa_window = self.rswa_window
++
++        if (
++            self.use_staged_int4_prefill
++            and max_query_len >= 128
++            and common_attn_metadata.causal is True
++            and attn_metadata.mm_prefix_range_tensor is None
++            and attn_metadata.rswa_prefix_lens is None
++        ):
++            from vllm.v1.attention.ops.int4_fi_prefill import (
++                MAX_STAGE_TOKENS,
++                Int4FlashInferPrefill,
++            )
++
++            if max_seq_len <= MAX_STAGE_TOKENS:
++                if self.staged_int4_prefill is None:
++                    self.staged_int4_prefill = Int4FlashInferPrefill(
++                        self.device, self.block_size, self.num_heads_q,
++                        self.num_heads_kv, self.headdim, self.headdim**-0.5,
++                    )
++                if self.staged_int4_prefill.plan(common_attn_metadata):
++                    attn_metadata.staged_int4_prefill = self.staged_int4_prefill
+
+         return attn_metadata
+
+@@ -731,6 +780,26 @@
+
+         mm_prefix_range_tensor = attn_metadata.mm_prefix_range_tensor
+
++        staged = attn_metadata.staged_int4_prefill
++        if (
++            staged is not None
++            and self._kv_quant_mode == KVQuantMode.INT4_GROUP32
++            and query.dtype == output.dtype == torch.float16
++            and output_scale is None
++            and self.sliding_window == (-1, -1)
++            and self.scale == staged.scale
++            and not self.logits_soft_cap
++            and self.alibi_slopes is None
++            and self.sinks is None
++            and self.chunk_lookback == -1
++        ):
++            logger.info_once("Muse INT4 KV prefill uses FlashInfer FA2.", scope="global")
++            staged.run(
++                query[:num_actual_tokens], key_cache, value_cache,
++                output[:num_actual_tokens],
++            )
++            return output
++
+         unified_attention(
+             q=query[:num_actual_tokens],
+             k=key_cache,

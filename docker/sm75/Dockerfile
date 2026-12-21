@@ -97,7 +97,7 @@ FROM scratch AS marlin-sources
 ADD --checksum=sha256:d34df355804b31cb1f7d0aaadc7bbded1df2cece1427c6f43c1fee9ebadec0af \
     https://codeload.github.com/vllm-project/vllm/tar.gz/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca /vllm.tar.gz
 
-FROM inkling-runtime
+FROM inkling-runtime AS standard-runtime
 LABEL io.github.weicj.vllm.gguf-plugin-source="https://github.com/vllm-project/vllm-gguf-plugin/tree/497542d12327a67f806345438238ea702cadd824"
 RUN --mount=type=bind,from=gguf-wheel,source=/wheels,target=/wheels \
     --mount=type=bind,source=docker/sm75/qwen-flash,target=/flash-next \
@@ -204,15 +204,35 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
         < /muse/modelopt-nvfp4.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/nvfp4-kv-triton.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/flashinfer-nvfp4-sm75.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/int4-kv-flashinfer-prefill.patch; \
     install -m 0644 /muse/muse_nvfp4.py "$site/vllm/model_executor/models/"; \
-    install -m 0644 /muse/int4_group32.py "$site/vllm/v1/attention/ops/"; \
+    install -m 0644 /muse/int4_group32.py /muse/int4_fi_prefill.py "$site/vllm/v1/attention/ops/"; \
     python3 -m compileall -q \
         "$site/vllm/model_executor/layers/quantization/fractional_q4.py" \
         "$site/vllm/model_executor/models/muse_glimmer.py" \
         "$site/vllm/model_executor/models/muse_nvfp4.py" \
+        "$site/vllm/envs.py" \
+        "$site/vllm/v1/attention/backends/flashinfer.py" \
+        "$site/vllm/v1/attention/ops/int4_fi_prefill.py" \
         "$site/vllm/v1/attention/ops/int4_group32.py" \
         "$site/vllm/v1/attention/ops/triton_unified_attention.py" \
         "$site/vllm/v1/attention/backends/triton_attn.py" \
         "$site/vllm/v1/core/kv_cache_planning.py" \
         "$site/vllm/model_executor/models/qwen3_dflash.py"; \
-    python3 -c 'from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model; from vllm.model_executor.models.muse_nvfp4 import PackedMuseEmbedding; from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend'
+    python3 -c 'from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model; from vllm.model_executor.models.muse_nvfp4 import PackedMuseEmbedding; from vllm.v1.attention.backends.flashinfer import FlashInferBackend; from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend'
+
+# SM75 Muse decode kernels adapted from finty1k0's PR #318.
+# Keep these kernels in the default runtime so every shipped Muse profile uses
+# the same vLLM 0.34/CUDA 13.0 image.
+FROM standard-runtime AS muse-runtime
+RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/fast-runtime.patch; \
+    bash /muse/build.sh "$site"; \
+    python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast'
+
+FROM muse-runtime AS default-runtime
