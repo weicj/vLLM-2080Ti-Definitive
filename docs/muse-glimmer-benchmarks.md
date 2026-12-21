@@ -155,6 +155,8 @@ INT4 weights retain the group32 INT4 KV global-attention path and FP16 KV slidin
 
 ## 4xT10 · NVFP4
 
+The four-card routes use TP4 with NVFP4 KV. Both profiles support text and image inputs, DFlash2/7, FP16 draft KV and decode CUDA Graphs.
+
 | Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
 | [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |

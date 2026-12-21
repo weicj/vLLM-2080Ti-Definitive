@@ -401,6 +401,14 @@ if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
       profile_error "$legacy" "legacy alias target is missing: $current"
       continue
     fi
+    resolved=$(PROFILE_DIR="$PROFILE_DIR" PROFILE="$legacy" bash -c '
+      manager_root=$1
+      cd "$manager_root"
+      source "$manager_root/launcher.sh"
+      resolve_profile_file
+    ' bash "$ROOT" 2>/dev/null || true)
+    [[ "$resolved" == "$current_file" ]] ||
+      profile_error "$legacy" "launcher resolves the legacy alias to $resolved, expected $current_file"
     [[ "$(read_profile_value "$current_file" KV_CACHE_DTYPE)" == nvfp4 ]] ||
       profile_error "$legacy" "legacy nvfp4kv alias target does not use KV_CACHE_DTYPE=nvfp4"
   done
