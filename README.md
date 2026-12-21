@@ -253,16 +253,7 @@ Run the default build from the repository root. It requires Linux x86-64, Docker
 ./build.sh
 ```
 
-The default image includes Muse-Glimmer model loading, the SM75 Muse decode extension, Muse INT4 and every Muse NVFP4 profile. `./build.sh --with-nemochonk` is the only alternate build and creates a separate image from the vLLM 0.36.0rc1.dev217 and CUDA 13.2 NemoChonk base.
-
-Use the build that matches the profile you want to reproduce.
-
-| Profile route | Build command | Launch setting |
-| --- | --- | --- |
-| Muse NVFP4 on 2 × T10 | `./build.sh` | No extra setting |
-| Muse INT4 on 2 × T10 | `./build.sh` | No extra setting |
-| Muse NVFP4 on 4 × T10 | `./build.sh` | No extra setting |
-| NemoChonk on 4 × T10 | `./build.sh --with-nemochonk` | Select a NemoChonk profile |
+All Muse-Glimmer profiles use the default image. For NemoChonk, build its dedicated image with `./build.sh --with-nemochonk`.
 
 For releases with a successful image publication, GHCR provides the default image. Build locally for development checkouts and local patches.
 

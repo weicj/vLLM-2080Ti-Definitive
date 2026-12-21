@@ -249,16 +249,7 @@ cd vLLM-2080Ti-Definitive
 ./build.sh
 ```
 
-默认镜像已经包含 Muse-Glimmer 权重加载、SM75 Muse 解码扩展、双 T10 Muse INT4 和全部 Muse NVFP4 Profile。`./build.sh --with-nemochonk` 是唯一的独立构建选项，它使用 vLLM 0.36.0rc1.dev217 和 CUDA 13.2 底座生成 NemoChonk 镜像。
-
-要复现某个 Profile 的性能，请使用对应的构建方式。
-
-| Profile 路线 | 构建命令 | 启动设置 |
-| --- | --- | --- |
-| 双 T10 Muse NVFP4 | `./build.sh` | 不需要额外设置 |
-| 双 T10 Muse INT4 | `./build.sh` | 不需要额外设置 |
-| 四 T10 Muse NVFP4 | `./build.sh` | 不需要额外设置 |
-| 四 T10 NemoChonk | `./build.sh --with-nemochonk` | 选择 NemoChonk Profile |
+所有 Muse-Glimmer Profile 都使用默认镜像。使用 NemoChonk 时，执行 `./build.sh --with-nemochonk` 构建专用镜像。
 
 已发布且镜像构建成功的版本可从 GHCR 拉取默认镜像。开发工作区和带本地补丁的版本请在本地构建。
 
