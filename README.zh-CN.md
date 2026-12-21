@@ -25,7 +25,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ## v0.3.7-post1 更新 · 2026-12-21
 
-1. Muse NVFP4 处理长提示词、生成文本都更快了。双 T10 同时跑两条 32K/512 请求时，合计 prefill 约从 437 提升到 1,071 tok/s，decode 约从 199 提升到 346 tok/s。
+1. Muse NVFP4 双 T10 两路 32K/512 实测达到 1,071 prefill / 346 decode tok/s，四 T10 四路达到 1,384 / 548 tok/s。
 2. 增加四卡 T10 的 Muse NVFP4 配置，支持双路 1,048K 和四路 500K。双卡 Muse INT4 使用 group32 INT4 KV 配置。
 3. 所有 Muse Profile 都直接运行 `./build.sh` 构建，Launcher 会从同一套默认镜像启用 Muse kernel。只有 NemoChonk 使用 `./build.sh --with-nemochonk`。
 
