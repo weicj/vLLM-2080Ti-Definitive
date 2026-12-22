@@ -148,12 +148,14 @@ Run `./build.sh` at the repository root to build the post1 Muse decode kernels. 
 
 ## 2xT10 · INT4
 
+The profile table uses the post2 image and three-run medians after warm-up. The dual-stream benchmark uses the same 512-token chunk and one-step interval as post1. Under the default 128-token chunk and four-step interval, dual-stream 32K prefill was 1,074 tok/s and the two decode windows ran separately in all three trials.
+
 INT4 uses Humming W4A8 for quantized language projections in prefill and decode. Activations use a dynamic INT8 scale per token. The GEMM uses the packed 4-bit codes with an integer midpoint and a group correction preserves the checkpoint's fractional offsets. INT4 weights retain the group32 INT4 KV global-attention path and FP16 KV sliding-window path. Eligible prefill batches stage the referenced pages in FP16 for FlashInfer. Long contexts and decode keep the Triton path.
 
 | Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,342 / 142 | 1,275 / 92 |
-| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,167 / 238 | 1,103 / 138 |
+| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,349 / 158 | 1,267 / 98 |
+| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,163 / 267 | 1,101 / 148 |
 
 Each W4A16 → W4A8 pair used the same two T10s and the same `meta-models/Muse-Glimmer-1.5-30B-INT4` checkpoint and `meta-models/Muse-Glimmer-1.5-30B-INT4-assistant` with DFlash2/7, mixed INT4/FP16 target KV, 1,024-token batch budget, 512-token concurrent prefill cap, and one-step prefill interval. The 900K runs used GPUs 8 and 9. The 2 × 360K runs used GPUs 12 and 13. Both profiles passed the original image checks and all throughput runs matched the expected continuation tokens. The context limits come from startup admission and the allocated KV pool. The throughput tests use the input lengths in the table.
 

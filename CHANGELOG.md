@@ -2,6 +2,14 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.7-post2
+
+2026-12-22
+
+- Muse INT4 uses Humming W4A8 and fused RMSNorm. With two concurrent 32K/512 requests on 2 × T10 and the same scheduler settings, Muse INT4 prefill rises from **948 to 1,101 tok/s (+16.2%)**, and aggregate decode rises from **138 to 148 tok/s (+6.8%)** compared with post1.
+- When new requests are prefilling alongside decode, Launcher uses 128-token chunks and schedules prefill every four steps by default to reduce interruptions in ongoing generation.
+- Launcher reports the disk KV limitation before starting Muse text and image routes.
+
 ## v0.3.7-post1
 
 2026-12-21

@@ -18,7 +18,7 @@ For usage feedback, feature requests, and community discussion, join the
 
 ![Single-request throughput demo from 0.2.x](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7-post1** uses one vLLM 0.34.0 and CUDA 13.0 image for Qwen, Inkling 2, Muse-Glimmer and the other standard routes. The image includes the SM75 Muse decode kernels used by the TP2 FP8 KV and NVFP4 KV profiles. NemoChonk uses this repository's dedicated v0.3.6 runtime in its separate post1 image. [Image versions and digests](PROJECT_RELEASE.env)
+**v0.3.7-post2** uses one vLLM 0.34.0 and CUDA 13.0 image for Qwen, Inkling 2, Muse-Glimmer and the other standard routes. The image includes the SM75 Muse decode kernels used by the TP2 FP8 KV and NVFP4 KV profiles. NemoChonk uses this repository's dedicated v0.3.6 runtime in its separate post2 image. [Image versions and digests](PROJECT_RELEASE.env)
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 
@@ -86,15 +86,12 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.7-post1 · 2 × / 4 × T10 · Text and images**
+**v0.3.7-post2 · 2026-12-22 · 2 × / 4 × T10 · Text and images**
 
-Historical same-condition comparison between v0.3.7 and the early post1 run at 32K/512
+- With two concurrent 32K/512 requests on 2 × T10 and the same scheduler settings, Muse INT4 prefill rises from **948 to 1,101 tok/s (+16.2%)**, and aggregate decode rises from **138 to 148 tok/s (+6.8%)** compared with post1.
+- When new requests are prefilling alongside decode, Launcher uses 128-token chunks and schedules prefill every four steps by default to reduce interruptions in ongoing generation.
 
-- FP8 KV 1 × 320K rises from **981 / 166.6** to **1,139 / 190.3 tok/s**, up 16.1% / 14.2%.
-- NVFP4 KV 1 × 600K rises from **445 / 128.3** to **1,127 / 192.0 tok/s**, up 153.2% / 49.6%.
-- NVFP4 KV 2 × 260K rises from **437 / 198.8** to **1,077 / 347.8 tok/s**, up 146.5% / 74.9%.
-
-Values are prefill / decode. [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
+[2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
 
 <details>
 <summary>View Muse profile benchmarks</summary>
@@ -104,12 +101,12 @@ Values are prefill / decode. [2 × T10 profiles](profiles/2xT10/muse15-30b/READM
 | 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,219 / 188 | 1,145 / 191 |
 | 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 1,201 / 178 | 1,113 / 187 |
 | 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 1,185 / 359 | 1,073 / 340 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **1 × 900K** | 1 | 1,342 / 142 | 1,275 / 92 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **2 × 360K** | 2 | 1,167 / 238 | 1,103 / 138 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | **1 × 900K** | 1 | 1,349 / 158 | 1,267 / 98 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | **2 × 360K** | 2 | 1,163 / 267 | 1,101 / 148 |
 | 4 × T10 | NVFP4 | NVFP4 | **2 × 1,048K** | 2 | 1,394 / 349 | 1,313 / 338 |
 | 4 × T10 | NVFP4 | NVFP4 | **4 × 500K** | 4 | 1,465 / 570 | 1,388 / 550 |
 
-· **Runtime** · Both weight formats use the default vLLM 0.34.0 and CUDA 13.0 image, Launcher fast mode, and decode CUDA Graphs. The NVFP4 rows use post1 measurements with Humming W4A16/W4A4 and FlashInfer FA2 for NVFP4 KV. The INT4 rows use Humming W4A8 with dynamic per-token INT8 activations.
+· **Runtime** · Both weight formats use the default vLLM 0.34.0 and CUDA 13.0 image, Launcher fast mode, and decode CUDA Graphs. The NVFP4 rows use post1 measurements with Humming W4A16/W4A4 and FlashInfer FA2 for NVFP4 KV. The INT4 rows use post2 measurements with Humming W4A8 and fused RMSNorm. The dual-stream comparison uses a 512-token chunk and a one-step prefill interval.
 
 · **KV and inputs** · All Muse profiles support text and images. The table uses text requests. NVFP4 rows use the target KV type shown in the table. INT4 rows use group32 INT4 KV for global attention and FP16 KV for sliding-window layers, with FlashInfer prefill staging where configured.
 

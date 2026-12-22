@@ -132,12 +132,14 @@ decode 都包含思考 token。Python 三轮都达到输出上限，散文三轮
 
 ## 2xT10 · INT4
 
+表中 Profile 数据来自 post2 镜像，每种输入长度取预热后三轮的中位数。双路测速使用与 post1 相同的 512-token 分块和 1 步间隔。以默认 128-token 分块和 4 步间隔运行时，双路 32K prefill 为 1,074 tok/s，三轮均未形成双路共同解码区间。
+
 INT4 语言投影在 prefill 和 decode 都使用 Humming W4A8，激活按 token 动态量化为 INT8。GEMM 使用打包的 4-bit 权重和整数中点，通过分组补偿保留 checkpoint 的小数偏移。INT4 权重保留全局 attention 的 group32 INT4 KV 路径，滑窗 attention 使用 FP16 KV。符合条件的 prefill batch 会先将相关页面暂存为 FP16，再交给 FlashInfer。长上下文和 decode 继续使用 Triton 路径。
 
 | Profile | 上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,342 / 142 | 1,275 / 92 |
-| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,167 / 238 | 1,103 / 138 |
+| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,349 / 158 | 1,267 / 98 |
+| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,163 / 267 | 1,101 / 148 |
 
 每档用同一对 T10 对照 W4A16 和 W4A8，使用同一套 `meta-models/Muse-Glimmer-1.5-30B-INT4` 权重与 `meta-models/Muse-Glimmer-1.5-30B-INT4-assistant` 草稿（DFlash2/7）、INT4/FP16 混合目标 KV、1,024-token 批预算、512-token 并发 prefill 上限和 1 步预填充间隔。900K 档用 8、9 号卡，双路 360K 档用 12、13 号卡。两档均通过原先的图像检查，所有测速轮次均通过逐 token 续写校验。上下文上限依照启动并发准入和分配的 KV 池，吞吐按表中输入长度实测。
 

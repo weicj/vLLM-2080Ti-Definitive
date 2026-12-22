@@ -15,8 +15,8 @@ INT4 language projections use Humming W4A8 with dynamic per-token INT8 activatio
 | [dflash2-fp8kv-1x320K-text-image.env](nvfp4/dflash2-fp8kv-1x320K-text-image.env) | NVFP4 | FP8 | 1 × 320,000 | 383,988 | 1,218.92 / 187.99 | 1,145.31 / 191.48 |
 | [dflash2-nvfp4kv-1x600K-text-image.env](nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | NVFP4 | NVFP4 | 1 × 600,000 | 665,786 | 1,201.01 / 177.64 | 1,113.07 / 187.22 |
 | [dflash2-nvfp4kv-2x260K-text-image.env](nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | NVFP4 | NVFP4 | 2 × 260,000 | 605,215 | 1,184.72 / 359.43 | 1,072.79 / 339.52 |
-| [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) | INT4 group32 | 1 × 900,000 | 965,414 | 1,342.50 / 141.79 | 1,274.84 / 91.56 |
-| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | 2 × 360,000 | 769,909 | 1,166.51 / 237.53 | 1,103.17 / 137.87 |
+| [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) | INT4 group32 | 1 × 900,000 | 965,414 | 1,349.21 / 158.27 | 1,267.15 / 98.15 |
+| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | 2 × 360,000 | 769,909 | 1,163.36 / 266.66 | 1,101.44 / 147.67 |
 
 ## Launch
 
@@ -35,6 +35,6 @@ image routes on vLLM 0.34.0 because the OffloadingConnector `kv_both` role
 inflates the multimodal encoder budget and causes startup OOM.
 See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324).
 
-The NVFP4 rows use v0.3.7-post1 measurements. The INT4 rows use the W4A8 runtime built from this repository. Both use synthetic text continuation at the listed concurrency with prefix caching disabled. Input/output lengths are per request, and throughput is aggregate tok/s. Startup KV capacity comes from the engine allocation and admission check.
+The NVFP4 rows use v0.3.7-post1 measurements. The INT4 rows use v0.3.7-post2 with W4A8 and fused RMSNorm. The dual-stream benchmark uses a 512-token prefill chunk and a one-step interval. Both use synthetic text continuation at the listed concurrency with prefix caching disabled. Input/output lengths are per request, and throughput is aggregate tok/s. Startup KV capacity comes from the engine allocation and admission check.
 
 [Benchmark method and historical results](../../../docs/muse-glimmer-benchmarks.md)

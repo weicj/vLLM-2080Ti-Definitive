@@ -15,8 +15,8 @@ INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NV
 | [dflash2-fp8kv-1x320K-text-image.env](nvfp4/dflash2-fp8kv-1x320K-text-image.env) | NVFP4 | FP8 | 1 × 320,000 | 383,988 | 1,218.92 / 187.99 | 1,145.31 / 191.48 |
 | [dflash2-nvfp4kv-1x600K-text-image.env](nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | NVFP4 | NVFP4 | 1 × 600,000 | 665,786 | 1,201.01 / 177.64 | 1,113.07 / 187.22 |
 | [dflash2-nvfp4kv-2x260K-text-image.env](nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | NVFP4 | NVFP4 | 2 × 260,000 | 605,215 | 1,184.72 / 359.43 | 1,072.79 / 339.52 |
-| [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) | INT4 group32 | 1 × 900,000 | 965,414 | 1,342.50 / 141.79 | 1,274.84 / 91.56 |
-| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | 2 × 360,000 | 769,909 | 1,166.51 / 237.53 | 1,103.17 / 137.87 |
+| [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) | INT4 group32 | 1 × 900,000 | 965,414 | 1,349.21 / 158.27 | 1,267.15 / 98.15 |
+| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | 2 × 360,000 | 769,909 | 1,163.36 / 266.66 | 1,101.44 / 147.67 |
 
 ## 启动
 
@@ -32,6 +32,6 @@ INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NV
 
 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）：`OffloadingConnector` 的 `kv_both` 角色会放大编码器预算并导致启动 OOM。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
 
-NVFP4 数据来自 v0.3.7-post1，INT4 数据来自本仓库构建的 W4A8 运行时。两者均以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
+NVFP4 数据来自 v0.3.7-post1，INT4 数据来自 v0.3.7-post2，使用 W4A8 和融合 RMSNorm。双路测速沿用 512-token prefill 分块和 1 步间隔。两者均以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
 
 [测试方法与历史数据](../../../docs/muse-glimmer-benchmarks.zh-CN.md)

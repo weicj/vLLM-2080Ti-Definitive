@@ -17,7 +17,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ![0.2.x 单请求推理速度演示](docs/assets/vllmspeed_dflash.gif)
 
-**v0.3.7-post1** 使用一套 vLLM 0.34.0 和 CUDA 13.0 镜像支持 Qwen、Inkling 2、Muse-Glimmer 及其他标准路线。镜像已经包含 TP2 的 FP8 KV 和 NVFP4 KV Profile 所需的 SM75 Muse 解码 kernel。NemoChonk 使用本仓库定义的 v0.3.6 专用运行时，并放在独立的 post1 镜像中。 [镜像版本与 digest](PROJECT_RELEASE.env)
+**v0.3.7-post2** 使用一套 vLLM 0.34.0 和 CUDA 13.0 镜像支持 Qwen、Inkling 2、Muse-Glimmer 及其他标准路线。镜像已经包含 TP2 的 FP8 KV 和 NVFP4 KV Profile 所需的 SM75 Muse 解码 kernel。NemoChonk 使用本仓库定义的 v0.3.6 专用运行时，并放在独立的 post2 镜像中。 [镜像版本与 digest](PROJECT_RELEASE.env)
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
 
@@ -82,15 +82,12 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.7-post1 · 2 × / 4 × T10 · 图文**
+**v0.3.7-post2 · 2026-12-22 · 2 × / 4 × T10 · 图文**
 
-v0.3.7 与早期 post1 在 32K/512 下的同条件历史对照
+- 双卡 Muse INT4 在相同调度设置下运行双路 32K/512，相比 post1，prefill 从 **948 提升到 1,101 tok/s（+16.2%）**，合计 decode 从 **138 提升到 148 tok/s（+6.8%）**。
+- 新请求与解码并发时，Launcher 默认以 128 token 分块、每 4 步安排一次 prefill，减少正在生成的请求掉速。
 
-- FP8 KV 1 × 320K 从 **981 / 166.6** 提升到 **1,139 / 190.3 tok/s**，提升 16.1% / 14.2%。
-- NVFP4 KV 1 × 600K 从 **445 / 128.3** 提升到 **1,127 / 192.0 tok/s**，提升 153.2% / 49.6%。
-- NVFP4 KV 2 × 260K 从 **437 / 198.8** 提升到 **1,077 / 347.8 tok/s**，提升 146.5% / 74.9%。
-
-数值顺序为 prefill / decode。[双卡 Profile](profiles/2xT10/muse15-30b/README.zh-CN.md) · [四卡 Profile](profiles/4xT10/muse15-30b/README.zh-CN.md)
+[双卡 Profile](profiles/2xT10/muse15-30b/README.zh-CN.md) · [四卡 Profile](profiles/4xT10/muse15-30b/README.zh-CN.md)
 
 <details>
 <summary>展开 Muse Profile 测速数据</summary>
@@ -100,12 +97,12 @@ v0.3.7 与早期 post1 在 32K/512 下的同条件历史对照
 | 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,219 / 188 | 1,145 / 191 |
 | 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 1,201 / 178 | 1,113 / 187 |
 | 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 1,185 / 359 | 1,073 / 340 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **1 × 900K** | 1 | 1,342 / 142 | 1,275 / 92 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **2 × 360K** | 2 | 1,167 / 238 | 1,103 / 138 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | **1 × 900K** | 1 | 1,349 / 158 | 1,267 / 98 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | **2 × 360K** | 2 | 1,163 / 267 | 1,101 / 148 |
 | 4 × T10 | NVFP4 | NVFP4 | **2 × 1,048K** | 2 | 1,394 / 349 | 1,313 / 338 |
 | 4 × T10 | NVFP4 | NVFP4 | **4 × 500K** | 4 | 1,465 / 570 | 1,388 / 550 |
 
-· **运行时** · 两种权重都使用默认的 vLLM 0.34.0 和 CUDA 13.0 镜像、Launcher fast 模式和解码 CUDA Graph。NVFP4 数据来自 post1，使用 Humming W4A16/W4A4 和 NVFP4 KV 的 FlashInfer FA2。INT4 数据使用 Humming W4A8，激活按 token 动态量化为 INT8。
+· **运行时** · 两种权重都使用默认的 vLLM 0.34.0 和 CUDA 13.0 镜像、Launcher fast 模式和解码 CUDA Graph。NVFP4 数据来自 post1，使用 Humming W4A16/W4A4 和 NVFP4 KV 的 FlashInfer FA2。INT4 数据来自 post2，使用 Humming W4A8 和融合 RMSNorm。双路对照使用 512-token 分块和 1 步 prefill 间隔。
 
 · **KV 与输入** · 所有 Muse Profile 支持图文，表格中的测速请求为纯文本。NVFP4 档使用表中标注的目标 KV。INT4 档的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
 
