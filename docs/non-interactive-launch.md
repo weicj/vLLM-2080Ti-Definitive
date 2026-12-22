@@ -101,6 +101,15 @@ cache data while the service is stopped. `KV_DISK_CPU_BYTES` limits only host
 RAM staging. The launcher fixes `PYTHONHASHSEED=0` when disk caching is enabled
 and rejects another value, so block hashes stay stable across restarts.
 
+Disk KV caching is unavailable for Muse-Glimmer text and image routes on
+vLLM 0.34.0. The OffloadingConnector `kv_role: kv_both` role makes vLLM treat
+the disabled (`limit=0`) video modality as an embedding-only modality and
+inflates the encoder budget from 4,096 to 76,800 tokens, causing startup encoder
+profiling to run out of memory. The launcher rejects this combination; disable
+disk KV or use a text-only route until upstream vLLM fixes it.
+See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)
+and [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
+
 ```bash
 ./launcher.sh \
   --model-dir /path/to/Qwen3.8-27B-AWQ-INT4 \
