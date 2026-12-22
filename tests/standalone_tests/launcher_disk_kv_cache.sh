@@ -113,6 +113,7 @@ validate_disk_kv_cache_config
 unset PYTHONHASHSEED
 
 MODEL_FAMILY=muse_glimmer
+MESSAGE_TYPE=text+image
 LANGUAGE_MODEL_ONLY=0
 if error=$(validate_disk_kv_cache_config 2>&1); then
   echo "Muse-Glimmer text and image route unexpectedly accepted disk KV" >&2
@@ -123,9 +124,12 @@ fi
   echo "Muse disk KV rejection message is missing context" >&2
   exit 1
 }
+MESSAGE_TYPE=text-only
+LANGUAGE_MODEL_ONLY=
+validate_disk_kv_cache_config
 LANGUAGE_MODEL_ONLY=1
 validate_disk_kv_cache_config
-unset LANGUAGE_MODEL_ONLY
+unset LANGUAGE_MODEL_ONLY MESSAGE_TYPE
 MODEL_FAMILY=qwen35
 
 save_manager_state() { :; }
@@ -137,13 +141,22 @@ edit_disk_kv_cache_menu
 [[ "$KV_DISK_CACHE_DIR" == /mnt/nvme/kv-cache ]]
 
 MODEL_FAMILY=muse_glimmer
+MESSAGE_TYPE=text+image
 LANGUAGE_MODEL_ONLY=0
 if edit_disk_kv_cache_menu 2>/dev/null; then
   echo "Muse-Glimmer disk KV menu unexpectedly accepted" >&2
   exit 1
 fi
 [[ "$KV_DISK_CACHE_DIR" == /mnt/nvme/kv-cache ]]
-unset LANGUAGE_MODEL_ONLY
+MM_LIMIT_JSON=
+MM_IMAGE_LIMIT=
+LANGUAGE_MODEL_ONLY=
+SKIP_MM_PROFILING=
+MESSAGE_TYPE=text-only
+edit_disk_kv_cache_menu
+[[ "$KV_DISK_CACHE_DIR" == /mnt/nvme/kv-cache ]]
+[[ "$LANGUAGE_MODEL_ONLY" == 1 ]]
+unset MM_LIMIT_JSON MM_IMAGE_LIMIT LANGUAGE_MODEL_ONLY SKIP_MM_PROFILING MESSAGE_TYPE
 MODEL_FAMILY=qwen35
 
 prompt_default() {

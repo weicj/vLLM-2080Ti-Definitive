@@ -2071,10 +2071,19 @@ validate_disk_kv_cache_config() {
     echo "ERROR: Disk KV cache is unavailable with Qwen4 NVFP4 KV." >&2
     return 1
   fi
-  if [[ "${MODEL_FAMILY:-}" == muse_glimmer &&
-        "${LANGUAGE_MODEL_ONLY:-0}" != "1" ]]; then
-    echo "ERROR: Disk KV cache is unavailable for Muse-Glimmer text and image routes on vLLM 0.34.0: OffloadingConnector kv_role=kv_both enables enable_mm_embeds, so the limit-0 video modality inflates the encoder budget and startup profile_run OOMs. Disable disk KV or use a text-only route (vllm-project/vllm#76843)." >&2
-    return 1
+  if [[ "${MODEL_FAMILY:-}" == muse_glimmer ]]; then
+    local muse_language_only
+    if [[ -n "${LANGUAGE_MODEL_ONLY:-}" ]]; then
+      muse_language_only=$(normalize_bool "$LANGUAGE_MODEL_ONLY")
+    elif [[ "${MESSAGE_TYPE:-}" == "text-only" ]]; then
+      muse_language_only=1
+    else
+      muse_language_only=0
+    fi
+    if [[ "$muse_language_only" != "1" ]]; then
+      echo "ERROR: Disk KV cache is unavailable for Muse-Glimmer text and image routes on vLLM 0.34.0: OffloadingConnector kv_role=kv_both enables enable_mm_embeds, so the limit-0 video modality inflates the encoder budget and startup profile_run OOMs. Disable disk KV or use a text-only route (vllm-project/vllm#76843)." >&2
+      return 1
+    fi
   fi
   if [[ "$KV_DISK_CACHE_DIR" != /* ]]; then
     echo "ERROR: KV_DISK_CACHE_DIR must be an absolute path." >&2
@@ -3974,6 +3983,7 @@ edit_disk_kv_cache_menu() {
   [[ -n "${KV_DISK_CACHE_DIR:-}" ]] && current=enabled
   choice=$(menu_select "Disk KV cache" "$current" disabled enabled) || return 0
   if [[ "$choice" == enabled ]]; then
+    normalize_message_type_defaults || return 1
     dir=$(prompt_default "SSD cache directory" "${KV_DISK_CACHE_DIR:-/mnt/nvme/vllm-kv-cache}") || return 0
     cpu_bytes=$(prompt_default "CPU staging bytes" "${KV_DISK_CPU_BYTES:-4294967296}") || return 0
     if ! KV_DISK_CACHE_DIR=$dir KV_DISK_CPU_BYTES=$cpu_bytes validate_disk_kv_cache_config; then
