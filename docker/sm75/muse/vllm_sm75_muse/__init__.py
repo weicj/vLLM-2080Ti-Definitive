@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# SM75 fast runtime for Muse Glimmer 1.5 NVFP4 on two GPUs.
+# SM75 fast runtime for Muse Glimmer 1.5 on two GPUs.
 import os
 
 ENABLED = os.getenv("SM75_MUSE_TP2") == "1"
@@ -7,6 +7,33 @@ ENABLED = os.getenv("SM75_MUSE_TP2") == "1"
 
 def use_fast_kernels(quant_config):
     return ENABLED and quant_config is not None and quant_config.get_name() == "modelopt_mixed"
+
+
+def use_fused_norm(config, quant_config):
+    if use_fast_kernels(quant_config):
+        return True
+    if (
+        quant_config is None
+        or quant_config.get_name() != "fractional_q4"
+        or config.hidden_size != 6656
+    ):
+        return False
+
+    import torch
+    from vllm.distributed import get_pp_group, get_tp_group
+    from vllm.logger import init_logger
+    from vllm.platforms import current_platform
+
+    use_norm = (
+        current_platform.is_cuda()
+        and current_platform.is_device_capability(75)
+        and torch.get_default_dtype() == torch.float16
+        and get_tp_group().world_size == 2
+        and get_pp_group().world_size == 1
+    )
+    if use_norm:
+        init_logger("vllm.sm75_muse").info_once("Muse INT4 uses SM75 fused RMSNorm.")
+    return use_norm
 
 
 def check_target(config):

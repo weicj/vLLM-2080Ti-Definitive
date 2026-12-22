@@ -24,6 +24,8 @@
   --set DISABLE_PREFIX_CACHING=1
 ```
 
+在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）：`OffloadingConnector` 的 `kv_both` 角色会放大编码器预算并导致启动 OOM。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
+
 v0.3.7-post1，以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
 
 [测试方法与历史数据](../../../docs/muse-glimmer-benchmarks.zh-CN.md)

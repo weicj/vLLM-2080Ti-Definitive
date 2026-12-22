@@ -105,7 +105,7 @@ v0.3.7 与早期 post1 在 32K/512 下的同条件历史对照
 | 4 × T10 | NVFP4 | NVFP4 | **2 × 1,048K** | 2 | 1,394 / 349 | 1,313 / 338 |
 | 4 × T10 | NVFP4 | NVFP4 | **4 × 500K** | 4 | 1,465 / 570 | 1,388 / 550 |
 
-· **运行时** · 两种权重都使用默认的 vLLM 0.34.0 和 CUDA 13.0 镜像、Launcher fast 模式和解码 CUDA Graph。NVFP4 数据来自 post1，使用 Humming W4A16 和 NVFP4 KV 的 FlashInfer FA2。INT4 数据使用 Humming W4A8，激活按 token 动态量化为 INT8。
+· **运行时** · 两种权重都使用默认的 vLLM 0.34.0 和 CUDA 13.0 镜像、Launcher fast 模式和解码 CUDA Graph。NVFP4 数据来自 post1，使用 Humming W4A16/W4A4 和 NVFP4 KV 的 FlashInfer FA2。INT4 数据使用 Humming W4A8，激活按 token 动态量化为 INT8。
 
 · **KV 与输入** · 所有 Muse Profile 支持图文，表格中的测速请求为纯文本。NVFP4 档使用表中标注的目标 KV。INT4 档的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
 

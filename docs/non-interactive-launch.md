@@ -31,6 +31,21 @@ correctness evidence.
 Select `--service-scope lan` (local + LAN) to serve browser clients on the local network. Cross-origin requests and Private Network Access preflights are allowed by default in LAN mode. Under **Advanced options**, API allowed origins can be left empty to use the scope default, set to a JSON array of allowed origins, or set to `[]` to disable cross-origin access. For LLM Speed Chat, a restricted example is `--api-allowed-origins '["https://weicj.github.io"]'`. Each origin uses the scheme, host and optional port, without a URL path. Local-only mode defaults to `[]`. If the browser prompts for Local Network Access, grant it to the client site.
 
 
+## Prefill scheduling
+
+In **Edit current runtime parameters → Advanced options → Prefill scheduling**, the launcher
+defaults to a 128-token prefill cap per request when requests compete and a
+prefill interval of 4 scheduler steps alongside decode. A request with no
+other running or queued requests can use the full batch budget. An explicit
+prefill cap in a profile takes precedence over the launcher default. CLI
+and environment settings can override the profile across model families.
+
+Use `--long-prefill-token-threshold 128 --prefill-schedule-interval 4` to
+set both values explicitly. A threshold of `0` disables the cap. An interval
+of `1` allows prefill every step. A longer interval gives active decode more
+steps while new prompts wait longer for their first token. The scheduler
+can relax the interval when requests back up.
+
 ## Looped Qwen4
 
 Select a Qwen4-35B-A3B loop profile and set the path to
@@ -100,6 +115,15 @@ dedicated volume with sufficient free space, monitor its usage, and clear stale
 cache data while the service is stopped. `KV_DISK_CPU_BYTES` limits only host
 RAM staging. The launcher fixes `PYTHONHASHSEED=0` when disk caching is enabled
 and rejects another value, so block hashes stay stable across restarts.
+
+Disk KV caching is unavailable for Muse-Glimmer text and image routes on
+vLLM 0.34.0. The OffloadingConnector `kv_role: kv_both` role makes vLLM treat
+the disabled (`limit=0`) video modality as an embedding-only modality and
+inflates the encoder budget from 4,096 to 76,800 tokens, causing startup encoder
+profiling to run out of memory. The launcher rejects this combination; disable
+disk KV or use a text-only route until upstream vLLM fixes it.
+See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)
+and [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
 
 ```bash
 ./launcher.sh \

@@ -9,13 +9,13 @@
 @@ -1003,4 +1004,5 @@
      ) -> None:
          super().__init__()
-+        self.use_sm75_muse = sm75_muse.use_fast_kernels(quant_config)
++        self.use_sm75_muse_norm = sm75_muse.use_fused_norm(config, quant_config)
          self.self_attn = MuseGlimmerAttention(
              config=config,
 @@ -1035,4 +1037,12 @@
          residual: torch.Tensor | None,
      ) -> tuple[torch.Tensor, torch.Tensor]:
-+        if self.use_sm75_muse and hidden_states.size(0) < 512:
++        if self.use_sm75_muse_norm and hidden_states.size(0) < 512:
 +            from vllm_sm75_muse.muse_fast import norm
 +
 +            x = self.self_attn(positions, norm(self.input_layernorm, hidden_states))

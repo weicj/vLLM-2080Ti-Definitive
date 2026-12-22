@@ -8,7 +8,7 @@
 
 使用 2 张 16 GiB T10、TP2，支持图文。所有档均使用 DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。
 
-INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NVFP4 继续使用 W4A16。INT4 档的全局层保留 INT4 group32 KV，符合条件的 prefill 通过 FP16 临时页交给 FlashInfer，长上下文和解码使用 Triton。滑窗层使用 FP16 KV。
+INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NVFP4 权重使用 Humming W4A16 和 W4A4。INT4 档的全局层保留 INT4 group32 KV，符合条件的 prefill 通过 FP16 临时页交给 FlashInfer，长上下文和解码使用 Triton。滑窗层使用 FP16 KV。
 
 | Profile | 权重 | 主模型 KV | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -29,6 +29,8 @@ INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NV
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast
 ```
+
+在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）：`OffloadingConnector` 的 `kv_both` 角色会放大编码器预算并导致启动 OOM。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
 
 NVFP4 数据来自 v0.3.7-post1，INT4 数据来自本仓库构建的 W4A8 运行时。两者均以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
 

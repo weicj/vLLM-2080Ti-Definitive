@@ -22,6 +22,18 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 选择 `--service-scope lan`（local + LAN）即可向局域网浏览器提供服务。LAN 模式默认允许跨域请求和 Private Network Access 预检。在 **Advanced options** 中，API allowed origins 留空会使用服务范围的默认值，也可以填入允许的来源 JSON 数组，或填 `[]` 禁止跨域访问。比如只允许 LLM Speed Chat 时，可使用 `--api-allowed-origins '["https://weicj.github.io"]'`。每个来源填写协议、主机和可选端口，省略 URL 路径。Local-only 模式默认使用 `[]`。浏览器提示访问本地网络时，请允许该网页访问。
 
 
+## Prefill 调度
+
+在 **Edit current runtime parameters → Advanced options → Prefill scheduling** 中可以设置这两个值。
+Launcher 默认在有其他请求竞争时限制每条请求单步 prefill 最多 128 tokens，
+并在有 decode 时每 4 个调度步允许一次 prefill。只有一个请求且队列为空时，
+仍可使用完整批预算。Profile 显式填写的 prefill 上限优先于 launcher 默认值，
+命令行和环境变量可以跨模型覆盖 profile 设置。
+
+直接指定可用 `--long-prefill-token-threshold 128 --prefill-schedule-interval 4`。
+上限设为 `0` 关闭限制，间隔设为 `1` 允许每步 prefill。调大间隔会给正在解码的
+请求留出更多调度步，新请求的首字延迟也会增加。请求积压时，调度器可以放宽间隔。
+
 ## Qwen4 循环模式
 
 选择 Qwen4-35B-A3B 循环 Profile，在 Launcher 的 **Edit current runtime
@@ -69,6 +81,8 @@ QSA 溢出模式在启动时映射两段内存。活跃块释放前地址固定�
 Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存层和文件系统层将已完成的前缀 KV 块写入磁盘，不需要常驻的独立缓存进程。目录必须位于持久化存储上；重启后保持模型路径、KV 精度、块布局和并行配置一致。CPU 暂存空间占用主机内存，不会增加 GPU KV 容量。每次启动前，launcher 会读取目标模型和本地草稿模型的全部文件，按内容摘要选择独立的磁盘命名空间。因此在原路径替换权重后不会读到旧 KV；代价是启动时额外完整读取一次检查点。旧命名空间需要手动清理以回收空间。切换到不兼容的运行时仍需清理缓存。磁盘缓存要求检查点位于本地目录；launcher 启动和服务运行期间不要修改检查点文件。
 
 文件系统层不会自动淘汰旧文件，也没有磁盘配额；请使用空间充足的专用卷，监控用量，并在服务停止后清理过期缓存。`KV_DISK_CPU_BYTES` 只限制主机内存暂存空间。启用磁盘缓存时 launcher 固定 `PYTHONHASHSEED=0`，并拒绝其他值，以保证重启后的块哈希稳定。
+
+在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存。Launcher 使用 `kv_role: kv_both` 的 `OffloadingConnector` 会让 vLLM 把已禁用（`limit=0`）的 `video` 模态当作只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。Launcher 会拒绝该组合；在上游 vLLM 修复前请关闭磁盘 KV，或改用纯文本路线。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
 
 ```bash
 ./launcher.sh \
