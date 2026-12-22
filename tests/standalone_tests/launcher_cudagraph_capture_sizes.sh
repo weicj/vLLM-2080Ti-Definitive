@@ -19,7 +19,7 @@ unset LONG_PREFILL_TOKEN_THRESHOLD TP_SIZE
 apply_profile_overrides "$dflash_profile"
 TP_SIZE=2
 apply_speculative_runtime_defaults
-[[ "$LONG_PREFILL_TOKEN_THRESHOLD" == "2560" ]]
+[[ -z "${LONG_PREFILL_TOKEN_THRESHOLD:-}" ]]
 
 MODEL_DIR=/tmp/test-model
 SERVED_NAME=test-model

@@ -491,18 +491,43 @@ build_args 127.0.0.1
 args=$(printf '%s\n' "${VLLM_ARGS[@]}")
 ! grep -Fxq -- '--per-request-spec-decode-metrics' <<<"$args"
 
-reset_spec_test_state
-SPECULATIVE_METHOD=dflash
-MAX_NUM_SEQS=2
-TP_SIZE=2
-apply_speculative_runtime_defaults
-assert_eq 2560 "$LONG_PREFILL_TOKEN_THRESHOLD" "dual-GPU DFlash C2 threshold"
+(
+  reset_spec_test_state
+  unset PREFILL_SCHEDULE_INTERVAL
+  SPECULATIVE_METHOD=none
+  MODEL_FAMILY=qwen35
+  build_args 127.0.0.1
+  args=$(printf '%s ' "${VLLM_ARGS[@]}")
+  [[ "$args" == *' --long-prefill-token-threshold 128 '* ]]
+  [[ "$args" == *' --prefill-schedule-interval 4 '* ]]
 
-reset_spec_test_state
-SPECULATIVE_METHOD=dflash
-MAX_NUM_SEQS=2
-TP_SIZE=4
-apply_speculative_runtime_defaults
-assert_eq 512 "$LONG_PREFILL_TOKEN_THRESHOLD" "four-GPU DFlash C2 threshold"
+  # Explicit scheduling settings override a model profile and allow 0/1.
+  parse_launcher_args --long-prefill-token-threshold 0 --prefill-schedule-interval 1
+  apply_profile_overrides "$PROFILE_DIR/2xT10/inkling-2-mini/dflash2-fp8kv-1x262K-text-image.env"
+  assert_eq 0 "$LONG_PREFILL_TOKEN_THRESHOLD" "Explicit prefill threshold"
+  assert_eq 1 "$PREFILL_SCHEDULE_INTERVAL" "Explicit prefill interval"
+  validate_prefill_settings "$LONG_PREFILL_TOKEN_THRESHOLD" "$PREFILL_SCHEDULE_INTERVAL"
+  ! validate_prefill_settings -1 4 2>/dev/null
+  ! validate_prefill_settings 128 0 2>/dev/null
+)
+
+(
+  unset LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL
+  menu_select() {
+    assert_eq "Advanced options" "$1" "Prefill settings menu"
+    assert_eq "Prefill scheduling: 128 tokens / 4 steps" "$3" "Prefill option"
+    printf '%s\n' "$3"
+  }
+  prompt_default() {
+    case "$1" in
+      "Concurrent prefill token limit"*) printf '%s\n' 256 ;;
+      "Prefill interval"*) printf '%s\n' 8 ;;
+      *) return 1 ;;
+    esac
+  }
+  advanced_parameter_menu
+  assert_eq 256 "$LONG_PREFILL_TOKEN_THRESHOLD" "Edited prefill threshold"
+  assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Edited prefill interval"
+)
 
 echo "launcher_profile_schema_ok"
