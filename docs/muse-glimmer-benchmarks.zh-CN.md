@@ -8,6 +8,8 @@
 
 当前 Profile 表格使用 2026 年 12 月 21 日在 Superserver 上通过 `./build.sh` 构建的统一默认镜像，版本为 vLLM 0.34.0、CUDA 13.0 和 FlashInfer 0.7.3。TP2 使用 T10 8、9，TP4 使用同一 PCIe 交换芯片下的 T10 10–13。容器内可见的 GPU 和实际推理进程占用的 GPU 均核对了 UUID。每档使用官方权重和配套草稿、DFlash2/7、固定显存 KV 池和解码 CUDA Graph，测速关闭前缀缓存。
 
+用新版 launcher 复现 post1 的调度口径时，加上 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。
+
 4K/128 在预热后测三轮，32K/512 测一轮。每条请求使用不同前缀，检查合成续写的实际 token。Prefill 为输入 token 总数除以从发送首条请求到所有请求各收到首个 token 的时间。单路 decode 统计首批输出之后的吞吐。并发 decode 统计所有请求重叠的解码区间，两端各裁去区间的 10%，每端最多 250 ms。图像检查在各档标称并发下同时发送不同颜色的图片。
 
 四卡档的上下文以启动分配和并发准入核定，吞吐和内容检查覆盖表格中的输入长度。INT4 全局 attention 的 FlashInfer prefill 路径每次最多暂存 65,536 个 KV token（按页取整的批内合计）。更大的批次及解码复用打包 KV 的 Triton 路径。将原单路和双路 INT4 KV 预算分别降至每卡 2,048 MiB 和 1,792 MiB，为暂存缓冲留出空间，滑窗 attention 的 FlashInfer workspace 使用运行时默认值。 分块或 KV 预算超出这些实测配置时，INT4 全局层继续使用 Triton。

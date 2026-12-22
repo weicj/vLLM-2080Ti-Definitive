@@ -22,6 +22,18 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 选择 `--service-scope lan`（local + LAN）即可向局域网浏览器提供服务。LAN 模式默认允许跨域请求和 Private Network Access 预检。在 **Advanced options** 中，API allowed origins 留空会使用服务范围的默认值，也可以填入允许的来源 JSON 数组，或填 `[]` 禁止跨域访问。比如只允许 LLM Speed Chat 时，可使用 `--api-allowed-origins '["https://weicj.github.io"]'`。每个来源填写协议、主机和可选端口，省略 URL 路径。Local-only 模式默认使用 `[]`。浏览器提示访问本地网络时，请允许该网页访问。
 
 
+## Prefill 调度
+
+在 **Edit current runtime parameters → Advanced options → Prefill scheduling** 中可以设置这两个值。
+Launcher 默认在有其他请求竞争时限制每条请求单步 prefill 最多 128 tokens，
+并在有 decode 时每 4 个调度步允许一次 prefill。只有一个请求且队列为空时，
+仍可使用完整批预算。Profile 显式填写的 prefill 上限优先于 launcher 默认值，
+命令行和环境变量可以跨模型覆盖 profile 设置。
+
+直接指定可用 `--long-prefill-token-threshold 128 --prefill-schedule-interval 4`。
+上限设为 `0` 关闭限制，间隔设为 `1` 允许每步 prefill。调大间隔会给正在解码的
+请求留出更多调度步，新请求的首字延迟也会增加。请求积压时，调度器可以放宽间隔。
+
 ## Qwen4 循环模式
 
 选择 Qwen4-35B-A3B 循环 Profile，在 Launcher 的 **Edit current runtime

@@ -30,6 +30,8 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 VERSION=${VERSION:-$FORK_RELEASE}
 MTP_K=${MTP_K:-0}
 MENU_DIGIT_TIMEOUT=${LAUNCHER_MENU_DIGIT_TIMEOUT:-0.8}
+DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD=128
+DEFAULT_PREFILL_SCHEDULE_INTERVAL=4
 HF_OFFICIAL_ENDPOINT=${HF_OFFICIAL_ENDPOINT:-https://huggingface.co}
 HF_MIRROR_ENDPOINT=${HF_MIRROR_ENDPOINT:-https://hf-mirror.com}
 HF_ROUTE_PROBE_MODEL=${HF_ROUTE_PROBE_MODEL:-openai-community/gpt2}
@@ -972,6 +974,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   SERVED_NAME
   SPECULATIVE_MODEL
   PER_REQUEST_SPEC_DECODE_METRICS
+  PREFILL_SCHEDULE_INTERVAL
   PROFILE_DIR
   PROFILE
   PROFILE_FILE
@@ -1598,9 +1601,21 @@ docker_profile_gpu_util() {
 
 load_manager_state() {
   [[ -f "$STATE_FILE" ]] || return 0
-  local launcher_state_version=1
+  local key launcher_state_version=1
+  local -A prefill_overrides=()
+  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL; do
+    config_key_has_override "$key" || continue
+    prefill_overrides["$key"]=${!key-}
+  done
   # shellcheck disable=SC1090
   source "$STATE_FILE" || return
+  for key in "${!prefill_overrides[@]}"; do
+    if config_key_has_explicit_value "$key"; then
+      printf -v "$key" '%s' "${prefill_overrides[$key]}"
+    else
+      unset "$key"
+    fi
+  done
   if [[ "$launcher_state_version" == 1 &&
         "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 &&
         "${MM_IMAGE_LIMIT:-}" == 1 &&
@@ -1642,6 +1657,7 @@ save_manager_state() {
     printf 'MAX_BATCHED_TOKENS=%q\n' "${MAX_BATCHED_TOKENS:-}"
     printf 'MAX_NUM_SEQS=%q\n' "${MAX_NUM_SEQS:-}"
     printf 'LONG_PREFILL_TOKEN_THRESHOLD=%q\n' "${LONG_PREFILL_TOKEN_THRESHOLD:-}"
+    printf 'PREFILL_SCHEDULE_INTERVAL=%q\n' "${PREFILL_SCHEDULE_INTERVAL:-}"
     printf 'MTP_K=%q\n' "${MTP_K:-}"
     printf 'SPECULATIVE_METHOD=%q\n' "${SPECULATIVE_METHOD:-}"
     printf 'SPECULATIVE_MODEL=%q\n' "${SPECULATIVE_MODEL:-}"
@@ -3152,6 +3168,9 @@ Notes:
   - DFlash repo IDs auto-probe Hugging Face official vs mirror at launch.
     Use HF_ENDPOINT or HF_DOWNLOAD_ROUTE_MODE=official|mirror to pin a route.
   - Non-interactive precedence is CLI > ENV > PROFILE > default.
+  - Use --long-prefill-token-threshold to cap per-request prefill under load
+    (default 128, 0 disables the cap). --prefill-schedule-interval controls
+    how often prefill runs alongside decode (default 4, 1 allows every step).
   - --print-config prints the final launch summary and exits without starting.
 EOF
   echo
@@ -3898,6 +3917,7 @@ edit_runtime_parameters() {
   GPU_UTIL=$(prompt_default "GPU memory utilization" "${GPU_UTIL:-$(default_gpu_util)}") || return 0
   MAX_BATCHED_TOKENS=$(prompt_default "Max batched tokens" "${MAX_BATCHED_TOKENS:-2048}") || return 0
   MAX_NUM_SEQS=$(prompt_default "Max concurrent sequences" "${MAX_NUM_SEQS:-1}") || return 0
+  edit_prefill_settings || return 1
   edit_speculative_decode_menu
 
   current_message_type=${MESSAGE_TYPE:-text-only}
@@ -4226,6 +4246,30 @@ PY
   save_manager_state
 }
 
+edit_prefill_settings() {
+  local threshold interval
+  threshold=$(prompt_default "Concurrent prefill token limit (0 disables)" \
+    "${LONG_PREFILL_TOKEN_THRESHOLD:-$DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD}") || return 1
+  interval=$(prompt_default "Prefill interval in scheduler steps (1 allows every step)" \
+    "${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL}") || return 1
+  validate_prefill_settings "$threshold" "$interval" || { pause_enter; return 1; }
+  LONG_PREFILL_TOKEN_THRESHOLD=$threshold
+  PREFILL_SCHEDULE_INTERVAL=$interval
+}
+
+advanced_parameter_menu() {
+  local selected threshold interval
+  threshold=${LONG_PREFILL_TOKEN_THRESHOLD:-$DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD}
+  interval=${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL}
+  selected=$(menu_select "Advanced options" "Return" \
+    "Prefill scheduling: $threshold tokens / $interval steps" \
+    "Other advanced parameters" "Return") || return 1
+  case "$selected" in
+    "Prefill scheduling:"*) edit_prefill_settings ;;
+    "Other advanced parameters") edit_advanced_parameters ;;
+  esac
+}
+
 runtime_parameter_menu() {
   local selected choices=()
   local model_family_value model_variant_value served_name_value
@@ -4403,7 +4447,7 @@ runtime_parameter_menu() {
         edit_disk_kv_cache_menu
         ;;
       "Advanced options")
-        edit_advanced_parameters || continue
+        advanced_parameter_menu || continue
         save_manager_state
         ;;
       "Edit all fields")
@@ -5340,15 +5384,20 @@ apply_speculative_runtime_defaults() {
       set_derived_default SPECULATIVE_ATTENTION_BACKEND TRITON_ATTN
       set_derived_default SPECULATIVE_KV_CACHE_DTYPE float16
       set_derived_default PER_REQUEST_SPEC_DECODE_METRICS detailed
-      if [[ "${MAX_NUM_SEQS:-1}" =~ ^[1-9][0-9]*$ ]] && (( MAX_NUM_SEQS > 1 )) && [[ -z "${FLASH_NEXT_ROUTE:-}" ]]; then
-        if [[ "${TP_SIZE:-1}" =~ ^[1-9][0-9]*$ ]] && (( TP_SIZE >= 4 )); then
-          set_derived_default LONG_PREFILL_TOKEN_THRESHOLD 512
-        else
-          set_derived_default LONG_PREFILL_TOKEN_THRESHOLD 2560
-        fi
-      fi
       ;;
   esac
+}
+
+validate_prefill_settings() {
+  local threshold=$1 interval=$2
+  if [[ ! "$threshold" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: LONG_PREFILL_TOKEN_THRESHOLD must be a nonnegative integer." >&2
+    return 1
+  fi
+  if [[ ! "$interval" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: PREFILL_SCHEDULE_INTERVAL must be a positive integer." >&2
+    return 1
+  fi
 }
 
 validate_spec_decode_metrics() {
@@ -5525,9 +5574,10 @@ build_args() {
 
   VLLM_ARGS+=(--allowed-origins "$(effective_api_allowed_origins)")
 
-  if [[ -n "${LONG_PREFILL_TOKEN_THRESHOLD:-}" ]]; then
-    VLLM_ARGS+=(--long-prefill-token-threshold "$LONG_PREFILL_TOKEN_THRESHOLD")
-  fi
+  VLLM_ARGS+=(--long-prefill-token-threshold
+    "${LONG_PREFILL_TOKEN_THRESHOLD:-$DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD}")
+  VLLM_ARGS+=(--prefill-schedule-interval
+    "${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL}")
 
   [[ -n "${PP_SIZE:-}" ]] && VLLM_ARGS+=(--pipeline-parallel-size "$PP_SIZE")
 
@@ -6836,6 +6886,8 @@ prepare_runtime_defaults() {
   GPU_UTIL=${GPU_UTIL:-$(default_gpu_util)}
   MAX_BATCHED_TOKENS=${MAX_BATCHED_TOKENS:-2048}
   MAX_NUM_SEQS=${MAX_NUM_SEQS:-1}
+  validate_prefill_settings "${LONG_PREFILL_TOKEN_THRESHOLD:-$DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD}" \
+    "${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL}" || return 1
   MTP_K=${MTP_K:-0}
   SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=${SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:-0}
   SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION=${SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:-0}
@@ -7060,7 +7112,8 @@ Launch summary:
   GPU util:             $GPU_UTIL
   Max batched tokens:   $MAX_BATCHED_TOKENS
   Max sequences:        $MAX_NUM_SEQS
-  Prefill threshold:    ${LONG_PREFILL_TOKEN_THRESHOLD:-auto}
+  Concurrent prefill:   ${LONG_PREFILL_TOKEN_THRESHOLD:-$DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD} tokens (0 disables)
+  Prefill interval:     ${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL} scheduler steps
   No async scheduling:  ${NO_ASYNC_SCHEDULING:-0}
   CUDA graph captures:  $(current_cudagraph_capture_label)
   Spec decode:          $(current_speculative_label)
