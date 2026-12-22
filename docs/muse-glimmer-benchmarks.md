@@ -174,3 +174,22 @@ The four-card routes use TP4 with NVFP4 KV. Both profiles support text and image
 | --- | ---: | ---: | ---: | ---: |
 | [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
 | [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
+
+## 4xT10 · FP8
+
+Superserver used T10s 10–13, TP4 × PP1, fast mode, the same patched post2 image, DFlash2/7, FP16 draft KV, and FULL decode CUDA Graphs. Prefix caching was disabled. The batch budget was 1,024 tokens, and timing used `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. FP8 used the Firworks weights, Marlin W8A16, FP8 KV, and Meta's BF16 assistant. Target and draft loading used 12.68 GiB per GPU. The control used Meta's NVFP4 checkpoint, NVFP4 KV, and the matching NVFP4 assistant, using 7.94 GiB per GPU. [FP8 checkpoint](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+
+| Route | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: |
+| FP8 1 × 180K | 1,321.38 / 152.25 | 1,266.10 / 154.33 |
+| FP8 2 × 90K | 1,287.11 / 257.44 | 1,265.47 / 271.02 |
+| NVFP4 2 × 90K | 1,360.85 / 326.91 | 1,304.05 / 339.12 |
+
+We measured three synthetic continuation runs per length after warm-up and checked the emitted tokens. Dual-stream rates are aggregate tok/s, with decode measured during the shared decode window. Both FP8 profiles passed their image color checks. Context limits are based on the engine KV allocation and launcher admission.
+
+The single-request task checks used the Python LRU cache and Chinese autumn prose prompts, low reasoning effort, greedy sampling, and a 1,024-token output budget. Throughput is the median of three warmed runs and decode includes reasoning tokens. Acceptance uses pooled draft counters. All Python runs and all but one NVFP4 prose run reached the output limit.
+
+| Route | Python prefill / decode | Python acceptance | Prose prefill / decode | Prose acceptance |
+| --- | ---: | ---: | ---: | ---: |
+| FP8 | 975.68 / 95.29 | 53.6% | 957.86 / 28.05 | 5.7% |
+| NVFP4 | 1,082.19 / 133.62 | 56.5% | 1,007.96 / 37.54 | 5.6% |

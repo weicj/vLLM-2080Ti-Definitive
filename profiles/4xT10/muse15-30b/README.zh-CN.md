@@ -4,7 +4,7 @@
 
 [返回 Profile 指南](../README.zh-CN.md)
 
-[NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
+[NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant) · [FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 DFlash2](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
 
 使用 4 张 16 GiB T10、TP4，支持图文。所有档均使用 DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。
 
@@ -12,6 +12,8 @@
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | [dflash2-nvfp4kv-2x1048K-text-image.env](nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | NVFP4 | NVFP4 | 2 × 1,048,576 | 2,327,459 | 1,393.65 / 349.44 | 1,312.84 / 338.14 |
 | [dflash2-nvfp4kv-4x500K-text-image.env](nvfp4/dflash2-nvfp4kv-4x500K-text-image.env) | NVFP4 | NVFP4 | 4 × 500,000 | 2,217,312 | 1,465.32 / 569.61 | 1,388.05 / 550.18 |
+| [dflash2-fp8kv-1x180K-text-image.env](fp8/dflash2-fp8kv-1x180K-text-image.env) | FP8 (W8A16) | FP8 | 1 × 180,000 | 216,826 | 1,321.38 / 152.25 | 1,266.10 / 154.33 |
+| [dflash2-fp8kv-2x90K-text-image.env](fp8/dflash2-fp8kv-2x90K-text-image.env) | FP8 (W8A16) | FP8 | 2 × 90,000 | 196,420 | 1,287.11 / 257.44 | 1,265.47 / 271.02 |
 
 ## 启动
 
@@ -24,8 +26,18 @@
   --set DISABLE_PREFIX_CACHING=1
 ```
 
+FP8 使用 Firworks 权重、Marlin W8A16 和 Meta 官方 BF16 DFlash2 草稿。用当前分支的默认镜像启动，双路档将下方 Profile 换成 `dflash2-fp8kv-2x90K-text-image.env`。
+
+```bash
+./build.sh
+./launcher.sh --profile 4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env \
+  --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast
+```
+
 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）：`OffloadingConnector` 的 `kv_both` 角色会放大编码器预算并导致启动 OOM。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
 
-v0.3.7-post1，以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
+NVFP4 数据来自 post1。FP8 使用带 FP8 KV 捕获修复的 post2 镜像实测，每卡 KV 预算 768 MiB。测速关闭前缀缓存并使用纯文本合成续写。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
 
 [测试方法与历史数据](../../../docs/muse-glimmer-benchmarks.zh-CN.md)

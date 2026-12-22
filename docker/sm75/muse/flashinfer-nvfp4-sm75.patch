@@ -18,7 +18,7 @@
 +        self, common_attn_metadata: CommonAttentionMetadata
 +    ) -> FlashInferMetadata:
 +        if (
-+            self.nvfp4_fa2
++            (self.nvfp4_fa2 or self.use_fa2_native_decode and self.cache_dtype.startswith("fp8"))
 +            and current_platform.is_device_capability(75)
 +            and common_attn_metadata.max_query_len > 1
 +        ):

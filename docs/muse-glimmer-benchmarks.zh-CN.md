@@ -158,3 +158,22 @@ INT4 语言投影在 prefill 和 decode 都使用 Humming W4A8，激活按 token
 | --- | ---: | ---: | ---: | ---: |
 | [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
 | [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
+
+## 4xT10 · FP8
+
+Superserver 使用同一组 T10（10–13）、TP4 × PP1、fast 模式、同一套 post2 验证镜像、DFlash2/7、FP16 草稿 KV 和 FULL decode CUDA Graph。关闭前缀缓存，批预算 1,024 token，测速统一使用 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。FP8 使用 Firworks、Marlin W8A16、FP8 KV 和 Meta BF16 草稿，主模型与草稿加载占用 12.68 GiB/卡。对照使用官方 NVFP4 checkpoint、KV 和配套草稿，占用 7.94 GiB/卡。 [FP8 权重](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+
+| 路线 | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: |
+| FP8 1 × 180K | 1,321.38 / 152.25 | 1,266.10 / 154.33 |
+| FP8 2 × 90K | 1,287.11 / 257.44 | 1,265.47 / 271.02 |
+| NVFP4 2 × 90K | 1,360.85 / 326.91 | 1,304.05 / 339.12 |
+
+合成续写预热后每种长度测三轮，并校验输出 token。双路报告合计 tok/s，decode 只统计两路共同解码区间。两档 FP8 的图像颜色检查均通过。上下文上限由引擎 KV 分配和 Launcher 并发准入核定。
+
+真实任务按单路测 Python LRU 缓存和中文秋日散文，使用 low reasoning、贪心采样和 1,024 token 上限。吞吐为预热后三轮中位数，decode 含思考 token。草稿接受率为三轮计数之比。NVFP4 的一次散文请求正常结束，其余样本均达到输出上限。
+
+| 路线 | Python prefill / decode | Python 接受率 | 散文 prefill / decode | 散文接受率 |
+| --- | ---: | ---: | ---: | ---: |
+| FP8 | 975.68 / 95.29 | 53.6% | 957.86 / 28.05 | 5.7% |
+| NVFP4 | 1,082.19 / 133.62 | 56.5% | 1,007.96 / 37.54 | 5.6% |
