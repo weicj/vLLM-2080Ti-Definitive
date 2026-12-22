@@ -512,22 +512,70 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
 )
 
 (
+  LOG_DIR=$(mktemp -d)
+  trap 'rm -rf "$LOG_DIR"' EXIT
+  STATE_FILE="$LOG_DIR/start-manager.state"
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  printf 'launcher_state_version=2\nLONG_PREFILL_TOKEN_THRESHOLD=512\nPREFILL_SCHEDULE_INTERVAL=4\n' > "$STATE_FILE"
+
+  export PREFILL_SCHEDULE_INTERVAL=8
+  parse_launcher_args --long-prefill-token-threshold 0
+  register_env_config_overrides
+  load_manager_state
+  assert_eq 0 "$LONG_PREFILL_TOKEN_THRESHOLD" "CLI prefill limit survives saved state"
+  assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Environment prefill interval survives saved state"
+  build_args 127.0.0.1
+  args=$(printf '%s ' "${VLLM_ARGS[@]}")
+  [[ "$args" == *' --long-prefill-token-threshold 0 '* ]]
+  [[ "$args" == *' --prefill-schedule-interval 8 '* ]]
+
+  parse_launcher_args --unset PREFILL_SCHEDULE_INTERVAL
+  load_manager_state
+  [[ ! -v PREFILL_SCHEDULE_INTERVAL ]]
+
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  load_manager_state
+  assert_eq 512 "$LONG_PREFILL_TOKEN_THRESHOLD" "Restored prefill limit without override"
+  assert_eq 4 "$PREFILL_SCHEDULE_INTERVAL" "Restored prefill interval without override"
+)
+
+(
   unset LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL
   menu_select() {
-    assert_eq "Advanced options" "$1" "Prefill settings menu"
-    assert_eq "Prefill scheduling: 128 tokens / 4 steps" "$3" "Prefill option"
-    printf '%s\n' "$3"
+    case "$1" in
+      "Advanced options")
+        assert_eq "Prefill scheduling: 128 tokens / 4 steps" "$3" "Prefill option"
+        printf '%s\n' "$3"
+        ;;
+      "KV precision") printf '%s\n' fp16 ;;
+      "Message type") printf '%s\n' text-only ;;
+      *) return 1 ;;
+    esac
   }
   prompt_default() {
     case "$1" in
       "Concurrent prefill token limit"*) printf '%s\n' 256 ;;
       "Prefill interval"*) printf '%s\n' 8 ;;
-      *) return 1 ;;
+      *) printf '%s\n' "$2" ;;
     esac
   }
   advanced_parameter_menu
   assert_eq 256 "$LONG_PREFILL_TOKEN_THRESHOLD" "Edited prefill threshold"
   assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Edited prefill interval"
+
+  unset LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL
+  is_tty() { return 1; }
+  prompt_optional() { printf '%s\n' "$2"; }
+  edit_speculative_decode_menu() { :; }
+  save_manager_state() {
+    assert_eq 256 "$LONG_PREFILL_TOKEN_THRESHOLD" "Bulk editor saved prefill threshold"
+    assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Bulk editor saved prefill interval"
+  }
+  edit_runtime_parameters
+  assert_eq 256 "$LONG_PREFILL_TOKEN_THRESHOLD" "Bulk editor prefill threshold"
+  assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Bulk editor prefill interval"
 )
 
 echo "launcher_profile_schema_ok"

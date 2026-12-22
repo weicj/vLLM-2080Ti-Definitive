@@ -1601,9 +1601,21 @@ docker_profile_gpu_util() {
 
 load_manager_state() {
   [[ -f "$STATE_FILE" ]] || return 0
-  local launcher_state_version=1
+  local key launcher_state_version=1
+  local -A prefill_overrides=()
+  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL; do
+    config_key_has_override "$key" || continue
+    prefill_overrides["$key"]=${!key-}
+  done
   # shellcheck disable=SC1090
   source "$STATE_FILE" || return
+  for key in "${!prefill_overrides[@]}"; do
+    if config_key_has_explicit_value "$key"; then
+      printf -v "$key" '%s' "${prefill_overrides[$key]}"
+    else
+      unset "$key"
+    fi
+  done
   if [[ "$launcher_state_version" == 1 &&
         "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 &&
         "${MM_IMAGE_LIMIT:-}" == 1 &&
@@ -3891,6 +3903,7 @@ edit_runtime_parameters() {
   GPU_UTIL=$(prompt_default "GPU memory utilization" "${GPU_UTIL:-$(default_gpu_util)}") || return 0
   MAX_BATCHED_TOKENS=$(prompt_default "Max batched tokens" "${MAX_BATCHED_TOKENS:-2048}") || return 0
   MAX_NUM_SEQS=$(prompt_default "Max concurrent sequences" "${MAX_NUM_SEQS:-1}") || return 0
+  edit_prefill_settings || return 1
   edit_speculative_decode_menu
 
   current_message_type=${MESSAGE_TYPE:-text-only}
