@@ -30,6 +30,11 @@ The example launches NVFP4 weights. For INT4, run `./build.sh` and select an INT
   --gpu-devices 0,1 --tp-size 2 --mode fast
 ```
 
+Disk KV caching (`KV_DISK_CACHE_DIR`) is rejected for Muse-Glimmer text and
+image routes on vLLM 0.34.0 because the OffloadingConnector `kv_both` role
+inflates the multimodal encoder budget and causes startup OOM.
+See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324).
+
 Measured on v0.3.7-post1 with synthetic text continuation at the listed concurrency and prefix caching disabled. Input/output lengths are per request, and throughput is aggregate tok/s. Startup KV capacity comes from the engine allocation and admission check.
 
 [Benchmark method and historical results](../../../docs/muse-glimmer-benchmarks.md)

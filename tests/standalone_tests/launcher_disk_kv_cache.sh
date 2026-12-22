@@ -112,6 +112,22 @@ PYTHONHASHSEED=0
 validate_disk_kv_cache_config
 unset PYTHONHASHSEED
 
+MODEL_FAMILY=muse_glimmer
+LANGUAGE_MODEL_ONLY=0
+if error=$(validate_disk_kv_cache_config 2>&1); then
+  echo "Muse-Glimmer text and image route unexpectedly accepted disk KV" >&2
+  exit 1
+fi
+[[ "$error" == *"Muse-Glimmer text and image routes"* &&
+   "$error" == *"vllm-project/vllm#76843"* ]] || {
+  echo "Muse disk KV rejection message is missing context" >&2
+  exit 1
+}
+LANGUAGE_MODEL_ONLY=1
+validate_disk_kv_cache_config
+unset LANGUAGE_MODEL_ONLY
+MODEL_FAMILY=qwen35
+
 save_manager_state() { :; }
 menu_select() { printf 'enabled\n'; }
 prompt_default() { printf '%s\n' "$2"; }
@@ -119,6 +135,16 @@ KV_DISK_CACHE_DIR=/mnt/nvme/kv-cache
 KV_DISK_CPU_BYTES=4294967296
 edit_disk_kv_cache_menu
 [[ "$KV_DISK_CACHE_DIR" == /mnt/nvme/kv-cache ]]
+
+MODEL_FAMILY=muse_glimmer
+LANGUAGE_MODEL_ONLY=0
+if edit_disk_kv_cache_menu 2>/dev/null; then
+  echo "Muse-Glimmer disk KV menu unexpectedly accepted" >&2
+  exit 1
+fi
+[[ "$KV_DISK_CACHE_DIR" == /mnt/nvme/kv-cache ]]
+unset LANGUAGE_MODEL_ONLY
+MODEL_FAMILY=qwen35
 
 prompt_default() {
   case "$1" in
