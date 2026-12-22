@@ -16,7 +16,7 @@ INT4 language projections use Humming W4A8 with dynamic per-token INT8 activatio
 | [dflash2-nvfp4kv-1x600K-text-image.env](nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | NVFP4 | NVFP4 | 1 × 600,000 | 665,786 | 1,201.01 / 177.64 | 1,113.07 / 187.22 |
 | [dflash2-nvfp4kv-2x260K-text-image.env](nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | NVFP4 | NVFP4 | 2 × 260,000 | 605,215 | 1,184.72 / 359.43 | 1,072.79 / 339.52 |
 | [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) | INT4 group32 | 1 × 900,000 | 965,414 | 1,342.50 / 141.79 | 1,274.84 / 91.56 |
-| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | 2 × 360,000 | 769,909 | 1,346.57 / 259.95 | 1,259.09 / 136.53 |
+| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | 2 × 360,000 | 769,909 | 1,166.51 / 237.53 | 1,103.17 / 137.87 |
 
 ## Launch
 
