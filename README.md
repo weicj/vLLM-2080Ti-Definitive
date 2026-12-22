@@ -104,12 +104,12 @@ Values are prefill / decode. [2 × T10 profiles](profiles/2xT10/muse15-30b/READM
 | 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,219 / 188 | 1,145 / 191 |
 | 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 1,201 / 178 | 1,113 / 187 |
 | 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 1,185 / 359 | 1,073 / 340 |
-| 2 × T10 | INT4 | INT4 group32 | **1 × 900K** | 1 | 1,167 / 146 | 1,097 / 93 |
-| 2 × T10 | INT4 | INT4 group32 | **2 × 360K** | 2 | 1,162 / 260 | 964 / 138 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | **1 × 900K** | 1 | 1,342 / 142 | 1,275 / 92 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | **2 × 360K** | 2 | 1,167 / 238 | 1,103 / 138 |
 | 4 × T10 | NVFP4 | NVFP4 | **2 × 1,048K** | 2 | 1,394 / 349 | 1,313 / 338 |
 | 4 × T10 | NVFP4 | NVFP4 | **4 × 500K** | 4 | 1,465 / 570 | 1,388 / 550 |
 
-· **Runtime** · Post1 measurements use the default vLLM 0.34.0 and CUDA 13.0 image, Launcher fast mode, Humming for Muse NVFP4 linear layers, FlashInfer FA2 for NVFP4 KV, and decode CUDA Graphs.
+· **Runtime** · Both weight formats use the default vLLM 0.34.0 and CUDA 13.0 image, Launcher fast mode, and decode CUDA Graphs. The NVFP4 rows use post1 measurements with Humming W4A16/W4A4 and FlashInfer FA2 for NVFP4 KV. The INT4 rows use Humming W4A8 with dynamic per-token INT8 activations.
 
 · **KV and inputs** · All Muse profiles support text and images. The table uses text requests. NVFP4 rows use the target KV type shown in the table. INT4 rows use group32 INT4 KV for global attention and FP16 KV for sliding-window layers, with FlashInfer prefill staging where configured.
 
