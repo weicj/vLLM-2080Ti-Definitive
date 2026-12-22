@@ -6,13 +6,13 @@
 
 ## Post1 测试口径
 
-当前 Profile 表格使用 2026 年 12 月 21 日在 Superserver 上通过 `./build.sh` 构建的统一默认镜像，版本为 vLLM 0.34.0、CUDA 13.0 和 FlashInfer 0.7.3。TP2 使用 T10 8、9，TP4 使用同一 PCIe 交换芯片下的 T10 10–13。容器内可见的 GPU 和实际推理进程占用的 GPU 均核对了 UUID。每档使用官方权重和配套草稿、DFlash2/7、固定显存 KV 池和解码 CUDA Graph，测速关闭前缀缓存。
+原 post1 实测使用 2026 年 12 月 21 日在 Superserver 上通过 `./build.sh` 构建的统一默认镜像，版本为 vLLM 0.34.0、CUDA 13.0 和 FlashInfer 0.7.3。TP2 使用 T10 8、9，TP4 使用同一 PCIe 交换芯片下的 T10 10–13。容器内可见的 GPU 和实际推理进程占用的 GPU 均核对了 UUID。每档使用官方权重和配套草稿、DFlash2/7、固定显存 KV 池和解码 CUDA Graph，测速关闭前缀缓存。
 
 4K/128 在预热后测三轮，32K/512 测一轮。每条请求使用不同前缀，检查合成续写的实际 token。Prefill 为输入 token 总数除以从发送首条请求到所有请求各收到首个 token 的时间。单路 decode 统计首批输出之后的吞吐。并发 decode 统计所有请求重叠的解码区间，两端各裁去区间的 10%，每端最多 250 ms。图像检查在各档标称并发下同时发送不同颜色的图片。
 
 四卡档的上下文以启动分配和并发准入核定，吞吐和内容检查覆盖表格中的输入长度。INT4 全局 attention 的 FlashInfer prefill 路径每次最多暂存 65,536 个 KV token（按页取整的批内合计）。更大的批次及解码复用打包 KV 的 Triton 路径。将原单路和双路 INT4 KV 预算分别降至每卡 2,048 MiB 和 1,792 MiB，为暂存缓冲留出空间，滑窗 attention 的 FlashInfer workspace 使用运行时默认值。 分块或 KV 预算超出这些实测配置时，INT4 全局层继续使用 Triton。
 
-> 以下保留旧版和早期 post1 测量。历史表格里的 profile 名称、批预算和吞吐均对应当时的运行配置。
+> 历史对照保留当时的 profile 和测试设置。INT4 一节包含 W4A8 复测。
 
 ## 2xT10 · NVFP4
 
@@ -130,12 +130,19 @@ decode 都包含思考 token。Python 三轮都达到输出上限，散文三轮
 
 ## 2xT10 · INT4
 
-INT4 权重保留全局 attention 的 group32 INT4 KV 路径，滑窗 attention 使用 FP16 KV。符合条件的 prefill batch 会先将相关页面暂存为 FP16，再交给 FlashInfer。长上下文和 decode 继续使用 Triton 路径。
+INT4 语言投影在 prefill 和 decode 都使用 Humming W4A8，激活按 token 动态量化为 INT8。GEMM 使用打包的 4-bit 权重和整数中点，通过分组补偿保留 checkpoint 的小数偏移。INT4 权重保留全局 attention 的 group32 INT4 KV 路径，滑窗 attention 使用 FP16 KV。符合条件的 prefill batch 会先将相关页面暂存为 FP16，再交给 FlashInfer。长上下文和 decode 继续使用 Triton 路径。
 
 | Profile | 上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,167 / 146 | 1,097 / 93 |
-| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,162 / 260 | 964 / 138 |
+| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,342 / 142 | 1,275 / 92 |
+| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,347 / 260 | 1,259 / 137 |
+
+每档用同一对 T10 对照 W4A16 和 W4A8，使用相同的 INT4 权重、DFlash2/7 草稿、INT4/FP16 混合目标 KV、1,024-token 批预算、512-token 并发 prefill 上限和 1 步预填充间隔。900K 档用 8、9 号卡，双路 360K 档用 12、13 号卡。两档均通过图像和逐 token 续写校验。上下文上限依照启动并发准入和分配的 KV 池，吞吐按表中输入长度实测。
+
+| Profile | 4K/128 W4A16 → W4A8 | 32K/512 W4A16 → W4A8 |
+| --- | ---: | ---: |
+| 1 × 900K | 1,156.87 / 146.98 → 1,342.50 / 141.79 | 1,096.49 / 94.25 → 1,274.84 / 91.56 |
+| 2 × 360K | 1,156.95 / 262.12 → 1,346.57 / 259.95 | 1,077.45 / 137.92 → 1,259.09 / 136.53 |
 
 ## 4xT10 · NVFP4
 

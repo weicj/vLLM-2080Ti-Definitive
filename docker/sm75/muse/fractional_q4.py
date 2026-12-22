@@ -6,14 +6,19 @@ The Muse-Glimmer 1.5 INT4 export stores uint4 codes in a byte-oriented
 low-nibble-even layout, with fp16 scales and fractional offsets for each
 256-element group.  Humming uses the same affine formulation, but expects
 int32-packed codes.  This module performs only that storage conversion and
-leaves the dequantization and GEMM to the Humming SM75 kernels.
+uses Humming SM75 for W4A8 linear layers. A separate group correction
+preserves the checkpoint's fractional offsets.
 """
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from typing import Any
 
 import torch
+import triton
+import triton.language as tl
 from vllm.model_executor.layers.linear import LinearBase, UnquantizedLinearMethod
 from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
 from vllm.model_executor.layers.quantization.humming import (
@@ -21,6 +26,7 @@ from vllm.model_executor.layers.quantization.humming import (
     HummingLayerQuantizationConfig,
     HummingLinearMethod,
 )
+from vllm.model_executor.layers.quantization.utils.humming.linear import get_live_param
 from vllm.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
@@ -97,6 +103,106 @@ class MuseFractionalEmbeddingMethod(QuantizeMethodBase):
         raise RuntimeError("MuseFractionalEmbeddingMethod.apply is not used")
 
 
+@triton.jit
+def _quantize_and_sum(
+    inputs,
+    codes,
+    scales,
+    group_sums,
+    WIDTH: tl.constexpr,
+    NUM_GROUPS: tl.constexpr,
+    PADDED_GROUPS: tl.constexpr,
+    GROUP_SIZE: tl.constexpr,
+):
+    row = tl.program_id(0)
+    groups = tl.arange(0, PADDED_GROUPS)
+    columns = groups[:, None] * GROUP_SIZE + tl.arange(0, GROUP_SIZE)[None, :]
+    mask = groups[:, None] < NUM_GROUPS
+    values = tl.load(inputs + row * WIDTH + columns, mask, other=0).to(tl.float32)
+    amax = tl.max(tl.max(tl.abs(values), 1), 0)
+    # Match the recipe's FP16 token scale before rounding the INT8 codes.
+    scale = tl.maximum(amax / 127.0, 2.0**-24).to(tl.float16).to(tl.float32)
+    integers = tl.extra.cuda.libdevice.rint(values / scale).to(tl.int32)
+    integers = tl.minimum(tl.maximum(integers, -127), 127)
+    tl.store(codes + row * WIDTH + columns, integers.to(tl.int8), mask)
+    tl.store(scales + row, scale)
+    sums = tl.sum(integers, 1).to(tl.float32) * scale
+    tl.store(group_sums + row * NUM_GROUPS + groups, sums, groups < NUM_GROUPS)
+
+
+class MuseW4A8LinearMethod(HummingLinearMethod):
+    """Dynamic INT8 activation with the original fractional Q4 weight grid."""
+
+    def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+        if layer.is_fallback:
+            raise RuntimeError("Muse W4A8 selected an unquantized linear fallback")
+
+        # The loader negates the checkpoint offset for Humming's subtraction.
+        # Decompose (q - zp) * scale into (q - 8) * scale and (8 - zp) * scale.
+        correction = (8 - layer.zero_point.float()) * layer.weight_scale.float()
+        layer.register_buffer("fractional_correction", correction.to(layer.param_dtype))
+        output_size, num_groups = correction.shape
+        # Eight uint4 zero points of 8 packed into a signed int32.
+        packed_zero_point = 0x88888888 - (1 << 32)
+        layer.zero_point.data = torch.full(
+            (output_size // 8, num_groups),
+            packed_zero_point,
+            dtype=torch.int32,
+            device=correction.device,
+        )
+        self.weight_schema = replace(self.weight_schema, is_fp_zero_point=False)
+        super().process_weights_after_loading(layer)
+        if self.layer_config.a_dtype != _hm.dtypes.int8:
+            raise RuntimeError(f"Expected Humming INT8, got {self.layer_config.a_dtype}")
+        # INT8 MMA accumulates in INT32 even when FP16 accumulation is
+        # requested for other Humming linear layers.
+        compute_config = json.loads(self.compute_config)
+        compute_config["use_f16_accum"] = False
+        self.compute_config = json.dumps(compute_config)
+
+    def apply(
+        self,
+        layer: torch.nn.Module,
+        x: torch.Tensor,
+        bias: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        inputs = x.reshape(-1, x.size(-1)).contiguous()
+        rows, width = inputs.shape
+        if rows == 0:
+            return x.new_empty((*x.shape[:-1], layer.output_partition_sizes_sum))
+
+        group_size = self.weight_schema.weight_scale_group_size
+        num_groups = width // group_size
+        codes = torch.empty_like(inputs, dtype=torch.int8)
+        scales = torch.empty((rows, 1), dtype=torch.float32, device=x.device)
+        group_sums = torch.empty((rows, num_groups), dtype=x.dtype, device=x.device)
+        _quantize_and_sum[(rows,)](
+            inputs,
+            codes,
+            scales,
+            group_sums,
+            width,
+            num_groups,
+            triton.next_power_of_2(num_groups),
+            group_size,
+            num_warps=4,
+            enable_fp_fusion=False,
+        )
+        result = _hm.humming_forward(
+            self.layer_config,
+            inputs=codes,
+            input_scale=scales,
+            weight=layer.weight,
+            weight_scale=layer.weight_scale,
+            zero_point=layer.zero_point,
+            bias=get_live_param(layer, "bias" if bias is not None else "zero_bias"),
+            locks=self.locks,
+            compute_config=self.compute_config,
+        )
+        result = torch.addmm(result, group_sums, layer.fractional_correction.T)
+        return result.view(*x.shape[:-1], result.size(-1))
+
+
 class MuseGlimmerFractionalQ4Config(HummingConfig):
     """Quantization config for Muse-Glimmer-1.5-30B-INT4."""
 
@@ -106,8 +212,7 @@ class MuseGlimmerFractionalQ4Config(HummingConfig):
 
     @classmethod
     def get_supported_act_dtypes(cls) -> list[torch.dtype]:
-        # Fractional zero points are not accepted by Humming's INT8 input
-        # path on SM75.  FP16 is the exact supported activation path.
+        # The surrounding model runs in FP16. Quantized linear inputs use INT8.
         return [torch.float16]
 
     @classmethod
@@ -132,10 +237,10 @@ class MuseGlimmerFractionalQ4Config(HummingConfig):
 
     @staticmethod
     def _input_schema():
-        # The checkpoint QAT recipe records dynamic INT8 activations.  Humming
-        # rejects fractional zero points with that operand type on SM75, so use
-        # the exact FP16-weight path until an SM75-compatible INT8 kernel exists.
-        return _hm.HummingInputSchema(a_dtype=_hm.dtypes.float16)
+        return _hm.HummingInputSchema(
+            a_dtype=_hm.dtypes.int8,
+            input_quant_mode=_hm.InputQuantizationMode.DynamicToken,
+        )
 
     @staticmethod
     def _language_schema(group_size: int):
@@ -185,10 +290,11 @@ class MuseGlimmerFractionalQ4Config(HummingConfig):
         if isinstance(layer, (LinearBase, ParallelLMHead)):
             partition_size = getattr(layer, "input_size_per_partition", layer.input_size)
             group_size = 256 if partition_size % 256 == 0 else 128
-            return HummingLinearMethod(
+            return MuseW4A8LinearMethod(
                 HummingLayerQuantizationConfig(
                     weight_schema=self._language_schema(group_size),
                     input_schema=self._input_schema(),
+                    allow_input_schema_fallback=False,
                 )
             )
         return None

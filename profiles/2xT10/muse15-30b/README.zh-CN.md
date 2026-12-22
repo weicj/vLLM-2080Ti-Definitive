@@ -8,15 +8,15 @@
 
 使用 2 张 16 GiB T10、TP2，支持图文。所有档均使用 DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。
 
-INT4 档的全局层保留 INT4 group32 KV，符合条件的 prefill 通过 FP16 临时页交给 FlashInfer，长上下文和解码使用 Triton。滑窗层使用 FP16 KV。
+INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NVFP4 继续使用 W4A16。INT4 档的全局层保留 INT4 group32 KV，符合条件的 prefill 通过 FP16 临时页交给 FlashInfer，长上下文和解码使用 Triton。滑窗层使用 FP16 KV。
 
 | Profile | 权重 | 主模型 KV | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-1x320K-text-image.env](nvfp4/dflash2-fp8kv-1x320K-text-image.env) | NVFP4 | FP8 | 1 × 320,000 | 383,988 | 1,218.92 / 187.99 | 1,145.31 / 191.48 |
 | [dflash2-nvfp4kv-1x600K-text-image.env](nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | NVFP4 | NVFP4 | 1 × 600,000 | 665,786 | 1,201.01 / 177.64 | 1,113.07 / 187.22 |
 | [dflash2-nvfp4kv-2x260K-text-image.env](nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | NVFP4 | NVFP4 | 2 × 260,000 | 605,215 | 1,184.72 / 359.43 | 1,072.79 / 339.52 |
-| [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 | INT4 group32 | 1 × 900,000 | 965,414 | 1,167.20 / 145.76 | 1,096.63 / 93.34 |
-| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 | INT4 group32 | 2 × 360,000 | 769,909 | 1,161.76 / 259.75 | 964.04 / 137.89 |
+| [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) | INT4 group32 | 1 × 900,000 | 965,414 | 1,342.50 / 141.79 | 1,274.84 / 91.56 |
+| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | 2 × 360,000 | 769,909 | 1,346.57 / 259.95 | 1,259.09 / 136.53 |
 
 ## 启动
 
@@ -30,6 +30,6 @@ INT4 档的全局层保留 INT4 group32 KV，符合条件的 prefill 通过 FP16
   --gpu-devices 0,1 --tp-size 2 --mode fast
 ```
 
-v0.3.7-post1，以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
+NVFP4 数据来自 v0.3.7-post1，INT4 数据来自本仓库构建的 W4A8 运行时。两者均以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。
 
 [测试方法与历史数据](../../../docs/muse-glimmer-benchmarks.zh-CN.md)

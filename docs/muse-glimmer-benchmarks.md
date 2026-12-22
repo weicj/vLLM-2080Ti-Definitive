@@ -6,13 +6,13 @@ The model guides list the current presets and throughput. This reference documen
 
 ## Post1 benchmark method
 
-The current profile tables use the unified default image built on Superserver on 2026-12-21 with `./build.sh`, vLLM 0.34.0, CUDA 13.0 and FlashInfer 0.7.3. The launcher used T10s 8 and 9 for TP2 and T10s 10–13 for TP4. The four-card set shares a PCIe switch. GPU UUIDs were checked in the container and against the worker processes. Runs used the official checkpoint and assistant, DFlash2/7, a fixed GPU KV pool, decode CUDA Graphs, and disabled prefix caching.
+The original post1 measurements use the unified default image built on Superserver on 2026-12-21 with `./build.sh`, vLLM 0.34.0, CUDA 13.0 and FlashInfer 0.7.3. The launcher used T10s 8 and 9 for TP2 and T10s 10–13 for TP4. The four-card set shares a PCIe switch. GPU UUIDs were checked in the container and against the worker processes. Runs used the official checkpoint and assistant, DFlash2/7, a fixed GPU KV pool, decode CUDA Graphs, and disabled prefix caching.
 
 The 4K/128 result is the median of three runs after warm-up. The 32K/512 result is one measured run. Each request uses a distinct prefix and checks the emitted continuation tokens. Prefill divides total input tokens by time from first dispatch to the last first-token response. Single-stream decode starts after the first output batch. Concurrent decode uses the overlapping interval and trims 10% up to 250 ms at each end. Image checks submit different colors at the profile's full concurrency.
 
 The four-card context limits are backed by startup allocation and the concurrency admission check. Throughput and output checks cover the input lengths in the tables. For INT4 global attention, the FlashInfer prefill path stages up to 65,536 KV tokens per batch after page rounding. Larger batches and decode use Triton over the packed cache. The INT4 profiles reserve 2,048 MiB and 1,792 MiB of KV per GPU for one and two streams respectively, leaving room for staging alongside the default FlashInfer workspace used by the sliding layers. Larger batch or KV budgets use Triton for the INT4 global layers.
 
-> The following sections retain v0.3.7 and early post1 measurements. Their profile names, batch sizes and throughput describe the configurations tested at the time.
+> The historical comparisons retain their original profiles and test settings. The INT4 section includes the W4A8 retest.
 
 ## 2xT10 · NVFP4
 
@@ -146,12 +146,19 @@ Run `./build.sh` at the repository root to build the post1 Muse decode kernels. 
 
 ## 2xT10 · INT4
 
-INT4 weights retain the group32 INT4 KV global-attention path and FP16 KV sliding-window path. Eligible prefill batches stage the referenced pages in FP16 for FlashInfer. Long contexts and decode keep the Triton path.
+INT4 uses Humming W4A8 for quantized language projections in prefill and decode. Activations use a dynamic INT8 scale per token. The GEMM uses the packed 4-bit codes with an integer midpoint and a group correction preserves the checkpoint's fractional offsets. INT4 weights retain the group32 INT4 KV global-attention path and FP16 KV sliding-window path. Eligible prefill batches stage the referenced pages in FP16 for FlashInfer. Long contexts and decode keep the Triton path.
 
 | Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,167 / 146 | 1,097 / 93 |
-| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,162 / 260 | 964 / 138 |
+| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,342 / 142 | 1,275 / 92 |
+| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,347 / 260 | 1,259 / 137 |
+
+Each W4A16 → W4A8 pair used the same two T10s and the same INT4 checkpoint, DFlash2/7 assistant, mixed INT4/FP16 target KV, 1,024-token batch budget, 512-token concurrent prefill cap, and one-step prefill interval. The 900K runs used GPUs 8 and 9. The 2 × 360K runs used GPUs 12 and 13. Both pairs passed the image and exact continuation checks. The context limits come from startup admission and the allocated KV pool. The throughput tests use the input lengths in the table.
+
+| Profile | 4K/128 W4A16 → W4A8 | 32K/512 W4A16 → W4A8 |
+| --- | ---: | ---: |
+| 1 × 900K | 1,156.87 / 146.98 → 1,342.50 / 141.79 | 1,096.49 / 94.25 → 1,274.84 / 91.56 |
+| 2 × 360K | 1,156.95 / 262.12 → 1,346.57 / 259.95 | 1,077.45 / 137.92 → 1,259.09 / 136.53 |
 
 ## 4xT10 · NVFP4
 
