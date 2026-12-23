@@ -122,14 +122,28 @@ muse_runtime_options() {
   fi
   if muse_nvfp4_flashinfer_selected; then
     MUSE_RUNTIME_OPTIONS+=(--env VLLM_MUSE_NVFP4_FLASHINFER=1)
+    if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+      MUSE_RUNTIME_OPTIONS+=(--env VLLM_FLASHINFER_WORKSPACE_BUFFER_SIZE=67108864)
+    fi
   fi
+  if [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${MUSE_PARALLEL:-}" == tp2pp2 &&
+        -n "${MUSE_PP_LAYER_PARTITION:-}" ]]; then
+    MUSE_RUNTIME_OPTIONS+=(--env "VLLM_PP_LAYER_PARTITION=$MUSE_PP_LAYER_PARTITION")
+  fi
+}
+
+muse_nvfp4_parallel_supported() {
+  case "${TP_SIZE:-1}:${PP_SIZE:-1}" in
+    2:1|4:1) return 0 ;;
+    2:2) [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]] ;;
+    *) return 1 ;;
+  esac
 }
 
 muse_nvfp4_flashinfer_selected() {
   [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${MODEL_VARIANT:-}" == nvfp4 &&
-     "${QUANTIZATION:-}" == modelopt_mixed && "${KV_CACHE_DTYPE:-}" == nvfp4 &&
-     "${PP_SIZE:-1}" == 1 ]] &&
-    { [[ "${TP_SIZE:-1}" == 4 ]] || muse_fast_runtime_selected; }
+     "${QUANTIZATION:-}" == modelopt_mixed && "${KV_CACHE_DTYPE:-}" == nvfp4 ]] &&
+    muse_nvfp4_parallel_supported
 }
 
 muse_nvfp4_humming_selected() {

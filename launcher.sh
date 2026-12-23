@@ -912,6 +912,8 @@ ROUTE_PROFILE_KEYS=(
   QUANTIZATION
   KV_CACHE_DTYPE
   KV_CACHE_MIB
+  MUSE_PARALLEL
+  MUSE_PP_LAYER_PARTITION
   NEMO_KV_GPU_MIB
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
@@ -941,6 +943,8 @@ PROFILE_RESET_KEYS=(
   QUANTIZATION
   KV_CACHE_DTYPE
   KV_CACHE_MIB
+  MUSE_PARALLEL
+  MUSE_PP_LAYER_PARTITION
   NEMO_KV_GPU_MIB
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
@@ -1292,7 +1296,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
+MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -1484,6 +1488,15 @@ resolve_profile_file() {
     "$PROFILE_DIR"/2xT10/muse15-30b/*/dflash7-*)
       renamed="${file%/*}/dflash2-${file##*/dflash7-}"
       ;;
+    */4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image)
+      renamed="${file%/*}/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env"
+      ;;
+    */4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image)
+      renamed="${file%/*}/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
+      ;;
+    */4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image|*/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-*)
+      renamed="${file%/*}/tp4/${file##*/}"
+      ;;
     "$PROFILE_DIR"/2x2080Ti/qwen27b/*|"$PROFILE_DIR"/2xT10/qwen27b/*|"$PROFILE_DIR"/4xT10/qwen27b/*)
       renamed=${file#"$PROFILE_DIR"/}
       renamed="$PROFILE_DIR/${renamed/\/qwen27b\//\/qwen38-27b\/}"
@@ -1626,6 +1639,12 @@ load_manager_state() {
 }
 
 save_manager_state() {
+  local saved_tp_size=${TP_SIZE:-} saved_pp_size=${PP_SIZE:-}
+  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+    # Other profiles should fall back to the selected GPU count after a restart.
+    saved_tp_size=""
+    saved_pp_size=""
+  fi
   mkdir -p "$LOG_DIR"
   {
     printf 'launcher_state_version=2\n'
@@ -1637,10 +1656,12 @@ save_manager_state() {
     printf 'MODEL_VARIANT=%q\n' "${MODEL_VARIANT:-}"
     printf 'SERVED_NAME=%q\n' "${SERVED_NAME:-}"
     printf 'GPU_DEVICES=%q\n' "${GPU_DEVICES:-}"
-    printf 'TP_SIZE=%q\n' "${TP_SIZE:-}"
-    printf 'PP_SIZE=%q\n' "${PP_SIZE:-}"
+    printf 'TP_SIZE=%q\n' "$saved_tp_size"
+    printf 'PP_SIZE=%q\n' "$saved_pp_size"
     printf 'QUANTIZATION=%q\n' "${QUANTIZATION:-}"
     printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
+    printf 'MUSE_PARALLEL=%q\n' "${MUSE_PARALLEL:-}"
+    printf 'MUSE_PP_LAYER_PARTITION=%q\n' "${MUSE_PP_LAYER_PARTITION:-}"
     printf 'NEMO_KV_GPU_MIB=%q\n' "${NEMO_KV_GPU_MIB:-}"
     printf 'NEMO_PARALLEL=%q\n' "${NEMO_PARALLEL:-}"
     printf 'NEMO_PP_LAYER_PARTITION=%q\n' "${NEMO_PP_LAYER_PARTITION:-}"
@@ -2065,6 +2086,7 @@ current_prefix_cache_label() {
     printf 'disabled'
   elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]] ||
        [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]] ||
+       [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${MUSE_PARALLEL:-}" == tp2pp2 ]] ||
        [[ "${MODEL_FAMILY:-}" == nemochonk && "${PP_SIZE:-1}" == 4 ]]; then
     # Keep prefix caching opt-in on these routes. The menu records an
     # explicit zero for DISABLE_PREFIX_CACHING when the user enables it.
@@ -2450,7 +2472,15 @@ confirm_gpu_rank_order() {
 
 configure_gpu_parallel_layout() {
   local selected_devices=$1
-  select_tp_pp_layout "$selected_devices" || return 1
+  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+    if [[ "$(gpu_device_count "$selected_devices")" != 4 ]]; then
+      echo "ERROR: This Muse TP2 x PP2 profile requires four GPUs." >&2
+      return 1
+    fi
+    local TP_SIZE=2 PP_SIZE=2
+  else
+    select_tp_pp_layout "$selected_devices" || return 1
+  fi
   confirm_gpu_rank_order "$selected_devices" || return 1
 }
 
@@ -2518,6 +2548,8 @@ profile_summary() {
     QUANTIZATION
     KV_CACHE_DTYPE
     KV_CACHE_MIB
+    MUSE_PARALLEL
+    MUSE_PP_LAYER_PARTITION
     NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
     DECODE_CONTEXT_PARALLEL_SIZE
@@ -3442,9 +3474,14 @@ select_gpu_devices_menu() {
 }
 
 select_weight_dir() {
-  local selected draft_model
+  local selected draft_model selected_family
   selected=$(select_model_path target "Target model checkpoint directory" "${MODEL_DIR:-}" 1) || return 0
-  MODEL_FAMILY=$(guess_model_family "$selected")
+  selected_family=$(guess_model_family "$selected")
+  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 && "$selected_family" != muse_glimmer ]]; then
+    unset PROFILE PROFILE_FILE SPECULATIVE_MODEL
+    reset_route_profile_fields
+  fi
+  MODEL_FAMILY=$selected_family
   if [[ "$MODEL_FAMILY" != qwen4_moe ]]; then
     unset QWEN4_MOE_TOP_K QWEN4_MOE_NORM_CALIBRATION
   fi
@@ -3555,6 +3592,8 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" MODEL_VARIANT "${MODEL_VARIANT:-}"
   write_profile_entry "$target_file.tmp" QUANTIZATION "${QUANTIZATION:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_MIB "${KV_CACHE_MIB:-}"
+  write_profile_entry "$target_file.tmp" MUSE_PARALLEL "${MUSE_PARALLEL:-}"
+  write_profile_entry "$target_file.tmp" MUSE_PP_LAYER_PARTITION "${MUSE_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" NEMO_PARALLEL "${NEMO_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" NEMO_PP_LAYER_PARTITION "${NEMO_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
@@ -3780,6 +3819,7 @@ select_profile_preset() {
         ;;
       "Clear profile")
         PROFILE=""
+        unset MUSE_PARALLEL MUSE_PP_LAYER_PARTITION
         save_manager_state
         ;;
       "Show profile list")
@@ -6865,6 +6905,27 @@ prepare_runtime_defaults() {
   SERVED_NAME=${SERVED_NAME:-$(basename "$MODEL_DIR")}
   TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
   GPU_DEVICES=${GPU_DEVICES:-$(detect_default_gpu_devices)}
+  if [[ -n "${MUSE_PARALLEL:-}" ]]; then
+    if [[ "$MODEL_FAMILY" != muse_glimmer || "$MUSE_PARALLEL" != tp2pp2 ]]; then
+      die "MUSE_PARALLEL must be tp2pp2 for Muse-Glimmer."
+      return 1
+    fi
+    if { config_key_has_explicit_value TP_SIZE && [[ "$TP_SIZE" != 2 ]]; } ||
+       { config_key_has_explicit_value PP_SIZE && [[ "$PP_SIZE" != 2 ]]; }; then
+      die "This Muse profile requires TP_SIZE=2 and PP_SIZE=2."
+      return 1
+    fi
+    TP_SIZE=2
+    PP_SIZE=2
+  fi
+  if [[ -n "${MUSE_PP_LAYER_PARTITION:-}" ]]; then
+    if [[ "${MUSE_PARALLEL:-}" != tp2pp2 ||
+          ! "$MUSE_PP_LAYER_PARTITION" =~ ^([1-9][0-9]?),([1-9][0-9]?)$ ]] ||
+       (( BASH_REMATCH[1] + BASH_REMATCH[2] != 52 )); then
+      echo "ERROR: MUSE_PP_LAYER_PARTITION requires two positive layer counts totaling 52 on Muse TP2 x PP2." >&2
+      return 1
+    fi
+  fi
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then
     case "${NEMO_PARALLEL:-}" in
       tp4) TP_SIZE=4; PP_SIZE=1 ;;
@@ -6963,11 +7024,11 @@ prepare_runtime_defaults() {
   fi
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" == muse_glimmer ]]; then
     if [[ "$QUANTIZATION" != modelopt_mixed || "$MODE" != fast ||
-          ( "$TP_SIZE" != 2 && "$TP_SIZE" != 4 ) || "${PP_SIZE:-1}" != 1 ||
           "$(effective_speculative_method)" != dflash ||
           "$(effective_speculative_tokens)" != 7 ]] ||
-       ! is_on_sm75_gpu_set || ! is_dflash2_draft "$(effective_speculative_model)"; then
-      echo "ERROR: Muse NVFP4 KV requires SM75 TP2 or TP4, PP1, fast mode and DFlash2 n=7." >&2
+       ! muse_nvfp4_parallel_supported || ! is_on_sm75_gpu_set ||
+       ! is_dflash2_draft "$(effective_speculative_model)"; then
+      echo "ERROR: Muse NVFP4 KV requires SM75 TP2 x PP1, TP4 x PP1, or a Muse TP2 x PP2 route, with fast mode and DFlash2 n=7." >&2
       return 1
     fi
   fi
@@ -7143,6 +7204,9 @@ start_configured_service() {
     pause_enter
     return 0
   fi
+  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+    local TP_SIZE=${TP_SIZE:-} PP_SIZE=${PP_SIZE:-}
+  fi
 
   if ! prepare_runtime_defaults; then
     pause_enter
@@ -7207,6 +7271,10 @@ main_menu_item_text() {
       gpu_devices=${GPU_DEVICES:-$(detect_default_gpu_devices)}
       tp_size=${TP_SIZE:-$(gpu_device_count "$gpu_devices")}
       pp_size=${PP_SIZE:-1}
+      if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+        tp_size=2
+        pp_size=2
+      fi
       printf '3. GPU/TP/PP:       %s / TP%s x PP%s' \
         "$(menu_value "$gpu_devices")" "$tp_size" "$pp_size"
       ;;

@@ -1,0 +1,100 @@
+--- a/vllm/model_executor/models/muse_glimmer.py
++++ b/vllm/model_executor/models/muse_glimmer.py
+@@ -98,6 +98,7 @@
+
+ from .utils import (
+     AutoWeightsLoader,
++    PPMissingLayer,
+     WeightsMapper,
+     extract_layer_index,
+     make_empty_intermediate_tensors_factory,
+@@ -1068,6 +1069,8 @@
+
+ @support_torch_compile
+ class MuseGlimmerModel(nn.Module, EagleModelMixin):
++    supports_aux_hidden_states_over_pp = True
++
+     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
+         super().__init__()
+         config = _text_config(vllm_config.model_config.hf_config)
+@@ -1134,9 +1137,12 @@
+             assert intermediate_tensors is not None
+             hidden_states = intermediate_tensors["hidden_states"]
+             residual = intermediate_tensors["residual"]
+-        aux_hidden_states = self._maybe_add_hidden_state(
+-            [], self.start_layer, hidden_states, None
+-        )
++        remote_aux = self.collect_remote_aux_hidden_states(intermediate_tensors)
++        aux_hidden_states: list[torch.Tensor] = []
++        if get_pp_group().is_first_rank:
++            self._maybe_add_hidden_state(
++                aux_hidden_states, self.start_layer, hidden_states, None
++            )
+         for layer_idx, layer in enumerate(
+             islice(self.layers, self.start_layer, self.end_layer),
+             start=self.start_layer,
+@@ -1147,9 +1153,14 @@
+             )
+         if not get_pp_group().is_last_rank:
+             return IntermediateTensors(
+-                {"hidden_states": hidden_states, "residual": residual}
++                {
++                    "hidden_states": hidden_states,
++                    "residual": residual,
++                    **self.pack_local_aux_hidden_states(aux_hidden_states),
++                }
+             )
+         hidden_states = self.norm(hidden_states)
++        aux_hidden_states = remote_aux + aux_hidden_states
+         if len(aux_hidden_states) > 0:
+             return hidden_states, aux_hidden_states
+         return hidden_states
+@@ -1297,12 +1308,15 @@
+             self.vision_projection = None
+             self.perception_emb_norm = None
+
+-        self.lm_head = ParallelLMHead(
+-            text_config.vocab_size,
+-            text_config.hidden_size,
+-            quant_config=quant_config,
+-            prefix=maybe_prefix(prefix, "lm_head"),
+-        )
++        if get_pp_group().is_last_rank:
++            self.lm_head = ParallelLMHead(
++                text_config.vocab_size,
++                text_config.hidden_size,
++                quant_config=quant_config,
++                prefix=maybe_prefix(prefix, "lm_head"),
++            )
++        else:
++            self.lm_head = PPMissingLayer()
+         self.output_multiplier = text_config.output_multiplier
+         self.final_logit_softcapping = text_config.final_logit_softcapping
+         self.logits_processor = LogitsProcessor(text_config.vocab_size)
+--- a/vllm/v1/worker/gpu/spec_decode/eagle/eagle3_utils.py
++++ b/vllm/v1/worker/gpu/spec_decode/eagle/eagle3_utils.py
+@@ -7,7 +7,11 @@
+
+ from vllm.config import SpeculativeConfig
+ from vllm.logger import init_logger
+-from vllm.model_executor.models.interfaces import SupportsEagle3, supports_eagle3
++from vllm.model_executor.models.interfaces import (
++    EagleModelMixin,
++    SupportsEagle3,
++    supports_eagle3,
++)
+
+ logger = init_logger(__name__)
+
+@@ -41,7 +45,10 @@
+         parent_ref = model.get_language_model()
+     elif hasattr(model, "language_model"):
+         parent_ref = model.language_model
+-    return getattr(parent_ref, "model", None)
++    decoder = getattr(parent_ref, "model", None)
++    if decoder is None and isinstance(parent_ref, EagleModelMixin):
++        return parent_ref
++    return decoder
+
+
+ def verify_supports_aux_hidden_states_over_pp(model: nn.Module, method: str) -> None:

@@ -168,9 +168,66 @@ The 2 × 360K retest ran the images one at a time on the same GPUs. Each sample 
 
 ## 4xT10 · NVFP4
 
-The four-card routes use TP4 with NVFP4 KV. Both profiles support text and image inputs, DFlash2/7, FP16 draft KV and decode CUDA Graphs.
+The TP4 profiles support text and image inputs, NVFP4 KV, DFlash2/7, FP16 draft KV and decode CUDA Graphs.
 
 | Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
-| [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
+| [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
+| [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
+
+### TP2 × PP2
+
+The pipeline used Meta's NVFP4 target and NVFP4 DFlash2/7 assistant, Humming linear layers and FlashInfer FA2 for NVFP4 target KV. The vision encoder runs on the first stage and the draft on the final stage. The 26/26 runs used T10s 10–13, and model loading used 7.26 and 5.43 GiB per GPU on the two stages. The 30/22 run used T10s 6–9 and loaded 7.78 and 4.92 GiB per GPU. The configured per-request limit stays within the checkpoint's native 1,048,576 tokens.
+
+| Context setting | Measured requests | Layer split | KV MiB/GPU | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 × 1,048,576 | 1 | 26/26 | 5,120 | 2,466,104 | 1,552.18 / 161.51 | 1,995.81 / 165.18 |
+| 2 × 1,048,576 | 2 | 26/26 | 5,120 | 2,466,104 | 1,607.90 / 247.79 | 1,943.97 / 298.18 |
+| 4 × 800,000 | 4 | 26/26 | 7,168 | 3,390,127 | 1,761.84 / 441.89 | 2,031.40 / 480.39 |
+| 4 × 900,000 | 4 | 30/22 | 7,936 | 3,785,306 | 1,636.10 / 463.74 | 1,859.51 / 476.58 |
+
+The post2-based image used vLLM 0.34.0, CUDA 13.0, fast mode, `FULL_DECODE_ONLY` CUDA Graphs and FP16 draft KV. Prefix caching was off. The batch budget was 2,048 tokens, with a 512-token concurrent prefill cap every scheduler step. Throughput is the median of three warmed synthetic continuation runs in tok/s. Concurrent throughput is aggregate, with decode measured during the shared decode window.
+
+The shipped [4 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) and [8 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) profiles used Superserver T10s 6–9, a 1,024-token batch budget and the same post2-based image. The four-stream benchmark used a 256-token cap every scheduler step. All three runs per workload had a shared decode window and matching continuation tokens. The eight-stream profile used the launcher defaults of 128 tokens every four steps. One concurrent run had a shared decode window of 90.859 s and end-to-end completion throughput of 697.42 tok/s. Its prefill rate is estimated from 8 × 128 input tokens divided by the last request’s first-token offset. Both profiles passed image checks at their configured concurrency with zero KV preemptions. Context capacity comes from the allocated KV pool and startup admission check.
+
+| Layer split | KV MiB/GPU | Schedule (tokens / steps) | KV tokens | Input / output | Prefill / shared decode (tok/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32/20 | 8,960 | 256 / 1 | 4,412,983 | 4K/128 | 1,703.57 / 473.59 |
+| 32/20 | 8,960 | 256 / 1 | 4,412,983 | 32K/512 | 1,710.20 / 480.44 |
+| 31/21 | 8,544 | 128 / 4 | 4,039,238 | 128/8,096 | ≈610 / 710.11 |
+
+## 4xT10 · FP8
+
+Superserver used T10s 10–13, TP4 × PP1, fast mode, the same patched post2 image, DFlash2/7, FP16 draft KV, and FULL decode CUDA Graphs. Prefix caching was disabled. The batch budget was 1,024 tokens, and timing used `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. FP8 used the Firworks weights, Marlin W8A16, FP8 KV, and Meta's BF16 assistant. Target and draft loading used 12.68 GiB per GPU. The control used Meta's NVFP4 checkpoint, NVFP4 KV, and the matching NVFP4 assistant, using 7.94 GiB per GPU. [FP8 checkpoint](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+
+| Route | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: |
+| FP8 1 × 180K | 1,321.38 / 152.25 | 1,266.10 / 154.33 |
+| FP8 2 × 90K | 1,287.11 / 257.44 | 1,265.47 / 271.02 |
+| NVFP4 2 × 90K | 1,360.85 / 326.91 | 1,304.05 / 339.12 |
+
+We measured three synthetic continuation runs per length after warm-up and checked the emitted tokens. Dual-stream rates are aggregate tok/s, with decode measured during the shared decode window. Both FP8 benchmark configurations passed their image color checks. The TP4 2 × 90K row records a historical test.
+
+The single-request task checks used the Python LRU cache and Chinese autumn prose prompts, low reasoning effort, greedy sampling, and a 1,024-token output budget. Throughput is the median of three warmed runs and decode includes reasoning tokens. Acceptance uses pooled draft counters. All Python runs and all but one NVFP4 prose run reached the output limit.
+
+| Route | Python prefill / decode | Python acceptance | Prose prefill / decode | Prose acceptance |
+| --- | ---: | ---: | ---: | ---: |
+| FP8 | 975.68 / 95.29 | 53.6% | 957.86 / 28.05 | 5.7% |
+| NVFP4 | 1,082.19 / 133.62 | 56.5% | 1,007.96 / 37.54 | 5.6% |
+
+### TP2 × PP2
+
+These runs use the same Firworks FP8 weights and Meta BF16 DFlash2/7 assistant. The vision encoder runs on the first stage and the draft on the final stage. A 29/23 layer split allowed 2,400 MiB of FP8 KV per GPU for single-stream and 2,272 MiB for dual-stream. The 2 × 450K run used T10s 6–9. The other measurements in the table used T10s 10–13.
+
+| Context setting | Layer split | KV MiB/GPU | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 × 720K | 26/26 | 1,536 | 743,600 | 1,589.38 / 111.29 | 1,819.12 / 111.27 |
+| 2 × 350K | 26/26 | 1,536 | 703,089 | 1,743.42 / 205.88 | 1,805.14 / 197.92 |
+| 1 × 900K | 28/24 | 2,048 | 1,002,351 | 1,551.43 / 110.48 | 1,764.41 / 110.64 |
+| 2 × 450K | 28/24 | 2,048 | 960,000 | 1,693.49 / 205.01 | 1,753.60 / 197.18 |
+| 1 × 1,048,576 | 29/23 | 2,400 | 1,182,049 | 1,514.40 / 109.63 | 1,703.42 / 110.77 |
+| 2 × 525K | 29/23 | 2,272 | 1,077,993 | 1,654.80 / 204.71 | 1,708.87 / 194.79 |
+
+The routes used a 512-token concurrent prefill cap every scheduler step, a 1,024-token batch budget, `FULL_DECODE_ONLY` CUDA Graphs, FP16 draft KV, and prefix caching off. Each throughput figure is the median of three warmed runs in tok/s. Dual-stream prefill is aggregate, and dual-stream decode is measured while both requests are decoding.
+
+The configured context limits passed startup KV admission. The image color checks passed at the configured concurrency. Every benchmark continuation matched its expected token IDs, with zero KV preemptions.
