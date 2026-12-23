@@ -1748,6 +1748,11 @@ save_manager_state() {
     printf 'LAST_PERF_SAMPLES=%q\n' "${LAST_PERF_SAMPLES:-}"
     printf 'LAST_PERF_LONG_PREFILL=%q\n' "${LAST_PERF_LONG_PREFILL:-}"
     printf 'LAST_PERF_LONG_DECODE=%q\n' "${LAST_PERF_LONG_DECODE:-}"
+    printf 'LAST_PERF_CONCURRENCY=%q\n' "${LAST_PERF_CONCURRENCY:-}"
+    printf 'LAST_PERF_CONCURRENCY_PREFILL=%q\n' "${LAST_PERF_CONCURRENCY_PREFILL:-}"
+    printf 'LAST_PERF_CONCURRENCY_DECODE=%q\n' "${LAST_PERF_CONCURRENCY_DECODE:-}"
+    printf 'LAST_PERF_CONCURRENCY_WINDOW=%q\n' "${LAST_PERF_CONCURRENCY_WINDOW:-}"
+    printf 'LAST_PERF_CONCURRENCY_NOTE=%q\n' "${LAST_PERF_CONCURRENCY_NOTE:-}"
   } > "$STATE_FILE"
 }
 
@@ -4626,6 +4631,7 @@ show_launch_status() {
       echo "    Prefill:   mean ${LAST_PERF_PREFILL_MEAN:-n/a} tok/s | median ${LAST_PERF_PREFILL_MEDIAN:-n/a} tok/s"
       echo "    Decode:    mean ${LAST_PERF_DECODE_MEAN:-n/a} tok/s | median ${LAST_PERF_DECODE_MEDIAN:-n/a} tok/s"
       echo "    Long 32K/512: prefill ${LAST_PERF_LONG_PREFILL:-n/a} tok/s | decode ${LAST_PERF_LONG_DECODE:-n/a} tok/s"
+      show_startup_concurrency_performance
       ;;
     skipped_prefix_cache)
       echo "  Performance reference: skipped (legacy state; rerun the performance test)"
@@ -4634,6 +4640,17 @@ show_launch_status() {
       echo "  Performance reference: ${LAST_PERF_NOTE:-unavailable}"
       ;;
   esac
+}
+
+show_startup_concurrency_performance() {
+  [[ -n "${LAST_PERF_CONCURRENCY:-}" ]] || return 0
+  if [[ -n "${LAST_PERF_CONCURRENCY_NOTE:-}" ]]; then
+    printf '    %s-way 128/8096: %s\n' "$LAST_PERF_CONCURRENCY" "$LAST_PERF_CONCURRENCY_NOTE"
+  else
+    printf '    %s-way 128/8096: prefill %.2f tok/s | shared decode %.2f tok/s (%.2f s)\n' \
+      "$LAST_PERF_CONCURRENCY" "$LAST_PERF_CONCURRENCY_PREFILL" \
+      "$LAST_PERF_CONCURRENCY_DECODE" "$LAST_PERF_CONCURRENCY_WINDOW"
+  fi
 }
 
 show_startup_performance_report() {
@@ -4658,6 +4675,7 @@ show_startup_performance_report() {
   echo "    Prefill mean/median: ${LAST_PERF_PREFILL_MEAN:-n/a} / ${LAST_PERF_PREFILL_MEDIAN:-n/a} tok/s"
   echo "    Decode  mean/median: ${LAST_PERF_DECODE_MEAN:-n/a} / ${LAST_PERF_DECODE_MEDIAN:-n/a} tok/s"
   echo "    Long 32K/512:       prefill ${LAST_PERF_LONG_PREFILL:-n/a} / decode ${LAST_PERF_LONG_DECODE:-n/a} tok/s"
+  show_startup_concurrency_performance
   echo
   echo "  Synthetic reference only; it is neither a quality test nor a capacity proof."
   echo "  It does not change MAX_MODEL_LEN, GPU utilization, or KV-cache allocation."
@@ -6177,6 +6195,11 @@ clear_startup_performance_state() {
   LAST_PERF_SAMPLES=""
   LAST_PERF_LONG_PREFILL=""
   LAST_PERF_LONG_DECODE=""
+  LAST_PERF_CONCURRENCY=""
+  LAST_PERF_CONCURRENCY_PREFILL=""
+  LAST_PERF_CONCURRENCY_DECODE=""
+  LAST_PERF_CONCURRENCY_WINDOW=""
+  LAST_PERF_CONCURRENCY_NOTE=""
 }
 
 startup_performance_helper_path() {
@@ -6214,27 +6237,31 @@ startup_performance_prefix_cache_label() {
 
 run_startup_performance_sample() {
   local helper=$1 url_host=$2 prompt_tokens=$3 generation_tokens=$4 label=$5 variant=$6
-  local -a timeout_args=()
-  local -a tokenizer_args=()
-  if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
-    # Eager GGUF prefill may keep a 32K stream idle for several minutes.
-    timeout_args=(--read-timeout 1800)
+  local concurrency=${7:-1}
+  local -a extra_args=()
+  if [[ "$MODEL_FAMILY" == deepseek_v41 ]] || (( concurrency > 1 )); then
+    # Eager GGUF prefill and queued concurrent requests may be idle for minutes.
+    extra_args+=(--read-timeout 1800)
+  fi
+  if (( concurrency > 1 )); then
+    extra_args+=(--concurrency "$concurrency")
   fi
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then
-    tokenizer_args=(--tokenizer-mode mistral)
+    extra_args+=(--tokenizer-mode mistral)
   fi
   run_performance_helper "$helper" \
     --model-dir "$MODEL_DIR" --served-name "$SERVED_NAME" \
     --base-url "http://${url_host}:${PORT}/v1" --endpoint completions \
     --prompt-tokens "$prompt_tokens" --gen-tokens "$generation_tokens" \
     --label "$label" --prompt-variant "$variant" --out /dev/null \
-    --ignore-eos --repeat-text " 1 2 3 4" "${timeout_args[@]}" "${tokenizer_args[@]}"
+    --ignore-eos --repeat-text " 1 2 3 4" "${extra_args[@]}"
 }
 
 startup_performance_sample_values() {
   local result=$1
   local expected_prompt=${2:-4096}
   local expected_completion=${3:-128}
+  local expected_concurrency=${4:-1}
 
   printf '%s' "$result" | python3 -c '
 import json
@@ -6256,6 +6283,8 @@ for index, char in enumerate(raw):
 
 if record is None:
     raise SystemExit("benchmark helper returned no JSON performance record")
+if record.get("concurrency", 1) != int(sys.argv[3]):
+    raise SystemExit("benchmark helper returned an unexpected concurrency")
 if record.get("error"):
     raise SystemExit("request error: {}".format(record.get("error")))
 if record.get("http_status") != 200 or not record.get("stream_done"):
@@ -6274,8 +6303,14 @@ decode = record.get("decode_tok_s")
 if not all(isinstance(value, (int, float)) and math.isfinite(value) and value > 0
            for value in (prefill, decode)):
     raise SystemExit("benchmark helper returned invalid throughput values")
-print(f"{prefill:.6f}\t{decode:.6f}")
-' "$expected_prompt" "$expected_completion"
+if int(sys.argv[3]) > 1:
+    window = record.get("decode_s")
+    if not isinstance(window, (int, float)) or not math.isfinite(window) or window <= 0:
+        raise SystemExit("benchmark helper returned an invalid shared decode window")
+    print(f"{prefill:.6f}\t{decode:.6f}\t{window:.6f}")
+else:
+    print(f"{prefill:.6f}\t{decode:.6f}")
+' "$expected_prompt" "$expected_completion" "$expected_concurrency"
 }
 
 startup_performance_statistics() {
@@ -6297,10 +6332,11 @@ PY
 
 record_startup_performance_helper_error() {
   local log_file="${LOG_DIR}/startup-performance-${STAMP}.log"
+  local -n note=${2:-LAST_PERF_NOTE}
   if printf '%s\n' "$1" >> "$log_file"; then
-    LAST_PERF_NOTE+=" (details in $log_file)"
+    note+=" (details in $log_file)"
   fi
-  printf '  %s\n' "$LAST_PERF_NOTE"
+  printf '  %s\n' "$note"
 }
 
 run_startup_performance_test() {
@@ -6372,6 +6408,24 @@ run_startup_performance_test() {
   fi
   IFS=$'\t' read -r LAST_PERF_LONG_PREFILL LAST_PERF_LONG_DECODE <<< "$values"
   echo "  32K/512: prefill ${LAST_PERF_LONG_PREFILL} tok/s, decode ${LAST_PERF_LONG_DECODE} tok/s"
+  if [[ "${MAX_NUM_SEQS:-1}" =~ ^[0-9]+$ ]] && (( 10#${MAX_NUM_SEQS:-1} > 1 )); then
+    LAST_PERF_CONCURRENCY=$((10#$MAX_NUM_SEQS))
+    echo
+    echo "Running ${LAST_PERF_CONCURRENCY}-way performance test (128 input / 8,096 output per request)..."
+    if ! result=$(run_startup_performance_sample "$helper" "$url_host" \
+      128 8096 "launcher-startup-concurrency" "launcher-${STAMP}-concurrency" \
+      "$LAST_PERF_CONCURRENCY" 2>&1); then
+      LAST_PERF_CONCURRENCY_NOTE="failed: concurrency benchmark helper exited"
+      record_startup_performance_helper_error "$result" LAST_PERF_CONCURRENCY_NOTE
+    elif ! values=$(startup_performance_sample_values "$result" 128 8096 "$LAST_PERF_CONCURRENCY" 2>&1); then
+      LAST_PERF_CONCURRENCY_NOTE="failed: $values"
+      show_startup_concurrency_performance
+    else
+      IFS=$'\t' read -r LAST_PERF_CONCURRENCY_PREFILL LAST_PERF_CONCURRENCY_DECODE \
+        LAST_PERF_CONCURRENCY_WINDOW <<< "$values"
+      show_startup_concurrency_performance
+    fi
+  fi
   return 0
 }
 
@@ -6399,7 +6453,7 @@ maybe_run_startup_performance_test() {
   clear_startup_performance_state
   run_startup_performance_warmup "$url_host"
   while true; do
-    answer=$(read_line_with_esc "Run 3x 4K/128 + 1x 32K/512 performance test now? [y/N]: ") || {
+    answer=$(read_line_with_esc "Run 3x 4K/128 + 1x 32K/512 (+ 128/8096 when concurrent)? [y/N]: ") || {
       LAST_PERF_STATUS=not_requested
       return 0
     }

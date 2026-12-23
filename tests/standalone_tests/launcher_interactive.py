@@ -8,6 +8,7 @@ import pty
 import select
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -302,6 +303,67 @@ class LauncherInteractiveTest(unittest.TestCase):
             self.assertEqual(
                 Path(result.stdout.strip()), ROOT / "tools" / "profile_request.py"
             )
+
+    def test_startup_benchmark_uses_configured_concurrency(self):
+        script = r"""
+source "$LAUNCHER"
+MAX_NUM_SEQS=$1
+MODEL_FAMILY=muse_glimmer
+MODEL_DIR=$PWD
+SERVED_NAME=test-model
+PORT=8000
+LOG_DIR=$PWD
+run_performance_helper() {
+  "$PYTHON_TEST" - "$@" <<'PYTHON'
+import json
+import sys
+
+args = sys.argv[2:]
+def value(option, default):
+    return args[args.index(option) + 1] if option in args else default
+
+count = int(value("--concurrency", "1"))
+prompt = int(value("--prompt-tokens", "0"))
+output = int(value("--gen-tokens", "0"))
+with open("bench-calls", "a", encoding="utf-8") as calls:
+    print(prompt, output, count, file=calls)
+print(json.dumps(dict(
+    concurrency=count, prompt_tokens=prompt, completion_tokens=output,
+    http_status=200, stream_done=True, repeat_text_matches=True,
+    prefill_tok_s=640, decode_tok_s=700, decode_s=90,
+)))
+PYTHON
+}
+run_startup_performance_test 127.0.0.1
+[[ "$LAST_PERF_STATUS" == completed ]]
+show_startup_performance_report
+save_manager_state
+"""
+        standard_calls = ["4096 128 1"] * 3 + ["32768 512 1"]
+        for concurrency in (1, 8, 10):
+            with self.subTest(concurrency=concurrency), tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run(
+                    ["bash", "-c", script,
+                     "bash", str(concurrency)],
+                    cwd=directory,
+                    env={**os.environ, "LAUNCHER": str(ROOT / "launcher.sh"),
+                         "PYTHON_TEST": sys.executable,
+                         "STATE_FILE": str(Path(directory) / "state")},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                calls = (Path(directory) / "bench-calls").read_text().splitlines()
+                state = (Path(directory) / "state").read_text()
+                if concurrency == 1:
+                    self.assertEqual(calls, standard_calls)
+                    self.assertNotIn("128/8096", result.stdout)
+                    self.assertIn("LAST_PERF_CONCURRENCY=''", state)
+                else:
+                    self.assertEqual(calls, standard_calls + [f"128 8096 {concurrency}"])
+                    self.assertIn(f"{concurrency}-way 128/8096", result.stdout)
+                    self.assertIn("shared decode 700.00 tok/s (90.00 s)", result.stdout)
+                    self.assertIn(f"LAST_PERF_CONCURRENCY={concurrency}", state)
 
     def test_topology_groups_preserve_p2p(self):
         matrix = "\x1b[4mGPU0 GPU1 GPU2 GPU3 CPU Affinity\x1b[0m\n"

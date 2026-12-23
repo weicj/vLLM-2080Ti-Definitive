@@ -5,6 +5,7 @@ import json
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -114,7 +115,14 @@ def parse_gpu_log(path: Path) -> dict[str, Any]:
     return summary
 
 
-def stream_request(url: str, payload: dict[str, Any], endpoint: str, timeout: float) -> dict[str, Any]:
+def stream_request(
+    url: str,
+    payload: dict[str, Any],
+    endpoint: str,
+    timeout: float,
+    *,
+    record_token_events: bool = False,
+) -> dict[str, Any]:
     start = time.perf_counter()
     first = None
     status = None
@@ -127,6 +135,7 @@ def stream_request(url: str, payload: dict[str, Any], endpoint: str, timeout: fl
     last_token = None
     usage = None
     raw_preview: list[str] = []
+    events: list[tuple[float, int]] = []
 
     try:
         with requests.post(f"{url}/{endpoint}", json=payload, stream=True, timeout=(30, timeout)) as resp:
@@ -154,6 +163,8 @@ def stream_request(url: str, payload: dict[str, Any], endpoint: str, timeout: fl
                         completion_token_ids.extend(token_ids)
                         if token_ids:
                             last_token = time.perf_counter()
+                            if record_token_events:
+                                events.append((last_token, len(token_ids)))
                     text = choice.get("text")
                 else:
                     delta = choice.get("delta") or {}
@@ -170,7 +181,7 @@ def stream_request(url: str, payload: dict[str, Any], endpoint: str, timeout: fl
         error = f"{type(exc).__name__}: {exc}"
 
     end = time.perf_counter()
-    return {
+    result = {
         "http_status": status,
         "error": error,
         "stream_done": stream_done,
@@ -187,6 +198,106 @@ def stream_request(url: str, payload: dict[str, Any], endpoint: str, timeout: fl
         "ttft_s": None if first is None else first - start,
         "elapsed_s": end - start,
     }
+    if record_token_events:
+        result.update(request_start=start, token_events=events)
+    return result
+
+
+def build_repeat_prompt(
+    tokenizer: Any, variant: str | None, pattern: list[int],
+    prompt_tokens: int, completion_tokens: int,
+) -> tuple[list[int], list[int]]:
+    prefix = tokenizer.encode(f"{variant}\n", add_special_tokens=False) if variant else []
+    filler_tokens = prompt_tokens - len(prefix)
+    if not pattern or filler_tokens < len(pattern):
+        raise ValueError("--repeat-text requires room for a repeated sequence after the variant")
+    count = filler_tokens + completion_tokens
+    repeated = (pattern * ((count + len(pattern) - 1) // len(pattern)))[:count]
+    return prefix + repeated[:filler_tokens], repeated[filler_tokens:]
+
+
+def repeat_text_matches(
+    result: dict[str, Any], prompt_tokens: int, expected_ids: list[int],
+) -> bool:
+    usage = result["usage"] or {}
+    return (
+        result["completion_token_ids"] == expected_ids
+        and usage.get("prompt_tokens") == prompt_tokens
+        and usage.get("completion_tokens") == len(expected_ids)
+    )
+
+
+def benchmark_concurrent_completions(
+    url: str,
+    payload: dict[str, Any],
+    prompts: list[tuple[list[int], list[int]]],
+    timeout: float,
+) -> dict[str, Any]:
+    barrier = threading.Barrier(len(prompts))
+
+    def run(job: tuple[list[int], list[int]]) -> dict[str, Any]:
+        prompt, _ = job
+        barrier.wait()
+        return stream_request(
+            url, {**payload, "prompt": prompt}, "completions", timeout,
+            record_token_events=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=len(prompts)) as executor:
+        try:
+            results = list(executor.map(run, prompts))
+        except BaseException:
+            # Release waiting workers if the executor cannot start every stream.
+            barrier.abort()
+            raise
+
+    prompt_tokens = len(prompts[0][0])
+    completion_tokens = len(prompts[0][1])
+    record = {
+        "concurrency": len(prompts),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "http_status": None,
+        "stream_done": False,
+        "repeat_text_matches": False,
+        "error": None,
+        "prefill_tok_s": None,
+        "decode_tok_s": None,
+    }
+    for index, (result, (_, expected_ids)) in enumerate(zip(results, prompts), 1):
+        if result["error"] or result["http_status"] != 200 or not result["stream_done"]:
+            reason = result["error"] or "stream did not complete successfully"
+            record["http_status"] = result["http_status"]
+            record["error"] = f"stream {index}: {reason}"
+            return record
+        if not result["token_events"] or not repeat_text_matches(result, prompt_tokens, expected_ids):
+            record["error"] = f"stream {index}: unexpected token counts or continuation"
+            return record
+
+    record["http_status"] = 200
+    events = [result["token_events"] for result in results]
+    shared_start = max(stream[0][0] for stream in events)
+    shared_end = min(stream[-1][0] for stream in events)
+    if shared_end <= shared_start:
+        record["error"] = "streams had no shared decode window"
+        return record
+
+    # Exclude the token batch at the start boundary, as for single-request decode.
+    shared_tokens = sum(
+        count for stream in events for timestamp, count in stream
+        if shared_start < timestamp <= shared_end
+    )
+    shared_window = shared_end - shared_start
+    prefill_s = shared_start - min(result["request_start"] for result in results)
+    record.update(
+        stream_done=True,
+        repeat_text_matches=True,
+        prefill_tok_s=len(prompts) * prompt_tokens / prefill_s,
+        decode_tokens=shared_tokens,
+        decode_s=shared_window,
+        decode_tok_s=shared_tokens / shared_window,
+    )
+    return record
 
 
 def image_card_correct(text: str) -> bool:
@@ -217,6 +328,7 @@ def main() -> None:
     )
     parser.add_argument("--prompt-tokens", type=int, required=True)
     parser.add_argument("--gen-tokens", type=int, required=True)
+    parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--label", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--gpu-log", type=Path)
@@ -242,6 +354,10 @@ def main() -> None:
         help="Set Qwen chat_template_kwargs.enable_thinking=false for functional checks.",
     )
     args = parser.parse_args()
+    if args.concurrency < 1:
+        parser.error("--concurrency must be positive")
+    if args.concurrency > 1 and not args.repeat_text:
+        parser.error("--concurrency greater than one requires --repeat-text")
 
     prepare_start = time.perf_counter()
     if args.tokenizer_mode == "mistral":
@@ -258,17 +374,19 @@ def main() -> None:
         if args.endpoint != "completions" or args.allowed_token_text or args.pure_filler:
             parser.error("--repeat-text requires completions without fixed-token options")
         pattern = tokenizer.encode(args.repeat_text, add_special_tokens=False)
-        prefix = tokenizer.encode(
-            f"{args.prompt_variant}\n", add_special_tokens=False
-        ) if args.prompt_variant else []
         prompt_tokens = args.prompt_tokens
-        filler_tokens = prompt_tokens - len(prefix)
-        if not pattern or filler_tokens < len(pattern):
-            parser.error("--repeat-text requires room for a repeated sequence after the variant")
-        count = filler_tokens + args.gen_tokens
-        repeated = (pattern * ((count + len(pattern) - 1) // len(pattern)))[:count]
-        prompt = prefix + repeated[:filler_tokens]
-        expected_ids = repeated[filler_tokens:]
+        variants = [args.prompt_variant]
+        if args.concurrency > 1:
+            variants = [f"{args.prompt_variant or args.label}-{index + 1}"
+                        for index in range(args.concurrency)]
+        try:
+            repeat_prompts = [
+                build_repeat_prompt(tokenizer, variant, pattern, prompt_tokens, args.gen_tokens)
+                for variant in variants
+            ]
+        except ValueError as exc:
+            parser.error(str(exc))
+        prompt, expected_ids = repeat_prompts[0]
     else:
         prompt, prompt_tokens = build_exact_prompt(
             tokenizer,
@@ -354,12 +472,42 @@ def main() -> None:
         monitor_thread.start()
 
     try:
-        result = stream_request(args.base_url, payload, endpoint_path, args.read_timeout)
+        if args.concurrency > 1:
+            concurrent_result = benchmark_concurrent_completions(
+                args.base_url, payload, repeat_prompts, args.read_timeout,
+            )
+        else:
+            result = stream_request(args.base_url, payload, endpoint_path, args.read_timeout)
     finally:
         stop.set()
         if monitor_thread is not None:
             monitor_thread.join(timeout=args.gpu_interval + 5)
 
+    if args.concurrency > 1:
+        record = {
+            "label": args.label,
+            "endpoint": args.endpoint,
+            "model": args.served_name,
+            "model_dir": args.model_dir,
+            "requested_prompt_tokens": args.prompt_tokens,
+            "requested_completion_tokens": args.gen_tokens,
+            "prepare_s": prepare_s,
+            "gpu_log": str(args.gpu_log) if args.gpu_log else None,
+            "gpu_summary": parse_gpu_log(args.gpu_log) if args.gpu_log else {},
+            **concurrent_result,
+        }
+    else:
+        record = build_single_request_record(args, tokenizer, result, prompt_tokens, prepare_s, expected_ids)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    print(json.dumps(record, ensure_ascii=False, indent=2))
+
+
+def build_single_request_record(
+    args: argparse.Namespace, tokenizer: Any, result: dict[str, Any],
+    prompt_tokens: int, prepare_s: float, expected_ids: list[int] | None,
+) -> dict[str, Any]:
     text = result.pop("text")
     completion_tokens = int(result.get("completion_tokens_from_ids") or 0)
     token_source = "token_ids"
@@ -415,19 +563,11 @@ def main() -> None:
             and all(token_id == allowed_id[0] for token_id in token_ids)
         )
     if expected_ids is not None:
-        usage = result["usage"] or {}
-        record["repeat_text_matches"] = (
-            result["completion_token_ids"] == expected_ids
-            and usage.get("prompt_tokens") == prompt_tokens
-            and usage.get("completion_tokens") == args.gen_tokens
-        )
+        record["repeat_text_matches"] = repeat_text_matches(result, prompt_tokens, expected_ids)
     if args.expect_image_card:
         record["image_card_correct"] = image_card_correct(text)
         record["image_card_text_correct"] = image_card_text_correct(text)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    print(json.dumps(record, ensure_ascii=False, indent=2))
+    return record
 
 
 if __name__ == "__main__":
