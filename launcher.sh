@@ -913,6 +913,7 @@ ROUTE_PROFILE_KEYS=(
   KV_CACHE_DTYPE
   KV_CACHE_MIB
   MUSE_PARALLEL
+  MUSE_PP_LAYER_PARTITION
   NEMO_KV_GPU_MIB
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
@@ -943,6 +944,7 @@ PROFILE_RESET_KEYS=(
   KV_CACHE_DTYPE
   KV_CACHE_MIB
   MUSE_PARALLEL
+  MUSE_PP_LAYER_PARTITION
   NEMO_KV_GPU_MIB
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
@@ -1294,7 +1296,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
+MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -1486,6 +1488,15 @@ resolve_profile_file() {
     "$PROFILE_DIR"/2xT10/muse15-30b/*/dflash7-*)
       renamed="${file%/*}/dflash2-${file##*/dflash7-}"
       ;;
+    */4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image)
+      renamed="${file%/*}/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env"
+      ;;
+    */4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image)
+      renamed="${file%/*}/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
+      ;;
+    */4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image|*/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-*)
+      renamed="${file%/*}/tp4/${file##*/}"
+      ;;
     "$PROFILE_DIR"/2x2080Ti/qwen27b/*|"$PROFILE_DIR"/2xT10/qwen27b/*|"$PROFILE_DIR"/4xT10/qwen27b/*)
       renamed=${file#"$PROFILE_DIR"/}
       renamed="$PROFILE_DIR/${renamed/\/qwen27b\//\/qwen38-27b\/}"
@@ -1650,6 +1661,7 @@ save_manager_state() {
     printf 'QUANTIZATION=%q\n' "${QUANTIZATION:-}"
     printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
     printf 'MUSE_PARALLEL=%q\n' "${MUSE_PARALLEL:-}"
+    printf 'MUSE_PP_LAYER_PARTITION=%q\n' "${MUSE_PP_LAYER_PARTITION:-}"
     printf 'NEMO_KV_GPU_MIB=%q\n' "${NEMO_KV_GPU_MIB:-}"
     printf 'NEMO_PARALLEL=%q\n' "${NEMO_PARALLEL:-}"
     printf 'NEMO_PP_LAYER_PARTITION=%q\n' "${NEMO_PP_LAYER_PARTITION:-}"
@@ -2537,6 +2549,7 @@ profile_summary() {
     KV_CACHE_DTYPE
     KV_CACHE_MIB
     MUSE_PARALLEL
+    MUSE_PP_LAYER_PARTITION
     NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
     DECODE_CONTEXT_PARALLEL_SIZE
@@ -3580,6 +3593,7 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" QUANTIZATION "${QUANTIZATION:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_MIB "${KV_CACHE_MIB:-}"
   write_profile_entry "$target_file.tmp" MUSE_PARALLEL "${MUSE_PARALLEL:-}"
+  write_profile_entry "$target_file.tmp" MUSE_PP_LAYER_PARTITION "${MUSE_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" NEMO_PARALLEL "${NEMO_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" NEMO_PP_LAYER_PARTITION "${NEMO_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
@@ -3805,7 +3819,7 @@ select_profile_preset() {
         ;;
       "Clear profile")
         PROFILE=""
-        unset MUSE_PARALLEL
+        unset MUSE_PARALLEL MUSE_PP_LAYER_PARTITION
         save_manager_state
         ;;
       "Show profile list")
@@ -6904,6 +6918,14 @@ prepare_runtime_defaults() {
     TP_SIZE=2
     PP_SIZE=2
   fi
+  if [[ -n "${MUSE_PP_LAYER_PARTITION:-}" ]]; then
+    if [[ "${MUSE_PARALLEL:-}" != tp2pp2 ||
+          ! "$MUSE_PP_LAYER_PARTITION" =~ ^([1-9][0-9]?),([1-9][0-9]?)$ ]] ||
+       (( BASH_REMATCH[1] + BASH_REMATCH[2] != 52 )); then
+      echo "ERROR: MUSE_PP_LAYER_PARTITION requires two positive layer counts totaling 52 on Muse TP2 x PP2." >&2
+      return 1
+    fi
+  fi
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then
     case "${NEMO_PARALLEL:-}" in
       tp4) TP_SIZE=4; PP_SIZE=1 ;;
@@ -7002,11 +7024,11 @@ prepare_runtime_defaults() {
   fi
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" == muse_glimmer ]]; then
     if [[ "$QUANTIZATION" != modelopt_mixed || "$MODE" != fast ||
-          ( "$TP_SIZE" != 2 && "$TP_SIZE" != 4 ) || "${PP_SIZE:-1}" != 1 ||
           "$(effective_speculative_method)" != dflash ||
           "$(effective_speculative_tokens)" != 7 ]] ||
-       ! is_on_sm75_gpu_set || ! is_dflash2_draft "$(effective_speculative_model)"; then
-      echo "ERROR: Muse NVFP4 KV requires SM75 TP2 or TP4, PP1, fast mode and DFlash2 n=7." >&2
+       ! muse_nvfp4_parallel_supported || ! is_on_sm75_gpu_set ||
+       ! is_dflash2_draft "$(effective_speculative_model)"; then
+      echo "ERROR: Muse NVFP4 KV requires SM75 TP2 x PP1, TP4 x PP1, or a Muse TP2 x PP2 route, with fast mode and DFlash2 n=7." >&2
       return 1
     fi
   fi

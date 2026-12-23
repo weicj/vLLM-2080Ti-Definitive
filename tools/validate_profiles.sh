@@ -39,7 +39,7 @@ required_keys=(
 
 allowed_key() {
   case "$1" in
-    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -59,12 +59,12 @@ expected_profiles=(
   2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env
   2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env
   2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env
-  4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env
-  4xT10/muse15-30b/fp8/dflash2-fp8kv-2x90K-text-image.env
-  4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env
-  4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env
-  4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env
-  4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env
+  4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env
+  4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env
+  4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env
+  4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env
+  4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env
+  4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x900K-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env
@@ -243,6 +243,21 @@ while IFS= read -r -d '' file; do
         "$(read_profile_value "$file" MODEL_FAMILY)" != muse_glimmer ) ]]; then
     profile_error "$rel" "MUSE_PARALLEL must be tp2pp2 for Muse-Glimmer"
   fi
+  muse_partition=$(read_profile_value "$file" MUSE_PP_LAYER_PARTITION)
+  if [[ -n "$muse_partition" ]]; then
+    if [[ "$muse_parallel" != tp2pp2 || ! "$muse_partition" =~ ^([1-9][0-9]?),([1-9][0-9]?)$ ]] ||
+       (( BASH_REMATCH[1] + BASH_REMATCH[2] != 52 )); then
+      profile_error "$rel" "MUSE_PP_LAYER_PARTITION requires two positive layer counts totaling 52 on Muse TP2 x PP2"
+    fi
+  fi
+  case "$rel" in
+    4xT10/muse15-30b/*/tp2pp2/*)
+      [[ "$muse_parallel" == tp2pp2 ]] || profile_error "$rel" "the tp2pp2 directory requires MUSE_PARALLEL=tp2pp2"
+      ;;
+    4xT10/muse15-30b/*/tp4/*)
+      [[ -z "$muse_parallel" ]] || profile_error "$rel" "the tp4 directory uses the four-GPU TP layout"
+      ;;
+  esac
   nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)
   if [[ -n "$nemo_partition" ]]; then
     if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != nemochonk ||
@@ -401,6 +416,11 @@ if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
   legacy_aliases=(
     "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env"
     "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
+    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env"
+    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env"
   )
   for mapping in "${legacy_aliases[@]}"; do
     legacy=${mapping%%|*}
@@ -418,8 +438,9 @@ if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
     ' bash "$ROOT" 2>/dev/null || true)
     [[ "$resolved" == "$current_file" ]] ||
       profile_error "$legacy" "launcher resolves the legacy alias to $resolved, expected $current_file"
-    [[ "$(read_profile_value "$current_file" KV_CACHE_DTYPE)" == nvfp4 ]] ||
+    if [[ "$legacy" == *-nvfp4kv-* && "$(read_profile_value "$current_file" KV_CACHE_DTYPE)" != nvfp4 ]]; then
       profile_error "$legacy" "legacy nvfp4kv alias target does not use KV_CACHE_DTYPE=nvfp4"
+    fi
   done
   mapfile -t actual_profiles < <(find "$PROFILE_DIR" -type f -name '*.env' ! -path "$PROFILE_DIR/local/*" -printf '%P\n' | sort)
   if (( ${#actual_profiles[@]} != ${#expected_profiles[@]} )); then

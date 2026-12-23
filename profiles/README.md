@@ -26,7 +26,9 @@ control per-request speculative decoding metrics.
 ## Profile format
 
 The filename follows `<decoder>-<kv>-<concurrency>x<context>-<message>.env`.
-Match it to the route values. The context label uses decimal thousands, so
+Four-T10 Muse profiles use a `tp4/` or `tp2pp2/` subdirectory under each weight format.
+Muse pipeline profiles can set `MUSE_PP_LAYER_PARTITION` to the number of decoder layers on each stage.
+Match the filename to the route values. The context label uses decimal thousands, so
 `MAX_MODEL_LEN=262144` appears as `262K`. Set `SPECULATIVE_METHOD` to
 `none`, `mtp`, `dflash`, or `dspark` and set `SPECULATIVE_TOKENS` to the
 draft length. DSpark loads its draft from the official Inkling checkpoint.

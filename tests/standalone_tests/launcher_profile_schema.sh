@@ -405,20 +405,25 @@ grep -Fxq -- 'auto' <<<"$args"
   MODEL_DIR=$model_dir
   GPU_DEVICES=10,11,12,13
   MODE=fast
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env"
   prepare_runtime_defaults
   assert_eq 2 "$TP_SIZE" "Muse pipeline tensor parallelism"
   assert_eq 2 "$PP_SIZE" "Muse pipeline stage count"
   assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline prefix cache default"
-  assert_eq 720000 "$MAX_MODEL_LEN" "Muse pipeline single-stream context"
+  assert_eq 1048576 "$MAX_MODEL_LEN" "Muse pipeline single-stream context"
+  assert_eq 29,23 "$MUSE_PP_LAYER_PARTITION" "Muse FP8 pipeline partition"
+  muse_runtime_options
+  opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=29,23' <<<"$opts"
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
   prepare_runtime_defaults
-  assert_eq 350000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
+  assert_eq 525000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
   assert_eq 2 "$MAX_NUM_SEQS" "Muse pipeline dual-stream concurrency"
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env"
   assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
+  assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "Muse pipeline partition does not carry over"
   unset TP_SIZE PP_SIZE
   prepare_runtime_defaults
   assert_eq 4 "$TP_SIZE" "Muse TP4 tensor parallelism"
@@ -430,7 +435,7 @@ grep -Fxq -- 'auto' <<<"$args"
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  PROFILE=4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env
+  PROFILE=4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env
   PROFILE_FILE="$PROFILE_DIR/$PROFILE"
   apply_profile_overrides "$PROFILE_FILE"
   select_model_path() {
@@ -446,6 +451,7 @@ grep -Fxq -- 'auto' <<<"$args"
   assert_eq "" "${PROFILE:-}" "Target change clears Muse profile"
   assert_eq "" "${PROFILE_FILE:-}" "Target change clears the explicit Muse profile path"
   assert_eq "" "${MUSE_PARALLEL:-}" "Target change clears Muse pipeline route"
+  assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "Target change clears Muse pipeline partition"
   assert_eq "" "${MAX_MODEL_LEN:-}" "Target change clears Muse context"
   assert_eq "" "${KV_CACHE_MIB:-}" "Target change clears Muse KV budget"
   assert_eq "" "${SPECULATIVE_METHOD:-}" "Target change clears Muse speculation method"
@@ -477,7 +483,7 @@ grep -Fxq -- 'auto' <<<"$args"
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 1024
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env"
   TP_SIZE=4
   select_model_runtime_image
   assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" 'Muse TP4 standard image'
@@ -488,6 +494,19 @@ grep -Fxq -- 'auto' <<<"$args"
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x900K-text-image.env"
+  TP_SIZE=2
+  PP_SIZE=2
+  muse_runtime_options
+  opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_MUSE_NVFP4_FLASHINFER=1' <<<"$opts"
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=30,22' <<<"$opts"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kernel-config' <<<"$args" |
+    grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+
 )
 
 (
