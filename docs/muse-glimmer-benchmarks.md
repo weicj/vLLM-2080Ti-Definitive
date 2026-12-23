@@ -188,6 +188,14 @@ The pipeline used Meta's NVFP4 target and NVFP4 DFlash2/7 assistant, Humming lin
 
 The post2-based image used vLLM 0.34.0, CUDA 13.0, fast mode, `FULL_DECODE_ONLY` CUDA Graphs and FP16 draft KV. Prefix caching was off. The batch budget was 2,048 tokens, with a 512-token concurrent prefill cap every scheduler step. Throughput is the median of three warmed synthetic continuation runs in tok/s. Concurrent throughput is aggregate, with decode measured during the shared decode window.
 
+The shipped [4 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) and [8 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) profiles used Superserver T10s 6–9, a 1,024-token batch budget and the same post2-based image. The four-stream benchmark used a 256-token cap every scheduler step. All three runs per workload had a shared decode window and matching continuation tokens. The eight-stream profile used the launcher defaults of 128 tokens every four steps. One concurrent run had a shared decode window of 90.859 s and end-to-end completion throughput of 697.42 tok/s. Its prefill rate is estimated from 8 × 128 input tokens divided by the last request’s first-token offset. Both profiles passed image checks at their configured concurrency with zero KV preemptions. Context capacity comes from the allocated KV pool and startup admission check.
+
+| Layer split | KV MiB/GPU | Schedule (tokens / steps) | KV tokens | Input / output | Prefill / shared decode (tok/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32/20 | 8,960 | 256 / 1 | 4,412,983 | 4K/128 | 1,703.57 / 473.59 |
+| 32/20 | 8,960 | 256 / 1 | 4,412,983 | 32K/512 | 1,710.20 / 480.44 |
+| 31/21 | 8,544 | 128 / 4 | 4,039,238 | 128/8,096 | ≈610 / 710.11 |
+
 ## 4xT10 · FP8
 
 Superserver used T10s 10–13, TP4 × PP1, fast mode, the same patched post2 image, DFlash2/7, FP16 draft KV, and FULL decode CUDA Graphs. Prefix caching was disabled. The batch budget was 1,024 tokens, and timing used `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. FP8 used the Firworks weights, Marlin W8A16, FP8 KV, and Meta's BF16 assistant. Target and draft loading used 12.68 GiB per GPU. The control used Meta's NVFP4 checkpoint, NVFP4 KV, and the matching NVFP4 assistant, using 7.94 GiB per GPU. [FP8 checkpoint](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)

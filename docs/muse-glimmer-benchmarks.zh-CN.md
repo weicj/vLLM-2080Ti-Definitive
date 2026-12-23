@@ -172,6 +172,14 @@ TP4 两档均支持图文输入、NVFP4 KV、DFlash2/7、FP16 草稿 KV 和解�
 
 镜像基于 post2 的 vLLM 0.34.0 和 CUDA 13.0，使用 fast 模式、`FULL_DECODE_ONLY` CUDA Graph 和 FP16 草稿 KV，关闭前缀缓存。批预算为 2,048 token，每个调度步最多安排 512 个并发预填充 token。测速使用合成续写，单位为 tok/s，每种长度取预热后三轮的中位数。并发数据为合计吞吐，解码只统计各路共同解码的窗口。
 
+正式的 [4 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) 和 [8 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) 均使用 Superserver 的 6–9 号 T10、1,024-token 批预算和相同的 post2 构建镜像。四路档每步调度，预填充上限为 256 token，三轮测试均形成四路共同解码窗口且续写 token 全部匹配。八路档使用 Launcher 默认的 128-token 上限和 4 步间隔，单次并发测试的共同解码持续 90.859 秒，端到端合计输出吞吐 697.42 tok/s。该档预填充吞吐按 8 × 128 输入 token 除以最后一路首 token 的到达时间估算。两档均通过各自并发数的图像检查，无 KV 抢占。上下文容量来自 KV 池及启动准入检查。
+
+| 层数 | KV MiB/GPU | 调度（token / 步） | KV tokens | Input / output | Prefill / shared decode (tok/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32/20 | 8,960 | 256 / 1 | 4,412,983 | 4K/128 | 1,703.57 / 473.59 |
+| 32/20 | 8,960 | 256 / 1 | 4,412,983 | 32K/512 | 1,710.20 / 480.44 |
+| 31/21 | 8,544 | 128 / 4 | 4,039,238 | 128/8,096 | ≈610 / 710.11 |
+
 ## 4xT10 · FP8
 
 Superserver 使用同一组 T10（10–13）、TP4 × PP1、fast 模式、同一套 post2 验证镜像、DFlash2/7、FP16 草稿 KV 和 FULL decode CUDA Graph。关闭前缀缓存，批预算 1,024 token，测速统一使用 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。FP8 使用 Firworks、Marlin W8A16、FP8 KV 和 Meta BF16 草稿，主模型与草稿加载占用 12.68 GiB/卡。对照使用官方 NVFP4 checkpoint、KV 和配套草稿，占用 7.94 GiB/卡。 [FP8 权重](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)

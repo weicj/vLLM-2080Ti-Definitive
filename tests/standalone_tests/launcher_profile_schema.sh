@@ -495,13 +495,17 @@ grep -Fxq -- 'auto' <<<"$args"
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x900K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env"
   TP_SIZE=2
   PP_SIZE=2
   muse_runtime_options
   opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
   grep -Fxq 'VLLM_MUSE_NVFP4_FLASHINFER=1' <<<"$opts"
-  grep -Fxq 'VLLM_PP_LAYER_PARTITION=30,22' <<<"$opts"
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=31,21' <<<"$opts"
+  assert_eq 500000 "$MAX_MODEL_LEN" "Muse NVFP4 pipeline context"
+  assert_eq 8 "$MAX_NUM_SEQS" "Muse NVFP4 pipeline concurrency"
+  assert_eq 8544 "$KV_CACHE_MIB" "Muse NVFP4 pipeline KV budget"
+  assert_eq 1024 "$MAX_BATCHED_TOKENS" "Muse NVFP4 pipeline batch budget"
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |

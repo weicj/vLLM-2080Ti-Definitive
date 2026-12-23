@@ -25,7 +25,7 @@ Muse 使用 `muse15-30b/<权重类型>/` 目录。Qwen 多权重档使用 `profi
 
 文件名为 `<解码类型>-<KV 精度>-<并发数>x<每路上下文>-<消息类型>.env`，与配置值对应。
 四卡 T10 的 Muse Profile 在各权重目录下使用 `tp4/` 和 `tp2pp2/` 子目录。
-Muse 流水线档可用 `MUSE_PP_LAYER_PARTITION` 指定各段的解码层数。
+Muse 流水线 Profile 可用 `MUSE_PP_LAYER_PARTITION` 设置两个阶段的解码层数，例如 `29,23`。两个正整数用逗号分隔，总和必须为 52。
 上下文按十进制千位标记，例如 `MAX_MODEL_LEN=262144` 写作 `262K`。
 `SPECULATIVE_METHOD` 可选 `none`、`mtp`、`dflash` 或 `dspark`，草稿长度由
 `SPECULATIVE_TOKENS` 设置。DSpark 从 Inkling 官方权重目录加载草稿。
