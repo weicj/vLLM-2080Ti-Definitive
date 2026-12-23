@@ -3461,12 +3461,14 @@ select_gpu_devices_menu() {
 }
 
 select_weight_dir() {
-  local selected draft_model
+  local selected draft_model selected_family
   selected=$(select_model_path target "Target model checkpoint directory" "${MODEL_DIR:-}" 1) || return 0
-  MODEL_FAMILY=$(guess_model_family "$selected")
-  if [[ "$MODEL_FAMILY" != muse_glimmer ]]; then
-    unset MUSE_PARALLEL
+  selected_family=$(guess_model_family "$selected")
+  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 && "$selected_family" != muse_glimmer ]]; then
+    unset PROFILE PROFILE_FILE SPECULATIVE_MODEL
+    reset_route_profile_fields
   fi
+  MODEL_FAMILY=$selected_family
   if [[ "$MODEL_FAMILY" != qwen4_moe ]]; then
     unset QWEN4_MOE_TOP_K QWEN4_MOE_NORM_CALIBRATION
   fi

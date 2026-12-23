@@ -419,7 +419,35 @@ grep -Fxq -- 'auto' <<<"$args"
 
   apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env"
   assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
+  unset TP_SIZE PP_SIZE
+  prepare_runtime_defaults
+  assert_eq 4 "$TP_SIZE" "Muse TP4 tensor parallelism"
+  assert_eq 1 "${PP_SIZE:-1}" "Muse TP4 pipeline stage count"
+  assert_eq 180000 "$MAX_MODEL_LEN" "Muse TP4 context"
   assert_eq enabled "$(current_prefix_cache_label)" "Muse TP4 prefix cache default"
+)
+
+(
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  PROFILE=4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env
+  apply_profile_overrides "$PROFILE_DIR/$PROFILE"
+  select_model_path() {
+    case "$1" in
+      target) printf '%s\n' "$model_dir" ;;
+      draft) printf '%s\n' "$3" ;;
+    esac
+  }
+  save_manager_state() { :; }
+
+  select_weight_dir
+  assert_eq qwen35 "$MODEL_FAMILY" "Target change selects Qwen"
+  assert_eq "" "${PROFILE:-}" "Target change clears Muse profile"
+  assert_eq "" "${MUSE_PARALLEL:-}" "Target change clears Muse pipeline route"
+  assert_eq "" "${MAX_MODEL_LEN:-}" "Target change clears Muse context"
+  assert_eq "" "${KV_CACHE_MIB:-}" "Target change clears Muse KV budget"
+  assert_eq "" "${SPECULATIVE_METHOD:-}" "Target change clears Muse speculation method"
+  assert_eq "" "${SPECULATIVE_MODEL:-}" "Target change clears Muse draft"
 )
 
 (
