@@ -33,7 +33,9 @@ FP8 使用 Firworks 权重、Marlin W8A16 和 Meta 官方 BF16 DFlash2 草稿。
 ./launcher.sh --profile 4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env \
   --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
-  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1 \
+  --set DISABLE_PREFIX_CACHING=1
 ```
 
 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）：`OffloadingConnector` 的 `kv_both` 角色会放大编码器预算并导致启动 OOM。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。

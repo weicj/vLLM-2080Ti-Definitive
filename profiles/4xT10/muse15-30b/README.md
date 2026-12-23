@@ -33,7 +33,9 @@ FP8 uses the Firworks weights, Marlin W8A16, and Meta's BF16 DFlash2 assistant. 
 ./launcher.sh --profile 4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env \
   --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
-  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1 \
+  --set DISABLE_PREFIX_CACHING=1
 ```
 
 Disk KV caching (`KV_DISK_CACHE_DIR`) is rejected for Muse-Glimmer text and
