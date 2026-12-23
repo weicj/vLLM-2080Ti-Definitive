@@ -399,6 +399,30 @@ grep -Fxq -- 'auto' <<<"$args"
 )
 
 (
+  unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=10,11,12,13
+  MODE=fast
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 2 "$TP_SIZE" "Muse pipeline tensor parallelism"
+  assert_eq 2 "$PP_SIZE" "Muse pipeline stage count"
+  assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline prefix cache default"
+  assert_eq 720000 "$MAX_MODEL_LEN" "Muse pipeline single-stream context"
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 350000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
+  assert_eq 2 "$MAX_NUM_SEQS" "Muse pipeline dual-stream concurrency"
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env"
+  assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
+  assert_eq enabled "$(current_prefix_cache_label)" "Muse TP4 prefix cache default"
+)
+
+(
   apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env"
   TP_SIZE=2
   PP_SIZE=1

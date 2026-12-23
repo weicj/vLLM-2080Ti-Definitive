@@ -39,7 +39,7 @@ required_keys=(
 
 allowed_key() {
   case "$1" in
-    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -61,6 +61,8 @@ expected_profiles=(
   2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env
   4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env
   4xT10/muse15-30b/fp8/dflash2-fp8kv-2x90K-text-image.env
+  4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env
+  4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env
   4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env
   4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
@@ -235,6 +237,11 @@ while IFS= read -r -d '' file; do
   kv_mib=$(read_profile_value "$file" KV_CACHE_MIB)
   if [[ -n "$kv_mib" && ! "$kv_mib" =~ ^[1-9][0-9]*$ ]]; then
     profile_error "$rel" "KV_CACHE_MIB must be a positive integer when present"
+  fi
+  muse_parallel=$(read_profile_value "$file" MUSE_PARALLEL)
+  if [[ -n "$muse_parallel" && ( "$muse_parallel" != tp2pp2 ||
+        "$(read_profile_value "$file" MODEL_FAMILY)" != muse_glimmer ) ]]; then
+    profile_error "$rel" "MUSE_PARALLEL must be tp2pp2 for Muse-Glimmer"
   fi
   nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)
   if [[ -n "$nemo_partition" ]]; then

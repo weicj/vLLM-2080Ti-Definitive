@@ -193,3 +193,18 @@ The single-request task checks used the Python LRU cache and Chinese autumn pros
 | --- | ---: | ---: | ---: | ---: |
 | FP8 | 975.68 / 95.29 | 53.6% | 957.86 / 28.05 | 5.7% |
 | NVFP4 | 1,082.19 / 133.62 | 56.5% | 1,007.96 / 37.54 | 5.6% |
+
+### TP2 × PP2 · 1 × 720K and 2 × 350K
+
+These profiles use the same Firworks FP8 weights and Meta BF16 DFlash2/7 assistant on T10s 10–13, with two groups of two GPUs. Each group holds 26 target decoder layers. The vision encoder runs on the first stage and the draft runs on the final stage. Loading used 10.89 GiB per GPU on the first stage and 11.89 GiB on the final stage. The FP8 KV budget is 1,536 MiB per GPU.
+
+| Route | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: |
+| FP8 TP4 · 1 × 180K | 216,826 | 1,321.38 / 152.25 | 1,266.10 / 154.33 |
+| FP8 TP2 × PP2 · 1 × 720K | 743,600 | 1,589.38 / 111.29 | 1,819.12 / 111.27 |
+| FP8 TP4 · 2 × 90K | 196,420 | 1,287.11 / 257.44 | 1,265.47 / 271.02 |
+| FP8 TP2 × PP2 · 2 × 350K | 703,089 | 1,743.42 / 205.88 | 1,805.14 / 197.92 |
+
+The routes used a 512-token concurrent prefill cap every scheduler step, a 1,024-token batch budget, `FULL_DECODE_ONLY` CUDA Graphs, FP16 draft KV, and prefix caching off. Each throughput figure is the median of three warmed runs in tok/s. Dual-stream prefill is aggregate, and dual-stream decode is measured while both requests are decoding.
+
+The TP2 × PP2 startup checks reported 1.03× concurrency at 720,000 tokens and 2.01× at 350,000 tokens. Both profiles passed the image color check at their configured concurrency. Every benchmark continuation matched its expected token IDs, with zero KV preemptions.

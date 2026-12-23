@@ -232,6 +232,7 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/fast-runtime.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/dflash-pipeline.patch; \
     bash /muse/build.sh "$site"; \
     python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast'
 
