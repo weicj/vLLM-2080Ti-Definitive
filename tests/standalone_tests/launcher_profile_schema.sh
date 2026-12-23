@@ -431,7 +431,8 @@ grep -Fxq -- 'auto' <<<"$args"
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
   PROFILE=4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env
-  apply_profile_overrides "$PROFILE_DIR/$PROFILE"
+  PROFILE_FILE="$PROFILE_DIR/$PROFILE"
+  apply_profile_overrides "$PROFILE_FILE"
   select_model_path() {
     case "$1" in
       target) printf '%s\n' "$model_dir" ;;
@@ -443,6 +444,7 @@ grep -Fxq -- 'auto' <<<"$args"
   select_weight_dir
   assert_eq qwen35 "$MODEL_FAMILY" "Target change selects Qwen"
   assert_eq "" "${PROFILE:-}" "Target change clears Muse profile"
+  assert_eq "" "${PROFILE_FILE:-}" "Target change clears the explicit Muse profile path"
   assert_eq "" "${MUSE_PARALLEL:-}" "Target change clears Muse pipeline route"
   assert_eq "" "${MAX_MODEL_LEN:-}" "Target change clears Muse context"
   assert_eq "" "${KV_CACHE_MIB:-}" "Target change clears Muse KV budget"
