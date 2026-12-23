@@ -257,7 +257,7 @@ def benchmark_concurrent_completions(
         "concurrency": len(prompts),
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
-        "http_status": 200,
+        "http_status": None,
         "stream_done": False,
         "repeat_text_matches": False,
         "error": None,
@@ -267,12 +267,14 @@ def benchmark_concurrent_completions(
     for index, (result, (_, expected_ids)) in enumerate(zip(results, prompts), 1):
         if result["error"] or result["http_status"] != 200 or not result["stream_done"]:
             reason = result["error"] or "stream did not complete successfully"
+            record["http_status"] = result["http_status"]
             record["error"] = f"stream {index}: {reason}"
             return record
         if not result["token_events"] or not repeat_text_matches(result, prompt_tokens, expected_ids):
             record["error"] = f"stream {index}: unexpected token counts or continuation"
             return record
 
+    record["http_status"] = 200
     events = [result["token_events"] for result in results]
     shared_start = max(stream[0][0] for stream in events)
     shared_end = min(stream[-1][0] for stream in events)
