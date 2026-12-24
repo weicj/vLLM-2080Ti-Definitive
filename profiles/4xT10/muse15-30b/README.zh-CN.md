@@ -8,6 +8,38 @@
 
 使用 4 张 16 GiB T10，支持图文。所有档均使用 DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。
 
+## INT8 W8A8
+
+Coder393-EfficientThink 的语言模型量化投影使用逐通道 INT8 权重和逐 token 动态 INT8 激活。主模型目录为 `INT8`，草稿目录为 `INT8/DFlash-2`。[权重和配套草稿](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
+
+| Profile | 并行 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x425K-text-image.env](int8/tp2pp2/dflash2-fp8kv-2x425K-text-image.env) | TP2 × PP2 | 2 × 425,000 | 1,026,203 | 2,144.18 / 156.45 | 2,435.28 / 161.21 |
+| [dflash2-fp8kv-1x262K-text-image.env](int8/tp4/dflash2-fp8kv-1x262K-text-image.env) | TP4 | 1 × 262,144 | 410,974 | 1,216.68 / 122.92 | 1,511.01 / 124.55 |
+
+两档均使用 v0.3.7-post3 镜像（vLLM 0.34.0、CUDA 13.0），实测选中 `CutlassInt8ScaledMMLinearKernel`。TP4 使用 Superserver 的 10–13 号 T10，TP2 × PP2 使用 6–9 号。两档均使用 FP8 主模型 KV、FP16 草稿 KV、DFlash2/7 和 `FULL_DECODE_ONLY` 解码图。每卡 KV 预算分别为 1,408 和 2,200 MiB。流水线两级分别分配 29 层和 23 层。
+
+测速关闭前缀缓存，每种长度预热后测三轮合成续写并取中位数。所有正式测速请求的续写 token 与预期一致。表中长度为每路输入和输出 token 数，吞吐为合计 tok/s。并发 decode 统计完整的共同解码区间。上下文上限依据启动 KV 分配和准入检查。[测速脚本](../../../tools/profile_request.py)
+
+两档均按各自的并发数通过图像颜色识别和 65,701-token 长文检索。测速和检索期间 KV 抢占为零。
+
+```bash
+hf download nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink \
+  --revision c1d003d164cdfd63707f16b9da961f2ce5015018 \
+  --include 'INT8/*' --local-dir ./models/Muse-Coder393
+```
+
+下方命令使用 TP2 × PP2 双路档。单路使用表中的 TP4 档。
+
+```bash
+profile=4xT10/muse15-30b/int8/tp2pp2/dflash2-fp8kv-2x425K-text-image.env
+model_dir="$PWD/models/Muse-Coder393/INT8"
+./launcher.sh --profile "$profile" --model-dir "$model_dir" \
+  --speculative-model "$model_dir/DFlash-2" --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
+  --prefill-schedule-interval 1
+```
+
 ## FP8
 
 FP8 使用 Firworks W8A16 权重和 Meta 官方 BF16 DFlash2 草稿。表格先列 TP2 × PP2，再列 TP4。
