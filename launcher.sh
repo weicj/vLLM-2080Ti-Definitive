@@ -4957,7 +4957,7 @@ stop_service() {
   fi
   banner
   mkdir -p "$LOG_DIR"
-  local pid_files=() target_pids=() choices=() seen_pids=() pid_file selected pid answer cmd port served_name
+  local pid_files=() target_pids=() choices=() seen_pids=() pid_file selected pid answer cmd port served_name descendants
   while IFS= read -r pid_file; do
     [[ -n "$pid_file" ]] || continue
     pid=$(cat "$pid_file" 2>/dev/null || true)
@@ -5027,9 +5027,13 @@ stop_service() {
       if [[ -n "$pid_file" ]]; then
         stop_pid_file "$pid_file"
       else
+        # Workers can outlive the server, so record them before the first signal.
+        descendants=$(collect_descendant_pids "$pid")
         stop_pid_tree "$pid" || true
         sleep 1
         stop_pid_tree "$pid" force || true
+        stop_recorded_pids "$descendants" force || true
+        wait_recorded_pids_stopped "$descendants" 10 || true
       fi
       sleep 1
       if ! pid_is_running "$pid"; then
