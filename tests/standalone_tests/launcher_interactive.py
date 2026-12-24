@@ -102,8 +102,10 @@ class LauncherInteractiveTest(unittest.TestCase):
     def test_main_menu_wraps_with_split_escape_bytes(self):
         for start, arrow, expected in (
             (1, b"A", 0),
-            (0, b"A", 9),
-            (9, b"B", 0),
+            (0, b"A", 10),
+            (10, b"A", 9),
+            (9, b"B", 10),
+            (10, b"B", 0),
             (0, b"B", 1),
         ):
             with self.subTest(start=start, arrow=arrow):
@@ -114,6 +116,15 @@ class LauncherInteractiveTest(unittest.TestCase):
                 )
                 self.assertEqual(code, 0, output)
                 self.assertIn(f"RESULT:__INDEX__:{expected}", output)
+
+    def test_main_menu_monitor_hotkey(self):
+        output, code = run_tty(
+            "source ./launcher.sh; choice=$(read_main_menu_choice 1); "
+            'printf "RESULT:%s\\n" "$choice"',
+            [("", [b"m"])],
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("RESULT:10", output)
 
     def test_startup_escape_requires_confirmation(self):
         with tempfile.NamedTemporaryFile() as log:

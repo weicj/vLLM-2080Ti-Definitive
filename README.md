@@ -266,9 +266,15 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 ./launcher.sh
 ```
 
-[Launcher guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md)
+[Launcher guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md) · [CLI monitor](docs/launcher-monitor.md)
 
 ![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
+
+Press `M` in the interactive menu, or run `./launcher.sh --monitor`, to open the
+read-only CLI monitor. It shows each running route's live prefill/decode
+throughput, recent speed samples, 60-second sparkline, KV/prefix cache and
+latency telemetry. Start the service with `DISABLE_LOG_STATS=0` (or
+`--set DISABLE_LOG_STATS=0`) to expose live metrics.
 
 To launch Muse NVFP4 on two T10s without the interactive menu, pass the checkpoint, profile and GPU topology in one command.
 

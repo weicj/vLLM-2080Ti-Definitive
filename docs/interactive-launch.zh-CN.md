@@ -13,6 +13,7 @@
 7. 查看帮助。
 8. 启动服务。Launcher 等待 `/health`，发送 smoke 请求，并输出 API 地址和日志路径。
 9. 停止 Launcher 记录的服务。
+- 按 `M` 打开只读 CLI 监控台，查看当前运行路线的吞吐与最近速度，详见 [Launcher CLI 监控台](launcher-monitor.zh-CN.md)。
 
 Profile manager 将路线参数和部署参数分开。Profile 负责模型类型、权重类型、KV 精度、上下文、批次和投机解码。GPU、端口、模型路径、模板、reasoning 默认值和服务范围由 Launcher 管理。
 
@@ -40,3 +41,13 @@ NemoChonk 使用 `./build.sh --with-nemochonk` 构建的 nightly 镜像。其它
 ```
 
 [非交互启动说明](non-interactive-launch.zh-CN.md) 介绍自动化、局域网访问、磁盘 KV 和实验性的主存配置。
+
+不进入主菜单也可以直接打开监控台：
+
+```bash
+./launcher.sh --monitor
+```
+
+服务以 `DISABLE_LOG_STATS=0` 启动时，监控台会读取 `/metrics`。Launcher 的
+`fast`、`normal` 和 `aggressive` 模式默认设置 `DISABLE_LOG_STATS=1` 以保持已验证
+运行路线不变；这种情况下监控台会在界面中给出提示。

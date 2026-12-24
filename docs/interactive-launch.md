@@ -13,6 +13,7 @@ Run `./launcher.sh` from the repository root. The menu keeps the current runtime
 7. Open help.
 8. Start the service. The launcher waits for `/health`, sends a smoke request, and prints the API address and log path.
 9. Stop a service recorded by the launcher.
+- Press `M` to open the read-only CLI monitor for running routes. See the [Launcher CLI monitor guide](launcher-monitor.md).
 
 The profile manager separates route fields from deployment settings. Profiles provide model family, weight type, KV precision, context, batching and speculative decoding. GPU selection, ports, model paths, templates, reasoning defaults and service scope stay in the launcher.
 
@@ -40,3 +41,14 @@ Start a route without entering the menu.
 ```
 
 The [non-interactive launch guide](non-interactive-launch.md) covers automation, LAN access, disk KV settings and experimental host-memory options.
+
+Open the monitor without entering the menu:
+
+```bash
+./launcher.sh --monitor
+```
+
+The monitor reads `/metrics` when the service runs with `DISABLE_LOG_STATS=0`.
+Launcher's `fast`, `normal` and `aggressive` modes default to `DISABLE_LOG_STATS=1`
+to keep the published runtime routes unchanged; the monitor shows a reminder in
+that case.

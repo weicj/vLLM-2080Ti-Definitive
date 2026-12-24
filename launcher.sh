@@ -38,6 +38,8 @@ HF_ROUTE_PROBE_MODEL=${HF_ROUTE_PROBE_MODEL:-openai-community/gpt2}
 HF_PREFLIGHT_SAMPLE_TIMEOUT_SECONDS=${HF_PREFLIGHT_SAMPLE_TIMEOUT_SECONDS:-${BUILD_PREFLIGHT_SAMPLE_TIMEOUT_SECONDS:-5}}
 HF_ACTIVE_ENDPOINT=${HF_ACTIVE_ENDPOINT:-}
 HF_ROUTE_MODE_ACTIVE=${HF_ROUTE_MODE_ACTIVE:-}
+MONITOR_MODE=${MONITOR_MODE:-0}
+MONITOR_ONCE=${MONITOR_ONCE:-0}
 
 banner() {
   cat <<EOF
@@ -1238,6 +1240,13 @@ parse_launcher_args() {
       --print-config)
         PRINT_CONFIG=1
         NON_INTERACTIVE=1
+        ;;
+      --monitor)
+        MONITOR_MODE=1
+        ;;
+      --monitor-once)
+        MONITOR_MODE=1
+        MONITOR_ONCE=1
         ;;
       --set)
         (($#)) || die "--set expects KEY=VALUE."
@@ -3164,6 +3173,8 @@ Main menu:
   8. Start service: launch vLLM, wait for /health, run a small smoke request,
      then print API URL, served model, PID file, and log file.
   9. Stop service.
+  M. Live monitor: read-only full-screen throughput dashboard for running
+     services (current prefill/decode, recent speed samples, KV/prefix).
   0. Exit.
 
 Profiles are optional. They are presets only; the current menu values are the
@@ -3209,9 +3220,30 @@ Notes:
     (default 128, 0 disables the cap). --prefill-schedule-interval controls
     how often prefill runs alongside decode (default 4, 1 allows every step).
   - --print-config prints the final launch summary and exits without starting.
+  - --monitor opens the read-only CLI monitor; --monitor-once prints one
+    snapshot. Start services with DISABLE_LOG_STATS=0 to expose /metrics.
 EOF
   echo
   pause_enter
+}
+
+run_cli_monitor() {
+  local python_bin=${LAUNCHER_MONITOR_PYTHON:-}
+  if [[ -z "$python_bin" ]]; then
+    if [[ -x "$RUNTIME_ROOT/.venv/bin/python" ]]; then
+      python_bin="$RUNTIME_ROOT/.venv/bin/python"
+    elif command -v python3 >/dev/null 2>&1; then
+      python_bin=python3
+    else
+      echo "ERROR: python3 is required for the CLI monitor." >&2
+      return 1
+    fi
+  fi
+  local -a monitor_args=(--log-dir "$LOG_DIR" --state-file "$STATE_FILE")
+  if [[ "${MONITOR_ONCE:-0}" == "1" ]]; then
+    monitor_args+=(--once)
+  fi
+  "$python_bin" "$MANAGER_ROOT/tools/launcher_monitor.py" "${monitor_args[@]}" "$@"
 }
 
 show_profiles() {
@@ -7338,6 +7370,7 @@ main_menu_item_text() {
     7) printf '7. Help' ;;
     8) printf '8. Start service' ;;
     9) printf '9. Stop service' ;;
+    10) printf 'M. Live monitor' ;;
     0) printf '0. Exit' ;;
   esac
 }
@@ -7385,7 +7418,7 @@ update_main_menu_selection() {
   render_main_menu_item_at_cursor "$current" "$current" >/dev/tty
 
   offset=$((prompt_line - current_line))
-  printf '\033[%sB\r\033[2KSelect [0-9]: ' "$offset" >/dev/tty
+  printf '\033[%sB\r\033[2KSelect [0-9/m]: ' "$offset" >/dev/tty
 }
 
 render_main_menu() {
@@ -7445,10 +7478,11 @@ render_main_menu() {
   render_main_menu_item 7 "$current" "$(main_menu_item_text 7)"
   render_main_menu_item 8 "$current" "$(main_menu_item_text 8)"
   render_main_menu_item 9 "$current" "$(main_menu_item_text 9)"
+  render_main_menu_item 10 "$current" "$(main_menu_item_text 10)"
   render_main_menu_item 0 "$current" "$(main_menu_item_text 0)"
   echo
   MAIN_MENU_RENDERED_LINES=$((MAIN_MENU_RENDERED_LINES + 1))
-  echo "Use Up/Down, Enter to select. Number keys jump directly. Esc/0 exits."
+  echo "Use Up/Down, Enter to select. Number keys jump directly. M opens live monitor. Esc/0 exits."
   MAIN_MENU_RENDERED_LINES=$((MAIN_MENU_RENDERED_LINES + 1))
   echo "Profile presets are optional. They only fill editable runtime parameters."
   MAIN_MENU_RENDERED_LINES=$((MAIN_MENU_RENDERED_LINES + 1))
@@ -7486,7 +7520,7 @@ read_main_menu_choice() {
     case "$seq" in
       "[A"|"OA")
         if (( current == 0 )); then
-          current=9
+          current=10
         elif (( current > 1 )); then
           current=$((current - 1))
         else
@@ -7498,7 +7532,7 @@ read_main_menu_choice() {
       "[B"|"OB")
         if (( current == 0 )); then
           current=1
-        elif (( current < 9 )); then
+        elif (( current < 10 )); then
           current=$((current + 1))
         else
           current=0
@@ -7514,6 +7548,10 @@ read_main_menu_choice() {
   printf '\n' >/dev/tty
   if [[ "$key" =~ ^[0-9]$ ]]; then
     printf '%s\n' "$key"
+    return 0
+  fi
+  if [[ "$key" =~ ^[mM]$ ]]; then
+    printf '10\n'
     return 0
   fi
 
@@ -7542,7 +7580,7 @@ service_manager() {
   while true; do
     if (( redraw_menu )); then
       render_main_menu "$menu_idx"
-      printf 'Select [0-9]: ' >/dev/tty
+      printf 'Select [0-9/m]: ' >/dev/tty
       redraw_menu=0
     fi
     refresh_timeout=""
@@ -7605,6 +7643,9 @@ service_manager() {
       9)
         stop_service
         ;;
+      10|m|M)
+        run_cli_monitor || pause_enter
+        ;;
       0|q|Q|quit|exit)
         exit 0
         ;;
@@ -7662,6 +7703,11 @@ main() {
   apply_launcher_path_defaults
   NON_INTERACTIVE=$(normalize_bool "${NON_INTERACTIVE:-0}")
   PRINT_CONFIG=$(normalize_bool "${PRINT_CONFIG:-0}")
+
+  if [[ "${MONITOR_MODE:-0}" == "1" ]]; then
+    run_cli_monitor
+    exit $?
+  fi
 
   mkdir -p "$LOG_DIR"
 
