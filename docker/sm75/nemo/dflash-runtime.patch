@@ -1,0 +1,186 @@
+--- a/vllm/models/mistral/mistral_large5/nvidia/model.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/model.py
+@@ -49,7 +49,9 @@
+ )
+ from vllm.model_executor.models.interfaces import (
++    EagleModelMixin,
+     HasInnerState,
+     IsHybrid,
+     MixtureOfExperts,
++    SupportsEagle3,
+     SupportsMambaPrefixCaching,
+     SupportsPP,
+@@ -691,7 +693,8 @@
+
+ @support_torch_compile
+-class MistralLarge5Model(nn.Module):
++class MistralLarge5Model(nn.Module, EagleModelMixin):
+     """ML5 decoder trunk with wide-residual streams and hybrid GDP/DSA blocks."""
+
++    supports_aux_hidden_states_over_pp = True
+     sp_residual: SPResidual | None = None
+
+@@ -709,5 +712,8 @@
+             and speculative is not None
+             and speculative.draft_model_config is not None
+-            and "MistralLarge5MTP" in speculative.draft_model_config.architectures
++            and (
++                "MistralLarge5MTP" in speculative.draft_model_config.architectures
++                or speculative.method == "dflash"
++            )
+         )
+         if get_pp_group().is_first_rank or local_draft:
+@@ -793,4 +799,18 @@
+             )
+         )
++
++    def _set_aux_hidden_state_layers(self, layers: tuple[int, ...]) -> None:
++        if self.sp_residual is not None:
++            raise ValueError("NemoChonk DFlash requires replicated wide residuals")
++        if (
++            not get_pp_group().is_last_rank and self.end_layer in layers
++        ) or (
++            not get_pp_group().is_first_rank and self.start_layer in layers
++        ):
++            raise ValueError(
++                "NemoChonk DFlash taps need the following block on the same PP "
++                "stage. Choose a PP partition with no boundary at a tap."
++            )
++        super()._set_aux_hidden_state_layers(layers)
+
+     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
+@@ -832,4 +852,5 @@
+
+         block_input = None
++        aux_hidden_states = []
+         for idx in range(self.start_layer, self.end_layer):
+             layer = self.layers[idx]
+@@ -837,13 +858,31 @@
+                 positions, residual_streams, block_input
+             )
++            boundary = idx + 1
++            if boundary in self.aux_hidden_state_layers:
++                # TensorFold block_readout taps use the next block's normed
++                # mixer input, or the final normed head input at the last tap.
++                assert block_input is not None
++                tap = block_input[0][0]
++                if tap is None:
++                    assert layer.next_wide_reads is not None
++                    read = layer.next_wide_reads()[0]
++                    _, ((tap, _),) = wide_reads(
++                        residual_streams, (WideRead(read.readout, read.norm),)
++                    )
++                assert tap is not None
++                aux_hidden_states.append(tap)
+
+         if not get_pp_group().is_last_rank:
+-            return IntermediateTensors({"hidden_states": residual_streams})
++            return IntermediateTensors({
++                "hidden_states": residual_streams,
++                **self.pack_local_aux_hidden_states(aux_hidden_states),
++            })
+
+         if block_input is not None:
+             output = block_input[0][0]
+             assert output is not None
+-            return output
+-        return self.wide_residual_readout.read_normed(residual_streams, self.norm)
++        else:
++            output = self.wide_residual_readout.read_normed(residual_streams, self.norm)
++        return (output, aux_hidden_states) if self.aux_hidden_state_layers else output
+
+
+@@ -1052,4 +1091,5 @@
+     MistralLarge5HybridState,
+     SupportsPP,
++    SupportsEagle3,
+     MixtureOfExperts,
+ ):
+@@ -1233,4 +1273,5 @@
+ class MistralLarge5ForConditionalGeneration(
+     PixtralForConditionalGeneration,
++    SupportsEagle3,
+     MistralLarge5HybridState,
+     MixtureOfExperts,
+--- a/vllm/v1/worker/gpu/spec_decode/dflash/utils.py
++++ b/vllm/v1/worker/gpu/spec_decode/dflash/utils.py
+@@ -40,4 +40,12 @@
+     assert speculative_config is not None
+     draft_model_config = speculative_config.draft_model_config
++    load_config = get_draft_load_config(vllm_config)
++    if (
++        vllm_config.model_config.hf_text_config.model_type == "mistral_large5"
++        and load_config.load_format == "mistral"
++        and draft_model_config.config_format == "hf"
++        and speculative_config.draft_load_config is None
++    ):
++        load_config = replace(load_config, load_format="safetensors")
+     # Select an attention backend that supports the drafter's attention: mixing
+     # a non-causal layer onto a causal-only backend would fail.
+@@ -57,5 +65,5 @@
+             else vllm_config.cache_config
+         ),
+-        load_config=get_draft_load_config(vllm_config),
++        load_config=load_config,
+     )
+     draft_vllm_config = speculative_config.apply_draft_eplb_overrides(draft_vllm_config)
+--- a/vllm/model_executor/models/qwen3_dflash.py
++++ b/vllm/model_executor/models/qwen3_dflash.py
+@@ -605,9 +605,11 @@
+         current_vllm_config = get_current_vllm_config()
+
+-        self.embed_tokens = VocabParallelEmbedding(
+-            self.config.vocab_size,
+-            self.config.hidden_size,
+-            prefix=maybe_prefix(prefix, "embed_tokens"),
+-        )
++        self.embed_tokens = None
++        if not _shares_nemochonk_vocabulary(vllm_config, self.config):
++            self.embed_tokens = VocabParallelEmbedding(
++                self.config.vocab_size,
++                self.config.hidden_size,
++                prefix=maybe_prefix(prefix, "embed_tokens"),
++            )
+
+         # Masked query slots are fed to the draft as `mask_token_id`. Most DFlash
+@@ -1039,4 +1041,13 @@
+
+
++def _shares_nemochonk_vocabulary(vllm_config: VllmConfig, draft_config) -> bool:
++    # TensorFold's block-readout draft borrows both vocabulary tensors.
++    # load_dflash_model binds them before the first forward pass.
++    return (
++        vllm_config.model_config.hf_text_config.model_type == "mistral_large5"
++        and draft_config.dflash_config.get("tap_mode") == "block_readout"
++    )
++
++
+ class DFlashQwen3ForCausalLM(Qwen3ForCausalLM):
+     # The speculator this is a draft model of (see SpeculativeDraftModel).
+@@ -1061,14 +1072,16 @@
+
+         logit_scale = getattr(self.config, "logit_scale", 1.0)
+-        self.lm_head = ParallelLMHead(
+-            self.config.draft_vocab_size,
+-            self.config.hidden_size,
+-            quant_config=(
+-                get_draft_quant_config(vllm_config)
+-                if getattr(self.config, "has_own_lm_head", False)
+-                else None
+-            ),
+-            prefix=maybe_prefix(prefix, "lm_head"),
+-        )
++        self.lm_head = None
++        if not _shares_nemochonk_vocabulary(vllm_config, self.config):
++            self.lm_head = ParallelLMHead(
++                self.config.draft_vocab_size,
++                self.config.hidden_size,
++                quant_config=(
++                    get_draft_quant_config(vllm_config)
++                    if getattr(self.config, "has_own_lm_head", False)
++                    else None
++                ),
++                prefix=maybe_prefix(prefix, "lm_head"),
++            )
+         self.logits_processor = LogitsProcessor(
+             self.config.draft_vocab_size, scale=logit_scale

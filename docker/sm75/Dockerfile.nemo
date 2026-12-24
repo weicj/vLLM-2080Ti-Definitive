@@ -91,7 +91,7 @@ RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
     tar -xf /nemo-sources/vllm.tar.gz -C "$site" --strip-components=1 \
         "$src/vllm/models/mistral/mistral_large5" \
         "$src/vllm/models/mistral/common/layer_pattern.py"; \
-    for name in upstream sm75 mtp host-kv prefill fp8 pipeline nvfp4 vision draft-head humming-overlap; do \
+    for name in upstream sm75 mtp host-kv prefill fp8 pipeline nvfp4 vision draft-head humming-overlap dflash-config dflash-runtime; do \
         file="/nemo/$name.patch"; \
         [ -f "/nightly/$name.patch" ] && file="/nightly/$name.patch"; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
