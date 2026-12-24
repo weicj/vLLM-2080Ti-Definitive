@@ -30,3 +30,19 @@
 - NVFP4 和 FP8 指主模型稀疏 MQA 的 KV 精度。DSA indexer 仍使用 FP16。Prefill 使用 FlashQLA GDP，稀疏 MQA 在支持的形状上使用 FlashInfer FA2。
 
 [上游 vLLM 模型支持](https://github.com/vllm-project/vllm/pull/75326)
+
+### 实测 v0.3.6-post1 的 MTP 优化
+
+NemoChonk 镜像已包含 v0.3.6-post1 的 packed MTP head 和 SM75 Humming
+overlap，两项均可按需开启。各轮使用相同的四张 T10、PP4 MTP/3 GPU-KV
+profile、权重和镜像。启动 Launcher 前设置下列环境变量，每轮重启服务。
+
+| 测试项 | `VLLM_NEMO_MTP_PACKED_HEAD` | `VLLM_NEMO_SM75_HUMMING_OVERLAP` |
+| --- | ---: | ---: |
+| 基线 | 0 | 0 |
+| Packed head | 1 | 0 |
+| Humming overlap | 0 | 1 |
+| 同时开启 | 1 | 1 |
+
+关闭前缀缓存，记录 4K/128 和 32K/512 的 prefill 与 decode 吞吐、草稿接受率，
+以及文本和图像冒烟结果。每项配置均与基线比较，以确定吞吐变化来自哪项设置。
