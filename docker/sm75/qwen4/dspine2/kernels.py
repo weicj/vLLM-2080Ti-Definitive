@@ -11,19 +11,10 @@ import triton.language as tl
 
 
 @triton.jit
-def _qsa_to_fp16(x):
-    if x.dtype == tl.uint8:
-        u = x.to(tl.int32)
-        magnitude = u & 127
-        exponent = (magnitude >> 3) - 7
-        fraction = (magnitude & 7).to(tl.float32) * 0.125
-        value = tl.where(
-            exponent == -7,
-            fraction * 0.015625,
-            (1.0 + fraction) * tl.exp2(exponent.to(tl.float32)),
-        )
-        x = tl.where((u & 128) != 0, -value, value)
-    return x.to(tl.float16)
+@triton.jit
+def _qsa_dequant_lut(x, lut_ptr):
+    # L1-resident 256-entry table avoids per-element software exp2 dequantization.
+    return tl.load(lut_ptr + x.to(tl.int32))
 
 
 @triton.jit
@@ -384,6 +375,7 @@ def _qsa_splitk_indirect_flash_kernel(
     sel_cnt_ptr,  # [M] int32
     o_part_ptr,  # [total_split_rows, M_GRP, 256] fp32
     lse_part_ptr,  # [total_split_rows, M_GRP] fp32
+    dq_lut_ptr,  # [256] fp16 E4M3 dequantization table
     stride_ks: int,  # NHD: slot stride; HND: page stride
     stride_kh: int,  # head stride
     stride_kp: int,  # HND: within-page slot stride (0 for NHD)
@@ -460,19 +452,21 @@ def _qsa_splitk_indirect_flash_kernel(
         poff = safe_s - page * PAGE_SIZE
         k_row_off = page * stride_ks + kvh * stride_kh + poff * stride_kp
         v_row_off = page * stride_vs + kvh * stride_vh + poff * stride_vp
-        k_lo = _qsa_to_fp16(
+        k_lo = _qsa_dequant_lut(
             tl.load(
                 k_pool_ptr + k_row_off[None, :] + d0[:, None],
                 mask=v_ok[None, :],
-                other=0.0,
-            )
+                other=0,
+            ),
+            dq_lut_ptr,
         )
-        k_hi = _qsa_to_fp16(
+        k_hi = _qsa_dequant_lut(
             tl.load(
                 k_pool_ptr + k_row_off[None, :] + d1[:, None],
                 mask=v_ok[None, :],
-                other=0.0,
-            )
+                other=0,
+            ),
+            dq_lut_ptr,
         )
 
         scores = tl.dot(q_lo, k_lo) + tl.dot(q_hi, k_hi)
@@ -482,19 +476,21 @@ def _qsa_splitk_indirect_flash_kernel(
         m_new = tl.maximum(m_max, row_max)
         alpha = tl.math.exp2(m_max - m_new)
         p = tl.math.exp2(scores - m_new[:, None])
-        v_lo = _qsa_to_fp16(
+        v_lo = _qsa_dequant_lut(
             tl.load(
                 v_pool_ptr + v_row_off[:, None] + d0[None, :],
                 mask=v_ok[:, None],
-                other=0.0,
-            )
+                other=0,
+            ),
+            dq_lut_ptr,
         )
-        v_hi = _qsa_to_fp16(
+        v_hi = _qsa_dequant_lut(
             tl.load(
                 v_pool_ptr + v_row_off[:, None] + d1[None, :],
                 mask=v_ok[:, None],
-                other=0.0,
-            )
+                other=0,
+            ),
+            dq_lut_ptr,
         )
 
         p_bf = p.to(tl.float16)
@@ -619,10 +615,10 @@ def _qsa_combine_blk7_sink_gate_kernel(
 def choose_qsa_split_k(
     batch_size: int, num_sms: int = 78, num_kv_heads: int = 2
 ) -> int:
-    """SM-count-adaptive Split-K (`1..32`): fills high-SM GPUs at small BS while avoiding tail waves on lower-SM GPUs."""
+    """SM-count-adaptive Split-K (`1..64`): fills high-SM GPUs at small BS while avoiding tail waves on lower-SM GPUs."""
     base_groups = max(1, int(batch_size) * max(1, int(num_kv_heads)))
     target_ctas = max(32, int(num_sms))
-    for sk in (32, 16, 8, 4, 2):
+    for sk in (64, 32, 16, 8, 4, 2):
         if base_groups * sk <= target_ctas:
             return sk
     return 1
@@ -1020,6 +1016,7 @@ def _score_sharded_candidates_kernel(
     SHARD_SIZE: tl.constexpr,
     D: tl.constexpr,
     BLOCK_K: tl.constexpr,
+    OUT_STRIDE: tl.constexpr,
 ):
     row = tl.program_id(0)
     k = tl.program_id(1) * BLOCK_K + tl.arange(0, BLOCK_K)
@@ -1034,15 +1031,16 @@ def _score_sharded_candidates_kernel(
             weight_ptr + ids[:, None] * D + d[None, :], local[:, None], other=0
         ).to(tl.float32)
         scores = tl.sum(w * x[None, :], axis=1)
-    tl.store(out_ptr + row * K + k, scores, k < K)
+    tl.store(out_ptr + row * OUT_STRIDE + k, scores, k < K)
 
 
 @triton.jit
 def _weighted_gather_acc_2d_kernel(
+    core_ptr,  # [N, D] fp16 partial core embedding
     p_ptr,  # [N, K] fp16
     emb_ptr,  # [V, D] fp16
     ids_ptr,  # [N, K] int32 or int64
-    out_ptr,  # [N, D] fp32 partial sum
+    out_ptr,  # [N, D] fp32 partial sum (core + dynamic)
     K: tl.constexpr,
     VOCAB_START: tl.constexpr,
     SHARD_SIZE: tl.constexpr,
@@ -1054,7 +1052,9 @@ def _weighted_gather_acc_2d_kernel(
     pid_d = tl.program_id(1)
     offs_d = pid_d * BLOCK_D + tl.arange(0, BLOCK_D)
 
-    acc = tl.zeros([BLOCK_D], tl.float32)
+    acc = tl.load(
+        core_ptr + pid_n * D + offs_d, mask=offs_d < D, other=0.0
+    ).to(tl.float32)
     for k_st in range(0, K, BLOCK_K):
         offs_k = k_st + tl.arange(0, BLOCK_K)
         k_mask = offs_k < K
@@ -1074,16 +1074,17 @@ def _weighted_gather_acc_2d_kernel(
             ).to(tl.float32)
             acc += tl.sum(p_vec[:, None] * e_tile, axis=0)
 
-    tl.store(out_ptr + pid_n * D + offs_d, acc)
+    tl.store(out_ptr + pid_n * D + offs_d, acc, mask=offs_d < D)
 
 
 @triton.jit
 def _qsp_core_dyn_softmax_kernel(
     core_ptr,  # [N, K_CORE] fp16
-    dyn_ptr,  # [N, K_DYN] fp32
+    dyn_ptr,  # [N, dyn_stride] fp32, valid K_DYN columns
     p_core_ptr,  # [N, K_CORE] fp16
     p_dyn_ptr,  # [N, K_DYN] fp16
     beta: float,
+    dyn_stride: int,
     K_CORE: tl.constexpr,
     K_DYN: tl.constexpr,
     HAS_DYN: tl.constexpr,
@@ -1106,7 +1107,7 @@ def _qsp_core_dyn_softmax_kernel(
             d_offs = dst + tl.arange(0, 256)
             dmk = d_offs < K_DYN
             vd = (
-                tl.load(dyn_ptr + pid * K_DYN + d_offs, mask=dmk, other=-1.0e30).to(
+                tl.load(dyn_ptr + pid * dyn_stride + d_offs, mask=dmk, other=-1.0e30).to(
                     tl.float32
                 )
                 * beta
@@ -1127,7 +1128,7 @@ def _qsp_core_dyn_softmax_kernel(
             d_offs = dst + tl.arange(0, 256)
             dmk = d_offs < K_DYN
             vd = (
-                tl.load(dyn_ptr + pid * K_DYN + d_offs, mask=dmk, other=-1.0e30).to(
+                tl.load(dyn_ptr + pid * dyn_stride + d_offs, mask=dmk, other=-1.0e30).to(
                     tl.float32
                 )
                 * beta
@@ -1149,7 +1150,7 @@ def _qsp_core_dyn_softmax_kernel(
             d_offs = dst + tl.arange(0, 256)
             dmk = d_offs < K_DYN
             vd = (
-                tl.load(dyn_ptr + pid * K_DYN + d_offs, mask=dmk, other=-1.0e30).to(
+                tl.load(dyn_ptr + pid * dyn_stride + d_offs, mask=dmk, other=-1.0e30).to(
                     tl.float32
                 )
                 * beta
@@ -1417,3 +1418,202 @@ def stage_qsa_slots(
         )
         tl.store(slots + sparse_count + offsets, recent_slots)
         tl.store(counts, sparse_count + RECENT)
+
+
+@triton.jit
+def _anchor_rows_local_kernel(
+    embed_ptr,
+    head_ptr,
+    tok_ptr,
+    out_ptr,
+    vocab_start,
+    shard_size,
+    D: tl.constexpr,
+):
+    pid_c = tl.program_id(0)
+    d = tl.arange(0, D)
+    tok = tl.load(tok_ptr + pid_c).to(tl.int64) - vocab_start
+    owned = (tok >= 0) & (tok < shard_size)
+    safe = tl.maximum(tok, 0).to(tl.int32)
+    load_mask = owned & (d < D)
+    store_mask = d < D
+    base = out_ptr + pid_c * (2 * D)
+    tl.store(
+        base + d,
+        tl.load(embed_ptr + safe * D + d, mask=load_mask, other=0.0),
+        mask=store_mask,
+    )
+    tl.store(
+        base + D + d,
+        tl.load(head_ptr + safe * D + d, mask=load_mask, other=0.0),
+        mask=store_mask,
+    )
+
+
+@triton.jit
+def _tail_select_argmax_kernel(
+    scores_ptr,
+    ids_ptr,
+    cur_tok_ptr,
+    out_toks_ptr,
+    step,
+    score_stride,
+    B: tl.constexpr,
+    K_CAND: tl.constexpr,
+    TILE: tl.constexpr,
+):
+    pid_c = tl.program_id(0)
+    offs = tl.arange(0, TILE)
+    mask = offs < K_CAND
+    scores = tl.load(
+        scores_ptr + pid_c * score_stride + offs,
+        mask=mask,
+        other=-1.0e30,
+    )
+    best_idx = tl.argmax(scores, axis=0)
+    best_id = tl.load(ids_ptr + pid_c * K_CAND + best_idx).to(tl.int64)
+    tl.store(cur_tok_ptr + pid_c, best_id)
+    tl.store(out_toks_ptr + pid_c * B + step, best_id)
+
+
+@triton.jit
+def _stage_gdn_layer_kernel(
+    req_slot_ptr,
+    committed_ptr,
+    last_row_ptr,
+    aux_ptr,
+    spec_ptr,
+    non_spec_ptr,
+    history_ptr,
+    boundary_ptr,
+    history_valid_ptr,
+    boundary_valid_ptr,
+    state_slots_ptr,
+    spec_stride,
+    HAS_SPEC: tl.constexpr,
+    UPDATE_VALID: tl.constexpr,
+    H: tl.constexpr,
+    BLOCK_D: tl.constexpr,
+):
+    pid_d = tl.program_id(0)
+    d = pid_d * BLOCK_D + tl.arange(0, BLOCK_D)
+    d_mask = d < H
+    is_head = pid_d == 0
+    req_slot = tl.load(req_slot_ptr).to(tl.int32)
+    committed = tl.load(committed_ptr).to(tl.int32)
+    last_row = tl.load(last_row_ptr).to(tl.int32)
+    for s in tl.static_range(0, 3):
+        shifted = committed + s
+        fresh = shifted >= 3
+        old_step = tl.minimum(shifted, 2)
+        new_idx = tl.maximum(last_row + s - 2, 0)
+        old_row = history_ptr + (req_slot * 3 + old_step) * H + d
+        new_val = tl.load(aux_ptr + new_idx * H + d, mask=d_mask, other=0.0)
+        old_val = tl.load(old_row, mask=d_mask, other=0.0)
+        val = tl.where(fresh, new_val, old_val)
+        tl.store(history_ptr + (req_slot * 3 + s) * H + d, val, mask=d_mask)
+        tl.store(boundary_ptr + s * H + d, val, mask=d_mask)
+        if UPDATE_VALID:
+            old_valid = tl.load(
+                history_valid_ptr + req_slot * 3 + old_step,
+                mask=is_head,
+                other=0,
+            ).to(tl.int1)
+            new_valid = old_valid | fresh
+            tl.store(
+                history_valid_ptr + req_slot * 3 + s,
+                new_valid,
+                mask=is_head,
+            )
+            tl.store(boundary_valid_ptr + s, new_valid, mask=is_head)
+    if HAS_SPEC:
+        col = tl.minimum(tl.maximum(committed - 1, 0), spec_stride - 1)
+        slot = tl.load(spec_ptr + col, mask=is_head, other=0)
+    else:
+        slot = tl.load(non_spec_ptr, mask=is_head, other=0)
+    slot = tl.where(committed > 0, slot, 0)
+    tl.store(state_slots_ptr, slot.to(tl.int32), mask=is_head)
+
+
+@triton.jit
+def _stage_step_kernel(
+    idx_mapping_ptr,
+    qsl_ptr,
+    num_rejected_ptr,
+    seq_lens_ptr,
+    num_sampled_ptr,
+    last_sampled_ptr,
+    last_hidden_ptr,
+    aux0_ptr,
+    aux1_ptr,
+    aux2_ptr,
+    aux3_ptr,
+    aux4_ptr,
+    active_ptr,
+    length_ptr,
+    anchor_ptr,
+    hidden_ptr,
+    features_ptr,
+    req_slot_ptr,
+    committed_ptr,
+    last_row_ptr,
+    max_rows,
+    H: tl.constexpr,
+    BLOCK_D: tl.constexpr,
+):
+    pid_d = tl.program_id(0)
+    d = pid_d * BLOCK_D + tl.arange(0, BLOCK_D)
+    d_mask = d < H
+    slot = tl.load(idx_mapping_ptr).to(tl.int64)
+    req_slot = tl.where(slot < 0, 1, slot)
+    qsl0 = tl.load(qsl_ptr).to(tl.int64)
+    qsl1 = tl.load(qsl_ptr + 1).to(tl.int64)
+    num_rej = tl.load(num_rejected_ptr).to(tl.int64)
+    end = qsl1 - num_rej
+    committed = tl.maximum(end - qsl0, 0)
+    committed = tl.where(slot < 0, 0, committed)
+    last = tl.minimum(tl.maximum(end - 1, 0), max_rows - 1)
+    num_samp = tl.load(num_sampled_ptr).to(tl.int64)
+    active = (committed > 0) & (num_samp > 0)
+    seq_len = tl.maximum(tl.load(seq_lens_ptr).to(tl.int64) - num_rej, 0)
+    safe_slot = tl.maximum(slot, 0)
+    tok = tl.load(last_sampled_ptr + safe_slot).to(tl.int64)
+    anchor = tl.where(active, tok, 0)
+    if pid_d == 0:
+        tl.store(active_ptr, active)
+        tl.store(length_ptr, seq_len)
+        tl.store(anchor_ptr, anchor)
+        tl.store(req_slot_ptr, req_slot)
+        tl.store(committed_ptr, committed)
+        tl.store(last_row_ptr, last)
+    src = (last * H).to(tl.int32)
+    tl.store(
+        hidden_ptr + d,
+        tl.load(last_hidden_ptr + src + d, mask=d_mask, other=0.0),
+        mask=d_mask,
+    )
+    tl.store(
+        features_ptr + d,
+        tl.load(aux0_ptr + src + d, mask=d_mask, other=0.0),
+        mask=d_mask,
+    )
+    tl.store(
+        features_ptr + H + d,
+        tl.load(aux1_ptr + src + d, mask=d_mask, other=0.0),
+        mask=d_mask,
+    )
+    tl.store(
+        features_ptr + 2 * H + d,
+        tl.load(aux2_ptr + src + d, mask=d_mask, other=0.0),
+        mask=d_mask,
+    )
+    tl.store(
+        features_ptr + 3 * H + d,
+        tl.load(aux3_ptr + src + d, mask=d_mask, other=0.0),
+        mask=d_mask,
+    )
+    tl.store(
+        features_ptr + 4 * H + d,
+        tl.load(aux4_ptr + src + d, mask=d_mask, other=0.0),
+        mask=d_mask,
+    )

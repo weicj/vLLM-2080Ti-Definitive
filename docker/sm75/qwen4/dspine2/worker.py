@@ -18,7 +18,7 @@ from vllm.v1.worker.gpu.spec_decode.eagle.utils import get_target_lm_head
 from vllm.v1.worker.gpu.spec_decode.speculator import DraftModelSpeculator
 
 from .config import AUX_LAYERS, GDN_LAYERS, QSA_LAYERS
-from .kernels import stage_qsa_slots
+from .kernels import _stage_gdn_layer_kernel, _stage_step_kernel, stage_qsa_slots
 from .model import QSAKVPoolDesc
 
 logger = init_logger(__name__)
@@ -94,11 +94,13 @@ class DSpine2Speculator(DraftModelSpeculator):
             for layer in GDN_LAYERS
         }
         self.history_valid = torch.zeros((2, 3), device=device, dtype=torch.bool)
-        self.steps = torch.arange(3, device=device)
 
         self.anchor = torch.zeros((1,), device=device, dtype=torch.long)
         self.length = torch.zeros_like(self.anchor)
         self.active = torch.zeros_like(self.anchor, dtype=torch.bool)
+        self.req_slot = torch.zeros_like(self.anchor)
+        self.committed = torch.zeros_like(self.anchor)
+        self.last_row = torch.zeros_like(self.anchor)
         self.hidden = torch.zeros(
             (1, self.hidden_size), device=device, dtype=self.dtype
         )
@@ -250,7 +252,7 @@ class DSpine2Speculator(DraftModelSpeculator):
                 self._draft(qsa, gdn)
         logger.info("Captured Qwen4 DSpine2 draft CUDA Graph for batch size 1.")
 
-    def _stage_selection(self, last_row):
+    def _stage_selection(self):
         # Packed QSA rows already contain expanded token indices. The final
         # column is the valid count. Append the recent window after sparse rows.
         for layer, group in self.qsa_groups.items():
@@ -261,7 +263,7 @@ class DSpine2Speculator(DraftModelSpeculator):
                 packed,
                 block_table,
                 self.length,
-                last_row,
+                self.last_row,
                 self.active,
                 self.cache_slots[layer],
                 self.cache_counts[layer],
@@ -274,27 +276,36 @@ class DSpine2Speculator(DraftModelSpeculator):
                 num_warps=8,
             )
 
-    def _stage_gdn(self, attn_metadata, req_slot, committed, last_row, aux):
-        shifted = committed[:, None] + self.steps
-        fresh = shifted >= 3
-        old = (req_slot[:, None], shifted.clamp_max(2))
-        new = (last_row[:, None] + self.steps - 2).clamp_min(0)
-        self.history_valid[req_slot] = fresh | self.history_valid[old]
-        self.boundary_valid.copy_(self.history_valid[req_slot])
-        for layer, tap in zip(GDN_LAYERS, STATE_TAPS):
-            history = self.history[layer]
-            history[req_slot] = torch.where(
-                fresh[..., None], aux[tap][new], history[old]
-            )
-            self.boundary[layer].copy_(history[req_slot])
+    def _stage_gdn(self, attn_metadata, aux):
+        for layer_index, (layer, tap) in enumerate(zip(GDN_LAYERS, STATE_TAPS)):
             metadata = attn_metadata[self.gdn[layer].prefix]
             spec = metadata.spec_state_indices_tensor
-            if spec is not None and spec.numel():
-                column = (committed - 1).clamp(0, spec.shape[-1] - 1)
-                state = spec[:1].gather(1, column[:, None]).squeeze(1)
+            has_spec = spec is not None and spec.numel() > 0
+            if has_spec:
+                spec_ptr = spec
+                spec_stride = spec.shape[-1]
             else:
-                state = metadata.non_spec_state_indices_tensor[:1]
-            self.state_slots[layer].copy_(state.masked_fill(committed == 0, 0))
+                spec_ptr = metadata.non_spec_state_indices_tensor
+                spec_stride = 1
+            _stage_gdn_layer_kernel[(triton.cdiv(self.hidden_size, 256),)](
+                self.req_slot,
+                self.committed,
+                self.last_row,
+                aux[tap],
+                spec_ptr,
+                metadata.non_spec_state_indices_tensor,
+                self.history[layer],
+                self.boundary[layer],
+                self.history_valid,
+                self.boundary_valid,
+                self.state_slots[layer],
+                spec_stride,
+                HAS_SPEC=has_spec,
+                UPDATE_VALID=layer_index == 0,
+                H=self.hidden_size,
+                BLOCK_D=256,
+                num_warps=8,
+            )
 
     def propose(
         self,
@@ -324,30 +335,39 @@ class DSpine2Speculator(DraftModelSpeculator):
             # Extensible KV cache runs scheduler warmup before target capture.
             # Capture the draft as soon as the bound caches are in use.
             self.capture()
-        slot = input_batch.idx_mapping[:1].long()
-        req_slot = slot.masked_fill(slot < 0, 1)
-        end = input_batch.query_start_loc[1:2].long() - num_rejected[:1]
-        committed = (end - input_batch.query_start_loc[:1]).clamp_min(0)
-        committed = committed.masked_fill(slot < 0, 0)
-        last = (end - 1).clamp(0, last_hidden_states.shape[0] - 1)
-        self.active.copy_((committed > 0) & (num_sampled[:1] > 0))
-        self.length.copy_((input_batch.seq_lens[:1] - num_rejected[:1]).clamp_min(0))
-        self._stage_gdn(attn_metadata, req_slot, committed, last, aux_hidden_states)
+        _stage_step_kernel[(triton.cdiv(self.hidden_size, 256),)](
+            input_batch.idx_mapping,
+            input_batch.query_start_loc,
+            num_rejected,
+            input_batch.seq_lens,
+            num_sampled,
+            last_sampled,
+            last_hidden_states,
+            aux_hidden_states[FEATURE_TAPS[0]],
+            aux_hidden_states[FEATURE_TAPS[1]],
+            aux_hidden_states[FEATURE_TAPS[2]],
+            aux_hidden_states[FEATURE_TAPS[3]],
+            aux_hidden_states[FEATURE_TAPS[4]],
+            self.active,
+            self.length,
+            self.anchor,
+            self.hidden,
+            self.features,
+            self.req_slot,
+            self.committed,
+            self.last_row,
+            last_hidden_states.shape[0],
+            H=self.hidden_size,
+            BLOCK_D=256,
+            num_warps=4,
+        )
+        self._stage_gdn(attn_metadata, aux_hidden_states)
         if (
             input_batch.num_computed_prefill_tokens_np[0]
             + input_batch.num_scheduled_tokens[0]
             < input_batch.prefill_len_np[0]
         ):
             return self.draft_tokens.fill_(-1)
-        self.anchor.copy_(
-            last_sampled[slot.clamp_min(0)]
-            .reshape_as(slot)
-            .masked_fill(~self.active, 0)
-        )
-        self.hidden.copy_(last_hidden_states[last])
-        self.features.copy_(
-            torch.stack([aux_hidden_states[i][last] for i in FEATURE_TAPS], dim=1)
-        )
-        self._stage_selection(last)
+        self._stage_selection()
         self.graph.replay()
         return self.draft_tokens.masked_fill(~self.active[:, None], -1)

@@ -40,11 +40,13 @@ from .kernels import (
     max_qsa_split_rows,
 )
 from .kernels import (
+    _anchor_rows_local_kernel,
     _add_and_rmsnorm_kernel,
     _score_sharded_candidates_kernel,
     _pfx7_kv_store_and_attn_kernel,
     _qsp_core_dyn_softmax_kernel,
     _qsp_rms_writeback_ctx_rmsnorm_kernel,
+    _tail_select_argmax_kernel,
     _tail_innov_finish_kernel,
     _tail_innov_prep_kernel,
     _weighted_gather_acc_2d_kernel,
@@ -121,7 +123,7 @@ class DSpine2GraphWorkspace:
         self.hn_buf = torch.empty((max_bs, B, H), device=device, dtype=torch.float16)
         self.hn_conv = torch.empty((max_bs, B, H), device=device, dtype=torch.float16)
 
-        # QSA scratch (compact flat `o_part` saves ~220 MB while unlocking SPLIT_K up to 32!)
+        # QSA scratch (compact flat `o_part` saves ~220 MB while unlocking SPLIT_K up to 64)
         split_rows = max_qsa_split_rows(max_bs, num_sms, local_kv_heads)
         self.q_grp = torch.empty(
             (max_bs, local_kv_heads, m_grp, 256), device=device, dtype=torch.float16
@@ -185,8 +187,19 @@ class DSpine2GraphWorkspace:
         self.qsp_vact = torch.empty(
             (max_snd, cfg.qsp_translator_rank), device=device, dtype=torch.float16
         )
+        self.qsp_logits_core_local = torch.zeros(
+            (max_snd, cfg.qsp_core_k),
+            device=device,
+            dtype=torch.float16,
+        )
         self.qsp_logits_dyn = torch.empty(
             (max_snd, max(K_dyn, 16)), device=device, dtype=torch.float32
+        )
+        self.qsp_core_emb = torch.empty(
+            (max_snd, H), device=device, dtype=torch.float16
+        )
+        self.qsp_e_partial = torch.empty(
+            (max_snd, H), device=device, dtype=torch.float32
         )
         self.qsp_p_core = torch.empty(
             (max_snd, cfg.qsp_core_k), device=device, dtype=torch.float16
@@ -235,6 +248,21 @@ class DSpine2GraphWorkspace:
         )
         self.cur_tok = torch.empty((max_bs,), device=device, dtype=torch.int64)
         self.out_toks = torch.empty((max_bs, B), device=device, dtype=torch.int64)
+        self.tail_anchor = torch.empty(
+            (max_bs, 2, H), device=device, dtype=torch.float16
+        )
+        # Exact E4M3-FP8 -> FP16 lookup table matching the reference software formula.
+        u = torch.arange(256, device=device, dtype=torch.int32)
+        mag = u & 127
+        exp = (mag >> 3) - 7
+        frac = (mag & 7).to(torch.float32) * 0.125
+        val = torch.where(
+            exp == -7,
+            frac * 0.015625,
+            (1.0 + frac) * torch.exp2(exp.to(torch.float32)),
+        )
+        val = torch.where((u & 128) != 0, -val, val)
+        self.qsa_dq_lut = val.to(torch.float16).contiguous()
 
 
 class Qwen4DSpine2DraftModel(nn.Module):
@@ -340,13 +368,21 @@ class Qwen4DSpine2DraftModel(nn.Module):
         self.vocab_start = tp_rank * self.vocab_shard_size
 
         self.core_ids = sd["bridge.core_ids"].long().contiguous()
-        lm_core = self._tp_all_reduce_inplace(
+        if cfg.qsp_core_k % tp_size:
+            raise ValueError("Qwen4-DSpine2 requires qsp_core_k divisible by TP.")
+        self._core_k_local = cfg.qsp_core_k // tp_size
+        self._core_k_start = self._tp_rank * self._core_k_local
+        self._core_k_end = self._core_k_start + self._core_k_local
+        lm_core_full = self._tp_all_reduce_inplace(
             self._local_vocab_rows(self.head_w, self.core_ids)
         )
-        self.lm_core_pack = _fp16_weight(lm_core)
-        self.emb_core_bf = self._tp_all_reduce_inplace(
+        self.lm_core_t = lm_core_full.to(torch.float16).t().contiguous()
+        emb_core_full = self._tp_all_reduce_inplace(
             self._local_vocab_rows(self.embed_w, self.core_ids)
         )
+        self.emb_core_bf = emb_core_full[
+            self._core_k_start : self._core_k_end
+        ].contiguous()
 
         # 1. Pre-folded Entry & 5-Layer Target Context Conditioning
         self.aux_norm_w5 = torch.stack(
@@ -947,6 +983,7 @@ class Qwen4DSpine2DraftModel(nn.Module):
 
         # --- 2. Five-Layer Backbone (`QSA` + `CLSM GDN` + `DenseSwiGLU` + `QSP-Bridge`) ---
         split_k = choose_qsa_split_k(c, self._num_sms, n_kvh)
+        qsa_block_n = 32 if split_k >= 64 else 64
         q_steer: Optional[torch.Tensor] = None
         u_spine: Optional[torch.Tensor] = None
         e_in_last: Optional[torch.Tensor] = None
@@ -1044,6 +1081,7 @@ class Qwen4DSpine2DraftModel(nn.Module):
                 s_cnts,
                 o_part,
                 lse_part,
+                ws.qsa_dq_lut,
                 *kvd.k_buf.stride()[:3],
                 *kvd.v_buf.stride()[:3],
                 s_slots.stride(0),
@@ -1051,7 +1089,7 @@ class Qwen4DSpine2DraftModel(nn.Module):
                 kvd.v_global_scale,
                 K_SEL=s_slots.shape[1],
                 SPLIT_K=split_k,
-                BLOCK_N=64,
+                BLOCK_N=qsa_block_n,
                 N_KVH=n_kvh,
                 M_GRP=m_grp,
                 M_PAD=m_pad,
@@ -1091,7 +1129,7 @@ class Qwen4DSpine2DraftModel(nn.Module):
             gd = lp["gdn"]
             if gd is None:
                 if self._tp_size > 1:
-                    ao = self._tp_all_reduce_inplace(ao)
+                    ao = self._tp_all_reduce_inplace(ao.view(N_rows, H)).view(c, B, H)
                 ao = ao + F.linear(
                     F.silu(F.linear(ao, lp["qsa_oadapt_down"])), lp["qsa_oadapt_up"]
                 )
@@ -1395,10 +1433,8 @@ class Qwen4DSpine2DraftModel(nn.Module):
                 )
                 h_q = hq_n + F.linear(v_act, hv["read_up_w"])
 
-                logits_core = F.linear(
-                    h_q,
-                    self.lm_core_pack,
-                )
+                logits_core = ws.qsp_logits_core_local[:N_snd]
+                torch.mm(h_q, self.lm_core_t, out=logits_core)
                 K_dyn = cfg.qsp_top_clusters * cfg.qsp_cluster_cap
                 c_logits = F.linear(
                     h_q,
@@ -1419,6 +1455,7 @@ class Qwen4DSpine2DraftModel(nn.Module):
                     self.vocab_shard_size,
                     D=H,
                     BLOCK_K=4,
+                    OUT_STRIDE=K_dyn,
                     num_warps=4,
                 )
                 logits_dyn = self._tp_all_reduce_inplace(logits_dyn)
@@ -1432,21 +1469,24 @@ class Qwen4DSpine2DraftModel(nn.Module):
                     p_core,
                     p_dyn,
                     hv["beta"],
+                    K_dyn,
                     K_CORE=cfg.qsp_core_k,
                     K_DYN=K_dyn,
                     HAS_DYN=True,
                     BLOCK=1024,
                     num_warps=8,
                 )
-                core_embedding = torch.matmul(p_core, self.emb_core_bf)
-                dynamic_embedding = torch.empty_like(
-                    core_embedding, dtype=torch.float32
+                torch.mm(
+                    p_core[:, self._core_k_start : self._core_k_end],
+                    self.emb_core_bf,
+                    out=ws.qsp_core_emb[:N_snd],
                 )
                 _weighted_gather_acc_2d_kernel[(N_snd, H // 256)](
+                    ws.qsp_core_emb[:N_snd],
                     p_dyn,
                     self.embed_w,
                     dyn_ids,
-                    dynamic_embedding,
+                    ws.qsp_e_partial[:N_snd],
                     K_dyn,
                     self.vocab_start,
                     self.vocab_shard_size,
@@ -1455,9 +1495,9 @@ class Qwen4DSpine2DraftModel(nn.Module):
                     BLOCK_D=256,
                     num_warps=8,
                 )
-                e_pred = (
-                    core_embedding + self._tp_all_reduce_inplace(dynamic_embedding)
-                ).to(torch.float16)
+                e_pred = self._tp_all_reduce_inplace(ws.qsp_e_partial[:N_snd]).to(
+                    torch.float16
+                )
 
                 e_in_7 = torch.cat(
                     (raw_e_a.unsqueeze(1), e_pred.view(c, S_snd, H)), dim=1
@@ -1569,15 +1609,18 @@ class Qwen4DSpine2DraftModel(nn.Module):
         cand_sc = ws.cand_scores.view(-1)[: c * K_cand].view(c, K_cand)
 
         for s in range(B):
-            anchor_rows = self._tp_all_reduce_inplace(
-                torch.stack(
-                    (
-                        self._local_vocab_rows(self.embed_w, cur_tok),
-                        self._local_vocab_rows(self.head_w, cur_tok),
-                    ),
-                    dim=1,
-                )
+            _anchor_rows_local_kernel[(c,)](
+                self.embed_w,
+                self.head_w,
+                cur_tok,
+                ws.tail_anchor[:c],
+                self.vocab_start,
+                self.vocab_shard_size,
+                D=H,
             )
+            anchor_rows = self._tp_all_reduce_inplace(
+                ws.tail_anchor[:c].view(2 * c, H)
+            ).view(c, 2, H)
             hs_slice = h_raw[:, s, :]
             eh_slice = e_in_last[:, s, :]
             u_slice = u_spine[:, s, :]
@@ -1681,10 +1724,19 @@ class Qwen4DSpine2DraftModel(nn.Module):
                 self.vocab_shard_size,
                 D=H,
                 BLOCK_K=4,
+                OUT_STRIDE=K_cand,
                 num_warps=4,
             )
             cand_sc = self._tp_all_reduce_inplace(cand_sc)
-            best = c_ids_s.gather(1, cand_sc.argmax(dim=-1, keepdim=True))
-            cur_tok.copy_(best.squeeze(1))
-            out_toks[:, s].copy_(cur_tok)
+            _tail_select_argmax_kernel[(c,)](
+                cand_sc,
+                c_ids_s,
+                cur_tok,
+                ws.out_toks,
+                s,
+                K_cand,
+                B=B,
+                K_CAND=K_cand,
+                TILE=triton.next_power_of_2(K_cand),
+            )
         return out_toks
