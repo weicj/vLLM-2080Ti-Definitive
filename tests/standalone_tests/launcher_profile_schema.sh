@@ -603,7 +603,7 @@ grep -Fxq -- 'auto' <<<"$args"
   grep -Fq '"num_speculative_tokens":7' <<<"$args"
   grep -Fq "\"model\":\"$hybrid_root/Qwen4-35B-A3B-DFlash2\"" <<<"$args"
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-1x1M-text-image.env"
   assert_eq "" "${QWEN4_PARALLEL:-}" "Qwen4 pipeline preset does not carry over"
   assert_eq "" "${QWEN4_PP_LAYER_PARTITION:-}" "Qwen4 pipeline partition does not carry over"
 )

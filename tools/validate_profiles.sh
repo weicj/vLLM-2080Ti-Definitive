@@ -136,24 +136,24 @@ expected_profiles=(
   experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-1x800K-text-image-dcp1.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-2x375K-text-image-dcp1.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env
-  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-1x1M-text-image.env
   4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-3x1M-text-image.env
   4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env
   4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-8x400K-text-image.env
   experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env
   experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-2x245K-text-image-loop.env
-  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
-  4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-2x524K-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-4x262K-text-image.env
   2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/fp8/dflash2-fp8kv-1x220K-text-image-dcp1.env
-  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/tp4/dflash2-fp8kv-1x850K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-1x1M-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-2x560K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-4x280K-text-image.env
-  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
-  4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/tp4/dflash2-fp8kv-2x360K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/tp4/dflash2-fp8kv-3x200K-text-image.env
   8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
   experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
 )
@@ -308,6 +308,18 @@ while IFS= read -r -d '' file; do
           profile_error "$rel" "Qwen4 TP2 x PP2 profiles require MTP or DFlash2 decoding"
           ;;
       esac
+      ;;
+    4xT10/qwen4-35b-a3b/fp8/tp4/*|4xT10/qwen4-35b-a3b/nvfp4/tp4/*)
+      [[ -z "$qwen4_parallel" && -z "$qwen4_partition" ]] ||
+        profile_error "$rel" "the tp4 directory uses TP4 x PP1 without Qwen4 TP2 x PP2 fields"
+      [[ "$(read_profile_value "$file" DECODE_CONTEXT_PARALLEL_SIZE)" == 2 ]] ||
+        profile_error "$rel" "Qwen4 TP4 4xT10 profiles require DECODE_CONTEXT_PARALLEL_SIZE=2"
+      [[ "$(read_profile_value "$file" SPECULATIVE_METHOD)" == dflash &&
+         "$(read_profile_value "$file" SPECULATIVE_TOKENS)" == 7 ]] ||
+        profile_error "$rel" "Qwen4 TP4 4xT10 profiles require DFlash2 with seven draft tokens"
+      ;;
+    4xT10/qwen4-35b-a3b/fp8/*|4xT10/qwen4-35b-a3b/nvfp4/*)
+      profile_error "$rel" "Qwen4 4xT10 profiles must be placed under tp2pp2/ or tp4/"
       ;;
   esac
   nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)

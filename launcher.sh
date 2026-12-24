@@ -1510,11 +1510,19 @@ resolve_profile_file() {
       ;;
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x393K-text-image|\
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x655K-text-image)
-      renamed="${file%/*}/dflash2-fp8kv-1x850K-text-image.env"
+      renamed="${file%/*}/tp4/dflash2-fp8kv-1x850K-text-image.env"
       ;;
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x151K-text-image|\
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x350K-text-image)
-      renamed="${file%/*}/dflash2-fp8kv-2x360K-text-image.env"
+      renamed="${file%/*}/tp4/dflash2-fp8kv-2x360K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image|\
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image|\
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image|\
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image|\
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image|\
+    "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image)
+      renamed="${file%/*}/tp4/${file##*/}"
       ;;
     "$PROFILE_DIR"/2xT10/qwen4-35b-a3b/int4/dflash2-fp8kv-1x426K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-1x420K-text-image.env"
@@ -1572,10 +1580,10 @@ is_qwen4_t10_dcp2_static_kv_profile() {
      "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 2 && -z "${KV_DISK_CACHE_DIR:-}" ]] || return 1
   profile_file=$(resolve_profile_file) || return 1
   if [[ "${QUANTIZATION:-}" == fp8 ]]; then
-    [[ "$profile_file" == "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-@(1x850K|2x360K|3x200K)-text-image.env ]]
+    [[ "$profile_file" == "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/tp4/dflash2-fp8kv-@(1x850K|2x360K|3x200K)-text-image.env ]]
   else
     [[ "${QUANTIZATION:-}" == modelopt_mixed &&
-       "$profile_file" == "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env ]]
+       "$profile_file" == "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-4x262K-text-image.env ]]
   fi
 }
 
