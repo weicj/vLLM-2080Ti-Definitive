@@ -382,6 +382,9 @@ infer_speculative_method_from_model_ref() {
     *dflash*)
       printf 'dflash\n'
       ;;
+    *dspine2*)
+      printf 'dflash\n'
+      ;;
   esac
 }
 
@@ -424,6 +427,35 @@ PY
     [[ "${draft,,}" == *dflash2* ||
        "${draft,,}" == meta-models/muse-glimmer-1.5-30b-nvfp4-assistant ]]
   fi
+}
+
+is_dspine2_draft() {
+  local draft=$1
+  if [[ -r "$draft/config.json" && -n "$draft" ]]; then
+    python3 - "$draft/config.json" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        config = json.load(stream)
+except (OSError, ValueError):
+    raise SystemExit(1)
+
+architectures = config.get("architectures") if isinstance(config, dict) else None
+raise SystemExit(not (isinstance(architectures, list) and "Qwen4DSpine2DraftModel" in architectures))
+PY
+  else
+    [[ "${draft,,}" == *dspine2* ]]
+  fi
+}
+
+is_dspine2_route() {
+  local draft
+  [[ "$(effective_speculative_method)" == dflash ]] || return 1
+  draft=$(effective_speculative_model)
+  [[ -n "$draft" ]] || return 1
+  is_dspine2_draft "$draft"
 }
 
 effective_speculative_method() {
@@ -657,6 +689,31 @@ effective_speculative_draft_sample_method() {
   esac
 }
 
+effective_speculative_kv_cache_dtype() {
+  local value
+
+  if [[ -n "${SPECULATIVE_CONFIG:-}" ]]; then
+    value=$(json_config_field "$SPECULATIVE_CONFIG" kv_cache_dtype 2>/dev/null || true)
+  else
+    value=${SPECULATIVE_KV_CACHE_DTYPE:-}
+  fi
+  printf '%s\n' "${value,,}"
+}
+
+effective_speculative_draft_tp_size() {
+  local value
+
+  if [[ -n "${SPECULATIVE_CONFIG:-}" ]]; then
+    value=$(json_config_field "$SPECULATIVE_CONFIG" draft_tensor_parallel_size 2>/dev/null || true)
+  else
+    value=${SPECULATIVE_DRAFT_TP_SIZE:-}
+  fi
+  if [[ -z "$value" ]]; then
+    value=${TP_SIZE:-1}
+  fi
+  printf '%s\n' "$value"
+}
+
 trim_url_trailing_slash() {
   local value=${1:-}
   while [[ "$value" == */ ]]; do
@@ -831,7 +888,7 @@ current_dflash_download_route_label() {
 }
 
 current_speculative_label() {
-  local method tokens draft_ref suffix
+  local method tokens draft_path draft_ref suffix
 
   method=$(effective_speculative_method)
   tokens=$(effective_speculative_tokens)
@@ -847,10 +904,13 @@ current_speculative_label() {
   fi
 
   if [[ "$method" == "dflash" ]]; then
-    draft_ref=$(effective_speculative_model)
+    draft_path=$(effective_speculative_model)
+    draft_ref=$draft_path
     draft_ref=${draft_ref:-draft-not-set}
     draft_ref=${draft_ref##*/}
-    if [[ "${draft_ref,,}" == *dflash2* ]]; then
+    if is_dspine2_draft "$draft_path"; then
+      printf 'dspine2/%s (%s%s)\n' "$tokens" "$draft_ref" "$suffix"
+    elif is_dflash2_draft "$draft_path"; then
       printf 'dflash2/%s (%s%s)\n' "$tokens" "$draft_ref" "$suffix"
     else
       printf 'dflash/%s (%s%s)\n' "$tokens" "$draft_ref" "$suffix"
@@ -894,8 +954,11 @@ profile_speculative_label() {
     return 0
   fi
 
-  if [[ "$method" == "dflash" && -n "$spec_model" ]]; then
-    if [[ "${spec_model,,}" == *dflash2* ]]; then
+  if [[ "$method" == "dflash" ]]; then
+    if is_dspine2_draft "$spec_model" ||
+       { [[ -z "$spec_model" ]] && [[ "${file,,}" == *dspine2* ]]; }; then
+      printf 'dspine2:%s\n' "$tokens"
+    elif is_dflash2_draft "$spec_model"; then
       printf 'dflash2:%s\n' "$tokens"
     else
       printf 'dflash:%s\n' "$tokens"
@@ -5409,6 +5472,63 @@ validate_speculative_route() {
   fi
 }
 
+validate_dspine2_route() {
+  local tokens draft_tp draft_kv draft_sample draft_backend
+
+  [[ "$(effective_speculative_method)" == dflash ]] || return 0
+  is_dspine2_route || return 0
+
+  if [[ "${MODEL_FAMILY:-}" != qwen4_moe ||
+        "${MODEL_VARIANT:-}" != fp8 ||
+        "${QUANTIZATION:-}" != fp8 ||
+        "${KV_CACHE_DTYPE:-}" != fp8 ||
+        "${TP_SIZE:-1}" != 4 ||
+        "${PP_SIZE:-1}" != 1 ||
+        "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 ||
+        "${QWEN4_LOOP:-0}" != 0 ||
+        "$(docker_resolved_kv_cache_layout)" != BLNHC ]]; then
+    echo "ERROR: DSpine2 requires Qwen4 FP8 weights/KV, TP4 x PP1, DCP1 and BLNHC." >&2
+    return 1
+  fi
+  if [[ ! "${MAX_MODEL_LEN:-}" =~ ^[1-9][0-9]*$ ]] ||
+     (( MAX_MODEL_LEN > 131072 )); then
+    echo "ERROR: DSpine2 requires context <= 131072." >&2
+    return 1
+  fi
+
+  tokens=$(effective_speculative_tokens)
+  draft_tp=$(effective_speculative_draft_tp_size)
+  draft_kv=$(effective_speculative_kv_cache_dtype)
+  draft_sample=$(effective_speculative_draft_sample_method)
+  draft_backend=$(effective_speculative_attention_backend)
+  if [[ "$tokens" != 7 || "$draft_tp" != 4 || "$draft_kv" != float16 ||
+        "$draft_sample" != greedy || "$draft_backend" != TRITON_ATTN ]]; then
+    echo "ERROR: DSpine2 requires seven greedy proposals with draft TP4, FP16 KV and TRITON_ATTN." >&2
+    return 1
+  fi
+
+  if [[ "$MODE" != fast || "${ENFORCE_EAGER:-0}" == 1 ||
+        "${MAX_NUM_SEQS:-1}" != 1 ||
+        "${MESSAGE_TYPE:-}" != text-only ||
+        "${LANGUAGE_MODEL_ONLY:-0}" != 1 ||
+        "${DISABLE_PREFIX_CACHING:-0}" != 1 ||
+        "${ENABLE_PREFIX_CACHING:-1}" != 0 ||
+        -n "${KV_DISK_CACHE_DIR:-}" ||
+        "${CUSTOM_ALL_REDUCE_MODE:-}" == off ||
+        "${DISABLE_CUSTOM_ALL_REDUCE:-0}" == 1 ||
+        "${NCCL_P2P_DISABLE:-0}" == 1 ||
+        "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" == 0 ]]; then
+    echo "ERROR: DSpine2 requires fast CUDA-Graph decoding, one text-only sequence, and disabled prefix/disk cache." >&2
+    return 1
+  fi
+
+  if ! is_on_sm75_gpu_set ||
+     ! recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" >/dev/null 2>&1; then
+    echo "ERROR: DSpine2 requires four SM75 T10 GPUs in a P2P rank order with HC sequence parallel." >&2
+    return 1
+  fi
+}
+
 apply_speculative_runtime_defaults() {
   local method tokens
 
@@ -7094,6 +7214,12 @@ prepare_runtime_defaults() {
   fi
   prepare_deepseek_v41_profile || return 1
   derive_yarn_overrides || return 1
+  if is_dspine2_route; then
+    DISABLE_PREFIX_CACHING=1
+    ENABLE_PREFIX_CACHING=0
+    MAMBA_CACHE_MODE=""
+    export DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING MAMBA_CACHE_MODE
+  fi
   apply_speculative_runtime_defaults
   apply_prefix_cache_defaults
   if is_docker_tp4_t10_qwen_profile && ! config_key_has_override GPU_UTIL; then
@@ -7119,6 +7245,7 @@ prepare_runtime_defaults() {
   validate_mode_kv_policy
   validate_spec_decode_metrics
   validate_speculative_route || return 1
+  validate_dspine2_route || return 1
   local speculative_method
   speculative_method=$(effective_speculative_method)
   case "${QWEN4_LOOP:-0}" in

@@ -330,6 +330,72 @@ SPECULATIVE_METHOD=dflash
 )
 
 (
+  reset_spec_test_state
+  clear_speculative_decode_settings
+  unset MODEL_FAMILY MODEL_VARIANT QUANTIZATION KV_CACHE_DTYPE TP_SIZE PP_SIZE
+  unset DECODE_CONTEXT_PARALLEL_SIZE QWEN4_LOOP MAX_MODEL_LEN MODE ENFORCE_EAGER
+  unset MAX_NUM_SEQS MESSAGE_TYPE LANGUAGE_MODEL_ONLY DISABLE_PREFIX_CACHING
+  unset ENABLE_PREFIX_CACHING KV_DISK_CACHE_DIR CUSTOM_ALL_REDUCE_MODE
+  unset DISABLE_CUSTOM_ALL_REDUCE NCCL_P2P_DISABLE VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC
+  unset GPU_DEVICES SPECULATIVE_DRAFT_SAMPLE_METHOD SPECULATIVE_DRAFT_TP_SIZE
+  unset SPECULATIVE_KV_CACHE_DTYPE SPECULATIVE_ATTENTION_BACKEND
+
+  mkdir -p "$model_dir/dspine"
+  printf '%s\n' '{"architectures":["Qwen4DSpine2DraftModel"]}' > "$model_dir/dspine/config.json"
+  is_on_sm75_gpu_set() { return 0; }
+  recommend_gpu_rank_order() { return 0; }
+  docker_resolved_kv_cache_layout() { printf 'BLNHC\n'; }
+
+  MODEL_FAMILY=qwen4_moe
+  MODEL_VARIANT=fp8
+  QUANTIZATION=fp8
+  KV_CACHE_DTYPE=fp8
+  TP_SIZE=4
+  PP_SIZE=1
+  DECODE_CONTEXT_PARALLEL_SIZE=1
+  QWEN4_LOOP=0
+  MAX_MODEL_LEN=131072
+  MODE=fast
+  ENFORCE_EAGER=0
+  MAX_NUM_SEQS=1
+  MESSAGE_TYPE=text-only
+  LANGUAGE_MODEL_ONLY=1
+  DISABLE_PREFIX_CACHING=1
+  ENABLE_PREFIX_CACHING=0
+  SPECULATIVE_METHOD=dflash
+  SPECULATIVE_TOKENS=7
+  SPECULATIVE_MODEL=$model_dir/dspine
+  SPECULATIVE_DRAFT_TP_SIZE=4
+  SPECULATIVE_KV_CACHE_DTYPE=float16
+  SPECULATIVE_DRAFT_SAMPLE_METHOD=greedy
+  SPECULATIVE_ATTENTION_BACKEND=TRITON_ATTN
+  GPU_DEVICES=0,1,2,3
+
+  assert_eq 0 "$(is_dspine2_route; echo $?)" "DSpine2 architecture route"
+  assert_eq 'dspine2/7 (dspine)' "$(current_speculative_label)" "DSpine2 current spec label"
+  assert_eq 'dspine2:7' "$(profile_speculative_label "$PROFILE_DIR/experimental/qwen4-35b-a3b-dspine2/4xT10/fp8/dspine2-fp8kv-1x131K-text-only.env")" "DSpine2 profile label"
+  validate_dspine2_route
+
+  SPECULATIVE_MODEL=/models/Qwen4-35B-A3B-DSpine2-b8
+  assert_eq 0 "$(is_dspine2_route; echo $?)" "DSpine2 name fallback route"
+  assert_eq dflash "$(infer_speculative_method_from_model_ref "$SPECULATIVE_MODEL")" "DSpine2 inferred method"
+
+  SPECULATIVE_MODEL=$model_dir/dspine
+  MAX_MODEL_LEN=131073
+  ! validate_dspine2_route 2>/dev/null
+  MAX_MODEL_LEN=131072
+  ENABLE_PREFIX_CACHING=1
+  ! validate_dspine2_route 2>/dev/null
+  ENABLE_PREFIX_CACHING=0
+  SPECULATIVE_TOKENS=6
+  ! validate_dspine2_route 2>/dev/null
+  SPECULATIVE_TOKENS=7
+  SPECULATIVE_METHOD=none
+  ! validate_dspine2_route 2>/dev/null
+  assert_eq 1 "$(is_dspine2_route; echo $?)" "DSpine2 route requires DFlash method"
+)
+
+(
   unset VLLM_QWEN4_SM75_GDN_WARPS
   MODEL_FAMILY=qwen4_moe
   QWEN4_SM75_TUNING=1

@@ -9,6 +9,7 @@
 - [2 × T10 的 MoE Top-4、Top-16 与 Token Alpha 校准](../../docs/qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md#实验性路由专家数量)
 - [循环模式](qwen4-35b-a3b-loop/README.zh-CN.md)
 - [DCP1](qwen4-35b-a3b-dcp1/README.zh-CN.md)
+- [DSpine2](qwen4-35b-a3b-dspine2/README.zh-CN.md)
 
 ## GGUF
 
