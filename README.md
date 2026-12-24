@@ -126,21 +126,20 @@ per GPU and the number of cards.
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2) | **2 x 1M** | 2 | 2367 / 121 | 2726 / 119 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2) | **4 x 500K** | 4 | 3050 / 191 | 3164 / 190 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2) | **4 x 1M** | 4 | 3052 / 196 | 3145 / 194 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **2 x 1M** | 2 | 3094 / 189 | 2484 / 195 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **4 x 500K** | 4 | 2617 / 379 | 2777 / 363 |
 | 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
-| 4 x T10 16G | FP8 (TP2 × PP2) | **1 x 1M** | 1 | 2974 / 65 | 4529 / 64 |
-| 4 x T10 16G | FP8 (TP2 × PP2) | **2 x 750K** | 2 | 2945 / 120 | 3369 / 119 |
-| 4 x T10 16G | FP8 (TP2 × PP2) | **4 x 320K** | 4 | 3684 / 187 | 3842 / 184 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **1 x 1M** | 1 | 2924 / 129 | 4080 / 131 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **2 x 560K** | 2 | 3790 / 199 | 3032 / 201 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **4 x 280K** | 4 | 2931 / 367 | 2825 / 356 |
 
 · **Test versions** · T10 DCP2 results use v0.3.5-post4. The TP2 × PP2 routes use v0.3.7-post3 with runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0`. The 2 × 2080 Ti community result uses v0.3.5-post4.
 
-· **KV and inputs** · The \* marks NVFP4 KV paired with NVFP4 weights. The FP8 TP2 × PP2 routes pair FP8 KV with FP8 weights. All other routes use FP8 KV, including the NVFP4-weight DCP2 routes. All profiles enable text and image input; the TP2 × PP2 routes cap image processing at 50,176 pixels. Throughput tests use text prompts.
+· **KV and inputs** · The \* marks NVFP4 KV paired with NVFP4 weights; the NVFP4 TP2 × PP2 routes load their MTP draft from the sibling FP8 checkpoint, while their target KV remains NVFP4. The FP8 TP2 × PP2 routes pair FP8 KV with FP8 weights and use the FP8 checkpoint's own MTP weights. All other routes use FP8 KV, including the NVFP4-weight DCP2 routes. All profiles enable text and image input; the TP2 × PP2 routes cap image processing at 50,176 pixels. Throughput tests use text prompts.
 
-· **Speculative decoding** · The DCP2 routes enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. The TP2 × PP2 routes use autoregressive decoding (`SPECULATIVE_METHOD=none`, no draft), so their decode throughput is lower than the DFlash2 routes. Real-task decode throughput on DFlash2 routes depends on draft acceptance.
+· **Speculative decoding** · The DCP2 routes enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. The TP2 × PP2 routes enable MTP n=3: FP8 uses the checkpoint's MTP weights; NVFP4 weights + NVFP4 KV use the FP8 checkpoint's MTP draft and partition the decoder 22/18 to balance the draft overhead. FP8 uses 21/19. MTP raises decode throughput over autoregressive decoding but remains below the four-GPU TP4 DFlash2 routes; prefill is bound by TP2 × PP2's two-GPU-per-stage compute. Real-task decode throughput depends on draft acceptance. The FP8 KV pool supports 1.12M–1.16M tokens, so the FP8 contexts are 1 × 1M, 2 × 560K, and 4 × 280K; the NVFP4 KV pool supports 3.31M–3.49M tokens, so the NVFP4 contexts are 2 × 1M and 4 × 500K. The FP8 four-stream profile uses 2,048-token chunks to avoid four-stream activation/CUDA-graph OOM.
 
 · **Throughput** · Throughput is prefill / decode in tok/s. On T10, each request uses the input and output token counts in the column headers. Single-stream results use engine timings. Concurrent prefill divides total input tokens by the time from first dispatch until every request receives its first token. Concurrent decode reports aggregate throughput over the shared decode window.
 

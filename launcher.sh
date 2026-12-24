@@ -2403,6 +2403,15 @@ select_model_path() {
   printf '%s\n' "$selected"
 }
 
+resolve_relative_speculative_model() {
+  local draft=${SPECULATIVE_MODEL:-} parent
+  [[ -n "$draft" && "$draft" != /* && ! -d "$draft" ]] || return 0
+  parent=$(dirname "$MODEL_DIR")
+  [[ -d "$parent/$draft" ]] || return 0
+  SPECULATIVE_MODEL="$parent/$draft"
+  export SPECULATIVE_MODEL
+}
+
 select_tp_pp_layout() {
   local devices=$1
   local count tp pp option selected default=""
@@ -5307,6 +5316,9 @@ elif method == "dspark":
     cfg["draft_sample_method"] = draft_sample_method
     if model:
         cfg["model"] = model
+elif method == "mtp":
+    if model:
+        cfg["model"] = model
 if use_local_argmax in {"1", "true", "True", "yes", "on"}:
     cfg["use_local_argmax_reduction"] = True
 
@@ -6977,6 +6989,7 @@ prepare_runtime_defaults() {
   SERVED_NAME=${SERVED_NAME:-$(basename "$MODEL_DIR")}
   TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
   GPU_DEVICES=${GPU_DEVICES:-$(detect_default_gpu_devices)}
+  resolve_relative_speculative_model
   if [[ -n "${MUSE_PARALLEL:-}" ]]; then
     if [[ "$MODEL_FAMILY" != muse_glimmer || "$MUSE_PARALLEL" != tp2pp2 ]]; then
       die "MUSE_PARALLEL must be tp2pp2 for Muse-Glimmer."
@@ -7121,14 +7134,22 @@ prepare_runtime_defaults() {
           return 1
         fi
         ;;
-      2:none:0)
+      2:none:0|2:mtp:*)
         if [[ "${QWEN4_PARALLEL:-}" != tp2pp2 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
-          echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 requires QWEN4_PARALLEL=tp2pp2 and autoregressive decoding." >&2
+          echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 requires QWEN4_PARALLEL=tp2pp2 with autoregressive or MTP decoding." >&2
           return 1
+        fi
+        if [[ "$nvfp4_route" == 2:mtp:* ]]; then
+          local draft_model
+          draft_model=$(effective_speculative_model)
+          if [[ -z "$draft_model" || ! -d "$draft_model" || "$draft_model" == "$MODEL_DIR" ]]; then
+            echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 MTP requires a separate FP8 MTP draft checkpoint via SPECULATIVE_MODEL." >&2
+            return 1
+          fi
         fi
         ;;
       *)
-        echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1 with DFlash2 n=7, or TP2 x PP2 autoregressive." >&2
+        echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1 with DFlash2 n=7, or TP2 x PP2 autoregressive/MTP." >&2
         return 1
         ;;
     esac
