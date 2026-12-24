@@ -336,12 +336,13 @@ class LauncherInteractiveTest(unittest.TestCase):
             stdout=subprocess.PIPE,
             start_new_session=True,
         )
-        worker_pid = int(server.stdout.readline())
-        other.stdout.readline()
+        worker_pid = None
         # Reap the server, as its parent would.
         reaper = threading.Thread(target=server.wait)
-        reaper.start()
         try:
+            worker_pid = int(server.stdout.readline())
+            other.stdout.readline()
+            reaper.start()
             with tempfile.TemporaryDirectory() as directory:
                 result = subprocess.run(
                     [
@@ -370,11 +371,12 @@ class LauncherInteractiveTest(unittest.TestCase):
             self.assertTrue(not state or state.startswith("Z"), state)
             self.assertIsNone(other.poll())
         finally:
-            with suppress(ProcessLookupError):
-                os.kill(worker_pid, signal.SIGKILL)
+            if worker_pid:
+                with suppress(ProcessLookupError):
+                    os.kill(worker_pid, signal.SIGKILL)
             if server.returncode is None:
                 server.kill()
-            reaper.join(timeout=5)
+            server.wait(timeout=5)
             other.kill()
             other.wait(timeout=5)
             server.stdout.close()
