@@ -26,8 +26,9 @@ control per-request speculative decoding metrics.
 ## Profile format
 
 The filename follows `<decoder>-<kv>-<concurrency>x<context>-<message>.env`.
-Four-T10 Muse profiles use a `tp4/` or `tp2pp2/` subdirectory under each weight format.
+Four-T10 Muse and Qwen4 TP2 × PP2 profiles use a `tp4/` or `tp2pp2/` subdirectory under each weight format.
 Muse pipeline profiles can set `MUSE_PP_LAYER_PARTITION` to two comma-separated positive decoder layer counts totaling 52, for example `29,23`.
+Qwen4 TP2 × PP2 profiles set `QWEN4_PARALLEL=tp2pp2` and a `QWEN4_PP_LAYER_PARTITION` of two comma-separated positive decoder layer counts totaling 40, for example `20,20`.
 Match the filename to the route values. The context label uses decimal thousands, so
 `MAX_MODEL_LEN=262144` appears as `262K`. Set `SPECULATIVE_METHOD` to
 `none`, `mtp`, `dflash`, or `dspark` and set `SPECULATIVE_TOKENS` to the

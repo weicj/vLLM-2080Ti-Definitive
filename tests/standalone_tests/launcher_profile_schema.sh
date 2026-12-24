@@ -514,6 +514,48 @@ grep -Fxq -- 'auto' <<<"$args"
 )
 
 (
+  unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  GPU_DEVICES=10,11,12,13
+  MODE=fast
+  nvidia-smi() {
+    if [[ "$*" == *compute_cap* ]]; then
+      printf '7.5\n7.5\n7.5\n7.5\n'
+    else
+      printf 'GPU-test\n'
+    fi
+  }
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/fp8/tp2pp2/nomtp-fp8kv-1x1M-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 2 "$TP_SIZE" "Qwen4 pipeline tensor parallelism"
+  assert_eq 2 "$PP_SIZE" "Qwen4 pipeline stage count"
+  assert_eq 1048576 "$MAX_MODEL_LEN" "Qwen4 pipeline single-stream context"
+  assert_eq 20,20 "$QWEN4_PP_LAYER_PARTITION" "Qwen4 FP8 pipeline partition"
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=20,20' <<<"$opts"
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/nomtp-nvfp4kv-4x500K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 500000 "$MAX_MODEL_LEN" "Qwen4 NVFP4 pipeline four-stream context"
+  assert_eq 4 "$MAX_NUM_SEQS" "Qwen4 NVFP4 pipeline concurrency"
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_QWEN4_NVFP4_KV=1' <<<"$opts"
+  grep -Fxq 'VLLM_QWEN_AUDIT_COMPACT_KV=0' <<<"$opts"
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=20,20' <<<"$opts"
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env"
+  assert_eq "" "${QWEN4_PARALLEL:-}" "Qwen4 pipeline preset does not carry over"
+  assert_eq "" "${QWEN4_PP_LAYER_PARTITION:-}" "Qwen4 pipeline partition does not carry over"
+)
+
+(
   unset API_ALLOWED_ORIGINS
   SERVICE_SCOPE=local
   build_args 127.0.0.1

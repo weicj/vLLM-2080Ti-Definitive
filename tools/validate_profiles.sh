@@ -39,7 +39,7 @@ required_keys=(
 
 allowed_key() {
   case "$1" in
-    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -137,6 +137,9 @@ expected_profiles=(
   experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-2x375K-text-image-dcp1.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/nomtp-nvfp4kv-2x1M-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/nomtp-nvfp4kv-4x1M-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/nomtp-nvfp4kv-4x500K-text-image.env
   experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env
   experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-2x245K-text-image-loop.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
@@ -144,6 +147,9 @@ expected_profiles=(
   2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/fp8/dflash2-fp8kv-1x220K-text-image-dcp1.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/tp2pp2/nomtp-fp8kv-1x1M-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/tp2pp2/nomtp-fp8kv-2x750K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/tp2pp2/nomtp-fp8kv-4x320K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image.env
   8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
@@ -257,6 +263,24 @@ while IFS= read -r -d '' file; do
       ;;
     4xT10/muse15-30b/*/tp4/*)
       [[ -z "$muse_parallel" ]] || profile_error "$rel" "the tp4 directory uses the four-GPU TP layout"
+      ;;
+  esac
+  qwen4_parallel=$(read_profile_value "$file" QWEN4_PARALLEL)
+  qwen4_partition=$(read_profile_value "$file" QWEN4_PP_LAYER_PARTITION)
+  if [[ -n "$qwen4_parallel" && ( "$qwen4_parallel" != tp2pp2 ||
+        "$(read_profile_value "$file" MODEL_FAMILY)" != qwen4_moe ) ]]; then
+    profile_error "$rel" "QWEN4_PARALLEL must be tp2pp2 for Qwen4 MoE"
+  fi
+  if [[ -n "$qwen4_partition" ]]; then
+    if [[ "$qwen4_parallel" != tp2pp2 || ! "$qwen4_partition" =~ ^([1-9][0-9]?),([1-9][0-9]?)$ ]] ||
+       (( BASH_REMATCH[1] + BASH_REMATCH[2] != 40 )); then
+      profile_error "$rel" "QWEN4_PP_LAYER_PARTITION requires two positive layer counts totaling 40 on Qwen4 TP2 x PP2"
+    fi
+  fi
+  case "$rel" in
+    4xT10/qwen4-35b-a3b/*/tp2pp2/*)
+      [[ "$qwen4_parallel" == tp2pp2 ]] || profile_error "$rel" "the tp2pp2 directory requires QWEN4_PARALLEL=tp2pp2"
+      [[ -n "$qwen4_partition" ]] || profile_error "$rel" "Qwen4 TP2 x PP2 profiles require QWEN4_PP_LAYER_PARTITION"
       ;;
   esac
   nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)

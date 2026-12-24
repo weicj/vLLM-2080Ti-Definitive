@@ -122,17 +122,25 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup>（TP2 × PP2） | **2 x 1M** | 2 | 2367 / 121 | 2726 / 119 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup>（TP2 × PP2） | **4 x 500K** | 4 | 3050 / 191 | 3164 / 190 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup>（TP2 × PP2） | **4 x 1M** | 4 | 3052 / 196 | 3145 / 194 |
 | 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
+| 4 x T10 16G | FP8（TP2 × PP2） | **1 x 1M** | 1 | 2974 / 65 | 4529 / 64 |
+| 4 x T10 16G | FP8（TP2 × PP2） | **2 x 750K** | 2 | 2945 / 120 | 3369 / 119 |
+| 4 x T10 16G | FP8（TP2 × PP2） | **4 x 320K** | 4 | 3684 / 187 | 3842 / 184 |
 
-· **测试版本** · T10 使用 v0.3.5-post4。双 2080 Ti 社区实测使用 v0.3.5-post4。
+· **测试版本** · T10 的 DCP2 档使用 v0.3.5-post4；TP2 × PP2 档使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`。双 2080 Ti 社区实测使用 v0.3.5-post4。
 
-· **KV 与输入** · \* 标记的档位使用 NVFP4 KV，其余使用 FP8 KV。各档均开启图文，测速请求为纯文本。
+· **KV 与输入** · \* 标记 NVFP4 权重搭配 NVFP4 KV 的档位。FP8 TP2 × PP2 档使用 FP8 权重和 FP8 KV。其余档使用 FP8 KV，包括 NVFP4 权重的 DCP2 档。各档均开启图文，TP2 × PP2 档图像处理器限制为 50,176 像素；测速请求为纯文本。
 
-· **投机解码** · 开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写。真实任务的解码速度取决于草稿接受率。
+· **投机解码** · DCP2 档开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写；TP2 × PP2 档使用自回归解码（`SPECULATIVE_METHOD=none`，无草稿模型），解码速度低于 DFlash2 档。DFlash2 档真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。T10 每路按表头的输入和输出 token 数测试，单路采用引擎延迟。并发 prefill 统计首个请求发出到所有请求收到首 token 期间的总吞吐，decode 统计共同解码窗口内的总吞吐。
+
+· **显存均衡** · TP2 × PP2 档采用 20/20 解码层划分，四卡启动与峰值显存最大差均在 3% 以内（精确读数与 KV 容量见 Qwen4 profile README）。
 
 **模型卡** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 草稿](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
 

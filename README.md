@@ -126,17 +126,25 @@ per GPU and the number of cards.
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2) | **2 x 1M** | 2 | 2367 / 121 | 2726 / 119 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2) | **4 x 500K** | 4 | 3050 / 191 | 3164 / 190 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2) | **4 x 1M** | 4 | 3052 / 196 | 3145 / 194 |
 | 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
+| 4 x T10 16G | FP8 (TP2 × PP2) | **1 x 1M** | 1 | 2974 / 65 | 4529 / 64 |
+| 4 x T10 16G | FP8 (TP2 × PP2) | **2 x 750K** | 2 | 2945 / 120 | 3369 / 119 |
+| 4 x T10 16G | FP8 (TP2 × PP2) | **4 x 320K** | 4 | 3684 / 187 | 3842 / 184 |
 
-· **Test versions** · T10 results use v0.3.5-post4. The 2 × 2080 Ti community result uses v0.3.5-post4.
+· **Test versions** · T10 DCP2 results use v0.3.5-post4. The TP2 × PP2 routes use v0.3.7-post3 with runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0`. The 2 × 2080 Ti community result uses v0.3.5-post4.
 
-· **KV and inputs** · The \* marks NVFP4 KV. The other rows use FP8 KV. All profiles enable text and image input. Throughput tests use text prompts.
+· **KV and inputs** · The \* marks NVFP4 KV paired with NVFP4 weights. The FP8 TP2 × PP2 routes pair FP8 KV with FP8 weights. All other routes use FP8 KV, including the NVFP4-weight DCP2 routes. All profiles enable text and image input; the TP2 × PP2 routes cap image processing at 50,176 pixels. Throughput tests use text prompts.
 
-· **Speculative decoding** · Tests enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. Decode throughput in real tasks depends on draft acceptance.
+· **Speculative decoding** · The DCP2 routes enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. The TP2 × PP2 routes use autoregressive decoding (`SPECULATIVE_METHOD=none`, no draft), so their decode throughput is lower than the DFlash2 routes. Real-task decode throughput on DFlash2 routes depends on draft acceptance.
 
 · **Throughput** · Throughput is prefill / decode in tok/s. On T10, each request uses the input and output token counts in the column headers. Single-stream results use engine timings. Concurrent prefill divides total input tokens by the time from first dispatch until every request receives its first token. Concurrent decode reports aggregate throughput over the shared decode window.
+
+· **Memory balance** · The TP2 × PP2 routes use a 20/20 decoder layer partition; startup and peak GPU memory across the four cards stays within 3% (exact readings and KV capacities are in the Qwen4 profile README).
 
 **Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
 

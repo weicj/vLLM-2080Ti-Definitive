@@ -190,10 +190,20 @@ docker_server_options() {
   if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
     DOCKER_RUNTIME_OPTIONS+=(
       --env VLLM_QWEN4_NVFP4_KV=1
-      --env VLLM_QWEN_AUDIT_COMPACT_KV=1
       --env VLLM_USE_V2_MODEL_RUNNER=1
       --env VLLM_USE_FLASHINFER_SAMPLER=0
     )
+    # Compact QSA KV is validated on TP2 x PP1 only. TP2 x PP2 uses the
+    # generic hybrid planner, which projects each pipeline stage separately.
+    if [[ "${PP_SIZE:-1}" == 1 ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN_AUDIT_COMPACT_KV=1)
+    else
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN_AUDIT_COMPACT_KV=0)
+    fi
+  fi
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${QWEN4_PARALLEL:-}" == tp2pp2 &&
+        -n "${QWEN4_PP_LAYER_PARTITION:-}" ]]; then
+    DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_PP_LAYER_PARTITION=$QWEN4_PP_LAYER_PARTITION")
   fi
   if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
     local compact_kv=1 expandable_segments=True

@@ -914,6 +914,8 @@ ROUTE_PROFILE_KEYS=(
   KV_CACHE_MIB
   MUSE_PARALLEL
   MUSE_PP_LAYER_PARTITION
+  QWEN4_PARALLEL
+  QWEN4_PP_LAYER_PARTITION
   NEMO_KV_GPU_MIB
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
@@ -945,6 +947,8 @@ PROFILE_RESET_KEYS=(
   KV_CACHE_MIB
   MUSE_PARALLEL
   MUSE_PP_LAYER_PARTITION
+  QWEN4_PARALLEL
+  QWEN4_PP_LAYER_PARTITION
   NEMO_KV_GPU_MIB
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
@@ -1296,7 +1300,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
+MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -1640,7 +1644,7 @@ load_manager_state() {
 
 save_manager_state() {
   local saved_tp_size=${TP_SIZE:-} saved_pp_size=${PP_SIZE:-}
-  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 || "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
     # Other profiles should fall back to the selected GPU count after a restart.
     saved_tp_size=""
     saved_pp_size=""
@@ -1662,6 +1666,8 @@ save_manager_state() {
     printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
     printf 'MUSE_PARALLEL=%q\n' "${MUSE_PARALLEL:-}"
     printf 'MUSE_PP_LAYER_PARTITION=%q\n' "${MUSE_PP_LAYER_PARTITION:-}"
+    printf 'QWEN4_PARALLEL=%q\n' "${QWEN4_PARALLEL:-}"
+    printf 'QWEN4_PP_LAYER_PARTITION=%q\n' "${QWEN4_PP_LAYER_PARTITION:-}"
     printf 'NEMO_KV_GPU_MIB=%q\n' "${NEMO_KV_GPU_MIB:-}"
     printf 'NEMO_PARALLEL=%q\n' "${NEMO_PARALLEL:-}"
     printf 'NEMO_PP_LAYER_PARTITION=%q\n' "${NEMO_PP_LAYER_PARTITION:-}"
@@ -2477,7 +2483,13 @@ confirm_gpu_rank_order() {
 
 configure_gpu_parallel_layout() {
   local selected_devices=$1
-  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+  if [[ "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
+    if [[ "$(gpu_device_count "$selected_devices")" != 4 ]]; then
+      echo "ERROR: This Qwen4 TP2 x PP2 profile requires four GPUs." >&2
+      return 1
+    fi
+    local TP_SIZE=2 PP_SIZE=2
+  elif [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
     if [[ "$(gpu_device_count "$selected_devices")" != 4 ]]; then
       echo "ERROR: This Muse TP2 x PP2 profile requires four GPUs." >&2
       return 1
@@ -2555,6 +2567,8 @@ profile_summary() {
     KV_CACHE_MIB
     MUSE_PARALLEL
     MUSE_PP_LAYER_PARTITION
+    QWEN4_PARALLEL
+    QWEN4_PP_LAYER_PARTITION
     NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
     DECODE_CONTEXT_PARALLEL_SIZE
@@ -3482,7 +3496,8 @@ select_weight_dir() {
   local selected draft_model selected_family
   selected=$(select_model_path target "Target model checkpoint directory" "${MODEL_DIR:-}" 1) || return 0
   selected_family=$(guess_model_family "$selected")
-  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 && "$selected_family" != muse_glimmer ]]; then
+  if [[ ( "${MUSE_PARALLEL:-}" == tp2pp2 && "$selected_family" != muse_glimmer ) ||
+        ( "${QWEN4_PARALLEL:-}" == tp2pp2 && "$selected_family" != qwen4_moe ) ]]; then
     unset PROFILE PROFILE_FILE SPECULATIVE_MODEL
     reset_route_profile_fields
   fi
@@ -3599,6 +3614,8 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" KV_CACHE_MIB "${KV_CACHE_MIB:-}"
   write_profile_entry "$target_file.tmp" MUSE_PARALLEL "${MUSE_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" MUSE_PP_LAYER_PARTITION "${MUSE_PP_LAYER_PARTITION:-}"
+  write_profile_entry "$target_file.tmp" QWEN4_PARALLEL "${QWEN4_PARALLEL:-}"
+  write_profile_entry "$target_file.tmp" QWEN4_PP_LAYER_PARTITION "${QWEN4_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" NEMO_PARALLEL "${NEMO_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" NEMO_PP_LAYER_PARTITION "${NEMO_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
@@ -3825,6 +3842,7 @@ select_profile_preset() {
       "Clear profile")
         PROFILE=""
         unset MUSE_PARALLEL MUSE_PP_LAYER_PARTITION
+        unset QWEN4_PARALLEL QWEN4_PP_LAYER_PARTITION
         save_manager_state
         ;;
       "Show profile list")
@@ -6980,6 +6998,27 @@ prepare_runtime_defaults() {
       return 1
     fi
   fi
+  if [[ -n "${QWEN4_PARALLEL:-}" ]]; then
+    if [[ "$MODEL_FAMILY" != qwen4_moe || "$QWEN4_PARALLEL" != tp2pp2 ]]; then
+      die "QWEN4_PARALLEL must be tp2pp2 for Qwen4 MoE."
+      return 1
+    fi
+    if { config_key_has_explicit_value TP_SIZE && [[ "$TP_SIZE" != 2 ]]; } ||
+       { config_key_has_explicit_value PP_SIZE && [[ "$PP_SIZE" != 2 ]]; }; then
+      die "This Qwen4 profile requires TP_SIZE=2 and PP_SIZE=2."
+      return 1
+    fi
+    TP_SIZE=2
+    PP_SIZE=2
+  fi
+  if [[ -n "${QWEN4_PP_LAYER_PARTITION:-}" ]]; then
+    if [[ "${QWEN4_PARALLEL:-}" != tp2pp2 ||
+          ! "$QWEN4_PP_LAYER_PARTITION" =~ ^([1-9][0-9]?),([1-9][0-9]?)$ ]] ||
+       (( BASH_REMATCH[1] + BASH_REMATCH[2] != 40 )); then
+      echo "ERROR: QWEN4_PP_LAYER_PARTITION requires two positive layer counts totaling 40 on Qwen4 TP2 x PP2." >&2
+      return 1
+    fi
+  fi
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then
     case "${NEMO_PARALLEL:-}" in
       tp4) TP_SIZE=4; PP_SIZE=1 ;;
@@ -7063,18 +7102,36 @@ prepare_runtime_defaults() {
   validate_api_allowed_origins || return 1
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" != nemochonk &&
         "$MODEL_FAMILY" != muse_glimmer ]]; then
+    local nvfp4_route
+    nvfp4_route="${PP_SIZE:-1}:$(effective_speculative_method):$(effective_speculative_tokens)"
     if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != modelopt_mixed ||
-          "$MODE" != fast || "$TP_SIZE" != 2 || "${PP_SIZE:-1}" != 1 ||
+          "$MODE" != fast || "$TP_SIZE" != 2 ||
           "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 || "${QWEN4_LOOP:-0}" == 1 ||
           "${ENFORCE_EAGER:-0}" == 1 ||
           "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}" == 1 ||
-          -n "${MAMBA_CACHE_MODE:-}" && "${MAMBA_CACHE_MODE:-}" != align ||
-          "$(effective_speculative_method)" != dflash ||
-          "$(effective_speculative_tokens)" != 7 ]] ||
-       ! is_on_sm75_gpu_set || ! is_dflash2_draft "$(effective_speculative_model)"; then
-      echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1, fast mode and DFlash2 n=7." >&2
+          ( -n "${MAMBA_CACHE_MODE:-}" && "${MAMBA_CACHE_MODE:-}" != align ) ]] ||
+       ! is_on_sm75_gpu_set; then
+      echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2, fast mode, DCP1 and mamba align." >&2
       return 1
     fi
+    case "$nvfp4_route" in
+      1:dflash:7)
+        if ! is_dflash2_draft "$(effective_speculative_model)"; then
+          echo "ERROR: Qwen4 NVFP4 KV TP2 x PP1 requires DFlash2 n=7." >&2
+          return 1
+        fi
+        ;;
+      2:none:0)
+        if [[ "${QWEN4_PARALLEL:-}" != tp2pp2 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
+          echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 requires QWEN4_PARALLEL=tp2pp2 and autoregressive decoding." >&2
+          return 1
+        fi
+        ;;
+      *)
+        echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1 with DFlash2 n=7, or TP2 x PP2 autoregressive." >&2
+        return 1
+        ;;
+    esac
   fi
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" == muse_glimmer ]]; then
     if [[ "$QUANTIZATION" != modelopt_mixed || "$MODE" != fast ||
@@ -7258,7 +7315,7 @@ start_configured_service() {
     pause_enter
     return 0
   fi
-  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+  if [[ "${MUSE_PARALLEL:-}" == tp2pp2 || "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
     local TP_SIZE=${TP_SIZE:-} PP_SIZE=${PP_SIZE:-}
   fi
 
@@ -7325,7 +7382,7 @@ main_menu_item_text() {
       gpu_devices=${GPU_DEVICES:-$(detect_default_gpu_devices)}
       tp_size=${TP_SIZE:-$(gpu_device_count "$gpu_devices")}
       pp_size=${PP_SIZE:-1}
-      if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+      if [[ "${MUSE_PARALLEL:-}" == tp2pp2 || "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
         tp_size=2
         pp_size=2
       fi
