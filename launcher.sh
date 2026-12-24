@@ -4730,7 +4730,6 @@ stop_pid_file() {
       wait_recorded_pids_stopped "$descendants" 10 || true
       stop_recorded_pids "$descendants" force || true
       wait_recorded_pids_stopped "$descendants" 10 || true
-      cleanup_vllm_worker_residuals || true
       rm -f "$pid_file" "${pid_file}.token"
       return 0
     }
@@ -4742,7 +4741,6 @@ stop_pid_file() {
     pid_is_running "$pid" || {
       stop_recorded_pids "$descendants" force || true
       wait_recorded_pids_stopped "$descendants" 10 || true
-      cleanup_vllm_worker_residuals force || true
       rm -f "$pid_file" "${pid_file}.token"
       return 0
     }
@@ -4816,30 +4814,6 @@ stop_pid_tree() {
   else
     kill "-$signal" "$pid" 2>/dev/null || true
   fi
-}
-
-cleanup_vllm_worker_residuals() {
-  local mode=${1:-term}
-  local signal owner pid user comm
-
-  signal=TERM
-  [[ "$mode" == "force" ]] && signal=KILL
-  owner=$(id -un)
-  while read -r pid user comm; do
-    [[ -n "$pid" && "$pid" != "$$" ]] || continue
-    [[ "$user" == "$owner" ]] || continue
-    case "$comm" in
-      VLLM::*|python)
-        ;;
-      *)
-        continue
-        ;;
-    esac
-    if [[ "$comm" != VLLM::* ]]; then
-      tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q 'multiprocessing.resource_tracker' || continue
-    fi
-    kill "-$signal" "$pid" 2>/dev/null || true
-  done < <(ps -eo pid=,user=,comm= 2>/dev/null)
 }
 
 cleanup_failed_launch() {
@@ -5057,9 +5031,7 @@ stop_service() {
         sleep 1
         stop_pid_tree "$pid" force || true
       fi
-      cleanup_vllm_worker_residuals || true
       sleep 1
-      cleanup_vllm_worker_residuals force || true
       if ! pid_is_running "$pid"; then
         if [[ "${LAST_PID_FILE:-}" == "$pid_file" ]]; then
           clear_last_service_state
