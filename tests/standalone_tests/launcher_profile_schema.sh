@@ -548,16 +548,19 @@ grep -Fxq -- 'auto' <<<"$args"
 
   hybrid_root=$(mktemp -d)
   trap 'rm -rf "$hybrid_root"' EXIT
-  mkdir -p "$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk" "$hybrid_root/Qwen4-35B-A3B-FP8"
+  mkdir -p "$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk" "$hybrid_root/Qwen4-35B-A3B-FP8" \
+    "$hybrid_root/Qwen4-35B-A3B-DFlash2"
   printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576}' \
     > "$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk/config.json"
   printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576}' \
     > "$hybrid_root/Qwen4-35B-A3B-FP8/config.json"
+  printf '%s\n' '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' \
+    > "$hybrid_root/Qwen4-35B-A3B-DFlash2/config.json"
   MODEL_DIR="$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk"
-  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x500K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env"
   prepare_runtime_defaults
   assert_eq 22,18 "$QWEN4_PP_LAYER_PARTITION" "Qwen4 NVFP4 pipeline partition"
-  assert_eq 500000 "$MAX_MODEL_LEN" "Qwen4 NVFP4 pipeline four-stream context"
+  assert_eq 800000 "$MAX_MODEL_LEN" "Qwen4 NVFP4 pipeline four-stream context"
   assert_eq 4 "$MAX_NUM_SEQS" "Qwen4 NVFP4 pipeline concurrency"
   assert_eq "$hybrid_root/Qwen4-35B-A3B-FP8" "$SPECULATIVE_MODEL" "Qwen4 NVFP4 FP8 MTP draft path"
   docker_server_options
@@ -569,6 +572,23 @@ grep -Fxq -- 'auto' <<<"$args"
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -Fxq -- '--speculative-config' <<<"$args"
   grep -Fq "\"model\":\"$hybrid_root/Qwen4-35B-A3B-FP8\"" <<<"$args"
+
+  MODEL_DIR="$hybrid_root/Qwen4-35B-A3B-FP8"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 21,19 "$QWEN4_PP_LAYER_PARTITION" "Qwen4 FP8 DFlash2 pipeline partition"
+  assert_eq 560000 "$MAX_MODEL_LEN" "Qwen4 FP8 DFlash2 pipeline dual-stream context"
+  assert_eq dflash "$SPECULATIVE_METHOD" "Qwen4 FP8 DFlash2 pipeline drafting"
+  assert_eq 7 "$SPECULATIVE_TOKENS" "Qwen4 FP8 DFlash2 draft tokens"
+  assert_eq "$hybrid_root/Qwen4-35B-A3B-DFlash2" "$SPECULATIVE_MODEL" "Qwen4 FP8 DFlash2 draft path"
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=21,19' <<<"$opts"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fq '"method":"dflash"' <<<"$args"
+  grep -Fq '"num_speculative_tokens":7' <<<"$args"
+  grep -Fq "\"model\":\"$hybrid_root/Qwen4-35B-A3B-DFlash2\"" <<<"$args"
 
   apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env"
   assert_eq "" "${QWEN4_PARALLEL:-}" "Qwen4 pipeline preset does not carry over"

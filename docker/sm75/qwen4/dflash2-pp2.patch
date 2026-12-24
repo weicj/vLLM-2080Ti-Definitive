@@ -1,0 +1,146 @@
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -555,8 +555,42 @@
+ 
+ 
+ class Qwen4ExpModel(nn.Module):
++    supports_aux_hidden_states_over_pp = True
++    AUX_HIDDEN_STATE_KEY = "aux_hidden_states_"
++    aux_hidden_state_layers: tuple[int, ...] = ()
++    _aux_slot_base_cached = 0
++    _aux_upstream_total_cached = 0
+     hf_to_vllm_mapper = Qwen3_5Model.hf_to_vllm_mapper | _EXTRA_WEIGHTS_MAPPER
+ 
++    def pack_local_aux_hidden_states(
++        self, aux_hidden_states: list[torch.Tensor]
++    ) -> dict[str, torch.Tensor]:
++        if not aux_hidden_states:
++            return {}
++        base = self._aux_slot_base_cached
++        return {
++            f"{self.AUX_HIDDEN_STATE_KEY}{base + i}": tensor
++            for i, tensor in enumerate(aux_hidden_states)
++        }
++
++    def collect_remote_aux_hidden_states(
++        self, intermediate_tensors: IntermediateTensors | None
++    ) -> list[torch.Tensor]:
++        total = self._aux_upstream_total_cached
++        if total == 0:
++            return []
++        assert intermediate_tensors is not None
++        result: list[torch.Tensor] = []
++        for i in range(total):
++            key = f"{self.AUX_HIDDEN_STATE_KEY}{i}"
++            if key not in intermediate_tensors.tensors:
++                raise RuntimeError(
++                    f"Missing {key} from PP intermediate tensors: "
++                    f"{sorted(intermediate_tensors.tensors)}"
++                )
++            result.append(intermediate_tensors[key])
++        return result
++
+     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
+         super().__init__()
+         config: Qwen4ExpTextConfig = vllm_config.model_config.hf_text_config
+@@ -589,7 +623,13 @@
+         else:
+             self.topk_indices_buffer = None
+         self.embed_tokens: VocabParallelEmbedding | PPMissingLayer
+-        if get_pp_group().is_first_rank:
++        spec_config = vllm_config.speculative_config
++        needs_dflash_embed_on_last = (
++            get_pp_group().is_last_rank
++            and spec_config is not None
++            and getattr(spec_config, "method", None) == "dflash"
++        )
++        if get_pp_group().is_first_rank or needs_dflash_embed_on_last:
+             self.embed_tokens = VocabParallelEmbedding(
+                 self.vocab_size, config.hidden_size
+             )
+@@ -721,6 +761,10 @@
+         dflash_boundaries = getattr(self, "_dflash_aux_boundaries", ())
+         dflash_next_mix = getattr(self, "_dflash_next_mix", False)
+         aux_hidden_states: list[torch.Tensor] = []
++        if dflash_boundaries and not get_pp_group().is_first_rank:
++            aux_hidden_states = self.collect_remote_aux_hidden_states(
++                intermediate_tensors
++            )
+         block_output = None
+         injection = None
+         last_layer = None
+@@ -817,7 +861,12 @@
+                 hidden_states = last_layer.mlp_hyper_connection.combine(
+                     hidden_states, block_output, injection
+                 )
+-            return IntermediateTensors({"hidden_states": hidden_states})
++            tensors = {"hidden_states": hidden_states}
++            if dflash_boundaries:
++                tensors.update(
++                    self.pack_local_aux_hidden_states(aux_hidden_states)
++                )
++            return IntermediateTensors(tensors)
+ 
+         # The final mixer consumes the last pending combine and returns both
+         # the sampled single stream and the materialized multi-stream state.
+@@ -1164,17 +1213,47 @@
+         next_mix = (
+             self.model_config.architecture == "Qwen4MoeForConditionalGeneration"
+         )
+-        if get_pp_group().world_size != 1 or (
++        pp_group = get_pp_group()
++        if pp_group.world_size > 2 or (
+             decoder.use_hc_sequence_parallel and not next_mix
+         ):
+-            raise ValueError("DFlash2 capture requires PP1 and full-token auxiliary states")
++            raise ValueError(
++                "DFlash2 capture requires PP1 or PP2 with full-token auxiliary states"
++            )
+         # RadixArk's Qwen4 draft reads the next layer's attention input mix.
+         # vLLM has already converted the checkpoint ids to those layer indices.
+         expected_layers = (20, 24, 28, 32, 36) if next_mix else (6, 16, 26, 36, 46)
+         if layers != expected_layers:
+             raise ValueError(f"Unexpected DFlash2 layer boundaries: {layers}")
++        aux_slot_base = 0
++        aux_upstream_total = 0
++        if pp_group.world_size == 2:
++            local_layers = tuple(
++                layer
++                for layer in layers
++                if decoder.start_layer <= layer < decoder.end_layer
++            )
++            if pp_group.is_first_rank:
++                if local_layers != layers[: len(local_layers)]:
++                    raise ValueError(
++                        "DFlash2 PP2 requires capture layers to be split "
++                        "as ordered prefixes/suffixes across stages"
++                    )
++            elif pp_group.is_last_rank:
++                if local_layers != layers[len(layers) - len(local_layers) :]:
++                    raise ValueError(
++                        "DFlash2 PP2 requires capture layers to be split "
++                        "as ordered prefixes/suffixes across stages"
++                    )
++                aux_slot_base = sum(
++                    1 for layer in layers if layer < decoder.start_layer
++                )
++                aux_upstream_total = aux_slot_base
+         decoder._dflash_aux_boundaries = layers
+         decoder._dflash_next_mix = next_mix
++        decoder.aux_hidden_state_layers = layers
++        decoder._aux_slot_base_cached = aux_slot_base
++        decoder._aux_upstream_total_cached = aux_upstream_total
+ 
+     packed_modules_mapping = Qwen3_5ForConditionalGeneration.packed_modules_mapping | {
+         "qkv_proj": Qwen4ExpForCausalLM.packed_modules_mapping["qkv_proj"],
+--- a/vllm/model_executor/models/config.py
++++ b/vllm/model_executor/models/config.py
+@@ -1419,7 +1419,7 @@
+                     model_config.quantization in {"modelopt_mixed", "fp8"}
+                     or supports_qwen4_autoround
+                 )
+-                and parallel_config.pipeline_parallel_size == 1
++                and parallel_config.pipeline_parallel_size in (1, 2)
+                 and parallel_config.tensor_parallel_size in (2, 4)
+                 and not parallel_config.use_sequence_parallel_moe
+                 and draft is not None

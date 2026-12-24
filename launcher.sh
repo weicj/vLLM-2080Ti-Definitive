@@ -7134,9 +7134,9 @@ prepare_runtime_defaults() {
           return 1
         fi
         ;;
-      2:none:0|2:mtp:*)
+      2:none:0|2:mtp:*|2:dflash:7)
         if [[ "${QWEN4_PARALLEL:-}" != tp2pp2 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
-          echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 requires QWEN4_PARALLEL=tp2pp2 with autoregressive or MTP decoding." >&2
+          echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 requires QWEN4_PARALLEL=tp2pp2 with autoregressive, MTP or DFlash2 decoding." >&2
           return 1
         fi
         if [[ "$nvfp4_route" == 2:mtp:* ]]; then
@@ -7146,10 +7146,22 @@ prepare_runtime_defaults() {
             echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 MTP requires a separate FP8 MTP draft checkpoint via SPECULATIVE_MODEL." >&2
             return 1
           fi
+        elif [[ "$nvfp4_route" == 2:dflash:7 ]]; then
+          if ! is_dflash2_draft "$(effective_speculative_model)"; then
+            echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 DFlash2 n=7 requires a DFlash2 draft via SPECULATIVE_MODEL." >&2
+            return 1
+          fi
+          case "${QWEN4_PP_LAYER_PARTITION:-}" in
+            20,20|21,19|22,18|23,17) ;;
+            *)
+              echo "ERROR: Qwen4 DFlash2 PP2 requires QWEN4_PP_LAYER_PARTITION in 20,20|21,19|22,18|23,17 so all capture layers stay on ordered PP stages." >&2
+              return 1
+              ;;
+          esac
         fi
         ;;
       *)
-        echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1 with DFlash2 n=7, or TP2 x PP2 autoregressive/MTP." >&2
+        echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1 with DFlash2 n=7, or TP2 x PP2 autoregressive/MTP/DFlash2." >&2
         return 1
         ;;
     esac

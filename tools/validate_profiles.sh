@@ -137,8 +137,9 @@ expected_profiles=(
   experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-2x375K-text-image-dcp1.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-1x1M-text-image.env
-  4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-2x1M-text-image.env
-  4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x500K-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-3x1M-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env
+  4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-8x400K-text-image.env
   experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env
   experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-2x245K-text-image-loop.env
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x524K-text-image.env
@@ -148,6 +149,8 @@ expected_profiles=(
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-1x1M-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-2x560K-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
+  4xT10/qwen4-35b-a3b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-4x280K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image.env
@@ -280,12 +283,31 @@ while IFS= read -r -d '' file; do
     4xT10/qwen4-35b-a3b/*/tp2pp2/*)
       [[ "$qwen4_parallel" == tp2pp2 ]] || profile_error "$rel" "the tp2pp2 directory requires QWEN4_PARALLEL=tp2pp2"
       [[ -n "$qwen4_partition" ]] || profile_error "$rel" "Qwen4 TP2 x PP2 profiles require QWEN4_PP_LAYER_PARTITION"
-      [[ "$(read_profile_value "$file" SPECULATIVE_METHOD)" == mtp ]] ||
-        profile_error "$rel" "Qwen4 TP2 x PP2 profiles require MTP decoding"
-      if [[ "$(read_profile_value "$file" MODEL_VARIANT)" == nvfp4 ]]; then
-        [[ -n "$(read_profile_value "$file" SPECULATIVE_MODEL)" ]] ||
-          profile_error "$rel" "Qwen4 NVFP4 TP2 x PP2 profiles require an FP8 MTP draft model"
-      fi
+      spec_method=$(read_profile_value "$file" SPECULATIVE_METHOD)
+      spec_model=$(read_profile_value "$file" SPECULATIVE_MODEL)
+      case "$spec_method" in
+        mtp)
+          if [[ "$(read_profile_value "$file" MODEL_VARIANT)" == nvfp4 ]]; then
+            [[ -n "$spec_model" ]] ||
+              profile_error "$rel" "Qwen4 NVFP4 TP2 x PP2 MTP profiles require an FP8 MTP draft model"
+          fi
+          ;;
+        dflash)
+          [[ "$(read_profile_value "$file" SPECULATIVE_TOKENS)" == 7 ]] ||
+            profile_error "$rel" "Qwen4 TP2 x PP2 DFlash2 profiles require SPECULATIVE_TOKENS=7"
+          case "$qwen4_partition" in
+            20,20|21,19|22,18|23,17) ;;
+            *)
+              profile_error "$rel" "Qwen4 TP2 x PP2 DFlash2 profiles require QWEN4_PP_LAYER_PARTITION in 20,20|21,19|22,18|23,17"
+              ;;
+          esac
+          [[ -n "$spec_model" && "${spec_model,,}" == *dflash2* ]] ||
+            profile_error "$rel" "Qwen4 TP2 x PP2 DFlash2 profiles require a DFlash2 draft via SPECULATIVE_MODEL"
+          ;;
+        *)
+          profile_error "$rel" "Qwen4 TP2 x PP2 profiles require MTP or DFlash2 decoding"
+          ;;
+      esac
       ;;
   esac
   nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)
