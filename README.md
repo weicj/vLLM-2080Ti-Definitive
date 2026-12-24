@@ -224,6 +224,10 @@ per GPU and the number of cards.
 
 These profiles test how much context and throughput fit on SM75 GPUs when serving Qwen3.8 Flash Next and DeepSeek V4.1 Flash 1017 Coder with low-bit GGUF weights in vLLM. [Qwen3.8 Flash Next guide](profiles/experimental/qwen38-flash-next-gguf/README.md) · [DeepSeek V4.1 Flash 1017 Coder guide](profiles/experimental/deepseek-v41-flash-1017/README.md)
 
+### Activation steering
+
+Per-request control vectors via `vllm_xargs` for Muse-Glimmer and Qwen4Exp, with GGUF/NPY/PT vector loading, CUDA-graph-safe buffers, and prefix-cache isolation. [Activation steering guide](docs/activation-steering.md) · [Issue #335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335)
+
 ### Qwen4-35B-A3B Experimental Features
 
 - **MoE Top-K and Token Alpha**. The Launcher lets you test different routed expert counts and optional Token Alpha calibration. [Profiles, throughput and quality results](docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-routed-expert-count)

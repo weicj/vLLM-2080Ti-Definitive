@@ -1,0 +1,118 @@
+# 激活引导（控制向量）
+
+本 fork 为 SM75 推理增加了通用的按请求激活引导能力。请求可以通过
+`vllm_xargs` 按需选择已命名的控制向量和缩放系数，无需重启引擎；同一批处理中
+的不同请求可以使用相反的配置。
+
+本初始实现为实验性功能，当前面向两类模型：
+
+- **Muse-Glimmer**（`MuseGlimmerModel`）：单流 decoder 残差。
+- **Qwen4Exp**（`Qwen4ExpModel`）：HyperConnection 多流 decoder 残差。
+
+在补充对应适配器之前，配置了向量注册表的其他模型家族会在启动阶段报错。
+
+## 请求 API
+
+通过 `vllm_xargs` 传入向量名称和可选的缩放系数：
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "muse-glimmer",
+    "messages": [{"role": "user", "content": "你的请求"}],
+    "max_tokens": 256,
+    "vllm_xargs": {
+      "activation_steering": "refusal",
+      "activation_steering_scale": 1.0
+    }
+  }'
+```
+
+| `vllm_xargs` 字段 | 含义 |
+|---|---|
+| `activation_steering` | 启动注册表中已加载的向量名称；启用引导时必须提供。 |
+| `activation_steering_scale` | 可选有限浮点数，默认 `1.0`；`0` 表示该请求关闭引导。 |
+
+默认关闭：未提供 `activation_steering` 的请求行为不变。未知向量、未配置注册表、
+非有限缩放系数，或只设置缩放系数而未提供向量，都会在请求校验阶段被拒绝
+（OpenAI 兼容接口返回 `VLLMValidationError`）。
+
+vLLM 的 OpenAI 兼容 chat、completion 和 responses 请求 schema 已经把
+`vllm_xargs` 传入 `SamplingParams.extra_args`，无需修改请求 schema。
+
+## 向量注册表
+
+通过引擎环境变量 `VLLM_ACTIVATION_STEERING_VECTORS` 配置命名向量：
+
+```bash
+# 内联 JSON 映射。
+export VLLM_ACTIVATION_STEERING_VECTORS='{
+  "refusal": "/models/vectors/refusal.gguf",
+  "tone": "/models/vectors/tone.pt"
+}'
+
+# 或者指向同样格式的 JSON 文件。
+export VLLM_ACTIVATION_STEERING_VECTORS=/models/vectors/vectors.json
+
+# 或者单个向量文件，注册名为 "default"。
+export VLLM_ACTIVATION_STEERING_VECTORS=/models/vectors/refusal.gguf
+```
+
+JSON 文件中的相对路径相对于该 JSON 文件所在目录解析；内联 JSON 中的相对路径
+相对于当前工作目录解析。所有向量的隐藏维度必须与模型一致。
+
+使用 Docker 启动器时，已导出的 `VLLM_*` 变量会自动传入容器。请把向量文件放在
+模型目录内（该目录以只读方式挂载到容器内相同路径），或在自定义 `docker run`
+中自行挂载向量所在目录。
+
+### 支持的向量格式
+
+- **llama.cpp control-vector GGUF**：张量名为 `direction.<n>`，每个 decoder 层
+  对应一个一维向量。`direction.n` 应用在 0 起始的 decoder 层 `n` 之后；缺失的层
+  （例如第 `0` 层）不做引导。支持 F32、F16、F64 和 BF16 方向张量。
+- **`.npy`**：一维 `[hidden]` 向量广播到所有 decoder 层；二维
+  `[num_layers, hidden]` 数组中第 `i` 行应用在第 `i` 层之后。
+- **`.pt` / `.pth`**：与 `.npy` 形状相同的张量；以层号或 `direction.<n>` 为键、
+  向量为值的字典；或包含 `directions` 字段的字典。
+
+加载时方向向量会做 L2 归一化为单位长度；零范数或非有限值会被拒绝。层号使用
+全局编号，因此流水线并行的各个 rank 会按对应的全局层号应用各自负责的层。
+
+## 引导公式
+
+在每个存在方向 `v̂` 的 decoder 层 `n` 之后，对残差流做正交投影消融：
+
+```text
+h <- h - scale * (h · v̂) * v̂
+```
+
+`scale = 1.0` 会移除沿拒绝方向的分量，与 issue
+[#335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335) 中的
+Muse-Glimmer 原型一致。负的缩放系数会把该分量加回来。
+
+Qwen4Exp 使用 HyperConnection 多流残差（`hc_count * hidden`），并延迟 MLP 合并。
+本实现会对每条流以及待合并的单流 MLP 输出分别应用同一投影。由于投影是线性
+算子，这与先合并再投影残差等价，同时保留了融合的合并路径。
+
+## CUDA Graph 与前缀缓存
+
+- **CUDA Graph**：模型 runner 在每次前向前把逐 token 的缩放系数和向量 id 写入
+  常驻的 `InputBuffers`。抓图时缩放系数为零，因此引导算子会保留在捕获图中，并在
+  每次重放（FULL、PIECEWISE 或 eager）时读取更新后的缓冲区。
+- **前缀缓存隔离**：所选向量名称和缩放系数会加入 token `0` 的块哈希附加键。
+  开启引导与未开启引导的前缀、或使用不同向量/缩放系数的请求不会共享 KV 块；
+  向量和缩放系数相同的请求可以复用前缀。`scale = 0` 视为关闭，与未引导请求一致。
+  用户提供的 `cache_salt` 仍会与该指纹组合生效。
+- **投机解码**：引导作用于目标 decoder 模型。本补丁不会引导草稿/assistant 模型。
+
+## 范围与后续工作
+
+本补丁包含启动向量注册表、按请求开启与缩放、Muse-Glimmer 和 Qwen4Exp 的残差流
+挂接点、CUDA Graph 安全缓冲区以及前缀缓存指纹。可选的 Qwen4 looped-core 适配器
+（`QWEN4_LOOP`）目前尚未完整覆盖。EasySteer 中的按 token/位置选择以及 MoE
+router-logit 引导留作后续工作。
+
+回归测试位于
+[`tests/standalone_tests/test_activation_steering.py`](../tests/standalone_tests/test_activation_steering.py)，
+在构建后的 vLLM 环境中使用 CPU torch 运行。
