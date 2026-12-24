@@ -16,10 +16,21 @@
              quant_config=quant_config,
              prefix=maybe_prefix(prefix, "embed_tokens"),
          )
-@@ -1443,6 +1449,10 @@
+@@ -1443,6 +1449,21 @@
                  raise ValueError(f"incomplete MuseGlimmer vision quantization tensors: {missing}")
 
++        from .utils import StageMissingLayer
++
          loader = AutoWeightsLoader(self)
++        if isinstance(self.vision_encoder, StageMissingLayer):
++            # Skip packed vision tensors before either dequantizer or the
++            # quantization mapper can process them on a rank without a tower.
++            text_weights = (
++                (name, tensor)
++                for name, tensor in weights
++                if not name.startswith("model.vision_tower.layers.")
++            )
++            return loader.load_weights(text_weights, mapper=self.hf_to_vllm_mapper)
 +        if self.quant_config is not None and self.quant_config.get_name() == "modelopt_mixed":
 +            from .muse_nvfp4 import unpack_vision_weights
 +
