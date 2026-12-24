@@ -126,23 +126,23 @@ per GPU and the number of cards.
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **3 x 1M** | 3 | 2621 / 292 | 2694 / 286 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **4 x 800K** | 4 | 2796 / 373 | 2816 / 355 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **8 x 400K** | 8 | 3266 / 600 | 3065 / 213 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **3 x 1M** | 3 | 4597 / 303 | 5708 / 298 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **4 x 800K** | 4 | 5137 / 375 | 6010 / 367 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **8 x 400K** | 8 | 6212 / 613 | 6535 / 217 |
 | 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
-| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **1 x 1M** | 1 | 2924 / 129 | 4080 / 131 |
-| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **2 x 560K** | 2 | 3790 / 199 | 3032 / 201 |
-| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **4 x 280K** | 4 | 2931 / 367 | 2825 / 356 |
-| 4 x T10 16G | FP8 (TP2 × PP2, DFlash2 incremental) | **1 x 1M** | 1 | 3108 / 294 | 3955 / 285 |
-| 4 x T10 16G | FP8 (TP2 × PP2, DFlash2 incremental) | **2 x 560K** | 2 | 3103 / 501 | 2722 / 486 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **1 x 1M** | 1 | 4762 / 138 | 6682 / 135 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **2 x 560K** | 2 | 6174 / 210 | 4871 / 206 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **4 x 280K** | 4 | 4962 / 380 | 4782 / 368 |
+| 4 x T10 16G | FP8 (TP2 × PP2, DFlash2 incremental) | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
+| 4 x T10 16G | FP8 (TP2 × PP2, DFlash2 incremental) | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
 
-· **Test versions** · T10 DCP2 results use v0.3.5-post4. The TP2 × PP2 routes use v0.3.7-post3 with runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0`; the FP8 DFlash2 incremental routes additionally overlay with `docker/sm75/qwen4/dflash2-pp2.patch`. The 2 × 2080 Ti community result uses v0.3.5-post4.
+· **Test versions** · T10 DCP2 results use v0.3.5-post4. The TP2 × PP2 routes use v0.3.7-post3 with runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0` and fast-mode SM75 QSA/GDN/PCIe tuning without HC sequence parallelism (the runtime restricts HC-SP to PP1); the FP8 DFlash2 incremental routes additionally overlay with `docker/sm75/qwen4/dflash2-pp2.patch`. The 2 × 2080 Ti community result uses v0.3.5-post4.
 
 · **KV and inputs** · The \* marks NVFP4 KV paired with NVFP4 weights; the NVFP4 TP2 × PP2 routes load their MTP draft from the sibling FP8 checkpoint, while their target KV remains NVFP4. The FP8 TP2 × PP2 routes pair FP8 KV with FP8 weights; MTP uses the checkpoint's own MTP weights, while incremental DFlash2 profiles use DFlash2 n=7 with FP16 draft KV. All other routes use FP8 KV, including the NVFP4-weight DCP2 routes. All profiles enable text and image input; the TP2 × PP2 routes cap image processing at 50,176 pixels. Throughput tests use text prompts.
 
-· **Speculative decoding** · The DCP2 routes enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. The TP2 × PP2 routes enable MTP n=3: FP8 uses the checkpoint's MTP weights with a 21/19 partition; NVFP4 weights + NVFP4 KV use the FP8 checkpoint's MTP draft with a 22/18 partition. NVFP4 MTP profiles cover 3 × 1M, 4 × 800K, and 8 × 400K (the eight-stream profile uses GPU utilization 0.95 to fit 3.2M KV tokens); FP8 MTP profiles cover 1 × 1M, 2 × 560K, and 4 × 280K. Incremental FP8 + FP8 KV DFlash2 profiles cover 1 × 1M and 2 × 560K and require the PP2 runtime patch; 4 × 280K DFlash2 failed KV admission, and NVFP4 + NVFP4 KV DFlash2 profiles were not promoted because the 3 × 1M candidate did not fit KV and the 2 × 1M candidate exceeded the 3% four-card memory-gap limit. MTP raises decode throughput over autoregressive decoding but remains below the four-GPU TP4 DFlash2 routes; prefill is bound by TP2 × PP2's two-GPU-per-stage compute. Real-task decode throughput depends on draft acceptance.
+· **Speculative decoding** · The DCP2 routes enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. The TP2 × PP2 routes enable MTP n=3: FP8 uses the checkpoint's MTP weights with a 21/19 partition; NVFP4 weights + NVFP4 KV use the FP8 checkpoint's MTP draft with a 22/18 partition. NVFP4 MTP profiles cover 3 × 1M, 4 × 800K, and 8 × 400K (the eight-stream profile uses GPU utilization 0.95 to fit 3.2M KV tokens); FP8 MTP profiles cover 1 × 1M, 2 × 560K, and 4 × 280K (the four-stream profile uses 1,024-token chunks to keep the tuned peak spread under 3%). Incremental FP8 + FP8 KV DFlash2 profiles cover 1 × 1M and 2 × 560K and require the PP2 runtime patch; 4 × 280K DFlash2 failed KV admission, and NVFP4 + NVFP4 KV DFlash2 profiles were not promoted because the 3 × 1M candidate did not fit KV and the 2 × 1M candidate exceeded the 3% four-card memory-gap limit. MTP raises decode throughput over autoregressive decoding, and tuned kernels raise prefill throughput substantially; a single 4K prompt is a single prefill chunk with no cross-stage overlap, while long multi-chunk prompts can overlap PP0 and PP1 work across queued chunks. Real-task decode throughput depends on draft acceptance.
 
 · **Throughput** · Throughput is prefill / decode in tok/s. On T10, each request uses the input and output token counts in the column headers. Single-stream results use engine timings. Concurrent prefill divides total input tokens by the time from first dispatch until every request receives its first token. Concurrent decode reports aggregate throughput over the shared decode window.
 

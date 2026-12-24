@@ -5620,6 +5620,20 @@ build_args() {
         recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" >/dev/null 2>&1; then
       QWEN4_SM75_TUNING=1
       VLLM_ARGS+=(--enable-hc-sp)
+    elif [[ "$MODE" == fast && "${PP_SIZE:-1}" == 2 &&
+          "${QWEN4_PARALLEL:-}" == tp2pp2 &&
+          "${QWEN4_LOOP:-0}" == 0 && ( "$KV_CACHE_DTYPE" == fp8 || "$KV_CACHE_DTYPE" == nvfp4 ) &&
+          ( "$TP_SIZE" == 2 &&
+            ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) &&
+          "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
+          "${NCCL_P2P_DISABLE:-0}" != 1 &&
+          "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
+          "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ]] &&
+        is_on_sm75_gpu_set &&
+        recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" 2 >/dev/null 2>&1; then
+      # TP2 x PP2 can use the tuned QSA/GDN kernels, but HC sequence
+      # parallelism is restricted to PP1 in the runtime.
+      QWEN4_SM75_TUNING=1
     fi
   fi
   if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then

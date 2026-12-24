@@ -546,6 +546,19 @@ grep -Fxq -- 'auto' <<<"$args"
   opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
   grep -Fxq 'VLLM_PP_LAYER_PARTITION=21,19' <<<"$opts"
 
+  recommend_gpu_rank_order() { return 0; }
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_QWEN4_SM75_TUNING=1' <<<"$opts"
+  grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts"
+  grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts"
+  if grep -Fxq -- '--enable-hc-sp' <<<"$args"; then
+    echo "TP2 x PP2 tuning must not enable HC sequence parallelism" >&2
+    exit 1
+  fi
+
   hybrid_root=$(mktemp -d)
   trap 'rm -rf "$hybrid_root"' EXIT
   mkdir -p "$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk" "$hybrid_root/Qwen4-35B-A3B-FP8" \
