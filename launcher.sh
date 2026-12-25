@@ -4751,10 +4751,11 @@ stop_pid_file() {
 }
 
 pid_start_time() {
-  local stat
+  local stat=""
   local -a fields
-  IFS= read -r stat 2>/dev/null <"/proc/$1/stat" || return 1
-  # The command field is parenthesized and may contain spaces or parentheses.
+  # Procfs ends the record at EOF. Embedded newlines are part of comm.
+  IFS= read -r -d '' stat 2>/dev/null <"/proc/$1/stat" || [[ -n "$stat" ]] || return 1
+  # The command field is parenthesized and may contain whitespace or parentheses.
   read -ra fields <<<"${stat##*) }"
   [[ -n "${fields[19]:-}" ]] || return 1
   printf '%s\n' "${fields[19]}"
