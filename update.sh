@@ -48,7 +48,7 @@ prompt_yes_no_timeout() {
   fi
 }
 
-latest_remote_version() {
+latest_remote_release() {
   python3 - "$REMOTE_RELEASE_API" <<'PY'
 import json
 import re
@@ -69,9 +69,44 @@ for release in releases:
     match = re.fullmatch(r"v0\.3\.(\d+)(?:[.-]post(\d+))?", tag)
     if match and not release.get("draft") and not release.get("prerelease"):
         patch, post = match.groups()
-        versions.append((int(patch), int(post) if post is not None else -1, tag[1:]))
+        versions.append(
+            (
+                int(patch),
+                int(post) if post is not None else -1,
+                tag[1:],
+                release,
+            )
+        )
 if versions:
-    print(max(versions)[2])
+    _patch, _post, version, release = max(versions, key=lambda item: (item[0], item[1]))
+    print(
+        json.dumps(
+            {
+                "version": version,
+                "name": str(release.get("name") or ""),
+                "notes": str(release.get("body") or ""),
+                "url": str(release.get("html_url") or ""),
+            },
+            ensure_ascii=False,
+        )
+    )
+else:
+    print("{}")
+PY
+}
+
+release_field() {
+  python3 - "$1" "$2" <<'PY'
+import json
+import sys
+
+try:
+    payload = json.loads(sys.argv[1])
+except ValueError:
+    payload = {}
+if not isinstance(payload, dict):
+    payload = {}
+print(str(payload.get(sys.argv[2], "") or ""))
 PY
 }
 
@@ -173,7 +208,8 @@ EOF
   echo "$PROJECT_NAME v$FORK_RELEASE update helper"
   local local_version remote_version before after
   local mode="archive" branch="" commit="" upstream="" dirty=0 git_behind=0 available=0 can_update=1
-  local remote_error="" checked_local=""
+  local remote_error="" checked_local="" remote_payload=""
+  local release_name="" release_notes="" release_url=""
   local_version=$(read_local_version)
   if [[ -e "$ROOT/.git" ]]; then
     mode="git"
@@ -196,8 +232,13 @@ EOF
     fi
   fi
   if [[ "$mode" == "archive" || "$CHECK_ONLY" == 1 ]]; then
-    if ! remote_version=$(latest_remote_version 2>&1); then
-      remote_error=$remote_version
+    if remote_payload=$(latest_remote_release 2>&1); then
+      remote_version=$(release_field "$remote_payload" version)
+      release_name=$(release_field "$remote_payload" name)
+      release_notes=$(release_field "$remote_payload" notes)
+      release_url=$(release_field "$remote_payload" url)
+    else
+      remote_error=$remote_payload
       remote_version=""
     fi
   fi
@@ -212,12 +253,14 @@ EOF
   report_check() {
     if [[ "$JSON_OUTPUT" == 1 ]]; then
       python3 - "$mode" "$local_version" "$remote_version" "$available" "$can_update" \
-        "$branch" "$commit" "$dirty" "$upstream" "$git_behind" "$remote_error" "$ROOT" "$PROJECT_NAME" <<'PY'
+        "$branch" "$commit" "$dirty" "$upstream" "$git_behind" "$remote_error" "$ROOT" \
+        "$PROJECT_NAME" "$release_name" "$release_notes" "$release_url" <<'PY'
 import json
 import sys
 
 (mode, local_version, remote_version, available, can_update, branch, commit,
- dirty, upstream, git_behind, error, root, project) = sys.argv[1:]
+ dirty, upstream, git_behind, error, root, project, release_name, release_notes,
+ release_url) = sys.argv[1:]
 print(json.dumps({
     "mode": mode,
     "project": project,
@@ -232,6 +275,9 @@ print(json.dumps({
     "upstream": upstream,
     "git_behind": int(git_behind or 0),
     "error": error,
+    "release_name": release_name,
+    "release_notes": release_notes,
+    "release_url": release_url,
 }, ensure_ascii=False))
 PY
       return 0
@@ -249,8 +295,18 @@ PY
     if [[ -n "$remote_error" ]]; then
       echo "Check error:    $remote_error"
     fi
+    if [[ -n "$release_name" ]]; then
+      echo "Release name:   $release_name"
+    fi
+    if [[ -n "$release_url" ]]; then
+      echo "Release URL:    $release_url"
+    fi
     if [[ "$available" == 1 ]]; then
       echo "Status:         update available"
+      if [[ -n "$release_notes" ]]; then
+        echo "Release notes:"
+        printf '%s\n' "$release_notes"
+      fi
     else
       echo "Status:         already up to date"
     fi

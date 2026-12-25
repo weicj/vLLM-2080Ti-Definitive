@@ -323,12 +323,28 @@ class RenderMixin:
             hint = self.tr("footer_chat")
         elif self.page == "models" and self.browser().filter_focus:
             hint = self.tr("footer_editing")
+        elif self.page == "models" and self.browser().mode.startswith("dir:"):
+            hint = self.tr("footer_dir_browser")
         elif self.page == "profiles" and self.profile_filter_focus:
             hint = self.tr("footer_editing")
         elif self.page == "chat":
             hint = self.tr("footer_chat_idle")
-        elif self.page == "settings" and self.current_setting_category() == "cache":
-            hint = self.tr("footer_cache")
+        elif self.focus_pane == "nav":
+            hint = self.tr("footer_nav_menu")
+        elif self.page == "settings":
+            category = self.current_setting_category()
+            if self.focus_pane == "category":
+                hint = self.tr("footer_settings_cat")
+            else:
+                hint = self.tr("footer_settings")
+        elif self.page == "system":
+            category = self.current_system_category()
+            if self.focus_pane == "category":
+                hint = self.tr("footer_system_cat")
+            elif category == "cache":
+                hint = self.tr("footer_cache")
+            else:
+                hint = self.tr("footer_update")
         else:
             hint = self.tr(
                 {
@@ -340,10 +356,9 @@ class RenderMixin:
                     "monitor": "footer_monitor",
                     "chat": "footer_chat_idle",
                     "instances": "footer_instances",
-                    "update": "footer_update",
                 }.get(self.page, "footer_nav")
             )
-        right = "VLLM 2080 Ti Launcher"
+        right = "vLLM 2080Ti Definitive"
         if self.monitor_frozen:
             right = self.tr("paused") + " · " + right
         right_w = ui.display_width(right)
@@ -376,6 +391,7 @@ class RenderMixin:
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
+            ("system", "nav_system"),
         ]
         compact = ih < 20
         row_h = 1 if compact else 2
@@ -383,8 +399,9 @@ class RenderMixin:
         for idx, (page_id, label_key) in enumerate(pages):
             current_row_h = row_h
             selected = self.page == page_id and not self.help_open
+            focused = selected and self.focus_pane == "nav"
             row_y = y_cursor
-            if selected:
+            if focused:
                 cv.fill(ix - 1, row_y, iw + 1, 1, bg=theme.accent_tint)
                 cv.put_text(ix - 1, row_y, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=theme.accent_tint)
             label = f"{idx + 1:02d}  {self.tr(label_key)}"
@@ -394,8 +411,8 @@ class RenderMixin:
                 row_y,
                 ui.clip_text(label, iw - 2, ellipsis=self.glyphs.ellipsis),
                 fg=fg,
-                bg=theme.accent_tint if selected else theme.panel,
-                bold=selected,
+                bg=theme.accent_tint if focused else theme.panel,
+                bold=focused,
                 max_width=iw - 2,
             )
             cv.add_hit(x + 1, row_y, w - 2, current_row_h, ("nav", page_id))
@@ -411,21 +428,36 @@ class RenderMixin:
             return
         infos_by_id = {item["record"].id: item for item in self.instance_infos()}
         header = self.tr("instances_section").upper()
-        cv.put_text(ix, info_y, ui.clip_text(header, max(4, iw - 4), ellipsis=self.glyphs.ellipsis), fg=theme.accent_text, bg=theme.panel, bold=True, max_width=max(4, iw - 4))
-        cv.add_hit(x + 1, info_y, max(1, iw - 4), 1, ("nav", "instances"))
-        plus = "+"
-        cv.put_text(ix + iw - 1, info_y, plus, fg=theme.accent_text, bg=theme.accent_tint, bold=True, max_width=1)
-        cv.add_hit(ix + iw - 1, info_y, 1, 1, ("instance_new",))
+        self._button(
+            cv,
+            ix,
+            info_y,
+            header,
+            ("nav", "instances"),
+            selected=self.page == "instances",
+            bg_override=theme.panel_alt,
+            max_width=max(6, iw - 4),
+        )
+        plus_x = ix + max(0, iw - 3)
+        self._chip(
+            cv,
+            plus_x,
+            info_y,
+            "[+]",
+            ("instance_new",),
+            color=theme.accent_text,
+            width=3,
+            bg=theme.panel_alt,
+        )
         info_y += 1
-        tools_y = bottom
-        list_rows = max(0, tools_y - info_y)
+        list_rows = max(0, bottom - info_y + 1)
         records = self.instances.list()
         if list_rows > 0 and records:
             two_line = list_rows >= len(records) * 2 and h >= 30
             row_h_inst = 2 if two_line else 1
             max_entries = max(1, list_rows // row_h_inst)
             for record in records[:max_entries]:
-                if info_y + row_h_inst > tools_y:
+                if info_y + row_h_inst - 1 > bottom:
                     break
                 info = infos_by_id.get(record.id, {})
                 active = record.id == self.active_instance_id
@@ -452,19 +484,6 @@ class RenderMixin:
                     cv.put_text(ix + 1, info_y + 1, ui.clip_text(sub, max(4, iw - 2), ellipsis=self.glyphs.ellipsis), fg=theme.faint if not active else theme.muted, bg=bg, max_width=max(4, iw - 2))
                 cv.add_hit(x + 1, info_y, w - 2, row_h_inst, ("instance_select", record.id))
                 info_y += row_h_inst
-        # Tools row at the bottom: Update (8/0 shortcut also works)
-        if tools_y >= info_y:
-            labels = [
-                ("update", f"8 {self.tr('nav_update')}", theme.warn, ("nav", "update")),
-            ]
-            cx = ix
-            for _id, label, color, action in labels:
-                chip = ui.clip_text(label, max(2, iw - 1), ellipsis=self.glyphs.ellipsis)
-                cw = ui.display_width(chip)
-                if cx + cw > ix + iw:
-                    break
-                self._chip(cv, cx, tools_y, chip, action, color=color, bg=theme.panel_alt)
-                cx += cw + 1
 
     def draw_compact_tabs(self, cv: ui.Canvas, x: int, y: int, w: int) -> None:
         theme = self.theme
@@ -476,7 +495,7 @@ class RenderMixin:
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
-            ("update", "nav_update"),
+            ("system", "nav_system"),
         ]
         cx = x
         for idx, (page_id, label_key) in enumerate(css):
@@ -485,15 +504,16 @@ class RenderMixin:
             if cx + tw > x + w:
                 break
             selected = self.page == page_id and not self.help_open
-            if selected:
+            focused = selected and self.focus_pane == "nav"
+            if focused:
                 cv.fill(cx - 1, y, tw + 2, 1, bg=theme.accent_tint)
             cv.put_text(
                 cx,
                 y,
                 label,
                 fg=theme.accent_text if selected else theme.ink_soft,
-                bg=theme.accent_tint if selected else theme.bg,
-                bold=selected,
+                bg=theme.accent_tint if focused else theme.bg,
+                bold=focused,
                 max_width=tw,
             )
             cv.add_hit(cx - 1, y, tw + 2, 1, ("nav", page_id))
@@ -542,14 +562,14 @@ class RenderMixin:
             self.draw_topology(cv, x, y, w, h)
         elif self.page == "settings":
             self.draw_settings(cv, x, y, w, h)
+        elif self.page == "system":
+            self.draw_system(cv, x, y, w, h)
         elif self.page == "monitor":
             self.draw_monitor(cv, x, y, w, h)
         elif self.page == "chat":
             self.draw_chat(cv, x, y, w, h)
         elif self.page == "instances":
             self.draw_instances(cv, x, y, w, h)
-        elif self.page == "update":
-            self.draw_update(cv, x, y, w, h)
 
     def draw_help(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
         theme = self.theme
@@ -992,15 +1012,26 @@ class RenderMixin:
         t = self.tr
         state = self.browser()
         mode = state.mode
-        title = t("models_draft_title") if mode == "draft" else t("models_title")
-        subtitle = t("models_draft_subtitle") if mode == "draft" else t("models_subtitle")
+        is_dir_mode = mode.startswith("dir:")
+        if is_dir_mode:
+            key = mode.split(":", 1)[1]
+            spec = data.FIELD_BY_KEY.get(key)
+            field_label = self.field_label(spec) if spec is not None else key
+            title = t("dir_browser_title", label=field_label)
+            subtitle = t("dir_browser_subtitle")
+        elif mode == "draft":
+            title = t("models_draft_title")
+            subtitle = t("models_draft_subtitle")
+        else:
+            title = t("models_title")
+            subtitle = t("models_subtitle")
         top_h = 4
         self._card(cv, x, y, w, top_h, title=title, subtitle=subtitle, bg=theme.panel, border=theme.edge, accent_top=True)
         ix, iy, iw, ih = cv.content_rect(x, y, w, top_h)
         if iw < 8 or ih < 1:
             return
         # Row 0: breadcrumb + target/draft switch
-        mode_buttons = [
+        mode_buttons = [] if is_dir_mode else [
             ("target", t("target_short")),
             ("draft", t("draft_short")),
         ]
@@ -1025,20 +1056,20 @@ class RenderMixin:
         cv.put_text(ix, iy, ui.clip_text(crumb, avail, ellipsis=self.glyphs.ellipsis), fg=theme.accent_text, bg=theme.panel, max_width=avail)
         # Row 1: toolbar
         row_y = iy + 1 if ih >= 2 else iy
-        use_label = t("model_use_here")
+        use_label = t("dir_use_here") if is_dir_mode else t("model_use_here")
         use_w = ui.display_width(f"[ {use_label} ]")
         if use_w > max(10, iw // 3):
             short = t("model_use_here")
             use_w = min(use_w, max(10, iw // 3))
         use_x = ix + iw - use_w
-        cwd_is_model = self.model_summary(state.cwd).looks_like_model
+        cwd_is_model = False if is_dir_mode else self.model_summary(state.cwd).looks_like_model
         self._button(
             cv,
             use_x,
             row_y,
             use_label,
             ("models_use", str(state.cwd), mode),
-            primary=cwd_is_model,
+            primary=cwd_is_model or is_dir_mode,
             disabled=False,
             max_width=use_w,
             bg_override=theme.panel,
@@ -1129,27 +1160,33 @@ class RenderMixin:
                 cv.fill(lx, yrow, lw, 1, bg=bg)
                 if selected:
                     cv.put_text(lx, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
-                has_config, family, quant, gguf = self.model_brief(path)
-                looks_model = has_config or gguf > 0
-                if has_config:
-                    icon = "◆" if self.glyphs.unicode else "*"
-                    icon_color = theme.accent_text
-                elif gguf > 0:
-                    icon = "◇" if self.glyphs.unicode else "o"
-                    icon_color = theme.info
-                else:
+                if is_dir_mode:
+                    looks_model = False
                     icon = "▸" if self.glyphs.unicode else ">"
                     icon_color = theme.muted
-                meta_parts: list[str] = []
-                if has_config:
-                    meta_parts.append(family or "model")
-                    if quant:
-                        meta_parts.append(quant)
-                elif gguf:
-                    meta_parts.append(f"GGUF×{gguf}")
-                meta = " · ".join(meta_parts)
-                if not meta:
-                    meta = t("model_badge_folder")
+                    meta = ""
+                else:
+                    has_config, family, quant, gguf = self.model_brief(path)
+                    looks_model = has_config or gguf > 0
+                    if has_config:
+                        icon = "◆" if self.glyphs.unicode else "*"
+                        icon_color = theme.accent_text
+                    elif gguf > 0:
+                        icon = "◇" if self.glyphs.unicode else "o"
+                        icon_color = theme.info
+                    else:
+                        icon = "▸" if self.glyphs.unicode else ">"
+                        icon_color = theme.muted
+                    meta_parts: list[str] = []
+                    if has_config:
+                        meta_parts.append(family or "model")
+                        if quant:
+                            meta_parts.append(quant)
+                    elif gguf:
+                        meta_parts.append(f"GGUF×{gguf}")
+                    meta = " · ".join(meta_parts)
+                    if not meta:
+                        meta = t("model_badge_folder")
                 meta_w = ui.display_width(meta)
                 show_meta = lw >= 28 and meta_w + 8 < lw
                 avail_name = lw - 4 - (meta_w + 1 if show_meta else 0)
@@ -1171,6 +1208,9 @@ class RenderMixin:
             self._draw_model_details(cv, x + list_w + 1, body_y, detail_w, body_h, mode)
 
     def _draw_model_details(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, mode: str) -> None:
+        if mode.startswith("dir:"):
+            self._draw_dir_details(cv, x, y, w, h, mode)
+            return
         theme = self.theme
         t = self.tr
         state = self.browser(mode)
@@ -1272,6 +1312,64 @@ class RenderMixin:
                     bg_override=theme.panel,
                 )
                 bx -= 1
+
+    def _draw_dir_details(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, mode: str) -> None:
+        theme = self.theme
+        t = self.tr
+        state = self.browser(mode)
+        selected = state.entries[state.selected] if state.entries and 0 <= state.selected < len(state.entries) else None
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            title=t("dir_details"),
+            subtitle=state.cwd.name or str(state.cwd),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        ix, iy, iw, ih = cv.content_rect(x, y, w, h)
+        if iw < 6 or ih < 2:
+            return
+        button_row = 1 if ih >= 3 else 0
+        lines: list[tuple[str, str, bool]] = [
+            (t("dir_current"), theme.muted, False),
+        ]
+        for line in ui.wrap_text(str(state.cwd), max(4, iw - 1))[:3]:
+            lines.append((line, theme.ink_soft, False))
+        if selected is not None:
+            lines.append((t("dir_selected"), theme.muted, False))
+            for line in ui.wrap_text(str(selected), max(4, iw - 1))[:2]:
+                lines.append((line, theme.accent_text, True))
+        else:
+            for line in ui.wrap_text(t("dir_empty"), max(4, iw - 1))[:3]:
+                lines.append((line, theme.faint, False))
+        max_lines = max(1, ih - button_row)
+        for idx, (text, color, bold) in enumerate(lines[:max_lines]):
+            cv.put_text(
+                ix,
+                iy + idx,
+                ui.clip_text(text, iw, ellipsis=self.glyphs.ellipsis),
+                fg=color,
+                bg=theme.panel,
+                bold=bold,
+                max_width=iw,
+            )
+        if button_row:
+            label = t("dir_use_here")
+            bw = ui.display_width(f"[ {label} ]")
+            bx = ix + iw - bw
+            self._button(
+                cv,
+                bx,
+                iy + ih - 1,
+                label,
+                ("models_use", str(state.cwd), mode),
+                primary=True,
+                max_width=bw,
+                bg_override=theme.panel,
+            )
 
     # ------------------------------------------------------------------
     # Profiles
@@ -1691,7 +1789,16 @@ class RenderMixin:
         field_x = x + cat_w + (1 if cat_w else 0)
         field_w = w - cat_w - (1 if cat_w else 0)
         if cat_w:
-            self._card(cv, x, y, cat_w, h, title=t("nav_settings"), bg=theme.panel, border=theme.edge)
+            self._card(
+                cv,
+                x,
+                y,
+                cat_w,
+                h,
+                title=t("nav_settings"),
+                bg=theme.panel,
+                border=theme.accent if self.focus_pane == "category" else theme.edge,
+            )
             cx, cy, cw, ch = cv.content_rect(x, y, cat_w, h)
             if cw >= 6 and ch >= 1:
                 row_h = 2 if ch >= len(cats) * 2 else 1
@@ -1707,18 +1814,16 @@ class RenderMixin:
                     category = cats[idx]
                     yrow = cy + pos * row_h
                     selected = idx == self.settings_cat
-                    bg = theme.accent_tint if selected else theme.panel
+                    focused = selected and self.focus_pane == "category"
+                    bg = theme.accent_tint if focused else theme.panel
                     cv.fill(cx - 1, yrow, cw + 1, 1, bg=bg)
-                    if selected:
+                    if focused:
                         cv.put_text(cx - 1, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
                     label = t(f"settings_cat_{category}")
-                    fg = theme.accent_text if selected else theme.ink_soft
-                    cv.put_text(cx, yrow, ui.clip_text(label, max(2, cw - 1), ellipsis=self.glyphs.ellipsis), fg=fg, bg=bg, bold=selected, max_width=max(2, cw - 1))
+                    fg = theme.accent_text if focused else theme.ink_soft
+                    cv.put_text(cx, yrow, ui.clip_text(label, max(2, cw - 1), ellipsis=self.glyphs.ellipsis), fg=fg, bg=bg, bold=focused, max_width=max(2, cw - 1))
                     cv.add_hit(x + 1, yrow, cat_w - 2, row_h, ("settings_cat", idx))
         cat_name = cats[self.settings_cat] if 0 <= self.settings_cat < len(cats) else "runtime"
-        if cat_name == "cache":
-            self.draw_cache(cv, field_x, y, field_w, h)
-            return
         model_locked = cat_name == "model" and not family
         if cat_name == "model":
             subtitle = t("settings_model_locked") if model_locked else t("settings_model_fields", family=data.family_label(family))
@@ -1726,7 +1831,18 @@ class RenderMixin:
             subtitle = t("settings_advanced_hint")
         else:
             subtitle = t("settings_subtitle")
-        self._card(cv, field_x, y, field_w, h, title=t("settings_title"), subtitle=subtitle, bg=theme.panel, border=theme.edge, accent_top=True)
+        self._card(
+            cv,
+            field_x,
+            y,
+            field_w,
+            h,
+            title=t("settings_title"),
+            subtitle=subtitle,
+            bg=theme.panel,
+            border=theme.accent if self.focus_pane == "content" else theme.edge,
+            accent_top=True,
+        )
         fx, fy, fw, fh = cv.content_rect(field_x, y, field_w, h)
         if fw < 8 or fh < 2:
             return
@@ -1776,7 +1892,7 @@ class RenderMixin:
                 break
             spec = fields[idx]
             yrow = fields_y + row * row_h
-            selected = idx == self.settings_field
+            selected = idx == self.settings_field and self.focus_pane == "content"
             model_specific = data.is_model_specific_key(spec.key)
             custom_override = spec.key == "__custom_override__"
             numeric = self.setting_is_numeric(spec)
@@ -1875,6 +1991,62 @@ class RenderMixin:
                 glyphs=self.glyphs,
             )
         cv.add_hit(fx, fields_y, fw, fields_h, ("settings_scroll",), wheel=True)
+
+    # ------------------------------------------------------------------
+    # System workspace (Update + JIT cache)
+    # ------------------------------------------------------------------
+
+    def draw_system(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        theme = self.theme
+        t = self.tr
+        self._clamp_system()
+        cats = self.system_categories()
+        if w < 60:
+            cat_w = 0
+        else:
+            cat_w = 18 if w >= 80 else 16
+        field_x = x + cat_w + (1 if cat_w else 0)
+        field_w = w - cat_w - (1 if cat_w else 0)
+        if cat_w:
+            self._card(
+                cv,
+                x,
+                y,
+                cat_w,
+                h,
+                title=t("nav_system"),
+                bg=theme.panel,
+                border=theme.accent if self.focus_pane == "category" else theme.edge,
+            )
+            cx, cy, cw, ch = cv.content_rect(x, y, cat_w, h)
+            if cw >= 6 and ch >= 1:
+                row_h = 2 if ch >= len(cats) * 2 else 1
+                for idx, category in enumerate(cats):
+                    yrow = cy + idx * row_h
+                    if yrow >= cy + ch:
+                        break
+                    selected = idx == self.system_cat
+                    focused = selected and self.focus_pane == "category"
+                    bg = theme.accent_tint if focused else theme.panel
+                    cv.fill(cx - 1, yrow, cw + 1, 1, bg=bg)
+                    if focused:
+                        cv.put_text(cx - 1, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+                    label = t(f"settings_cat_{category}")
+                    cv.put_text(
+                        cx,
+                        yrow,
+                        ui.clip_text(label, max(2, cw - 1), ellipsis=self.glyphs.ellipsis),
+                        fg=theme.accent_text if focused else theme.ink_soft,
+                        bg=bg,
+                        bold=focused,
+                        max_width=max(2, cw - 1),
+                    )
+                    cv.add_hit(x + 1, yrow, cat_w - 2, row_h, ("system_cat", idx))
+        category = self.current_system_category()
+        if category == "cache":
+            self.draw_cache(cv, field_x, y, field_w, h)
+        else:
+            self.draw_update(cv, field_x, y, field_w, h)
 
     # ------------------------------------------------------------------
     # Monitor
@@ -2679,6 +2851,8 @@ class RenderMixin:
             self._draw_modal_confirm(cv, modal)
         elif kind == "message":
             self._draw_modal_message(cv, modal)
+        elif kind == "notes":
+            self._draw_modal_notes(cv, modal)
         elif kind == "launch":
             self._draw_modal_launch(cv, modal)
 
@@ -2890,6 +3064,103 @@ class RenderMixin:
                 max_width=bw,
             )
             bx -= 1
+
+    def _draw_modal_notes(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
+        theme = self.theme
+        width, height = cv.width, cv.height
+        frame_w = min(86, width - 8)
+        wrapped: list[str] = []
+        for raw in modal.get("lines", []):
+            text = str(raw)
+            if not text:
+                wrapped.append("")
+                continue
+            wrapped.extend(ui.wrap_text(text, max(10, frame_w - 8)) or [""])
+        wanted_body = min(max(1, height - 12), max(1, len(wrapped)))
+        buttons = list(modal.get("buttons", []))
+        selected_idx = max(0, min(len(buttons) - 1, int(modal.get("selected", 0) or 0))) if buttons else 0
+        frame_h = min(height - 3, wanted_body + 5)
+        x, y, w, h, ix, iy, iw, ih = self._modal_frame(
+            cv,
+            frame_w,
+            frame_h,
+            str(modal.get("title", "")),
+            border=theme.accent,
+        )
+        if iw < 8 or ih < 4:
+            return
+        body_h = max(1, ih - 1)
+        total = len(wrapped)
+        max_scroll = max(0, total - body_h)
+        scroll = max(0, min(max_scroll, int(modal.get("scroll", 0) or 0)))
+        modal["scroll"] = scroll
+        scrollable = total > body_h
+        text_w = max(4, iw - 2 - (1 if scrollable else 0))
+        for row in range(body_h):
+            idx = scroll + row
+            if idx >= total:
+                break
+            line = wrapped[idx]
+            color = theme.ink_soft
+            if line.startswith("http://") or line.startswith("https://"):
+                color = theme.info
+            elif row == 0 and idx == 0:
+                color = theme.accent_text
+            cv.put_text(
+                ix + 1,
+                iy + row,
+                ui.clip_text(line, text_w, ellipsis=self.glyphs.ellipsis),
+                fg=color,
+                bg=theme.panel_alt,
+                max_width=text_w,
+            )
+        if scrollable:
+            cv.scrollbar(
+                ix + iw - 1,
+                iy,
+                body_h,
+                total=total,
+                visible=body_h,
+                top=scroll,
+                bg=theme.panel_alt,
+                glyphs=self.glyphs,
+            )
+        row_y = iy + ih - 1
+        bx = ix + iw
+        buttons_w = 0
+        for idx in range(len(buttons) - 1, -1, -1):
+            label, _callback = buttons[idx]
+            label = str(label)
+            bw = ui.display_width(f"[ {label} ]")
+            if bx - bw < ix:
+                break
+            buttons_w += bw + 1
+            bx -= bw
+            selected_btn = idx == selected_idx
+            primary = selected_btn and len(buttons) > 1
+            self._button(
+                cv,
+                bx,
+                row_y,
+                label,
+                ("modal_button", idx),
+                primary=primary,
+                selected=selected_btn,
+                bg_override=theme.panel_alt,
+                max_width=bw,
+            )
+            bx -= 1
+        hint = self.tr("modal_hint_notes")
+        hint_w = max(0, iw - buttons_w - 2)
+        if hint_w >= 12:
+            cv.put_text(
+                ix,
+                row_y,
+                ui.clip_text(hint, hint_w, ellipsis=self.glyphs.ellipsis),
+                fg=theme.faint,
+                bg=theme.panel_alt,
+                max_width=hint_w,
+            )
 
     def _draw_modal_launch(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
         theme = self.theme
@@ -3249,7 +3520,7 @@ class RenderMixin:
             title=t("cache_title"),
             subtitle=t("cache_subtitle"),
             bg=theme.panel,
-            border=theme.edge,
+            border=theme.accent if self.focus_pane == "content" else theme.edge,
             accent_top=True,
         )
         ix, iy, iw, ih = cv.content_rect(x, y, w, hero_h)
@@ -3336,7 +3607,7 @@ class RenderMixin:
             text_w = lw - (1 if has_scroll else 0)
             for pos, entry in enumerate(entries[start : start + visible]):
                 row_y = ly + pos * row_h
-                is_selected = selected is not None and entry.sha == selected.sha
+                is_selected = selected is not None and entry.sha == selected.sha and self.focus_pane == "content"
                 row_bg = theme.accent_tint if is_selected else theme.panel_alt
                 cv.fill(lx - 1, row_y, lw + 1, row_h, bg=row_bg)
                 if is_selected:
@@ -3482,7 +3753,7 @@ class RenderMixin:
         running = bool(snap.get("running"))
         checking = bool(snap.get("checking"))
         busy = running or checking
-        hero_h = 8 if h >= 22 else 6
+        hero_h = 10 if h >= 24 else 8
         self._card(
             cv,
             x,
@@ -3492,7 +3763,7 @@ class RenderMixin:
             title=t("update_title"),
             subtitle=t("update_subtitle"),
             bg=theme.panel,
-            border=theme.edge,
+            border=theme.accent if self.focus_pane == "content" else theme.edge,
             accent_top=True,
         )
         ix, iy, iw, ih = cv.content_rect(x, y, w, hero_h)
@@ -3559,9 +3830,9 @@ class RenderMixin:
             extra_lines.append((f"{self.spinner} {t('update_checking')}", theme.warn))
         else:
             extra_lines.append((t("update_hint"), theme.faint))
-        # Reserve rows: summary, git/error/hint lines, buttons at last row.
-        rows_total = max(0, ih - 1)
-        for idx, (line, color) in enumerate(extra_lines[: max(0, rows_total - 1) if rows_total >= 1 else 0]):
+        # Reserve rows: summary, extra lines, and two button rows at the bottom.
+        extra_rows = max(0, ih - 3)
+        for idx, (line, color) in enumerate(extra_lines[:extra_rows]):
             cv.put_text(
                 ix,
                 iy + 1 + idx,
@@ -3574,12 +3845,23 @@ class RenderMixin:
         self._button_flow(
             cv,
             ix,
-            iy + ih - 1,
+            iy + ih - 2,
             iw,
             [
                 (t("update_check"), ("update_check",), {"disabled": busy or not script_ok}),
                 (t("update_run"), ("update_run", 0), {"primary": True, "disabled": busy or not script_ok}),
                 (t("update_run_build"), ("update_run", 1), {"disabled": busy or not script_ok}),
+            ],
+        )
+        self._button_flow(
+            cv,
+            ix,
+            iy + ih - 1,
+            iw,
+            [
+                (t("update_auto_on" if self.ui_state.update_auto_check else "update_auto_off"), ("update_toggle_auto_check",), {}),
+                (t("update_notes_button"), ("update_notes",), {}),
+                (t("update_rebuild"), ("update_rebuild",), {"disabled": busy or not script_ok}),
             ],
         )
 

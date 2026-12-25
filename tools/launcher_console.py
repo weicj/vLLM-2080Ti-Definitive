@@ -142,6 +142,8 @@ class ConsoleApp(RenderMixin):
         self.update_manager = data.UpdateManager(self.root)
         self._update_handled = True
         self._update_was_checking = False
+        self._update_check_auto = False
+        self._update_prompt_pending: dict[str, Any] | None = None
         self._instance_cache_at = 0.0
         self._instance_cache: list[dict[str, Any]] = []
         self.cache_selected_sha: str | None = None
@@ -154,9 +156,9 @@ class ConsoleApp(RenderMixin):
         self.monitor_frozen = False
         self.monitor_scroll = 0
 
-        open_cache_alias = page == "cache"
-        if open_cache_alias:
-            page = "settings"
+        open_alias = page if page in {"cache", "update"} else ""
+        if open_alias:
+            page = "system"
         self.page = page if page in self.page_order() or page == "instances" else "home"
         self.help_open = False
         self.help_scroll = 0
@@ -207,8 +209,10 @@ class ConsoleApp(RenderMixin):
         self.settings_cat = 0
         self.settings_field = 0
         self.settings_scroll = 0
-        if open_cache_alias:
-            self.settings_cat = self.settings_categories().index("cache")
+        self.system_cat = 0
+        self.focus_pane = "content"
+        if open_alias:
+            self.system_cat = self.system_categories().index(open_alias)
         self.gpus: list[data.GpuInfo] = []
         self.selected_gpus: list[int] = []
         self.topo_message = ""
@@ -248,7 +252,7 @@ class ConsoleApp(RenderMixin):
             "settings",
             "monitor",
             "chat",
-            "update",
+            "system",
         ]
 
     def toast(self, text: str, kind: str = "info", ttl: float = 3.6) -> None:
@@ -257,14 +261,16 @@ class ConsoleApp(RenderMixin):
         self.toasts.append({"text": text, "kind": kind, "expires": now + ttl, "created": now})
         self.toasts = self.toasts[-3:]
 
-    def switch_page(self, page: str) -> None:
-        open_cache = page == "cache"
-        if open_cache:
-            page = "settings"
+    def switch_page(self, page: str, *, preserve_focus: bool = False) -> None:
+        open_alias = page if page in {"cache", "update"} else ""
+        if open_alias:
+            page = "system"
         if page not in self.page_order() and page != "instances":
             return
         self.page = page
         self.help_open = False
+        if not preserve_focus:
+            self.focus_pane = "content"
         if page == "chat":
             self.ensure_chat_slots()
             self.chat_editing = True
@@ -274,17 +280,17 @@ class ConsoleApp(RenderMixin):
         elif page == "profiles":
             self._sync_profile_selection()
         elif page == "settings":
-            if open_cache:
-                self.select_setting_category(self.settings_categories().index("cache"))
+            self._clamp_settings()
+        elif page == "system":
+            if open_alias:
+                self.select_system_category(self.system_categories().index(open_alias))
             else:
-                self._clamp_settings()
+                self._clamp_system()
         elif page == "monitor":
             self.monitor_scroll = 0
         elif page == "instances":
             self.instances_scroll = 0
             self._instance_cache_at = 0.0
-        elif page == "update":
-            self.update_scroll = 0
 
     def toggle_lang(self) -> None:
         self.lang = "zh" if self.lang == "en" else "en"
@@ -866,6 +872,31 @@ class ConsoleApp(RenderMixin):
     # -- model browser --------------------------------------------------------
 
     def _browser_default_root(self, mode: str) -> tuple[Path, Path | None]:
+        if mode.startswith("dir:"):
+            key = mode.split(":", 1)[1]
+            current = self.config.get(key, "").strip()
+            if current:
+                path = Path(current).expanduser()
+                if path.is_dir():
+                    return path.parent, path
+                probe = path
+                while probe != probe.parent and not probe.is_dir():
+                    probe = probe.parent
+                if probe.is_dir():
+                    return probe, None
+            history = self.log_dir / f"dir-{key}-history"
+            if history.is_file():
+                try:
+                    for line in history.read_text(encoding="utf-8", errors="replace").splitlines():
+                        candidate = line.strip()
+                        if candidate and Path(candidate).expanduser().is_dir():
+                            path = Path(candidate).expanduser()
+                            return path, None
+                except OSError:
+                    pass
+            if Path("/mnt").is_dir():
+                return Path("/mnt"), None
+            return Path.home(), None
         current = self.config.get("SPECULATIVE_MODEL" if mode == "draft" else "MODEL_DIR", "")
         if current and Path(current).expanduser().is_dir():
             path = Path(current).expanduser()
@@ -991,6 +1022,9 @@ class ConsoleApp(RenderMixin):
     def browser_use(self, mode: str | None = None, *, from_selection: bool = True) -> None:
         mode = mode or self.models_mode
         state = self.browser(mode)
+        if mode.startswith("dir:"):
+            self.use_dir_path(str(state.cwd), mode.split(":", 1)[1])
+            return
         chosen: Path | None = None
         if from_selection and state.entries:
             selected = _safe_entry(state)
@@ -1043,6 +1077,9 @@ class ConsoleApp(RenderMixin):
         selected = _safe_entry(state)
         if selected is None:
             return
+        if state.mode.startswith("dir:"):
+            self.browser_cd(state.mode, selected)
+            return
         summary = self.model_summary(selected)
         if summary.looks_like_model:
             self.use_model_path(str(selected), draft=(state.mode == "draft"))
@@ -1051,9 +1088,13 @@ class ConsoleApp(RenderMixin):
 
     def browser_recent_dirs(self, mode: str) -> list[Path]:
         candidates: list[str] = []
-        ui_recent = self.ui_state.recent_draft_dirs if mode == "draft" else self.ui_state.recent_target_dirs
-        candidates.extend(ui_recent)
-        history = self.log_dir / f"model-{mode}-history"
+        if mode.startswith("dir:"):
+            key = mode.split(":", 1)[1]
+            history = self.log_dir / f"dir-{key}-history"
+        else:
+            ui_recent = self.ui_state.recent_draft_dirs if mode == "draft" else self.ui_state.recent_target_dirs
+            candidates.extend(ui_recent)
+            history = self.log_dir / f"model-{mode}-history"
         if history.is_file():
             try:
                 candidates.extend(
@@ -1076,6 +1117,57 @@ class ConsoleApp(RenderMixin):
             out.append(path)
         return out[:20]
 
+    def open_dir_browser_for_spec(self, spec: data.FieldSpec) -> None:
+        mode = f"dir:{spec.key}"
+        self.models_mode = mode
+        self.models_return_page = self.page
+        state = self._init_browser(mode, force=True)
+        current_text = self.config.get(spec.key, "").strip()
+        if current_text:
+            current_path = Path(current_text).expanduser()
+            if current_path.is_dir():
+                try:
+                    state.selected = state.entries.index(current_path)
+                except ValueError:
+                    pass
+        self.switch_page("models")
+
+    def use_dir_path(self, path: str, key: str) -> None:
+        target = Path(path).expanduser()
+        if not target.is_dir():
+            self.toast(self.tr("model_scan_failed"), "warn")
+            return
+        resolved = str(target.resolve())
+        self.apply_config_value(key, resolved, explicit=True)
+        try:
+            history = self.log_dir / f"dir-{key}-history"
+            history.parent.mkdir(parents=True, exist_ok=True)
+            existing = history.read_text(encoding="utf-8", errors="replace").splitlines() if history.is_file() else []
+            entries = [resolved] + [item for item in existing if item != resolved]
+            history.write_text("\n".join(entries[:20]) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        self.toast(self.tr("dir_chosen", path=resolved), "ok", ttl=4.0)
+        if self.models_return_page:
+            target_page = self.models_return_page
+            self.models_return_page = None
+            self.switch_page(target_page)
+
+    def open_manual_dir_modal(self, mode: str) -> None:
+        key = mode.split(":", 1)[1]
+        spec = data.FIELD_BY_KEY.get(key)
+        label = self.field_label(spec) if spec is not None else key
+        state = self.browser(mode)
+        initial = self.config.get(key, "") or str(state.cwd)
+
+        def confirm(value: str) -> None:
+            value = value.strip()
+            if not value:
+                return
+            self.use_dir_path(value, key)
+
+        self.open_input_modal(self.tr("dir_choose"), label, initial, confirm)
+
     def open_recent_dirs_modal(self, mode: str) -> None:
         dirs = self.browser_recent_dirs(mode)
         if not dirs:
@@ -1086,6 +1178,9 @@ class ConsoleApp(RenderMixin):
         def choose(value: str) -> None:
             path = Path(value)
             state = self.browser(mode)
+            if mode.startswith("dir:"):
+                self.browser_cd(mode, path)
+                return
             if self.model_summary(path).looks_like_model:
                 self.use_model_path(str(path), draft=(mode == "draft"))
                 if self.models_return_page:
@@ -1247,7 +1342,12 @@ class ConsoleApp(RenderMixin):
                 self.browser_cd(state.mode, selected)
             return True
         if key == "esc":
-            self.models_return_page = None
+            if state.mode.startswith("dir:") and self.models_return_page:
+                target_page = self.models_return_page
+                self.models_return_page = None
+                self.switch_page(target_page)
+            else:
+                self.models_return_page = None
             return True
         return False
 
@@ -1454,7 +1554,6 @@ class ConsoleApp(RenderMixin):
             "parallel",
             "chat",
             "service",
-            "cache",
             "appearance",
             "advanced",
             "model",
@@ -1471,8 +1570,6 @@ class ConsoleApp(RenderMixin):
         if not (0 <= self.settings_cat < len(categories)):
             self.settings_cat = 0
         category = categories[self.settings_cat]
-        if category == "cache":
-            return []
         family = self.config.effective_family()
         if category == "appearance":
             return list(UI_FIELD_SPECS)
@@ -1532,7 +1629,27 @@ class ConsoleApp(RenderMixin):
             self.settings_cat = idx
             self.settings_field = 0
             self.settings_scroll = 0
-            if categories[idx] == "cache":
+
+    def system_categories(self) -> list[str]:
+        return ["update", "cache"]
+
+    def current_system_category(self) -> str:
+        categories = self.system_categories()
+        if not (0 <= self.system_cat < len(categories)):
+            self.system_cat = 0
+        return categories[self.system_cat]
+
+    def _clamp_system(self) -> None:
+        categories = self.system_categories()
+        self.system_cat = max(0, min(len(categories) - 1, self.system_cat))
+
+    def select_system_category(self, idx: int) -> None:
+        categories = self.system_categories()
+        if 0 <= idx < len(categories):
+            self.system_cat = idx
+            if categories[idx] == "update":
+                self.update_scroll = 0
+            elif categories[idx] == "cache":
                 self._refresh_cache_entries(force=False)
 
     def _settings_move(self, delta: int) -> None:
@@ -1573,7 +1690,7 @@ class ConsoleApp(RenderMixin):
             return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
         value = self.config.get(key, "")
         if spec.kind == "toggle":
-            on = self.config.is_on(key, False)
+            on = self.config.is_on(key, key == "ENABLE_PREFIX_CACHING")
             return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
         if value == "":
             return self.tr("settings_empty_hint"), "empty"
@@ -1763,6 +1880,9 @@ class ConsoleApp(RenderMixin):
         if spec.kind == "choice":
             self.open_choice_for_spec(spec)
             return
+        if spec.kind == "dir":
+            self.open_dir_browser_for_spec(spec)
+            return
         if spec.kind in {"int", "float"}:
             self.open_input_for_spec(spec)
             return
@@ -1787,7 +1907,7 @@ class ConsoleApp(RenderMixin):
             self.ui_state.save()
             self.toast(self.tr("toast_metrics_live" if new_on else "toast_metrics_off"), "ok")
             return
-        current = self.config.is_on(key, False)
+        current = self.config.is_on(key, key == "ENABLE_PREFIX_CACHING")
         self.apply_config_value(key, "0" if current else "1")
 
     def open_choice_for_spec(self, spec: data.FieldSpec) -> None:
@@ -1957,6 +2077,11 @@ class ConsoleApp(RenderMixin):
         )
 
     def apply_config_value(self, key: str, value: str, *, explicit: bool = True) -> None:
+        if key == "ENABLE_PREFIX_CACHING":
+            # Keep a single canonical prefix-cache toggle in the UI/state.
+            self.config.values.pop("DISABLE_PREFIX_CACHING", None)
+            self.config.explicit.discard("DISABLE_PREFIX_CACHING")
+            self.config.state_raw.pop("DISABLE_PREFIX_CACHING", None)
         if key == "CUSTOM_ALL_REDUCE_MODE":
             # The legacy boolean and the mode cannot be combined in launcher.sh.
             self.config.values.pop("DISABLE_CUSTOM_ALL_REDUCE", None)
@@ -2189,11 +2314,59 @@ class ConsoleApp(RenderMixin):
 
     # -- update actions -------------------------------------------------------
 
-    def check_update(self) -> None:
+    def check_update(self, *, auto: bool = False) -> None:
         if self.update_manager.check_async():
             self._update_was_checking = True
-        else:
+            self._update_check_auto = auto
+        elif not auto:
             self.toast(self.tr("update_busy"), "info")
+
+    def auto_check_update(self) -> bool:
+        if not self.ui_state.update_auto_check:
+            return False
+        self.check_update(auto=True)
+        return self._update_was_checking
+
+    def toggle_update_auto_check(self) -> None:
+        self.ui_state.update_auto_check = not self.ui_state.update_auto_check
+        self.ui_state.save()
+        key = "update_auto_enabled" if self.ui_state.update_auto_check else "update_auto_disabled"
+        self.toast(self.tr(key), "ok")
+
+    def open_update_notes(self, snapshot: dict[str, Any] | None = None) -> None:
+        snap = dict(snapshot or self.update_manager.snapshot())
+        notes = str(snap.get("release_notes") or "").strip()
+        available = bool(snap.get("available"))
+        if not notes and not available:
+            self.toast(self.tr("update_notes_unavailable"), "info")
+            return
+        version = str(snap.get("remote_version") or snap.get("local_version") or "-")
+        release_name = str(snap.get("release_name") or "").strip()
+        release_url = str(snap.get("release_url") or "").strip()
+        lines: list[str] = []
+        if release_name and release_name not in {version, f"v{version}"}:
+            lines.append(release_name)
+        if release_url:
+            lines.append(release_url)
+        if lines:
+            lines.append("")
+        if notes:
+            lines.extend(notes.splitlines())
+        else:
+            lines.append(self.tr("update_notes_empty"))
+        buttons: list[tuple[str, Callable[[], None] | None]] = [(self.tr("update_later"), None)]
+        if available and snap.get("script"):
+            buttons.append(
+                (self.tr("update_install"), lambda: self.open_update_confirm(build=False))
+            )
+        self.modal = {
+            "kind": "notes",
+            "title": self.tr("update_notes_title", version=version),
+            "lines": lines,
+            "buttons": buttons,
+            "selected": 1 if len(buttons) > 1 else 0,
+            "scroll": 0,
+        }
 
     def open_update_confirm(self, build: bool = False) -> None:
         snapshot = self.update_manager.snapshot()
@@ -2220,7 +2393,7 @@ class ConsoleApp(RenderMixin):
             return
         self._update_handled = False
         self.update_scroll = 0
-        if self.page != "update":
+        if self.page != "system" or self.current_system_category() != "update":
             self.switch_page("update")
         self.toast(self.tr("update_started"), "info")
 
@@ -3087,6 +3260,12 @@ class ConsoleApp(RenderMixin):
             else:
                 self.modal = None
             return
+        if kind == "notes":
+            if modal.get("buttons"):
+                self._modal_button(int(modal.get("selected", 0)))
+            else:
+                self.modal = None
+            return
         if kind == "launch":
             snapshot = self.launch_snapshot()
             if snapshot.get("done"):
@@ -3095,7 +3274,7 @@ class ConsoleApp(RenderMixin):
 
     def _modal_button(self, index: int) -> None:
         modal = self.modal
-        if not modal or modal.get("kind") != "message":
+        if not modal or modal.get("kind") not in {"message", "notes"}:
             return
         buttons = modal.get("buttons", [])
         if not (0 <= index < len(buttons)):
@@ -3126,6 +3305,11 @@ class ConsoleApp(RenderMixin):
             if text == " ":
                 self.close_modal()
         elif kind == "message":
+            if text.isdigit():
+                index = int(text) - 1
+                if 0 <= index < len(modal.get("buttons", [])):
+                    self._modal_button(index)
+        elif kind == "notes":
             if text.isdigit():
                 index = int(text) - 1
                 if 0 <= index < len(modal.get("buttons", [])):
@@ -3216,6 +3400,30 @@ class ConsoleApp(RenderMixin):
             elif key == "end" and buttons:
                 modal["selected"] = len(buttons) - 1
             return
+        if kind == "notes":
+            buttons = modal.get("buttons", [])
+            selected = int(modal.get("selected", 0))
+            if key == "esc":
+                self.close_modal()
+            elif key == "enter":
+                self.modal_confirm()
+            elif key == "up":
+                modal["scroll"] = max(0, int(modal.get("scroll", 0)) - 1)
+            elif key == "down":
+                modal["scroll"] = int(modal.get("scroll", 0)) + 1
+            elif key == "pgup":
+                modal["scroll"] = max(0, int(modal.get("scroll", 0)) - 8)
+            elif key == "pgdn":
+                modal["scroll"] = int(modal.get("scroll", 0)) + 8
+            elif key == "home":
+                modal["scroll"] = 0
+            elif key == "end":
+                modal["scroll"] = 10**6
+            elif key in {"left", "backtab"} and buttons:
+                modal["selected"] = (selected - 1) % len(buttons)
+            elif key in {"right", "tab"} and buttons:
+                modal["selected"] = (selected + 1) % len(buttons)
+            return
         if kind == "launch":
             if key == "esc":
                 self.close_modal()
@@ -3248,8 +3456,11 @@ class ConsoleApp(RenderMixin):
 
     def _handle_shortcut_char(self, ch: str) -> bool:
         if ch.isdigit():
+            if ch == "0":
+                self.switch_page("update")
+                return True
             order = self.page_order()
-            index = int(ch) - 1 if ch != "0" else len(order) - 1
+            index = int(ch) - 1
             if 0 <= index < len(order):
                 self.switch_page(order[index])
             return True
@@ -3297,20 +3508,25 @@ class ConsoleApp(RenderMixin):
             elif self.page == "topology":
                 routed = self._handle_topology_char(ch)
             elif self.page == "settings":
-                if self.current_setting_category() == "cache":
-                    routed = self._handle_cache_char(ch)
+                category = self.current_setting_category()
+                if self.focus_pane != "content":
+                    routed = False
                 else:
                     routed = self._handle_settings_char(ch)
+            elif self.page == "system":
+                category = self.current_system_category()
+                if self.focus_pane != "content":
+                    routed = False
+                elif category == "cache":
+                    routed = self._handle_cache_char(ch)
+                else:
+                    routed = self._handle_update_char(ch)
             elif self.page == "chat":
                 routed = self._handle_chat_shortcut_char(ch)
             elif self.page == "monitor":
                 routed = self._handle_monitor_char(ch)
             elif self.page == "instances":
                 routed = self._handle_instances_char(ch)
-            elif self.page == "cache":
-                routed = self._handle_cache_char(ch)
-            elif self.page == "update":
-                routed = self._handle_update_char(ch)
             else:
                 routed = False
             if routed:
@@ -3352,6 +3568,7 @@ class ConsoleApp(RenderMixin):
         return False
 
     def _handle_models_char(self, ch: str) -> bool:
+        is_dir_browser = self.models_mode.startswith("dir:")
         if ch in {"u", "U"}:
             self.browser_use()
             return True
@@ -3373,7 +3590,12 @@ class ConsoleApp(RenderMixin):
             self.open_recent_dirs_modal(self.models_mode)
             return True
         if ch in {"m", "M"}:
-            self.open_manual_model_modal(self.models_mode)
+            if is_dir_browser:
+                self.open_manual_dir_modal(self.models_mode)
+            else:
+                self.open_manual_model_modal(self.models_mode)
+            return True
+        if is_dir_browser and ch in {"d", "D", "c", "C"}:
             return True
         if ch in {"d", "D"}:
             self.models_mode = "draft" if self.models_mode == "target" else "target"
@@ -3563,6 +3785,12 @@ class ConsoleApp(RenderMixin):
         if ch in {"b", "B", "r", "R"}:
             self.open_update_confirm(build=True)
             return True
+        if ch in {"n", "N"}:
+            self.open_update_notes()
+            return True
+        if ch in {"a", "A"}:
+            self.toggle_update_auto_check()
+            return True
         return False
 
     def handle_key(self, event: ui.KeyEvent) -> None:
@@ -3609,6 +3837,30 @@ class ConsoleApp(RenderMixin):
             order = self.page_order()
             self.switch_page(order[(order.index(self.page) - 1) % len(order)])
             return
+        if self.focus_pane == "nav":
+            order = self.page_order()
+            current = order.index(self.page) if self.page in order else 0
+            if key == "up":
+                self.switch_page(order[(current - 1) % len(order)], preserve_focus=True)
+                return
+            if key == "down":
+                self.switch_page(order[(current + 1) % len(order)], preserve_focus=True)
+                return
+            if key == "home":
+                self.switch_page(order[0], preserve_focus=True)
+                return
+            if key == "end":
+                self.switch_page(order[-1], preserve_focus=True)
+                return
+            if key in {"right", "enter"}:
+                self.focus_pane = "category" if self.page in {"settings", "system"} else "content"
+                return
+            if key == "left":
+                return
+            if key == "esc":
+                self.focus_pane = "content"
+                return
+            return
         if self.page == "chat":
             if self._chat_key(event):
                 return
@@ -3642,18 +3894,22 @@ class ConsoleApp(RenderMixin):
                 self.cycle_tp_pp()
                 return
         if self.page == "settings":
-            if self.current_setting_category() == "cache":
-                if key in {"up", "down", "pgup", "pgdn"}:
-                    self.move_cache_selection({"up": -1, "down": 1, "pgup": -6, "pgdn": 6}[key])
+            category = self.current_setting_category()
+            if self.focus_pane == "category":
+                if key in {"up", "down"}:
+                    self.select_setting_category(self.settings_cat + (-1 if key == "up" else 1))
                     return
-                if key == "enter":
-                    self.reuse_selected_cache()
+                if key == "home":
+                    self.select_setting_category(0)
+                    return
+                if key == "end":
+                    self.select_setting_category(len(self.settings_categories()) - 1)
+                    return
+                if key in {"right", "enter", " "}:
+                    self.focus_pane = "content"
                     return
                 if key == "left":
-                    self.select_setting_category(self.settings_cat - 1)
-                    return
-                if key == "right":
-                    self.select_setting_category(self.settings_cat + 1)
+                    self.focus_pane = "nav"
                     return
                 if key == "esc":
                     return
@@ -3671,15 +3927,51 @@ class ConsoleApp(RenderMixin):
                 self._settings_move(8)
                 return
             if key == "left":
-                self.select_setting_category(self.settings_cat - 1)
-                return
-            if key == "right":
-                self.select_setting_category(self.settings_cat + 1)
+                self.focus_pane = "category"
                 return
             if key in {"enter", " "}:
                 self.activate_setting(self.settings_field)
                 return
             if key == "esc":
+                return
+        if self.page == "system":
+            category = self.current_system_category()
+            if self.focus_pane == "category":
+                if key in {"up", "down"}:
+                    self.select_system_category(self.system_cat + (-1 if key == "up" else 1))
+                    return
+                if key == "home":
+                    self.select_system_category(0)
+                    return
+                if key == "end":
+                    self.select_system_category(len(self.system_categories()) - 1)
+                    return
+                if key in {"right", "enter", " "}:
+                    self.focus_pane = "content"
+                    return
+                if key == "left":
+                    self.focus_pane = "nav"
+                    return
+                return
+            if category == "update":
+                if key in {"up", "down", "pgup", "pgdn"}:
+                    delta = {"pgup": 8, "pgdn": -8, "up": 1, "down": -1}[key]
+                    self.update_scroll = max(0, self.update_scroll + delta)
+                    return
+                if key == "left":
+                    self.focus_pane = "category"
+                    return
+                return
+            if category == "cache":
+                if key in {"up", "down", "pgup", "pgdn"}:
+                    self.move_cache_selection({"up": -1, "down": 1, "pgup": -6, "pgdn": 6}[key])
+                    return
+                if key == "enter":
+                    self.reuse_selected_cache()
+                    return
+                if key == "left":
+                    self.focus_pane = "category"
+                    return
                 return
         if self.page == "monitor":
             views = self.views()
@@ -3711,35 +4003,6 @@ class ConsoleApp(RenderMixin):
         if self.page == "instances":
             if key == "enter":
                 self.start_launch()
-                return
-        if self.page == "cache":
-            if key == "up":
-                self.move_cache_selection(-1)
-                return
-            if key == "down":
-                self.move_cache_selection(1)
-                return
-            if key == "pgup":
-                self.move_cache_selection(-6)
-                return
-            if key == "pgdn":
-                self.move_cache_selection(6)
-                return
-            if key == "enter":
-                self.reuse_selected_cache()
-                return
-        if self.page == "update":
-            if key == "pgup":
-                self.update_scroll += 8
-                return
-            if key == "pgdn":
-                self.update_scroll = max(0, self.update_scroll - 8)
-                return
-            if key == "up":
-                self.update_scroll += 1
-                return
-            if key == "down":
-                self.update_scroll = max(0, self.update_scroll - 1)
                 return
         if key in {"esc"}:
             if self.page == "chat":
@@ -3836,6 +4099,8 @@ class ConsoleApp(RenderMixin):
                 items = modal.get("items", [])
                 if items:
                     modal["selected"] = max(0, min(len(items) - 1, modal.get("selected", 0) + direction))
+            elif modal.get("kind") == "notes":
+                modal["scroll"] = max(0, int(modal.get("scroll", 0)) + direction * 3)
             elif modal.get("kind") == "launch":
                 pass
             return
@@ -3875,8 +4140,10 @@ class ConsoleApp(RenderMixin):
         elif name == "help_scroll":
             self.help_scroll = max(0, self.help_scroll + direction * 3)
         elif name == "cache_list_scroll":
+            self.focus_pane = "content"
             self.move_cache_selection(direction)
         elif name == "update_log_scroll":
+            self.focus_pane = "content"
             self.update_scroll = max(0, self.update_scroll - direction * 3)
         elif name == "instances_scroll":
             self.instances_scroll = max(0, self.instances_scroll + direction)
@@ -3896,6 +4163,8 @@ class ConsoleApp(RenderMixin):
             arguments = list(args)
         if name == "modal_block":
             return
+        if name.startswith(("cache_", "update_")):
+            self.focus_pane = "content"
         if name == "modal_cancel":
             self.close_modal()
             return
@@ -3992,7 +4261,10 @@ class ConsoleApp(RenderMixin):
             self.open_recent_dirs_modal(self.models_mode)
             return
         if name == "models_manual":
-            self.open_manual_model_modal(self.models_mode)
+            if self.models_mode.startswith("dir:"):
+                self.open_manual_dir_modal(self.models_mode)
+            else:
+                self.open_manual_model_modal(self.models_mode)
             return
         if name == "models_filter":
             state = self.browser()
@@ -4010,11 +4282,14 @@ class ConsoleApp(RenderMixin):
             if arguments and arguments[0]:
                 path = str(arguments[0])
                 mode = str(arguments[1]) if len(arguments) > 1 else self.models_mode
-                self.use_model_path(path, draft=(mode == "draft"))
-                if self.models_return_page:
-                    target_page = self.models_return_page
-                    self.models_return_page = None
-                    self.switch_page(target_page)
+                if mode.startswith("dir:"):
+                    self.use_dir_path(path, mode.split(":", 1)[1])
+                else:
+                    self.use_model_path(path, draft=(mode == "draft"))
+                    if self.models_return_page:
+                        target_page = self.models_return_page
+                        self.models_return_page = None
+                        self.switch_page(target_page)
             else:
                 self.browser_use()
             return
@@ -4083,10 +4358,17 @@ class ConsoleApp(RenderMixin):
             return
         if name == "settings_cat":
             if arguments:
+                self.focus_pane = "category"
                 self.select_setting_category(int(arguments[0]))
+            return
+        if name == "system_cat":
+            if arguments:
+                self.focus_pane = "category"
+                self.select_system_category(int(arguments[0]))
             return
         if name == "settings_field":
             if arguments:
+                self.focus_pane = "content"
                 idx = int(arguments[0])
                 fields = self.settings_fields()
                 if 0 <= idx < len(fields):
@@ -4095,6 +4377,8 @@ class ConsoleApp(RenderMixin):
             return
         if name == "settings_step":
             if len(arguments) >= 2:
+                self.focus_pane = "content"
+                self.settings_field = max(0, int(arguments[0]))
                 self.step_setting(int(arguments[0]), int(arguments[1]))
             return
         if name == "chat_focus":
@@ -4210,6 +4494,12 @@ class ConsoleApp(RenderMixin):
         if name == "update_check":
             self.check_update()
             return
+        if name == "update_notes":
+            self.open_update_notes()
+            return
+        if name == "update_toggle_auto_check":
+            self.toggle_update_auto_check()
+            return
         if name == "update_run":
             build = bool(arguments and str(arguments[0]) in {"1", "build", "true"})
             self.open_update_confirm(build=build)
@@ -4251,6 +4541,14 @@ class ConsoleApp(RenderMixin):
 
     def _model_row_action(self, path_str: str, *, double: bool) -> None:
         state = self.browser()
+        if state.mode.startswith("dir:"):
+            for idx, path in enumerate(state.entries):
+                if str(path) == path_str:
+                    state.selected = idx
+                    break
+            if double:
+                self.browser_cd(state.mode, path_str)
+            return
         for idx, path in enumerate(state.entries):
             if str(path) == path_str:
                 state.selected = idx
@@ -4322,7 +4620,7 @@ class ConsoleApp(RenderMixin):
                 self.toast(self.tr("update_done"), "ok", ttl=5.0)
             else:
                 self.toast(self.tr("update_failed"), "danger", ttl=5.0)
-        if self.page == "cache" and self.t > getattr(self, "_cache_next_scan", 0.0):
+        if self.page == "system" and self.current_system_category() == "cache" and self.t > getattr(self, "_cache_next_scan", 0.0):
             self._cache_next_scan = self.t + 2.0
             self._refresh_cache_entries(force=True)
         if self.page == "instances":
@@ -4330,6 +4628,7 @@ class ConsoleApp(RenderMixin):
         update_checking = self.update_manager.checking
         if self._update_was_checking and not update_checking:
             self._update_was_checking = False
+            self._update_check_auto = False
             update_snapshot = self.update_manager.snapshot()
             if update_snapshot.get("error"):
                 self.toast(
@@ -4339,6 +4638,12 @@ class ConsoleApp(RenderMixin):
                 )
             else:
                 self.toast(self.tr("update_checked"), "ok")
+                if update_snapshot.get("available"):
+                    self._update_prompt_pending = update_snapshot
+        if self._update_prompt_pending is not None and self.modal is None:
+            pending = self._update_prompt_pending
+            self._update_prompt_pending = None
+            self.open_update_notes(pending)
         # Clamp selection states
         self.home_focus = max(0, min(len(self.home_action_ids()) - 1, self.home_focus))
         self._clamp_settings()
@@ -4365,6 +4670,8 @@ class ConsoleApp(RenderMixin):
             print("The interactive console requires a TTY. Use --snapshot for a one-frame render.", file=sys.stderr)
             return 1
         self.ui_state.path = self.ui_state_path
+        if self.ui_state.update_auto_check:
+            self.auto_check_update()
         self._controller_started = True
         self.controller.start()
         renderer = ui.StyleRenderer(ui.resolve_color_mode(self.color_mode, sys.stdout), self.theme.bg)
@@ -4430,7 +4737,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--page",
         default="home",
-        choices=("home", "models", "profiles", "topology", "settings", "monitor", "chat", "instances", "cache", "update"),
+        choices=("home", "models", "profiles", "topology", "settings", "monitor", "chat", "system", "instances", "cache", "update"),
     )
     parser.add_argument("--fps", type=float, default=15.0)
     parser.add_argument("--snapshot", action="store_true", help="Render one frame and exit")

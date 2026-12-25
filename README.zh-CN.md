@@ -263,9 +263,9 @@ Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 
 ```
 
 交互式 TTY 启动现在默认进入支持鼠标的中英双语 **Launcher 控制台**：模型与路线
-Profile 浏览器、DP/TP/PP 拓扑选择、实时监控、多并发对话窗口、侧栏多实例切换与实例详情
-（实例网关与显存/内存分布）、设置内的 JIT 缓存管理（按 SHA 删除/清空/绑定/复用配置）、
-控制台内运行时更新、9 套配色主题，以及完整的纯键盘操作流程。控制台默认以实时指标
+Profile 浏览器、GPU 选择与 DP/TP/PP 并行布局、实时监控、多并发对话窗口、侧栏多实例切换与实例详情
+（实例网关与显存/内存分布）、独立“系统”工作区中的更新与 JIT 缓存管理（按 SHA 删除/清空/绑定/复用配置）、
+启动时自动检查更新并优先展示更新说明、9 套配色主题，以及完整的纯键盘操作流程。控制台默认以实时指标
 （`DISABLE_LOG_STATS=0`）启动服务，保证速度显示可用；如需与已验证基准路线保持
 一致，可在“外观”中关闭。数字经典菜单使用 `./launcher.sh --classic`，脚本中强制
 进入控制台可用 `./launcher.sh --console`。
@@ -291,7 +291,7 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### 更新
 
-`./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`。`./update.sh --check [--json]` 只检查并输出本地/远程版本与 Git 状态；`--yes`、`--build`、`--no-build`、`--help` 支持非交互使用，控制台更新页以流式日志运行同一流程。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
+`./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`。`./update.sh --check [--json]` 只检查并输出本地/远程版本、Git 状态以及 GitHub Release 的名称/说明/链接；`--yes`、`--build`、`--no-build`、`--help` 支持非交互使用。控制台默认在启动时自动检查一次（在“系统 → 更新”按 `A` 可开关），发现新版本先展示更新说明再询问是否更新，并以流式日志运行同一流程。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
 
 ## 🧭 Profile 与推荐路线
 

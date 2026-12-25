@@ -25,8 +25,9 @@ Launcher 控制台是全屏、支持鼠标的交互式 Launcher。它与经典�
 `--root`、`--log-dir`、`--state-file`、`--profile-dir`、`--template-dir`、
 `--ui-state`、`--color auto|always|never`、`--theme`（`aurora`、`mint`、`ember`、
 `nord`、`tokyo`、`gruvbox`、`rose`、`ocean`、`amber`）和
-`--page home|models|profiles|topology|settings|monitor|chat|update`。旧的
-`instances` 和 `cache` 仍可作为深链使用（`cache` 会打开“设置 → JIT 缓存”）。
+`--page home|models|profiles|topology|settings|monitor|chat|system`。旧的
+`instances`、`cache` 和 `update` 仍可作为深链使用（`cache` 打开“系统 → JIT 缓存”，
+`update` 打开“系统 → 更新”）。
 环境变量覆盖：`LAUNCHER_UI_LANG=en|zh`、`LAUNCHER_UI_STATE=<json>`、
 `LAUNCHER_CONSOLE_PYTHON=<python>`、`LAUNCHER_CLASSIC=1`、
 `LAUNCHER_INSTANCE_FILE=<json>`、`LAUNCHER_JIT_CACHE_DIR=<dir>`、
@@ -40,18 +41,21 @@ Launcher 控制台是全屏、支持鼠标的交互式 Launcher。它与经典�
 - **鼠标**：点击侧边栏页面、实例行、卡片、按钮、标签、列表行、筛选框和对话窗口；
   滚轮可滚动列表、预览、监控样本、帮助、更新日志与对话消息。双击模型目录直接使用、
   双击普通目录进入、双击 Profile 直接应用。
-- **纯键盘流程**：鼠标能做的每个操作都有纯键盘路径。`1`–`7` 打开工作区页面（首页、模型、
-  Profile、拓扑、设置、监控、对话），`8` 或 `0` 打开更新页；`Tab` /
+- **纯键盘流程**：鼠标能做的每个操作都有纯键盘路径。`1`–`8` 打开工作区页面（首页、模型、
+  Profile、GPU、设置、监控、对话、系统），`8` 打开系统页，`0` 直接打开“系统 → 更新”；`Tab` /
   `Shift-Tab` 切页；`L` 中英文切换；`F2` 在全部 9 套配色主题间循环（非实例页也可按
   `T`；实例页 `T`/`P` 为重启）；`F3`/`F4` 或点击侧栏实例行在任意页面切换当前实例；`?` 或 `F1`
   打开帮助；`Ctrl+C` 随时退出；`Esc` 退出输入框或关闭弹窗；非输入状态下 `q` 退出。
   列表行、标签和芯片用方向键/`PgUp`/`PgDn`/`Enter`，筛选框用 `/`，按钮用底部提示的
   字母快捷键，弹窗用方向键/`Tab`/`Enter`/`Esc` 或数字键。
+  页面同时只高亮一个焦点面板。在设置和系统页中，`←` 返回上一级
+  （内容 → 分类 → 侧栏导航），`→` 进入下一级（侧栏 → 分类 → 内容）；`↑↓` 在当前
+  焦点面板内移动，`Enter`/`Space` 打开当前项。
 - **编辑**：`Enter` 确认/发送；`Esc` 取消/退出输入；`Ctrl+U` 清空输入；对话中
   `Ctrl+J` 换行；所有输入框支持 UTF-8 中文和括号粘贴。
-- **弹窗**：输入、选项、确认、消息和启动日志弹窗都会压暗背景页面，鼠标与键盘均可操作。
-  消息弹窗可用 `←/→`/`Tab` 或数字 `1`–`9` 选按钮再按 `Enter`；确认弹窗支持
-  `Enter`/`Esc` 或 `y`/`n`。
+- **弹窗**：输入、选项、确认、消息、更新说明和启动日志弹窗都会压暗背景页面，鼠标与键盘
+  均可操作。消息/更新说明弹窗可用 `←/→`/`Tab` 或数字 `1`–`9` 选按钮再按 `Enter`；
+  更新说明可用 `↑↓`/`PgUp`/`PgDn` 或滚轮滚动；确认弹窗支持 `Enter`/`Esc` 或 `y`/`n`。
 
 界面语言依次取已保存偏好、`LAUNCHER_UI_LANG`、系统 locale（`auto`）。语言、主题、
 思考链预览行数、对话偏好、最近模型目录和启动后自动打开对话等设置保存在
@@ -93,6 +97,9 @@ Profile、拓扑、运行参数）。
   `Use as target` / `Use as draft` 应用当前模型。双击模型直接使用，双击普通目录进入。
 - 选择目标模型会更新 `MODEL_DIR`、`SERVED_NAME`、`MODEL_FAMILY`、`QUANTIZATION`，
   开启“自动应用匹配的配置”时会自动套用最匹配的 Profile。
+- **磁盘 KV 缓存目录**、**Profile 目录**、**模板目录**等目录项会以目录模式打开同一个
+  浏览器（标题为“选择目录 — 字段名”）：`Enter` 进入高亮文件夹，`U` 或
+  `选择当前目录` 应用当前目录，`Esc` 取消并返回设置页。
 - 模型识别与 Launcher 的家族/量化规则保持一致，并且浏览器只读；真正启动前仍由
   Launcher 完成全部校验。
 
@@ -107,9 +114,10 @@ Profile、拓扑、运行参数）。
   `<profile-dir>/<family>/user/`（必需字段自动补安全默认值）并设为当前配置（`S`）；
   `C` 清除 Profile 负责的字段同时保留 Launcher 级设置和显式编辑的值；`R` 刷新列表。
 
-### 并行拓扑
+### GPU 选择
 
-使用合并进来的 DP 布局能力选择 GPU 与并行方式。
+**GPU** 工作区用于选择计算用 GPU，并设置其并行布局（DP × TP × PP），
+沿用合并进来的 DP 布局能力。
 
 - 在 Compute GPUs 列表中用鼠标勾选 GPU；键盘用 `[` / `]` 移动 GPU 焦点、`G` 切换
   当前 GPU；或用 `M` 手动编辑 `GPU_DEVICES`；`R` 从 `nvidia-smi` 刷新。焦点行与已选
@@ -135,7 +143,9 @@ Profile、拓扑、运行参数）。
 - **激活引导**：激活引导开关、向量文件/JSON、采集前缀。
 - **KV**：KV 精度（含 `nvfp4`、`fp8_ds_mla`、`nvfp4_ds_mla`、TurboQuant 与
   int4/int8 变体）、KV 容量/布局、解码上下文并行度 `DECODE_CONTEXT_PARALLEL_SIZE`
-  （仅支持的架构显示）、前缀缓存、混合 KV 管理切换、磁盘 KV 缓存目录与 CPU 暂存字节数。
+  （仅支持的架构显示）、前缀缓存（只保留唯一的 `ENABLE_PREFIX_CACHING` 开关；
+  旧 `DISABLE_PREFIX_CACHING` 状态会自动迁移，不再显示冲突的第二个开关）、
+  混合 KV 管理切换、磁盘 KV 缓存目录（打开目录浏览器）与 CPU 暂存字节数。
 - **投机解码**：投机方式（`none`/`mtp`/`dflash`/`dflash2`/`dspark`）、token 数、
   草稿模型路径（打开草稿浏览器）、草稿采样方式、草稿注意力后端/KV 精度、草稿 TP 大小、
   本地 argmax 归约、逐请求投机指标。
@@ -147,15 +157,8 @@ Profile、拓扑、运行参数）。
 - **对话**：chat template 预设/文件、reasoning 模式/解析器、自动工具选择、工具调用
   解析器/插件、严格工具调用、prompt token 明细、默认模板参数、多模态图片上限。
 - **服务**：启动超时、跳过 smoke 测试、eager/异步/CUDA 相关开关、超长上下文、日志
-  统计、编译/附加配置 JSON、多模态限制 JSON、CUDA 设备顺序、Profile/模板目录。
-- **JIT 缓存**：按 SHA 管理 JIT 缓存。扫描 `.cache/vllm-docker-*`、`torchinductor-cache`
-  与 `triton-cache`（或 `LAUNCHER_JIT_CACHE_DIR`），记录 SHA、大小、文件数、各组件大小、
-  路径、模型/Profile 与时间戳；元数据存于 UI 状态同目录的 `jit-caches.json`（可按
-  `LAUNCHER_JIT_META_FILE` 覆盖）。点击行或 `↑↓`/`PgUp`/`PgDn` 查看详情；
-  `Enter`/双击或 `U` 复用已绑定配置（恢复完整启动快照）；`B` 把当前配置绑定到所选
-  缓存；`D`/`X` 确认后删除单个缓存包；`C` 确认后一键清空；`R` 重新扫描。空目录不会
-  当作缓存包；删除范围限制在管理的缓存根目录内。成功启动后也会自动绑定启动配置
-  （见“缓存绑定到上次启动配置”）。
+  统计、编译/附加配置 JSON、多模态限制 JSON、CUDA 设备顺序、Profile/模板目录
+  （两个目录项均打开目录浏览器）。
 - **外观**：语言、主题、思考链预览行数、自动匹配配置、启动后自动打开对话、实时指标
   （`DISABLE_LOG_STATS`）。
 - **高级（全部参数）**：列出当前状态/Profile 中的所有键，布尔项直接切换，其余按文本编辑。
@@ -170,8 +173,10 @@ Profile、拓扑、运行参数）。
 `QWEN4_PARALLEL`/`MUSE_PARALLEL`）留在原分类中，排序到最前，并使用相同的专属底色、
 `◆ 模型` 徽标和前导标记；当前模型家族不支持的字段直接隐藏而不是禁用展示。
 
-键盘：`↑↓`/`PgUp`/`PgDn` 移动字段，`←→` 切换分类，`Enter` 或 `Space` 编辑，
-滚轮滚动。数字项右侧提供可点击的 `<` / `>` 步进按钮，聚焦后按 `-`/`+`、`[`/`]`
+右侧面板会标明当前分类；空值显示为**默认**而不是“未设置”。键盘操作：同一时刻只高亮
+当前焦点面板，`←` 返回上一级（内容 → 分类 → 侧栏），`→` 进入下一级
+（侧栏 → 分类 → 内容），`↑↓`/`PgUp`/`PgDn` 在当前面板内移动，`Enter` 或 `Space`
+编辑，滚轮滚动。数字项右侧提供可点击的 `<` / `>` 步进按钮，聚焦后按 `-`/`+`、`[`/`]`
 或 `<`/`>`（编辑弹窗内同样可用）按阶梯快速调整：`MAX_MODEL_LEN` 按 2 的幂，
 `MAX_BATCHED_TOKENS` 按 `4×2^k` / `3×2^k`，其它并发、KV、GGUF、投机解码与超时字段
 也各有合理阶梯；`Enter` 仍可精确输入。
@@ -179,6 +184,37 @@ Profile、拓扑、运行参数）。
   每次修改立即写入共享的 Launcher 状态文件；路径通过参数/环境变量传给启动流程，
   其它启动器参数（包括状态/Profile 中出现的 `ACTIVATION_STEERING_*`、`QWEN4_*`
   等新版参数）通过 `--set` 传入非交互启动。
+
+### 系统（更新 + JIT 缓存）
+
+周边环境维护独立放在**系统**工作区（按 `8`，或 `0` 直达“更新”），不再混入服务模型本身的
+设置。系统页包含两个面板，焦点导航与设置页一致：
+
+- **更新（运行时更新）**：在 TUI 内运行 `./update.sh`。
+  - 启动时默认自动检查一次更新（保存在 UI 状态的 `update_auto_check`；在更新面板按 `A`
+    或点击 `自动检查：开/关` 可切换并持久化）。
+  - 异步调用 `./update.sh --check --json`，显示分支/提交/脏状态/upstream/落后提交数
+    以及 Release 元数据（`release_name`、`release_notes`、`release_url`；文本模式同时输出
+    `Release notes:`）。
+  - 发现新版本时先弹出**更新说明**窗口，展示 Release 名称、链接和正文。可用
+    `↑↓`/`PgUp`/`PgDn` 或滚轮滚动；用 `←/→`/`Tab` 或数字 `1`/`2` 选择
+    `[ 稍后 ]` / `[ 更新… ]`（默认选中“更新…”）。选择“更新…”会再弹出确认框，
+    `Enter` 开始更新，`Esc` 关闭。
+  - `C` 检查，`U` 确认后更新，`B` 确认后更新并构建（`--build`），`R` 触发构建，
+    `N` 重新打开更新说明，`A` 切换启动自动检查，`PgUp`/`PgDn` 或滚轮滚动实时日志。
+    日志卡片按错误/警告着色并在运行中显示 spinner，完成后 toast 报告成功/失败。
+  - `./update.sh` 支持 `--check`、`--json`、`--yes`/`-y`、`--build`、`--no-build`、
+    `--help`，保留本地缓存/日志/虚拟环境/`profiles/local`；归档安装通过
+    `REMOTE_RELEASE_API`（支持 `file://`，便于离线测试）探测 Release；无更新时
+    `--build` 直接重建当前目录；非交互提示默认接受，除非指定 `--yes`/`--no-build`。
+- **JIT 缓存**：按 SHA 管理 JIT 缓存。扫描 `.cache/vllm-docker-*`、`torchinductor-cache`
+  与 `triton-cache`（或 `LAUNCHER_JIT_CACHE_DIR`），记录 SHA、大小、文件数、各组件大小、
+  路径、模型/Profile 与时间戳；元数据存于 UI 状态同目录的 `jit-caches.json`（可按
+  `LAUNCHER_JIT_META_FILE` 覆盖）。点击行或 `↑↓`/`PgUp`/`PgDn` 查看详情；
+  `Enter`/双击或 `U` 复用已绑定配置（恢复完整启动快照）；`B` 把当前配置绑定到所选
+  缓存；`D`/`X` 确认后删除单个缓存包；`C` 确认后一键清空；`R` 重新扫描。空目录不会
+  当作缓存包；删除范围限制在管理的缓存根目录内。成功启动后也会自动绑定启动配置
+  （见“缓存绑定到上次启动配置”）。
 
 ### 监控
 
@@ -230,8 +266,8 @@ Profile、拓扑、运行参数）。
 当前实例的详情页。
 
 - 左侧栏底部始终显示实例列表（运行/停止状态点、端口、GPU、模型），点击实例行直接
-  切换当前实例且不离开当前页面，`+` 新建；底部工具行进入更新页（`8`/`0`）；
-  JIT 缓存已并入设置。任意页面可用 `F3`/`F4` 循环切换实例。
+  切换当前实例且不离开当前页面，`+` 新建；更新和 JIT 缓存都在系统页（`8`，或 `0`
+  直达更新）。任意页面可用 `F3`/`F4` 循环切换实例。
 - 每个实例拥有独立状态/日志目录 `<log-dir>/instances/<id>/`，元数据保存在控制台 UI
   状态同目录的 `launcher-instances.json`（可用 `LAUNCHER_INSTANCE_FILE` 覆盖）。
   `main` 主实例继续使用共享 `start-manager.state`，且不可删除。
@@ -243,20 +279,6 @@ Profile、拓扑、运行参数）。
   `S` 启动，`X` 停止，`T`/`P` 重启，`F` 刷新，`C` 对话，`M` 监控；`F3`/`F4` 切换实例。
 - 新建时自动克隆当前模型/Profile/设置；启动前会检查与运行中/启动中实例的端口和 GPU
   冲突；启动成功后自动绑定 JIT 缓存。
-
-### 更新（运行时更新）
-
-在 TUI 内运行 `./update.sh`：
-
-- 异步执行 `./update.sh --check --json` 检查本地/远程版本与 Git 状态，显示分支/提交/
-  脏状态/upstream/落后提交数、可用更新或错误。
-- `C` 检查，`U` 确认后更新，`B` 确认后更新并构建（`--build`），`R` 触发构建，
-  `PgUp`/`PgDn` 或滚轮滚动实时日志。日志卡片按错误/警告着色并在运行中显示 spinner，
-  完成后 toast 报告成功/失败。
-- `./update.sh` 支持 `--check`、`--json`、`--yes`/`-y`、`--build`、`--no-build`、
-  `--help`，保留本地缓存/日志/虚拟环境/`profiles/local`；归档安装通过
-  `REMOTE_RELEASE_API`（支持 `file://`，便于离线测试）探测 Release；无更新时
-  `--build` 直接重建当前目录；非交互提示默认接受，除非指定 `--yes`/`--no-build`。
 
 ## 状态、启动与安全
 
@@ -288,8 +310,10 @@ bash tools/validate_profiles.sh
 思考链/代码/HTML 折叠渲染、中英文页面快照、模型/Profile/设置/拓扑的鼠标与弹窗流程、
 模型底座识别（NemoChonk、Muse/Qwen DFlash 草稿）、模型专属设置过滤与着色、多实例创建/
 端口/切换/生命周期、JIT 缓存绑定/复用/删除/清空、
-update.sh 检查 JSON 与 UpdateManager 流式日志、纯键盘流程（含折叠块、消息弹窗导航与
-实例切换）、假 vLLM 服务下的实时监控与并发对话、后台启动成功/失败，以及 PTY 下的
+update.sh 检查 JSON/Release 说明与 UpdateManager 流式日志、启动自动检查与更新说明弹窗、
+单焦点键盘层级导航、路径设置共用的目录浏览器、前缀缓存单一开关迁移、纯键盘流程
+（含折叠块、消息弹窗导航与实例切换）、假 vLLM 服务下的实时监控与并发对话、
+后台启动成功/失败，以及 PTY 下的
 鼠标导航、语言切换、帮助和 Ctrl+C 干净退出。
 
 ## 相关文档

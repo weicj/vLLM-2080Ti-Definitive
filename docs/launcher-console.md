@@ -27,9 +27,9 @@ handy for screenshots, smoke checks and documentation. Other CLI options:
 `--root`, `--log-dir`, `--state-file`, `--profile-dir`, `--template-dir`,
 `--ui-state`, `--color auto|always|never`, `--theme` (any of `aurora`, `mint`,
 `ember`, `nord`, `tokyo`, `gruvbox`, `rose`, `ocean`, `amber`), and `--page
-home|models|profiles|topology|settings|monitor|chat|update`. The legacy
-`instances` and `cache` values are still accepted as deep links (`cache` opens
-Settings → JIT Cache).
+home|models|profiles|topology|settings|monitor|chat|system`. The legacy
+`instances`, `cache` and `update` values are still accepted as deep links
+(`cache` opens System → JIT Cache; `update` opens System → Update).
 Environment overrides: `LAUNCHER_UI_LANG=en|zh`,
 `LAUNCHER_UI_STATE=<json>`, `LAUNCHER_CONSOLE_PYTHON=<python>`,
 `LAUNCHER_CLASSIC=1`, `LAUNCHER_INSTANCE_FILE=<json>`,
@@ -46,8 +46,9 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   samples, help, update logs and chat message panes. Double-click a model folder
   to use it, a normal folder to enter it, or a route profile to apply it.
 - **Keyboard-only workflow**: every mouse interaction also has a keyboard route.
-  `1`–`7` open the workspace pages (`Home`, `Models`, `Profiles`, `Topology`,
-  `Settings`, `Monitor`, `Chat`), `8` or `0` opens `Update`; `Tab` /
+  `1`–`8` open the workspace pages (`Home`, `Models`, `Profiles`, `GPU`,
+  `Settings`, `Monitor`, `Chat`, `System`), `8` opens System, and `0` opens
+  System → Update; `Tab` /
   `Shift-Tab` switch pages; `L` switches Chinese/English; `F2` cycles all nine
   color themes (`T` does the same outside the Instances page, where `T`/`P`
   restarts the active instance); `F3`/`F4` switch the active instance from any
@@ -56,13 +57,18 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   no text field is active. List rows, tabs and chips use arrows/`PgUp`/`PgDn`/
   `Enter`, filters use `/`, buttons use their letter shortcut (shown in the
   footer/help), and dialogs use arrows/`Tab`/`Enter`/`Esc` or digit shortcuts.
+  Only one pane shows a selection highlight at a time. In Settings and System,
+  `←` moves one level up (`content → category → sidebar navigation`) and `→`
+  moves one level down (`sidebar → category → content`); `↑↓` moves inside the
+  focused pane, and `Enter`/`Space` opens the focused item.
 - **Editing**: `Enter` confirms/sends; `Esc` cancels/leaves input; `Ctrl+U`
   clears a field; `Ctrl+J` inserts a newline in chat; bracketed paste and UTF-8
   text (including Chinese) work in every input.
-- **Dialogs**: input, choice, confirm, message and launch log dialogs dim the
-  page behind them and support both mouse and keyboard. Message buttons can be
-  selected with `←/→`/`Tab` or digits `1`–`9` and confirmed with `Enter`;
-  confirm dialogs accept `Enter`/`Esc` or `y`/`n`.
+- **Dialogs**: input, choice, confirm, message, release-notes and launch log
+  dialogs dim the page behind them and support both mouse and keyboard. Message
+  and release-notes buttons can be selected with `←/→`/`Tab` or digits `1`–`9`
+  and confirmed with `Enter`; release notes scroll with `↑↓`/`PgUp`/`PgDn` or
+  the wheel; confirm dialogs accept `Enter`/`Esc` or `y`/`n`.
 
 The UI language defaults to the saved preference, then `LAUNCHER_UI_LANG`, then
 the system locale (`auto`). Language, theme, thought preview line count, chat
@@ -114,6 +120,10 @@ A read-only checkpoint browser replacing long path typing.
 - Selecting a target updates `MODEL_DIR`, `SERVED_NAME`, `MODEL_FAMILY` and
   `QUANTIZATION`, then auto-applies the best matching route profile when
   Auto-apply matching profile is enabled.
+- Directory settings such as **Disk KV cache directory**, **Profile directory**
+  and **Template directory** open the same browser in directory mode (`Select
+  directory — <field>`): `Enter` opens the highlighted folder, `U` or `Use this
+  folder` chooses the current folder, and `Esc` cancels back to Settings.
 - Model detection mirrors Launcher's family/quantization rules and remains
   read-only; Launcher still performs all validation before start.
 
@@ -133,10 +143,10 @@ Route profile browser filtered to the selected model family and quantization.
 - Current profile and matching information is persistent in the shared state
   file.
 
-### Topology
+### GPU selection
 
-GPU and parallel layout picker using the DP support merged from the DP layout
-work.
+The **GPU** workspace selects compute GPUs and their parallel layout (DP × TP ×
+PP) using the DP support merged from the DP layout work.
 
 - Toggle GPUs in the Compute GPUs list with the mouse, focus a GPU row with
   `[` / `]` and toggle it with `G`, or edit `GPU_DEVICES` manually (`M`). `R`
@@ -175,8 +185,10 @@ right pane already names the selected model family):
 - **KV**: KV precision (including `nvfp4`, `fp8_ds_mla`, `nvfp4_ds_mla`,
   TurboQuant and int4/int8 variants), KV MiB/layout, decode context parallel
   (`DECODE_CONTEXT_PARALLEL_SIZE`, shown only for families that support it),
-  prefix caching, hybrid KV manager toggle, disk KV cache directory and CPU
-  staging bytes.
+  prefix caching (a single canonical `ENABLE_PREFIX_CACHING` toggle; legacy
+  `DISABLE_PREFIX_CACHING` state is migrated instead of shown as a conflicting
+  second switch), hybrid KV manager toggle, disk KV cache directory (opens the
+  directory browser) and CPU staging bytes.
 - **Speculative**: speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`),
   tokens, draft path (opens the draft model browser), draft sampling method,
   attention backend/KV precision, draft TP size, local argmax reduction and
@@ -193,18 +205,8 @@ right pane already names the selected model family):
   template kwargs and multimodal image limit.
 - **Service**: startup timeout, smoke test skip, eager/no-async/NVML/CUDA
   toggles, long-context allowance, compilation and additional config JSON,
-  multimodal limit JSON, CUDA device order, profile and template directories.
-- **JIT Cache**: JIT cache manager keyed by SHA. Scans `.cache/vllm-docker-*`,
-  `torchinductor-cache` and `triton-cache` (or `LAUNCHER_JIT_CACHE_DIR`) and
-  records SHA, size, file count, component sizes, path, model/profile and
-  timestamps; metadata lives in `jit-caches.json` beside the console UI state
-  (`LAUNCHER_JIT_META_FILE` overrides). Click a row or use
-  `↑↓`/`PgUp`/`PgDn` to inspect; `Enter`/double-click or `U` reuses its bound
-  launch configuration; `B` binds the active configuration; `D`/`X` deletes one
-  bundle after confirmation; `C` clears all after confirmation; `R` rescans.
-  Empty directories are ignored as bundles; deletion is restricted to managed
-  cache roots. Successful launches bind the launched configuration automatically
-  (see “Cache bound to last launched configuration”).
+  multimodal limit JSON, CUDA device order, profile and template directories
+  (both open the directory browser).
 - **Appearance**: language, theme, thought preview lines, auto-match profiles,
   auto-open chat after launch, live metrics (`DISABLE_LOG_STATS`).
 - **Advanced (all keys)**: every current state/profile key, with booleans
@@ -226,8 +228,12 @@ Model-only settings that belong to a functional group (for example
 special info tint, `◆ MODEL` badge and leading marker. Fields unsupported by
 the selected family are hidden instead of being shown disabled.
 
-Keyboard: `↑↓`/`PgUp`/`PgDn` move fields, `←→` switch categories, `Enter` or
-`Space` edits, and the mouse wheel scrolls. Numeric fields also expose
+The right pane names the selected category, and empty values show **Default**
+rather than “No value set”. Keyboard: only the focused pane is highlighted.
+`←` moves up (`content → category → sidebar`), `→` moves down (`sidebar →
+category → content`), `↑↓`/`PgUp`/`PgDn` move fields or categories inside the
+focused pane, `Enter` or `Space` edits, and the mouse wheel scrolls. Numeric
+fields also expose
 clickable `<` / `>` buttons and accept `-`/`+`,
 `[`/`]` or `<`/`>` on the focused field (and inside the edit dialog) to step
 along proportional ladders: powers of two for `MAX_MODEL_LEN`, `4×2^k` /
@@ -239,6 +245,47 @@ speculative and timeout settings; `Enter` still opens exact input.
   configuration keys (including newer keys such as `ACTIVATION_STEERING_*` and
   `QWEN4_*` when present in the state/profile) are passed via `--set` to the
   non-interactive start path.
+
+### System (Update + JIT cache)
+
+Environment and maintenance tasks live in their own **System** workspace
+(`8`, or `0` to jump straight to Update), separate from model-service Settings.
+It has two panels with the same category-focus navigation as Settings:
+
+- **Update (runtime update)**: runs `./update.sh` without leaving the TUI.
+  - On startup the console automatically checks once for updates by default
+    (`update_auto_check` in the UI state; toggle with `A` or the
+    `Auto-check: ON/OFF` button, persisted across launches).
+  - Checks use `./update.sh --check --json` asynchronously and show
+    branch/commit/dirty/upstream/behind info plus release metadata
+    (`release_name`, `release_notes`, `release_url`; text mode also prints
+    `Release notes:`).
+  - When a newer version is found, a **release notes** dialog opens first
+    showing the release name, URL and notes. Scroll with `↑↓`/`PgUp`/`PgDn` or
+    the wheel; choose `[ Later ]` or `[ Update… ]` with `←/→`/`Tab` or digits
+    `1`/`2` (`Update…` is selected by default). `Update…` opens the update
+    confirmation dialog; `Enter` starts, `Esc` closes.
+  - `C` checks, `U` updates (confirm), `B` updates and rebuilds (`--build`),
+    `R` rebuilds, `N` reopens release notes, `A` toggles startup auto-check,
+    and `PgUp`/`PgDn` or the mouse wheel scroll the streamed log. The log card
+    streams stdout/stderr lines with error/warn coloring and a spinner while
+    running; toasts report success/failure.
+  - `./update.sh` supports `--check`, `--json`, `--yes`/`-y`, `--build`,
+    `--no-build` and `--help`, preserves local caches/logs/venvs/profiles/local,
+    and uses `REMOTE_RELEASE_API` (supports `file://` for offline tests) for
+    archive installs. `--build` with no update rebuilds the current tree;
+    non-interactive prompts accept defaults unless `--yes`/`--no-build` is given.
+- **JIT Cache**: JIT cache manager keyed by SHA. Scans
+  `.cache/vllm-docker-*`, `torchinductor-cache` and `triton-cache` (or
+  `LAUNCHER_JIT_CACHE_DIR`) and records SHA, size, file count, component sizes,
+  path, model/profile and timestamps; metadata lives in `jit-caches.json`
+  beside the console UI state (`LAUNCHER_JIT_META_FILE` overrides). Click a row
+  or use `↑↓`/`PgUp`/`PgDn` to inspect; `Enter`/double-click or `U` reuses its
+  bound launch configuration; `B` binds the active configuration; `D`/`X`
+  deletes one bundle after confirmation; `C` clears all after confirmation; `R`
+  rescans. Empty directories are ignored as bundles; deletion is restricted to
+  managed cache roots. Successful launches bind the launched configuration
+  automatically (see “Cache bound to last launched configuration”).
 
 ### Monitor
 
@@ -307,7 +354,8 @@ the details page for the active instance.
 - The sidebar bottom lists instances with running/stopped dots, port, GPUs and
   model; clicking a row switches the active instance without leaving the
   current page, `+` creates a new one, and `F3`/`F4` cycle instances globally.
-  The bottom tools row opens Update (`8`/`0`); JIT Cache lives in Settings.
+  Update and JIT Cache both live in the System workspace (`8`, or `0` for
+  Update).
 - Each instance owns its state/log directory under
   `<log-dir>/instances/<id>/` and persists its metadata in
   `launcher-instances.json` next to the console UI state (`LAUNCHER_INSTANCE_FILE`
@@ -324,23 +372,6 @@ the details page for the active instance.
 - New instances clone the active model/profile/settings; launching checks port
   and GPU conflicts against running/launching instances before starting. The
   existing JIT cache binding runs automatically after a successful launch.
-
-### Update (runtime update)
-
-Runs `./update.sh` from the console without leaving the TUI:
-
-- Checks local/remote versions and Git state asynchronously via
-  `./update.sh --check --json`, shows branch/commit/dirty/upstream/behind info
-  and reports update availability or errors.
-- `C` checks, `U` updates (confirm), `B` updates and rebuilds (`--build`),
-  `R` rebuilds via the build flag, and `PgUp`/`PgDn` or the mouse wheel scroll
-  the streamed log. The log card streams stdout/stderr lines with error/warn
-  coloring and a spinner while running; toasts report success/failure.
-- `./update.sh` supports `--check`, `--json`, `--yes`/`-y`, `--build`,
-  `--no-build` and `--help`, preserves local caches/logs/venvs/profiles/local,
-  and uses `REMOTE_RELEASE_API` (supports `file://` for offline tests) for
-  archive installs. `--build` with no update rebuilds the current tree;
-  non-interactive prompts accept defaults unless `--yes`/`--no-build` is given.
 
 ## State, startup and safety
 
@@ -381,8 +412,11 @@ page snapshots, model/profile/settings/topology mouse and modal flows,
 model-family detection (NemoChonk, Muse/Qwen DFlash assistants),
 model-specific settings filtering/coloring, multi-instance creation/ports/
 switching/lifecycle, JIT cache bind/reuse/delete/clear, update.sh check JSON /
-UpdateManager streaming, keyboard-only flows (including block folding, message
-dialog navigation and instance switching), live monitor + concurrent chat
+release notes / UpdateManager streaming, startup auto-check and release-notes
+dialogs, single-focus nav/category/content keyboard navigation, the shared
+directory browser for path settings, single prefix-cache toggle migration,
+keyboard-only flows (including block folding, message dialog navigation and
+instance switching), live monitor + concurrent chat
 against a fake vLLM endpoint, background launch success/failure, and a PTY test
 for mouse navigation, language switching, help and clean Ctrl+C exit.
 

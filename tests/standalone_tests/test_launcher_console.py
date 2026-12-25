@@ -796,7 +796,16 @@ class ConsoleDataTests(unittest.TestCase):
             (root / "VERSION").write_text("0.3.7-post3\n", encoding="utf-8")
             releases = root / "releases.json"
             releases.write_text(
-                json.dumps([{"tag_name": "v0.3.8", "draft": False, "prerelease": False}]),
+                json.dumps([
+                    {
+                        "tag_name": "v0.3.8",
+                        "draft": False,
+                        "prerelease": False,
+                        "name": "v0.3.8 Stable",
+                        "body": "## Highlights\n- Faster startup\n- Better release notes",
+                        "html_url": "https://example.com/releases/v0.3.8",
+                    }
+                ]),
                 encoding="utf-8",
             )
             env = dict(os.environ)
@@ -828,11 +837,32 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertTrue(payload["available"])
             self.assertTrue(payload["can_update"])
             self.assertEqual(payload["error"], "")
+            self.assertEqual(payload["release_name"], "v0.3.8 Stable")
+            self.assertIn("Faster startup", payload["release_notes"])
+            self.assertIn("Better release notes", payload["release_notes"])
+            self.assertEqual(payload["release_url"], "https://example.com/releases/v0.3.8")
+
+            available_text = subprocess.run(
+                ["bash", str(root / "update.sh"), "--check"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            self.assertEqual(available_text.returncode, 0)
+            self.assertIn("Release name:   v0.3.8 Stable", available_text.stdout)
+            self.assertIn("Release URL:    https://example.com/releases/v0.3.8", available_text.stdout)
+            self.assertIn("Release notes:", available_text.stdout)
+            self.assertIn("Faster startup", available_text.stdout)
+            self.assertIn("Better release notes", available_text.stdout)
 
             releases.write_text(json.dumps([{"tag_name": "v0.3.7-post3"}]), encoding="utf-8")
             rc, payload = run_json()
             self.assertEqual(rc, 0)
             self.assertFalse(payload["available"])
+            self.assertEqual(payload["release_notes"], "")
 
             env["REMOTE_RELEASE_API"] = (root / "missing.json").as_uri()
             rc, payload = run_json()
@@ -877,7 +907,9 @@ class ConsoleDataTests(unittest.TestCase):
                 "  printf '%s\\n' '{\"mode\":\"archive\",\"local_version\":\"0.3.7-post3\","
                 "\"remote_version\":\"0.3.8\",\"available\":true,\"can_update\":true,"
                 "\"branch\":\"main\",\"commit\":\"abc123\",\"dirty\":false,"
-                "\"upstream\":\"origin/main\",\"git_behind\":2,\"error\":\"\"}'\n"
+                "\"upstream\":\"origin/main\",\"git_behind\":2,\"error\":\"\","
+                "\"release_name\":\"v0.3.8\",\"release_notes\":\"line one\\nline two\","
+                "\"release_url\":\"https://example.com/r\"}'\n"
                 "  exit 0\n"
                 "fi\n"
                 "echo 'step one'\n"
@@ -891,6 +923,9 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(snap["remote_version"], "0.3.8")
             self.assertEqual(snap["git_behind"], 2)
             self.assertFalse(snap["dirty"])
+            self.assertEqual(snap["release_name"], "v0.3.8")
+            self.assertEqual(snap["release_notes"], "line one\nline two")
+            self.assertEqual(snap["release_url"], "https://example.com/r")
             self.assertTrue(manager.start_update(build=True))
             deadline = time.time() + 5
             while time.time() < deadline and manager.snapshot()["running"]:
@@ -1042,13 +1077,13 @@ class ConsoleAppTests(unittest.TestCase):
                     app.help_open = True
                     app.snapshot_lines(110, 30, "none")
                     app.help_open = False
-                # Instances detail page and the cache category inside Settings.
+                # Instances detail page and the JIT cache panel inside System.
                 app.page = "instances"
                 app.snapshot_lines(118, 34, "none")
-                app.page = "settings"
-                app.select_setting_category(app.settings_categories().index("cache"))
+                app.page = "system"
+                app.select_system_category(app.system_categories().index("cache"))
                 app.snapshot_lines(118, 34, "none")
-                app.select_setting_category(0)
+                app.select_system_category(0)
                 app.lang = "en"
                 app.page = "home"
                 cv = app.build_canvas(110, 30)
@@ -1275,7 +1310,6 @@ class ConsoleAppTests(unittest.TestCase):
                     "parallel",
                     "chat",
                     "service",
-                    "cache",
                     "appearance",
                     "advanced",
                     "model",
@@ -1410,7 +1444,16 @@ class ConsoleAppTests(unittest.TestCase):
                 h for h in cv.hits if h.action == ("settings_cat", model_cat)
             )
             cat_cell = cv.grid[model_cat_hit.y][model_cat_hit.x]
+            # Content has focus, so the category list is not highlighted.
+            self.assertEqual(cat_cell.style.bg, app.theme.panel)
+            app.focus_pane = "category"
+            cv = app.build_canvas(118, 34)
+            model_cat_hit = next(
+                h for h in cv.hits if h.action == ("settings_cat", model_cat)
+            )
+            cat_cell = cv.grid[model_cat_hit.y][model_cat_hit.x]
             self.assertEqual(cat_cell.style.bg, app.theme.accent_tint)
+            app.focus_pane = "content"
             # Section renders cleanly in both languages after adding fields.
             app.switch_page("settings")
             for lang in ("en", "zh"):
@@ -1784,6 +1827,8 @@ class ConsoleAppTests(unittest.TestCase):
             app.selected_gpus = [0, 1]
             self.assertNotIn("instances", app.page_order())
             self.assertNotIn("cache", app.page_order())
+            self.assertNotIn("update", app.page_order())
+            self.assertIn("system", app.page_order())
             # The header instance chip opens details; sidebar instance rows
             # only switch the active instance without leaving the page.
             cv = app.build_canvas(118, 34)
@@ -1885,11 +1930,11 @@ class ConsoleAppTests(unittest.TestCase):
                 entries = app._refresh_cache_entries(force=True)
                 self.assertEqual(len(entries), 2)
                 self.assertTrue(all(entry.config is None for entry in entries))
-                # JIT cache is a Settings category; the legacy cache route
-                # redirects there.
+                # JIT cache lives in the System workspace; the legacy cache
+                # route redirects there.
                 app.switch_page("cache")
-                self.assertEqual(app.page, "settings")
-                self.assertEqual(app.current_setting_category(), "cache")
+                self.assertEqual(app.page, "system")
+                self.assertEqual(app.current_system_category(), "cache")
                 self.assertIn("Enter reuse", app.snapshot_lines(118, 34, "none")[-1])
                 app.handle_key(ui.KeyEvent("down"))
                 selected = app.selected_cache_entry()
@@ -1932,7 +1977,10 @@ class ConsoleAppTests(unittest.TestCase):
                 "  printf '%s\\n' '{\"mode\":\"archive\",\"local_version\":\"0.3.7-post3\","
                 "\"remote_version\":\"0.3.8\",\"available\":true,\"can_update\":true,"
                 "\"branch\":\"\",\"commit\":\"\",\"dirty\":false,\"upstream\":\"\","
-                "\"git_behind\":0,\"error\":\"\"}'\n"
+                "\"git_behind\":0,\"error\":\"\","
+                "\"release_name\":\"v0.3.8 Stable\","
+                "\"release_notes\":\"## Highlights\\n- Faster startup\\n- Better notes\","
+                "\"release_url\":\"https://example.com/releases/v0.3.8\"}'\n"
                 "  exit 0\n"
                 "fi\n"
                 "for n in 1 2 3 4 5 6 7 8 9 10; do echo \"update line $n\"; done\n"
@@ -1942,7 +1990,8 @@ class ConsoleAppTests(unittest.TestCase):
             app = self.make_app(tmp_path, page="update")
             app.update_manager = data.UpdateManager(update_root)
             app.handle_text("0")
-            self.assertEqual(app.page, "update")
+            self.assertEqual(app.page, "system")
+            self.assertEqual(app.current_system_category(), "update")
             # Check updates asynchronously.
             app.handle_text("c")
             deadline = time.time() + 5
@@ -1952,8 +2001,18 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertTrue(snap["available"])
             app.tick(0.1)
             self.assertTrue(any("Update check" in item["text"] for item in app.toasts))
-            # U opens confirm; Enter starts the update.
-            app.handle_text("u")
+            # New versions show release notes first; Enter picks Update… and
+            # opens the confirmation dialog.
+            self.assertEqual(app.modal["kind"], "notes")
+            app.modal["lines"].extend(f"extra release note {idx}" for idx in range(1, 40))
+            notes_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Highlights", notes_lines)
+            self.assertIn("Faster startup", notes_lines)
+            app.handle_key(ui.KeyEvent("pgdn"))
+            self.assertGreater(app.modal["scroll"], 0)
+            app.handle_key(ui.KeyEvent("home"))
+            self.assertEqual(app.modal["scroll"], 0)
+            app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.modal["kind"], "confirm")
             app.handle_key(ui.KeyEvent("enter"))
             deadline = time.time() + 5
@@ -2159,6 +2218,224 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.help_scroll, 0)
             app.handle_key(ui.KeyEvent("esc"))
             self.assertFalse(app.help_open)
+            app.close()
+
+    def test_system_workspace_focus_navigation_and_shortcuts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="settings")
+            app.select_setting_category(app.settings_categories().index("endpoint"))
+            app.focus_pane = "content"
+            cv = app.build_canvas(118, 34)
+            field_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
+            cat_idx = app.settings_categories().index("endpoint")
+            cat_hit = next(h for h in cv.hits if h.action == ("settings_cat", cat_idx))
+            self.assertEqual(cv.grid[field_hit.y][field_hit.x].style.bg, app.theme.accent_tint)
+            self.assertEqual(cv.grid[cat_hit.y][cat_hit.x].style.bg, app.theme.panel)
+
+            # Left moves one level up: content -> category -> nav.
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.focus_pane, "category")
+            cv = app.build_canvas(118, 34)
+            field_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
+            cat_hit = next(h for h in cv.hits if h.action == ("settings_cat", cat_idx))
+            self.assertNotEqual(cv.grid[field_hit.y][field_hit.x].style.bg, app.theme.accent_tint)
+            self.assertEqual(cv.grid[cat_hit.y][cat_hit.x].style.bg, app.theme.accent_tint)
+            app.handle_key(ui.KeyEvent("down"))
+            self.assertEqual(app.current_setting_category(), "context")
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.focus_pane, "nav")
+            cv = app.build_canvas(118, 34)
+            nav_hit = next(h for h in cv.hits if h.action == ("nav", "settings"))
+            cat_hit = next(h for h in cv.hits if h.action == ("settings_cat", app.settings_cat))
+            self.assertEqual(cv.grid[nav_hit.y][nav_hit.x].style.bg, app.theme.accent_tint)
+            self.assertNotEqual(cv.grid[cat_hit.y][cat_hit.x].style.bg, app.theme.accent_tint)
+
+            # Right moves down one level; Up/Down switch pages while in nav.
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.focus_pane, "category")
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.focus_pane, "content")
+            app.handle_key(ui.KeyEvent("left"))
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.focus_pane, "nav")
+            app.handle_key(ui.KeyEvent("down"))
+            app.handle_key(ui.KeyEvent("down"))
+            app.handle_key(ui.KeyEvent("down"))
+            self.assertEqual(app.page, "system")
+            self.assertEqual(app.focus_pane, "nav")
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.focus_pane, "category")
+            self.assertEqual(app.current_system_category(), "update")
+            app.handle_key(ui.KeyEvent("down"))
+            self.assertEqual(app.current_system_category(), "cache")
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.focus_pane, "content")
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.focus_pane, "category")
+
+            # Shortcuts and aliases route to the System workspace.
+            app.handle_text("0")
+            self.assertEqual(app.page, "system")
+            self.assertEqual(app.current_system_category(), "update")
+            self.assertEqual(app.focus_pane, "content")
+            app.handle_text("8")
+            self.assertEqual(app.page, "system")
+            app.switch_page("cache")
+            self.assertEqual(app.page, "system")
+            self.assertEqual(app.current_system_category(), "cache")
+            app.switch_page("update")
+            self.assertEqual(app.page, "system")
+            self.assertEqual(app.current_system_category(), "update")
+            app.close()
+
+    def test_update_auto_check_notes_modal_and_toggle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            update_root = tmp_path / "update-root"
+            update_root.mkdir()
+            (update_root / "VERSION").write_text("0.3.7-post3\n", encoding="utf-8")
+            script = update_root / "update.sh"
+            script.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \" $* \" == *\" --check \"* ]]; then\n"
+                "  printf '%s\\n' '{\"mode\":\"archive\",\"local_version\":\"0.3.7-post3\","
+                "\"remote_version\":\"0.3.8\",\"available\":true,\"can_update\":true,"
+                "\"branch\":\"\",\"commit\":\"\",\"dirty\":false,\"upstream\":\"\","
+                "\"git_behind\":0,\"error\":\"\","
+                "\"release_name\":\"v0.3.8 Stable\","
+                "\"release_notes\":\"## Highlights\\n- Faster startup\\n- Fixed all-reduce\","
+                "\"release_url\":\"https://example.com/releases/v0.3.8\"}'\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            app = self.make_app(tmp_path, page="system")
+            app.update_manager = data.UpdateManager(update_root)
+            self.assertTrue(data.UiState().update_auto_check)
+            self.assertTrue(app.ui_state.update_auto_check)
+            app.toggle_update_auto_check()
+            self.assertFalse(app.ui_state.update_auto_check)
+            self.assertFalse(data.UiState.load(tmp_path / "ui.json").update_auto_check)
+            self.assertFalse(app.auto_check_update())
+            app.toggle_update_auto_check()
+            self.assertTrue(data.UiState.load(tmp_path / "ui.json").update_auto_check)
+
+            self.assertTrue(app.auto_check_update())
+            deadline = time.time() + 5
+            while time.time() < deadline and app.update_manager.checking:
+                time.sleep(0.02)
+            app.tick(0.1)
+            self.assertEqual(app.modal["kind"], "notes")
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("v0.3.8 Stable", lines)
+            self.assertIn("Highlights", lines)
+            self.assertIn("example.com/releases/v0.3.8", lines)
+            cv = app.build_canvas(118, 34)
+            button_actions = [h.action for h in cv.hits if isinstance(h.action, tuple) and h.action[0] == "modal_button"]
+            self.assertIn(("modal_button", 0), button_actions)
+            self.assertIn(("modal_button", 1), button_actions)
+            # Default selection is Update… which opens the confirmation dialog.
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["kind"], "confirm")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertIsNone(app.modal)
+            # Later closes the notes modal.
+            app.open_update_notes()
+            self.assertEqual(app.modal["kind"], "notes")
+            app.handle_key(ui.KeyEvent("tab"))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertIsNone(app.modal)
+            app.close()
+
+    def test_prefix_cache_single_toggle_and_legacy_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            logs = tmp_path / "logs"
+            logs.mkdir()
+            state = logs / "start-manager.state"
+            state.write_text(
+                "launcher_state_version=2\nDISABLE_PREFIX_CACHING=1\n",
+                encoding="utf-8",
+            )
+            app = self.make_app(tmp_path, page="settings")
+            self.assertEqual(app.config.get("ENABLE_PREFIX_CACHING"), "0")
+            self.assertNotIn("DISABLE_PREFIX_CACHING", app.config.values)
+            app.config.save_state()
+            saved = data.parse_shell_state(state.read_text(encoding="utf-8"))
+            self.assertNotIn("DISABLE_PREFIX_CACHING", saved)
+            self.assertEqual(saved.get("ENABLE_PREFIX_CACHING"), "0")
+            app.switch_page("settings")
+            app.select_setting_category(app.settings_categories().index("kv"))
+            kv_keys = [spec.key for spec in app.settings_fields()]
+            self.assertIn("ENABLE_PREFIX_CACHING", kv_keys)
+            self.assertNotIn("DISABLE_PREFIX_CACHING", kv_keys)
+            spec = data.FIELD_BY_KEY["ENABLE_PREFIX_CACHING"]
+            self.assertEqual(app.field_display_value(spec)[0], app.tr("field_off"))
+            app.apply_config_value("ENABLE_PREFIX_CACHING", "1")
+            app.config.save_state()
+            saved = data.parse_shell_state(state.read_text(encoding="utf-8"))
+            self.assertNotIn("DISABLE_PREFIX_CACHING", saved)
+            self.assertEqual(saved.get("ENABLE_PREFIX_CACHING"), "1")
+            self.assertEqual(app.field_display_value(spec)[0], app.tr("field_on"))
+            app.config.values.pop("ENABLE_PREFIX_CACHING", None)
+            self.assertEqual(app.field_display_value(spec)[0], app.tr("field_on"))
+            self.assertEqual(app.tr("settings_empty_hint"), "Default")
+            app.close()
+
+    def test_directory_browser_for_kv_disk_cache_setting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="settings")
+            app.select_setting_category(app.settings_categories().index("kv"))
+            fields = app.settings_fields()
+            by_key = {spec.key: idx for idx, spec in enumerate(fields)}
+            self.assertIn("KV_DISK_CACHE_DIR", by_key)
+            cache_root = tmp_path / "kv-cache"
+            cache_root.mkdir()
+            alpha = cache_root / "alpha"
+            beta = cache_root / "beta"
+            alpha.mkdir()
+            beta.mkdir()
+            app.config.values["KV_DISK_CACHE_DIR"] = str(cache_root)
+            app.config.scan_profiles()
+            app.focus_pane = "content"
+            app.activate_setting(by_key["KV_DISK_CACHE_DIR"])
+            self.assertEqual(app.page, "models")
+            self.assertEqual(app.models_mode, "dir:KV_DISK_CACHE_DIR")
+            self.assertEqual(app.browser().cwd, cache_root.parent)
+            self.assertEqual(app.browser().entries[app.browser().selected], cache_root)
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Select directory", lines)
+            self.assertIn("Disk KV cache directory", lines)
+            # Enter opens the highlighted folder; U chooses the current folder.
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.browser().cwd, cache_root)
+            app.handle_text("/")
+            app.handle_text("be")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual([path.name for path in app.browser().entries], ["beta"])
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.browser().cwd, beta)
+            app.handle_text("u")
+            self.assertEqual(app.page, "settings")
+            self.assertEqual(app.config.get("KV_DISK_CACHE_DIR"), str(beta.resolve()))
+            self.assertTrue(app.config.get("KV_DISK_CPU_BYTES", ""))
+            # Esc cancels the picker and returns to Settings.
+            app.activate_setting(by_key["KV_DISK_CACHE_DIR"])
+            self.assertEqual(app.page, "models")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertEqual(app.page, "settings")
+            # Manual path entry works in directory mode too.
+            app.activate_setting(by_key["KV_DISK_CACHE_DIR"])
+            app.handle_text("m")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text(str(alpha))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.config.get("KV_DISK_CACHE_DIR"), str(alpha.resolve()))
+            self.assertEqual(app.page, "settings")
             app.close()
 
     def test_pty_interactive_console_mouse_language_and_clean_exit(self) -> None:

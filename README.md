@@ -267,11 +267,12 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 ```
 
 Interactive TTY runs now open the mouse-aware bilingual **Launcher console** by
-default: model and route-profile browsers, DP/TP/PP topology picker, live
-monitor, concurrent chat windows, multi-instance switching and details from
-the sidebar with per-instance gateways/VRAM breakdown, JIT cache management in
-Settings (delete/clear/bind/reuse by SHA), in-console runtime updates, nine
-color themes, and complete keyboard-only
+default: model and route-profile browsers, GPU selection with a DP/TP/PP
+layout picker, live monitor, concurrent chat windows, multi-instance switching
+and details from the sidebar with per-instance gateways/VRAM breakdown, a
+System workspace for update and JIT cache management
+(delete/clear/bind/reuse by SHA), startup update auto-checks with release
+notes, nine color themes, and complete keyboard-only
 navigation. The console launches services with live metrics enabled
 (`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in Appearance for
 benchmark-matched runs. Use `./launcher.sh --classic` for the numbered classic
@@ -299,7 +300,7 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### Update
 
-`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`. `./update.sh --check [--json]` reports local/remote versions and Git state without updating; `--yes`, `--build`, `--no-build` and `--help` support non-interactive use, and the console Update page runs the same flow with streamed logs. Run `./build.sh --with-nemochonk` after updating when NemoChonk is needed. Pull the matching GHCR image again when using GHCR.
+`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`. `./update.sh --check [--json]` reports local/remote versions, Git state and GitHub release name/notes/URL without updating; `--yes`, `--build`, `--no-build` and `--help` support non-interactive use. The console checks once at startup by default (toggle with `A` in System → Update), shows release notes before asking to update, and runs the same flow with streamed logs. Run `./build.sh --with-nemochonk` after updating when NemoChonk is needed. Pull the matching GHCR image again when using GHCR.
 
 ## 🧭 Profiles
 

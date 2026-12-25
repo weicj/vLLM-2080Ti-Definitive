@@ -40,7 +40,7 @@ except ImportError:  # pragma: no cover
 
 STRINGS: dict[str, dict[str, str]] = {
     "en": {
-        "app_title": "VLLM 2080 Ti",
+        "app_title": "vLLM 2080Ti Definitive",
         "app_subtitle": "LAUNCHER CONSOLE",
         "nav_home": "Home",
         "nav_models": "Models",
@@ -57,7 +57,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "monitor_history": "Throughput history",
         "monitor_samples": "Recent samples",
         "nav_profiles": "Profiles",
-        "nav_topology": "Topology",
+        "nav_topology": "GPU",
+        "nav_system": "System",
         "nav_settings": "Settings",
         "nav_monitor": "Monitor",
         "nav_chat": "Chat",
@@ -189,6 +190,16 @@ STRINGS: dict[str, dict[str, str]] = {
         "stop_confirm_body": "Stop the running service now?",
         "models_title": "Target model browser",
         "models_subtitle": "Browse local checkpoints like a file manager",
+        "dir_browser_title": "Select directory — {label}",
+        "dir_browser_subtitle": "Same browser as model selection · Enter opens folder · U chooses current folder",
+        "dir_use_here": "Use this folder",
+        "dir_choose": "Choose directory",
+        "dir_chosen": "Directory set: {path}",
+        "dir_details": "Directory",
+        "dir_selected": "Highlighted folder",
+        "dir_current": "Current folder",
+        "footer_dir_browser": "Enter open folder · U choose current folder · ↑↓ select · B parent · H home · G root · R recent · M path · / filter · Esc cancel",
+        "dir_empty": "No subfolders here — use this folder or go up.",
         "models_draft_title": "Draft model browser",
         "models_draft_subtitle": "Choose the DFlash draft checkpoint (optional)",
         "profiles_title": "Route profile browser",
@@ -202,8 +213,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "profiles_dir_label": "Profile directory",
         "profiles_filter_all": "Show all families",
         "profiles_filter_match": "Match selected model",
-        "topology_title": "GPU & parallel topology",
-        "topology_subtitle": "DP × TP × PP must equal selected GPUs",
+        "topology_title": "GPU selection",
+        "topology_subtitle": "Select GPUs · DP × TP × PP parallel layout",
         "topology_gpus": "Compute GPUs",
         "topology_dp": "Data parallel (DP)",
         "topology_tp_pp": "TP / PP layout",
@@ -228,7 +239,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "settings_cat_advanced": "All keys",
         "settings_field_hint": "Enter edit · -/+ step · click < > · A overrides",
         "settings_advanced_hint": "All keys · top row adds KEY=VALUE overrides",
-        "settings_empty_hint": "No value set",
+        "settings_empty_hint": "Default",
         "setting_edited": "Updated {key}",
         "field_on": "ON",
         "field_off": "OFF",
@@ -340,7 +351,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_tabs": "1-7 or click sidebar: switch page · 8/0: Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
         "help_key_lang": "L: switch Chinese / English · T (or F2): cycle color theme · ?: open / close help",
         "help_key_quit": "Ctrl+C: quit anytime · Esc: leave text input / close dialog · q: quit when not typing",
-        "help_key_launch": "Home: S start, X stop, C chat, M monitor, V live metrics · Topology: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
+        "help_key_launch": "Home: S start, X stop, C chat, M monitor, V live metrics · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
         "help_key_lists": "Lists: arrows/PgUp/PgDn move, Enter opens/applies, / focuses filter, M toggles matching profiles, [ ] scrolls profile preview · Chat: X stops generation, C clears",
         "help_key_chat": "Chat: Enter edit/send · Ctrl+J newline · Tab/←→ switch slot · PgUp/PgDn/↑↓ scroll · Esc leave input · X stop · C clear",
         "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · A / Z expand / collapse all · C clears the focused slot",
@@ -359,7 +370,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "footer_list": "↑↓ move · Enter open/use · / filter · U use folder · B parent · Esc blur",
         "footer_profiles": "↑↓ move · Enter apply · / filter · M matching · S save · C clear · R refresh · [ ] preview",
         "footer_topology": "[ ] GPU · G toggle GPU · D DP · P TP/PP · O recommend · R refresh · M manual · click chips too",
-        "footer_settings": "↑↓ fields · ←→ category · Enter edit · -/+ step numeric · A override · ? help",
+        "footer_settings": "↑↓ move · ← parent · → child · Enter edit · -/+ step numeric · A override",
         "footer_monitor": "←→ route · ↑↓/PgUp/PgDn scroll · Space freeze · C chat · R refresh · mouse chips/buttons",
         "footer_help": "Esc / ? close help · mouse clicks also work",
         "toast_launch_hidden": "Launch continues in background",
@@ -402,7 +413,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "service_port": "Port",
     },
     "zh": {
-        "app_title": "VLLM 2080 Ti",
+        "app_title": "vLLM 2080Ti Definitive",
         "app_subtitle": "启动器控制台",
         "nav_home": "首页",
         "nav_models": "模型",
@@ -419,7 +430,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "monitor_history": "吞吐历史",
         "monitor_samples": "最近样本",
         "nav_profiles": "配置",
-        "nav_topology": "并行拓扑",
+        "nav_topology": "GPU",
+        "nav_system": "系统",
         "nav_settings": "设置",
         "nav_monitor": "监控",
         "nav_chat": "对话",
@@ -551,6 +563,16 @@ STRINGS: dict[str, dict[str, str]] = {
         "stop_confirm_body": "确定要停止当前运行中的服务吗？",
         "models_title": "目标模型浏览器",
         "models_subtitle": "像文件管理器一样浏览本地模型",
+        "dir_browser_title": "选择目录 — {label}",
+        "dir_browser_subtitle": "与选择模型相同的浏览器 · Enter 进入文件夹 · U 选择当前目录",
+        "dir_use_here": "选择当前目录",
+        "dir_choose": "选择目录",
+        "dir_chosen": "目录已设置：{path}",
+        "dir_details": "目录",
+        "dir_selected": "高亮文件夹",
+        "dir_current": "当前目录",
+        "footer_dir_browser": "Enter 进入目录 · U 选择当前目录 · ↑↓ 选择 · B 上级 · H 主目录 · G 根目录 · R 最近 · M 路径 · / 筛选 · Esc 取消",
+        "dir_empty": "没有子目录，可选择当前目录或返回上一级。",
         "models_draft_title": "草稿模型浏览器",
         "models_draft_subtitle": "选择 DFlash 草稿检查点（可选）",
         "profiles_title": "路线配置浏览器",
@@ -564,8 +586,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "profiles_dir_label": "配置目录",
         "profiles_filter_all": "显示全部家族",
         "profiles_filter_match": "匹配当前模型",
-        "topology_title": "GPU 与并行拓扑",
-        "topology_subtitle": "DP × TP × PP 需匹配所选 GPU 数",
+        "topology_title": "GPU 选择",
+        "topology_subtitle": "选择显卡 · DP × TP × PP 并行布局",
         "topology_gpus": "计算 GPU",
         "topology_dp": "数据并行（DP）",
         "topology_tp_pp": "TP / PP 布局",
@@ -590,7 +612,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "settings_cat_advanced": "全部参数",
         "settings_field_hint": "Enter 编辑 · -/+ 调数值 · 点击 < > · A 覆写",
         "settings_advanced_hint": "全部参数 · 顶部一行添加 KEY=VALUE 覆写",
-        "settings_empty_hint": "未设置",
+        "settings_empty_hint": "默认",
         "setting_edited": "已更新 {key}",
         "field_on": "开",
         "field_off": "关",
@@ -702,7 +724,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_tabs": "1-7 或点击侧边栏：切换页面 · 8/0：更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
         "help_key_lang": "L：中英文切换 · T（或 F2）：切换配色主题 · ?：打开 / 关闭帮助",
         "help_key_quit": "Ctrl+C：随时退出 · Esc：退出输入框 / 关闭弹窗 · q：非输入状态退出",
-        "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控、V 实时指标 · 拓扑页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
+        "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控、V 实时指标 · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
         "help_key_lists": "列表：方向键/PgUp/PgDn 移动、Enter 打开/应用、/ 聚焦筛选、M 仅看匹配配置、[ ] 滚动配置预览 · 对话：X 停止生成、C 清空",
         "help_key_chat": "对话：Enter 编辑/发送 · Ctrl+J 换行 · Tab/←→ 切换窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入 · X 停止 · C 清空",
         "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
@@ -721,7 +743,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "footer_list": "↑↓ 移动 · Enter 打开/使用 · / 筛选 · U 使用目录 · B 上一级 · Esc 退出筛选",
         "footer_profiles": "↑↓ 移动 · Enter 应用 · / 筛选 · M 仅匹配 · S 保存 · C 清除 · R 刷新 · [ ] 预览滚动",
         "footer_topology": "[ ] 选择 GPU · G 切换 GPU · D DP · P TP/PP · O 推荐 · R 刷新 · M 手动 · 支持点击芯片",
-        "footer_settings": "↑↓ 字段 · ←→ 分类 · Enter 编辑 · -/+ 调整数字 · A 自定义覆写 · ? 帮助",
+        "footer_settings": "↑↓ 移动 · ← 上级 · → 下级 · Enter 编辑 · -/+ 调数值 · A 自定义覆写",
         "footer_monitor": "←→ 路线 · ↑↓/PgUp/PgDn 滚动 · Space 冻结 · C 对话 · R 刷新 · 支持点击",
         "footer_help": "Esc / ? 关闭帮助 · 也支持鼠标点击",
         "toast_launch_hidden": "启动在后台继续",
@@ -879,7 +901,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "cache_bind_hint": "Bind the active instance configuration to the selected cache.",
         "cache_size_unknown": "n/a",
         "update_title": "Runtime update",
-        "update_subtitle": "Check and apply ./update.sh, inspect Git state and stream the update/build log",
+        "update_subtitle": "Check, read release notes and apply ./update.sh",
         "update_check": "Check",
         "update_run": "Update",
         "update_run_build": "Update + build",
@@ -911,7 +933,19 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_error": "Update check failed: {error}",
         "update_busy": "Another update is already running",
         "update_no_script": "update.sh was not found in the repository root",
-        "update_hint": "C check · U update · B update + build · R rebuild · PgUp/PgDn log",
+        "update_hint": "C check · U update · B update+build · R rebuild · N notes · A auto-check · PgUp/PgDn log",
+        "update_notes_title": "Update v{version} — release notes",
+        "update_notes_empty": "No release notes were provided for this version.",
+        "update_notes_unavailable": "No release notes available yet — run a check first.",
+        "update_notes_button": "Release notes",
+        "update_later": "Later",
+        "update_install": "Update…",
+        "update_auto_on": "Auto-check: ON",
+        "update_auto_off": "Auto-check: OFF",
+        "update_auto_toggle": "Auto-check",
+        "update_auto_enabled": "Startup update check enabled",
+        "update_auto_disabled": "Startup update check disabled",
+        "modal_hint_notes": "↑↓/PgUp/PgDn scroll · ←→/Tab buttons · Enter confirm · Esc close",
         "field_optimization_level": "vLLM optimization level (-O0..-O3)",
         "field_prefill_interval": "Prefill schedule interval (steps)",
         "field_spec_metrics": "Per-request spec decode metrics",
@@ -954,6 +988,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "settings_cat_context": "Context & batching",
         "settings_cat_steering": "Activation steering",
         "settings_cat_cache": "JIT Cache",
+        "settings_cat_update": "Update",
         "settings_model_hint": "Select a model to unlock model-specific options. Model-only settings stay in their functional groups (KV, parallel, …) and are highlighted there.",
         "settings_model_badge": "MODEL",
         "settings_model_locked": "Select a model first",
@@ -973,15 +1008,18 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "modal_step_hint": "Click < > or press [ ] / < > to step the value · Enter confirms",
         "footer_instances": "N new · R rename · D delete · S start · X stop · T/P restart · F refresh · F3/F4 switch · C chat · M monitor",
         "footer_cache": "↑↓ select · Enter reuse · B bind · D delete · C clear all · R refresh",
-        "footer_update": "C check · U update · B update+build · R rebuild · PgUp/PgDn/↑↓ scroll log",
+        "footer_update": "C check · U update · B update+build · R rebuild · N notes · A auto-check · PgUp/PgDn log",
+        "footer_nav_menu": "↑↓ page · → enter · 1-8 jump · 0 update · ? help",
+        "footer_settings_cat": "↑↓ category · → content · ← nav",
+        "footer_system_cat": "↑↓ panel · → content · ← nav",
         "update_yes": "yes",
         "update_no": "no",
         "chat_no_blocks": "No foldable blocks in this chat slot",
         "chat_block_focus": "Block {index}/{total}: {block}",
         "field_ctx_size_hint": "Qwen4 only supports DCP2 with TP4 × PP1, FP8 KV, BLNHC and DFlash2/looped AR.",
-        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. JIT cache lives in Settings → JIT Cache (R refresh, B bind, U/Enter reuse, D delete, C clear). Update: 8 or 0.",
-        "help_source_update": "The update page calls ./update.sh with check, update and update+build actions and streams the log.",
-        "help_source_cache": "Settings → JIT Cache lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
+        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. JIT cache and Update live in System (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check).",
+        "help_source_update": "System → Update calls ./update.sh, auto-checks once at startup (A toggles), shows release notes before asking to update, and streams the log.",
+        "help_source_cache": "System → JIT Cache lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
     },
     "zh": {
         "nav_instances": "实例",
@@ -1096,7 +1134,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "cache_bind_hint": "把当前实例配置绑定到选中的缓存。",
         "cache_size_unknown": "未知",
         "update_title": "运行时更新",
-        "update_subtitle": "检查并执行 ./update.sh，查看 Git 状态，实时显示更新/构建日志",
+        "update_subtitle": "检查更新、查看更新说明并执行 ./update.sh",
         "update_check": "检查更新",
         "update_run": "更新",
         "update_run_build": "更新并构建",
@@ -1128,7 +1166,19 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_error": "检查更新失败：{error}",
         "update_busy": "已有更新任务在运行",
         "update_no_script": "仓库根目录中未找到 update.sh",
-        "update_hint": "C 检查 · U 更新 · B 更新并构建 · R 重新构建 · PgUp/PgDn 日志",
+        "update_hint": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · PgUp/PgDn 日志",
+        "update_notes_title": "v{version} 更新说明",
+        "update_notes_empty": "该版本未提供更新说明。",
+        "update_notes_unavailable": "暂无更新说明，请先检查更新。",
+        "update_notes_button": "更新说明",
+        "update_later": "稍后",
+        "update_install": "更新…",
+        "update_auto_on": "自动检查：开",
+        "update_auto_off": "自动检查：关",
+        "update_auto_toggle": "自动检查",
+        "update_auto_enabled": "已开启启动时自动检查更新",
+        "update_auto_disabled": "已关闭启动时自动检查更新",
+        "modal_hint_notes": "↑↓/PgUp/PgDn 滚动 · ←→/Tab 选按钮 · Enter 确认 · Esc 关闭",
         "field_optimization_level": "vLLM 优化级别（-O0..-O3）",
         "field_prefill_interval": "Prefill 调度间隔（步）",
         "field_spec_metrics": "逐请求投机解码指标",
@@ -1171,6 +1221,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "settings_cat_context": "上下文与并发",
         "settings_cat_steering": "激活引导",
         "settings_cat_cache": "JIT 缓存",
+        "settings_cat_update": "更新",
         "settings_model_hint": "选择模型后会显示该架构专属选项；属于 KV、并行等功能域的模型专属设置仍留在对应分类中，并用专属颜色高亮。",
         "settings_model_badge": "模型",
         "settings_model_locked": "请先选择模型",
@@ -1190,15 +1241,18 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "modal_step_hint": "点击 < > 或按 [ ] / < > 阶梯调整数值 · Enter 确认",
         "footer_instances": "N 新建 · R 重命名 · D 删除 · S 启动 · X 停止 · T/P 重启 · F 刷新 · F3/F4 切换 · C 对话 · M 监控",
         "footer_cache": "↑↓ 选择 · Enter 复用 · B 绑定 · D 删除 · C 清空全部 · R 刷新",
-        "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · PgUp/PgDn/↑↓ 滚动日志",
+        "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · PgUp/PgDn 日志",
+        "footer_nav_menu": "↑↓ 页面 · → 进入 · 1-8 跳转 · 0 更新 · ? 帮助",
+        "footer_settings_cat": "↑↓ 分类 · → 内容 · ← 导航",
+        "footer_system_cat": "↑↓ 面板 · → 内容 · ← 导航",
         "update_yes": "是",
         "update_no": "否",
         "chat_no_blocks": "当前对话窗口没有可折叠的块",
         "chat_block_focus": "块 {index}/{total}：{block}",
         "field_ctx_size_hint": "Qwen4 仅在 TP4 × PP1、FP8 KV、BLNHC 与 DFlash2/循环 AR 下支持 DCP2。",
-        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。JIT 缓存已并入 设置 → JIT 缓存（R 刷新、B 绑定、U/Enter 复用、D 删除、C 清空）。更新：8 或 0。",
-        "help_source_update": "更新页调用仓库里的 ./update.sh，支持检查、更新、更新并构建；日志会实时滚动。",
-        "help_source_cache": "设置 → JIT 缓存列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
+        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。JIT 缓存与更新都在系统页（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查）。",
+        "help_source_update": "系统 → 更新调用仓库里的 ./update.sh；启动时自动检查一次（A 可关闭），发现新版本先展示更新说明再询问是否更新，日志实时滚动。",
+        "help_source_cache": "系统 → JIT 缓存列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
     },
 }
 for _lang in ("en", "zh"):
@@ -2297,7 +2351,6 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("VLLM_KV_CACHE_LAYOUT", "field_kv_layout", "kv", "text"),
     FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "choice", ("", "2")),
     FieldSpec("ENABLE_PREFIX_CACHING", "field_prefix_cache", "kv", "toggle"),
-    FieldSpec("DISABLE_PREFIX_CACHING", "field_disable_prefix_cache", "kv", "toggle"),
     FieldSpec("DISABLE_HYBRID_KV_CACHE_MANAGER", "field_disable_hybrid_kv", "kv", "toggle"),
     FieldSpec("MESSAGE_TYPE", "field_message_type", "runtime", "choice", ("text-only", "text+image")),
     FieldSpec("ENABLE_YARN", "field_yarn", "context", "toggle"),
@@ -2535,6 +2588,7 @@ class UiState:
     thought_lines: int = 4
     auto_match_profile: bool = True
     auto_open_chat: bool = True
+    update_auto_check: bool = True
     live_metrics: bool = True
     temperature: float = 0.7
     max_tokens: int = 0
@@ -2561,6 +2615,7 @@ class UiState:
             state.thought_lines = 4
         state.auto_match_profile = bool(data.get("auto_match_profile", True))
         state.auto_open_chat = bool(data.get("auto_open_chat", True))
+        state.update_auto_check = bool(data.get("update_auto_check", True))
         state.live_metrics = bool(data.get("live_metrics", True))
         try:
             state.temperature = float(data.get("temperature", 0.7))
@@ -2587,6 +2642,7 @@ class UiState:
             "thought_lines": self.thought_lines,
             "auto_match_profile": self.auto_match_profile,
             "auto_open_chat": self.auto_open_chat,
+            "update_auto_check": self.update_auto_check,
             "live_metrics": self.live_metrics,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
@@ -2709,6 +2765,23 @@ class LauncherConfig:
             self.values.pop("DISABLE_CUSTOM_ALL_REDUCE", None)
             self.explicit.discard("DISABLE_CUSTOM_ALL_REDUCE")
             self.state_raw.pop("DISABLE_CUSTOM_ALL_REDUCE", None)
+        # Migrate the legacy inverse prefix-cache flag to the single canonical
+        # ENABLE_PREFIX_CACHING toggle so the UI never exposes two conflicting
+        # controls.
+        legacy_prefix = self.values.get("DISABLE_PREFIX_CACHING", "").strip()
+        if legacy_prefix:
+            prefix_disabled = legacy_prefix.lower() not in {"0", "false", "no", "off"}
+            if prefix_disabled or not self.values.get("ENABLE_PREFIX_CACHING", "").strip():
+                self.values["ENABLE_PREFIX_CACHING"] = "0" if prefix_disabled else "1"
+            self.explicit.add("ENABLE_PREFIX_CACHING")
+            self.values.pop("DISABLE_PREFIX_CACHING", None)
+            self.explicit.discard("DISABLE_PREFIX_CACHING")
+            self.state_raw.pop("DISABLE_PREFIX_CACHING", None)
+        base_prefix = self.base.get("DISABLE_PREFIX_CACHING", "").strip()
+        if base_prefix and not self.values.get("ENABLE_PREFIX_CACHING", "").strip():
+            if base_prefix.lower() not in {"0", "false", "no", "off"}:
+                self.values["ENABLE_PREFIX_CACHING"] = "0"
+                self.explicit.add("ENABLE_PREFIX_CACHING")
         self.scan_profiles()
 
     def scan_profiles(self) -> None:
@@ -3460,6 +3533,9 @@ class UpdateManager:
             "error": "",
             "checked_at": 0.0,
             "script": self.script.is_file(),
+            "release_name": "",
+            "release_notes": "",
+            "release_url": "",
         }
         if (self.root / ".git").exists():
             status["mode"] = "git"
@@ -3561,6 +3637,8 @@ class UpdateManager:
             merged["available"] = bool(merged.get("available"))
             merged["can_update"] = bool(merged.get("can_update"))
             merged["dirty"] = bool(merged.get("dirty"))
+            for key in ("release_name", "release_notes", "release_url"):
+                merged[key] = str(merged.get(key) or "")
             with self._lock:
                 self.status = merged
         except (OSError, subprocess.SubprocessError) as exc:
