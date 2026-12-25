@@ -175,6 +175,19 @@ RUN --mount=type=bind,from=marlin-sources,source=/vllm.tar.gz,target=/vllm.tar.g
     python3 -c 'from vllm_sm75_marlin import nvfp4_moe_gemm'; \
     rm -rf "$work"
 
+# DSpine2 draft executor for the Qwen4 b8 checkpoint on SM75.
+RUN --mount=type=bind,source=docker/sm75/qwen4/dspine2,target=/dspine2 \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /dspine2/runtime.patch; \
+    draft="$site/vllm/models/qwen4_exp/nvidia/dspine2"; \
+    install -d "$draft"; \
+    install -m 0644 /dspine2/checkpoint.py /dspine2/config.py /dspine2/kernels.py \
+        /dspine2/model.py /dspine2/worker.py "$draft/"; \
+    install -m 0644 /dspine2/registry.py "$site/vllm/model_executor/models/qwen4_dspine2.py"; \
+    install -m 0644 /dspine2/LICENSE /usr/share/doc/vllm-sm75/tencent-dspine-LICENSE; \
+    python3 -m compileall -q "$draft"
+
 # Muse-Glimmer 1.5 uses the post8 v0.34 runtime. Keep its weight and KV
 # extensions in the default image so Muse does not require the Nemo nightly.
 RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \

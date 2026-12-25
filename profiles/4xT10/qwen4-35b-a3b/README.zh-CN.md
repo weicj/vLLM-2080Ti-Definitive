@@ -30,4 +30,4 @@
 
 850K 单路档在预热后测了一轮 102,400 输入、512 输出，达到 5,787.38 / 338.05 tok/s。三档均通过图像问答和标称并发的合成续写。此前 v0.3.5 的 FP8 单路档还通过了 849,872 输入与 128 输出的满窗口测试。
 
-[DCP1](../../experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md) · [循环](../../experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
+[DCP1](../../experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md) · [循环](../../experimental/qwen4-35b-a3b-loop/README.zh-CN.md) · [DSpine2](../../experimental/qwen4-35b-a3b-dspine2/README.zh-CN.md)
