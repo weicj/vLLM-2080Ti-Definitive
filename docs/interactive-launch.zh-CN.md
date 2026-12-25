@@ -6,7 +6,7 @@
 
 1. 选择主模型权重和可选的 DFlash 草稿权重。
 2. 应用 Profile，选择 chat template，编辑运行参数。
-3. 选择 GPU 并设置 TP/PP 拓扑。Launcher 会检查 P2P，并显示 rank 布局。
+3. 选择 GPU，先选择 DP 大小（默认 1），再为每个 DP 副本选择 TP/PP 拓扑。Launcher 会检查 P2P，并显示 rank 布局。所选 GPU 数必须等于 `DP × TP × PP`：四卡在 DP1 下可选 TP1×PP4、TP2×PP2 或 TP4×PP1；选择 DP2 后只能选 TP1×PP2 或 TP2×PP1。
 4. 选择启动模式。已验证 Profile 默认使用 `fast`，另外提供 `normal`、`safe` 和 `aggressive`。
 5. 设置 API 端口。
 6. 选择 `local only` 或 `local + LAN`。LAN 模式默认启用浏览器 CORS 和 Private Network Access 预检。
@@ -14,7 +14,7 @@
 8. 启动服务。Launcher 等待 `/health`，发送 smoke 请求，并输出 API 地址和日志路径。
 9. 停止 Launcher 记录的服务。
 
-Profile manager 将路线参数和部署参数分开。Profile 负责模型类型、权重类型、KV 精度、上下文、批次和投机解码。GPU、端口、模型路径、模板、reasoning 默认值和服务范围由 Launcher 管理。
+Profile manager 将路线参数和部署参数分开。Profile 负责模型类型、权重类型、KV 精度、上下文、批次和投机解码。GPU、DP/TP/PP 拓扑、端口、模型路径、模板、reasoning 默认值和服务范围由 Launcher 管理。
 
 ## 运行参数
 

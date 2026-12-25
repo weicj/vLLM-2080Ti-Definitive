@@ -995,6 +995,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   SERVICE_SCOPE
   API_ALLOWED_ORIGINS
   GPU_DEVICES
+  DP_SIZE
   TP_SIZE
   PP_SIZE
   CHAT_TEMPLATE_FILE
@@ -1639,9 +1640,10 @@ load_manager_state() {
 }
 
 save_manager_state() {
-  local saved_tp_size=${TP_SIZE:-} saved_pp_size=${PP_SIZE:-}
+  local saved_dp_size=${DP_SIZE:-} saved_tp_size=${TP_SIZE:-} saved_pp_size=${PP_SIZE:-}
   if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
     # Other profiles should fall back to the selected GPU count after a restart.
+    saved_dp_size=""
     saved_tp_size=""
     saved_pp_size=""
   fi
@@ -1656,6 +1658,7 @@ save_manager_state() {
     printf 'MODEL_VARIANT=%q\n' "${MODEL_VARIANT:-}"
     printf 'SERVED_NAME=%q\n' "${SERVED_NAME:-}"
     printf 'GPU_DEVICES=%q\n' "${GPU_DEVICES:-}"
+    printf 'DP_SIZE=%q\n' "$saved_dp_size"
     printf 'TP_SIZE=%q\n' "$saved_tp_size"
     printf 'PP_SIZE=%q\n' "$saved_pp_size"
     printf 'QUANTIZATION=%q\n' "${QUANTIZATION:-}"
@@ -2282,13 +2285,16 @@ PY
 format_tp_rank_groups() {
   local devices=${1:-}
   local tp_size=${2:-1}
+  local dp_size=${3:-1}
   local -a parts=()
-  local index group_index=0 pp_count group="" output=""
+  local index group_index=0 per_dp_count pp_count dp_index pp_index
+  local group="" output="" label
 
-  [[ "$tp_size" =~ ^[1-9][0-9]*$ ]] || return 1
+  [[ "$tp_size" =~ ^[1-9][0-9]*$ && "$dp_size" =~ ^[1-9][0-9]*$ ]] || return 1
   IFS=',' read -r -a parts <<< "${devices// /}"
-  ((${#parts[@]} > 0 && ${#parts[@]} % tp_size == 0)) || return 1
-  pp_count=$((${#parts[@]} / tp_size))
+  ((${#parts[@]} > 0 && ${#parts[@]} % (dp_size * tp_size) == 0)) || return 1
+  per_dp_count=$((${#parts[@]} / dp_size))
+  pp_count=$((per_dp_count / tp_size))
 
   for index in "${!parts[@]}"; do
     if [[ -n "$group" ]]; then
@@ -2298,7 +2304,16 @@ format_tp_rank_groups() {
     fi
     if (( (index + 1) % tp_size == 0 )); then
       [[ -n "$output" ]] && output+="  "
-      if (( pp_count > 1 )); then
+      if (( dp_size > 1 )); then
+        dp_index=$((group_index / pp_count))
+        pp_index=$((group_index % pp_count))
+        if (( pp_count > 1 )); then
+          label="DP${dp_index} PP${pp_index}"
+        else
+          label="DP${dp_index}"
+        fi
+        output+="${label}(TP${tp_size})=[$group]"
+      elif (( pp_count > 1 )); then
         output+="PP${group_index}(TP${tp_size})=[$group]"
       else
         output+="TP0=[$group]"
@@ -2310,6 +2325,29 @@ format_tp_rank_groups() {
   printf '%s\n' "$output"
 }
 
+list_dp_sizes_for_gpu_count() {
+  local count=$1 dp
+
+  [[ "$count" =~ ^[1-9][0-9]*$ ]] || return 1
+  for ((dp = 1; dp <= count; dp++)); do
+    (( count % dp == 0 )) || continue
+    printf '%s\n' "$dp"
+  done
+}
+
+list_tp_pp_layout_options() {
+  local count=$1 dp_size=${2:-1} per_replica tp pp
+
+  [[ "$count" =~ ^[1-9][0-9]*$ && "$dp_size" =~ ^[1-9][0-9]*$ ]] || return 1
+  (( count % dp_size == 0 )) || return 1
+  per_replica=$((count / dp_size))
+  for ((tp = 1; tp <= per_replica; tp++)); do
+    (( per_replica % tp == 0 )) || continue
+    pp=$((per_replica / tp))
+    printf 'TP%s x PP%s\n' "$tp" "$pp"
+  done
+}
+
 is_on_sm75_gpu_set() {
   nvidia-smi --id="$GPU_DEVICES" --query-gpu=compute_cap --format=csv,noheader |
     awk '$1 != "7.5" { unsupported = 1 } END { exit (!NR || unsupported) }'
@@ -2319,10 +2357,12 @@ recommend_gpu_rank_order() {
   local devices=$1
   local tp_size=$2
   local pp_size=$3
+  local dp_size=${4:-1}
   local helper="$MANAGER_ROOT/tools/recommend_gpu_topology.py"
 
   [[ -f "$helper" ]] || return 1
-  python3 "$helper" --devices "$devices" --tp-size "$tp_size" --pp-size "$pp_size"
+  python3 "$helper" --devices "$devices" --tp-size "$tp_size" \
+    --pp-size "$pp_size" --dp-size "$dp_size"
 }
 
 model_history_file() {
@@ -2397,30 +2437,56 @@ select_model_path() {
   printf '%s\n' "$selected"
 }
 
-select_tp_pp_layout() {
+select_dp_layout() {
   local devices=$1
-  local count tp pp option selected default=""
+  local count dp option selected default=""
   local -a options=()
 
   count=$(gpu_device_count "$devices")
   (( count > 0 )) || return 1
-  for ((tp = 1; tp <= count; tp++)); do
-    (( count % tp == 0 )) || continue
-    pp=$((count / tp))
-    option="TP${tp} x PP${pp}"
+  while IFS= read -r dp; do
+    [[ -n "$dp" ]] || continue
+    option="DP${dp}"
     options+=("$option")
-    if [[ "${TP_SIZE:-}" == "$tp" && "${PP_SIZE:-1}" == "$pp" ]]; then
+    if [[ "${DP_SIZE:-1}" == "$dp" ]]; then
       default=$option
     fi
+  done < <(list_dp_sizes_for_gpu_count "$count")
+  ((${#options[@]} > 0)) || return 1
+  default=${default:-DP1}
+  selected=$(menu_select "DP size" "$default" "${options[@]}") || return 1
+  [[ "$selected" =~ ^DP([0-9]+)$ ]] || return 1
+  DP_SIZE=${BASH_REMATCH[1]}
+}
+
+select_tp_pp_layout() {
+  local devices=$1
+  local dp_size=${DP_SIZE:-1}
+  local count per_replica option selected default=""
+  local -a options=()
+
+  count=$(gpu_device_count "$devices")
+  (( count > 0 )) || return 1
+  [[ "$dp_size" =~ ^[1-9][0-9]*$ ]] || return 1
+  (( count % dp_size == 0 )) || {
+    echo "ERROR: selected GPU count ($count) is not divisible by DP size ($dp_size)." >&2
+    return 1
+  }
+  per_replica=$((count / dp_size))
+  mapfile -t options < <(list_tp_pp_layout_options "$count" "$dp_size")
+  ((${#options[@]} > 0)) || return 1
+  for option in "${options[@]}"; do
+    if [[ "$option" == "TP${TP_SIZE:-} x PP${PP_SIZE:-1}" ]]; then
+      default=$option
+      break
+    fi
   done
-  default=${default:-"TP${count} x PP1"}
+  default=${default:-"TP${per_replica} x PP1"}
   selected=$(menu_select "TP / PP layout" "$default" "${options[@]}") || return 1
   [[ "$selected" =~ ^TP([0-9]+)[[:space:]]x[[:space:]]PP([0-9]+)$ ]] || return 1
 
-  tp=${BASH_REMATCH[1]}
-  pp=${BASH_REMATCH[2]}
-  TP_SIZE=$tp
-  PP_SIZE=$pp
+  TP_SIZE=${BASH_REMATCH[1]}
+  PP_SIZE=${BASH_REMATCH[2]}
 }
 
 confirm_gpu_rank_order() {
@@ -2429,7 +2495,7 @@ confirm_gpu_rank_order() {
 
   recommended_devices=$selected_devices
   topology_summary="Topology probe unavailable; preserving the selected order."
-  if recommendation=$(recommend_gpu_rank_order "$selected_devices" "$TP_SIZE" "$PP_SIZE" 2>&1); then
+  if recommendation=$(recommend_gpu_rank_order "$selected_devices" "$TP_SIZE" "$PP_SIZE" "${DP_SIZE:-1}" 2>&1); then
     recommended_devices=$(json_config_field "$recommendation" ordered_devices 2>/dev/null || true)
     topology_summary=$(json_config_field "$recommendation" summary 2>/dev/null || true)
     if ! gpu_device_order_matches_selection "$selected_devices" "$recommended_devices"; then
@@ -2453,7 +2519,7 @@ confirm_gpu_rank_order() {
         echo "GPU rank recommendation"
         echo
         echo "Selected GPUs:    $selected_devices"
-        echo "Parallel layout:  TP${TP_SIZE} x PP${PP_SIZE}"
+        echo "Parallel layout:  DP${DP_SIZE:-1} x TP${TP_SIZE} x PP${PP_SIZE}"
         echo "Recommended rank: $recommended_devices"
         echo
         printf '%s\n' "$topology_summary"
@@ -2482,8 +2548,11 @@ configure_gpu_parallel_layout() {
       echo "ERROR: This Muse TP2 x PP2 profile requires four GPUs." >&2
       return 1
     fi
-    local TP_SIZE=2 PP_SIZE=2
+    DP_SIZE=1
+    TP_SIZE=2
+    PP_SIZE=2
   else
+    select_dp_layout "$selected_devices" || return 1
     select_tp_pp_layout "$selected_devices" || return 1
   fi
   confirm_gpu_rank_order "$selected_devices" || return 1
@@ -3155,8 +3224,9 @@ Main menu:
   1. Model weights: choose the target checkpoint and optional DFlash draft.
   2. Profile: choose a profile directory, apply .env route presets, select a
      chat-template preset, and edit the filled runtime parameters.
-  3. GPU / TP / PP selection: choose target GPUs, select a valid TP x PP
-     layout, then accept or edit the topology-aware rank recommendation.
+  3. GPU / DP / TP / PP selection: choose target GPUs, select the DP size
+     (default 1), select a valid TP x PP layout for each DP replica, then
+     accept or edit the topology-aware rank recommendation.
   4. Launch mode: safe, normal, fast, or aggressive.
   5. Port: default 8000.
   6. Service scope: local only or local + LAN.
@@ -3391,7 +3461,7 @@ select_gpu_devices_menu() {
         banner
         echo "GPU selection"
         echo
-        echo "Space toggles a target GPU. C clears all. Enter continues to TP / PP selection."
+        echo "Space toggles a target GPU. C clears all. Enter continues to DP / TP / PP selection."
         echo
         gpu_option_lines=()
       for i in "${!rows[@]}"; do
@@ -5525,6 +5595,9 @@ build_args() {
     --max-num-seqs "$MAX_NUM_SEQS"
     --max-num-batched-tokens "$MAX_BATCHED_TOKENS"
   )
+  if [[ "${DP_SIZE:-1}" != "1" ]]; then
+    VLLM_ARGS+=(--data-parallel-size "$DP_SIZE")
+  fi
 
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then
     VLLM_ARGS+=(--tokenizer-mode mistral --config-format mistral --load-format mistral
@@ -5587,7 +5660,7 @@ build_args() {
           "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
           "$(effective_speculative_method)" == dflash ]] &&
         is_on_sm75_gpu_set &&
-        recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" >/dev/null 2>&1; then
+        recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1; then
       QWEN4_SM75_TUNING=1
       VLLM_ARGS+=(--enable-hc-sp)
     fi
@@ -6086,8 +6159,8 @@ run_compile_prewarm() {
     echo "Model: $MODEL_DIR"
     echo "Mode: $MODE"
     echo "GPU devices: ${GPU_DEVICES:-}"
-    echo "Parallel layout: TP${TP_SIZE:-1} x PP${PP_SIZE:-1}"
-    echo "TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-}" "${TP_SIZE:-1}" || true)"
+    echo "Parallel layout: DP${DP_SIZE:-1} x TP${TP_SIZE:-1} x PP${PP_SIZE:-1}"
+    echo "DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-}" "${TP_SIZE:-1}" "${DP_SIZE:-1}" || true)"
     echo "Command: $(server_command_summary)"
     echo "============================================================"
   } > "$prewarm_log"
@@ -6495,12 +6568,21 @@ select_model_runtime_image() {
 
 launch_server() {
   mkdir -p "$LOG_DIR"
-  local safe_name log_file pid_file host_arg url_host
+  local safe_name log_file pid_file host_arg url_host gpu_count divisor
   if [[ -z "${SERVED_NAME:-}" ]]; then
     SERVED_NAME=$(basename "$MODEL_DIR")
   fi
   GPU_DEVICES=${GPU_DEVICES:-$(detect_default_gpu_devices)}
-  TP_SIZE=${TP_SIZE:-$(gpu_device_count "$GPU_DEVICES")}
+  DP_SIZE=${DP_SIZE:-1}
+  if [[ -z "${TP_SIZE:-}" ]]; then
+    gpu_count=$(gpu_device_count "$GPU_DEVICES")
+    divisor=$((DP_SIZE * ${PP_SIZE:-1}))
+    if (( divisor > 0 && gpu_count % divisor == 0 )); then
+      TP_SIZE=$((gpu_count / divisor))
+    else
+      TP_SIZE=$gpu_count
+    fi
+  fi
   select_model_runtime_image
   if [[ -z "${SERVED_NAME:-}" || "$SERVED_NAME" == "." || "$SERVED_NAME" == "/" ]]; then
     echo "ERROR: Served model name is empty. Set SERVED_NAME or choose a valid checkpoint directory." >&2
@@ -6564,8 +6646,8 @@ launch_server() {
     echo "Profile: ${PROFILE:-manual}"
     echo "Mode: $MODE"
     echo "GPU devices: ${GPU_DEVICES:-}"
-    echo "Parallel layout: TP${TP_SIZE:-1} x PP${PP_SIZE:-1}"
-    echo "TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-}" "${TP_SIZE:-1}" || true)"
+    echo "Parallel layout: DP${DP_SIZE:-1} x TP${TP_SIZE:-1} x PP${PP_SIZE:-1}"
+    echo "DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-}" "${TP_SIZE:-1}" "${DP_SIZE:-1}" || true)"
     echo "Port: $PORT"
     echo "Scope: $SERVICE_SCOPE"
     echo "MTP graph policy: $(spec_graph_policy_label)"
@@ -6932,6 +7014,25 @@ raise SystemExit(not config.get("text_config", config).get("ple_layer_ids"))
 PY_CONFIG
 }
 
+validate_parallel_layout() {
+  local gpu_devices=$1
+  local dp_size=$2
+  local tp_size=$3
+  local pp_size=$4
+  local selected_gpu_count
+
+  if [[ ! "$dp_size" =~ ^[1-9][0-9]*$ || ! "$tp_size" =~ ^[1-9][0-9]*$ ||
+        ! "$pp_size" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: DP_SIZE, TP_SIZE and PP_SIZE must be positive integers." >&2
+    return 1
+  fi
+  selected_gpu_count=$(gpu_device_count "$gpu_devices")
+  if (( selected_gpu_count != dp_size * tp_size * pp_size )); then
+    echo "ERROR: selected GPU count ($selected_gpu_count) must equal DP_SIZE x TP_SIZE x PP_SIZE ($dp_size x $tp_size x $pp_size)." >&2
+    return 1
+  fi
+}
+
 prepare_runtime_defaults() {
   if [[ -z "${MODEL_DIR:-}" ]]; then
     echo "ERROR: MODEL_DIR is required. Choose item 1 first." >&2
@@ -6959,16 +7060,19 @@ prepare_runtime_defaults() {
   SERVED_NAME=${SERVED_NAME:-$(basename "$MODEL_DIR")}
   TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
   GPU_DEVICES=${GPU_DEVICES:-$(detect_default_gpu_devices)}
+  DP_SIZE=${DP_SIZE:-1}
   if [[ -n "${MUSE_PARALLEL:-}" ]]; then
     if [[ "$MODEL_FAMILY" != muse_glimmer || "$MUSE_PARALLEL" != tp2pp2 ]]; then
       die "MUSE_PARALLEL must be tp2pp2 for Muse-Glimmer."
       return 1
     fi
-    if { config_key_has_explicit_value TP_SIZE && [[ "$TP_SIZE" != 2 ]]; } ||
+    if { config_key_has_explicit_value DP_SIZE && [[ "$DP_SIZE" != 1 ]]; } ||
+       { config_key_has_explicit_value TP_SIZE && [[ "$TP_SIZE" != 2 ]]; } ||
        { config_key_has_explicit_value PP_SIZE && [[ "$PP_SIZE" != 2 ]]; }; then
-      die "This Muse profile requires TP_SIZE=2 and PP_SIZE=2."
+      die "This Muse profile requires DP_SIZE=1, TP_SIZE=2 and PP_SIZE=2."
       return 1
     fi
+    DP_SIZE=1
     TP_SIZE=2
     PP_SIZE=2
   fi
@@ -6988,7 +7092,26 @@ prepare_runtime_defaults() {
       *) die "NEMO_PARALLEL must be tp4 or pp4"; return 1 ;;
     esac
   fi
-  TP_SIZE=${TP_SIZE:-$(gpu_device_count "$GPU_DEVICES")}
+  local effective_dp_size=${DP_SIZE:-1} effective_pp_size=${PP_SIZE:-1}
+  local selected_gpu_count
+  if [[ ! "$effective_dp_size" =~ ^[1-9][0-9]*$ || ! "$effective_pp_size" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: DP_SIZE, TP_SIZE and PP_SIZE must be positive integers." >&2
+    return 1
+  fi
+  DP_SIZE=$effective_dp_size
+  selected_gpu_count=$(gpu_device_count "$GPU_DEVICES")
+  if [[ -z "${TP_SIZE:-}" ]]; then
+    if (( selected_gpu_count % (effective_dp_size * effective_pp_size) == 0 )); then
+      TP_SIZE=$((selected_gpu_count / (effective_dp_size * effective_pp_size)))
+    else
+      TP_SIZE=$selected_gpu_count
+    fi
+  fi
+  if [[ ! "$TP_SIZE" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: DP_SIZE, TP_SIZE and PP_SIZE must be positive integers." >&2
+    return 1
+  fi
+  validate_parallel_layout "$GPU_DEVICES" "$effective_dp_size" "$TP_SIZE" "$effective_pp_size" || return 1
   if [[ "$MODEL_FAMILY" != deepseek_v41 ]]; then
     QUANTIZATION=${QUANTIZATION:-$(guess_quantization "$MODEL_DIR")}
   fi
@@ -7006,17 +7129,6 @@ prepare_runtime_defaults() {
   MTP_K=${MTP_K:-0}
   SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=${SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:-0}
   SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION=${SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:-0}
-  local selected_gpu_count effective_pp_size
-  effective_pp_size=${PP_SIZE:-1}
-  if [[ ! "$TP_SIZE" =~ ^[1-9][0-9]*$ || ! "$effective_pp_size" =~ ^[1-9][0-9]*$ ]]; then
-    echo "ERROR: TP_SIZE and PP_SIZE must be positive integers." >&2
-    return 1
-  fi
-  selected_gpu_count=$(gpu_device_count "$GPU_DEVICES")
-  if (( selected_gpu_count != TP_SIZE * effective_pp_size )); then
-    echo "ERROR: selected GPU count ($selected_gpu_count) must equal TP_SIZE x PP_SIZE ($TP_SIZE x $effective_pp_size)." >&2
-    return 1
-  fi
   if ! gpu_device_order_matches_selection "$GPU_DEVICES" "$GPU_DEVICES"; then
     echo "ERROR: GPU_DEVICES must contain unique numeric GPU indices." >&2
     return 1
@@ -7208,8 +7320,8 @@ Launch summary:
   SM75 prefer Humming: $({ qwen_sm75_prefers_humming || muse_nvfp4_humming_selected; } && printf enabled || printf disabled)
   W/A type:             $(guess_precision_scheme "$MODEL_DIR" "${QUANTIZATION:-}")
   GPU devices:          ${GPU_DEVICES:-$(detect_default_gpu_devices)}
-  Parallel layout:      TP${TP_SIZE} x PP${PP_SIZE:-1}
-  TP/PP rank layout:    $(format_tp_rank_groups "${GPU_DEVICES:-$(detect_default_gpu_devices)}" "$TP_SIZE")
+  Parallel layout:      DP${DP_SIZE:-1} x TP${TP_SIZE} x PP${PP_SIZE:-1}
+  DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-$(detect_default_gpu_devices)}" "$TP_SIZE" "${DP_SIZE:-1}")
   KV precision:         ${KV_CACHE_DTYPE:-fp16}
   KV page layout:       ${kv_layout:-auto}${DECODE_CONTEXT_PARALLEL_SIZE:+ (DCP=${DECODE_CONTEXT_PARALLEL_SIZE})}
   TQ diagnostics:       $(current_tq_diagnostics_label)
@@ -7316,21 +7428,30 @@ render_main_menu_item() {
 
 main_menu_item_text() {
   local idx=$1
-  local gpu_devices tp_size pp_size
+  local gpu_devices dp_size tp_size pp_size
 
   case "$idx" in
     1) printf '1. Target model:     %s' "$(menu_value "${MODEL_DIR:-}")" ;;
     2) printf '2. Profile:          %s' "$(current_profile_label)" ;;
     3)
       gpu_devices=${GPU_DEVICES:-$(detect_default_gpu_devices)}
-      tp_size=${TP_SIZE:-$(gpu_device_count "$gpu_devices")}
+      dp_size=${DP_SIZE:-1}
       pp_size=${PP_SIZE:-1}
+      if [[ -n "${TP_SIZE:-}" ]]; then
+        tp_size=$TP_SIZE
+      else
+        tp_size=$(gpu_device_count "$gpu_devices")
+        if (( dp_size > 0 && pp_size > 0 && tp_size % (dp_size * pp_size) == 0 )); then
+          tp_size=$((tp_size / (dp_size * pp_size)))
+        fi
+      fi
       if [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
+        dp_size=1
         tp_size=2
         pp_size=2
       fi
-      printf '3. GPU/TP/PP:       %s / TP%s x PP%s' \
-        "$(menu_value "$gpu_devices")" "$tp_size" "$pp_size"
+      printf '3. GPU/DP/TP/PP:    %s / DP%s TP%s x PP%s' \
+        "$(menu_value "$gpu_devices")" "$dp_size" "$tp_size" "$pp_size"
       ;;
     4) printf '4. Launch mode:      %s' "${MODE:-fast}" ;;
     5) printf '5. Port:             %s' "${PORT:-8000}" ;;

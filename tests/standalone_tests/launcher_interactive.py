@@ -412,6 +412,60 @@ save_manager_state
         )
         self.assertEqual(result.stdout.strip(), "PP0(TP2)=[1,5]  PP1(TP2)=[6,7]")
 
+    def test_rank_layout_labels_dp_replicas(self):
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source ./launcher.sh; format_tp_rank_groups "0,1,2,3" 2 2',
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(result.stdout.strip(), "DP0(TP2)=[0,1]  DP1(TP2)=[2,3]")
+
+    def test_rank_layout_labels_dp_and_pp_replicas(self):
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source ./launcher.sh; format_tp_rank_groups "0,1,2,3" 1 2',
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(
+            result.stdout.strip(),
+            "DP0 PP0(TP1)=[0]  DP0 PP1(TP1)=[1]  "
+            "DP1 PP0(TP1)=[2]  DP1 PP1(TP1)=[3]",
+        )
+
+    def test_topology_recommendation_groups_dp_replicas(self):
+        names = [f"GPU{index}" for index in range(4)]
+        links = {
+            left: {right: "X" if left == right else "PHB" for right in names}
+            for left in names
+        }
+        p2p = {
+            left: {right: "OK" if left == right else "CNS" for right in names}
+            for left in names
+        }
+        for left, right in (("GPU0", "GPU1"), ("GPU2", "GPU3")):
+            links[left][right] = links[right][left] = "PIX"
+            p2p[left][right] = p2p[right][left] = "OK"
+        result = topology.recommend(
+            ["0", "1", "2", "3"], 2, links, p2p, pp_size=1, dp_size=2
+        )
+        self.assertEqual(result["ordered_devices"], "0,1,2,3")
+        self.assertIn("DP0(TP2)=[0,1]", result["summary"])
+        self.assertIn("DP1(TP2)=[2,3]", result["summary"])
+        with self.assertRaisesRegex(ValueError, "DP size times TP size times PP size"):
+            topology.recommend(["0", "1", "2", "3"], 2, links, p2p, 2, 2)
+
     def test_pipeline_stages_align_corresponding_tp_ranks(self):
         names = [f"GPU{index}" for index in range(4)]
         links = {

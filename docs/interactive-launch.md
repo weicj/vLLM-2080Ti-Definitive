@@ -6,7 +6,7 @@ Run `./launcher.sh` from the repository root. The menu keeps the current runtime
 
 1. Choose target model weights and the optional DFlash draft checkpoint.
 2. Apply a profile, select a chat template, and edit runtime parameters.
-3. Select GPU devices and choose the TP/PP topology. The launcher checks peer access and shows the rank layout.
+3. Select GPU devices, choose the DP size (default 1), then choose the TP/PP topology for each DP replica. The launcher checks peer access and shows the rank layout. The selected GPU count must equal `DP × TP × PP`; for four GPUs, DP1 allows TP1×PP4, TP2×PP2 or TP4×PP1, while DP2 allows only TP1×PP2 or TP2×PP1.
 4. Select a launch mode. `fast` is the default for validated profiles. `normal`, `safe`, and `aggressive` provide the other runtime policies.
 5. Set the API port.
 6. Choose `local only` or `local + LAN`. LAN mode enables browser CORS and Private Network Access preflights by default.
@@ -14,7 +14,7 @@ Run `./launcher.sh` from the repository root. The menu keeps the current runtime
 8. Start the service. The launcher waits for `/health`, sends a smoke request, and prints the API address and log path.
 9. Stop a service recorded by the launcher.
 
-The profile manager separates route fields from deployment settings. Profiles provide model family, weight type, KV precision, context, batching and speculative decoding. GPU selection, ports, model paths, templates, reasoning defaults and service scope stay in the launcher.
+The profile manager separates route fields from deployment settings. Profiles provide model family, weight type, KV precision, context, batching and speculative decoding. GPU selection, DP/TP/PP topology, ports, model paths, templates, reasoning defaults and service scope stay in the launcher.
 
 ## Runtime parameters
 

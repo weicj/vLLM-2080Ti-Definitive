@@ -655,4 +655,121 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Bulk editor prefill interval"
 )
 
+(
+  gpu_device_count() { printf '4\n'; }
+  assert_eq $'1\n2\n4' "$(list_dp_sizes_for_gpu_count 4)" "DP size options for 4 GPUs"
+  assert_eq $'TP1 x PP4\nTP2 x PP2\nTP4 x PP1' \
+    "$(list_tp_pp_layout_options 4 1)" "DP1 TP/PP layout options for 4 GPUs"
+  assert_eq $'TP1 x PP2\nTP2 x PP1' \
+    "$(list_tp_pp_layout_options 4 2)" "DP2 TP/PP layout options for 4 GPUs"
+  assert_eq "" "$(list_tp_pp_layout_options 4 3 || true)" \
+    "DP size must divide the selected GPU count"
+
+  validate_parallel_layout "0,1,2,3" 1 4 1
+  validate_parallel_layout "0,1,2,3" 1 2 2
+  validate_parallel_layout "0,1,2,3" 2 2 1
+  validate_parallel_layout "0,1,2,3" 2 1 2
+  validate_parallel_layout "0,1,2,3" 4 1 1
+  if validate_parallel_layout "0,1,2,3" 2 2 2 2>/dev/null ||
+     validate_parallel_layout "0,1,2,3" 0 2 2 2>/dev/null; then
+    echo "invalid DP/TP/PP layout unexpectedly accepted" >&2
+    exit 1
+  fi
+)
+
+(
+  gpu_device_count() { printf '4\n'; }
+  DP_SIZE=1
+  TP_SIZE=4
+  PP_SIZE=1
+  menu_select() {
+    local label=$1 default=$2 joined="" option
+    shift 2
+    for option in "$@"; do
+      joined+="${joined:+|}$option"
+    done
+    case "$label" in
+      "DP size")
+        [[ "$default" == DP1 ]] || { echo "DP selector default: $default" >&2; return 1; }
+        [[ "$joined" == "DP1|DP2|DP4" ]] || { echo "DP selector options: $joined" >&2; return 1; }
+        printf 'DP2\n'
+        ;;
+      "TP / PP layout")
+        [[ "$default" == "TP2 x PP1" ]] || { echo "DP2 TP/PP default: $default" >&2; return 1; }
+        [[ "$joined" == "TP1 x PP2|TP2 x PP1" ]] || { echo "DP2 TP/PP options: $joined" >&2; return 1; }
+        printf 'TP2 x PP1\n'
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  confirm_gpu_rank_order() {
+    assert_eq "DP2 TP2 x PP1" "DP${DP_SIZE} TP${TP_SIZE} x PP${PP_SIZE}" \
+      "confirm rank order sees DP selection"
+    return 0
+  }
+  configure_gpu_parallel_layout "0,1,2,3"
+  assert_eq 2 "$DP_SIZE" "interactive DP selection"
+  assert_eq 2 "$TP_SIZE" "interactive DP2 TP selection"
+  assert_eq 1 "$PP_SIZE" "interactive DP2 PP selection"
+  assert_eq "3. GPU/DP/TP/PP:    0,1,2,3 / DP2 TP2 x PP1" \
+    "$(GPU_DEVICES=0,1,2,3 main_menu_item_text 3)" "main menu DP layout label"
+)
+
+(
+  gpu_device_count() { printf '4\n'; }
+  MUSE_PARALLEL=tp2pp2
+  DP_SIZE=2
+  confirm_gpu_rank_order() {
+    assert_eq "DP1 TP2 x PP2" "DP${DP_SIZE} TP${TP_SIZE} x PP${PP_SIZE}" \
+      "Muse keeps DP1"
+    return 0
+  }
+  configure_gpu_parallel_layout "0,1,2,3"
+  assert_eq 1 "$DP_SIZE" "Muse pipeline layout uses DP1"
+)
+
+(
+  state_dir=$(mktemp -d)
+  trap 'rm -rf "$state_dir"' EXIT
+  LOG_DIR=$state_dir
+  STATE_FILE=$state_dir/start-manager.state
+  GPU_DEVICES=0,1,2,3
+  DP_SIZE=2
+  TP_SIZE=2
+  PP_SIZE=1
+  save_manager_state
+  grep -Fxq 'DP_SIZE=2' "$STATE_FILE"
+  unset DP_SIZE TP_SIZE PP_SIZE
+  load_manager_state
+  assert_eq 2 "$DP_SIZE" "DP restored from manager state"
+  assert_eq 2 "$TP_SIZE" "TP restored from manager state"
+  assert_eq 1 "$PP_SIZE" "PP restored from manager state"
+)
+
+(
+  MODEL_DIR=/tmp/test-model
+  SERVED_NAME=test-model
+  PORT=18000
+  GPU_UTIL=0.9
+  MAX_MODEL_LEN=4096
+  MAX_BATCHED_TOKENS=512
+  MODE=fast
+  MODEL_FAMILY=qwen
+  SPECULATIVE_MODEL=/models/dflash-draft
+  GENERATION_CONFIG=auto
+  TP_SIZE=2
+  PP_SIZE=1
+  DP_SIZE=1
+  VLLM_ARGS=()
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  ! grep -Fxq -- '--data-parallel-size' <<<"$args"
+
+  DP_SIZE=2
+  VLLM_ARGS=()
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--data-parallel-size' <<<"$args" | grep -Fxq '2'
+)
+
 echo "launcher_profile_schema_ok"
