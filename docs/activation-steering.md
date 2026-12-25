@@ -41,10 +41,10 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 | `activation_steering` | Name of a vector loaded in the startup registry. Required to enable steering. |
 | `activation_steering_scale` | Optional finite float, default `1.0`. `0` disables steering for the request. |
 
-Default behavior is off: requests without `activation_steering` are unchanged.
-An unknown vector, a missing registry, a non-finite scale, or a nonzero scale set without
-a vector is rejected during request validation (`VLLMValidationError` on the
-OpenAI-compatible endpoint).
+A scale of zero disables steering for the request without consulting the
+registry. A nonzero scale requires a known vector in a configured registry.
+Request validation rejects these errors and non-finite scales with
+`VLLMValidationError` on the OpenAI-compatible endpoint.
 
 The vLLM OpenAI chat, completion, and responses request schemas already forward
 `vllm_xargs` into `SamplingParams.extra_args`; no request-schema change is
@@ -95,7 +95,7 @@ toggled without editing environment variables:
 
 # Fitting capture (use an existing writable directory mounted via HF_HOME).
 HF_HOME=/path/to/steering-work ./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /path/to/steering-work/probe.json \
+  --activation-steering-vectors /path/to/steering-work/probe.npy \
   --activation-steering-capture /path/to/steering-work/residual ...
 ```
 
@@ -166,7 +166,7 @@ held-out prompts. It needs only Python and NumPy.
    `--harmless-txt`.
 2. Start the model with a dummy vector in the registry and capture enabled,
    either with `--activation-steering 1 --activation-steering-vectors
-   /path/to/vectors/probe.json --activation-steering-capture /path/capture`, or by exporting
+   /path/to/steering-work/probe.npy --activation-steering-capture /path/capture`, or by exporting
    `VLLM_ACTIVATION_STEERING_VECTORS` and
    `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`. Use an existing writable
    directory visible inside the container. For fitting, set
@@ -185,9 +185,19 @@ held-out prompts. It needs only Python and NumPy.
    per-layer directions, and write a runtime `.npy` vector:
 
 ```bash
+# Set HIDDEN_SIZE to the model's hidden size.
+mkdir -p /path/to/steering-work
+python3 - "${HIDDEN_SIZE:?}" /path/to/steering-work/probe.npy <<'PY_VECTOR'
+import sys
+import numpy as np
+
+probe = np.zeros(int(sys.argv[1]), dtype=np.float32)
+probe[0] = 1
+np.save(sys.argv[2], probe)
+PY_VECTOR
 python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
 HF_HOME=/path/to/steering-work ./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /path/to/steering-work/probe.json \
+  --activation-steering-vectors /path/to/steering-work/probe.npy \
   --activation-steering-capture /path/to/steering-work/residual \
   --set DISABLE_PREFIX_CACHING=1 ...
 python3 tools/fit_activation_steering.py collect \

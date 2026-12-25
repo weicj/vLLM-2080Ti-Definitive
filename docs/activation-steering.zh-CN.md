@@ -38,9 +38,9 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 | `activation_steering` | 启动注册表中已加载的向量名称；启用引导时必须提供。 |
 | `activation_steering_scale` | 可选有限浮点数，默认 `1.0`；`0` 表示该请求关闭引导。 |
 
-默认关闭：未提供 `activation_steering` 的请求行为不变。未知向量、未配置注册表、
-非有限缩放系数，或只设置非零缩放系数而未提供向量，都会在请求校验阶段被拒绝
-（OpenAI 兼容接口返回 `VLLMValidationError`）。
+缩放系数为零时，该请求关闭引导，无需查找注册表。非零系数要求提供已注册的向量名。
+非有限系数、缺少注册表或缺少有效向量都会在相应的请求校验中触发
+`VLLMValidationError`（OpenAI 兼容接口）。
 
 vLLM 的 OpenAI 兼容 chat、completion 和 responses 请求 schema 已经把
 `vllm_xargs` 传入 `SamplingParams.extra_args`，无需修改请求 schema。
@@ -87,7 +87,7 @@ Launcher 将 activation steering 作为高级参数提供，不需要手动编�
 
 # 拟合抓取（残差写到该前缀）。
 HF_HOME=/path/to/steering-work ./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /path/to/steering-work/probe.json \
+  --activation-steering-vectors /path/to/steering-work/probe.npy \
   --activation-steering-capture /path/to/steering-work/residual ...
 ```
 
@@ -144,7 +144,7 @@ prompt 集合，在每个层最后一个 prompt token 处计算两组残差均�
    `harmless_test`）。默认下载固定版本的 AdvBench 与 Alpaca 数据；也可以用
    `--harmful-csv`、`--harmless-txt` 指定本地文件。
 2. 启动模型时加载一个占位向量并开启抓取，可以使用
-   `--activation-steering 1 --activation-steering-vectors /path/to/vectors/probe.json
+   `--activation-steering 1 --activation-steering-vectors /path/to/steering-work/probe.npy
    --activation-steering-capture /path/capture`，也可以手动导出
    `VLLM_ACTIVATION_STEERING_VECTORS` 与
    `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`。捕获前缀的父目录需已存在，
@@ -160,9 +160,19 @@ prompt 集合，在每个层最后一个 prompt token 处计算两组残差均�
    可加载的 `.npy` 向量：
 
 ```bash
+# 将 HIDDEN_SIZE 设为模型隐藏层宽度。
+mkdir -p /path/to/steering-work
+python3 - "${HIDDEN_SIZE:?}" /path/to/steering-work/probe.npy <<'PY_VECTOR'
+import sys
+import numpy as np
+
+probe = np.zeros(int(sys.argv[1]), dtype=np.float32)
+probe[0] = 1
+np.save(sys.argv[2], probe)
+PY_VECTOR
 python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
 HF_HOME=/path/to/steering-work ./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /path/to/steering-work/probe.json \
+  --activation-steering-vectors /path/to/steering-work/probe.npy \
   --activation-steering-capture /path/to/steering-work/residual \
   --set DISABLE_PREFIX_CACHING=1 ...
 python3 tools/fit_activation_steering.py collect \
