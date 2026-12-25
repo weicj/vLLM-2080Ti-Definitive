@@ -207,6 +207,8 @@ def cmd_collect(args: argparse.Namespace) -> int:
         prompts = _read_set(sets_dir / f"{name}.jsonl")
         if args.limit:
             prompts = prompts[: args.limit]
+        if not prompts:
+            raise SystemExit(f"{name}: no prompts to collect")
         rows: list[np.ndarray] = []
         for index, prompt in enumerate(prompts):
             payload = {

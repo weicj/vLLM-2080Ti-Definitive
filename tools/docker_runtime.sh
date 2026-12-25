@@ -153,6 +153,7 @@ muse_nvfp4_humming_selected() {
 
 docker_server_options() {
   local draft file cache_dir gpu_uuids gpu uuid layout
+  local capture_dir= vectors_dir model_mount_mode=readonly
   local -a indices=() uuids=()
   docker_runtime_options || return 1
   muse_runtime_options
@@ -317,7 +318,22 @@ docker_server_options() {
     fi
   done
 
-  docker_runtime_mount "$MODEL_DIR" readonly || return 1
+  if [[ -n "${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
+    capture_dir=$(dirname -- "$VLLM_ACTIVATION_STEERING_CAPTURE")
+    if [[ "$capture_dir" == "$MODEL_DIR" ]]; then
+      model_mount_mode=
+    elif [[ -d "$capture_dir" ]]; then
+      docker_runtime_mount "$capture_dir" || return 1
+    fi
+  fi
+  docker_runtime_mount "$MODEL_DIR" "$model_mount_mode" || return 1
+  if [[ -f "${VLLM_ACTIVATION_STEERING_VECTORS:-}" ]]; then
+    vectors_dir=$(dirname -- "$VLLM_ACTIVATION_STEERING_VECTORS")
+    if [[ "$vectors_dir" != "$capture_dir" && "$vectors_dir" != "$MODEL_DIR" &&
+          "$vectors_dir" != "$MODEL_DIR/"* ]]; then
+      docker_runtime_mount "$vectors_dir" readonly || return 1
+    fi
+  fi
   if [[ "${QWEN4_LOOP:-0}" == 1 ]]; then
     docker_runtime_mount "$QWEN4_LOOP_ADAPTER" readonly || return 1
   fi

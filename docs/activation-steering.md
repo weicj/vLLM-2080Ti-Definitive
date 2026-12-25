@@ -74,9 +74,9 @@ relative paths in inline JSON are resolved against the current working
 directory. Every vector must have the model's hidden size.
 
 With the Docker launcher, exported `VLLM_*` variables are forwarded into the
-container. Put vector files inside the model directory (which is mounted
-read-only at the same path), or mount their directory yourself for a custom
-`docker run` invocation.
+container. The launcher mounts the directory of a host-side vector or JSON
+registry at the same path. Keep relative vector paths inside that directory.
+For custom `docker run` invocations, mount the vector files yourself.
 
 ### Launcher switch
 
@@ -166,9 +166,12 @@ held-out prompts. It needs only Python and NumPy.
    `--harmless-txt`.
 2. Start the model with a dummy vector in the registry and capture enabled,
    either with `--activation-steering 1 --activation-steering-vectors
-   /tmp/probe.json --activation-steering-capture /path/capture`, or by exporting
+   /path/to/vectors/probe.json --activation-steering-capture /path/capture`, or by exporting
    `VLLM_ACTIVATION_STEERING_VECTORS` and
-   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`. Steering requests then skip
+   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`. The Docker launcher mounts
+   the existing parent of the capture prefix read/write. For fitting, set
+   `--set DISABLE_PREFIX_CACHING=1` so repeated prefixes execute prefill.
+   Steering requests then skip
    projection and append a binary residual record per layer to
    `/path/capture.pp<pp_rank>` (only TP rank 0 writes), using the last active
    prompt token in the batch. Qwen4Exp capture automatically forces the
@@ -184,11 +187,11 @@ held-out prompts. It needs only Python and NumPy.
 ```bash
 python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
 ./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /tmp/probe.json \
-  --activation-steering-capture /tmp/capture ...
+  --activation-steering-vectors /path/to/vectors/probe.json \
+  --activation-steering-capture /path/to/capture-work/residual ...
 python3 tools/fit_activation_steering.py collect \
   --url http://127.0.0.1:8000 --model YOUR_MODEL \
-  --sets /tmp/prompts --run /tmp/fit-run --capture /tmp/capture
+  --sets /tmp/prompts --run /tmp/fit-run --capture /path/to/capture-work/residual
 python3 tools/fit_activation_steering.py fit \
   --run /tmp/fit-run --out /tmp/refusal.npy --mode per-layer
 ```

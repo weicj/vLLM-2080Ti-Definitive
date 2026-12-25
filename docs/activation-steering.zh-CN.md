@@ -144,10 +144,12 @@ prompt 集合，在每个层最后一个 prompt token 处计算两组残差均�
    `harmless_test`）。默认下载固定版本的 AdvBench 与 Alpaca 数据；也可以用
    `--harmful-csv`、`--harmless-txt` 指定本地文件。
 2. 启动模型时加载一个占位向量并开启抓取，可以使用
-   `--activation-steering 1 --activation-steering-vectors /tmp/probe.json
+   `--activation-steering 1 --activation-steering-vectors /path/to/vectors/probe.json
    --activation-steering-capture /path/capture`，也可以手动导出
    `VLLM_ACTIVATION_STEERING_VECTORS` 与
-   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`。开启引导的请求会跳过投影，
+   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`。Docker 启动器将捕获前缀
+   已存在的父目录挂载为可写目录。拟合时可用 `--set DISABLE_PREFIX_CACHING=1`
+   确保重复的前缀也执行预填充。开启引导的请求会跳过投影，
    并在 `/path/capture.pp<pp_rank>` 中为每个层追加一条二进制残差记录（只有 TP
    rank 0 写入），采样该 batch 中最后一个有效 prompt token。Qwen4Exp 抓取时
    会自动走非序列并行 prefill 路径，确保 TP rank 0 看到完整 prompt。NemoChonk
@@ -160,11 +162,11 @@ prompt 集合，在每个层最后一个 prompt token 处计算两组残差均�
 ```bash
 python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
 ./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /tmp/probe.json \
-  --activation-steering-capture /tmp/capture ...
+  --activation-steering-vectors /path/to/vectors/probe.json \
+  --activation-steering-capture /path/to/capture-work/residual ...
 python3 tools/fit_activation_steering.py collect \
   --url http://127.0.0.1:8000 --model YOUR_MODEL \
-  --sets /tmp/prompts --run /tmp/fit-run --capture /tmp/capture
+  --sets /tmp/prompts --run /tmp/fit-run --capture /path/to/capture-work/residual
 python3 tools/fit_activation_steering.py fit \
   --run /tmp/fit-run --out /tmp/refusal.npy --mode per-layer
 ```
