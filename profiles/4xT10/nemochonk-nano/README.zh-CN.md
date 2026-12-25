@@ -23,7 +23,8 @@
 
 - Launcher 默认启用 Mistral reasoning parser。聊天 API 将答复放在 `content`，将解析后的思考放在 `reasoning`。请求中传入 `include_reasoning: false` 可只返回答复。
 - **主存容量建议** · 系统内存建议至少 64 GiB，同机运行其他服务时建议 128 GiB。四个 PP 阶段各有 4 GiB 锁页 KV 预算，合计最多 16 GiB。实测主机可用内存总量约 189 GiB，锁页 KV 实际分配约 10.9 GiB。建议值为模型加载、CPU offload 和运行时开销留出余量。
-- 主存 KV 档位于 **Experimental profiles** 菜单。表中实测关闭了全局 **Prefix cache** 设置。实测容器在技术验证镜像上加载额外的 indexer 与 FlashQLA/GDP 修复文件，完成 CUDA Graph 捕获，标准测试输出正确，六项文本与图文质量测试全部通过。启动并发估算为 2.51×，整合 runtime 仍需复验。
+- 主存 KV 档位于 **Experimental profiles** 菜单。表中实测关闭了全局 **Prefix cache** 设置。实测容器在技术验证镜像上加载额外的 indexer 与 FlashQLA/GDP 修复文件，完成 CUDA Graph 捕获，标准测试输出正确，六项文本与图文质量测试全部通过。启动并发估算为 2.51×。
+- 在 v0.3.7-post3 整合镜像上，FP8 主存 KV、PP4、MTP/3 档使用 Eager 运行时，两条并发文本请求各有 31,836 个输入 token，其中各命中 31,104 个缓存 token。使用 `FULL_AND_PIECEWISE` 时，全局前缀缓存开启和关闭两组均在图捕获完成后、API 就绪前发生 worker 段错误。CUDA Graph 配置尚未通过生产验证。
 - 使用 4 张 16 GiB Tesla T10、NVIDIA 驱动 615.71.09，以及本仓库 v0.3.6 定义的 NemoChonk 技术验证运行时。其固定的 vLLM 0.36.0rc1.dev217 底座属于运行时来源信息。表中启动容量来自引擎的 KV 池估算。固定预算独立于 GPU utilization。FP8 主存档使用每个 PP 阶段最多 4 GiB 锁页内存保存 KV。
 - 速度单位为 tok/s，关闭前缀缓存。每请求使用 4,096/128 或 32,768/512 输入/输出 token。启动器单路测试使用高命中 `1 2 3 4` 续写，4K/128 取三次中位数，32K/512 取一次长测。双路预填充以总输入 token 除以两个请求均得到首 token 的时间，解码取两路共同解码窗口的合计吞吐。各端裁去窗口时长的 10%，每端最多 250 ms。双路各取三次中位数。
 - 图文质量使用文本问答、480/512 像素纯色图和双色形状图验证。SM75 视觉编码器最后一层在 FP32 中保留 FFN 残差，经过 RMSNorm 后转回 FP16。
