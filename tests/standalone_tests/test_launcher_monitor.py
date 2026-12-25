@@ -527,7 +527,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn("LIVE", output)
             self.assertIn("THROUGHPUT", output)
             self.assertIn("RECENT SPEEDS", output)
-            self.assertIn("tok/s", output)
+            self.assertRegex(output, r"prefill [1-9][0-9,.]* tok/s")
             self.assertGreaterEqual(server.requests, 2)
 
     def test_once_snapshot_reports_disabled_stats(self):
