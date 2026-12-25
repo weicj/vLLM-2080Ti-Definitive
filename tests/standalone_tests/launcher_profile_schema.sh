@@ -535,6 +535,10 @@ grep -Fxq -- 'auto' <<<"$args"
 
   apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-1x1M-text-image.env"
   prepare_runtime_defaults
+  if configure_gpu_parallel_layout "10,11,12" 2>/dev/null; then
+    echo "Qwen4 TP2 x PP2 accepted three GPUs" >&2
+    exit 1
+  fi
   assert_eq 2 "$TP_SIZE" "Qwen4 pipeline tensor parallelism"
   assert_eq 2 "$PP_SIZE" "Qwen4 pipeline stage count"
   assert_eq 1048576 "$MAX_MODEL_LEN" "Qwen4 pipeline single-stream context"
@@ -565,7 +569,7 @@ grep -Fxq -- 'auto' <<<"$args"
     "$hybrid_root/Qwen4-35B-A3B-DFlash2"
   printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576}' \
     > "$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk/config.json"
-  printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576}' \
+  printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576,"quantization_config":{"quant_method":"fp8"}}' \
     > "$hybrid_root/Qwen4-35B-A3B-FP8/config.json"
   printf '%s\n' '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' \
     > "$hybrid_root/Qwen4-35B-A3B-DFlash2/config.json"

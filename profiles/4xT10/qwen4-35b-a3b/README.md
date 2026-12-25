@@ -14,7 +14,7 @@ FP8 uses Qwen's FP8 checkpoint. TP2 × PP2 profiles use MTP n=3, with two increm
 
 ### TP2 × PP2
 
-All five profiles use GPU utilization 0.94, 4,096-token chunks, MTP n=3 for FP8 MTP profiles, and DFlash2 n=7 for incremental profiles. The 4 × 280K MTP profile uses 1,024-token chunks to keep the four-card peak gap under 3% and fit four concurrent streams; the two DFlash2 incremental profiles use 2,048-token chunks and require `docker/sm75/qwen4/dflash2-pp2.patch`. Tests use v0.3.7-post3 and runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0`.
+All five profiles use GPU utilization 0.94, MTP n=3 for FP8 MTP profiles, and DFlash2 n=7 for incremental profiles. The single- and dual-stream MTP profiles use 4,096-token chunks. The 4 × 280K MTP profile uses 1,024-token chunks to keep the four-card peak gap under 3% and fit four concurrent streams; the two DFlash2 incremental profiles use 2,048-token chunks and require `docker/sm75/qwen4/dflash2-pp2.patch`. Tests use v0.3.7-post3 and runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0`.
 
 | Profile | Decoding | Concurrency × context per request | Startup KV tokens | Startup / peak gap | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |

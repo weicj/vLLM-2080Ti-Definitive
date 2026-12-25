@@ -5613,7 +5613,7 @@ build_args() {
     local qwen4_profile
     qwen4_profile=$(resolve_profile_file) || qwen4_profile=""
     if [[ "$MODE" == fast && "${PP_SIZE:-1}" == 1 &&
-          "${QWEN4_LOOP:-0}" == 0 && ( "$KV_CACHE_DTYPE" == fp8 || "$KV_CACHE_DTYPE" == nvfp4 ) &&
+          "${QWEN4_LOOP:-0}" == 0 && ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
           ( ( "$TP_SIZE" == 4 &&
               ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) ||
             ( "$TP_SIZE" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
@@ -5630,7 +5630,7 @@ build_args() {
       VLLM_ARGS+=(--enable-hc-sp)
     elif [[ "$MODE" == fast && "${PP_SIZE:-1}" == 2 &&
           "${QWEN4_PARALLEL:-}" == tp2pp2 &&
-          "${QWEN4_LOOP:-0}" == 0 && ( "$KV_CACHE_DTYPE" == fp8 || "$KV_CACHE_DTYPE" == nvfp4 ) &&
+          "${QWEN4_LOOP:-0}" == 0 && ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
           ( "$TP_SIZE" == 2 &&
             ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) &&
           "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
@@ -7156,34 +7156,24 @@ prepare_runtime_defaults() {
           return 1
         fi
         ;;
-      2:none:0|2:mtp:*|2:dflash:7)
+      2:none:0|2:mtp:*)
         if [[ "${QWEN4_PARALLEL:-}" != tp2pp2 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
-          echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 requires QWEN4_PARALLEL=tp2pp2 with autoregressive, MTP or DFlash2 decoding." >&2
+          echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 requires QWEN4_PARALLEL=tp2pp2 with autoregressive or MTP decoding." >&2
           return 1
         fi
         if [[ "$nvfp4_route" == 2:mtp:* ]]; then
           local draft_model
           draft_model=$(effective_speculative_model)
-          if [[ -z "$draft_model" || ! -d "$draft_model" || "$draft_model" == "$MODEL_DIR" ]]; then
+          if [[ ! -r "$draft_model/config.json" || "$draft_model" -ef "$MODEL_DIR" ||
+                "$(model_family_from_config "$draft_model" 2>/dev/null)" != qwen4_moe ||
+                "$(guess_quantization "$draft_model" 2>/dev/null)" != fp8 ]]; then
             echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 MTP requires a separate FP8 MTP draft checkpoint via SPECULATIVE_MODEL." >&2
             return 1
           fi
-        elif [[ "$nvfp4_route" == 2:dflash:7 ]]; then
-          if ! is_dflash2_draft "$(effective_speculative_model)"; then
-            echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 DFlash2 n=7 requires a DFlash2 draft via SPECULATIVE_MODEL." >&2
-            return 1
-          fi
-          case "${QWEN4_PP_LAYER_PARTITION:-}" in
-            20,20|21,19|22,18|23,17) ;;
-            *)
-              echo "ERROR: Qwen4 DFlash2 PP2 requires QWEN4_PP_LAYER_PARTITION in 20,20|21,19|22,18|23,17 so all capture layers stay on ordered PP stages." >&2
-              return 1
-              ;;
-          esac
         fi
         ;;
       *)
-        echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1 with DFlash2 n=7, or TP2 x PP2 autoregressive/MTP/DFlash2." >&2
+        echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2 x PP1 with DFlash2 n=7, or TP2 x PP2 autoregressive/MTP." >&2
         return 1
         ;;
     esac

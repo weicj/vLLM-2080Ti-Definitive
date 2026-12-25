@@ -14,7 +14,7 @@ FP8 使用 Qwen 的 FP8 检查点。TP2 × PP2 档使用 MTP n=3，并附带两�
 
 ### TP2 × PP2
 
-五档均使用显存利用率 0.94 与 4,096 token 分块；FP8 MTP 档使用 MTP n=3，增量档使用 DFlash2 n=7。4 × 280K MTP 档改用 1,024 token 分块，使四卡峰值差保持在 3% 以内并容纳四路并发；两档 DFlash2 增量档使用 2,048 token 分块，并需要 `docker/sm75/qwen4/dflash2-pp2.patch`。实测使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`。
+五档均使用显存利用率 0.94；FP8 MTP 档使用 MTP n=3，增量档使用 DFlash2 n=7。单、双路 MTP 档使用 4,096 token 分块，4 × 280K MTP 档改用 1,024 token 分块，使四卡峰值差保持在 3% 以内并容纳四路并发；两档 DFlash2 增量档使用 2,048 token 分块，并需要 `docker/sm75/qwen4/dflash2-pp2.patch`。实测使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`。
 
 | Profile | 解码 | 并发 × 每路上下文 | 启动 KV tokens | 启动 / 峰值差 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
