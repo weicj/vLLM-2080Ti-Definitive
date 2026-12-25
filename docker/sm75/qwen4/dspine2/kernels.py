@@ -11,7 +11,6 @@ import triton.language as tl
 
 
 @triton.jit
-@triton.jit
 def _qsa_dequant_lut(x, lut_ptr):
     # L1-resident 256-entry table avoids per-element software exp2 dequantization.
     return tl.load(lut_ptr + x.to(tl.int32))
@@ -1377,6 +1376,7 @@ def stage_qsa_slots(
             (short_positions < length) & (short_positions // PAGE < MAX_BLOCKS),
             other=0,
         )
+        # vLLM BlockPool reserves physical block 0 as its null block.
         short_slots = tl.where(
             short_pages > 0,
             short_pages * PAGE + short_positions % PAGE,

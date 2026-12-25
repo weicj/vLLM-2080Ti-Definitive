@@ -382,16 +382,20 @@ SPECULATIVE_METHOD=dflash
 
   SPECULATIVE_MODEL=$model_dir/dspine
   MAX_MODEL_LEN=131073
-  ! validate_dspine2_route 2>/dev/null
+  assert_eq 1 "$(validate_dspine2_route 2>/dev/null; echo $?)" "Reject invalid DSpine2 route"
   MAX_MODEL_LEN=131072
   ENABLE_PREFIX_CACHING=1
-  ! validate_dspine2_route 2>/dev/null
+  assert_eq 1 "$(validate_dspine2_route 2>/dev/null; echo $?)" "Reject invalid DSpine2 route"
   ENABLE_PREFIX_CACHING=0
   SPECULATIVE_TOKENS=6
-  ! validate_dspine2_route 2>/dev/null
+  assert_eq 1 "$(validate_dspine2_route 2>/dev/null; echo $?)" "Reject invalid DSpine2 route"
   SPECULATIVE_TOKENS=7
+  COMPILATION_CONFIG_JSON='{"mode":0,"cudagraph_mode":"PIECEWISE"}'
+  assert_eq 1 "$(validate_dspine2_route 2>/dev/null; echo $?)" "Reject non-FULL DSpine2 graphs"
+  COMPILATION_CONFIG_JSON='{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  validate_dspine2_route
   SPECULATIVE_METHOD=none
-  ! validate_dspine2_route 2>/dev/null
+  validate_dspine2_route
   assert_eq 1 "$(is_dspine2_route; echo $?)" "DSpine2 route requires DFlash method"
 )
 

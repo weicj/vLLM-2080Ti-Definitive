@@ -131,6 +131,7 @@ expected_profiles=(
   4xT10/qwen38-27b/w8a16/dflash2-fp8kv-2x220K-text-only.env
   4xT10/qwen38-27b/w8a16/mtp4-fp8kv-2x262K-text-image.env
   4xT10/qwen38-27b/w8a16/mtp4-fp16kv-1x262K-text-image.env
+  experimental/qwen4-35b-a3b-dspine2/4xT10/fp8/dspine2-fp8kv-1x131K-text-only.env
   experimental/qwen38-flash-next-gguf/4xT10/iq1-m-coder/dflash2-fp8kv-3x262K-text-image.env
   experimental/qwen38-flash-next-gguf/4xT10/ud-q2-0/dflash2-fp8kv-1x262K-text-image.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-1x800K-text-image-dcp1.env
@@ -143,7 +144,6 @@ expected_profiles=(
   4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-4x262K-text-image.env
   2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env
   experimental/qwen4-35b-a3b-dcp1/4xT10/fp8/dflash2-fp8kv-1x220K-text-image-dcp1.env
-  experimental/qwen4-35b-a3b-dspine2/4xT10/fp8/dspine2-fp8kv-1x131K-text-only.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image.env
@@ -354,6 +354,10 @@ while IFS= read -r -d '' file; do
     profile_error "$rel" "dflash filename requires SPECULATIVE_METHOD=dflash"
   fi
   if [[ "$profile_name" == dspine2-* ]]; then
+    dspine_context=$(read_profile_value "$file" MAX_MODEL_LEN)
+    if [[ ! "$dspine_context" =~ ^[1-9][0-9]*$ ]] || (( dspine_context > 131072 )); then
+      profile_error "$rel" "DSpine2 context must be at most 131072"
+    fi
     if [[ "$speculative_method" != dflash || "$speculative_tokens" != 7 ]]; then
       profile_error "$rel" "DSpine2 filename requires SPECULATIVE_METHOD=dflash and SPECULATIVE_TOKENS=7"
     fi

@@ -431,8 +431,8 @@ PY
 
 is_dspine2_draft() {
   local draft=$1
-  if [[ -r "$draft/config.json" && -n "$draft" ]]; then
-    python3 - "$draft/config.json" <<'PY'
+  if [[ -n "$draft" && -r "$draft/config.json" ]] &&
+     python3 - "$draft/config.json" <<'PY'
 import json
 import sys
 
@@ -445,9 +445,10 @@ except (OSError, ValueError):
 architectures = config.get("architectures") if isinstance(config, dict) else None
 raise SystemExit(not (isinstance(architectures, list) and "Qwen4DSpine2DraftModel" in architectures))
 PY
-  else
-    [[ "${draft,,}" == *dspine2* ]]
+  then
+    return 0
   fi
+  [[ "${draft,,}" == *dspine2* ]]
 }
 
 is_dspine2_route() {
@@ -5493,6 +5494,12 @@ validate_dspine2_route() {
   if [[ ! "${MAX_MODEL_LEN:-}" =~ ^[1-9][0-9]*$ ]] ||
      (( MAX_MODEL_LEN > 131072 )); then
     echo "ERROR: DSpine2 requires context <= 131072." >&2
+    return 1
+  fi
+
+  if [[ -n "${COMPILATION_CONFIG_JSON:-}" &&
+        "$(json_config_field "$COMPILATION_CONFIG_JSON" cudagraph_mode 2>/dev/null || true)" != FULL_DECODE_ONLY ]]; then
+    echo "ERROR: DSpine2 requires FULL_DECODE_ONLY in COMPILATION_CONFIG_JSON." >&2
     return 1
   fi
 

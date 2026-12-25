@@ -59,7 +59,11 @@ def bench(args, tokenizer):
         workloads.append(("100K/512", 102400, 512))
     workloads += [(task, None, 1024) for task in TASKS]
     if args.capacity:
+        prefix = tokenizer.encode(f"Benchmark {len(workloads)}\n", add_special_tokens=False)
+        if args.capacity < 512 + len(prefix) + len(pattern):
+            raise SystemExit("--capacity must fit the prompt prefix, one repetition and 512 output tokens")
         workloads.append(("capacity", args.capacity - 512, 512))
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf-8"):
         pass
     for index, (task, input_length, max_tokens) in enumerate(workloads):

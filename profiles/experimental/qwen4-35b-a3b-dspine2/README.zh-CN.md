@@ -32,7 +32,7 @@ SM75 实验性路线，草稿模型使用 [Tencent Qwen4-35B-A3B-DSpine2-b8](htt
 
 三个 Python 任务各返回 1,024 token。散文任务 DSpine2 分别返回 712、744、725 token，DFlash2 分别返回 709、809、684 token。不同路线的 Python 和散文输出并非逐字节一致，因为主模型数值路径不同；接受长度与吞吐分开报告。DSpine2 在全部 Python 和散文任务上的接受长度仍高于 DFlash2，但草稿开销使其在所有实测负载上的 decode 仍慢于 DFlash2。DFlash2 仍是更快的路线，DSpine2 为实验性支持，不作为优于 DFlash2 的推荐配置。
 
-相对该路线首次实测（4K/128 为 277.13 tok/s），草稿路径做了优化：融合 staging 与 GDN 历史更新，QSA 反量化改用 256 项 FP8 到 FP16 查找表，Split-K 使用调优后的 block 大小，QSP 核心投影在本地共享。各负载的每轮验证成本（接受长度除以吞吐）降低约 0.7–0.8 ms（2.7%–3.1%）。合成 4K/128 吞吐提高 2.9%；Python LRU 提高 0.9%，中文散文 library 提高 4.0%。Python CSV、散文 ferry 和散文 repair 的吞吐低于首次实测，是因为接受长度与首次实测不同；其轮次耗时仍更低，接受长度也仍高于 DFlash2。
+相对该路线首次实测（4K/128 为 277.13 tok/s），草稿路径做了优化：融合 staging 与 GDN 历史更新，QSA 反量化改用 256 项 FP8 到 FP16 查找表，Split-K 使用调优后的 block 大小，QSP 核心投影在本地共享。各负载的每轮验证成本（接受长度除以吞吐）降低约 0.66–0.87 ms（2.49%–3.28%）。合成 4K/128 吞吐提高 2.9%；Python LRU 提高 0.9%，中文散文 library 提高 4.0%。Python CSV、散文 ferry 和散文 repair 的吞吐低于首次实测，是因为接受长度与首次实测不同；其轮次耗时仍更低，接受长度也仍高于 DFlash2。
 
 优化后的 DSpine2 合成负载 prefill 分别为 6316.7 tok/s（4K/128）、3301.5 tok/s（32K/512）和 2977.2 tok/s（100K/512）。DFlash2 对照分别为 6368.27、3308.35 和 2983.99 tok/s；自回归对照未开启 HC sequence parallel，因此其 prefill 不能直接比较。
 
