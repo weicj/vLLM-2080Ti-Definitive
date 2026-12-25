@@ -55,6 +55,39 @@ class RenderMixin:
             subtitle_style=ui.Style(fg=theme.muted, bg=bg),
         )
 
+    def _scrollbar(
+        self,
+        cv: ui.Canvas,
+        x: int,
+        y: int,
+        height: int,
+        *,
+        total: int,
+        visible: int,
+        top: int,
+        bg: str,
+        target: str,
+    ) -> None:
+        """Draw a scrollbar and expose a draggable hit region."""
+        cv.scrollbar(
+            x,
+            y,
+            height,
+            total=total,
+            visible=visible,
+            top=top,
+            bg=bg,
+            glyphs=self.glyphs,
+        )
+        if height > 0 and total > visible:
+            cv.add_hit(
+                x,
+                y,
+                1,
+                height,
+                ("scrollbar_drag", str(target), int(y), int(height), int(total), int(visible), int(top)),
+            )
+
     def _button(
         self,
         cv: ui.Canvas,
@@ -661,7 +694,8 @@ class RenderMixin:
             bg = theme.accent_tint if False else theme.panel
             cv.put_text(ix, iy + row, ui.clip_text(text, iw - 1), fg=style.fg, bg=bg, bold=style.bold, max_width=iw - 1)
         if len(lines) > draw_rows:
-            cv.scrollbar(
+            self._scrollbar(
+                cv,
                 ix + iw - 1,
                 iy,
                 draw_rows,
@@ -669,7 +703,7 @@ class RenderMixin:
                 visible=draw_rows,
                 top=self.help_scroll,
                 bg=theme.panel,
-                glyphs=self.glyphs,
+                target="help",
             )
         cv.add_hit(ix, iy, iw, draw_rows, ("help_scroll",), wheel=True)
         self._button(
@@ -804,7 +838,7 @@ class RenderMixin:
                 if route.log_tail:
                     detail += f"  ·  {t('service_log_tail')}: {route.log_tail}"
             else:
-                detail = self.config.get("PROFILE", "") or t("home_profile_none")
+                detail = self.config.profile or t("home_profile_none")
             cv.put_text(ix, row_y, ui.clip_text(detail, iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=iw)
 
         rest_y = y + hero_h + 1
@@ -1719,7 +1753,7 @@ class RenderMixin:
             text, style = lines[idx]
             cv.put_text(ix, iy + row, ui.clip_text(text, iw - 1, ellipsis=self.glyphs.ellipsis), fg=style.fg, bg=theme.panel, bold=style.bold, max_width=iw - 1)
         if len(lines) > visible_rows:
-            cv.scrollbar(ix + iw - 1, iy, visible_rows, total=len(lines), visible=visible_rows, top=self.profile_preview_scroll, bg=theme.panel, glyphs=self.glyphs)
+            self._scrollbar(cv, ix + iw - 1, iy, visible_rows, total=len(lines), visible=visible_rows, top=self.profile_preview_scroll, bg=theme.panel, target="profile_preview")
         cv.add_hit(ix, iy, iw, visible_rows, ("profiles_preview_scroll",), wheel=True)
         if ih >= 3:
             self._button(
@@ -1775,7 +1809,7 @@ class RenderMixin:
             text, style = lines[idx]
             cv.put_text(ix, iy + row, ui.clip_text(text, iw - 1, ellipsis=self.glyphs.ellipsis), fg=style.fg, bg=theme.panel, bold=style.bold, max_width=iw - 1)
         if len(lines) > visible_rows:
-            cv.scrollbar(ix + iw - 1, iy, visible_rows, total=len(lines), visible=visible_rows, top=self.profile_preview_scroll, bg=theme.panel, glyphs=self.glyphs)
+            self._scrollbar(cv, ix + iw - 1, iy, visible_rows, total=len(lines), visible=visible_rows, top=self.profile_preview_scroll, bg=theme.panel, target="profile_preview")
         cv.add_hit(ix, iy, iw, visible_rows, ("profiles_preview_scroll",), wheel=True)
         if ih >= 3:
             row_y = iy + ih - 1
@@ -2202,7 +2236,8 @@ class RenderMixin:
                 if can_up:
                     cv.add_hit(right_x, yrow + 1, arrow_w, 1, ("settings_step", idx, 1))
         if scrollbar_w:
-            cv.scrollbar(
+            self._scrollbar(
+                cv,
                 fx + fw - 1,
                 fields_y,
                 fields_h,
@@ -2210,7 +2245,7 @@ class RenderMixin:
                 visible=visible_fields,
                 top=self.settings_scroll,
                 bg=theme.panel,
-                glyphs=self.glyphs,
+                target="settings",
             )
         cv.add_hit(fx, fields_y, fw, fields_h, ("settings_scroll",), wheel=True)
 
@@ -2351,7 +2386,8 @@ class RenderMixin:
             cv.add_hit(fx, yrow, content_w, row_h, ("system_field", idx))
         cv.add_hit(fx, fy, fw, fh, ("system_paths_scroll",), wheel=True)
         if scrollbar_w:
-            cv.scrollbar(
+            self._scrollbar(
+                cv,
                 fx + fw - 1,
                 fy,
                 fh,
@@ -2359,7 +2395,7 @@ class RenderMixin:
                 visible=visible,
                 top=self.system_scroll,
                 bg=theme.panel,
-                glyphs=self.glyphs,
+                target="system",
             )
 
     # ------------------------------------------------------------------
@@ -3124,7 +3160,8 @@ class RenderMixin:
                         cv.add_hit(ix, yrow, content_w, 1, ("chat_toggle", slot_idx, rline.action))
                 else:
                     cv.fill(ix, yrow, content_w, 1, bg=theme.panel)
-            cv.scrollbar(
+            self._scrollbar(
+                cv,
                 ix + iw - 1,
                 vp_y,
                 vp_h,
@@ -3132,7 +3169,7 @@ class RenderMixin:
                 visible=vp_h,
                 top=slot.scroll_top,
                 bg=theme.panel,
-                glyphs=self.glyphs,
+                target=f"chat:{slot_idx}",
             )
         # Input area
         input_bg = theme.panel_high if (focused and self.chat_editing) else theme.panel_alt
@@ -3448,7 +3485,8 @@ class RenderMixin:
                 max_width=text_w,
             )
         if scrollable:
-            cv.scrollbar(
+            self._scrollbar(
+                cv,
                 ix + iw - 1,
                 iy,
                 body_h,
@@ -3456,7 +3494,7 @@ class RenderMixin:
                 visible=body_h,
                 top=scroll,
                 bg=theme.panel_alt,
-                glyphs=self.glyphs,
+                target="notes",
             )
         row_y = iy + ih - 1
         bx = ix + iw
@@ -3539,12 +3577,23 @@ class RenderMixin:
         log_y = iy + 1
         buttons_h = 1
         log_h = max(1, ih - 2)
-        cv.add_hit(ix, log_y, iw, log_h, ("modal_block",))
         lines = snapshot.get("lines", [])
-        if not lines:
-            cv.put_text(ix, log_y, ui.clip_text(t("launch_modal_running"), iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel_alt, italic=True, max_width=iw)
+        total = len(lines)
+        modal["log_total"] = total
+        modal["log_visible"] = log_h
+        max_top = max(0, total - log_h)
+        if self.launch_log_top is None:
+            top = max_top
         else:
-            visible = lines[-log_h:]
+            top = max(0, min(max_top, self.launch_log_top))
+            if top >= max_top:
+                self.launch_log_top = None
+        scrollable = total > log_h
+        text_w = max(8, iw - (1 if scrollable else 0))
+        if not lines:
+            cv.put_text(ix, log_y, ui.clip_text(t("launch_modal_running"), text_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel_alt, italic=True, max_width=text_w)
+        else:
+            visible = lines[top : top + log_h]
             for idx, line in enumerate(visible):
                 lower = line.lower()
                 if "error" in lower or "failed" in lower or line.startswith("✖"):
@@ -3558,11 +3607,24 @@ class RenderMixin:
                 cv.put_text(
                     ix,
                     log_y + idx,
-                    ui.clip_text(line, iw, ellipsis=self.glyphs.ellipsis),
+                    ui.clip_text(line, text_w, ellipsis=self.glyphs.ellipsis),
                     fg=color,
                     bg=theme.panel_alt,
-                    max_width=iw,
+                    max_width=text_w,
                 )
+        cv.add_hit(ix, log_y, iw, log_h, ("launch_log_scroll",), wheel=True)
+        if scrollable:
+            self._scrollbar(
+                cv,
+                ix + iw - 1,
+                log_y,
+                log_h,
+                total=total,
+                visible=log_h,
+                top=top,
+                bg=theme.panel_alt,
+                target="launch_log",
+            )
         buttons_y = iy + ih - 1
         specs: list[tuple[str, object, bool]] = []
         if running:
@@ -3976,7 +4038,8 @@ class RenderMixin:
                 cv.add_hit(lx - 1, row_y, lw + 1, row_h, ("cache_row", entry.sha))
             cv.add_hit(lx, ly, lw, lh, ("cache_list_scroll",), wheel=True)
             if has_scroll:
-                cv.scrollbar(
+                self._scrollbar(
+                    cv,
                     lx + lw - 1,
                     ly,
                     lh,
@@ -3984,7 +4047,7 @@ class RenderMixin:
                     visible=visible,
                     top=start,
                     bg=theme.panel,
-                    glyphs=self.glyphs,
+                    target="cache_list",
                 )
 
         if detail_h < 3:
@@ -4259,7 +4322,8 @@ class RenderMixin:
             )
         cv.add_hit(lx, ly, lw, lh, ("update_log_scroll",), wheel=True)
         if max_scroll:
-            cv.scrollbar(
+            self._scrollbar(
+                cv,
                 lx + lw - 1,
                 ly,
                 lh,
@@ -4267,5 +4331,5 @@ class RenderMixin:
                 visible=lh,
                 top=start,
                 bg=theme.panel,
-                glyphs=self.glyphs,
+                target="update_log",
             )

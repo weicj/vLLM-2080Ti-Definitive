@@ -73,7 +73,9 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   dialogs dim the page behind them and support both mouse and keyboard. Message
   and release-notes buttons can be selected with `←/→`/`Tab` or digits `1`–`9`
   and confirmed with `Enter`; release notes scroll with `↑↓`/`PgUp`/`PgDn` or
-  the wheel; confirm dialogs accept `Enter`/`Esc` or `y`/`n`.
+  the wheel; launch logs scroll with `↑↓`/`PgUp`/`PgDn`/`Home`/`End`, the
+  wheel, or a draggable scrollbar (all visible scrollbars can be dragged with
+  the mouse); confirm dialogs accept `Enter`/`Esc` or `y`/`n`.
 
 The UI language defaults to the saved preference, then `LAUNCHER_UI_LANG`, then
 the system locale (`auto`). Language, theme, thought preview line count, chat
@@ -162,7 +164,10 @@ large profile sets stay browsable.
   `<profile-dir>/<family>/user/` (required route fields get safe defaults), then
   makes it active (`S`). `Clear profile` (`C`) removes profile-owned keys while
   preserving launcher-owned settings and explicit edits; `R` refreshes the
-  profile list.
+  profile list. Switching to a profile/model of another family drops
+  incompatible model-specific settings (for example `QWEN4_*`, `MUSE_*`,
+  `NEMO_*`, `GGUF_*` and `DECODE_CONTEXT_PARALLEL_SIZE`) from the state and
+  from future `--set` arguments, even if they were previously edited.
 - Current profile and matching information is persistent in the shared state
   file.
 
@@ -231,11 +236,13 @@ right pane already names the selected model family):
   multimodal limit JSON and CUDA device order.
 - **Appearance**: language, theme, thought preview lines, auto-match profiles,
   auto-open chat after launch, live metrics (`DISABLE_LOG_STATS`).
-- **Advanced (all keys)**: every current state/profile key, with booleans
-  toggled directly and other values edited as text. Its first row opens the
-  custom `KEY=VALUE` override editor; `A` opens the same editor from any
-  Settings category. Overrides are passed with `--set`, and `VLLM_*`
-  overrides are forwarded into the runtime container.
+- **Advanced (all keys)**: every current state/profile key compatible with the
+  selected model family, with booleans toggled directly and other values
+  edited as text. Model-specific keys belonging to other architectures are
+  hidden, matching the functional categories. Its first row opens the custom
+  `KEY=VALUE` override editor; `A` opens the same editor from any Settings
+  category. Overrides are passed with `--set`, and `VLLM_*` overrides are
+  forwarded into the runtime container.
 - **Model-specific** (bottom of the sidebar, normal styling): options that only
   exist for one architecture and do not belong to a functional group — for
   example Qwen4 loop/adapter/MoE top-k/calibration and GGUF QSA/expert/file
@@ -248,7 +255,8 @@ Model-only settings that belong to a functional group (for example
 `NEMO_KV_GPU_MIB` in **KV**, or `QWEN4_PARALLEL` / `MUSE_PARALLEL` in
 **Parallel**) stay in that group, are sorted to the head, and get the same
 special info tint, `◆ MODEL` badge and leading marker. Fields unsupported by
-the selected family are hidden instead of being shown disabled.
+the selected family are hidden instead of being shown disabled; stale values
+from a previously selected family are removed when switching profiles/models.
 
 The right pane names the selected category, and empty values show **Default**
 rather than “No value set”. Keyboard: only the focused pane is highlighted.
@@ -428,9 +436,9 @@ the details page for the active instance.
   overridden through `--set` only when explicitly edited.
 - Launch and stop still run through `launcher.sh`: the console spawns
   `launcher.sh --non-interactive …` in a background thread, streams output to
-  the launch dialog, and calls the Launcher stop helper (`stop_pid_file`) for
-  the selected route. It does not invent Docker commands or bypass startup
-  smoke/health checks.
+  the scrollable launch dialog (wheel, keyboard and draggable scrollbar), and
+  calls the Launcher stop helper (`stop_pid_file`) for the selected route. It
+  does not invent Docker commands or bypass startup smoke/health checks.
 - Paths (`MODEL_DIR`, `PROFILE_DIR`, `TEMPLATE_DIR`, `LOG_DIR`, `STATE_FILE`,
   `RUNTIME_ROOT`) are passed via command-line flags/environment rather than
   `--set`; the editable System paths (`PROFILE_DIR`, `TEMPLATE_DIR`, `LOG_DIR`,
@@ -464,8 +472,10 @@ switching/lifecycle, JIT cache bind/reuse/delete/clear, update.sh check JSON /
 release notes / UpdateManager streaming, startup auto-check and release-notes
 dialogs, single-focus nav/category/content keyboard navigation, the shared
 directory and file browser for path/file settings, hierarchical Profiles view
-with Show all, editable System paths with restart persistence, single
-prefix-cache toggle migration,
+with Show all, cross-family profile switching that clears stale model-specific
+keys, scrollable launch logs with keyboard/wheel and draggable scrollbar
+support, editable System paths with restart persistence, single prefix-cache
+toggle migration,
 keyboard-only flows (including block folding, message dialog navigation and
 instance switching), live monitor + concurrent chat
 against a fake vLLM endpoint, background launch success/failure, and a PTY test

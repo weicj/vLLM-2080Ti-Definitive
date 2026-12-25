@@ -212,6 +212,7 @@ class ConsoleApp(RenderMixin):
         self.last_click_action: object = None
         self.last_click_xy = (-1, -1)
         self.pending_click_action: object = None
+        self.scroll_drag: dict[str, Any] | None = None
 
         self._summary_cache: dict[str, tuple[float, data.ModelSummary]] = {}
         self._brief_cache: dict[str, tuple[float, tuple[bool, str, str, int]]] = {}
@@ -227,6 +228,7 @@ class ConsoleApp(RenderMixin):
             "started": 0.0,
             "hidden": False,
         }
+        self.launch_log_top: int | None = None
         self.stop_info: dict[str, Any] = {
             "running": False,
             "done": False,
@@ -1922,6 +1924,7 @@ class ConsoleApp(RenderMixin):
                 if re.match(r"^[A-Z][A-Z0-9_]*$", key)
                 and key not in excluded
                 and not key.startswith("LAST_")
+                and data.field_supported_for_family(key, family)
             )
             specs = [
                 data.FieldSpec(
@@ -3399,6 +3402,7 @@ class ConsoleApp(RenderMixin):
                 "started": time.time(),
                 "hidden": False,
             }
+            self.launch_log_top = None
             self._launch_handled = False
             self._launch_cmd = args
             self._launch_env = env
@@ -3936,6 +3940,21 @@ class ConsoleApp(RenderMixin):
                         self.switch_page("chat")
                     else:
                         self.close_modal()
+            elif key in {"up", "down", "pgup", "pgdn", "home", "end"}:
+                total, visible = self._launch_log_metrics()
+                page = max(1, visible - 1)
+                if key == "up":
+                    self._scroll_launch_log(-1)
+                elif key == "down":
+                    self._scroll_launch_log(1)
+                elif key == "pgup":
+                    self._scroll_launch_log(-page)
+                elif key == "pgdn":
+                    self._scroll_launch_log(page)
+                elif key == "home":
+                    self._scroll_launch_log(0, absolute=0)
+                elif key == "end":
+                    self._scroll_launch_log(0, absolute=10**9)
             return
 
     # -- event handling -------------------------------------------------------
@@ -4616,6 +4635,12 @@ class ConsoleApp(RenderMixin):
             self.handle_key(event)
 
     def handle_mouse(self, event: ui.MouseEvent) -> None:
+        if event.kind in {"drag", "release"}:
+            if event.kind == "release":
+                self.scroll_drag = None
+            elif self.scroll_drag is not None:
+                self._update_scrollbar_drag(event.y)
+            return
         if event.kind == "wheel_up":
             self.handle_wheel(event.x, event.y, -1)
             return
@@ -4627,6 +4652,10 @@ class ConsoleApp(RenderMixin):
         if self.last_canvas is None:
             return
         hit = self.last_canvas.hit_test(event.x, event.y)
+        if hit is not None and isinstance(hit.action, tuple) and hit.action and hit.action[0] == "scrollbar_drag":
+            self._start_scrollbar_drag(hit.action, event.y)
+            return
+        self.scroll_drag = None
         now = time.monotonic()
         double = (
             now - self.last_click_at < 0.42
@@ -4664,7 +4693,7 @@ class ConsoleApp(RenderMixin):
             elif modal.get("kind") == "notes":
                 modal["scroll"] = max(0, int(modal.get("scroll", 0)) + direction * 3)
             elif modal.get("kind") == "launch":
-                pass
+                self._scroll_launch_log(direction * 3)
             return
         if self.last_canvas is None:
             return
@@ -4715,6 +4744,121 @@ class ConsoleApp(RenderMixin):
         elif name == "choice_scroll":
             # handled above via modal; kept for defensive compatibility
             pass
+
+    def _scrollbar_metrics(self, track_h: int, total: int, visible: int) -> tuple[int, int, int]:
+        thumb_h = max(1, int(round(track_h * visible / max(1, total))))
+        max_top = max(0, int(total) - int(visible))
+        usable = max(1, int(track_h) - thumb_h)
+        return thumb_h, max_top, usable
+
+    def _apply_scrollbar_target(self, target: str, top: int, total: int, visible: int) -> None:
+        total_i = max(0, int(total))
+        visible_i = max(1, int(visible))
+        max_top = max(0, total_i - visible_i)
+        top = max(0, min(max_top, int(top)))
+        if target == "launch_log":
+            # Staying at the bottom resumes live tail-follow automatically.
+            self.launch_log_top = None if top >= max_top else top
+        elif target == "notes":
+            if self.modal and self.modal.get("kind") == "notes":
+                self.modal["scroll"] = top
+        elif target == "help":
+            self.help_scroll = top
+        elif target == "profile_preview":
+            self.profile_preview_scroll = top
+        elif target == "settings":
+            self.focus_pane = "content"
+            fields = self.settings_fields()
+            if fields:
+                top = max(0, min(max(0, len(fields) - visible_i), top))
+                self.settings_scroll = top
+                if not (top <= self.settings_field < top + visible_i):
+                    self.settings_field = min(len(fields) - 1, top)
+        elif target == "system":
+            self.focus_pane = "content"
+            fields = self.system_fields()
+            if fields:
+                top = max(0, min(max(0, len(fields) - visible_i), top))
+                self.system_scroll = top
+                if not (top <= self.system_field < top + visible_i):
+                    self.system_field = min(len(fields) - 1, top)
+        elif target == "update_log":
+            self.focus_pane = "content"
+            self.update_scroll = max(0, max_top - top)
+        elif target == "cache_list":
+            self.focus_pane = "content"
+            self.cache_list_start = top
+            entries = self._refresh_cache_entries(force=False)
+            if entries:
+                self.cache_selected_sha = entries[min(len(entries) - 1, top)].sha
+        elif target.startswith("chat:"):
+            try:
+                slot_idx = int(target.split(":", 1)[1])
+            except (TypeError, ValueError):
+                return
+            if 0 <= slot_idx < len(self.chat_slots):
+                slot = self.chat_slots[slot_idx]
+                slot.scroll_top = top
+                slot.auto_scroll = top >= max_top
+
+    def _start_scrollbar_drag(self, action: tuple[Any, ...], event_y: int) -> None:
+        try:
+            _, target, track_y, track_h, total, visible, top = action[:7]
+            target = str(target)
+            track_y, track_h = int(track_y), int(track_h)
+            total, visible, top = int(total), int(visible), int(top)
+        except (TypeError, ValueError):
+            return
+        if total <= visible or track_h <= 0:
+            return
+        thumb_h, max_top, usable = self._scrollbar_metrics(track_h, total, visible)
+        top = max(0, min(max_top, top))
+        thumb_y = track_y + (int(round(usable * top / max_top)) if max_top else 0)
+        if not (thumb_y <= event_y < thumb_y + thumb_h):
+            rel = max(0, min(usable, event_y - track_y - thumb_h // 2))
+            top = int(round(max_top * rel / usable)) if max_top else 0
+            self._apply_scrollbar_target(target, top, total, visible)
+            thumb_y = track_y + (int(round(usable * top / max_top)) if max_top else 0)
+        self.scroll_drag = {
+            "target": target,
+            "track_y": track_y,
+            "track_h": track_h,
+            "total": total,
+            "visible": visible,
+            "max_top": max_top,
+            "usable": usable,
+            "grab": event_y - thumb_y,
+        }
+
+    def _update_scrollbar_drag(self, event_y: int) -> None:
+        drag = self.scroll_drag
+        if not drag:
+            return
+        thumb_y = event_y - int(drag["grab"])
+        rel = max(0, min(int(drag["usable"]), thumb_y - int(drag["track_y"])))
+        max_top = int(drag["max_top"])
+        top = int(round(max_top * rel / int(drag["usable"]))) if max_top and drag["usable"] else 0
+        self._apply_scrollbar_target(str(drag["target"]), top, int(drag["total"]), int(drag["visible"]))
+
+    def _launch_log_metrics(self) -> tuple[int, int]:
+        modal = self.modal if self.modal and self.modal.get("kind") == "launch" else {}
+        total = int(modal.get("log_total", 0) or 0)
+        visible = int(modal.get("log_visible", 0) or 0)
+        if total <= 0:
+            total = len(self.launch_snapshot().get("lines", []))
+        return total, max(1, visible or (total or 1))
+
+    def _scroll_launch_log(self, delta: int, *, absolute: int | None = None) -> None:
+        total, visible = self._launch_log_metrics()
+        if total <= visible:
+            return
+        max_top = total - visible
+        if absolute is None:
+            current = max_top if self.launch_log_top is None else max(0, min(max_top, self.launch_log_top))
+            top = current + delta
+        else:
+            top = absolute
+        self._apply_scrollbar_target("launch_log", top, total, visible)
 
     # -- actions --------------------------------------------------------------
 

@@ -1888,6 +1888,283 @@ class ConsoleAppTests(unittest.TestCase):
             app.close()
             app2.close()
 
+    def test_profile_switch_clears_incompatible_model_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pdir = tmp_path / "profiles"
+            (pdir / "4xT10" / "qwen4").mkdir(parents=True)
+            (pdir / "4xT10" / "qwen38").mkdir(parents=True)
+            p4 = pdir / "4xT10" / "qwen4" / "route.env"
+            p4.write_text(
+                "MODEL_FAMILY=qwen4_moe\nMODEL_VARIANT=nvfp4\nQUANTIZATION=modelopt_mixed\n"
+                "KV_CACHE_DTYPE=fp8\nMAX_MODEL_LEN=1048576\nGPU_UTIL=0.95\nMAX_NUM_SEQS=1\n"
+                "MESSAGE_TYPE=text+image\nSPECULATIVE_METHOD=dflash\nSPECULATIVE_TOKENS=7\n",
+                encoding="utf-8",
+            )
+            p38 = pdir / "4xT10" / "qwen38" / "route.env"
+            p38.write_text(
+                "MODEL_FAMILY=qwen35\nMODEL_VARIANT=nvfp4\nQUANTIZATION=compressed-tensors\n"
+                "KV_CACHE_DTYPE=fp8\nMAX_MODEL_LEN=262144\nGPU_UTIL=0.96\nMAX_NUM_SEQS=2\n"
+                "MESSAGE_TYPE=text-only\nSPECULATIVE_METHOD=mtp\nSPECULATIVE_TOKENS=4\n",
+                encoding="utf-8",
+            )
+            app = self.make_app(tmp_path, page="settings")
+            app.config.scan_profiles()
+            profile4 = next(p for p in app.config.profiles if p.relative.endswith("qwen4/route.env"))
+            profile38 = next(p for p in app.config.profiles if p.relative.endswith("qwen38/route.env"))
+            app.config.apply_profile(profile4)
+            app._after_config_changed(profile=True)
+            for key, value in {
+                "QWEN4_LOOP": "1",
+                "QWEN4_LOOP_ADAPTER": "/tmp/qwen4-loop.safetensors",
+                "QWEN4_MOE_TOP_K": "2",
+                "QWEN4_MOE_NORM_CALIBRATION": "token_alpha",
+                "QWEN4_PARALLEL": "tp2pp2",
+                "MUSE_PARALLEL": "tp2pp2",
+                "NEMO_PARALLEL": "pp4",
+                "GGUF_QSA_CPU_GIB": "2",
+                "DECODE_CONTEXT_PARALLEL_SIZE": "2",
+                "PORT": "8123",
+            }.items():
+                app.config.set(key, value)
+            app.select_setting_category(app.settings_categories().index("advanced"))
+            advanced4 = {spec.key for spec in app.settings_fields()}
+            self.assertIn("QWEN4_LOOP", advanced4)
+            self.assertIn("QWEN4_LOOP_ADAPTER", advanced4)
+            self.assertIn("DECODE_CONTEXT_PARALLEL_SIZE", advanced4)
+            self.assertNotIn("MUSE_PARALLEL", advanced4)
+            app.select_setting_category(app.settings_categories().index("model"))
+            self.assertIn("QWEN4_LOOP", {spec.key for spec in app.settings_fields()})
+
+            app.config.apply_profile(profile38)
+            app._after_config_changed(profile=True)
+            stale_prefixes = ("QWEN4_", "MUSE_", "NEMO_", "GGUF_")
+            for mapping in (app.config.values, app.config.state_raw, dict(app.config.base)):
+                self.assertFalse(
+                    [
+                        key
+                        for key in mapping
+                        if key.startswith(stale_prefixes) or key == "DECODE_CONTEXT_PARALLEL_SIZE"
+                    ],
+                    mapping,
+                )
+            self.assertFalse(
+                [
+                    key
+                    for key in app.config.explicit
+                    if key.startswith(stale_prefixes) or key == "DECODE_CONTEXT_PARALLEL_SIZE"
+                ]
+            )
+            self.assertEqual(app.config.effective_family(), "qwen35")
+            self.assertEqual(app.config.get("PORT"), "8123")
+            app.select_setting_category(app.settings_categories().index("model"))
+            self.assertEqual(app.settings_fields(), [])
+            app.select_setting_category(app.settings_categories().index("advanced"))
+            advanced38 = {spec.key for spec in app.settings_fields()}
+            self.assertFalse(
+                [
+                    key
+                    for key in advanced38
+                    if key.startswith(stale_prefixes) or key == "DECODE_CONTEXT_PARALLEL_SIZE"
+                ]
+            )
+            args, _env = app.config.build_launch_command()
+            self.assertFalse(
+                [
+                    arg
+                    for arg in args
+                    if arg.startswith(stale_prefixes) or arg.startswith("DECODE_CONTEXT_PARALLEL_SIZE=")
+                ]
+            )
+            self.assertIn("--port", args)
+            self.assertIn("8123", args)
+            saved = data.parse_shell_state((tmp_path / "logs" / "start-manager.state").read_text())
+            self.assertEqual(saved["PROFILE"], profile38.relative)
+            self.assertFalse(
+                [
+                    key
+                    for key in saved
+                    if key.startswith(stale_prefixes) or key == "DECODE_CONTEXT_PARALLEL_SIZE"
+                ]
+            )
+            app.switch_page("home")
+            self.assertIn(profile38.relative, "\n".join(app.snapshot_lines(118, 34, "none")))
+            app.close()
+            reloaded = data.LauncherConfig(
+                root=ROOT,
+                log_dir=tmp_path / "logs",
+                state_file=tmp_path / "logs" / "start-manager.state",
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(reloaded.profile, profile38.relative)
+            # Applying a second profile must not leave the previous pointer in state.
+            reloaded.apply_profile(profile4)
+            second_saved = data.parse_shell_state((tmp_path / "logs" / "start-manager.state").read_text())
+            self.assertEqual(second_saved["PROFILE"], profile4.relative)
+
+            # State written by an older launcher revision is cleaned on load too.
+            stale_state = tmp_path / "stale.state"
+            stale_state.write_text(
+                "MODEL_FAMILY=qwen35\nQWEN4_LOOP=1\nQWEN4_LOOP_ADAPTER=/tmp/a.safetensors\n"
+                "MUSE_PARALLEL=tp2pp2\nNEMO_PARALLEL=pp4\nGGUF_QSA_CPU_GIB=2\n"
+                "DECODE_CONTEXT_PARALLEL_SIZE=2\nPORT=8077\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=ROOT,
+                log_dir=tmp_path / "logs",
+                state_file=stale_state,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertFalse(
+                [
+                    key
+                    for key in config.values
+                    if key.startswith(stale_prefixes) or key == "DECODE_CONTEXT_PARALLEL_SIZE"
+                ]
+            )
+            stale_args, _ = config.build_launch_command()
+            self.assertFalse(
+                [
+                    arg
+                    for arg in stale_args
+                    if arg.startswith(stale_prefixes) or arg.startswith("DECODE_CONTEXT_PARALLEL_SIZE=")
+                ]
+            )
+
+    def test_launch_log_scroll_keys_wheel_and_scrollbar_drag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home")
+            app.launch_info = {
+                "running": False,
+                "done": True,
+                "rc": 1,
+                "lines": [f"L{i:03d} startup output" for i in range(80)],
+                "started": time.time(),
+                "hidden": False,
+            }
+            app.modal = {"kind": "launch"}
+
+            def screen() -> str:
+                return "\n".join(app.snapshot_lines(118, 34, "none"))
+
+            text = screen()
+            self.assertIn("L079", text)
+            self.assertNotIn("L000", text)
+            cv = app.build_canvas(118, 34)
+            wheel_hit = next(
+                hit
+                for hit in cv.hits
+                if hit.wheel
+                and isinstance(hit.action, tuple)
+                and hit.action[0] == "launch_log_scroll"
+            )
+            app.handle_mouse(ui.MouseEvent("wheel_up", wheel_hit.x + 2, wheel_hit.y + 2))
+            text = screen()
+            self.assertNotIn("L079", text)
+            self.assertIn("L051", text)
+            app.handle_key(ui.KeyEvent("home"))
+            self.assertIn("L000", screen())
+            app.handle_key(ui.KeyEvent("pgdn"))
+            self.assertNotIn("L000", screen())
+            app.handle_key(ui.KeyEvent("end"))
+            self.assertIn("L079", screen())
+            app.handle_key(ui.KeyEvent("pgup"))
+            self.assertNotIn("L079", screen())
+            app.handle_key(ui.KeyEvent("down"))
+            app.handle_key(ui.KeyEvent("up"))
+            self.assertNotIn("L079", screen())
+
+            cv = app.build_canvas(118, 34)
+            bar = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple) and hit.action[0] == "scrollbar_drag"
+            )
+            self.assertEqual(bar.action[1], "launch_log")
+            # Press on the track jumps, drag moves the thumb, release ends the drag.
+            app.handle_mouse(ui.MouseEvent("press", bar.x, bar.y, 0))
+            self.assertIsNotNone(app.scroll_drag)
+            self.assertIn("L000", screen())
+            app.handle_mouse(ui.MouseEvent("drag", bar.x, bar.y + bar.h - 1, 0))
+            self.assertIsNotNone(app.scroll_drag)
+            self.assertIn("L079", screen())
+            app.handle_mouse(ui.MouseEvent("release", bar.x, bar.y + bar.h - 1, 0))
+            self.assertIsNone(app.scroll_drag)
+            # Dragging up then holding position keeps history stable as lines append.
+            app.handle_mouse(ui.MouseEvent("press", bar.x, bar.y + bar.h - 1, 0))
+            app.handle_mouse(ui.MouseEvent("drag", bar.x, bar.y, 0))
+            app.handle_mouse(ui.MouseEvent("release", bar.x, bar.y, 0))
+            self.assertIn("L000", screen())
+            app.launch_info["lines"].append("L080 new failure")
+            self.assertIn("L000", screen())
+            self.assertIn("L080", "".join(app.launch_info["lines"]))
+            # Esc still closes the failed launch log modal; Enter jumps to chat on success.
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertIsNone(app.modal)
+            app.close()
+
+    def test_all_shipped_profiles_switch_without_cross_family_leaks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            log_dir = tmp_path / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            cfg = data.LauncherConfig(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=ROOT / "profiles",
+                template_dir=ROOT / "profiles" / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            profiles = sorted(cfg.profiles, key=lambda item: (item.family, item.relative))
+            self.assertGreater(len(profiles), 20)
+            for info in profiles:
+                cfg.apply_profile(info)
+                family = cfg.effective_family()
+                self.assertTrue(family, info.relative)
+                stale = [
+                    key
+                    for key in cfg.values
+                    if data.is_model_specific_key(key)
+                    and not data.field_supported_for_family(key, family)
+                ]
+                self.assertFalse(stale, (info.relative, family, stale))
+                saved = data.parse_shell_state(state_file.read_text())
+                self.assertEqual(saved.get("PROFILE"), info.relative)
+                saved_stale = [
+                    key
+                    for key in saved
+                    if data.is_model_specific_key(key)
+                    and not data.field_supported_for_family(key, family)
+                ]
+                self.assertFalse(saved_stale, (info.relative, family, saved_stale))
+                args, _env = cfg.build_launch_command()
+                for index, arg in enumerate(args):
+                    if arg != "--set" or index + 1 >= len(args):
+                        continue
+                    assigned = args[index + 1]
+                    key = assigned.split("=", 1)[0]
+                    if data.is_model_specific_key(key):
+                        self.assertTrue(
+                            data.field_supported_for_family(key, family),
+                            (info.relative, family, assigned),
+                        )
+            reloaded = data.LauncherConfig(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=ROOT / "profiles",
+                template_dir=ROOT / "profiles" / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(reloaded.profile, profiles[-1].relative)
+
     def test_themes_extended_and_keyboard_cycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="home")

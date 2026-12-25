@@ -2643,6 +2643,18 @@ def field_supported_for_family(key: str, family: str) -> bool:
     return True
 
 
+def unsupported_model_keys(keys: Iterable[str], family: str) -> list[str]:
+    """Return model-gated keys that do not apply to ``family``."""
+    family = (family or "").strip().lower()
+    if not family:
+        return []
+    return [
+        key
+        for key in keys
+        if is_model_specific_key(key) and not field_supported_for_family(key, family)
+    ]
+
+
 def field_options_for_family(key: str, family: str, options: Sequence[str]) -> tuple[str, ...]:
     if key == "DECODE_CONTEXT_PARALLEL_SIZE":
         family = (family or "").strip().lower()
@@ -2919,11 +2931,18 @@ class LauncherConfig:
                 if "=" in line and not line.lstrip().startswith("#")
             ]
         self.values = dict(self.state_raw)
+        # Profile pointers and launcher-owned paths live on dedicated attributes;
+        # keeping stale copies in values made save_state overwrite the active
+        # profile with the previous state's PROFILE value.
+        for key in ("PROFILE", "PROFILE_FILE", "launcher_state_version"):
+            self.values.pop(key, None)
         self.values.setdefault("MODE", "fast")
         self.values.setdefault("PORT", "8000")
         self.values.setdefault("SERVICE_SCOPE", "local")
         self.values.setdefault("DISABLE_LOG_STATS", "0")
         self.values.setdefault("START_TIMEOUT", "900")
+        self.values["PROFILE_DIR"] = str(self.profile_dir)
+        self.values["TEMPLATE_DIR"] = str(self.template_dir)
         self.profile = self.state_raw.get("PROFILE", "")
         self.profile_file = self.state_raw.get("PROFILE_FILE", "")
         self.base = {}
@@ -2980,6 +2999,9 @@ class LauncherConfig:
             if base_prefix.lower() not in {"0", "false", "no", "off"}:
                 self.values["ENABLE_PREFIX_CACHING"] = "0"
                 self.explicit.add("ENABLE_PREFIX_CACHING")
+        family = self.effective_family()
+        if family:
+            self._drop_unsupported_model_keys(family)
         self.scan_profiles()
 
     def scan_profiles(self) -> None:
@@ -3009,10 +3031,21 @@ class LauncherConfig:
             return default
         return value.lower() not in {"0", "false", "no", "off"}
 
+    def _drop_unsupported_model_keys(self, family: str) -> None:
+        """Remove settings belonging to a previously selected model family."""
+        keys = set(self.values) | set(self.explicit) | set(self.base) | set(self.state_raw)
+        for key in unsupported_model_keys(keys, family):
+            self.values.pop(key, None)
+            self.explicit.discard(key)
+            self.base.pop(key, None)
+            self.state_raw.pop(key, None)
+
     def set(self, key: str, value: str, *, explicit: bool = True) -> None:
         self.values[key] = value
         if explicit:
             self.explicit.add(key)
+        if key == "MODEL_FAMILY" and value:
+            self._drop_unsupported_model_keys(value)
         if key == "KV_DISK_CACHE_DIR":
             if value and not self.get("KV_DISK_CPU_BYTES", "").strip():
                 self.values["KV_DISK_CPU_BYTES"] = DEFAULT_KV_DISK_CPU_BYTES
@@ -3098,9 +3131,17 @@ class LauncherConfig:
         self.base = dict(info.values)
         self.profile = info.relative
         self.profile_file = ""
+        family = (self.values.get("MODEL_FAMILY", "") or "").strip().lower()
+        if not family:
+            model_dir = self.get("MODEL_DIR", "")
+            if model_dir and Path(model_dir).is_dir():
+                family = detect_model_family(model_dir)
+        if family:
+            self._drop_unsupported_model_keys(family)
         self.save_state()
 
     def clear_profile(self) -> None:
+        family = self.effective_family()
         for key, value in self.base.items():
             if key in self.explicit:
                 continue
@@ -3109,6 +3150,8 @@ class LauncherConfig:
         self.base = {}
         self.profile = ""
         self.profile_file = ""
+        if family:
+            self._drop_unsupported_model_keys(family)
         self.save_state()
 
     def set_model(self, path: str, *, draft: bool = False) -> None:
@@ -3224,7 +3267,13 @@ class LauncherConfig:
         state["PROFILE"] = self.profile
         state["PROFILE_FILE"] = self.profile_file
         for key, value in self.values.items():
-            if key.startswith("LAST_") or key == "launcher_state_version":
+            if key.startswith("LAST_") or key in {
+                "launcher_state_version",
+                "PROFILE",
+                "PROFILE_FILE",
+                "PROFILE_DIR",
+                "TEMPLATE_DIR",
+            }:
                 continue
             state[key] = value
         # Remove managed profile keys that were cleared.
@@ -3309,7 +3358,10 @@ class LauncherConfig:
             for key in ("MODEL_FAMILY", "QUANTIZATION"):
                 if values.get(key):
                     pass_keys.add(key)
+        family = self.effective_family()
         for key in sorted(pass_keys):
+            if family and is_model_specific_key(key) and not field_supported_for_family(key, family):
+                continue
             value = values.get(key, "")
             if key == "DISABLE_LOG_STATS":
                 value = self.ui_effective(key)
@@ -3408,6 +3460,9 @@ class LauncherConfig:
             }
         if not self.state_raw:
             self.state_raw = {}
+        family = self.effective_family()
+        if family:
+            self._drop_unsupported_model_keys(family)
         if save:
             self.save_state()
 
