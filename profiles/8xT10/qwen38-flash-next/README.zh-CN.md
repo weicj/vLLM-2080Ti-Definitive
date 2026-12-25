@@ -6,7 +6,7 @@
 
 T10 单卡 16 GiB。在 Launcher 选择 TP8 × PP1。图文 Profile 采用 DCP=2、PCIe P2P、Marlin W4A16 专家、FP8 E4M3 主模型 KV、DFlash2 七草稿以及每卡 3,200 MiB 的 KV 预算。测试使用 SSD 直读 PLE、2,048 token 预填充分块和 FULL 解码 CUDA Graph，另通过单路图文冒烟。 [NVFP4 权重](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 草稿](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6)
 
-此档位于 Launcher 的 **Experimental profiles** 菜单。表中数据使用全局 Prefix Cache 关闭时的紧凑 KV 分配。在 v0.3.7-post3 上开启 Prefix Cache 后，同样的 3,200 MiB/卡预算报告 642,352 个 KV token，即 240,000 token 每路时启动估算为 2.68 路。FULL decode CUDA Graph 正常启动，第二条请求使用相同的系统提示，15,630 个输入 token 中命中 15,360 个。
+此档位于 Launcher 的 **Experimental profiles** 菜单。要保留三路各 240,000 token 的容量，请使用 `--set DISABLE_PREFIX_CACHING=1`。表中数据使用全局 Prefix Cache 关闭时的紧凑 KV 分配。在 v0.3.7-post3 上开启 Prefix Cache 后，同样的 3,200 MiB/卡预算报告 642,352 个 KV token，即 240,000 token 每路时启动估算为 2.68 路。FULL decode CUDA Graph 正常启动，第二条请求使用相同的系统提示，15,630 个输入 token 中命中 15,360 个。
 
 | Profile | 上下文 | 启动 GPU KV token 数 | 测速并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |

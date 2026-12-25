@@ -24,7 +24,7 @@
 - Launcher 默认启用 Mistral reasoning parser。聊天 API 将答复放在 `content`，将解析后的思考放在 `reasoning`。请求中传入 `include_reasoning: false` 可只返回答复。
 - **主存容量建议** · 系统内存建议至少 64 GiB，同机运行其他服务时建议 128 GiB。四个 PP 阶段各有 4 GiB 锁页 KV 预算，合计最多 16 GiB。实测主机可用内存总量约 189 GiB，锁页 KV 实际分配约 10.9 GiB。建议值为模型加载、CPU offload 和运行时开销留出余量。
 - 主存 KV 档位于 **Experimental profiles** 菜单。表中实测关闭了全局 **Prefix cache** 设置。实测容器在技术验证镜像上加载额外的 indexer 与 FlashQLA/GDP 修复文件，完成 CUDA Graph 捕获，标准测试输出正确，六项文本与图文质量测试全部通过。启动并发估算为 2.51×。
-- 在 v0.3.7-post3 整合镜像上，主存 KV 档使用 `FULL_AND_PIECEWISE` 时，全局前缀缓存开启和关闭两组的 PP rank 0 都报告图捕获完成，其他 worker 在 API 就绪前发生段错误。PP 通信切到 NCCL 共享内存后仍复现。改用 `FULL_DECODE_ONLY` 做对照后，两条并发文本请求各有 31,836 个输入 token，其中各命中 31,104 个。重复图文前缀命中 5,760 / 6,613 个 token。同一文本请求在冷、热缓存下生成的 token ID 完全相同。该档继续作为实验配置，等待 `FULL_AND_PIECEWISE` 配置通过生产验证。
+- 主存 KV 的 PIECEWISE 图捕获失败已由 [#341](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/341) 修复。开启和关闭 Prefix Cache 时，四个 PP rank 均成功捕获并重放 `FULL_AND_PIECEWISE`。开启缓存时，两条并发文本请求各命中 31,104 / 31,836 个 token，重复图文前缀命中 5,760 / 6,613 个 token。冒烟测试最长输入为 31,839 token。2 × 500K 档仍为实验配置。
 - 在整合镜像上使用显存 NVFP4 KV 并开启 Prefix Cache 时，2 × 180K 自回归档以历史测速的 576 MiB 预算得到 347,852 个 KV token。将预算调至 608 MiB 后，启动报告 366,625 个 KV token，完成 PIECEWISE 和 FULL 图捕获，两条并发请求各命中 31,616 / 31,836 个 token。1 × 368K 实验档使用 576 MiB，开启 Prefix Cache 后启动时估算上限为 364,800 个 token，因此拒绝了 368,000 的配置。
 - 使用显存 FP8 KV 并开启 Prefix Cache 时，1 × 56K MTP/3 档启动报告 56,811 个 KV token，完成 PIECEWISE 和 FULL 图捕获。文本前缀命中 14,976 / 15,636 个 token，图文前缀命中 5,760 / 6,613 个 token。同一文本请求在冷、热缓存下生成的 token ID 完全相同。
 - 使用 4 张 16 GiB Tesla T10、NVIDIA 驱动 615.71.09，以及本仓库 v0.3.6 定义的 NemoChonk 技术验证运行时。其固定的 vLLM 0.36.0rc1.dev217 底座属于运行时来源信息。表中启动容量来自引擎的 KV 池估算。固定预算独立于 GPU utilization。FP8 主存档使用每个 PP 阶段最多 4 GiB 锁页内存保存 KV。
