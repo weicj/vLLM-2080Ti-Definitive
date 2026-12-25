@@ -2266,6 +2266,8 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.focus_pane, "nav")
             app.handle_key(ui.KeyEvent("right"))
             self.assertEqual(app.focus_pane, "category")
+            self.assertEqual(app.current_system_category(), "paths")
+            app.handle_key(ui.KeyEvent("down"))
             self.assertEqual(app.current_system_category(), "update")
             app.handle_key(ui.KeyEvent("down"))
             self.assertEqual(app.current_system_category(), "cache")
@@ -2551,6 +2553,79 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertGreater(cpu2, 0.0)
             self.assertLessEqual(cpu2, 100.0)
             data._PROC_USAGE_CACHE.pop(str(pid_file), None)
+
+    def test_system_runtime_paths_panel_and_directory_browser(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="system")
+            self.assertEqual(app.current_system_category(), "paths")
+            self.assertEqual(app.system_categories(), ["paths", "update", "cache"])
+            app.select_system_category(app.system_categories().index("paths"))
+            fields = app.system_fields()
+            keys = [spec.key for spec in fields]
+            self.assertEqual(
+                keys,
+                [
+                    "PROFILE_DIR",
+                    "TEMPLATE_DIR",
+                    "__sys_runtime_root__",
+                    "__sys_tools_dir__",
+                    "__sys_log_dir__",
+                    "__sys_state_file__",
+                    "__sys_jit_cache_dir__",
+                    "__sys_jit_meta_file__",
+                    "__sys_ui_state__",
+                    "__sys_instance_file__",
+                ],
+            )
+            # Profile/template directory settings moved out of model Settings.
+            app.select_setting_category(app.settings_categories().index("service"))
+            service_keys = [spec.key for spec in app.settings_fields()]
+            self.assertNotIn("PROFILE_DIR", service_keys)
+            self.assertNotIn("TEMPLATE_DIR", service_keys)
+            app.switch_page("system")
+            app.select_system_category(app.system_categories().index("paths"))
+            app.focus_pane = "content"
+            lines = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn("Runtime & paths", lines)
+            self.assertIn("Profile directory", lines)
+            self.assertIn("Template directory", lines)
+            self.assertIn("Tools directory", lines)
+            self.assertIn(str(ROOT / "tools"), lines)
+            self.assertIn(str(app.log_dir), lines)
+            self.assertIn(str(app.state_file), lines)
+            self.assertIn(str(app.jit_cache.meta_file), lines)
+            self.assertIn("Read-only", lines)
+
+            # Read-only runtime-managed rows do not open an editor.
+            tools_idx = keys.index("__sys_tools_dir__")
+            app.activate_system_setting(tools_idx)
+            self.assertIsNone(app.modal)
+            self.assertEqual(app.toasts[-1]["text"], app.tr("system_path_readonly"))
+
+            # Profile directory uses the shared directory browser and returns.
+            new_profiles = tmp_path / "profiles-alt"
+            new_profiles.mkdir()
+            app.config.values["PROFILE_DIR"] = str(tmp_path / "profiles-old")
+            profile_idx = keys.index("PROFILE_DIR")
+            app.activate_system_setting(profile_idx)
+            self.assertEqual(app.page, "models")
+            self.assertEqual(app.models_mode, "dir:PROFILE_DIR")
+            self.assertEqual(app.browser().cwd, tmp_path)
+            row = next(
+                h for h in app.build_canvas(118, 34).hits
+                if isinstance(h.action, tuple)
+                and h.action[0] == "models_row"
+                and h.action[1].endswith("profiles-alt")
+            )
+            app.handle_mouse(ui.MouseEvent("press", row.x + 2, row.y, 0))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.browser().cwd, new_profiles)
+            app.handle_text("u")
+            self.assertEqual(app.page, "system")
+            self.assertEqual(app.current_system_category(), "paths")
+            self.assertEqual(app.config.get("PROFILE_DIR"), str(new_profiles.resolve()))
+            app.close()
 
     def test_monitor_and_chat_fullscreen_toggle_and_escape(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

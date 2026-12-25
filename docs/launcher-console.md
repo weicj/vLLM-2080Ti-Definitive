@@ -122,10 +122,11 @@ A read-only checkpoint browser replacing long path typing.
 - Selecting a target updates `MODEL_DIR`, `SERVED_NAME`, `MODEL_FAMILY` and
   `QUANTIZATION`, then auto-applies the best matching route profile when
   Auto-apply matching profile is enabled.
-- Directory settings such as **Disk KV cache directory**, **Profile directory**
-  and **Template directory** open the same browser in directory mode (`Select
-  directory — <field>`): `Enter` opens the highlighted folder, `U` or `Use this
-  folder` chooses the current folder, and `Esc` cancels back to Settings.
+- Directory settings such as **Disk KV cache directory** (Settings → KV) and
+  **Profile directory** / **Template directory** (System → Runtime & paths)
+  open the same browser in directory mode (`Select directory — <field>`):
+  `Enter` opens the highlighted folder, `U` or `Use this folder` chooses the
+  current folder, and `Esc` cancels back to the previous page.
 - Model detection mirrors Launcher's family/quantization rules and remains
   read-only; Launcher still performs all validation before start.
 
@@ -207,8 +208,7 @@ right pane already names the selected model family):
   template kwargs and multimodal image limit.
 - **Service**: startup timeout, smoke test skip, eager/no-async/NVML/CUDA
   toggles, long-context allowance, compilation and additional config JSON,
-  multimodal limit JSON, CUDA device order, profile and template directories
-  (both open the directory browser).
+  multimodal limit JSON and CUDA device order.
 - **Appearance**: language, theme, thought preview lines, auto-match profiles,
   auto-open chat after launch, live metrics (`DISABLE_LOG_STATS`).
 - **Advanced (all keys)**: every current state/profile key, with booleans
@@ -248,12 +248,20 @@ speculative and timeout settings; `Enter` still opens exact input.
   `QWEN4_*` when present in the state/profile) are passed via `--set` to the
   non-interactive start path.
 
-### System (Update + JIT cache)
+### System (Runtime & paths, Update, JIT cache)
 
 Environment and maintenance tasks live in their own **System** workspace
 (`8`, or `0` to jump straight to Update), separate from model-service Settings.
-It has two panels with the same category-focus navigation as Settings:
+It has three panels with the same category-focus navigation as Settings:
 
+- **Runtime & paths**: console/launcher runtime paths and tool directories.
+  - **Profile directory** and **Template directory** are editable and open the
+    shared directory browser.
+  - **Runtime root**, **Tools directory** (`RUNTIME_ROOT/tools`), active-instance
+    **Log directory** and **State file**, **JIT cache directory**, **JIT metadata
+    file**, **Console UI state** and **Instance registry** are shown read-only
+    because they are managed by the runtime; activating a read-only row shows
+    an explanatory toast.
 - **Update (runtime update)**: runs `./update.sh` without leaving the TUI.
   - On startup the console automatically checks once for updates by default
     (`update_auto_check` in the UI state; toggle with `A` or the

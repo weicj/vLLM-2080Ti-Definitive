@@ -355,6 +355,8 @@ class RenderMixin:
                 hint = self.tr("footer_system_cat")
             elif category == "cache":
                 hint = self.tr("footer_cache")
+            elif category == "paths":
+                hint = self.tr("footer_system_paths")
             else:
                 hint = self.tr("footer_update")
         else:
@@ -2057,8 +2059,100 @@ class RenderMixin:
         category = self.current_system_category()
         if category == "cache":
             self.draw_cache(cv, field_x, y, field_w, h)
+        elif category == "paths":
+            self.draw_system_paths(cv, field_x, y, field_w, h)
         else:
             self.draw_update(cv, field_x, y, field_w, h)
+
+    def draw_system_paths(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        theme = self.theme
+        t = self.tr
+        self._clamp_system_fields()
+        fields = self.system_fields()
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            title=t("settings_cat_paths"),
+            subtitle=t("system_paths_hint"),
+            bg=theme.panel,
+            border=theme.accent if self.focus_pane == "content" else theme.edge,
+            accent_top=True,
+        )
+        fx, fy, fw, fh = cv.content_rect(x, y, w, h)
+        if fw < 8 or fh < 2:
+            return
+        if not fields:
+            return
+        row_h = 2
+        visible = max(1, fh // row_h)
+        if self.system_field < self.system_scroll:
+            self.system_scroll = self.system_field
+        elif self.system_field >= self.system_scroll + visible:
+            self.system_scroll = self.system_field - visible + 1
+        max_scroll = max(0, len(fields) - visible)
+        self.system_scroll = max(0, min(max_scroll, self.system_scroll))
+        scrollbar_w = 1 if len(fields) > visible else 0
+        content_w = max(4, fw - scrollbar_w)
+        for row in range(visible):
+            idx = self.system_scroll + row
+            if idx >= len(fields):
+                break
+            spec = fields[idx]
+            yrow = fy + row * row_h
+            selected = idx == self.system_field and self.focus_pane == "content"
+            editable = spec.kind == "dir"
+            bg = theme.accent_tint if selected else theme.panel
+            cv.fill(fx, yrow, content_w, row_h, bg=bg)
+            if selected:
+                cv.put_text(fx, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+            label = data.field_label(self.lang, spec)
+            badge = t("system_paths_browse_badge" if editable else "system_paths_readonly_badge")
+            badge_w = min(ui.display_width(badge), max(0, content_w // 3))
+            if badge_w:
+                cv.put_text(
+                    fx + content_w - badge_w,
+                    yrow,
+                    ui.clip_text(badge, badge_w, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text if editable else theme.faint,
+                    bg=bg,
+                    bold=editable,
+                    max_width=badge_w,
+                )
+            label_max = max(3, content_w - 3 - badge_w)
+            cv.put_text(
+                fx + 2,
+                yrow,
+                ui.clip_text(label, label_max, ellipsis=self.glyphs.ellipsis),
+                fg=theme.accent_text if editable else theme.ink,
+                bg=bg,
+                bold=editable or selected,
+                max_width=label_max,
+            )
+            value = self.system_field_value(spec)
+            cv.put_text(
+                fx + 2,
+                yrow + 1,
+                ui.clip_text(value, max(4, content_w - 3), ellipsis=self.glyphs.ellipsis),
+                fg=theme.ink_soft if editable else theme.muted,
+                bg=bg,
+                max_width=max(4, content_w - 3),
+            )
+            cv.add_hit(fx, yrow, content_w, row_h, ("system_field", idx))
+        cv.add_hit(fx, fy, fw, fh, ("system_paths_scroll",), wheel=True)
+        if scrollbar_w:
+            cv.scrollbar(
+                fx + fw - 1,
+                fy,
+                fh,
+                total=len(fields),
+                visible=visible,
+                top=self.system_scroll,
+                bg=theme.panel,
+                glyphs=self.glyphs,
+            )
 
     # ------------------------------------------------------------------
     # Monitor

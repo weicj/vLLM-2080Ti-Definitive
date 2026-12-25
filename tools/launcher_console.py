@@ -209,7 +209,9 @@ class ConsoleApp(RenderMixin):
         self.settings_cat = 0
         self.settings_field = 0
         self.settings_scroll = 0
-        self.system_cat = 0
+        self.system_field = 0
+        self.system_scroll = 0
+        self.system_cat = self.system_categories().index("paths")
         self.focus_pane = "content"
         self.fullscreen = False
         if open_alias:
@@ -1654,26 +1656,97 @@ class ConsoleApp(RenderMixin):
             self.settings_scroll = 0
 
     def system_categories(self) -> list[str]:
-        return ["update", "cache"]
+        return ["paths", "update", "cache"]
 
     def current_system_category(self) -> str:
         categories = self.system_categories()
         if not (0 <= self.system_cat < len(categories)):
-            self.system_cat = 0
+            self.system_cat = categories.index("paths")
         return categories[self.system_cat]
 
     def _clamp_system(self) -> None:
         categories = self.system_categories()
-        self.system_cat = max(0, min(len(categories) - 1, self.system_cat))
+        if not (0 <= self.system_cat < len(categories)):
+            self.system_cat = categories.index("paths")
+        else:
+            self.system_cat = max(0, min(len(categories) - 1, self.system_cat))
 
     def select_system_category(self, idx: int) -> None:
         categories = self.system_categories()
         if 0 <= idx < len(categories):
             self.system_cat = idx
+            self.system_field = 0
+            self.system_scroll = 0
             if categories[idx] == "update":
                 self.update_scroll = 0
             elif categories[idx] == "cache":
                 self._refresh_cache_entries(force=False)
+
+    def system_fields(self) -> list[data.FieldSpec]:
+        if self.current_system_category() != "paths":
+            return []
+        return [
+            data.FIELD_BY_KEY["PROFILE_DIR"],
+            data.FIELD_BY_KEY["TEMPLATE_DIR"],
+            data.FieldSpec("__sys_runtime_root__", "sys_path_runtime_root", "system", "info"),
+            data.FieldSpec("__sys_tools_dir__", "sys_path_tools", "system", "info"),
+            data.FieldSpec("__sys_log_dir__", "sys_path_log_dir", "system", "info"),
+            data.FieldSpec("__sys_state_file__", "sys_path_state_file", "system", "info"),
+            data.FieldSpec("__sys_jit_cache_dir__", "sys_path_jit_cache", "system", "info"),
+            data.FieldSpec("__sys_jit_meta_file__", "sys_path_jit_meta", "system", "info"),
+            data.FieldSpec("__sys_ui_state__", "sys_path_ui_state", "system", "info"),
+            data.FieldSpec("__sys_instance_file__", "sys_path_instance_file", "system", "info"),
+        ]
+
+    def system_field_value(self, spec: data.FieldSpec) -> str:
+        key = spec.key
+        if key == "PROFILE_DIR":
+            return self.config.get("PROFILE_DIR", "") or str(self.config.profile_dir or self.profile_dir)
+        if key == "TEMPLATE_DIR":
+            return self.config.get("TEMPLATE_DIR", "") or str(self.config.template_dir or self.template_dir)
+        if key == "__sys_runtime_root__":
+            return str(self.root)
+        if key == "__sys_tools_dir__":
+            return str(self.root / "tools")
+        if key == "__sys_log_dir__":
+            return str(self.log_dir)
+        if key == "__sys_state_file__":
+            return str(self.state_file)
+        if key == "__sys_jit_cache_dir__":
+            return str(self.jit_cache.override_dir or (self.root / ".cache"))
+        if key == "__sys_jit_meta_file__":
+            return str(self.jit_cache.meta_file)
+        if key == "__sys_ui_state__":
+            return str(self.ui_state_path)
+        if key == "__sys_instance_file__":
+            return str(self.instance_file)
+        return self.config.get(key, "")
+
+    def _clamp_system_fields(self) -> None:
+        fields = self.system_fields()
+        if not fields:
+            self.system_field = 0
+            self.system_scroll = 0
+            return
+        self.system_field = max(0, min(len(fields) - 1, self.system_field))
+        self.system_scroll = max(0, min(max(0, len(fields) - 1), self.system_scroll))
+
+    def _system_move(self, delta: int) -> None:
+        fields = self.system_fields()
+        if not fields:
+            return
+        self.system_field = max(0, min(len(fields) - 1, self.system_field + delta))
+
+    def activate_system_setting(self, idx: int) -> None:
+        fields = self.system_fields()
+        if not (0 <= idx < len(fields)):
+            return
+        self.system_field = idx
+        spec = fields[idx]
+        if spec.kind == "dir":
+            self.open_dir_browser_for_spec(spec)
+            return
+        self.toast(self.tr("system_path_readonly"), "info")
 
     def _settings_move(self, delta: int) -> None:
         fields = self.settings_fields()
@@ -3544,8 +3617,10 @@ class ConsoleApp(RenderMixin):
                     routed = False
                 elif category == "cache":
                     routed = self._handle_cache_char(ch)
-                else:
+                elif category == "update":
                     routed = self._handle_update_char(ch)
+                else:
+                    routed = False
             elif self.page == "chat":
                 routed = self._handle_chat_shortcut_char(ch)
             elif self.page == "monitor":
@@ -3995,6 +4070,21 @@ class ConsoleApp(RenderMixin):
                     self.focus_pane = "nav"
                     return
                 return
+            if category == "paths":
+                if key in {"up", "down", "pgup", "pgdn"}:
+                    delta = {"pgup": -3, "pgdn": 3, "up": -1, "down": 1}[key]
+                    self._system_move(delta)
+                    return
+                if key in {"enter", " "}:
+                    self.activate_system_setting(self.system_field)
+                    return
+                if key == "left":
+                    self.focus_pane = "category"
+                    return
+                if key == "esc":
+                    self.focus_pane = "category"
+                    return
+                return
             if category == "update":
                 if key in {"up", "down", "pgup", "pgdn"}:
                     delta = {"pgup": 8, "pgdn": -8, "up": 1, "down": -1}[key]
@@ -4182,6 +4272,9 @@ class ConsoleApp(RenderMixin):
             self.profile_preview_scroll = max(0, self.profile_preview_scroll + direction * 3)
         elif name == "settings_scroll":
             self._settings_move(direction * 2)
+        elif name == "system_paths_scroll":
+            self.focus_pane = "content"
+            self._system_move(direction * 3)
         elif name == "monitor_scroll":
             routes = self.views()
             length = len(routes[0].recent) if len(routes) == 1 else 0
@@ -4420,6 +4513,11 @@ class ConsoleApp(RenderMixin):
             if arguments:
                 self.focus_pane = "category"
                 self.select_system_category(int(arguments[0]))
+            return
+        if name == "system_field":
+            if arguments:
+                self.focus_pane = "content"
+                self.activate_system_setting(int(arguments[0]))
             return
         if name == "settings_field":
             if arguments:
@@ -4702,6 +4800,7 @@ class ConsoleApp(RenderMixin):
         # Clamp selection states
         self.home_focus = max(0, min(len(self.home_action_ids()) - 1, self.home_focus))
         self._clamp_settings()
+        self._clamp_system_fields()
         # Keep selected tabs aligned
         if self.page == "models" and self.models_return_page:
             pass
