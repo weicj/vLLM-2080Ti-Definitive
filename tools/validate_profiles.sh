@@ -67,7 +67,7 @@ expected_profiles=(
   4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env
   4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
-  4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
+  experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x210K-gpu-kv-text-only.env
   4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
@@ -259,6 +259,9 @@ while IFS= read -r -d '' file; do
       [[ -z "$muse_parallel" ]] || profile_error "$rel" "the tp4 directory uses the four-GPU TP layout"
       ;;
   esac
+  if [[ "$rel" != experimental/* && -n "$(read_profile_value "$file" NEMO_KV_GPU_MIB)" ]]; then
+    profile_error "$rel" "NemoChonk host KV belongs under experimental/"
+  fi
   nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)
   if [[ -n "$nemo_partition" ]]; then
     if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != nemochonk ||

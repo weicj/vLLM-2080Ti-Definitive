@@ -1520,8 +1520,9 @@ resolve_profile_file() {
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x49K-gpu-kv-text-image)
       renamed="${file%/*}/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env"
       ;;
-    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x524K-host-kv-text-image)
-      renamed="${file%/*}/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env"
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x524K-host-kv-text-image|\
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image)
+      renamed="$PROFILE_DIR/experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env"
       ;;
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x49K-gpu-kv-text-only|\
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x98K-gpu-kv-text-only)
@@ -1985,7 +1986,6 @@ apply_prefix_cache_defaults() {
 
   if [[ "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
     ENABLE_PREFIX_CACHING=0
-    return 0
   fi
 
   if config_key_has_explicit_value MAMBA_CACHE_MODE; then
@@ -2087,24 +2087,10 @@ current_tool_calling_label() {
 
 current_prefix_cache_label() {
   if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ||
-        ( "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_KV_GPU_MIB:-}" ) ]]; then
+        "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" != 1 ]]; then
     printf 'disabled'
-  elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]] ||
-       [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]] ||
-       [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${MUSE_PARALLEL:-}" == tp2pp2 ]] ||
-       [[ "${MODEL_FAMILY:-}" == nemochonk && "${PP_SIZE:-1}" == 4 ]]; then
-    # Keep prefix caching opt-in on these routes. The menu records an
-    # explicit zero for DISABLE_PREFIX_CACHING when the user enables it.
-    if [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == 1 ]] &&
-       { [[ -n "${DISABLE_PREFIX_CACHING:-}" ]] || config_key_has_explicit_value ENABLE_PREFIX_CACHING; }; then
-      printf 'enabled'
-    else
-      printf 'disabled'
-    fi
-  elif [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == 1 ]]; then
-    printf 'enabled'
   else
-    printf 'auto'
+    printf 'enabled'
   fi
 }
 

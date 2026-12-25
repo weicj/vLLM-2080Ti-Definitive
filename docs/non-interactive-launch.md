@@ -20,8 +20,12 @@ override it. There are no `fast/` or `normal/` profile directories.
 Useful options include `--model-dir`, `--speculative-model`, `--profile`,
 `--mode`, `--gpu-devices`, `--tp-size`, `--pp-size`, `--port`,
 `--start-timeout`, and `--print-config`. Use `--set KEY=VALUE` for advanced
-launcher/runtime settings. Do not add Prefix Cache, Mamba cache, GPU, port, or
-model-path fields to a profile; the validator rejects them.
+launcher/runtime settings. The profile validator rejects Prefix Cache, Mamba
+cache, GPU, port, and model-path fields.
+
+Prefix Cache is a global launcher setting and defaults to enabled. Use
+`--set DISABLE_PREFIX_CACHING=1` to turn it off. Routes that require Prefix
+Cache to be disabled are listed under **Experimental profiles**.
 
 The profile library is a validation matrix, not a promise that every filename
 fits every machine. Capacity and performance are promoted only after the
