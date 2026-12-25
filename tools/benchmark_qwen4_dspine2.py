@@ -171,8 +171,8 @@ def main():
         "--capacity", type=int, help="Exercise this many context tokens."
     )
     args = parser.parse_args()
-    if args.capacity is not None and args.capacity <= 512:
-        parser.error("--capacity must exceed the 512-token continuation")
+    if args.capacity is not None and not 512 < args.capacity <= 131072:
+        parser.error("--capacity must exceed 512 and be at most 131072 tokens")
 
     bench(args, AutoTokenizer.from_pretrained(args.model, trust_remote_code=True))
 
