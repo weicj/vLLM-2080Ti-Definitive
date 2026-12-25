@@ -308,6 +308,20 @@ class LauncherInteractiveTest(unittest.TestCase):
                     other.stdin.close()
                     other.stdout.close()
 
+    def test_recorded_pid_with_different_start_time_is_ignored(self):
+        with subprocess.Popen(["sleep", "30"]) as child:
+            try:
+                result = subprocess.run(
+                    ["bash", "-c",
+                     'source ./launcher.sh; stop_recorded_pids "$1 0" force; kill -0 "$1"',
+                     "_", str(child.pid)],
+                    cwd=ROOT, capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIsNone(child.poll())
+            finally:
+                child.terminate()
+
     def test_stop_without_pid_file_ends_stubborn_workers(self):
         worker_code = (
             "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "

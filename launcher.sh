@@ -4750,14 +4750,25 @@ stop_pid_file() {
   return 1
 }
 
+pid_start_time() {
+  local stat
+  local -a fields
+  IFS= read -r stat 2>/dev/null <"/proc/$1/stat" || return 1
+  # The command field is parenthesized and may contain spaces or parentheses.
+  read -ra fields <<<"${stat##*) }"
+  [[ -n "${fields[19]:-}" ]] || return 1
+  printf '%s\n' "${fields[19]}"
+}
+
 collect_descendant_pids() {
   local pid=${1:-}
-  local child
+  local child started
 
   pid_is_running "$pid" || return 0
   while read -r child; do
     [[ -n "$child" ]] || continue
-    printf '%s\n' "$child"
+    started=$(pid_start_time "$child") || continue
+    printf '%s %s\n' "$child" "$started"
     collect_descendant_pids "$child"
   done < <(pgrep -P "$pid" 2>/dev/null || true)
 }
@@ -4765,13 +4776,13 @@ collect_descendant_pids() {
 stop_recorded_pids() {
   local pids=${1:-}
   local mode=${2:-term}
-  local signal pid
+  local signal pid started
 
   signal=TERM
   [[ "$mode" == "force" ]] && signal=KILL
-  while read -r pid; do
-    [[ -n "$pid" ]] || continue
-    pid_is_running "$pid" || continue
+  while read -r pid started; do
+    [[ -n "$pid" && -n "$started" ]] || continue
+    [[ "$(pid_start_time "$pid")" == "$started" ]] || continue
     kill "-$signal" "$pid" 2>/dev/null || true
   done <<<"$pids"
 }
@@ -4779,13 +4790,14 @@ stop_recorded_pids() {
 wait_recorded_pids_stopped() {
   local pids=${1:-}
   local attempts=${2:-20}
-  local pid any
+  local pid started any
 
   for _ in $(seq 1 "$attempts"); do
     any=0
-    while read -r pid; do
-      [[ -n "$pid" ]] || continue
-      pid_is_running "$pid" || continue
+    while read -r pid started; do
+      [[ -n "$pid" && -n "$started" ]] || continue
+      pid_is_active "$pid" || continue
+      [[ "$(pid_start_time "$pid")" == "$started" ]] || continue
       any=1
       break
     done <<<"$pids"
@@ -4824,13 +4836,14 @@ cleanup_failed_launch() {
 }
 
 launch_token_pids() {
-  local token=$1 entry="VLLM_LAUNCH_TOKEN=$1" environ pid
+  local token=$1 entry="VLLM_LAUNCH_TOKEN=$1" environ pid started
   [[ -n "$token" ]] || return 0
   for environ in /proc/[0-9]*/environ; do
     pid=${environ#/proc/}
     pid=${pid%/environ}
     [[ "$pid" != "$$" ]] || continue
-    grep -zFxq -- "$entry" "$environ" 2>/dev/null && printf '%s\n' "$pid"
+    started=$(pid_start_time "$pid") || continue
+    grep -zFxq -- "$entry" "$environ" 2>/dev/null && printf '%s %s\n' "$pid" "$started"
   done
   return 0
 }
@@ -4957,7 +4970,7 @@ stop_service() {
   fi
   banner
   mkdir -p "$LOG_DIR"
-  local pid_files=() target_pids=() choices=() seen_pids=() pid_file selected pid answer cmd port served_name descendants
+  local pid_files=() target_pids=() choices=() seen_pids=() pid_file selected pid answer cmd port served_name descendants started
   while IFS= read -r pid_file; do
     [[ -n "$pid_file" ]] || continue
     pid=$(cat "$pid_file" 2>/dev/null || true)
@@ -5028,10 +5041,13 @@ stop_service() {
         stop_pid_file "$pid_file"
       else
         # Workers can outlive the server, so record them before the first signal.
+        started=$(pid_start_time "$pid") || return 0
         descendants=$(collect_descendant_pids "$pid")
         stop_pid_tree "$pid" || true
         sleep 1
-        stop_pid_tree "$pid" force || true
+        if [[ "$(pid_start_time "$pid")" == "$started" ]]; then
+          stop_pid_tree "$pid" force || true
+        fi
         stop_recorded_pids "$descendants" force || true
         wait_recorded_pids_stopped "$descendants" 10 || true
       fi
