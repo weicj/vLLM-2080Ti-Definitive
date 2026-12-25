@@ -191,6 +191,8 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/dflash-embedding.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/dflash2-quantized-residual.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/int4-group32-kv.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/post8-int4-registration.patch; \
@@ -221,7 +223,9 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
         "$site/vllm/v1/attention/ops/triton_unified_attention.py" \
         "$site/vllm/v1/attention/backends/triton_attn.py" \
         "$site/vllm/v1/core/kv_cache_planning.py" \
-        "$site/vllm/model_executor/models/qwen3_dflash.py"; \
+        "$site/vllm/model_executor/models/qwen3_dflash.py" \
+        "$site/vllm/model_executor/models/qwen3_dflash2.py" \
+        "$site/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py"; \
     python3 -c 'from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model; from vllm.model_executor.models.muse_nvfp4 import PackedMuseEmbedding; from vllm.v1.attention.backends.flashinfer import FlashInferBackend; from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend'
 
 # SM75 Muse decode kernels adapted from finty1k0's PR #318.
