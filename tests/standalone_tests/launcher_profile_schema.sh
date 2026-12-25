@@ -71,19 +71,47 @@ reset_message_type_test_state() {
   CONFIG_OVERRIDE_UNSET=()
 }
 
-MODEL_FAMILY=qwen4_moe
-KV_CACHE_DTYPE=nvfp4
-unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
-assert_eq disabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache default"
-ENABLE_PREFIX_CACHING=1
-CONFIG_OVERRIDE_SOURCE[ENABLE_PREFIX_CACHING]=cli
-assert_eq enabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache CLI opt-in"
-DISABLE_PREFIX_CACHING=1
-assert_eq disabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache explicit disable"
-DISABLE_PREFIX_CACHING=0
-CONFIG_OVERRIDE_SOURCE=()
-assert_eq enabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache menu opt-in"
-unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
+(
+  unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
+  MODEL_FAMILY=qwen4_moe
+  unset MAMBA_CACHE_MODE
+  apply_prefix_cache_defaults
+  assert_eq align "$MAMBA_CACHE_MODE" "Qwen4 enables alignment with Prefix Cache"
+  DISABLE_PREFIX_CACHING=1
+  assert_eq disabled "$(current_prefix_cache_label)" "explicit disable wins over enable"
+  apply_prefix_cache_defaults
+  assert_eq "" "$MAMBA_CACHE_MODE" "Qwen4 clears implicit alignment with Prefix Cache off"
+)
+
+(
+  unset PROFILE_FILE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
+  host_profile=experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
+  for old_context in 500K 524K; do
+    PROFILE="4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x${old_context}-host-kv-text-image.env"
+    assert_eq "$PROFILE_DIR/$host_profile" "$(resolve_profile_file)" "legacy NemoChonk host profile"
+  done
+  apply_profile_overrides "$(resolve_profile_file)"
+  MODEL_DIR=$(mktemp -d)
+  trap 'rm -rf "$MODEL_DIR"' EXIT
+  touch "$MODEL_DIR/params.json"
+  TP_SIZE=1 PP_SIZE=4
+  prepare_nemochonk_profile
+  assert_eq enabled "$(current_prefix_cache_label)" "NemoChonk host KV honors global Prefix Cache on"
+  ENABLE_PREFIX_CACHING=0
+  prepare_nemochonk_profile
+  assert_eq disabled "$(current_prefix_cache_label)" "NemoChonk host KV honors global Prefix Cache off"
+)
+
+(
+  unset PROFILE_FILE
+  PROFILE=4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
+  assert_eq "$PROFILE_DIR/experimental/nemochonk-nano/4xT10/${PROFILE##*/}" \
+    "$(resolve_profile_file)" "legacy NemoChonk NVFP4 368K profile"
+
+  PROFILE=8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
+  assert_eq "$PROFILE_DIR/experimental/qwen38-flash-next/8xT10/nvfp4/${PROFILE##*/}" \
+    "$(resolve_profile_file)" "legacy Flash Next NVFP4 profile"
+)
 
 (
   reset_message_type_test_state
@@ -378,6 +406,70 @@ grep -Fxq -- '--generation-config' <<<"$args"
 grep -Fxq -- 'auto' <<<"$args"
 
 (
+  unset ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE
+  GPU_DEVICES=0,1 TP_SIZE=2
+  apply_profile_overrides "$PROFILE_DIR/2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env"
+  apply_prefix_cache_defaults
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fxq -- '--enable-prefix-caching' <<< "$args"
+  grep -A1 -Fx -- '--mamba-cache-mode' <<< "$args" | grep -Fxq 'align'
+
+  ENABLE_PREFIX_CACHING=0
+  apply_prefix_cache_defaults
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fxq -- '--no-enable-prefix-caching' <<< "$args"
+  ! grep -Fxq -- '--mamba-cache-mode' <<< "$args"
+)
+
+# Exercise the family-specific launch path with real profiles and local metadata fixtures.
+for route in \
+  experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env \
+  experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env \
+  experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env; do
+  (
+    unset PROFILE_FILE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE
+    unset SPECULATIVE_MODEL SPECULATIVE_CONFIG GGUF_FILE DP_SIZE TP_SIZE PP_SIZE
+    CONFIG_OVERRIDE_SOURCE=()
+    CONFIG_OVERRIDE_UNSET=()
+    PROFILE=$route
+    apply_profile_overrides "$(resolve_profile_file)"
+
+    MODEL_DIR="$model_dir/${route##*/}"
+    mkdir -p "$MODEL_DIR"
+    GPU_DEVICES=0,1,2,3,4,5,6,7
+    case "$MODEL_FAMILY" in
+      qwen4)
+        printf '%s\n' '{"text_config":{"ple_layer_ids":[0]}}' > "$MODEL_DIR/config.json"
+        PLE_PLACEMENT=ssd
+        SPECULATIVE_MODEL="$model_dir/draft"
+        ;;
+      deepseek_v41)
+        for shard in 00001 00002 00003 00004 00005 00006; do
+          touch "$MODEL_DIR/DeepSeek-IQ2_XXS-$shard-of-00006.gguf"
+        done
+        ;;
+      nemochonk)
+        touch "$MODEL_DIR/params.json"
+        GPU_DEVICES=0,1,2,3
+        ;;
+    esac
+
+    prepare_runtime_defaults
+    build_args 127.0.0.1
+    flags=$(printf '%s\n' "${VLLM_ARGS[@]}" | grep -Ex -- '--(no-)?enable-prefix-caching')
+    assert_eq --enable-prefix-caching "$flags" "$route inherits the launcher default"
+
+    ENABLE_PREFIX_CACHING=0
+    prepare_runtime_defaults
+    build_args 127.0.0.1
+    flags=$(printf '%s\n' "${VLLM_ARGS[@]}" | grep -Ex -- '--(no-)?enable-prefix-caching')
+    assert_eq --no-enable-prefix-caching "$flags" "$route inherits global cache off"
+  )
+done
+
+(
   unset PROFILE_FILE
   PROFILE=2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env
   assert_eq "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env" \
@@ -409,22 +501,24 @@ grep -Fxq -- 'auto' <<<"$args"
   prepare_runtime_defaults
   assert_eq 2 "$TP_SIZE" "Muse pipeline tensor parallelism"
   assert_eq 2 "$PP_SIZE" "Muse pipeline stage count"
-  assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline prefix cache default"
+  assert_eq enabled "$(current_prefix_cache_label)" "Muse pipeline prefix cache default"
   assert_eq 1048576 "$MAX_MODEL_LEN" "Muse pipeline single-stream context"
   assert_eq 29,23 "$MUSE_PP_LAYER_PARTITION" "Muse FP8 pipeline partition"
   muse_runtime_options
   opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
   grep -Fxq 'VLLM_PP_LAYER_PARTITION=29,23' <<<"$opts"
 
+  DISABLE_PREFIX_CACHING=1
   apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
   prepare_runtime_defaults
+  assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline keeps global Prefix Cache off when switching profiles"
   assert_eq 525000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
   assert_eq 2 "$MAX_NUM_SEQS" "Muse pipeline dual-stream concurrency"
 
   apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env"
   assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
   assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "Muse pipeline partition does not carry over"
-  unset TP_SIZE PP_SIZE
+  unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   prepare_runtime_defaults
   assert_eq 4 "$TP_SIZE" "Muse TP4 tensor parallelism"
   assert_eq 1 "${PP_SIZE:-1}" "Muse TP4 pipeline stage count"
@@ -511,6 +605,110 @@ grep -Fxq -- 'auto' <<<"$args"
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
 
+)
+
+(
+  unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  unset SPECULATIVE_MODEL SPECULATIVE_CONFIG SPECULATIVE_METHOD SPECULATIVE_TOKENS
+  unset SPECULATIVE_ATTENTION_BACKEND SPECULATIVE_KV_CACHE_DTYPE SPECULATIVE_MAX_MODEL_LEN
+  unset SPECULATIVE_DRAFT_TP_SIZE SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH MTP_K
+  GPU_DEVICES=10,11,12,13
+  MODE=fast
+  nvidia-smi() {
+    if [[ "$*" == *compute_cap* ]]; then
+      printf '7.5\n7.5\n7.5\n7.5\n'
+    else
+      printf 'GPU-test\n'
+    fi
+  }
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-1x1M-text-image.env"
+  prepare_runtime_defaults
+  if configure_gpu_parallel_layout "10,11,12" 2>/dev/null; then
+    echo "Qwen4 TP2 x PP2 accepted three GPUs" >&2
+    exit 1
+  fi
+  assert_eq 2 "$TP_SIZE" "Qwen4 pipeline tensor parallelism"
+  assert_eq 2 "$PP_SIZE" "Qwen4 pipeline stage count"
+  assert_eq 1048576 "$MAX_MODEL_LEN" "Qwen4 pipeline single-stream context"
+  assert_eq 21,19 "$QWEN4_PP_LAYER_PARTITION" "Qwen4 FP8 pipeline partition"
+  assert_eq mtp "$SPECULATIVE_METHOD" "Qwen4 FP8 pipeline drafting"
+  assert_eq 3 "$SPECULATIVE_TOKENS" "Qwen4 FP8 pipeline draft tokens"
+  assert_eq "" "${SPECULATIVE_MODEL:-}" "Qwen4 FP8 pipeline uses checkpoint MTP weights"
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=21,19' <<<"$opts"
+
+  recommend_gpu_rank_order() { return 0; }
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_QWEN4_SM75_TUNING=1' <<<"$opts"
+  grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts"
+  grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts"
+  if grep -Fxq -- '--enable-hc-sp' <<<"$args"; then
+    echo "TP2 x PP2 tuning must not enable HC sequence parallelism" >&2
+    exit 1
+  fi
+
+  hybrid_root=$(mktemp -d)
+  trap 'rm -rf "$hybrid_root"' EXIT
+  mkdir -p "$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk" "$hybrid_root/Qwen4-35B-A3B-FP8" \
+    "$hybrid_root/Qwen4-35B-A3B-DFlash2"
+  printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576}' \
+    > "$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk/config.json"
+  printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576,"quantization_config":{"quant_method":"fp8"},"mtp_num_hidden_layers":1}' \
+    > "$hybrid_root/Qwen4-35B-A3B-FP8/config.json"
+  printf '%s\n' '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' \
+    > "$hybrid_root/Qwen4-35B-A3B-DFlash2/config.json"
+  qwen4_fp8_mtp_draft "$hybrid_root/Qwen4-35B-A3B-FP8"
+  if qwen4_fp8_mtp_draft "$hybrid_root/Qwen4-35B-A3B-DFlash2"; then
+    echo "DFlash2 checkpoint accepted as the FP8 MTP draft" >&2
+    exit 1
+  fi
+  MODEL_DIR="$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 22,18 "$QWEN4_PP_LAYER_PARTITION" "Qwen4 NVFP4 pipeline partition"
+  assert_eq 800000 "$MAX_MODEL_LEN" "Qwen4 NVFP4 pipeline four-stream context"
+  assert_eq 4 "$MAX_NUM_SEQS" "Qwen4 NVFP4 pipeline concurrency"
+  assert_eq "$hybrid_root/Qwen4-35B-A3B-FP8" "$SPECULATIVE_MODEL" "Qwen4 NVFP4 FP8 MTP draft path"
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_QWEN4_NVFP4_KV=1' <<<"$opts"
+  grep -Fxq 'VLLM_QWEN_AUDIT_COMPACT_KV=0' <<<"$opts"
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=22,18' <<<"$opts"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fxq -- '--speculative-config' <<<"$args"
+  grep -Fq "\"model\":\"$hybrid_root/Qwen4-35B-A3B-FP8\"" <<<"$args"
+
+  MODEL_DIR="$hybrid_root/Qwen4-35B-A3B-FP8"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 21,19 "$QWEN4_PP_LAYER_PARTITION" "Qwen4 FP8 DFlash2 pipeline partition"
+  assert_eq 560000 "$MAX_MODEL_LEN" "Qwen4 FP8 DFlash2 pipeline dual-stream context"
+  assert_eq dflash "$SPECULATIVE_METHOD" "Qwen4 FP8 DFlash2 pipeline drafting"
+  assert_eq 7 "$SPECULATIVE_TOKENS" "Qwen4 FP8 DFlash2 draft tokens"
+  assert_eq "$hybrid_root/Qwen4-35B-A3B-DFlash2" "$SPECULATIVE_MODEL" "Qwen4 FP8 DFlash2 draft path"
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_PP_LAYER_PARTITION=21,19' <<<"$opts"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fq '"method":"dflash"' <<<"$args"
+  grep -Fq '"num_speculative_tokens":7' <<<"$args"
+  grep -Fq "\"model\":\"$hybrid_root/Qwen4-35B-A3B-DFlash2\"" <<<"$args"
+
+  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-1x1M-text-image.env"
+  assert_eq "" "${QWEN4_PARALLEL:-}" "Qwen4 pipeline preset does not carry over"
+  assert_eq "" "${QWEN4_PP_LAYER_PARTITION:-}" "Qwen4 pipeline partition does not carry over"
 )
 
 (
@@ -653,6 +851,125 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   edit_runtime_parameters
   assert_eq 256 "$LONG_PREFILL_TOKEN_THRESHOLD" "Bulk editor prefill threshold"
   assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Bulk editor prefill interval"
+)
+
+(
+  gpu_device_count() { printf '4\n'; }
+  assert_eq $'1\n2\n4' "$(list_dp_sizes_for_gpu_count 4)" "DP size options for 4 GPUs"
+  assert_eq $'TP1 x PP4\nTP2 x PP2\nTP4 x PP1' \
+    "$(list_tp_pp_layout_options 4 1)" "DP1 TP/PP layout options for 4 GPUs"
+  assert_eq $'TP1 x PP2\nTP2 x PP1' \
+    "$(list_tp_pp_layout_options 4 2)" "DP2 TP/PP layout options for 4 GPUs"
+  if list_tp_pp_layout_options 4 3; then
+    echo "DP size must divide the selected GPU count" >&2
+    exit 1
+  fi
+
+  validate_parallel_layout "0,1,2,3" 1 4 1
+  validate_parallel_layout "0,1,2,3" 1 2 2
+  validate_parallel_layout "0,1,2,3" 2 2 1
+  validate_parallel_layout "0,1,2,3" 2 1 2
+  validate_parallel_layout "0,1,2,3" 4 1 1
+  if validate_parallel_layout "0,1,2,3" 2 2 2 2>/dev/null ||
+     validate_parallel_layout "0,1,2,3" 0 2 2 2>/dev/null; then
+    echo "invalid DP/TP/PP layout unexpectedly accepted" >&2
+    exit 1
+  fi
+)
+
+(
+  gpu_device_count() { printf '4\n'; }
+  DP_SIZE=1
+  TP_SIZE=4
+  PP_SIZE=1
+  menu_select() {
+    local label=$1 default=$2 joined="" option
+    shift 2
+    for option in "$@"; do
+      joined+="${joined:+|}$option"
+    done
+    case "$label" in
+      "DP size")
+        [[ "$default" == DP1 ]] || { echo "DP selector default: $default" >&2; return 1; }
+        [[ "$joined" == "DP1|DP2|DP4" ]] || { echo "DP selector options: $joined" >&2; return 1; }
+        printf 'DP2\n'
+        ;;
+      "TP / PP layout")
+        [[ "$default" == "TP2 x PP1" ]] || { echo "DP2 TP/PP default: $default" >&2; return 1; }
+        [[ "$joined" == "TP1 x PP2|TP2 x PP1" ]] || { echo "DP2 TP/PP options: $joined" >&2; return 1; }
+        printf 'TP2 x PP1\n'
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  confirm_gpu_rank_order() {
+    assert_eq "DP2 TP2 x PP1" "DP${DP_SIZE} TP${TP_SIZE} x PP${PP_SIZE}" \
+      "confirm rank order sees DP selection"
+    return 0
+  }
+  configure_gpu_parallel_layout "0,1,2,3"
+  assert_eq 2 "$DP_SIZE" "interactive DP selection"
+  assert_eq 2 "$TP_SIZE" "interactive DP2 TP selection"
+  assert_eq 1 "$PP_SIZE" "interactive DP2 PP selection"
+  assert_eq "3. GPU/DP/TP/PP:    0,1,2,3 / DP2 TP2 x PP1" \
+    "$(GPU_DEVICES=0,1,2,3 main_menu_item_text 3)" "main menu DP layout label"
+)
+
+(
+  gpu_device_count() { printf '4\n'; }
+  MUSE_PARALLEL=tp2pp2
+  DP_SIZE=2
+  confirm_gpu_rank_order() {
+    assert_eq "DP1 TP2 x PP2" "DP${DP_SIZE} TP${TP_SIZE} x PP${PP_SIZE}" \
+      "Muse keeps DP1"
+    return 0
+  }
+  configure_gpu_parallel_layout "0,1,2,3"
+  assert_eq 1 "$DP_SIZE" "Muse pipeline layout uses DP1"
+)
+
+(
+  state_dir=$(mktemp -d)
+  trap 'rm -rf "$state_dir"' EXIT
+  LOG_DIR=$state_dir
+  STATE_FILE=$state_dir/start-manager.state
+  GPU_DEVICES=0,1,2,3
+  DP_SIZE=2
+  TP_SIZE=2
+  PP_SIZE=1
+  save_manager_state
+  grep -Fxq 'DP_SIZE=2' "$STATE_FILE"
+  unset DP_SIZE TP_SIZE PP_SIZE
+  load_manager_state
+  assert_eq 2 "$DP_SIZE" "DP restored from manager state"
+  assert_eq 2 "$TP_SIZE" "TP restored from manager state"
+  assert_eq 1 "$PP_SIZE" "PP restored from manager state"
+)
+
+(
+  MODEL_DIR=/tmp/test-model
+  SERVED_NAME=test-model
+  PORT=18000
+  GPU_UTIL=0.9
+  MAX_MODEL_LEN=4096
+  MAX_BATCHED_TOKENS=512
+  MODE=fast
+  MODEL_FAMILY=qwen
+  SPECULATIVE_MODEL=/models/dflash-draft
+  GENERATION_CONFIG=auto
+  TP_SIZE=2
+  PP_SIZE=1
+  DP_SIZE=1
+  VLLM_ARGS=()
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  ! grep -Fxq -- '--data-parallel-size' <<<"$args"
+
+  DP_SIZE=2
+  VLLM_ARGS=()
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--data-parallel-size' <<<"$args" | grep -Fxq '2'
 )
 
 echo "launcher_profile_schema_ok"

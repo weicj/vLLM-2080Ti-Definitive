@@ -3,7 +3,7 @@
 Language: English | [简体中文](README.zh-CN.md)
 
 Inkling profiles are stored as `profiles/<hardware>/inkling-2-mini/<route>.env`.
-Muse uses `muse15-30b/<weights>/` directories. Qwen profiles with multiple weight variants use `profiles/<hardware>/<model>/<weights>/<route>.env`.
+Muse uses `muse15-30b/<weights>/` directories. Qwen profiles with multiple weight variants use `profiles/<hardware>/<model>/<weights>/<route>.env`. Four-T10 Muse and Qwen4 profiles place each route under `tp2pp2/` or `tp4/` below the weights directory.
 Select a hardware guide for model weights, Profile files, and benchmarks.
 
 Experimental profiles use `profiles/experimental/<experiment>/<hardware>/<weights>/<route>.env`.
@@ -26,8 +26,9 @@ control per-request speculative decoding metrics.
 ## Profile format
 
 The filename follows `<decoder>-<kv>-<concurrency>x<context>-<message>.env`.
-Four-T10 Muse profiles use a `tp4/` or `tp2pp2/` subdirectory under each weight format.
+Four-T10 Muse and Qwen4 profiles are split first by weight format, then by topology with `tp2pp2/` or `tp4/` subdirectories.
 Muse pipeline profiles can set `MUSE_PP_LAYER_PARTITION` to two comma-separated positive decoder layer counts totaling 52, for example `29,23`.
+Qwen4 TP2 × PP2 profiles set `QWEN4_PARALLEL=tp2pp2` and a `QWEN4_PP_LAYER_PARTITION` of two comma-separated positive decoder layer counts totaling 40, for example `21,19` or `22,18`. Qwen4 NVFP4 KV TP2 × PP2 profiles use MTP with the FP8 checkpoint as draft (`SPECULATIVE_MODEL=Qwen4-35B-A3B-FP8`); a relative draft path is resolved against the NVFP4 target directory's parent when it already exists, otherwise override `SPECULATIVE_MODEL` with the absolute FP8 checkpoint path. In fast mode the launcher enables the SM75 tuned QSA/GDN/PCIe kernel environment for TP2 × PP2 without `--enable-hc-sp`, because HC sequence parallelism is restricted to PP1 in the runtime; the FP8 four-stream MTP profile uses 1,024-token chunks to keep the tuned four-card peak spread below 3%. Qwen4 FP8 KV TP2 × PP2 incremental DFlash2 profiles use `SPECULATIVE_METHOD=dflash`, `SPECULATIVE_TOKENS=7`, and `SPECULATIVE_MODEL=Qwen4-35B-A3B-DFlash2`; they require the `docker/sm75/qwen4/dflash2-pp2.patch` runtime patch and keep `QWEN4_PP_LAYER_PARTITION` in `20,20`, `21,19`, `22,18`, or `23,17` so auxiliary capture layers stay on ordered PP stages.
 Match the filename to the route values. The context label uses decimal thousands, so
 `MAX_MODEL_LEN=262144` appears as `262K`. Set `SPECULATIVE_METHOD` to
 `none`, `mtp`, `dflash`, or `dspark` and set `SPECULATIVE_TOKENS` to the

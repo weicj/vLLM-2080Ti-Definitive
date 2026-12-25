@@ -101,7 +101,7 @@ per GPU and the number of cards.
 | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **Runtime** · Tests use this repository's dedicated v0.3.6 NemoChonk runtime, with the Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA Graph integration maintained by this fork. The host KV configuration is experimental. [Test environment and provenance](profiles/4xT10/nemochonk-nano/README.md)
+· **Runtime** · Tests use this repository's dedicated v0.3.6 NemoChonk runtime, with the Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA Graph integration maintained by this fork. The 1 × 368K device-KV and 2 × 500K host-KV presets are experimental. [Test environment and provenance](profiles/4xT10/nemochonk-nano/README.md)
 
 · **KV and inputs** · The six profiles include five GPU-KV routes and one pinned host-KV route. Throughput tests use text prompts, with separate text and image quality checks.
 
@@ -126,17 +126,27 @@ per GPU and the number of cards.
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **3 x 1M** | 3 | 4597 / 303 | 5708 / 298 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **4 x 800K** | 4 | 5137 / 375 | 6010 / 367 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **8 x 400K** | 8 | 6212 / 613 | 6535 / 217 |
 | 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **1 x 1M** | 1 | 4762 / 138 | 6682 / 135 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **2 x 560K** | 2 | 6174 / 210 | 4871 / 206 |
+| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **4 x 280K** | 4 | 4962 / 380 | 4782 / 368 |
+| 4 x T10 16G | FP8 (TP2 × PP2, DFlash2 incremental) | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
+| 4 x T10 16G | FP8 (TP2 × PP2, DFlash2 incremental) | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
 
-· **Test versions** · T10 results use v0.3.5-post4. The 2 × 2080 Ti community result uses v0.3.5-post4.
+· **Test versions** · T10 DCP2 results use v0.3.5-post4. The TP2 × PP2 routes use v0.3.7-post3 with runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0` and fast-mode SM75 QSA/GDN/PCIe tuning without HC sequence parallelism (the runtime restricts HC-SP to PP1); the FP8 DFlash2 incremental routes additionally overlay with `docker/sm75/qwen4/dflash2-pp2.patch`. The 2 × 2080 Ti community result uses v0.3.5-post4.
 
-· **KV and inputs** · The \* marks NVFP4 KV. The other rows use FP8 KV. All profiles enable text and image input. Throughput tests use text prompts.
+· **KV and inputs** · The \* marks NVFP4 KV paired with NVFP4 weights; the NVFP4 TP2 × PP2 routes load their MTP draft from the sibling FP8 checkpoint, while their target KV remains NVFP4. The FP8 TP2 × PP2 routes pair FP8 KV with FP8 weights; MTP uses the checkpoint's own MTP weights, while incremental DFlash2 profiles use DFlash2 n=7 with FP16 draft KV. All other routes use FP8 KV, including the NVFP4-weight DCP2 routes. All profiles enable text and image input; the TP2 × PP2 routes cap image processing at 50,176 pixels. Throughput tests use text prompts.
 
-· **Speculative decoding** · Tests enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. Decode throughput in real tasks depends on draft acceptance.
+· **Speculative decoding** · The DCP2 routes enable DFlash2 speculative decoding (`n=7`) and use high-acceptance synthetic continuation. The TP2 × PP2 MTP routes use three draft tokens: FP8 uses the checkpoint's MTP weights with a 21/19 partition; NVFP4 weights + NVFP4 KV use the FP8 checkpoint's MTP draft with a 22/18 partition. NVFP4 MTP profiles cover 3 × 1M, 4 × 800K, and 8 × 400K (the eight-stream profile uses GPU utilization 0.95 to fit 3.2M KV tokens); FP8 MTP profiles cover 1 × 1M, 2 × 560K, and 4 × 280K (the four-stream profile uses 1,024-token chunks to keep the tuned peak spread under 3%). Incremental FP8 + FP8 KV DFlash2 profiles cover 1 × 1M and 2 × 560K and require the PP2 runtime patch; 4 × 280K DFlash2 failed KV admission, and NVFP4 + NVFP4 KV DFlash2 profiles were not promoted because the 3 × 1M candidate did not fit KV and the 2 × 1M candidate exceeded the 3% four-card memory-gap limit. MTP raises decode throughput over autoregressive decoding, and tuned kernels raise prefill throughput substantially; a 4K prompt has no cross-stage overlap with a 4,096-token chunk budget. With 2,048 or 1,024 tokens per chunk, the same prompt spans two or four chunks, and PP0 and PP1 can work on different queued chunks. Real-task decode throughput depends on draft acceptance.
 
 · **Throughput** · Throughput is prefill / decode in tok/s. On T10, each request uses the input and output token counts in the column headers. Single-stream results use engine timings. Concurrent prefill divides total input tokens by the time from first dispatch until every request receives its first token. Concurrent decode reports aggregate throughput over the shared decode window.
+
+· **Memory balance** · The TP2 × PP2 routes use balanced 21/19 or 22/18 decoder layer partitions; startup and peak GPU memory across the four cards stays within 3% (exact readings and KV capacities are in the Qwen4 profile README).
 
 **Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
 
@@ -179,7 +189,7 @@ per GPU and the number of cards.
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-· **Runtime** · Tests use v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled. [Retest configuration](profiles/8xT10/qwen38-flash-next/README.md)
+· **Runtime** · The experimental preset was benchmarked on v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled and Prefix Cache disabled. [Retest configuration](profiles/8xT10/qwen38-flash-next/README.md)
 
 · **KV and inputs** · The profile uses FP8 KV and enables text and image input. Throughput tests use text prompts.
 
@@ -260,7 +270,7 @@ To fetch the base through a Docker Hub mirror, prefix the build command with `VL
 
 ### Launch
 
-Launcher is a runtime parameter orchestrator, not only a TUI. It selects the image, KV route, speculative decoding and compatibility parameters for the selected model and profile. It also manages GPU/TP/PP topology, network scope, health checks, smoke tests and service shutdown. You can launch interactively or use the non-interactive command line.
+Launcher is a runtime parameter orchestrator, not only a TUI. It selects the image, KV route, speculative decoding and compatibility parameters for the selected model and profile. It also manages GPU/DP/TP/PP topology, network scope, health checks, smoke tests and service shutdown. You can launch interactively or use the non-interactive command line.
 
 ```bash
 ./launcher.sh

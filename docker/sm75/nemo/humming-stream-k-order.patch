@@ -1,0 +1,37 @@
+--- a/humming/include/humming/epilogue/gmem_writer.cuh
++++ b/humming/include/humming/epilogue/gmem_writer.cuh
+@@ -60,5 +60,10 @@
+   static constexpr uint32_t kWarpgroupColumns = WarpShape::N * 4;
+   static constexpr bool kUseWarpgroupEpilogue = SharedStorage::kUseWarpgroupOutput;
+-  static constexpr bool kHasNativeAtomicAdd = Ctx::kSmVersion >= 90 || !std::is_same<ElementC, BFloat16>::value;
++  CUDA_INLINE static bool use_atomic_stream_k(uint32_t slice_count) {
++    // SM75 FP16 partial sums must be added in slice order to avoid rounding
++    // differences when CTAs reach the epilogue in different orders.
++    return Ctx::kSmVersion != 75 && slice_count > 3 &&
++           (Ctx::kSmVersion >= 90 || !std::is_same<ElementC, BFloat16>::value);
++  }
+
+   static constexpr bool kCacheIndexedRows = Ctx::kUseUmmaSs && kIsIndexedGemm && Ctx::kOutputChunkRows == 32 && Ctx::kSmemReuseMode == SmemReuseMode::NONE;
+@@ -198,5 +203,5 @@
+         if (!kUseStreamK || slice_count == 1 || slice_id == 0) {
+           gmem_ptr[gmem_offset] = val;
+-        } else if (kHasNativeAtomicAdd && slice_count > 3) {
++        } else if (use_atomic_stream_k(slice_count)) {
+           atomic_reduce_add_f162<scalar_t2>(val, gmem_ptr[gmem_offset]);
+         } else {
+--- a/humming/include/humming/epilogue/pipeline.cuh
++++ b/humming/include/humming/epilogue/pipeline.cuh
+@@ -112,5 +112,5 @@
+     }
+     const uint32_t thread_id = GmemWriter::kUseWarpgroupEpilogue ? ctx.math_thread_id() % 128 : ctx.math_thread_id();
+-    if (Ctx::kUseTmaC || (GmemWriter::kHasNativeAtomicAdd && slice_count > 3)) {
++    if (Ctx::kUseTmaC || GmemWriter::use_atomic_stream_k(slice_count)) {
+       int32_t val = slice_id == 0 ? 0 : -1;
+       barrier_acquire2<kNumStreamKSyncThreads, Ctx::kNumThreads>(&locks[locks_offset], val, thread_id, get_output_barrier_id());
+@@ -126,5 +126,5 @@
+     }
+     const uint32_t thread_id = GmemWriter::kUseWarpgroupEpilogue ? ctx.math_thread_id() % 128 : ctx.math_thread_id();
+-    if (Ctx::kUseTmaC || (GmemWriter::kHasNativeAtomicAdd && slice_count > 3)) {
++    if (Ctx::kUseTmaC || GmemWriter::use_atomic_stream_k(slice_count)) {
+       int32_t val = slice_id == 0 ? 1 - static_cast<int32_t>(slice_count) : 0;
+       barrier_release2<kNumStreamKSyncThreads, Ctx::kNumThreads>(&locks[locks_offset], val, thread_id, get_output_barrier_id());

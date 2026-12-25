@@ -555,6 +555,12 @@ def sm75_indexer(q, k, weights, cache, metadata, output):
         ops.top_k_per_row_decode(
             scores, 1, graph_ends, output, rows, scores.stride(0), 1, topk
         )
+        # The decode selector may return the same keys in a different order.
+        # Feed sparse attention a consistent reduction order, with padding last.
+        selected = output[:rows]
+        invalid = torch.iinfo(selected.dtype).max
+        ordered = selected.masked_fill(selected < 0, invalid).sort(dim=-1).values
+        selected.copy_(ordered.masked_fill(ordered == invalid, -1))
         return output
     if width > (1 << 20):
         return output
@@ -778,9 +784,13 @@ def sm75_indexer(q, k, weights, cache, metadata, output):
 
 
 @eager_break_during_capture
-def sm75_indexer_with_break(q, k, weights, cache, output, metadata_prefix):
-    """Refresh request metadata whenever a piecewise graph replays."""
-    metadata_map = get_forward_context().attn_metadata
+def sm75_indexer_with_break(q, k, weights, output, metadata_prefix):
+    """Resolve the bound cache and request metadata on each graph replay."""
+    context = get_forward_context()
+    metadata_map = context.attn_metadata
     if not isinstance(metadata_map, dict):
         return output
+    # The break decorator creates from_blob aliases of tensor arguments.
+    # Keep the original CUDA VMM view for host-backed KV, owned by the layer.
+    cache = context.no_compile_layers[metadata_prefix].kv_cache
     return sm75_indexer(q, k, weights, cache, metadata_map[metadata_prefix], output)
