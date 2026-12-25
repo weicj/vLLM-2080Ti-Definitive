@@ -14,6 +14,10 @@
 
 - [4 × T10 上的 FP8 主存 KV、PP4、2 × 500K](../4xT10/nemochonk-nano/README.zh-CN.md#测试口径)
 
+## Qwen3.8 Flash Next
+
+- [Qwen3.8 Flash Next NVFP4](../8xT10/qwen38-flash-next/README.zh-CN.md)
+
 ## GGUF
 
 - [Qwen3.8 Flash Next GGUF](qwen38-flash-next-gguf/README.zh-CN.md)

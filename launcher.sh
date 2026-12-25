@@ -1543,6 +1543,9 @@ resolve_profile_file() {
       relative=${file#"$PROFILE_DIR"/4xT10/qwen38-flash-next/}
       renamed="$PROFILE_DIR/experimental/qwen38-flash-next-gguf/4xT10/$relative"
       ;;
+    "$PROFILE_DIR"/8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image)
+      renamed="$PROFILE_DIR/experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env"
+      ;;
     "$PROFILE_DIR"/8xT10/deepseek-v41-flash-1017/gguf-iq2xxs-nvfp4kv-2x1048K-text-only)
       renamed="$PROFILE_DIR/experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/${file##*/}"
       ;;

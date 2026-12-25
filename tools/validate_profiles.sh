@@ -146,7 +146,7 @@ expected_profiles=(
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image.env
-  8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
+  experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env
   experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
 )
 mapfile -t expected_profiles < <(printf '%s\n' "${expected_profiles[@]}" | sort)

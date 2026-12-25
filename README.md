@@ -179,7 +179,7 @@ per GPU and the number of cards.
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-· **Runtime** · Tests use v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled. [Retest configuration](profiles/8xT10/qwen38-flash-next/README.md)
+· **Runtime** · The experimental preset was benchmarked on v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled and Prefix Cache disabled. [Retest configuration](profiles/8xT10/qwen38-flash-next/README.md)
 
 · **KV and inputs** · The profile uses FP8 KV and enables text and image input. Throughput tests use text prompts.
 

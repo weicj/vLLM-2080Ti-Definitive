@@ -175,7 +175,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-· **运行时** · 使用 v0.3.5-post2，开启 SM75 GDN 和分页 QSA 优化。 [复测配置](profiles/8xT10/qwen38-flash-next/README.zh-CN.md)
+· **运行时** · 实验档测速使用 v0.3.5-post2，开启 SM75 GDN 和分页 QSA 优化，关闭 Prefix Cache。 [复测配置](profiles/8xT10/qwen38-flash-next/README.zh-CN.md)
 
 · **KV 与输入** · 使用 FP8 KV，开启图文，测速请求为纯文本。
 

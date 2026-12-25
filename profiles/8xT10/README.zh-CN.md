@@ -4,8 +4,8 @@
 
 [返回 Profile 指南](../README.zh-CN.md)
 
-- [Qwen3.8 Flash Next](qwen38-flash-next/README.zh-CN.md)
-
 ## 实验 Profile
+
+- [Qwen3.8 Flash Next](qwen38-flash-next/README.zh-CN.md)
 
 - [DeepSeek V4.1 Flash 1017 Coder GGUF](../experimental/deepseek-v41-flash-1017/README.zh-CN.md)

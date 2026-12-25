@@ -112,6 +112,13 @@ reset_message_type_test_state() {
 )
 
 (
+  unset PROFILE_FILE
+  PROFILE=8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
+  assert_eq "$PROFILE_DIR/experimental/qwen38-flash-next/8xT10/nvfp4/${PROFILE##*/}" \
+    "$(resolve_profile_file)" "legacy Flash Next NVFP4 profile"
+)
+
+(
   reset_message_type_test_state
   LOG_DIR=$(mktemp -d)
   trap 'rm -rf "$LOG_DIR"' EXIT
