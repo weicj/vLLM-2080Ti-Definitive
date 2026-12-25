@@ -2552,6 +2552,63 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertLessEqual(cpu2, 100.0)
             data._PROC_USAGE_CACHE.pop(str(pid_file), None)
 
+    def test_monitor_and_chat_fullscreen_toggle_and_escape(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "logs").mkdir()
+            (tmp_path / "logs" / "start-manager.state").write_text(
+                "launcher_state_version=2\nMODE=fast\nPORT=8000\n", encoding="utf-8"
+            )
+            app = self.make_app(tmp_path, page="monitor")
+            cv = app.build_canvas(118, 34)
+            hit = next(h for h in cv.hits if h.action == ("toggle_fullscreen",))
+            app.last_canvas = cv
+            app.handle_mouse(ui.MouseEvent("press", hit.x + 1, hit.y, 0))
+            self.assertTrue(app.fullscreen)
+            full_lines = app.snapshot_lines(118, 34, "none")
+            self.assertIn("Live monitor", "\n".join(full_lines))
+            self.assertNotIn("vLLM 2080Ti Definitive", "\n".join(full_lines))
+            cv = app.build_canvas(118, 34)
+            exit_hit = next(h for h in cv.hits if h.action == ("toggle_fullscreen",))
+            app.handle_mouse(ui.MouseEvent("press", exit_hit.x + 1, exit_hit.y, 0))
+            self.assertFalse(app.fullscreen)
+            self.assertIn("vLLM 2080Ti Definitive", app.snapshot_lines(118, 34, "none")[0])
+
+            # Ctrl+F toggles; Esc leaves fullscreen and does not go to the sidebar.
+            app.handle_key(ui.KeyEvent("ctrl-f"))
+            self.assertTrue(app.fullscreen)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertFalse(app.fullscreen)
+            self.assertEqual(app.focus_pane, "content")
+            # Changing pages clears fullscreen.
+            app.handle_key(ui.KeyEvent("ctrl-f"))
+            self.assertTrue(app.fullscreen)
+            app.handle_text("7")
+            self.assertEqual(app.page, "chat")
+            self.assertFalse(app.fullscreen)
+
+            # Chat fullscreen is clickable in its own top-right corner and Esc
+            # exits fullscreen before exiting the input/parent menu.
+            app.switch_page("chat")
+            self.assertTrue(app.chat_editing)
+            cv = app.build_canvas(118, 34)
+            hit = next(h for h in cv.hits if h.action == ("toggle_fullscreen",))
+            app.last_canvas = cv
+            app.handle_mouse(ui.MouseEvent("press", hit.x + 1, hit.y, 0))
+            self.assertTrue(app.fullscreen)
+            chat_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Concurrent chat", chat_lines)
+            self.assertNotIn("vLLM 2080Ti Definitive", chat_lines)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertFalse(app.fullscreen)
+            self.assertTrue(app.chat_editing)
+            self.assertEqual(app.focus_pane, "content")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertFalse(app.chat_editing)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertEqual(app.focus_pane, "nav")
+            app.close()
+
     def test_pty_interactive_console_mouse_language_and_clean_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

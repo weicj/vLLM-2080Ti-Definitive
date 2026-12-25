@@ -211,6 +211,7 @@ class ConsoleApp(RenderMixin):
         self.settings_scroll = 0
         self.system_cat = 0
         self.focus_pane = "content"
+        self.fullscreen = False
         if open_alias:
             self.system_cat = self.system_categories().index(open_alias)
         self.gpus: list[data.GpuInfo] = []
@@ -269,6 +270,7 @@ class ConsoleApp(RenderMixin):
             return
         self.page = page
         self.help_open = False
+        self.fullscreen = False
         if not preserve_focus:
             self.focus_pane = "content"
         if page == "chat":
@@ -300,6 +302,17 @@ class ConsoleApp(RenderMixin):
         self.ui_state.lang = self.lang
         self.ui_state.save()
         self.toast(self.tr("language_switched"), "ok")
+
+    def toggle_fullscreen(self) -> None:
+        if self.page not in {"monitor", "chat"}:
+            return
+        self.fullscreen = not self.fullscreen
+        self.help_open = False
+        self.toast(
+            self.tr("fullscreen_entered" if self.fullscreen else "fullscreen_exited"),
+            "info",
+            ttl=2.0,
+        )
 
     def cycle_theme(self) -> None:
         order = ui.THEME_ORDER
@@ -3831,6 +3844,12 @@ class ConsoleApp(RenderMixin):
             elif key in {"tab", "backtab"}:
                 self.help_open = False
             return
+        if key == "esc" and self.fullscreen and self.page in {"monitor", "chat"}:
+            self.fullscreen = False
+            return
+        if key == "ctrl-f" and self.page in {"monitor", "chat"}:
+            self.toggle_fullscreen()
+            return
         if key == "f1":
             self.help_open = True
             self.help_scroll = 0
@@ -4222,6 +4241,9 @@ class ConsoleApp(RenderMixin):
         if name == "modal_button":
             if arguments:
                 self._modal_button(int(arguments[0]))
+            return
+        if name == "toggle_fullscreen":
+            self.toggle_fullscreen()
             return
         if name == "modal_launch_chat":
             snapshot = self.launch_snapshot()

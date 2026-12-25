@@ -300,6 +300,9 @@ fallback used by the standalone monitor) and adds mouse interaction:
 - `←`/`→` switch routes, `Space`/`F` freezes/resumes, `R` refreshes, mouse
   clicks and wheel work. `↑↓`/`PgUp`/`PgDn` scroll recent samples and `C` opens
   Chat. Freeze keeps the last sample on screen while polling pauses.
+- The top-right `Fullscreen` button (or `Ctrl+F`) expands Monitor to the whole
+  terminal without the sidebar/header/footer; `Exit full`, `Ctrl+F`, or `Esc`
+  returns to the normal workspace. Switching pages also leaves fullscreen.
 - Missing metrics show `METRICS OFF` / `STATS OFF` hints with the log fallback
   when available; `--monitor` and `--monitor-once` remain available unchanged.
 
@@ -342,6 +345,10 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   top service numbers.
 - Chat is available once the monitor discovers the running service on its port;
   without a service the page shows a shortcut back to Home.
+- The top-right `Fullscreen` button (or `Ctrl+F`) expands Chat to the whole
+  terminal; `Exit full`, `Ctrl+F`, or `Esc` returns to the normal workspace
+  (while editing, `Esc` exits fullscreen first, then leaves the input on the
+  next press).
 - Monitor and Chat always follow the active instance. Switch it from the
   sidebar instance panel or with `F3`/`F4`; there is no duplicate selector bar.
 

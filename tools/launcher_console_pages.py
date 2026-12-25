@@ -213,6 +213,18 @@ class RenderMixin:
         cv = ui.Canvas(width, height, theme)
         cv.glyphs = self.glyphs
         cv.clear(theme.bg)
+        fullscreen = bool(self.fullscreen and self.page in {"monitor", "chat"})
+        if fullscreen:
+            self.main_rect = (0, 0, width, height)
+            if self.help_open:
+                self.draw_help(cv, 0, 0, width, height)
+            else:
+                self.draw_page(cv, 0, 0, width, height)
+            self.draw_toasts(cv, 0, 0, width, height)
+            if self.modal:
+                self.draw_modal(cv)
+            self.last_canvas = cv
+            return cv
         self.draw_header(cv)
         if width < 72 or height < 18:
             msg = "Terminal too small — please resize to at least 72 x 18"
@@ -2064,6 +2076,7 @@ class RenderMixin:
             return
         # Top row: route chips + pause/help buttons
         buttons = [
+            ("toggle_fullscreen", t("fullscreen_exit" if self.fullscreen else "fullscreen_enter")),
             ("monitor_help", t("monitor_help")),
             ("monitor_pause", t("monitor_resume") if self.monitor_frozen else t("monitor_freeze")),
         ]
@@ -2079,6 +2092,7 @@ class RenderMixin:
                 iy,
                 label,
                 (action_name,),
+                primary=action_name == "toggle_fullscreen" and self.fullscreen,
                 disabled=action_name == "monitor_pause" and not views,
                 bg_override=theme.panel,
                 max_width=bw,
@@ -2411,14 +2425,31 @@ class RenderMixin:
         sw = ui.display_width(svc_text)
         slot_sum_label = f"{t('chat_slot_sum')} ↓ {slot_decode_sum:.1f} tok/s"
         slot_sum_w = ui.display_width(slot_sum_label)
-        right_limit = ix + iw - sw - 2 if sw and xcur + sw + 7 < ix + iw else ix + iw
+        fs_label = t("fullscreen_exit" if self.fullscreen else "fullscreen_enter")
+        fs_bw = ui.display_width(f"[ {fs_label} ]")
+        show_fs = iw >= fs_bw + 8
+        right_edge = ix + iw - (fs_bw + 1 if show_fs else 0)
+        show_svc = bool(sw and xcur + sw + 7 < right_edge)
+        right_limit = right_edge - sw - 2 if show_svc else right_edge
         if xcur + slot_sum_w + 3 < right_limit:
             cv.put_text(xcur + 3, row_y, slot_sum_label, fg=theme.info, bg=theme.panel, max_width=slot_sum_w)
             xcur += slot_sum_w + 3
-        if xcur + sw + 7 < ix + iw:
-            cv.put_text(ix + iw - sw, row_y, svc_text, fg=svc_color, bg=theme.panel, max_width=sw)
+        if show_svc:
+            svc_x = right_edge - sw
+            cv.put_text(svc_x, row_y, svc_text, fg=svc_color, bg=theme.panel, max_width=sw)
             if route is not None:
-                cv.add_hit(ix + iw - sw, row_y, sw, 1, ("nav", "monitor"))
+                cv.add_hit(svc_x, row_y, sw, 1, ("nav", "monitor"))
+        if show_fs:
+            self._button(
+                cv,
+                ix + iw - fs_bw,
+                iy,
+                fs_label,
+                ("toggle_fullscreen",),
+                primary=self.fullscreen,
+                bg_override=theme.panel,
+                max_width=fs_bw,
+            )
         # Row 1: service metrics
         row_y = iy + 1
         if route is not None:
