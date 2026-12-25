@@ -87,6 +87,8 @@ class ConsoleApp(RenderMixin):
         snapshot: bool = False,
     ):
         self.root = root.resolve()
+        self.base_log_dir = log_dir
+        self.base_state_file = state_file
         self.log_dir = log_dir
         self.state_file = state_file
         self.profile_dir = profile_dir
@@ -114,15 +116,39 @@ class ConsoleApp(RenderMixin):
         self.theme = ui.get_theme(self.theme_name)
         self.glyphs = ui.choose_glyphs()
 
-        self.config = data.LauncherConfig(
+        instance_meta = os.environ.get("LAUNCHER_INSTANCE_FILE", "").strip()
+        self.instance_file = (
+            Path(instance_meta).expanduser()
+            if instance_meta
+            else ui_state_path.with_name("launcher-instances.json")
+        )
+        self.instances = data.InstanceManager(
             root=self.root,
-            log_dir=log_dir,
-            state_file=state_file,
+            base_log_dir=self.base_log_dir,
+            base_state_file=self.base_state_file,
+            meta_file=self.instance_file,
             profile_dir=profile_dir,
             template_dir=template_dir,
             ui_state=self.ui_state,
         )
-        self.controller = MonitorController(log_dir, state_file, interval=0.5)
+        self.active_instance_id = self.instances.active().id
+        active_record = self.instances.active()
+        self.log_dir = active_record.log_dir
+        self.state_file = active_record.state_file
+        self.config = self.instances.config_for(active_record)
+        self.controller = MonitorController(self.log_dir, self.state_file, interval=0.5)
+        self._controller_started = False
+        self.jit_cache = data.JitCacheManager(self.root, ui_state_path)
+        self.update_manager = data.UpdateManager(self.root)
+        self._update_handled = True
+        self._update_was_checking = False
+        self._instance_cache_at = 0.0
+        self._instance_cache: list[dict[str, Any]] = []
+        self.cache_selected_sha: str | None = None
+        self.cache_scroll = 0
+        self.cache_message = ""
+        self.instances_scroll = 0
+        self.update_scroll = 0
         self._frame_views: list[Any] = []
         self.selected_route_name: str | None = None
         self.monitor_frozen = False
@@ -182,11 +208,15 @@ class ConsoleApp(RenderMixin):
         self.selected_gpus: list[int] = []
         self.topo_message = ""
         self.topo_recommend_summary = ""
+        self.topo_gpu_focus = 0
         self.home_focus = 0
         self.chat_slots: list[data.ChatSlot] = []
         self.chat_buffers: list[ui.TextBuffer] = []
         self.chat_focus = 0
         self.chat_editing = False
+        self.chat_block_cursors: dict[int, int] = {}
+        self._chat_states: dict[str, dict[str, Any]] = {}
+        self._save_chat_state()
         self._last_chat_settings = None
 
         self._init_runtime_state()
@@ -205,7 +235,18 @@ class ConsoleApp(RenderMixin):
 
     @staticmethod
     def page_order() -> list[str]:
-        return ["home", "models", "profiles", "topology", "settings", "monitor", "chat"]
+        return [
+            "home",
+            "models",
+            "profiles",
+            "topology",
+            "settings",
+            "monitor",
+            "chat",
+            "instances",
+            "cache",
+            "update",
+        ]
 
     def toast(self, text: str, kind: str = "info", ttl: float = 3.6) -> None:
         now = time.monotonic()
@@ -230,6 +271,13 @@ class ConsoleApp(RenderMixin):
             self._clamp_settings()
         elif page == "monitor":
             self.monitor_scroll = 0
+        elif page == "instances":
+            self.instances_scroll = 0
+            self._instance_cache_at = 0.0
+        elif page == "cache":
+            self._refresh_cache_entries()
+        elif page == "update":
+            self.update_scroll = 0
 
     def toggle_lang(self) -> None:
         self.lang = "zh" if self.lang == "en" else "en"
@@ -327,6 +375,241 @@ class ConsoleApp(RenderMixin):
             prefill += max(0.0, float(getattr(view, "prefill", 0.0) or 0.0))
             decode += max(0.0, float(getattr(view, "decode", 0.0) or 0.0))
         return prefill, decode
+
+    # -- instances / cache / update -------------------------------------------
+
+    def _save_chat_state(self) -> None:
+        if not hasattr(self, "_chat_states"):
+            return
+        if not hasattr(self, "chat_slots"):
+            return
+        self._chat_states[self.active_instance_id] = {
+            "slots": self.chat_slots,
+            "buffers": self.chat_buffers,
+            "focus": self.chat_focus,
+            "editing": self.chat_editing,
+            "block_cursors": dict(self.chat_block_cursors),
+        }
+
+    def _load_chat_state(self, ident: str) -> None:
+        state = self._chat_states.get(ident)
+        if state is None:
+            self.chat_slots = []
+            self.chat_buffers = []
+            self.chat_focus = 0
+            self.chat_editing = False
+            self.chat_block_cursors = {}
+        else:
+            self.chat_slots = state["slots"]
+            self.chat_buffers = state["buffers"]
+            self.chat_focus = int(state.get("focus", 0))
+            self.chat_editing = bool(state.get("editing", False))
+            self.chat_block_cursors = dict(state.get("block_cursors") or {})
+        self.ensure_chat_slots()
+        self._save_chat_state()
+
+    def all_chat_slots(self) -> list[data.ChatSlot]:
+        out: list[data.ChatSlot] = []
+        seen: set[int] = set()
+        for state in self._chat_states.values():
+            for slot in state.get("slots", []):
+                if id(slot) not in seen:
+                    seen.add(id(slot))
+                    out.append(slot)
+        for slot in self.chat_slots:
+            if id(slot) not in seen:
+                seen.add(id(slot))
+                out.append(slot)
+        return out
+
+    def active_instance(self) -> data.InstanceRecord:
+        return self.instances.get(self.active_instance_id) or self.instances.main()
+
+    def instance_display_name(self, record: data.InstanceRecord) -> str:
+        if record.is_main and record.name == "main":
+            return self.tr("instances_main")
+        return record.name
+
+    def instance_infos(self, *, force: bool = False) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        if not force and self._instance_cache and now - self._instance_cache_at < 1.0:
+            return self._instance_cache
+        launch_running = bool(self.launch_info.get("running"))
+        launch_id = getattr(self, "_launch_instance_id", "")
+        infos: list[dict[str, Any]] = []
+        for record in self.instances.list():
+            if record.id == self.active_instance_id:
+                state = dict(self.instances.state_for(record))
+                for key, value in self.config.values.items():
+                    if not key.startswith("LAST_"):
+                        state[key] = value
+            else:
+                state = self.instances.state_for(record)
+            pid_file = self.instances.pid_file_for(record)
+            pid = self.instances.pid_for(record)
+            running = data.pid_is_running(pid)
+            launching = bool(launch_running and launch_id == record.id)
+            port = str(state.get("PORT") or "8000")
+            gpus = data.normalize_device_list(state.get("GPU_DEVICES", ""))
+            model = state.get("MODEL_DIR", "")
+            served_name = state.get("SERVED_NAME", "") or (Path(model).name if model else "model")
+            api_local = state.get("LAST_API_LOCAL", "") or f"http://127.0.0.1:{port}/v1"
+            api_lan = state.get("LAST_API_LAN", "")
+            infos.append(
+                {
+                    "record": record,
+                    "name": self.instance_display_name(record),
+                    "state": state,
+                    "pid_file": pid_file,
+                    "pid": pid,
+                    "running": running,
+                    "launching": launching,
+                    "gpus": gpus,
+                    "port": port,
+                    "scope": state.get("SERVICE_SCOPE", "local"),
+                    "model_dir": model,
+                    "model_name": Path(model).name if model else self.tr("model_missing"),
+                    "served_name": served_name,
+                    "profile": state.get("PROFILE", ""),
+                    "family": state.get("MODEL_FAMILY", ""),
+                    "quant": state.get("QUANTIZATION", ""),
+                    "mode": state.get("MODE", "fast"),
+                    "api_local": api_local,
+                    "api_lan": api_lan,
+                    "log_file": state.get("LAST_LOG_FILE", ""),
+                    "rss_mib": data.process_memory_mib(pid_file) if (running or launching) else 0.0,
+                }
+            )
+        self._instance_cache = infos
+        self._instance_cache_at = now
+        return infos
+
+    def instance_info(self, ident: str) -> dict[str, Any] | None:
+        for item in self.instance_infos(force=True):
+            if item["record"].id == ident:
+                return item
+        return None
+
+    def instance_reserved_gpus(self, *, exclude: str | None = None) -> set[int]:
+        reserved: set[int] = set()
+        for item in self.instance_infos(force=True):
+            if item["record"].id == exclude:
+                continue
+            reserved.update(item["gpus"])
+        return reserved
+
+    def next_instance_port(self) -> int:
+        used: set[int] = set()
+        for item in self.instance_infos(force=True):
+            try:
+                used.add(int(item["port"]))
+            except (TypeError, ValueError):
+                pass
+        for port in range(8000, 9000):
+            if port not in used:
+                return port
+        return 8000
+
+    def _replace_controller(self) -> None:
+        was_started = bool(self._controller_started)
+        try:
+            self.controller.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        self.controller = MonitorController(self.log_dir, self.state_file, interval=0.5)
+        if was_started:
+            try:
+                self.controller.start()
+            except Exception:  # noqa: BLE001
+                pass
+        self._frame_views = []
+        self.selected_route_name = None
+        self.monitor_frozen = False
+
+    def switch_instance(self, ident: str, *, open_page: bool = False) -> bool:
+        record = self.instances.get(ident)
+        if record is None:
+            return False
+        if ident != self.active_instance_id:
+            self.config.save_state()
+            self._save_chat_state()
+            self.active_instance_id = ident
+            active = self.instances.set_active(ident)
+            self.ui_state.save()
+            self.log_dir = active.log_dir
+            self.state_file = active.state_file
+            self.config = self.instances.config_for(active)
+            self.config.scan_profiles()
+            self._apply_config_gpu_selection()
+            self.profile_selected_path = None
+            self._sync_profile_selection()
+            self._replace_controller()
+            self._load_chat_state(ident)
+            self._instance_cache_at = 0.0
+            self.refresh_views_snapshot()
+            self.toast(self.tr("instances_switched", name=self.instance_display_name(active)), "ok")
+        else:
+            self.instances.set_active(ident)
+        if open_page:
+            self.switch_page("instances")
+        return True
+
+    def cycle_instance(self, delta: int) -> None:
+        records = self.instances.list()
+        if len(records) <= 1:
+            return
+        try:
+            current = next(i for i, item in enumerate(records) if item.id == self.active_instance_id)
+        except StopIteration:
+            current = 0
+        target = records[(current + delta) % len(records)]
+        self.switch_instance(target.id)
+
+    def _apply_config_gpu_selection(self) -> None:
+        devices = data.normalize_device_list(self.config.get("GPU_DEVICES", ""))
+        known = {gpu.index for gpu in self.gpus}
+        for index in devices:
+            if index not in known:
+                self.gpus.append(data.GpuInfo(index, "GPU"))
+                known.add(index)
+        self.selected_gpus = devices
+
+    def gpu_conflict(self) -> tuple[str, str] | None:
+        selected = set(self.selected_gpus)
+        if not selected:
+            return None
+        for item in self.instance_infos(force=True):
+            if item["record"].id == self.active_instance_id:
+                continue
+            if not (item["running"] or item["launching"]):
+                continue
+            overlap = selected & set(item["gpus"])
+            if overlap:
+                return item["name"], data.format_devices(sorted(overlap))
+        return None
+
+    def instance_api_summary(self, info: dict[str, Any]) -> str:
+        model = info.get("served_name") or info.get("model_name") or "model"
+        return f"{model}  ·  {info.get('api_local') or self.tr('instances_no_api')}"
+
+    def _refresh_cache_entries(self, *, force: bool = True) -> list[data.JitCacheEntry]:
+        entries = self.jit_cache.refresh(force=force)
+        if self.cache_selected_sha:
+            if not any(entry.sha == self.cache_selected_sha for entry in entries):
+                self.cache_selected_sha = entries[0].sha if entries else None
+        elif entries:
+            self.cache_selected_sha = entries[0].sha
+        self.cache_scroll = max(0, min(max(0, len(entries) - 1), self.cache_scroll))
+        return entries
+
+    def selected_cache_entry(self) -> data.JitCacheEntry | None:
+        entries = self._refresh_cache_entries(force=False)
+        if not entries:
+            return None
+        for entry in entries:
+            if entry.sha == self.cache_selected_sha:
+                return entry
+        return entries[0]
 
     # -- topology -------------------------------------------------------------
 
@@ -432,6 +715,10 @@ class ConsoleApp(RenderMixin):
         return dp > 0 and tp > 0 and pp > 0 and dp * tp * pp == count
 
     def toggle_gpu(self, index: int) -> None:
+        for pos, gpu in enumerate(self.gpus):
+            if gpu.index == index:
+                self.topo_gpu_focus = pos
+                break
         if index in self.selected_gpus:
             self.selected_gpus.remove(index)
         else:
@@ -439,6 +726,18 @@ class ConsoleApp(RenderMixin):
             self.selected_gpus.sort()
         self.reconcile_topology(save=True)
         self.topo_recommend_summary = ""
+
+    def move_topo_gpu_focus(self, delta: int) -> None:
+        if not self.gpus:
+            return
+        self.topo_gpu_focus = max(0, min(len(self.gpus) - 1, self.topo_gpu_focus + delta))
+
+    def toggle_focused_gpu(self) -> None:
+        if not self.gpus:
+            self.toast(self.tr("topology_no_gpu"), "warn")
+            return
+        self.topo_gpu_focus = max(0, min(len(self.gpus) - 1, self.topo_gpu_focus))
+        self.toggle_gpu(self.gpus[self.topo_gpu_focus].index)
 
     def set_dp(self, dp: int) -> None:
         if not self.config.supports_dp():
@@ -1138,13 +1437,14 @@ class ConsoleApp(RenderMixin):
     # -- settings fields ------------------------------------------------------
 
     def settings_categories(self) -> list[str]:
-        return ["runtime", "parallel", "chat", "service", "appearance", "advanced"]
+        return ["model", "runtime", "kv", "speculative", "parallel", "chat", "service", "appearance", "advanced"]
 
     def settings_fields(self) -> list[data.FieldSpec]:
         categories = self.settings_categories()
         if not (0 <= self.settings_cat < len(categories)):
             self.settings_cat = 0
         category = categories[self.settings_cat]
+        family = self.config.effective_family()
         if category == "appearance":
             return list(UI_FIELD_SPECS)
         if category == "advanced":
@@ -1166,7 +1466,24 @@ class ConsoleApp(RenderMixin):
                 )
                 for key in keys
             ]
-        return [spec for spec in data.FIELD_SPECS if spec.category == category and spec.key != "DISABLE_LOG_STATS"]
+        if category == "model":
+            return [
+                spec
+                for spec in data.FIELD_SPECS
+                if spec.category == "model"
+                and data.field_supported_for_family(spec.key, family)
+            ]
+        specs = [
+            spec
+            for spec in data.FIELD_SPECS
+            if spec.category == category
+            and spec.key != "DISABLE_LOG_STATS"
+            and data.field_supported_for_family(spec.key, family)
+        ]
+        # Keep model-specific settings at the head of their functional group
+        # so their special coloring is immediately visible.
+        specs.sort(key=lambda spec: (0 if data.is_model_specific_key(spec.key) else 1, data.FIELD_SPECS.index(spec)))
+        return specs
 
     def _clamp_settings(self) -> None:
         fields = self.settings_fields()
@@ -1277,7 +1594,8 @@ class ConsoleApp(RenderMixin):
             current = self.theme_name
         else:
             current = self.config.get(key, "")
-        options = list(spec.options)
+        family = self.config.effective_family()
+        options = list(data.field_options_for_family(key, family, spec.options))
         if current and current not in options:
             options.insert(0, current)
         items: list[tuple[Any, str, str]] = []
@@ -1333,6 +1651,13 @@ class ConsoleApp(RenderMixin):
             "QWEN4_MOE_TOP_K",
             "NEMO_KV_GPU_MIB",
             "SPECULATIVE_TOKENS",
+            "PREFILL_SCHEDULE_INTERVAL",
+            "GGUF_QSA_CPU_GIB",
+            "GGUF_QSA_GPU_MIB",
+            "GGUF_EXPERT_CPU_GIB",
+            "GGUF_EXPERT_CACHE_SLOTS",
+            "SPECULATIVE_DRAFT_TP_SIZE",
+            "MM_IMAGE_LIMIT",
         }
         partition_rules = {
             "QWEN4_PP_LAYER_PARTITION": (2, 40, "field_invalid_qwen4_partition"),
@@ -1352,9 +1677,20 @@ class ConsoleApp(RenderMixin):
                     return False, self.tr("field_invalid_int")
                 if key == "__ui_thought_lines__":
                     number = max(1, min(12, number))
-                if key in {"KV_DISK_CPU_BYTES", "QWEN4_MOE_TOP_K"} and number <= 0:
+                if key in {"KV_DISK_CPU_BYTES", "QWEN4_MOE_TOP_K", "SPECULATIVE_DRAFT_TP_SIZE"} and number <= 0:
                     return False, self.tr("field_positive_int")
-                if key in {"KV_CACHE_MIB", "NEMO_KV_GPU_MIB", "LONG_PREFILL_TOKEN_THRESHOLD", "DECODE_CONTEXT_PARALLEL_SIZE"} and number < 0:
+                if key in {
+                    "KV_CACHE_MIB",
+                    "NEMO_KV_GPU_MIB",
+                    "LONG_PREFILL_TOKEN_THRESHOLD",
+                    "DECODE_CONTEXT_PARALLEL_SIZE",
+                    "PREFILL_SCHEDULE_INTERVAL",
+                    "GGUF_QSA_CPU_GIB",
+                    "GGUF_QSA_GPU_MIB",
+                    "GGUF_EXPERT_CPU_GIB",
+                    "GGUF_EXPERT_CACHE_SLOTS",
+                    "MM_IMAGE_LIMIT",
+                } and number < 0:
                     return False, self.tr("field_positive_int")
                 return True, str(number)
             validator = _val_int
@@ -1423,6 +1759,246 @@ class ConsoleApp(RenderMixin):
         if profile:
             self._sync_profile_selection()
         self.ensure_chat_slots()
+
+    # -- multi-instance actions -----------------------------------------------
+
+    def open_new_instance_modal(self) -> None:
+        model = self.config.get("MODEL_DIR", "")
+        if not model or not Path(model).is_dir():
+            self.open_message_modal(
+                self.tr("instances_title"),
+                [self.tr("instances_need_model")],
+                [(self.tr("nav_models"), lambda: self.open_models_from_home()), (self.tr("close"), None)],
+            )
+            return
+        base = self.config.get("SERVED_NAME", "") or Path(model).name or "instance"
+        self.open_input_modal(
+            self.tr("instances_new"),
+            self.tr("instances_name_label"),
+            f"{base}-2",
+            self.create_instance_from_current,
+        )
+
+    def create_instance_from_current(self, name: str) -> None:
+        model = self.config.get("MODEL_DIR", "")
+        if not model or not Path(model).is_dir():
+            self.toast(self.tr("instances_need_model"), "warn")
+            return
+        self.config.save_state()
+        desired = len(self.selected_gpus)
+        if desired <= 0:
+            desired = self.config.get_int("TP_SIZE", 1) or 1
+            desired = max(1, desired * max(1, self.config.get_int("PP_SIZE", 1)))
+        reserved = self.instance_reserved_gpus()
+        all_indices = [gpu.index for gpu in self.gpus]
+        if not all_indices:
+            top = max({0, *reserved, *self.selected_gpus})
+            all_indices = list(range(0, max(8, top + 1)))
+        free = [index for index in all_indices if index not in reserved]
+        if len(free) < desired:
+            self.open_message_modal(
+                self.tr("instances_new"),
+                [self.tr("instances_no_free_gpu"), self.tr("instances_copy_hint")],
+                [(self.tr("close"), None)],
+            )
+            return
+        chosen = free[:desired]
+        port = self.next_instance_port()
+        snapshot = self.config.snapshot()
+        try:
+            record = self.instances.create_from_snapshot(
+                name,
+                snapshot,
+                port=str(port),
+                gpu_devices=data.format_devices(chosen),
+            )
+        except OSError as exc:
+            self.toast(str(exc), "danger")
+            return
+        self.switch_instance(record.id, open_page=True)
+        self.toast(self.tr("instances_created", name=record.name), "ok", ttl=4.5)
+
+    def open_rename_instance_modal(self) -> None:
+        record = self.instances.active()
+        current = record.name
+
+        def confirm(name: str) -> None:
+            name = name.strip()
+            if not name:
+                return
+            if self.instances.rename(record.id, name):
+                self._instance_cache_at = 0.0
+                self.toast(self.tr("instances_renamed"), "ok")
+
+        self.open_input_modal(self.tr("instances_rename"), self.tr("instances_name_label"), current, confirm)
+
+    def open_delete_instance_confirm(self) -> None:
+        record = self.instances.active()
+        if record.is_main:
+            self.open_message_modal(
+                self.tr("instances_delete"),
+                [self.tr("instances_cannot_delete_main")],
+                [(self.tr("close"), None)],
+            )
+            return
+        if self.instances.is_running(record):
+            self.open_message_modal(
+                self.tr("instances_delete"),
+                [self.tr("instances_delete_confirm_body", name=self.instance_display_name(record))],
+                [(self.tr("instances_stop"), lambda: self.open_stop_confirm()), (self.tr("close"), None)],
+            )
+            return
+
+        def do_delete() -> None:
+            ok, message = self.instances.delete(record.id)
+            if not ok:
+                self.toast(message, "danger")
+                return
+            self.switch_instance("main", open_page=True)
+            self.toast(self.tr("instances_deleted"), "ok")
+
+        self.open_confirm_modal(
+            self.tr("instances_delete_confirm_title"),
+            self.tr("instances_delete_confirm_body", name=self.instance_display_name(record)),
+            do_delete,
+            confirm_key="instances_delete",
+            danger=True,
+        )
+
+    # -- JIT cache actions ----------------------------------------------------
+
+    def cache_entries(self) -> list[data.JitCacheEntry]:
+        return self._refresh_cache_entries(force=False)
+
+    def move_cache_selection(self, delta: int) -> None:
+        entries = self._refresh_cache_entries(force=False)
+        if not entries:
+            self.cache_selected_sha = None
+            return
+        current = 0
+        for idx, entry in enumerate(entries):
+            if entry.sha == self.cache_selected_sha:
+                current = idx
+                break
+        current = max(0, min(len(entries) - 1, current + delta))
+        self.cache_selected_sha = entries[current].sha
+        self.cache_scroll = current
+
+    def bind_selected_cache(self) -> None:
+        entry = self.selected_cache_entry()
+        if entry is None:
+            self.toast(self.tr("cache_empty"), "info")
+            return
+        bound = self.jit_cache.bind(entry.path, self.config)
+        if bound is None:
+            self.toast(self.tr("cache_empty"), "warn")
+            return
+        self.cache_selected_sha = bound.sha
+        self._refresh_cache_entries(force=True)
+        self.toast(self.tr("cache_bound", sha=bound.short_sha), "ok")
+
+    def reuse_selected_cache(self) -> None:
+        entry = self.selected_cache_entry()
+        if entry is None:
+            self.toast(self.tr("cache_empty"), "info")
+            return
+        snapshot = self.jit_cache.reuse_config(entry)
+        if snapshot is None:
+            self.toast(self.tr("cache_no_config"), "warn")
+            return
+        self.config.apply_snapshot(snapshot, save=True)
+        self.config.scan_profiles()
+        self._apply_config_gpu_selection()
+        self.profile_selected_path = None
+        self._sync_profile_selection()
+        self.ensure_chat_slots()
+        self._instance_cache_at = 0.0
+        self.controller.request_refresh()
+        self.toast(self.tr("cache_reused", sha=entry.short_sha), "ok", ttl=4.5)
+
+    def delete_selected_cache(self) -> None:
+        entry = self.selected_cache_entry()
+        if entry is None:
+            self.toast(self.tr("cache_empty"), "info")
+            return
+
+        def do_delete() -> None:
+            ok, message = self.jit_cache.delete(entry.sha)
+            if not ok:
+                self.toast(message, "danger")
+                return
+            self.cache_selected_sha = None
+            self._refresh_cache_entries(force=True)
+            self.toast(self.tr("cache_deleted"), "ok")
+
+        self.open_confirm_modal(
+            self.tr("cache_delete_confirm_title"),
+            self.tr("cache_delete_confirm_body", sha=entry.short_sha, path=str(entry.path)),
+            do_delete,
+            confirm_key="cache_delete",
+            danger=True,
+        )
+
+    def clear_all_caches(self) -> None:
+        entries = self._refresh_cache_entries(force=True)
+        if not entries:
+            self.toast(self.tr("cache_empty"), "info")
+            return
+        total = sum(entry.size_bytes for entry in entries)
+
+        def do_clear() -> None:
+            deleted, errors = self.jit_cache.clear_all()
+            self.cache_selected_sha = None
+            self._refresh_cache_entries(force=True)
+            if errors:
+                self.toast(errors[0], "danger")
+            elif deleted:
+                self.toast(self.tr("cache_cleared"), "ok")
+
+        self.open_confirm_modal(
+            self.tr("cache_clear_confirm_title"),
+            self.tr("cache_clear_confirm_body", count=len(entries), size=data.format_bytes(total)),
+            do_clear,
+            confirm_key="cache_clear",
+            danger=True,
+        )
+
+    # -- update actions -------------------------------------------------------
+
+    def check_update(self) -> None:
+        if self.update_manager.check_async():
+            self._update_was_checking = True
+        else:
+            self.toast(self.tr("update_busy"), "info")
+
+    def open_update_confirm(self, build: bool = False) -> None:
+        snapshot = self.update_manager.snapshot()
+        if not snapshot.get("script"):
+            self.toast(self.tr("update_no_script"), "danger")
+            return
+        if snapshot.get("running"):
+            self.toast(self.tr("update_busy"), "info")
+            return
+        body_key = "update_confirm_build_body" if build else "update_confirm_body"
+        self.open_confirm_modal(
+            self.tr("update_confirm_title"),
+            self.tr(body_key),
+            lambda: self.start_update(build=build),
+            confirm_key="update_confirm_run",
+        )
+
+    def start_update(self, *, build: bool = False) -> None:
+        if not self.update_manager.start_update(build=build):
+            if not self.update_manager.script.is_file():
+                self.toast(self.tr("update_no_script"), "danger")
+            else:
+                self.toast(self.tr("update_busy"), "info")
+            return
+        self._update_handled = False
+        self.update_scroll = 0
+        if self.page != "update":
+            self.switch_page("update")
+        self.toast(self.tr("update_started"), "info")
 
     # -- chat -----------------------------------------------------------------
 
@@ -1570,6 +2146,40 @@ class ConsoleApp(RenderMixin):
             self.chat_editing = False
             self.chat_slots[index].toggle_block(key)
 
+    def chat_block_keys(self, index: int | None = None) -> list[str]:
+        self.ensure_chat_slots()
+        idx = self.chat_focus if index is None else index
+        if not (0 <= idx < len(self.chat_slots)):
+            return []
+        return list(self.chat_slots[idx].all_block_keys())
+
+    def focused_chat_block(self, index: int | None = None) -> str | None:
+        idx = self.chat_focus if index is None else index
+        keys = self.chat_block_keys(idx)
+        if not keys:
+            return None
+        pos = self.chat_block_cursors.get(idx, 0) % len(keys)
+        self.chat_block_cursors[idx] = pos
+        return keys[pos]
+
+    def move_chat_block_focus(self, delta: int) -> None:
+        idx = self.chat_focus
+        keys = self.chat_block_keys(idx)
+        if not keys:
+            self.toast(self.tr("chat_no_blocks"), "info")
+            return
+        pos = (self.chat_block_cursors.get(idx, 0) + delta) % len(keys)
+        self.chat_block_cursors[idx] = pos
+        self.toast(self.tr("chat_block_focus", index=pos + 1, total=len(keys), block=keys[pos]), "info")
+
+    def toggle_focused_chat_block(self) -> None:
+        idx = self.chat_focus
+        key = self.focused_chat_block(idx)
+        if key is None:
+            self.toast(self.tr("chat_no_blocks"), "info")
+            return
+        self.toggle_chat_block(idx, key)
+
     def expand_all_chat(self) -> None:
         self.ensure_chat_slots()
         for slot in self.chat_slots:
@@ -1655,7 +2265,7 @@ class ConsoleApp(RenderMixin):
     def drain_chat_events(self) -> None:
         self.ensure_chat_slots()
         now = time.time()
-        for slot in self.chat_slots:
+        for slot in self.all_chat_slots():
             handled = 0
             while handled < 300:
                 try:
@@ -1755,11 +2365,20 @@ class ConsoleApp(RenderMixin):
         if key == "enter":
             self._focus_chat_input(self.chat_focus)
             return True
-        if key == "tab":
-            self._focus_chat_input((self.chat_focus + 1) % len(self.chat_slots))
+        if key in {"tab", "backtab"}:
+            step = 1 if key == "tab" else -1
+            self.chat_focus = (self.chat_focus + step) % len(self.chat_slots)
+            self.chat_editing = False
             return True
-        if key == "backtab":
-            self._focus_chat_input((self.chat_focus - 1) % len(self.chat_slots))
+        if key in {"left", "right"}:
+            self.chat_focus = (self.chat_focus + (-1 if key == "left" else 1)) % len(self.chat_slots)
+            self.chat_editing = False
+            return True
+        if key == "up":
+            self._chat_scroll_slot(self.chat_slots[self.chat_focus], -3)
+            return True
+        if key == "down":
+            self._chat_scroll_slot(self.chat_slots[self.chat_focus], 3)
             return True
         if key == "pgup":
             self._chat_scroll_slot(self.chat_slots[self.chat_focus], -12)
@@ -1819,6 +2438,10 @@ class ConsoleApp(RenderMixin):
         port = self.config.get_int("PORT", 8000)
         if port <= 0 or port > 65535:
             return False, self.tr("field_invalid_int")
+        conflict = self.gpu_conflict()
+        if conflict is not None:
+            name, gpus = conflict
+            return False, self.tr("instances_gpu_conflict", name=name, gpus=gpus)
         return True, ""
 
     def open_launch_modal(self) -> None:
@@ -1866,6 +2489,9 @@ class ConsoleApp(RenderMixin):
         self.config.save_state()
         self.ui_state.save()
         args, env = self.config.build_launch_command()
+        launch_instance_id = self.active_instance_id
+        launch_log_dir = self.log_dir
+        launch_state_file = self.state_file
         with self._launch_lock:
             self.launch_info = {
                 "running": True,
@@ -1879,6 +2505,11 @@ class ConsoleApp(RenderMixin):
             self._launch_cmd = args
             self._launch_env = env
             self._launch_replace = replace
+        self._launch_instance_id = launch_instance_id
+        self._launch_log_dir = launch_log_dir
+        self._launch_state_file = launch_state_file
+        self._launch_config_snapshot = self.config.snapshot()
+        self._instance_cache_at = 0.0
         self.modal = {"kind": "launch"}
         thread = threading.Thread(target=self._launch_worker, name="launcher-console-launch", daemon=True)
         thread.start()
@@ -1896,17 +2527,20 @@ class ConsoleApp(RenderMixin):
             replace = bool(getattr(self, "_launch_replace", False))
             if replace:
                 route = self.active_route()
+                launch_log_dir = getattr(self, "_launch_log_dir", self.log_dir)
+                launch_state_file = getattr(self, "_launch_state_file", self.state_file)
+                launch_record = self.instances.get(getattr(self, "_launch_instance_id", self.active_instance_id))
                 pid_file = data.find_pid_file(
-                    self.log_dir,
+                    launch_log_dir,
                     getattr(route, "name", None) if route is not None else None,
-                    self.config.state_raw,
+                    self.instances.state_for(launch_record) if launch_record is not None else self.config.state_raw,
                 )
                 if pid_file is not None:
                     self._launch_log(f"$ stopping previous service ({pid_file.name})")
                     ok, output = data.stop_service_sync(
                         self.root,
-                        self.log_dir,
-                        self.state_file,
+                        launch_log_dir,
+                        launch_state_file,
                         pid_file,
                         timeout=60.0,
                     )
@@ -1959,11 +2593,30 @@ class ConsoleApp(RenderMixin):
         snapshot = self.launch_snapshot()
         rc = snapshot.get("rc")
         self._launch_handled = True
-        self.config.reload()
-        self.controller.request_refresh()
+        launch_id = getattr(self, "_launch_instance_id", self.active_instance_id)
+        launch_record = self.instances.get(launch_id)
+        if launch_id == self.active_instance_id:
+            self.config.reload()
+            self.controller.request_refresh()
+        self._instance_cache_at = 0.0
+        if rc == 0:
+            try:
+                if launch_id == self.active_instance_id:
+                    bound = self.jit_cache.bind_current(self.config)
+                else:
+                    config = (
+                        self.instances.config_for(launch_record)
+                        if launch_record is not None
+                        else self.config
+                    )
+                    bound = self.jit_cache.bind_current(config)
+                if bound is not None:
+                    self.cache_selected_sha = bound.sha
+            except Exception:  # noqa: BLE001 - cache metadata is best effort
+                pass
         if rc == 0:
             self.toast(self.tr("service_started"), "ok", ttl=4.5)
-            if self.ui_state.auto_open_chat:
+            if self.ui_state.auto_open_chat and launch_id == self.active_instance_id:
                 self.modal = None
                 self.switch_page("chat")
                 self._focus_chat_input(self.chat_focus)
@@ -2004,23 +2657,31 @@ class ConsoleApp(RenderMixin):
                 "ok": False,
                 "message": "",
                 "callback": callback,
+                "log_dir": self.log_dir,
+                "state_file": self.state_file,
             }
             self._stop_handled = False
         self.toast(self.tr("service_stopping_toast"), "info")
         thread = threading.Thread(
             target=self._stop_worker,
-            args=(pid_file, callback),
+            args=(pid_file, callback, self.log_dir, self.state_file),
             name="launcher-console-stop",
             daemon=True,
         )
         thread.start()
 
-    def _stop_worker(self, pid_file: Path, callback: Callable[[], None] | None) -> None:
+    def _stop_worker(
+        self,
+        pid_file: Path,
+        callback: Callable[[], None] | None,
+        log_dir: Path | None = None,
+        state_file: Path | None = None,
+    ) -> None:
         try:
             ok, message = data.stop_service_sync(
                 self.root,
-                self.log_dir,
-                self.state_file,
+                log_dir or self.log_dir,
+                state_file or self.state_file,
                 pid_file,
                 timeout=60.0,
             )
@@ -2052,6 +2713,7 @@ class ConsoleApp(RenderMixin):
             except Exception:  # noqa: BLE001
                 pass
             self.refresh_views_snapshot()
+            self._instance_cache_at = 0.0
             if callback:
                 callback()
         else:
@@ -2145,6 +2807,7 @@ class ConsoleApp(RenderMixin):
             "title": title,
             "lines": list(lines),
             "buttons": list(buttons),
+            "selected": 0,
         }
 
     def close_modal(self) -> None:
@@ -2194,7 +2857,7 @@ class ConsoleApp(RenderMixin):
             return
         if kind == "message":
             if modal.get("buttons"):
-                self._modal_button(0)
+                self._modal_button(int(modal.get("selected", 0)))
             else:
                 self.modal = None
             return
@@ -2232,6 +2895,11 @@ class ConsoleApp(RenderMixin):
         elif kind == "launch":
             if text == " ":
                 self.close_modal()
+        elif kind == "message":
+            if text.isdigit():
+                index = int(text) - 1
+                if 0 <= index < len(modal.get("buttons", [])):
+                    self._modal_button(index)
 
     def _modal_key(self, event: ui.KeyEvent) -> None:
         modal = self.modal
@@ -2303,8 +2971,20 @@ class ConsoleApp(RenderMixin):
                 self.close_modal()
             return
         if kind == "message":
-            if key in {"enter", "esc"}:
-                self.modal_confirm() if key == "enter" else self.close_modal()
+            buttons = modal.get("buttons", [])
+            selected = int(modal.get("selected", 0))
+            if key == "esc":
+                self.close_modal()
+            elif key == "enter":
+                self.modal_confirm()
+            elif key in {"left", "up", "backtab"} and buttons:
+                modal["selected"] = (selected - 1) % len(buttons)
+            elif key in {"right", "down", "tab"} and buttons:
+                modal["selected"] = (selected + 1) % len(buttons)
+            elif key == "home" and buttons:
+                modal["selected"] = 0
+            elif key == "end" and buttons:
+                modal["selected"] = len(buttons) - 1
             return
         if kind == "launch":
             if key == "esc":
@@ -2322,8 +3002,11 @@ class ConsoleApp(RenderMixin):
     # -- event handling -------------------------------------------------------
 
     def _handle_shortcut_char(self, ch: str) -> bool:
-        if ch in "1234567":
-            self.switch_page(self.page_order()[int(ch) - 1])
+        if ch.isdigit():
+            order = self.page_order()
+            index = int(ch) - 1 if ch != "0" else 9
+            if 0 <= index < len(order):
+                self.switch_page(order[index])
             return True
         if ch == "?":
             self.help_open = True
@@ -2332,7 +3015,7 @@ class ConsoleApp(RenderMixin):
         if ch in {"l", "L"}:
             self.toggle_lang()
             return True
-        if ch in {"t", "T"}:
+        if ch in {"t", "T"} and self.page != "instances":
             self.cycle_theme()
             return True
         if ch in {"q", "Q"}:
@@ -2372,6 +3055,12 @@ class ConsoleApp(RenderMixin):
                 routed = self._handle_chat_shortcut_char(ch)
             elif self.page == "monitor":
                 routed = self._handle_monitor_char(ch)
+            elif self.page == "instances":
+                routed = self._handle_instances_char(ch)
+            elif self.page == "cache":
+                routed = self._handle_cache_char(ch)
+            elif self.page == "update":
+                routed = self._handle_update_char(ch)
             else:
                 routed = False
             if routed:
@@ -2394,6 +3083,19 @@ class ConsoleApp(RenderMixin):
             self.refresh_gpus(save=False)
             self.toast(self.tr("loaded"), "info")
             return True
+        if ch in {"i", "I"}:
+            self.switch_page("instances")
+            return True
+        if ch in {"j", "J"}:
+            self.switch_page("cache")
+            return True
+        if ch in {"u", "U"}:
+            self.switch_page("update")
+            return True
+        if ch in {"v", "V"}:
+            spec = next(spec for spec in UI_FIELD_SPECS if spec.key == "DISABLE_LOG_STATS")
+            self.toggle_setting(spec)
+            return True
         if ch == " ":
             self.run_home_action(self.home_action_ids()[self.home_focus])
             return True
@@ -2408,6 +3110,9 @@ class ConsoleApp(RenderMixin):
             return True
         if ch in {"h", "H"}:
             self.browser_cd(self.models_mode, Path.home())
+            return True
+        if ch in {"g", "G"}:
+            self.browser_cd_default()
             return True
         if ch in {"/", "f", "F"}:
             state = self.browser()
@@ -2429,6 +3134,11 @@ class ConsoleApp(RenderMixin):
             if state.filter.text:
                 state.filter.clear()
                 self._refresh_browser(state.mode)
+            return True
+        if ch in {"c", "C"}:
+            self.config.set("SPECULATIVE_MODEL", "")
+            self.config.save_state()
+            self.toast(self.tr("draft_cleared"), "info")
             return True
         return False
 
@@ -2452,6 +3162,12 @@ class ConsoleApp(RenderMixin):
             self._sync_profile_selection()
             self.toast(self.tr("loaded"), "info")
             return True
+        if ch in {"[", ","}:
+            self.profile_preview_scroll = max(0, self.profile_preview_scroll - 3)
+            return True
+        if ch in {"]", "."}:
+            self.profile_preview_scroll += 3
+            return True
         return False
 
     def _handle_topology_char(self, ch: str) -> bool:
@@ -2470,6 +3186,15 @@ class ConsoleApp(RenderMixin):
         if ch in {"m", "M"}:
             self.open_manual_gpu_modal()
             return True
+        if ch in {"g", "G"}:
+            self.toggle_focused_gpu()
+            return True
+        if ch in {"[", ","}:
+            self.move_topo_gpu_focus(-1)
+            return True
+        if ch in {"]", "."}:
+            self.move_topo_gpu_focus(1)
+            return True
         return False
 
     def _handle_chat_shortcut_char(self, ch: str) -> bool:
@@ -2481,6 +3206,18 @@ class ConsoleApp(RenderMixin):
             return True
         if ch in {"c", "C"}:
             self.clear_chat(self.chat_focus)
+            return True
+        if ch in {"x", "X"}:
+            self.stop_chat(self.chat_focus)
+            return True
+        if ch in {"[", ","}:
+            self.move_chat_block_focus(-1)
+            return True
+        if ch in {"]", "."}:
+            self.move_chat_block_focus(1)
+            return True
+        if ch in {" ", "e", "E"}:
+            self.toggle_focused_chat_block()
             return True
         return False
 
@@ -2498,6 +3235,76 @@ class ConsoleApp(RenderMixin):
             return True
         return False
 
+    def _handle_instances_char(self, ch: str) -> bool:
+        if ch in {"n", "N"}:
+            self.open_new_instance_modal()
+            return True
+        if ch in {"r", "R"}:
+            self.open_rename_instance_modal()
+            return True
+        if ch in {"d", "D"}:
+            self.open_delete_instance_confirm()
+            return True
+        if ch in {"s", "S"}:
+            self.start_launch()
+            return True
+        if ch in {"x", "X"}:
+            self.open_stop_confirm()
+            return True
+        if ch in {"t", "T", "p", "P"}:
+            self.restart_service()
+            return True
+        if ch in {"c", "C"}:
+            self.switch_page("chat")
+            return True
+        if ch in {"m", "M"}:
+            self.switch_page("monitor")
+            return True
+        if ch in {"u", "U"}:
+            self.switch_page("update")
+            return True
+        if ch in {"f", "F"}:
+            self._instance_cache_at = 0.0
+            self.refresh_views_snapshot()
+            self.controller.request_refresh()
+            self.toast(self.tr("loaded"), "info")
+            return True
+        if ch in {"j", "J"}:
+            self.switch_page("cache")
+            return True
+        return False
+
+    def _handle_cache_char(self, ch: str) -> bool:
+        if ch in {"r", "R"}:
+            self._refresh_cache_entries(force=True)
+            self.toast(self.tr("loaded"), "info")
+            return True
+        if ch in {"b", "B"}:
+            self.bind_selected_cache()
+            return True
+        if ch in {"u", "U", "e", "E"}:
+            self.reuse_selected_cache()
+            return True
+        if ch in {"d", "D", "x", "X"}:
+            self.delete_selected_cache()
+            return True
+        if ch in {"c", "C"}:
+            self.clear_all_caches()
+            return True
+        return False
+
+    def _handle_update_char(self, ch: str) -> bool:
+        if ch in {"c", "C"}:
+            self.check_update()
+            return True
+        if ch in {"u", "U"}:
+            self.open_update_confirm(build=False)
+            return True
+        if ch in {"b", "B", "r", "R"}:
+            self.open_update_confirm(build=True)
+            return True
+        return False
+
     def handle_key(self, event: ui.KeyEvent) -> None:
         key = event.key
         if key == "ctrl-c":
@@ -2509,10 +3316,18 @@ class ConsoleApp(RenderMixin):
         if self.help_open:
             if key in {"esc", "f1"}:
                 self.help_open = False
+            elif key == "up":
+                self.help_scroll = max(0, self.help_scroll - 2)
+            elif key == "down":
+                self.help_scroll += 2
             elif key == "pgup":
                 self.help_scroll = max(0, self.help_scroll - 8)
             elif key == "pgdn":
                 self.help_scroll += 8
+            elif key == "home":
+                self.help_scroll = 0
+            elif key == "end":
+                self.help_scroll = 10**6
             elif key in {"tab", "backtab"}:
                 self.help_open = False
             return
@@ -2520,11 +3335,17 @@ class ConsoleApp(RenderMixin):
             self.help_open = True
             self.help_scroll = 0
             return
-        if key == "tab":
+        if key == "f2":
+            self.cycle_theme()
+            return
+        if key in {"f3", "f4"}:
+            self.cycle_instance(-1 if key == "f3" else 1)
+            return
+        if key == "tab" and self.page != "chat":
             order = self.page_order()
             self.switch_page(order[(order.index(self.page) + 1) % len(order)])
             return
-        if key == "backtab":
+        if key == "backtab" and self.page != "chat":
             order = self.page_order()
             self.switch_page(order[(order.index(self.page) - 1) % len(order)])
             return
@@ -2596,8 +3417,63 @@ class ConsoleApp(RenderMixin):
                 self.selected_route_name = names[index]
                 self.monitor_scroll = 0
                 return
+            if key in {"up", "pgup"}:
+                route = self.active_route()
+                if route is not None:
+                    step = 3 if key == "up" else 8
+                    self.monitor_scroll = max(0, self.monitor_scroll - step)
+                return
+            if key in {"down", "pgdn"}:
+                route = self.active_route()
+                if route is not None:
+                    step = 3 if key == "down" else 8
+                    self.monitor_scroll = min(max(0, len(route.recent) - 1), self.monitor_scroll + step)
+                return
             if key == "esc":
                 self.help_open = False
+                return
+        if self.page == "instances":
+            records = self.instances.list()
+            if records and key in {"up", "down", "left", "right"}:
+                try:
+                    current = next(i for i, item in enumerate(records) if item.id == self.active_instance_id)
+                except StopIteration:
+                    current = 0
+                step = (-1 if key in {"up", "left"} else 1)
+                target = records[(current + step) % len(records)]
+                self.switch_instance(target.id)
+                return
+            if key == "enter":
+                self.start_launch()
+                return
+        if self.page == "cache":
+            if key == "up":
+                self.move_cache_selection(-1)
+                return
+            if key == "down":
+                self.move_cache_selection(1)
+                return
+            if key == "pgup":
+                self.move_cache_selection(-6)
+                return
+            if key == "pgdn":
+                self.move_cache_selection(6)
+                return
+            if key == "enter":
+                self.reuse_selected_cache()
+                return
+        if self.page == "update":
+            if key == "pgup":
+                self.update_scroll += 8
+                return
+            if key == "pgdn":
+                self.update_scroll = max(0, self.update_scroll - 8)
+                return
+            if key == "up":
+                self.update_scroll += 1
+                return
+            if key == "down":
+                self.update_scroll = max(0, self.update_scroll - 1)
                 return
         if key in {"esc"}:
             if self.page == "chat":
@@ -2732,6 +3608,12 @@ class ConsoleApp(RenderMixin):
                 self.monitor_scroll = max(0, min(max_offset, self.monitor_scroll - direction * 3))
         elif name == "help_scroll":
             self.help_scroll = max(0, self.help_scroll + direction * 3)
+        elif name == "cache_list_scroll":
+            self.move_cache_selection(direction)
+        elif name == "update_log_scroll":
+            self.update_scroll = max(0, self.update_scroll - direction * 3)
+        elif name == "instances_scroll":
+            self.instances_scroll = max(0, self.instances_scroll + direction)
         elif name == "choice_scroll":
             # handled above via modal; kept for defensive compatibility
             pass
@@ -2981,6 +3863,86 @@ class ConsoleApp(RenderMixin):
         if name == "chat_collapse_all":
             self.collapse_all_chat()
             return
+        if name == "instance_select":
+            if arguments:
+                self.switch_instance(str(arguments[0]))
+            return
+        if name == "instance_open":
+            if arguments:
+                self.switch_instance(str(arguments[0]), open_page=True)
+            return
+        if name == "instance_new":
+            self.open_new_instance_modal()
+            return
+        if name == "instance_rename":
+            self.open_rename_instance_modal()
+            return
+        if name == "instance_delete":
+            self.open_delete_instance_confirm()
+            return
+        if name == "instance_start":
+            self.start_launch()
+            return
+        if name == "instance_stop":
+            self.open_stop_confirm()
+            return
+        if name == "instance_restart":
+            self.restart_service()
+            return
+        if name == "instance_refresh":
+            self._instance_cache_at = 0.0
+            self.refresh_views_snapshot()
+            self.controller.request_refresh()
+            self.toast(self.tr("loaded"), "info")
+            return
+        if name == "instance_edit":
+            target = str(arguments[0]) if arguments else "settings"
+            if target == "chat":
+                self.switch_page("chat")
+            elif target == "monitor":
+                self.switch_page("monitor")
+            else:
+                self.switch_page(target)
+            return
+        if name == "cache_refresh":
+            self._refresh_cache_entries(force=True)
+            self.toast(self.tr("loaded"), "info")
+            return
+        if name == "cache_select":
+            if arguments:
+                sha = str(arguments[0])
+                if any(entry.sha == sha for entry in self._refresh_cache_entries(force=False)):
+                    self.cache_selected_sha = sha
+            return
+        if name == "cache_row":
+            if arguments:
+                sha = str(arguments[0])
+                self.cache_selected_sha = sha
+                if double:
+                    self.reuse_selected_cache()
+            return
+        if name == "cache_reuse":
+            self.reuse_selected_cache()
+            return
+        if name == "cache_bind":
+            self.bind_selected_cache()
+            return
+        if name == "cache_delete":
+            self.delete_selected_cache()
+            return
+        if name == "cache_clear":
+            self.clear_all_caches()
+            return
+        if name == "update_check":
+            self.check_update()
+            return
+        if name == "update_run":
+            build = bool(arguments and str(arguments[0]) in {"1", "build", "true"})
+            self.open_update_confirm(build=build)
+            return
+        if name == "update_rebuild":
+            self.open_update_confirm(build=True)
+            return
         if name == "monitor_route":
             if arguments:
                 name_value = str(arguments[0])
@@ -3053,7 +4015,7 @@ class ConsoleApp(RenderMixin):
         if not self.snapshot:
             self.controller.ease(dt)
         self.drain_chat_events()
-        for slot in self.chat_slots:
+        for slot in self.all_chat_slots():
             slot.ease(dt)
         self.ensure_chat_slots()
         self.refresh_views_snapshot()
@@ -3073,6 +4035,36 @@ class ConsoleApp(RenderMixin):
         stop_snapshot = self.stop_snapshot()
         if not stop_snapshot.get("running") and stop_snapshot.get("done") and not self._stop_handled:
             self._handle_stop_done()
+        # Update completion
+        update_snapshot = self.update_manager.snapshot()
+        if (
+            not update_snapshot.get("running")
+            and update_snapshot.get("done")
+            and not self._update_handled
+        ):
+            self._update_handled = True
+            self._version_cache = None
+            if update_snapshot.get("rc") == 0:
+                self.toast(self.tr("update_done"), "ok", ttl=5.0)
+            else:
+                self.toast(self.tr("update_failed"), "danger", ttl=5.0)
+        if self.page == "cache" and self.t > getattr(self, "_cache_next_scan", 0.0):
+            self._cache_next_scan = self.t + 2.0
+            self._refresh_cache_entries(force=True)
+        if self.page == "instances":
+            self._instance_cache_at = 0.0
+        update_checking = self.update_manager.checking
+        if self._update_was_checking and not update_checking:
+            self._update_was_checking = False
+            update_snapshot = self.update_manager.snapshot()
+            if update_snapshot.get("error"):
+                self.toast(
+                    self.tr("update_error", error=str(update_snapshot["error"])[:120]),
+                    "danger",
+                    ttl=5.0,
+                )
+            else:
+                self.toast(self.tr("update_checked"), "ok")
         # Clamp selection states
         self.home_focus = max(0, min(len(self.home_action_ids()) - 1, self.home_focus))
         self._clamp_settings()
@@ -3099,6 +4091,7 @@ class ConsoleApp(RenderMixin):
             print("The interactive console requires a TTY. Use --snapshot for a one-frame render.", file=sys.stderr)
             return 1
         self.ui_state.path = self.ui_state_path
+        self._controller_started = True
         self.controller.start()
         renderer = ui.StyleRenderer(ui.resolve_color_mode(self.color_mode, sys.stdout), self.theme.bg)
         parser = ui.InputParser()
@@ -3132,10 +4125,12 @@ class ConsoleApp(RenderMixin):
                             if self.should_quit:
                                 break
         finally:
+            self._controller_started = False
             self.controller.stop()
         return 0
 
     def close(self) -> None:
+        self._controller_started = False
         self.controller.stop()
 
 
@@ -3158,7 +4153,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lang", default=os.environ.get("LAUNCHER_UI_LANG", "auto"), choices=("auto", "en", "zh"))
     parser.add_argument("--theme", default="", choices=("", *ui.THEME_ORDER))
     parser.add_argument("--color", default="auto", choices=("auto", "always", "never"))
-    parser.add_argument("--page", default="home", choices=("home", "models", "profiles", "topology", "settings", "monitor", "chat"))
+    parser.add_argument(
+        "--page",
+        default="home",
+        choices=("home", "models", "profiles", "topology", "settings", "monitor", "chat", "instances", "cache", "update"),
+    )
     parser.add_argument("--fps", type=float, default=15.0)
     parser.add_argument("--snapshot", action="store_true", help="Render one frame and exit")
     parser.add_argument("--width", type=int, default=118)

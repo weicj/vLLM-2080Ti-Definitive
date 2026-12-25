@@ -996,6 +996,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   GGUF_FILE
   GGUF_MM_PROJ
   MODE
+  OPTIMIZATION_LEVEL
   PORT
   SERVICE_SCOPE
   API_ALLOWED_ORIGINS
@@ -1703,6 +1704,7 @@ save_manager_state() {
     printf 'MAX_NUM_SEQS=%q\n' "${MAX_NUM_SEQS:-}"
     printf 'LONG_PREFILL_TOKEN_THRESHOLD=%q\n' "${LONG_PREFILL_TOKEN_THRESHOLD:-}"
     printf 'PREFILL_SCHEDULE_INTERVAL=%q\n' "${PREFILL_SCHEDULE_INTERVAL:-}"
+    printf 'OPTIMIZATION_LEVEL=%q\n' "${OPTIMIZATION_LEVEL:-}"
     printf 'MTP_K=%q\n' "${MTP_K:-}"
     printf 'SPECULATIVE_METHOD=%q\n' "${SPECULATIVE_METHOD:-}"
     printf 'SPECULATIVE_MODEL=%q\n' "${SPECULATIVE_MODEL:-}"
@@ -5623,6 +5625,17 @@ validate_mode_kv_policy() {
   esac
 }
 
+validate_optimization_level() {
+  case "${OPTIMIZATION_LEVEL:-}" in
+    ""|0|1|2|3)
+      ;;
+    *)
+      echo "ERROR: OPTIMIZATION_LEVEL must be empty or 0, 1, 2, or 3." >&2
+      return 1
+      ;;
+  esac
+}
+
 set_sm75_runtime_env() {
   HF_ACTIVE_ENDPOINT=""
   HF_ROUTE_MODE_ACTIVE=""
@@ -5926,6 +5939,37 @@ else:
     if [[ -n "$cudagraph_mode" ]]; then
       VLLM_ARGS+=(--compilation-config "{\"cudagraph_mode\":\"$cudagraph_mode\"}")
     fi
+  fi
+
+  if [[ -n "${OPTIMIZATION_LEVEL:-}" ]]; then
+    local arg updated opt_json
+    local idx=0 found=0
+    local -a patched_args=()
+    while (( idx < ${#VLLM_ARGS[@]} )); do
+      arg=${VLLM_ARGS[$idx]}
+      if [[ "$arg" == "--compilation-config" && $((idx + 1)) -lt ${#VLLM_ARGS[@]} ]]; then
+        updated=$(python3 -c '
+import json, sys
+raw, level = sys.argv[1], int(sys.argv[2])
+config = json.loads(raw) if raw.strip() else {}
+if not isinstance(config, dict):
+    raise SystemExit("compilation config must be a JSON object")
+config["mode"] = level
+print(json.dumps(config, separators=(",", ":")))
+' "${VLLM_ARGS[$((idx + 1))]}" "$OPTIMIZATION_LEVEL") || return 1
+        patched_args+=("$arg" "$updated")
+        idx=$((idx + 2))
+        found=1
+      else
+        patched_args+=("$arg")
+        idx=$((idx + 1))
+      fi
+    done
+    if [[ "$found" != 1 ]]; then
+      opt_json=$(printf '{"mode":%d}' "$OPTIMIZATION_LEVEL")
+      patched_args+=(--compilation-config "$opt_json")
+    fi
+    VLLM_ARGS=("${patched_args[@]}")
   fi
 }
 
@@ -7302,6 +7346,7 @@ prepare_runtime_defaults() {
     fi
   fi
   validate_mode_kv_policy
+  validate_optimization_level || return 1
   validate_spec_decode_metrics
   validate_speculative_route || return 1
   local speculative_method
@@ -7397,6 +7442,7 @@ Launch summary:
   DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-$(detect_default_gpu_devices)}" "$TP_SIZE" "${DP_SIZE:-1}")
   KV precision:         ${KV_CACHE_DTYPE:-fp16}
   KV page layout:       ${kv_layout:-auto}${DECODE_CONTEXT_PARALLEL_SIZE:+ (DCP=${DECODE_CONTEXT_PARALLEL_SIZE})}
+  Optimization level:   $(if [[ -n "${OPTIMIZATION_LEVEL:-}" ]]; then printf -- '-O%s' "$OPTIMIZATION_LEVEL"; else printf 'default'; fi)
   TQ diagnostics:       $(current_tq_diagnostics_label)
   Prefix cache:         $(current_prefix_cache_label)
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}

@@ -12,10 +12,12 @@ folding.
 from __future__ import annotations
 
 import http.client
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import threading
@@ -334,29 +336,31 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_collapse": "Collapse",
         "help_title": "Launcher console help",
         "help_keys": "Keyboard & mouse",
-        "help_key_nav": "Mouse: click tabs, cards, list rows and buttons; wheel scrolls lists and chat panes. Double-click a model to use it, a folder to open it, or a profile to apply it.",
-        "help_key_tabs": "1-7 or click sidebar: switch page · Tab / Shift-Tab: next / previous page",
-        "help_key_lang": "L: switch Chinese / English · T: cycle color theme · ?: open / close help",
+        "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-0/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Double-click a model to use it, a folder to open it, or a profile to apply it.",
+        "help_key_tabs": "1-0 or click sidebar: switch page · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
+        "help_key_lang": "L: switch Chinese / English · T (or F2): cycle color theme · ?: open / close help",
         "help_key_quit": "Ctrl+C: quit anytime · Esc: leave text input / close dialog · q: quit when not typing",
-        "help_key_launch": "Home: S start, X stop, C chat, M monitor · Topology: D DP, P TP/PP, O recommendation, R refresh",
-        "help_key_lists": "Lists: arrows move, PgUp/PgDn page, Enter opens/applies, / focuses filter, M toggles matching profiles",
-        "help_key_chat": "Chat: Enter send · Ctrl+J newline · Tab switch slot · PgUp/PgDn scroll · Esc leave input",
-        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header to expand or collapse it · A / Z expand / collapse all · C clears the focused slot",
+        "help_key_launch": "Home: S start, X stop, C chat, M monitor, V live metrics · Topology: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
+        "help_key_lists": "Lists: arrows/PgUp/PgDn move, Enter opens/applies, / focuses filter, M toggles matching profiles, [ ] scrolls profile preview · Chat: X stops generation, C clears",
+        "help_key_chat": "Chat: Enter edit/send · Ctrl+J newline · Tab/←→ switch slot · PgUp/PgDn/↑↓ scroll · Esc leave input · X stop · C clear",
+        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · A / Z expand / collapse all · C clears the focused slot",
         "help_sources": "Data & behaviour",
         "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Services launched by the console enable DISABLE_LOG_STATS=0 by default.",
         "help_source_browser": "The model browser is read-only; it only inspects config.json and .gguf files. Launcher remains the single source of truth for startup validation.",
         "help_source_state": "Configuration is saved in the Launcher state file, so classic menu, non-interactive CLI, monitor and this console share the same state.",
         "help_source_lang": "Language, theme, thought preview lines and chat preferences are stored in the console UI state file.",
-        "footer_nav": "1-7 pages · L language · T theme · ? help · Ctrl+C quit",
+        "footer_nav": "1-0 pages · L lang · F2/T theme · F3/F4 instance · Tab page · ? help · Ctrl+C quit",
         "footer_editing": "Esc leave input · Enter confirm · Ctrl+J newline · Ctrl+U clear",
-        "footer_modal": "Enter confirm · Esc cancel · mouse supported",
-        "footer_chat": "Enter send · Ctrl+J newline · Tab slot · PgUp/PgDn scroll · Esc leave input",
-        "footer_home": "S start · X stop · C chat · M monitor · L language · ? help",
-        "footer_list": "↑↓ move · Enter open · / filter · U use folder · B parent · Esc blur",
-        "footer_profiles": "↑↓ move · Enter apply · / filter · M matching only · S save current",
-        "footer_topology": "Click GPUs & layouts · D cycle DP · P cycle TP/PP · O recommendation · R refresh",
-        "footer_settings": "↑↓ fields · ←→ category · Enter edit · Esc blur · mouse wheel scroll",
-        "footer_monitor": "←→ route · Space freeze · R refresh · mouse chips/buttons",
+        "footer_modal": "↑↓/←→/Tab choose button · Enter confirm · Esc cancel · digits pick button · mouse supported",
+        "footer_chat": "Enter send · Ctrl+J newline · Tab slot · PgUp/PgDn scroll · Esc leave (then X stop) · C clear",
+        "footer_chat_idle": "←→/Tab slot · Enter input · PgUp/PgDn scroll · A/Z fold all · [ ] block · Space/E fold · X stop · C clear",
+        "footer_models": "U/Enter use · D target/draft · / filter · B parent · H home · G root · R recent · M path · C clear draft",
+        "footer_home": "S start · X stop · C chat · M monitor · V metrics · R GPUs · L lang · ? help",
+        "footer_list": "↑↓ move · Enter open/use · / filter · U use folder · B parent · Esc blur",
+        "footer_profiles": "↑↓ move · Enter apply · / filter · M matching · S save · C clear · R refresh · [ ] preview",
+        "footer_topology": "[ ] GPU · G toggle GPU · D DP · P TP/PP · O recommend · R refresh · M manual · click chips too",
+        "footer_settings": "↑↓ fields · ←→ category · PgUp/PgDn · Enter edit · mouse wheel scroll",
+        "footer_monitor": "←→ route · ↑↓/PgUp/PgDn scroll · Space freeze · C chat · R refresh · mouse chips/buttons",
         "footer_help": "Esc / ? close help · mouse clicks also work",
         "toast_launch_hidden": "Launch continues in background",
         "toast_gpus": "GPUs: {count}",
@@ -694,29 +698,31 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_collapse": "收起",
         "help_title": "启动器控制台帮助",
         "help_keys": "键盘与鼠标",
-        "help_key_nav": "鼠标：点击标签、卡片、列表行、按钮；滚轮滚动列表与对话窗口；双击模型可直接使用、双击目录进入、双击配置应用。",
-        "help_key_tabs": "1-7 或点击侧边栏：切换页面 · Tab / Shift-Tab：下一页 / 上一页",
-        "help_key_lang": "L：中英文切换 · T：切换配色主题 · ?：打开 / 关闭帮助",
+        "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-0/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。双击模型直接使用、双击目录进入、双击配置应用。",
+        "help_key_tabs": "1-0 或点击侧边栏：切换页面 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
+        "help_key_lang": "L：中英文切换 · T（或 F2）：切换配色主题 · ?：打开 / 关闭帮助",
         "help_key_quit": "Ctrl+C：随时退出 · Esc：退出输入框 / 关闭弹窗 · q：非输入状态退出",
-        "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控 · 拓扑页：D 切换 DP、P 切换 TP/PP、O 推荐、R 刷新",
-        "help_key_lists": "列表：方向键移动、PgUp/PgDn 翻页、Enter 打开/应用、/ 聚焦筛选、M 切换仅看匹配配置",
-        "help_key_chat": "对话：Enter 发送 · Ctrl+J 换行 · Tab 切换窗口 · PgUp/PgDn 滚动 · Esc 退出输入",
-        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
+        "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控、V 实时指标 · 拓扑页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
+        "help_key_lists": "列表：方向键/PgUp/PgDn 移动、Enter 打开/应用、/ 聚焦筛选、M 仅看匹配配置、[ ] 滚动配置预览 · 对话：X 停止生成、C 清空",
+        "help_key_chat": "对话：Enter 编辑/发送 · Ctrl+J 换行 · Tab/←→ 切换窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入 · X 停止 · C 清空",
+        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
         "help_sources": "数据与行为",
         "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；由控制台启动的服务默认开启 DISABLE_LOG_STATS=0。",
         "help_source_browser": "模型浏览器只读，仅检查 config.json 与 .gguf 文件；最终启动校验仍由 Launcher 负责。",
         "help_source_state": "配置写入 Launcher 状态文件，因此经典菜单、非交互命令行、监控台和控制台共享同一份状态。",
         "help_source_lang": "语言、主题、思考链预览行数与对话偏好保存在控制台 UI 状态文件中。",
-        "footer_nav": "1-7 页面 · L 语言 · T 主题 · ? 帮助 · Ctrl+C 退出",
+        "footer_nav": "1-0 页面 · L 语言 · F2/T 主题 · F3/F4 实例 · Tab 翻页 · ? 帮助 · Ctrl+C 退出",
         "footer_editing": "Esc 退出输入 · Enter 确认 · Ctrl+J 换行 · Ctrl+U 清空",
-        "footer_modal": "Enter 确认 · Esc 取消 · 支持鼠标",
-        "footer_chat": "Enter 发送 · Ctrl+J 换行 · Tab 切窗口 · PgUp/PgDn 滚动 · Esc 退出输入",
-        "footer_home": "S 启动 · X 停止 · C 对话 · M 监控 · L 语言 · ? 帮助",
-        "footer_list": "↑↓ 移动 · Enter 打开 · / 筛选 · U 使用当前目录 · B 上一级 · Esc 退出筛选",
-        "footer_profiles": "↑↓ 移动 · Enter 应用 · / 筛选 · M 仅看匹配 · S 另存当前配置",
-        "footer_topology": "点击 GPU 与布局 · D 切换 DP · P 切换 TP/PP · O 拓扑推荐 · R 刷新 GPU",
-        "footer_settings": "↑↓ 字段 · ←→ 分类 · Enter 编辑 · Esc 退出编辑 · 滚轮滚动",
-        "footer_monitor": "←→ 切换路线 · Space 冻结 · R 刷新 · 支持点击路线与按钮",
+        "footer_modal": "↑↓/←→/Tab 选择按钮 · Enter 确认 · Esc 取消 · 数字键直达 · 支持鼠标",
+        "footer_chat": "Enter 发送 · Ctrl+J 换行 · Tab 切窗口 · PgUp/PgDn 滚动 · Esc 退出（再按 X 停止） · C 清空",
+        "footer_chat_idle": "←→/Tab 切窗口 · Enter 输入 · PgUp/PgDn 滚动 · A/Z 全部折叠 · [ ] 块焦点 · Space/E 折叠 · X 停止 · C 清空",
+        "footer_models": "U/Enter 使用 · D 目标/草稿 · / 筛选 · B 上级 · H 主目录 · G 根目录 · R 最近 · M 路径 · C 清除草稿",
+        "footer_home": "S 启动 · X 停止 · C 对话 · M 监控 · V 指标 · R 刷新 GPU · L 语言 · ? 帮助",
+        "footer_list": "↑↓ 移动 · Enter 打开/使用 · / 筛选 · U 使用目录 · B 上一级 · Esc 退出筛选",
+        "footer_profiles": "↑↓ 移动 · Enter 应用 · / 筛选 · M 仅匹配 · S 保存 · C 清除 · R 刷新 · [ ] 预览滚动",
+        "footer_topology": "[ ] 选择 GPU · G 切换 GPU · D DP · P TP/PP · O 推荐 · R 刷新 · M 手动 · 支持点击芯片",
+        "footer_settings": "↑↓ 字段 · ←→ 分类 · PgUp/PgDn 翻页 · Enter 编辑 · 支持滚轮",
+        "footer_monitor": "←→ 路线 · ↑↓/PgUp/PgDn 滚动 · Space 冻结 · C 对话 · R 刷新 · 支持点击",
         "footer_help": "Esc / ? 关闭帮助 · 也支持鼠标点击",
         "toast_launch_hidden": "启动在后台继续",
         "toast_gpus": "GPU：{count} 张",
@@ -758,6 +764,411 @@ STRINGS: dict[str, dict[str, str]] = {
         "service_port": "端口",
     },
 }
+
+EXTRA_I18N: dict[str, dict[str, str]] = {
+    "en": {
+        "nav_instances": "Instances",
+        "nav_cache": "JIT Cache",
+        "nav_update": "Update",
+        "active_instance": "Active instance",
+        "instances_title": "Multi-instance manager",
+        "instances_subtitle": "Run several models side by side, inspect GPU/RAM use and manage each gateway API",
+        "instances_section": "Instances",
+        "instances_new": "New instance",
+        "instances_rename": "Rename",
+        "instances_delete": "Delete",
+        "instances_refresh": "Refresh",
+        "instances_active": "ACTIVE",
+        "instances_gateway": "Gateway / OpenAI API",
+        "instances_resources": "Resource usage",
+        "instances_model": "Model",
+        "instances_profile": "Profile",
+        "instances_gpus": "GPUs",
+        "instances_port": "Port",
+        "instances_scope": "Scope",
+        "instances_served_name": "Served name",
+        "instances_status": "Status",
+        "instances_api_local": "Local API",
+        "instances_api_lan": "LAN API",
+        "instances_health": "Health",
+        "instances_no_api": "Service is not running",
+        "instances_openai": "OpenAI endpoint",
+        "instances_curl_hint": "curl {url}/chat/completions -H 'Content-Type: application/json' -d '{{\"model\":\"{model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}'",
+        "instances_vram": "GPU memory budget",
+        "instances_ram": "Host RAM",
+        "instances_rss": "Process RSS",
+        "instances_kv": "KV cache",
+        "instances_disk_kv": "Disk KV staging",
+        "instances_owner": "Owner",
+        "instances_free": "free",
+        "instances_start": "Start",
+        "instances_stop": "Stop",
+        "instances_restart": "Restart",
+        "instances_edit_model": "Edit model",
+        "instances_edit_profile": "Edit profile",
+        "instances_edit_settings": "Edit settings",
+        "instances_edit_topology": "Edit GPUs",
+        "instances_open_chat": "Open chat",
+        "instances_open_monitor": "Open monitor",
+        "instances_no_free_gpu": "No free GPUs for a new instance. Reduce the current topology or stop another instance first.",
+        "instances_gpu_conflict": "GPU conflict with running instance {name}: {gpus}",
+        "instances_delete_confirm_title": "Delete instance",
+        "instances_delete_confirm_body": "Delete instance “{name}” and its state/log directory? The service must be stopped first.",
+        "instances_deleted": "Instance deleted",
+        "instances_created": "Instance created: {name}",
+        "instances_renamed": "Instance renamed",
+        "instances_switched": "Switched to {name}",
+        "instances_new_name": "New instance name",
+        "instances_name_label": "Instance name",
+        "instances_launching": "Launching instance {name}…",
+        "instances_host_mem": "{used} / {total} MiB used",
+        "instances_gpu_usage": "GPU {index}  {used}/{total} MiB  {util}%",
+        "instances_pid": "PID",
+        "instances_main": "main",
+        "instances_empty": "No instances yet",
+        "instances_selector": "Instance",
+        "instances_all_endpoints": "All instance endpoints",
+        "instances_no_endpoints": "No running instance APIs",
+        "instances_port_conflict": "Port {port} is already used by instance {name}",
+        "instances_no_running": "Not running",
+        "instances_running": "running",
+        "instances_stopped": "stopped",
+        "instances_starting": "starting",
+        "instances_cannot_delete_main": "The main instance cannot be deleted; edit or reset it instead.",
+        "instances_copy_hint": "Clones the current model/profile/settings and auto-assigns a free port and GPUs.",
+        "instances_switch_hint": "Click an instance to select it; monitor and chat follow the active instance.",
+        "instances_resource_breakdown": "VRAM & memory layout",
+        "instances_ram_used": "Host RAM used",
+        "instances_ram_rss": "Instance RSS",
+        "instances_ram_kv": "Configured KV",
+        "instances_ram_disk": "Disk KV CPU staging",
+        "instances_start_failed": "Instance could not start",
+        "instances_need_model": "Select a model before creating another instance",
+        "cache_title": "JIT cache manager",
+        "cache_subtitle": "Each cache bundle is keyed by SHA and can remember the launch configuration that produced it",
+        "cache_empty": "No JIT cache bundles found",
+        "cache_refresh": "Refresh",
+        "cache_clear": "Clear all",
+        "cache_delete": "Delete",
+        "cache_bind": "Bind current config",
+        "cache_reuse": "Reuse config",
+        "cache_reuse_short": "Reuse",
+        "cache_bind_short": "Bind",
+        "cache_list_title": "Cache bundles",
+        "cache_reused": "Configuration restored from cache {sha}",
+        "cache_bound": "Current configuration bound to cache {sha}",
+        "cache_deleted": "Cache deleted",
+        "cache_cleared": "All JIT caches cleared",
+        "cache_delete_confirm_title": "Delete cache",
+        "cache_delete_confirm_body": "Delete JIT cache bundle {sha} ({path})? This cannot be undone.",
+        "cache_clear_confirm_title": "Clear all JIT caches",
+        "cache_clear_confirm_body": "Delete all {count} JIT cache bundles ({size})? This cannot be undone.",
+        "cache_sha": "SHA",
+        "cache_path": "Path",
+        "cache_size": "Size",
+        "cache_files": "Files",
+        "cache_components": "Components",
+        "cache_config": "Bound launch configuration",
+        "cache_no_config": "No configuration bound yet — press B to bind the current configuration.",
+        "cache_total": "{count} bundles · {size}",
+        "cache_details": "Cache details",
+        "cache_reuse_hint": "Click a cache to inspect it; double-click, Enter or the button restores its saved configuration.",
+        "cache_clear_hint": "Use Delete / Clear all to reclaim disk space; restart or reuse settings afterwards.",
+        "cache_auto_bound": "Cache bound to last launched configuration",
+        "cache_hint": "Hint: cached JIT kernels make the next startup faster; keep bundles per runtime version.",
+        "cache_bind_hint": "Bind the active instance configuration to the selected cache.",
+        "cache_size_unknown": "n/a",
+        "update_title": "Runtime update",
+        "update_subtitle": "Check and apply ./update.sh, inspect Git state and stream the update/build log",
+        "update_check": "Check",
+        "update_run": "Update",
+        "update_run_build": "Update + build",
+        "update_rebuild": "Rebuild",
+        "update_checking": "Checking for updates…",
+        "update_local": "Local version",
+        "update_remote": "Remote version",
+        "update_status": "Status",
+        "update_up_to_date": "Up to date",
+        "update_available": "Update available",
+        "update_blocked": "Update blocked",
+        "update_git_branch": "Git branch",
+        "update_git_commit": "Git commit",
+        "update_git_dirty": "Git dirty",
+        "update_git_upstream": "Upstream",
+        "update_git_behind": "Commits behind",
+        "update_mode_git": "Git checkout",
+        "update_mode_archive": "Release archive",
+        "update_log": "Update log",
+        "update_no_log": "No update log yet. Press C to check or U to update.",
+        "update_confirm_title": "Run runtime update",
+        "update_confirm_body": "Run ./update.sh now? Services continue running but may need a restart after the update.",
+        "update_confirm_build_body": "Run ./update.sh and rebuild the runtime image? This can take a while.",
+        "update_confirm_run": "Run update",
+        "update_started": "Update started",
+        "update_done": "Update finished successfully",
+        "update_failed": "Update failed",
+        "update_checked": "Update check finished",
+        "update_error": "Update check failed: {error}",
+        "update_busy": "Another update is already running",
+        "update_no_script": "update.sh was not found in the repository root",
+        "update_hint": "C check · U update · B update + build · R rebuild · PgUp/PgDn log",
+        "field_optimization_level": "vLLM optimization level (-O0..-O3)",
+        "field_prefill_interval": "Prefill schedule interval (steps)",
+        "field_spec_metrics": "Per-request spec decode metrics",
+        "field_attention_backend": "Attention backend",
+        "field_spec_attention_backend": "Draft attention backend",
+        "field_spec_kv_dtype": "Draft KV cache dtype",
+        "field_spec_draft_tp": "Draft tensor parallel size",
+        "field_spec_disable_padded": "Disable padded drafter batch",
+        "field_spec_local_argmax": "Draft local argmax reduction",
+        "field_mamba_cache_mode": "Mamba cache mode",
+        "field_custom_all_reduce": "Custom all-reduce mode",
+        "field_disable_custom_all_reduce": "Disable custom all-reduce",
+        "field_disable_hybrid_kv": "Disable hybrid KV manager",
+        "field_disable_prefix_cache": "Disable prefix caching",
+        "field_language_only": "Language model only",
+        "field_skip_mm_profiling": "Skip multimodal profiling",
+        "field_strict_tool": "Strict tool calling",
+        "field_compilation_config": "Compilation config JSON",
+        "field_additional_config": "Additional config JSON",
+        "field_api_origins": "Allowed API origins",
+        "field_mm_image_limit": "Multimodal image limit",
+        "field_mm_limit_json": "Multimodal limits JSON",
+        "field_gguf_qsa_cpu": "GGUF QSA CPU GiB",
+        "field_gguf_qsa_gpu": "GGUF QSA GPU MiB",
+        "field_gguf_expert_cpu": "GGUF expert CPU GiB",
+        "field_gguf_expert_slots": "GGUF expert cache slots",
+        "field_gguf_file": "GGUF file",
+        "field_gguf_mm_proj": "GGUF multimodal projector",
+        "field_ple_placement": "PLE placement",
+        "field_chat_template_file": "Chat template file",
+        "field_tool_parser_plugin": "Tool parser plugin",
+        "field_reasoning_budget": "Reasoning budget",
+        "field_default_template_kwargs": "Default chat template kwargs",
+        "field_cuda_order": "CUDA device order",
+        "settings_cat_model": "Model-specific",
+        "settings_cat_kv": "KV cache",
+        "settings_cat_speculative": "Speculative decoding",
+        "settings_cat_parallel": "Parallel & layout",
+        "settings_model_hint": "Select a model to unlock model-specific options. Model-only settings stay in their functional groups (KV, parallel, …) and are highlighted there.",
+        "settings_model_badge": "MODEL",
+        "settings_model_locked": "Select a model first",
+        "settings_model_fields": "{family} options",
+        "footer_instances": "N new · R rename · D delete · S start · X stop · T/P restart · F refresh · ↑↓/F3/F4 switch · C chat · M monitor",
+        "footer_cache": "↑↓ select · Enter reuse · B bind · D delete · C clear all · R refresh",
+        "footer_update": "C check · U update · B update+build · R rebuild · PgUp/PgDn/↑↓ scroll log",
+        "update_yes": "yes",
+        "update_no": "no",
+        "chat_no_blocks": "No foldable blocks in this chat slot",
+        "chat_block_focus": "Block {index}/{total}: {block}",
+        "field_ctx_size_hint": "Qwen4 only supports DCP2 with TP4 × PP1, FP8 KV, BLNHC and DFlash2/looped AR.",
+        "help_key_tools": "Instances/cache/update: 8 Instances, 9 JIT Cache, 0 Update; F3/F4 cycle the active instance globally; the sidebar lists instances and click/arrow switching works everywhere.",
+        "help_source_update": "The update page calls ./update.sh with check, update and update+build actions and streams the log.",
+        "help_source_cache": "The JIT cache page lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
+    },
+    "zh": {
+        "nav_instances": "实例",
+        "nav_cache": "JIT 缓存",
+        "nav_update": "更新",
+        "active_instance": "当前实例",
+        "instances_title": "多实例管理",
+        "instances_subtitle": "在同一台机器上并行运行多个模型，查看显存/内存分布并管理各自的网关 API",
+        "instances_section": "实例",
+        "instances_new": "新建实例",
+        "instances_rename": "重命名",
+        "instances_delete": "删除",
+        "instances_refresh": "刷新",
+        "instances_active": "当前",
+        "instances_gateway": "网关 / OpenAI API",
+        "instances_resources": "资源占用",
+        "instances_model": "模型",
+        "instances_profile": "配置",
+        "instances_gpus": "GPU",
+        "instances_port": "端口",
+        "instances_scope": "范围",
+        "instances_served_name": "对外模型名",
+        "instances_status": "状态",
+        "instances_api_local": "本地 API",
+        "instances_api_lan": "局域网 API",
+        "instances_health": "健康检查",
+        "instances_no_api": "服务未运行",
+        "instances_openai": "OpenAI 端点",
+        "instances_curl_hint": "curl {url}/chat/completions -H 'Content-Type: application/json' -d '{{\"model\":\"{model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}'",
+        "instances_vram": "显存预算",
+        "instances_ram": "主机内存",
+        "instances_rss": "进程 RSS",
+        "instances_kv": "KV 缓存",
+        "instances_disk_kv": "磁盘 KV 暂存",
+        "instances_owner": "归属",
+        "instances_free": "空闲",
+        "instances_start": "启动",
+        "instances_stop": "停止",
+        "instances_restart": "重启",
+        "instances_edit_model": "编辑模型",
+        "instances_edit_profile": "编辑配置",
+        "instances_edit_settings": "编辑设置",
+        "instances_edit_topology": "编辑 GPU",
+        "instances_open_chat": "打开对话",
+        "instances_open_monitor": "打开监控",
+        "instances_no_free_gpu": "没有空闲 GPU 可用于新实例。请先缩小当前拓扑或停止其他实例。",
+        "instances_gpu_conflict": "GPU 与运行中的实例 {name} 冲突：{gpus}",
+        "instances_delete_confirm_title": "删除实例",
+        "instances_delete_confirm_body": "确定删除实例“{name}”及其状态/日志目录吗？删除前必须先停止服务。",
+        "instances_deleted": "实例已删除",
+        "instances_created": "已创建实例：{name}",
+        "instances_renamed": "实例已重命名",
+        "instances_switched": "已切换到实例 {name}",
+        "instances_new_name": "新实例名称",
+        "instances_name_label": "实例名称",
+        "instances_launching": "正在启动实例 {name}…",
+        "instances_host_mem": "{used} / {total} MiB 已用",
+        "instances_gpu_usage": "GPU {index}  {used}/{total} MiB  {util}%",
+        "instances_pid": "PID",
+        "instances_main": "主实例",
+        "instances_empty": "还没有实例",
+        "instances_selector": "实例",
+        "instances_all_endpoints": "全部实例 API 端点",
+        "instances_no_endpoints": "当前没有运行中的实例 API",
+        "instances_port_conflict": "端口 {port} 已被实例 {name} 占用",
+        "instances_no_running": "未运行",
+        "instances_running": "运行中",
+        "instances_stopped": "已停止",
+        "instances_starting": "启动中",
+        "instances_cannot_delete_main": "主实例不能删除；如需更换请直接编辑或重置。",
+        "instances_copy_hint": "复制当前模型/配置/设置，并自动分配空闲端口和 GPU。",
+        "instances_switch_hint": "点击实例即可选择；监控和对话都会跟随当前实例。",
+        "instances_resource_breakdown": "显存与内存分布",
+        "instances_ram_used": "主机内存已用",
+        "instances_ram_rss": "实例 RSS",
+        "instances_ram_kv": "配置的 KV",
+        "instances_ram_disk": "磁盘 KV CPU 暂存",
+        "instances_start_failed": "实例启动失败",
+        "instances_need_model": "请先选择模型，再创建新实例",
+        "cache_title": "JIT 缓存管理",
+        "cache_subtitle": "每个缓存包都有 SHA 标识，并可记住产生它的启动配置",
+        "cache_empty": "未找到 JIT 缓存目录",
+        "cache_refresh": "刷新",
+        "cache_clear": "一键清空",
+        "cache_delete": "删除",
+        "cache_bind": "绑定当前配置",
+        "cache_reuse": "复用配置",
+        "cache_reuse_short": "复用",
+        "cache_bind_short": "绑定",
+        "cache_list_title": "缓存包",
+        "cache_reused": "已从缓存 {sha} 复用配置",
+        "cache_bound": "当前配置已绑定到缓存 {sha}",
+        "cache_deleted": "缓存已删除",
+        "cache_cleared": "已清空全部 JIT 缓存",
+        "cache_delete_confirm_title": "删除缓存",
+        "cache_delete_confirm_body": "确定删除 JIT 缓存包 {sha}（{path}）吗？此操作不可恢复。",
+        "cache_clear_confirm_title": "清空全部 JIT 缓存",
+        "cache_clear_confirm_body": "确定删除全部 {count} 个 JIT 缓存包（{size}）吗？此操作不可恢复。",
+        "cache_sha": "SHA",
+        "cache_path": "路径",
+        "cache_size": "大小",
+        "cache_files": "文件数",
+        "cache_components": "组成",
+        "cache_config": "绑定的启动配置",
+        "cache_no_config": "尚未绑定配置——按 B 可将当前配置绑定到此缓存。",
+        "cache_total": "{count} 个缓存包 · {size}",
+        "cache_details": "缓存详情",
+        "cache_reuse_hint": "单击缓存查看详情；双击、Enter 或按钮可恢复其保存的启动配置。",
+        "cache_clear_hint": "使用删除 / 一键清空回收磁盘空间；之后可重新启动或复用配置。",
+        "cache_auto_bound": "已将上次启动配置绑定到缓存",
+        "cache_hint": "提示：JIT 内核缓存可以加快下次启动；建议按运行时版本保留缓存包。",
+        "cache_bind_hint": "把当前实例配置绑定到选中的缓存。",
+        "cache_size_unknown": "未知",
+        "update_title": "运行时更新",
+        "update_subtitle": "检查并执行 ./update.sh，查看 Git 状态，实时显示更新/构建日志",
+        "update_check": "检查更新",
+        "update_run": "更新",
+        "update_run_build": "更新并构建",
+        "update_rebuild": "重新构建",
+        "update_checking": "正在检查更新…",
+        "update_local": "本地版本",
+        "update_remote": "远程版本",
+        "update_status": "状态",
+        "update_up_to_date": "已是最新",
+        "update_available": "有新版本",
+        "update_blocked": "无法更新",
+        "update_git_branch": "Git 分支",
+        "update_git_commit": "Git 提交",
+        "update_git_dirty": "工作区改动",
+        "update_git_upstream": "上游分支",
+        "update_git_behind": "落后提交数",
+        "update_mode_git": "Git 工作树",
+        "update_mode_archive": "发布归档",
+        "update_log": "更新日志",
+        "update_no_log": "暂无更新日志。按 C 检查更新，按 U 开始更新。",
+        "update_confirm_title": "执行运行时更新",
+        "update_confirm_body": "现在运行 ./update.sh 吗？运行中的服务会继续运行，但更新后可能需要重启。",
+        "update_confirm_build_body": "运行 ./update.sh 并重新构建运行时镜像吗？这可能需要一些时间。",
+        "update_confirm_run": "开始更新",
+        "update_started": "更新已开始",
+        "update_done": "更新成功完成",
+        "update_failed": "更新失败",
+        "update_checked": "更新检查完成",
+        "update_error": "检查更新失败：{error}",
+        "update_busy": "已有更新任务在运行",
+        "update_no_script": "仓库根目录中未找到 update.sh",
+        "update_hint": "C 检查 · U 更新 · B 更新并构建 · R 重新构建 · PgUp/PgDn 日志",
+        "field_optimization_level": "vLLM 优化级别（-O0..-O3）",
+        "field_prefill_interval": "Prefill 调度间隔（步）",
+        "field_spec_metrics": "逐请求投机解码指标",
+        "field_attention_backend": "注意力后端",
+        "field_spec_attention_backend": "草稿注意力后端",
+        "field_spec_kv_dtype": "草稿 KV 精度",
+        "field_spec_draft_tp": "草稿张量并行度",
+        "field_spec_disable_padded": "禁用草稿 padding batch",
+        "field_spec_local_argmax": "草稿本地 argmax 归约",
+        "field_mamba_cache_mode": "Mamba 缓存模式",
+        "field_custom_all_reduce": "自定义 all-reduce 模式",
+        "field_disable_custom_all_reduce": "禁用自定义 all-reduce",
+        "field_disable_hybrid_kv": "禁用混合 KV 管理器",
+        "field_disable_prefix_cache": "禁用前缀缓存",
+        "field_language_only": "仅语言模型",
+        "field_skip_mm_profiling": "跳过多模态 profiling",
+        "field_strict_tool": "严格工具调用",
+        "field_compilation_config": "编译配置 JSON",
+        "field_additional_config": "附加配置 JSON",
+        "field_api_origins": "允许的 API Origin",
+        "field_mm_image_limit": "多模态图片上限",
+        "field_mm_limit_json": "多模态限制 JSON",
+        "field_gguf_qsa_cpu": "GGUF QSA CPU GiB",
+        "field_gguf_qsa_gpu": "GGUF QSA GPU MiB",
+        "field_gguf_expert_cpu": "GGUF 专家 CPU GiB",
+        "field_gguf_expert_slots": "GGUF 专家缓存槽",
+        "field_gguf_file": "GGUF 文件",
+        "field_gguf_mm_proj": "GGUF 多模态投影器",
+        "field_ple_placement": "PLE 放置位置",
+        "field_chat_template_file": "对话模板文件",
+        "field_tool_parser_plugin": "工具解析插件",
+        "field_reasoning_budget": "推理预算",
+        "field_default_template_kwargs": "默认对话模板参数",
+        "field_cuda_order": "CUDA 设备顺序",
+        "settings_cat_model": "模型专属",
+        "settings_cat_kv": "KV 缓存",
+        "settings_cat_speculative": "投机解码",
+        "settings_cat_parallel": "并行与布局",
+        "settings_model_hint": "选择模型后会显示该架构专属选项；属于 KV、并行等功能域的模型专属设置仍留在对应分类中，并用专属颜色高亮。",
+        "settings_model_badge": "模型",
+        "settings_model_locked": "请先选择模型",
+        "settings_model_fields": "{family} 专属选项",
+        "footer_instances": "N 新建 · R 重命名 · D 删除 · S 启动 · X 停止 · T/P 重启 · F 刷新 · ↑↓/F3/F4 切换 · C 对话 · M 监控",
+        "footer_cache": "↑↓ 选择 · Enter 复用 · B 绑定 · D 删除 · C 清空全部 · R 刷新",
+        "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · PgUp/PgDn/↑↓ 滚动日志",
+        "update_yes": "是",
+        "update_no": "否",
+        "chat_no_blocks": "当前对话窗口没有可折叠的块",
+        "chat_block_focus": "块 {index}/{total}：{block}",
+        "field_ctx_size_hint": "Qwen4 仅在 TP4 × PP1、FP8 KV、BLNHC 与 DFlash2/循环 AR 下支持 DCP2。",
+        "help_key_tools": "实例/缓存/更新：8 实例、9 JIT 缓存、0 更新；任意页面可按 F3/F4 切换当前实例；侧栏实例列表可点击或方向键切换。",
+        "help_source_update": "更新页调用仓库里的 ./update.sh，支持检查、更新、更新并构建；日志会实时滚动。",
+        "help_source_cache": "JIT 缓存页列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
+    },
+}
+for _lang in ("en", "zh"):
+    STRINGS[_lang].update(EXTRA_I18N[_lang])
 
 
 def translate(lang: str, key: str, **kwargs: Any) -> str:
@@ -899,6 +1310,7 @@ EXTRA_CONFIG_KEYS = (
     "ACTIVATION_STEERING_CAPTURE",
     "CUSTOM_ALL_REDUCE_MODE",
     "DISABLE_LOG_STATS",
+    "OPTIMIZATION_LEVEL",
     "RUNTIME_ROOT",
     "LOG_DIR",
     "STATE_FILE",
@@ -1268,6 +1680,8 @@ class GpuInfo:
     name: str = "GPU"
     memory_total: int = 0
     memory_used: int = 0
+    memory_free: int = 0
+    utilization: int = 0
 
 
 def query_gpus() -> list[GpuInfo]:
@@ -1293,13 +1707,19 @@ def query_gpus() -> list[GpuInfo]:
                     used = int(parts[3])
                 except ValueError:
                     pass
-            gpus.append(GpuInfo(index, name, total, used))
+            utilization = 0
+            if len(parts) > 4:
+                try:
+                    utilization = int(parts[4])
+                except ValueError:
+                    pass
+            gpus.append(GpuInfo(index, name, total, used, max(0, total - used), utilization))
         return gpus
     try:
         result = subprocess.run(
             [
                 "nvidia-smi",
-                "--query-gpu=index,name,memory.total,memory.used",
+                "--query-gpu=index,name,memory.total,memory.used,memory.free,utilization.gpu",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -1322,8 +1742,142 @@ def query_gpus() -> list[GpuInfo]:
             used = int(float(parts[3]))
         except ValueError:
             continue
-        gpus.append(GpuInfo(index, parts[1], total, used))
+        free = total - used
+        if len(parts) >= 5:
+            try:
+                free = int(float(parts[4]))
+            except ValueError:
+                pass
+        utilization = 0
+        if len(parts) >= 6:
+            try:
+                utilization = int(float(parts[5]))
+            except ValueError:
+                pass
+        gpus.append(GpuInfo(index, parts[1], total, used, free, utilization))
     return gpus
+
+
+def pid_is_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if Path("/proc").is_dir():
+        return Path(f"/proc/{pid}").is_dir()
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _read_pid_file(pid_file: Path | None) -> int:
+    if pid_file is None:
+        return 0
+    try:
+        raw = pid_file.read_text(encoding="utf-8").strip().split()[0]
+        return int(raw)
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def process_tree_rss_mib(root_pid: int) -> float:
+    """Sum resident memory of a process and its descendants from /proc."""
+    if root_pid <= 0 or not Path("/proc").is_dir():
+        return 0.0
+    page_size = 4096
+    try:
+        page_size = int(os.sysconf("SC_PAGE_SIZE"))
+    except (ValueError, OSError, AttributeError):
+        pass
+    children: dict[int, list[int]] = {}
+    rss_pages: dict[int, int] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        try:
+            stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        close = stat_text.rfind(")")
+        if close < 0:
+            continue
+        fields = stat_text[close + 2 :].split()
+        if len(fields) < 22:
+            continue
+        try:
+            ppid = int(fields[1])
+            rss = int(fields[21])
+        except ValueError:
+            continue
+        children.setdefault(ppid, []).append(pid)
+        rss_pages[pid] = rss
+    total = 0
+    stack = [root_pid]
+    seen: set[int] = set()
+    while stack:
+        pid = stack.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        total += rss_pages.get(pid, 0)
+        stack.extend(children.get(pid, ()))
+    return total * page_size / (1024 * 1024)
+
+
+def process_memory_mib(pid_file: Path | None) -> float:
+    """Best-effort host memory for a managed service (container or host pid)."""
+    if pid_file is None:
+        return 0.0
+    best = 0.0
+    host_pid = _read_pid_file(pid_file)
+    if pid_is_running(host_pid):
+        best = process_tree_rss_mib(host_pid)
+    container_file = Path(f"{pid_file}.container")
+    if container_file.is_file():
+        try:
+            container_id = container_file.read_text(encoding="utf-8").strip()
+            if re.fullmatch(r"[0-9a-f]{64}", container_id):
+                docker = os.environ.get("VLLM_DOCKER_COMMAND", "docker")
+                result = subprocess.run(
+                    [docker, "inspect", "--format", "{{.State.Pid}}", container_id],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                if result.returncode == 0:
+                    container_pid = int(result.stdout.strip() or "0")
+                    if pid_is_running(container_pid):
+                        best = max(best, process_tree_rss_mib(container_pid))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return best
+
+
+def host_memory_info() -> tuple[float, float]:
+    """Return (used_mib, total_mib) from /proc/meminfo if available."""
+    try:
+        text = Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0.0, 0.0
+    total_kb = available_kb = 0
+    for line in text.splitlines():
+        if line.startswith("MemTotal:"):
+            try:
+                total_kb = int(line.split()[1])
+            except (ValueError, IndexError):
+                pass
+        elif line.startswith("MemAvailable:"):
+            try:
+                available_kb = int(line.split()[1])
+            except (ValueError, IndexError):
+                pass
+    if total_kb <= 0:
+        return 0.0, 0.0
+    total_mib = total_kb / 1024.0
+    used_mib = max(0.0, (total_kb - available_kb) / 1024.0)
+    return used_mib, total_mib
 
 
 def normalize_device_list(devices: str) -> list[int]:
@@ -1459,6 +2013,10 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("PORT", "field_port", "runtime", "int"),
     FieldSpec("SERVED_NAME", "field_served_name", "runtime", "text"),
     FieldSpec("SERVICE_SCOPE", "field_scope", "runtime", "choice", ("local", "lan")),
+    FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
+    FieldSpec("PREFILL_SCHEDULE_INTERVAL", "field_prefill_interval", "runtime", "int"),
+    FieldSpec("PER_REQUEST_SPEC_DECODE_METRICS", "field_spec_metrics", "speculative", "choice", ("none", "summary", "detailed")),
+    FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
     FieldSpec("MODEL_VARIANT", "field_model_variant", "runtime", "text"),
     FieldSpec("QUANTIZATION", "field_quantization", "runtime", "text"),
     FieldSpec("MAX_MODEL_LEN", "field_max_model_len", "runtime", "int"),
@@ -1466,53 +2024,141 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("MAX_NUM_SEQS", "field_max_num_seqs", "runtime", "int"),
     FieldSpec("MAX_BATCHED_TOKENS", "field_max_batched_tokens", "runtime", "int"),
     FieldSpec("LONG_PREFILL_TOKEN_THRESHOLD", "field_long_prefill", "runtime", "int"),
+    FieldSpec("PLE_PLACEMENT", "field_ple_placement", "runtime", "choice", ("", "auto", "ram", "ssd")),
+    FieldSpec("MAMBA_CACHE_MODE", "field_mamba_cache_mode", "runtime", "choice", ("", "align")),
     FieldSpec("ACTIVATION_STEERING", "field_activation_steering", "runtime", "toggle"),
     FieldSpec("ACTIVATION_STEERING_VECTORS", "field_activation_vectors", "runtime", "text"),
     FieldSpec("ACTIVATION_STEERING_CAPTURE", "field_activation_capture", "runtime", "text"),
-    FieldSpec("KV_CACHE_DTYPE", "field_kv_dtype", "parallel", "choice", (
+    FieldSpec("GGUF_QSA_CPU_GIB", "field_gguf_qsa_cpu", "model", "int"),
+    FieldSpec("GGUF_QSA_GPU_MIB", "field_gguf_qsa_gpu", "model", "int"),
+    FieldSpec("GGUF_EXPERT_CPU_GIB", "field_gguf_expert_cpu", "model", "int"),
+    FieldSpec("GGUF_EXPERT_CACHE_SLOTS", "field_gguf_expert_slots", "model", "int"),
+    FieldSpec("GGUF_FILE", "field_gguf_file", "model", "text"),
+    FieldSpec("GGUF_MM_PROJ", "field_gguf_mm_proj", "model", "text"),
+    FieldSpec("KV_CACHE_DTYPE", "field_kv_dtype", "kv", "choice", (
         "auto", "fp16", "float16", "fp8", "nvfp4", "int4", "int8", "int8_per_token_head",
         "quark", "turboquant_4bit_nc", "turboquant_k8v4", "int4_group32_swa_fp16",
         "fp8_ds_mla", "nvfp4_ds_mla",
     )),
-    FieldSpec("KV_CACHE_MIB", "field_kv_mib", "parallel", "int"),
-    FieldSpec("VLLM_KV_CACHE_LAYOUT", "field_kv_layout", "parallel", "text"),
-    FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "int"),
-    FieldSpec("ENABLE_PREFIX_CACHING", "field_prefix_cache", "parallel", "toggle"),
-    FieldSpec("MESSAGE_TYPE", "field_message_type", "parallel", "choice", ("text-only", "text+image")),
-    FieldSpec("ENABLE_YARN", "field_yarn", "parallel", "toggle"),
+    FieldSpec("KV_CACHE_MIB", "field_kv_mib", "kv", "int"),
+    FieldSpec("VLLM_KV_CACHE_LAYOUT", "field_kv_layout", "kv", "text"),
+    FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "choice", ("", "2")),
+    FieldSpec("ENABLE_PREFIX_CACHING", "field_prefix_cache", "kv", "toggle"),
+    FieldSpec("DISABLE_PREFIX_CACHING", "field_disable_prefix_cache", "kv", "toggle"),
+    FieldSpec("DISABLE_HYBRID_KV_CACHE_MANAGER", "field_disable_hybrid_kv", "kv", "toggle"),
+    FieldSpec("MESSAGE_TYPE", "field_message_type", "runtime", "choice", ("text-only", "text+image")),
+    FieldSpec("ENABLE_YARN", "field_yarn", "runtime", "toggle"),
     FieldSpec("QWEN4_PARALLEL", "field_qwen4_parallel", "parallel", "choice", ("", "tp2pp2")),
     FieldSpec("QWEN4_PP_LAYER_PARTITION", "field_qwen4_pp_layers", "parallel", "text"),
-    FieldSpec("QWEN4_LOOP", "field_qwen4_loop", "parallel", "toggle"),
-    FieldSpec("QWEN4_LOOP_ADAPTER", "field_qwen4_loop_adapter", "parallel", "text"),
-    FieldSpec("QWEN4_MOE_TOP_K", "field_qwen4_moe_top_k", "parallel", "int"),
-    FieldSpec("QWEN4_MOE_NORM_CALIBRATION", "field_qwen4_moe_calibration", "parallel", "choice", ("none", "token_alpha")),
+    FieldSpec("QWEN4_LOOP", "field_qwen4_loop", "model", "toggle"),
+    FieldSpec("QWEN4_LOOP_ADAPTER", "field_qwen4_loop_adapter", "model", "text"),
+    FieldSpec("QWEN4_MOE_TOP_K", "field_qwen4_moe_top_k", "model", "int"),
+    FieldSpec("QWEN4_MOE_NORM_CALIBRATION", "field_qwen4_moe_calibration", "model", "choice", ("none", "token_alpha")),
     FieldSpec("MUSE_PARALLEL", "field_muse_parallel", "parallel", "choice", ("", "tp2pp2")),
     FieldSpec("MUSE_PP_LAYER_PARTITION", "field_muse_pp_layers", "parallel", "text"),
     FieldSpec("NEMO_PARALLEL", "field_nemo_parallel", "parallel", "choice", ("", "pp4")),
     FieldSpec("NEMO_PP_LAYER_PARTITION", "field_nemo_pp_layers", "parallel", "text"),
-    FieldSpec("NEMO_KV_GPU_MIB", "field_nemo_kv_gpu_mib", "parallel", "int"),
-    FieldSpec("SPECULATIVE_METHOD", "field_spec_method", "parallel", "choice", ("none", "mtp", "dflash", "dflash2", "dspark")),
-    FieldSpec("SPECULATIVE_TOKENS", "field_spec_tokens", "parallel", "int"),
-    FieldSpec("SPECULATIVE_MODEL", "field_draft", "parallel", "draft"),
-    FieldSpec("SPECULATIVE_DRAFT_SAMPLE_METHOD", "field_spec_sample_method", "parallel", "choice", ("greedy", "probabilistic")),
-    FieldSpec("MM_PROCESSOR_KWARGS", "field_mm_processor_kwargs", "parallel", "text"),
+    FieldSpec("NEMO_KV_GPU_MIB", "field_nemo_kv_gpu_mib", "kv", "int"),
+    FieldSpec("SPECULATIVE_METHOD", "field_spec_method", "speculative", "choice", ("none", "mtp", "dflash", "dflash2", "dspark")),
+    FieldSpec("SPECULATIVE_TOKENS", "field_spec_tokens", "speculative", "int"),
+    FieldSpec("SPECULATIVE_MODEL", "field_draft", "speculative", "draft"),
+    FieldSpec("SPECULATIVE_DRAFT_SAMPLE_METHOD", "field_spec_sample_method", "speculative", "choice", ("greedy", "probabilistic")),
+    FieldSpec("SPECULATIVE_ATTENTION_BACKEND", "field_spec_attention_backend", "speculative", "choice", ("", "TRITON_ATTN", "FLASH_ATTN", "FLASHINFER")),
+    FieldSpec("SPECULATIVE_KV_CACHE_DTYPE", "field_spec_kv_dtype", "speculative", "choice", ("", "auto", "float16", "fp8", "nvfp4")),
+    FieldSpec("SPECULATIVE_DRAFT_TP_SIZE", "field_spec_draft_tp", "speculative", "int"),
+    FieldSpec("SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION", "field_spec_local_argmax", "speculative", "toggle"),
+    FieldSpec("CUSTOM_ALL_REDUCE_MODE", "field_custom_all_reduce", "parallel", "choice", ("", "auto", "off")),
+    FieldSpec("DISABLE_CUSTOM_ALL_REDUCE", "field_disable_custom_all_reduce", "parallel", "toggle"),
+    FieldSpec("MM_PROCESSOR_KWARGS", "field_mm_processor_kwargs", "runtime", "text"),
     FieldSpec("CHAT_TEMPLATE_PRESET", "field_chat_template", "chat", "text"),
+    FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "text"),
     FieldSpec("REASONING_MODE", "field_reasoning_mode", "chat", "choice", ("template default", "on", "off", "custom")),
     FieldSpec("REASONING_PARSER", "field_reasoning_parser", "chat", "text"),
     FieldSpec("ENABLE_AUTO_TOOL_CHOICE", "field_auto_tool", "chat", "toggle"),
     FieldSpec("TOOL_CALL_PARSER", "field_tool_parser", "chat", "text"),
+    FieldSpec("TOOL_PARSER_PLUGIN", "field_tool_parser_plugin", "chat", "text"),
+    FieldSpec("VLLM_ENFORCE_STRICT_TOOL_CALLING", "field_strict_tool", "chat", "toggle"),
     FieldSpec("ENABLE_PROMPT_TOKENS_DETAILS", "field_prompt_details", "chat", "toggle"),
+    FieldSpec("DEFAULT_CHAT_TEMPLATE_KWARGS", "field_default_template_kwargs", "chat", "text"),
+    FieldSpec("MM_IMAGE_LIMIT", "field_mm_image_limit", "chat", "int"),
     FieldSpec("START_TIMEOUT", "field_start_timeout", "service", "int"),
     FieldSpec("SKIP_STARTUP_SMOKE", "field_skip_smoke", "service", "toggle"),
     FieldSpec("ENFORCE_EAGER", "field_eager", "service", "toggle"),
     FieldSpec("NO_ASYNC_SCHEDULING", "field_no_async", "service", "toggle"),
     FieldSpec("VLLM_ALLOW_LONG_MAX_MODEL_LEN", "field_allow_long", "service", "toggle"),
+    FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "service", "toggle"),
+    FieldSpec("API_ALLOWED_ORIGINS", "field_api_origins", "service", "text"),
+    FieldSpec("COMPILATION_CONFIG_JSON", "field_compilation_config", "service", "text"),
+    FieldSpec("ADDITIONAL_CONFIG_JSON", "field_additional_config", "service", "text"),
+    FieldSpec("MM_LIMIT_JSON", "field_mm_limit_json", "service", "text"),
+    FieldSpec("CUDA_DEVICE_ORDER", "field_cuda_order", "service", "text"),
     FieldSpec("PROFILE_DIR", "field_profile_dir", "service", "dir"),
     FieldSpec("TEMPLATE_DIR", "field_template_dir", "service", "dir"),
-    FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "service", "dir"),
-    FieldSpec("KV_DISK_CPU_BYTES", "field_disk_kv_cpu_bytes", "service", "int"),
+    FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "kv", "dir"),
+    FieldSpec("KV_DISK_CPU_BYTES", "field_disk_kv_cpu_bytes", "kv", "int"),
 )
 FIELD_BY_KEY = {spec.key: spec for spec in FIELD_SPECS}
+
+
+MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
+    ("QWEN4_", frozenset({"qwen4_moe", "qwen4"})),
+    ("MUSE_", frozenset({"muse_glimmer"})),
+    ("NEMO_", frozenset({"nemochonk"})),
+    ("GGUF_", frozenset({"qwen4", "qwen4_moe", "deepseek_v41"})),
+)
+MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
+    "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
+}
+MODEL_FAMILY_LABELS: dict[str, str] = {
+    "qwen4_moe": "Qwen4",
+    "qwen4": "Qwen4 / Flash Next",
+    "qwen35": "Qwen3.5 / 3.8",
+    "qwen35moe": "Qwen3.5 MoE",
+    "muse_glimmer": "Muse",
+    "nemochonk": "NemoChonk",
+    "deepseek_v41": "DeepSeek V4.1",
+    "gemma4": "Gemma4",
+    "inkling2": "Inkling2",
+}
+
+
+def family_label(family: str) -> str:
+    family = (family or "").strip().lower()
+    return MODEL_FAMILY_LABELS.get(family, family)
+
+
+def is_model_specific_key(key: str) -> bool:
+    if key in MODEL_GATED_KEYS:
+        return True
+    return any(key.startswith(prefix) for prefix, _families in MODEL_GATED_PREFIXES)
+
+
+def field_supported_for_family(key: str, family: str) -> bool:
+    """Return whether a settings field applies to the selected model family."""
+    family = (family or "").strip().lower()
+    model_specific = is_model_specific_key(key)
+    if not family:
+        return not model_specific
+    allowed = MODEL_GATED_KEYS.get(key)
+    if allowed is not None:
+        return family in allowed
+    for prefix, families in MODEL_GATED_PREFIXES:
+        if key.startswith(prefix):
+            return family in families
+    return True
+
+
+def field_options_for_family(key: str, family: str, options: Sequence[str]) -> tuple[str, ...]:
+    if key == "DECODE_CONTEXT_PARALLEL_SIZE":
+        family = (family or "").strip().lower()
+        if family in MODEL_GATED_KEYS["DECODE_CONTEXT_PARALLEL_SIZE"]:
+            return ("", "2")
+        return ()
+    if key == "MAMBA_CACHE_MODE":
+        family = (family or "").strip().lower()
+        if family and family not in {"qwen4_moe", "muse_glimmer", "inkling2"}:
+            return ("", "align")
+    return tuple(options)
 
 EXTRA_LABELS: dict[str, dict[str, str]] = {
     "en": {
@@ -1642,6 +2288,7 @@ class UiState:
     max_tokens: int = 0
     recent_target_dirs: list[str] = field(default_factory=list)
     recent_draft_dirs: list[str] = field(default_factory=list)
+    active_instance: str = "main"
     path: Path | None = None
     layout_debug: dict[str, Any] = field(default_factory=dict)
 
@@ -1675,6 +2322,7 @@ class UiState:
             state.recent_target_dirs = [str(item) for item in data["recent_target_dirs"]][:12]
         if isinstance(data.get("recent_draft_dirs"), list):
             state.recent_draft_dirs = [str(item) for item in data["recent_draft_dirs"]][:12]
+        state.active_instance = str(data.get("active_instance", "main")) or "main"
         state.layout_debug = data.get("layout_debug") if isinstance(data.get("layout_debug"), dict) else {}
         return state
 
@@ -1692,6 +2340,7 @@ class UiState:
             "max_tokens": self.max_tokens,
             "recent_target_dirs": self.recent_target_dirs[:12],
             "recent_draft_dirs": self.recent_draft_dirs[:12],
+            "active_instance": self.active_instance,
         }
         tmp = target.with_suffix(".tmp")
         try:
@@ -1859,7 +2508,7 @@ class LauncherConfig:
 
     def known_keys(self) -> set[str]:
         if self._known_keys is None:
-            keys = set(PROFILE_KEYS) | set(EXTRA_CONFIG_KEYS) | set(self.values)
+            keys = set(PROFILE_KEYS) | set(EXTRA_CONFIG_KEYS) | set(FIELD_BY_KEY) | set(self.values)
             keys.update(self.state_raw.keys())
             self._known_keys = {key for key in keys if re.match(r"^[A-Z][A-Z0-9_]*$", key)}
         return self._known_keys
@@ -2152,6 +2801,848 @@ class LauncherConfig:
             }
         )
         return args, env
+
+    def effective_family(self) -> str:
+        family = self.get("MODEL_FAMILY", "").strip().lower()
+        if family:
+            return family
+        model_dir = self.get("MODEL_DIR", "")
+        if model_dir and Path(model_dir).is_dir():
+            return detect_model_family(model_dir)
+        return ""
+
+    def snapshot(self) -> dict[str, Any]:
+        values = {
+            key: value
+            for key, value in self.values.items()
+            if key not in META_KEYS and not key.startswith("LAST_")
+        }
+        return {
+            "values": dict(values),
+            "profile": self.profile,
+            "profile_file": self.profile_file,
+            "explicit": sorted(self.explicit),
+            "model_dir": self.get("MODEL_DIR", ""),
+            "served_name": self.get("SERVED_NAME", ""),
+            "port": self.get("PORT", ""),
+            "gpu_devices": self.get("GPU_DEVICES", ""),
+            "model_family": self.effective_family(),
+        }
+
+    def apply_snapshot(self, snapshot: dict[str, Any], *, save: bool = True) -> None:
+        if not isinstance(snapshot, dict):
+            return
+        values = snapshot.get("values")
+        if not isinstance(values, dict):
+            values = snapshot.get("config") if isinstance(snapshot.get("config"), dict) else snapshot
+        clean = {
+            str(key): str(value)
+            for key, value in values.items()
+            if isinstance(key, str)
+            and key not in META_KEYS
+            and not key.startswith("LAST_")
+            and key not in {"LOG_DIR", "STATE_FILE", "RUNTIME_ROOT"}
+        }
+        self.values = clean
+        self.values.setdefault("MODE", "fast")
+        self.values.setdefault("PORT", "8000")
+        self.values.setdefault("SERVICE_SCOPE", "local")
+        self.values.setdefault("DISABLE_LOG_STATS", "0")
+        self.values.setdefault("START_TIMEOUT", "900")
+        self.values["PROFILE_DIR"] = str(self.profile_dir)
+        self.values["TEMPLATE_DIR"] = str(self.template_dir)
+        self.profile = str(snapshot.get("profile") or "")
+        self.profile_file = str(snapshot.get("profile_file") or "")
+        self.base = {}
+        if self.profile:
+            candidate = self.profile_dir / self.profile
+            if candidate.is_file():
+                self.base = read_env_profile(candidate)
+            elif self.profile_file and Path(self.profile_file).is_file():
+                self.base = read_env_profile(Path(self.profile_file))
+        explicit = snapshot.get("explicit")
+        if isinstance(explicit, (list, tuple, set)):
+            self.explicit = {str(key) for key in explicit}
+        else:
+            self.explicit = {
+                key
+                for key in self.values
+                if key not in PATH_KEYS and key not in META_KEYS and key not in PROFILE_KEYS
+            }
+        if not self.state_raw:
+            self.state_raw = {}
+        if save:
+            self.save_state()
+
+
+# ---------------------------------------------------------------------------
+# JIT cache manager
+# ---------------------------------------------------------------------------
+
+
+def format_bytes(value: float) -> str:
+    size = float(max(0.0, value))
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024.0 or unit == "TiB":
+            if unit == "B":
+                return f"{int(size)} {unit}"
+            return f"{size:.1f} {unit}"
+        size /= 1024.0
+    return "0 B"
+
+
+@dataclass
+class JitCacheEntry:
+    sha: str
+    path: Path
+    label: str = ""
+    size_bytes: int = 0
+    file_count: int = 0
+    components: dict[str, int] = field(default_factory=dict)
+    mtime: float = 0.0
+    config: dict[str, Any] | None = None
+    model_dir: str = ""
+    profile: str = ""
+    updated_at: float = 0.0
+    signature: str = ""
+
+    @property
+    def short_sha(self) -> str:
+        return self.sha[:12]
+
+
+class JitCacheManager:
+    """Manage runtime JIT cache bundles and their bound launch configs."""
+
+    def __init__(self, root: Path, ui_state_path: Path | None = None):
+        self.root = Path(root).resolve()
+        override = os.environ.get("LAUNCHER_JIT_CACHE_DIR", "").strip()
+        self.override_dir = Path(override).expanduser().resolve() if override else None
+        meta_override = os.environ.get("LAUNCHER_JIT_META_FILE", "").strip()
+        if meta_override:
+            self.meta_file = Path(meta_override).expanduser()
+        elif ui_state_path is not None:
+            self.meta_file = Path(ui_state_path).expanduser().with_name("jit-caches.json")
+        else:
+            self.meta_file = self.root / ".cache" / "jit-caches.json"
+        self.meta_file.parent.mkdir(parents=True, exist_ok=True)
+        self.entries: list[JitCacheEntry] = []
+        self.last_scan = 0.0
+        self.last_error = ""
+
+    def _load_meta(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        entries = data.get("entries")
+        return entries if isinstance(entries, dict) else {}
+
+    def _save_meta(self, entries: dict[str, Any]) -> None:
+        tmp = self.meta_file.with_name(self.meta_file.name + ".tmp")
+        try:
+            tmp.write_text(
+                json.dumps({"version": 1, "entries": entries}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(tmp, self.meta_file)
+        except OSError:
+            pass
+
+    def _bundle_paths(self) -> list[Path]:
+        if self.override_dir is not None:
+            if not self.override_dir.is_dir():
+                return []
+            children = sorted(
+                (item for item in self.override_dir.iterdir() if item.is_dir() and not item.name.startswith(".")),
+                key=lambda item: item.name.lower(),
+            )
+            special = {"torchinductor", "triton", "vllm", "flashinfer"}
+            if not children or any(child.name in special for child in children):
+                return [self.override_dir]
+            return children
+        paths: list[Path] = []
+        cache_root = self.root / ".cache"
+        if cache_root.is_dir():
+            paths.extend(
+                sorted(
+                    (item for item in cache_root.iterdir() if item.is_dir() and item.name.startswith("vllm-docker-")),
+                    key=lambda item: item.name.lower(),
+                )
+            )
+        for name in ("torchinductor-cache", "triton-cache"):
+            candidate = self.root / name
+            if candidate.is_dir():
+                paths.append(candidate)
+        return paths
+
+    def _scan_dir(self, path: Path) -> tuple[int, int, dict[str, int], float, str]:
+        total = 0
+        files = 0
+        components: dict[str, int] = {}
+        latest = 0.0
+        digest = hashlib.sha256()
+        try:
+            for current, dirs, names in os.walk(path):
+                dirs.sort()
+                names.sort()
+                current_path = Path(current)
+                rel_dir = current_path.relative_to(path).as_posix()
+                for name in names:
+                    file_path = current_path / name
+                    try:
+                        info = file_path.stat()
+                    except OSError:
+                        continue
+                    if not file_path.is_file():
+                        continue
+                    total += info.st_size
+                    files += 1
+                    latest = max(latest, info.st_mtime)
+                    parts = file_path.relative_to(path).parts
+                    component = parts[0] if len(parts) > 1 else "(root)"
+                    components[component] = components.get(component, 0) + info.st_size
+                    digest.update(
+                        f"{rel_dir}/{name}\0{info.st_size}\0{info.st_mtime_ns}\n".encode("utf-8", "replace")
+                    )
+        except OSError:
+            pass
+        return total, files, components, latest, digest.hexdigest()
+
+    def refresh(self, *, force: bool = False) -> list[JitCacheEntry]:
+        now = time.monotonic()
+        if not force and self.entries and now - self.last_scan < 1.5:
+            return list(self.entries)
+        meta = self._load_meta()
+        entries: list[JitCacheEntry] = []
+        for path in self._bundle_paths():
+            size, files, components, mtime, signature = self._scan_dir(path)
+            if files == 0:
+                # Empty directories (for example an emptied override root)
+                # are not cache bundles.
+                continue
+            record = meta.get(str(path))
+            if not isinstance(record, dict):
+                record = {}
+            config = record.get("config") if isinstance(record.get("config"), dict) else None
+            if config is not None:
+                sha = str(record.get("sha") or "")
+                if not re.fullmatch(r"[0-9a-f]{64}", sha):
+                    sha = hashlib.sha256(
+                        (json.dumps(config, sort_keys=True) + "|" + signature).encode("utf-8")
+                    ).hexdigest()
+            else:
+                sha = signature
+            label = str(record.get("label") or "")
+            model_dir = str(record.get("model_dir") or "")
+            if config is not None and not model_dir:
+                model_dir = str(config.get("model_dir") or "")
+            if not label:
+                label = Path(model_dir).name if model_dir else path.name
+            entries.append(
+                JitCacheEntry(
+                    sha=sha,
+                    path=path,
+                    label=label,
+                    size_bytes=size,
+                    file_count=files,
+                    components=components,
+                    mtime=mtime or path.stat().st_mtime,
+                    config=config,
+                    model_dir=model_dir,
+                    profile=str(record.get("profile") or (config.get("profile") if config else "")),
+                    updated_at=float(record.get("updated_at") or (mtime or path.stat().st_mtime)),
+                    signature=signature,
+                )
+            )
+        entries.sort(key=lambda item: (-item.updated_at, item.path.name.lower()))
+        self.entries = entries
+        self.last_scan = now
+        self.last_error = ""
+        return list(entries)
+
+    def get(self, sha: str) -> JitCacheEntry | None:
+        entries = self.refresh()
+        for entry in entries:
+            if entry.sha == sha or entry.short_sha == sha or str(entry.path) == sha:
+                return entry
+        return None
+
+    def bind(self, path: Path, config: LauncherConfig, *, label: str = "") -> JitCacheEntry | None:
+        entries = self.refresh(force=True)
+        target = None
+        for entry in entries:
+            if entry.path.resolve() == Path(path).resolve():
+                target = entry
+                break
+        if target is None:
+            return None
+        snapshot = config.snapshot()
+        meta = self._load_meta()
+        size, files, components, mtime, signature = self._scan_dir(target.path)
+        sha = hashlib.sha256(
+            (json.dumps(snapshot, sort_keys=True) + "|" + signature).encode("utf-8")
+        ).hexdigest()
+        meta[str(target.path)] = {
+            "sha": sha,
+            "label": label or Path(snapshot.get("model_dir") or "").name or target.path.name,
+            "updated_at": time.time(),
+            "config": snapshot,
+            "model_dir": snapshot.get("model_dir", ""),
+            "profile": snapshot.get("profile", ""),
+        }
+        self._save_meta(meta)
+        self.refresh(force=True)
+        return self.get(sha)
+
+    def bind_current(self, config: LauncherConfig) -> JitCacheEntry | None:
+        entries = self.refresh(force=True)
+        if not entries:
+            return None
+        runtime = [entry for entry in entries if entry.path.name.startswith("vllm-docker-")]
+        target = max(runtime or entries, key=lambda item: item.mtime)
+        return self.bind(target.path, config)
+
+    def reuse_config(self, entry: JitCacheEntry) -> dict[str, Any] | None:
+        return entry.config if isinstance(entry.config, dict) else None
+
+    def _allowed_delete(self, path: Path) -> bool:
+        target = Path(path).resolve()
+        if self.override_dir is not None:
+            return target == self.override_dir or self.override_dir in target.parents
+        allowed_roots = [
+            (self.root / ".cache").resolve(),
+            (self.root / "torchinductor-cache").resolve(),
+            (self.root / "triton-cache").resolve(),
+        ]
+        return any(target == root or root in target.parents for root in allowed_roots)
+
+    def delete(self, sha: str) -> tuple[bool, str]:
+        entry = self.get(sha)
+        if entry is None:
+            return False, "not found"
+        if not self._allowed_delete(entry.path):
+            return False, "cache path is outside the managed cache roots"
+        try:
+            shutil.rmtree(entry.path)
+        except OSError as exc:
+            return False, str(exc)
+        meta = self._load_meta()
+        meta.pop(str(entry.path), None)
+        self._save_meta(meta)
+        self.refresh(force=True)
+        return True, str(entry.path)
+
+    def clear_all(self) -> tuple[int, list[str]]:
+        entries = self.refresh(force=True)
+        meta = self._load_meta()
+        deleted = 0
+        errors: list[str] = []
+        for entry in entries:
+            if not self._allowed_delete(entry.path):
+                errors.append(str(entry.path))
+                continue
+            try:
+                shutil.rmtree(entry.path)
+                deleted += 1
+                meta.pop(str(entry.path), None)
+            except OSError as exc:
+                errors.append(f"{entry.path}: {exc}")
+        self._save_meta(meta)
+        self.refresh(force=True)
+        return deleted, errors
+
+
+# ---------------------------------------------------------------------------
+# Runtime update manager
+# ---------------------------------------------------------------------------
+
+
+class UpdateManager:
+    """Run ./update.sh checks and updates without blocking the UI."""
+
+    def __init__(self, root: Path, *, timeout: float = 25.0):
+        self.root = Path(root).resolve()
+        self.script = self.root / "update.sh"
+        self.timeout = timeout
+        self._lock = threading.Lock()
+        self._checking = False
+        self.status: dict[str, Any] = self._local_status()
+        self.lines: deque[str] = deque(maxlen=800)
+        self.running = False
+        self.done = False
+        self.rc: int | None = None
+        self.started = 0.0
+        self._thread: threading.Thread | None = None
+
+    def _local_status(self) -> dict[str, Any]:
+        version = ""
+        try:
+            version = (self.root / "VERSION").read_text(encoding="utf-8").strip().splitlines()[0]
+        except (OSError, IndexError):
+            pass
+        status: dict[str, Any] = {
+            "mode": "archive",
+            "local_version": version,
+            "remote_version": "",
+            "available": False,
+            "can_update": self.script.is_file(),
+            "branch": "",
+            "commit": "",
+            "dirty": False,
+            "upstream": "",
+            "git_behind": 0,
+            "error": "",
+            "checked_at": 0.0,
+            "script": self.script.is_file(),
+        }
+        if (self.root / ".git").exists():
+            status["mode"] = "git"
+            for key, args in (
+                ("branch", ["rev-parse", "--abbrev-ref", "HEAD"]),
+                ("commit", ["rev-parse", "--short", "HEAD"]),
+                ("upstream", ["rev-parse", "--abbrev-ref", "@{upstream}"]),
+            ):
+                try:
+                    result = subprocess.run(
+                        ["git", "-C", str(self.root), *args],
+                        capture_output=True,
+                        text=True,
+                        timeout=1.5,
+                        check=False,
+                    )
+                    if result.returncode == 0:
+                        status[key] = result.stdout.strip()
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            try:
+                result = subprocess.run(
+                    ["git", "-C", str(self.root), "status", "--porcelain", "--untracked-files=no"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                status["dirty"] = result.returncode == 0 and bool(result.stdout.strip())
+            except (OSError, subprocess.SubprocessError):
+                pass
+            status["can_update"] = bool(status["script"] and status["upstream"] and not status["dirty"])
+        else:
+            status["can_update"] = bool(status["script"])
+        return status
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                **dict(self.status),
+                "lines": list(self.lines),
+                "running": self.running,
+                "done": self.done,
+                "rc": self.rc,
+                "checking": self._checking,
+                "started": self.started,
+            }
+
+    @property
+    def checking(self) -> bool:
+        with self._lock:
+            return self._checking
+
+    def _log(self, line: str) -> None:
+        line = line.rstrip("\r\n")
+        if not line:
+            return
+        with self._lock:
+            self.lines.append(line[-1600:])
+
+    def check_sync(self) -> dict[str, Any]:
+        if not self.script.is_file():
+            with self._lock:
+                self.status = {
+                    **self._local_status(),
+                    "error": "update.sh was not found in the repository root",
+                    "checked_at": time.time(),
+                }
+            return self.snapshot()
+        env = dict(os.environ)
+        try:
+            result = subprocess.run(
+                ["bash", str(self.script), "--check", "--json"],
+                cwd=str(self.root),
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                env=env,
+                check=False,
+            )
+            payload: dict[str, Any] = {}
+            for line in reversed((result.stdout or "").splitlines()):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    candidate = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(candidate, dict):
+                    payload = candidate
+                    break
+            if not payload:
+                error = (result.stderr or result.stdout or f"update.sh exited {result.returncode}").strip()
+                payload = {**self._local_status(), "error": error[:800]}
+            elif result.returncode != 0 and not payload.get("error"):
+                payload["error"] = (result.stderr or "").strip()[:800] or f"update.sh exited {result.returncode}"
+            merged = {**self._local_status(), **payload, "checked_at": time.time(), "script": True}
+            merged["available"] = bool(merged.get("available"))
+            merged["can_update"] = bool(merged.get("can_update"))
+            merged["dirty"] = bool(merged.get("dirty"))
+            with self._lock:
+                self.status = merged
+        except (OSError, subprocess.SubprocessError) as exc:
+            with self._lock:
+                self.status = {
+                    **self._local_status(),
+                    "error": str(exc),
+                    "checked_at": time.time(),
+                }
+        return self.snapshot()
+
+    def check_async(self) -> bool:
+        with self._lock:
+            if self._checking or self.running:
+                return False
+            self._checking = True
+        thread = threading.Thread(target=self._check_worker, name="launcher-update-check", daemon=True)
+        thread.start()
+        return True
+
+    def _check_worker(self) -> None:
+        try:
+            self.check_sync()
+        finally:
+            with self._lock:
+                self._checking = False
+
+    def start_update(self, *, build: bool = False) -> bool:
+        if not self.script.is_file():
+            return False
+        with self._lock:
+            if self.running:
+                return False
+            self.running = True
+            self.done = False
+            self.rc = None
+            self.started = time.time()
+            self.lines.clear()
+        self._log(
+            "$ bash update.sh --yes " + ("--build" if build else "--no-build")
+        )
+        thread = threading.Thread(
+            target=self._update_worker,
+            args=(build,),
+            name="launcher-update-run",
+            daemon=True,
+        )
+        self._thread = thread
+        thread.start()
+        return True
+
+    def _update_worker(self, build: bool) -> None:
+        rc = 1
+        try:
+            args = ["bash", str(self.script), "--yes", "--build" if build else "--no-build"]
+            env = dict(os.environ)
+            env["ASSUME_YES"] = "1"
+            env["UPDATE_BUILD"] = "1" if build else "0"
+            proc = subprocess.Popen(
+                args,
+                cwd=str(self.root),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    self._log(line)
+                proc.stdout.close()
+            rc = proc.wait()
+        except Exception as exc:  # noqa: BLE001 - surface in the log
+            self._log(f"ERROR: {exc}")
+            rc = 1
+        finally:
+            with self._lock:
+                self.running = False
+                self.done = True
+                self.rc = rc
+                if rc == 0:
+                    local = self._local_status()
+                    self.status = {
+                        **self.status,
+                        **local,
+                        "available": False,
+                        "checked_at": time.time(),
+                    }
+                else:
+                    self.status["error"] = f"update.sh exited {rc}"
+
+
+# ---------------------------------------------------------------------------
+# Multi-instance registry
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class InstanceRecord:
+    id: str
+    name: str
+    log_dir: Path
+    state_file: Path
+    is_main: bool = False
+    created_at: float = field(default_factory=time.time)
+
+
+class InstanceManager:
+    """Persistent registry of console-managed vLLM instances."""
+
+    def __init__(
+        self,
+        root: Path,
+        base_log_dir: Path,
+        base_state_file: Path,
+        meta_file: Path,
+        profile_dir: Path,
+        template_dir: Path,
+        ui_state: UiState,
+    ):
+        self.root = Path(root).resolve()
+        self.base_log_dir = Path(base_log_dir).expanduser()
+        self.base_state_file = Path(base_state_file).expanduser()
+        self.meta_file = Path(meta_file).expanduser()
+        self.profile_dir = Path(profile_dir).expanduser()
+        self.template_dir = Path(template_dir).expanduser()
+        self.ui_state = ui_state
+        self.records: list[InstanceRecord] = []
+        self.load()
+
+    def load(self) -> None:
+        stored: list[dict[str, Any]] = []
+        try:
+            data = json.loads(self.meta_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("instances"), list):
+                stored = [item for item in data["instances"] if isinstance(item, dict)]
+            elif isinstance(data, list):
+                stored = [item for item in data if isinstance(item, dict)]
+        except (OSError, ValueError):
+            stored = []
+        main_name = "main"
+        created = 0.0
+        records: list[InstanceRecord] = []
+        seen: set[str] = set()
+        for item in stored:
+            ident = str(item.get("id") or "")
+            if ident == "main" or not ident or ident in seen:
+                if ident == "main":
+                    main_name = str(item.get("name") or "main")
+                    created = float(item.get("created_at") or 0.0)
+                continue
+            seen.add(ident)
+            log_dir = Path(str(item.get("log_dir") or (self.base_log_dir / "instances" / ident))).expanduser()
+            state_file = Path(str(item.get("state_file") or (log_dir / "start-manager.state"))).expanduser()
+            records.append(
+                InstanceRecord(
+                    id=ident,
+                    name=str(item.get("name") or ident),
+                    log_dir=log_dir,
+                    state_file=state_file,
+                    is_main=False,
+                    created_at=float(item.get("created_at") or time.time()),
+                )
+            )
+        main = InstanceRecord(
+            id="main",
+            name=main_name,
+            log_dir=self.base_log_dir,
+            state_file=self.base_state_file,
+            is_main=True,
+            created_at=created,
+        )
+        self.records = [main, *records]
+        if not any(record.id == self.ui_state.active_instance for record in self.records):
+            self.ui_state.active_instance = "main"
+
+    def save(self) -> None:
+        payload = {
+            "version": 1,
+            "instances": [
+                {
+                    "id": record.id,
+                    "name": record.name,
+                    "log_dir": str(record.log_dir),
+                    "state_file": str(record.state_file),
+                    "is_main": record.is_main,
+                    "created_at": record.created_at,
+                }
+                for record in self.records
+            ],
+        }
+        self.meta_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.meta_file.with_name(self.meta_file.name + ".tmp")
+        try:
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, self.meta_file)
+        except OSError:
+            pass
+
+    def list(self) -> list[InstanceRecord]:
+        return list(self.records)
+
+    def get(self, ident: str) -> InstanceRecord | None:
+        for record in self.records:
+            if record.id == ident:
+                return record
+        return None
+
+    def main(self) -> InstanceRecord:
+        return self.records[0]
+
+    def active(self) -> InstanceRecord:
+        record = self.get(self.ui_state.active_instance)
+        return record if record is not None else self.main()
+
+    def set_active(self, ident: str) -> InstanceRecord:
+        record = self.get(ident) or self.main()
+        self.ui_state.active_instance = record.id
+        return record
+
+    def _unique_id(self, name: str) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or "instance"
+        ident = slug
+        index = 2
+        used = {record.id for record in self.records}
+        while ident in used or ident == "main":
+            ident = f"{slug}-{index}"
+            index += 1
+        return ident
+
+    def create_from_snapshot(
+        self,
+        name: str,
+        snapshot: dict[str, Any],
+        *,
+        port: str,
+        gpu_devices: str,
+        values_override: dict[str, str] | None = None,
+    ) -> InstanceRecord:
+        name = name.strip() or "instance"
+        ident = self._unique_id(name)
+        log_dir = self.base_log_dir / "instances" / ident
+        state_file = log_dir / "start-manager.state"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        record = InstanceRecord(id=ident, name=name, log_dir=log_dir, state_file=state_file, is_main=False)
+        values = dict(snapshot.get("values") or {})
+        values["PORT"] = str(port)
+        values["GPU_DEVICES"] = str(gpu_devices)
+        values["PROFILE_DIR"] = str(self.profile_dir)
+        values["TEMPLATE_DIR"] = str(self.template_dir)
+        for key in list(values):
+            if key.startswith("LAST_") or key in META_KEYS:
+                values.pop(key, None)
+        if values_override:
+            values.update({str(k): str(v) for k, v in values_override.items()})
+        new_snapshot = dict(snapshot)
+        new_snapshot["values"] = values
+        new_snapshot["port"] = str(port)
+        new_snapshot["gpu_devices"] = str(gpu_devices)
+        config = self.config_for(record)
+        config.apply_snapshot(new_snapshot, save=False)
+        config.state_file = state_file
+        config.log_dir = log_dir
+        config.save_state()
+        self.records.append(record)
+        self.save()
+        return record
+
+    def rename(self, ident: str, name: str) -> bool:
+        record = self.get(ident)
+        if record is None:
+            return False
+        record.name = name.strip() or record.name
+        self.save()
+        return True
+
+    def delete(self, ident: str) -> tuple[bool, str]:
+        record = self.get(ident)
+        if record is None:
+            return False, "not found"
+        if record.is_main:
+            return False, "main instance cannot be deleted"
+        allowed = (self.base_log_dir / "instances").resolve()
+        target = record.log_dir.resolve()
+        if target != allowed and allowed not in target.parents:
+            return False, "instance path is outside the managed instance directory"
+        try:
+            if record.log_dir.exists():
+                shutil.rmtree(record.log_dir)
+        except OSError as exc:
+            return False, str(exc)
+        self.records = [item for item in self.records if item.id != ident]
+        if self.ui_state.active_instance == ident:
+            self.ui_state.active_instance = "main"
+        self.save()
+        return True, str(record.log_dir)
+
+    def config_for(self, record: InstanceRecord) -> LauncherConfig:
+        return LauncherConfig(
+            root=self.root,
+            log_dir=record.log_dir,
+            state_file=record.state_file,
+            profile_dir=self.profile_dir,
+            template_dir=self.template_dir,
+            ui_state=self.ui_state,
+        )
+
+    def state_for(self, record: InstanceRecord) -> dict[str, str]:
+        try:
+            return parse_shell_state(record.state_file.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return {}
+
+    def pid_file_for(self, record: InstanceRecord) -> Path | None:
+        state = self.state_for(record)
+        last = state.get("LAST_PID_FILE", "")
+        if last:
+            candidate = Path(last)
+            if candidate.is_file():
+                return candidate
+        try:
+            candidates = sorted(
+                record.log_dir.glob("*.pid"),
+                key=lambda path: path.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            candidates = []
+        for candidate in candidates:
+            pid = _read_pid_file(candidate)
+            if pid_is_running(pid):
+                return candidate
+        return candidates[0] if candidates else None
+
+    def is_running(self, record: InstanceRecord) -> bool:
+        pid_file = self.pid_file_for(record)
+        if pid_file is None:
+            return False
+        return pid_is_running(_read_pid_file(pid_file))
+
+    def pid_for(self, record: InstanceRecord) -> int:
+        pid_file = self.pid_file_for(record)
+        return _read_pid_file(pid_file)
 
 
 # ---------------------------------------------------------------------------

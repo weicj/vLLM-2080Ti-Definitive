@@ -277,6 +277,30 @@ class UIPrimitiveTests(unittest.TestCase):
         self.assertFalse(ui.choose_glyphs("ascii").unicode)
         self.assertTrue(ui.choose_glyphs("utf-8").unicode)
 
+    def test_extended_theme_palettes_are_complete_and_distinct(self) -> None:
+        self.assertGreaterEqual(len(ui.THEME_ORDER), 8)
+        self.assertEqual(len(ui.THEME_ORDER), len(set(ui.THEME_ORDER)))
+        color_fields = (
+            "bg", "panel", "panel_alt", "panel_high", "edge", "line", "ink", "ink_soft",
+            "muted", "faint", "accent", "accent2", "accent_text", "info", "ok", "ok_text",
+            "warn", "danger", "accent_tint", "user_bubble", "assistant_bubble", "thought", "code",
+        )
+        backgrounds: set[str] = set()
+        for name in ui.THEME_ORDER:
+            self.assertIn(name, ui.THEMES)
+            theme = ui.THEMES[name]
+            self.assertEqual(theme.name, name)
+            for field in color_fields:
+                self.assertRegex(getattr(theme, field), r"^#[0-9a-fA-F]{6}$", f"{name}.{field}")
+            self.assertNotEqual(theme.bg, theme.panel)
+            self.assertNotEqual(theme.panel, theme.panel_alt)
+            self.assertNotEqual(theme.accent, theme.accent2)
+            backgrounds.add(theme.bg.lower())
+        self.assertEqual(len(backgrounds), len(ui.THEME_ORDER))
+        self.assertEqual(ui.get_theme("missing").name, "aurora")
+        for name in ui.THEME_ORDER:
+            self.assertEqual(ui.get_theme(name).name, name)
+
 
 class ConsoleDataTests(unittest.TestCase):
     def test_shell_state_roundtrip_with_quotes_and_spaces(self) -> None:
@@ -466,8 +490,10 @@ class ConsoleDataTests(unittest.TestCase):
             "ACTIVATION_STEERING_CAPTURE",
             "VLLM_KV_CACHE_LAYOUT",
             "DECODE_CONTEXT_PARALLEL_SIZE",
+            "OPTIMIZATION_LEVEL",
         }
         self.assertTrue(required <= set(data.FIELD_BY_KEY))
+        self.assertEqual(data.FIELD_BY_KEY["OPTIMIZATION_LEVEL"].options, ("", "0", "1", "2", "3"))
         self.assertIn("dspark", data.FIELD_BY_KEY["SPECULATIVE_METHOD"].options)
         self.assertIn("text+image", data.FIELD_BY_KEY["MESSAGE_TYPE"].options)
         self.assertIn("int8_per_token_head", data.FIELD_BY_KEY["KV_CACHE_DTYPE"].options)
@@ -674,6 +700,205 @@ class ConsoleDataTests(unittest.TestCase):
             state = data.parse_shell_state(state_file.read_text())
             self.assertEqual(state["LAST_PID_FILE"], "")
             self.assertEqual(state["LAST_API_LOCAL"], "")
+
+    def test_update_sh_check_json_text_and_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copy2(ROOT / "update.sh", root / "update.sh")
+            shutil.copy2(ROOT / "PROJECT_RELEASE.env", root / "PROJECT_RELEASE.env")
+            (root / "VERSION").write_text("0.3.7-post3\n", encoding="utf-8")
+            releases = root / "releases.json"
+            releases.write_text(
+                json.dumps([{"tag_name": "v0.3.8", "draft": False, "prerelease": False}]),
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env["REMOTE_RELEASE_API"] = releases.as_uri()
+
+            def run_json() -> tuple[int, dict]:
+                result = subprocess.run(
+                    ["bash", str(root / "update.sh"), "--check", "--json"],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                payload = {}
+                for line in reversed(result.stdout.splitlines()):
+                    line = line.strip()
+                    if line.startswith("{"):
+                        payload = json.loads(line)
+                        break
+                return result.returncode, payload
+
+            rc, payload = run_json()
+            self.assertEqual(rc, 0)
+            self.assertEqual(payload["mode"], "archive")
+            self.assertEqual(payload["local_version"], "0.3.7-post3")
+            self.assertEqual(payload["remote_version"], "0.3.8")
+            self.assertTrue(payload["available"])
+            self.assertTrue(payload["can_update"])
+            self.assertEqual(payload["error"], "")
+
+            releases.write_text(json.dumps([{"tag_name": "v0.3.7-post3"}]), encoding="utf-8")
+            rc, payload = run_json()
+            self.assertEqual(rc, 0)
+            self.assertFalse(payload["available"])
+
+            env["REMOTE_RELEASE_API"] = (root / "missing.json").as_uri()
+            rc, payload = run_json()
+            self.assertNotEqual(rc, 0)
+            self.assertFalse(payload["available"])
+            self.assertIn("Cannot check releases", payload["error"])
+
+            env["REMOTE_RELEASE_API"] = releases.as_uri()
+            text_result = subprocess.run(
+                ["bash", str(root / "update.sh"), "--check"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            self.assertEqual(text_result.returncode, 0)
+            self.assertIn("Mode:           archive", text_result.stdout)
+            self.assertIn("Local version:  0.3.7-post3", text_result.stdout)
+            self.assertIn("Status:         already up to date", text_result.stdout)
+            help_result = subprocess.run(
+                ["bash", str(root / "update.sh"), "--help"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            self.assertEqual(help_result.returncode, 0)
+            for flag in ("--check", "--json", "--yes", "--build", "--no-build"):
+                self.assertIn(flag, help_result.stdout)
+
+    def test_update_manager_check_and_stream_update_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "VERSION").write_text("0.3.7-post3\n", encoding="utf-8")
+            script = root / "update.sh"
+            script.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \" $* \" == *\" --check \"* ]]; then\n"
+                "  printf '%s\\n' '{\"mode\":\"archive\",\"local_version\":\"0.3.7-post3\","
+                "\"remote_version\":\"0.3.8\",\"available\":true,\"can_update\":true,"
+                "\"branch\":\"main\",\"commit\":\"abc123\",\"dirty\":false,"
+                "\"upstream\":\"origin/main\",\"git_behind\":2,\"error\":\"\"}'\n"
+                "  exit 0\n"
+                "fi\n"
+                "echo 'step one'\n"
+                "echo 'update complete'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            manager = data.UpdateManager(root)
+            snap = manager.check_sync()
+            self.assertTrue(snap["available"])
+            self.assertEqual(snap["remote_version"], "0.3.8")
+            self.assertEqual(snap["git_behind"], 2)
+            self.assertFalse(snap["dirty"])
+            self.assertTrue(manager.start_update(build=True))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            done = manager.snapshot()
+            self.assertTrue(done["done"])
+            self.assertEqual(done["rc"], 0)
+            self.assertTrue(any("update complete" in line for line in done["lines"]))
+            self.assertIn("--build", done["lines"][0])
+
+            script.write_text("echo 'boom' >&2\nexit 3\n", encoding="utf-8")
+            failing = data.UpdateManager(root)
+            check_failed = failing.check_sync()
+            self.assertIn("boom", check_failed["error"])
+            self.assertTrue(failing.start_update())
+            deadline = time.time() + 5
+            while time.time() < deadline and failing.snapshot()["running"]:
+                time.sleep(0.02)
+            failed_done = failing.snapshot()
+            self.assertFalse(failed_done["running"])
+            self.assertEqual(failed_done["rc"], 3)
+            self.assertIn("update.sh exited 3", failed_done["error"])
+
+            script.unlink()
+            missing = data.UpdateManager(root)
+            missing_check = missing.check_sync()
+            self.assertIn("update.sh was not found", missing_check["error"])
+            self.assertFalse(missing.start_update())
+
+    def test_jit_cache_manager_bind_reuse_delete_clear(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cache_root = tmp_path / "cache"
+            old = cache_root / "vllm-docker-old"
+            new = cache_root / "vllm-docker-new"
+            (old / "kernels").mkdir(parents=True)
+            (new / "torchinductor").mkdir(parents=True)
+            (old / "kernels" / "a.bin").write_bytes(b"a" * 100)
+            (new / "torchinductor" / "b.bin").write_bytes(b"b" * 300)
+            os.utime(old, (time.time() - 20, time.time() - 20))
+            now = time.time()
+            os.utime(new, (now, now))
+            meta_file = tmp_path / "jit-meta.json"
+            model = tmp_path / "MyModel"
+            write_model(model)
+            env = {"LAUNCHER_JIT_CACHE_DIR": str(cache_root), "LAUNCHER_JIT_META_FILE": str(meta_file)}
+            with mock.patch.dict(os.environ, env):
+                manager = data.JitCacheManager(ROOT, tmp_path / "ui.json")
+                entries = manager.refresh(force=True)
+                self.assertEqual(len(entries), 2)
+                self.assertEqual({entry.path.name for entry in entries}, {"vllm-docker-old", "vllm-docker-new"})
+                for entry in entries:
+                    self.assertEqual(len(entry.sha), 64)
+                    self.assertIsNone(entry.config)
+                    self.assertGreater(entry.file_count, 0)
+                    self.assertGreater(entry.size_bytes, 0)
+                new_entry = next(e for e in entries if e.path == new)
+                self.assertIn("torchinductor", new_entry.components)
+
+                config = data.LauncherConfig(
+                    root=ROOT,
+                    log_dir=tmp_path / "logs",
+                    state_file=tmp_path / "logs" / "state",
+                    profile_dir=ROOT / "profiles",
+                    template_dir=ROOT / "profiles" / "templates",
+                    ui_state=data.UiState(lang="en"),
+                )
+                config.set_model(str(model))
+                config.values.update({"PORT": "8091", "MEDIA": "1"})
+                bound = manager.bind(new, config, label="qwen bundle")
+                self.assertIsNotNone(bound)
+                assert bound is not None
+                self.assertEqual(bound.label, "qwen bundle")
+                self.assertTrue(meta_file.is_file())
+                restored = manager.reuse_config(bound)
+                self.assertIsNotNone(restored)
+                assert restored is not None
+                self.assertEqual(restored["values"]["PORT"], "8091")
+                self.assertEqual(restored["model_dir"], str(model))
+                self.assertEqual(manager.get(bound.short_sha).sha, bound.sha)
+
+                ok, deleted_path = manager.delete(bound.sha)
+                self.assertTrue(ok, deleted_path)
+                self.assertFalse(new.exists())
+                self.assertEqual(len(manager.refresh(force=True)), 1)
+                self.assertFalse(manager.delete("does-not-exist")[0])
+
+                current = manager.bind_current(config)
+                self.assertIsNotNone(current)
+                self.assertEqual(current.path, old)
+                deleted, errors = manager.clear_all()
+                self.assertEqual(deleted, 1)
+                self.assertEqual(errors, [])
+                self.assertEqual(manager.refresh(force=True), [])
+                self.assertFalse(old.exists())
 
 
 class ConsoleAppTests(unittest.TestCase):
@@ -901,6 +1126,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.config.get_int("DP_SIZE"), 2)
             # Settings choice, toggles, validation, custom option
             app.switch_page("settings")
+            app.select_setting_category(1)  # runtime
             cv = app.build_canvas(112, 32)
             field_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
             app.handle_mouse(ui.MouseEvent("press", field_hit.x + 1, field_hit.y, 0))
@@ -909,7 +1135,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("__custom__", values)
             app.handle_action(("modal_choice", values.index("normal")))
             self.assertEqual(app.config.get("MODE"), "normal")
-            app.select_setting_category(4)  # appearance
+            app.select_setting_category(7)  # appearance
             fields = app.settings_fields()
             live_index = [f.key for f in fields].index("DISABLE_LOG_STATS")
             app.activate_setting(live_index)
@@ -923,7 +1149,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("99")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.ui_state.thought_lines, 12)
-            app.select_setting_category(0)
+            app.select_setting_category(1)  # runtime
             app.activate_setting(1)  # PORT int
             app.handle_text("oops")
             app.handle_key(ui.KeyEvent("enter"))
@@ -932,7 +1158,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("8080")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.config.get("PORT"), "8080")
-            app.select_setting_category(5)  # all keys
+            app.select_setting_category(8)  # advanced (all keys)
             self.assertTrue(len(app.settings_fields()) > 20)
             self.assertEqual(app.max_concurrent_slots(), 1)
             app.switch_page("chat")
@@ -941,12 +1167,36 @@ class ConsoleAppTests(unittest.TestCase):
     def test_settings_expose_newer_options_and_partition_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="settings")
-            app.select_setting_category(1)  # KV & speculative
+            categories = app.settings_categories()
+            self.assertEqual(categories[0], "model")
+            self.assertEqual(categories[:7], ["model", "runtime", "kv", "speculative", "parallel", "chat", "service"])
+            # Without a model, model-specific groups are filtered out and the
+            # dedicated category explains how to unlock them.
+            app.select_setting_category(0)
+            self.assertEqual(app.settings_fields(), [])
+            locked_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Select a model first", locked_lines)
+            self.assertIn("Model-specific", locked_lines)
+            app.select_setting_category(4)  # parallel
+            parallel_keys = {spec.key for spec in app.settings_fields()}
+            self.assertNotIn("QWEN4_PARALLEL", parallel_keys)
+            self.assertNotIn("MUSE_PARALLEL", parallel_keys)
+            # Configure a Qwen4 model family: Qwen4 fields appear in their
+            # functional groups, Nemo/Muse fields stay hidden.
+            app.config.values["MODEL_FAMILY"] = "qwen4_moe"
+            app.select_setting_category(0)  # model-specific
+            model_fields = app.settings_fields()
+            model_keys = {spec.key for spec in model_fields}
+            self.assertIn("QWEN4_LOOP", model_keys)
+            self.assertNotIn("NEMO_KV_GPU_MIB", model_keys)
+            app.select_setting_category(4)  # parallel
             fields = app.settings_fields()
             by_key = {spec.key: idx for idx, spec in enumerate(fields)}
             self.assertIn("QWEN4_PARALLEL", by_key)
             self.assertIn("QWEN4_PP_LAYER_PARTITION", by_key)
-            self.assertIn("NEMO_KV_GPU_MIB", by_key)
+            self.assertNotIn("NEMO_PARALLEL", by_key)
+            # Model-specific fields are sorted to the head of their group.
+            self.assertTrue(data.is_model_specific_key(fields[0].key))
             app.activate_setting(by_key["QWEN4_PARALLEL"])
             values = [item[0] for item in app.modal["items"]]
             self.assertIn("", values)
@@ -961,20 +1211,25 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("20,20")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.config.get("QWEN4_PP_LAYER_PARTITION"), "20,20")
-            app.activate_setting(by_key["SPECULATIVE_METHOD"])
+            app.select_setting_category(3)  # speculative
+            spec_fields = app.settings_fields()
+            spec_by_key = {spec.key: idx for idx, spec in enumerate(spec_fields)}
+            self.assertIn("SPECULATIVE_METHOD", spec_by_key)
+            self.assertNotIn("NEMO_KV_GPU_MIB", spec_by_key)
+            app.activate_setting(spec_by_key["SPECULATIVE_METHOD"])
             choices = [item[0] for item in app.modal["items"]]
             self.assertIn("dspark", choices)
             app.handle_action(("modal_choice", choices.index("dspark")))
             self.assertEqual(app.config.get("SPECULATIVE_METHOD"), "dspark")
-            app.activate_setting(by_key["MESSAGE_TYPE"])
+            app.select_setting_category(1)  # runtime
+            runtime_fields = app.settings_fields()
+            runtime_by_key = {spec.key: idx for idx, spec in enumerate(runtime_fields)}
+            self.assertIn("MESSAGE_TYPE", runtime_by_key)
+            app.activate_setting(runtime_by_key["MESSAGE_TYPE"])
             message_choices = [item[0] for item in app.modal["items"]]
             self.assertIn("text+image", message_choices)
             app.handle_action(("modal_choice", message_choices.index("text+image")))
             self.assertEqual(app.config.get("MESSAGE_TYPE"), "text+image")
-            # Runtime category: activation steering toggle + vectors field
-            app.select_setting_category(0)
-            runtime_fields = app.settings_fields()
-            runtime_by_key = {spec.key: idx for idx, spec in enumerate(runtime_fields)}
             self.assertIn("ACTIVATION_STEERING", runtime_by_key)
             self.assertIn("ACTIVATION_STEERING_VECTORS", runtime_by_key)
             app.activate_setting(runtime_by_key["ACTIVATION_STEERING"])
@@ -983,6 +1238,29 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("/opt/steering/vectors.json")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.config.get("ACTIVATION_STEERING_VECTORS"), "/opt/steering/vectors.json")
+            # NemoChonk: model-specific KV setting stays in KV and is colored
+            # as model-specific (placed at the head of the group).
+            app.config.values["MODEL_FAMILY"] = "nemochonk"
+            app.select_setting_category(2)  # kv
+            kv_fields = app.settings_fields()
+            kv_keys = [spec.key for spec in kv_fields]
+            self.assertIn("NEMO_KV_GPU_MIB", kv_keys)
+            self.assertNotIn("QWEN4_PARALLEL", kv_keys)
+            self.assertEqual(kv_keys[0], "NEMO_KV_GPU_MIB")
+            app.settings_field = 1
+            cv = app.build_canvas(118, 34)
+            nem_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
+            cell = cv.grid[nem_hit.y][nem_hit.x]
+            expected_bg = ui.mix_hex(app.theme.panel, app.theme.info, 0.10)
+            self.assertEqual(cell.style.bg, expected_bg)
+            # Qwen4 model-only toggle lives in the dedicated model category.
+            app.config.values["MODEL_FAMILY"] = "qwen4_moe"
+            app.select_setting_category(0)
+            model_fields = app.settings_fields()
+            model_by_key = {spec.key: idx for idx, spec in enumerate(model_fields)}
+            self.assertIn("QWEN4_LOOP", model_by_key)
+            app.activate_setting(model_by_key["QWEN4_LOOP"])
+            self.assertEqual(app.config.get("QWEN4_LOOP"), "1")
             # Section renders cleanly in both languages after adding fields.
             app.switch_page("settings")
             for lang in ("en", "zh"):
@@ -1183,6 +1461,423 @@ class ConsoleAppTests(unittest.TestCase):
             app3.close()
             app.close()
             app2.close()
+
+    def test_themes_extended_and_keyboard_cycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home")
+            app.switch_page("settings")
+            app.select_setting_category(7)  # appearance
+            fields = app.settings_fields()
+            theme_idx = [spec.key for spec in fields].index("__ui_theme__")
+            app.activate_setting(theme_idx)
+            self.assertEqual(app.modal["kind"], "choice")
+            choices = [item[0] for item in app.modal["items"]]
+            self.assertTrue(set(ui.THEME_ORDER) <= set(choices))
+            app.handle_key(ui.KeyEvent("esc"))
+            app.switch_page("home")
+            app.theme_name = "aurora"
+            app.theme = ui.get_theme("aurora")
+            app.handle_key(ui.KeyEvent("f2"))
+            self.assertEqual(app.theme_name, ui.THEME_ORDER[1])
+            seen = set()
+            for _ in range(len(ui.THEME_ORDER) + 1):
+                seen.add(app.theme_name)
+                app.handle_text("t")
+            self.assertEqual(seen, set(ui.THEME_ORDER))
+            for name in ui.THEME_ORDER:
+                app.theme_name = name
+                app.theme = ui.get_theme(name)
+                for page in ("home", "instances", "settings", "chat"):
+                    app.page = page
+                    lines = app.snapshot_lines(100, 28, "none")
+                    self.assertEqual(len(lines), 28)
+            # On the Instances page T restarts the active instance; F2 still
+            # cycles the theme everywhere.
+            app.switch_page("instances")
+            app.restart_service = mock.Mock()
+            app.handle_text("t")
+            app.restart_service.assert_called_once()
+            previous = app.theme_name
+            app.handle_key(ui.KeyEvent("f2"))
+            self.assertNotEqual(app.theme_name, previous)
+            app.handle_text("l")
+            self.assertEqual(app.lang, "zh")
+            app.handle_text("l")
+            self.assertEqual(app.lang, "en")
+            app.close()
+
+    def test_keyboard_only_instances_creation_switching_and_lifecycle(self) -> None:
+        spec = (
+            "0:RTX 2080 Ti:11264:512,1:RTX 2080 Ti:11264:512,"
+            "2:RTX 2080 Ti:11264:512,3:RTX 2080 Ti:11264:512"
+        )
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": spec}
+        ):
+            tmp_path = Path(tmp)
+            model = tmp_path / "MyModel"
+            write_model(model)
+            app = self.make_app(tmp_path, page="instances")
+            app.config.set_model(str(model))
+            app.config.values.update(
+                {"GPU_DEVICES": "0,1", "PORT": "8000", "TP_SIZE": "2", "PP_SIZE": "1", "DP_SIZE": "1"}
+            )
+            app.config.save_state()
+            app.selected_gpus = [0, 1]
+            app.handle_text("8")
+            self.assertEqual(app.page, "instances")
+            app.handle_text("n")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text("muse")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertIsNone(app.modal)
+            records = app.instances.list()
+            self.assertEqual(len(records), 2)
+            self.assertEqual(app.instances.active().name, "muse")
+            second = app.instances.active()
+            second_config = app.instances.config_for(second)
+            self.assertEqual(second_config.get("PORT"), "8001")
+            self.assertEqual(second_config.get("GPU_DEVICES"), "2,3")
+            # Rename via keyboard.
+            app.handle_text("r")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text("muse2")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.instances.active().name, "muse2")
+            # Arrow keys switch instances on the Instances page; F3/F4 switch
+            # globally from any page.
+            app.handle_key(ui.KeyEvent("up"))
+            self.assertEqual(app.active_instance_id, "main")
+            app.handle_key(ui.KeyEvent("f4"))
+            self.assertEqual(app.instances.active().name, "muse2")
+            app.handle_text("7")  # chat
+            self.assertEqual(app.page, "chat")
+            app.handle_key(ui.KeyEvent("f3"))
+            self.assertEqual(app.active_instance_id, "main")
+            app.handle_text("8")
+            self.assertEqual(app.page, "instances")
+            app.handle_text("f")  # refresh
+            app.start_launch = mock.Mock()
+            app.stop_launch = mock.Mock()
+            app.restart_service = mock.Mock()
+            app.handle_text("s")
+            app.start_launch.assert_called_once()
+            app.handle_text("x")
+            app.stop_launch.assert_not_called()
+            if app.modal is not None:
+                app.handle_key(ui.KeyEvent("esc"))
+            app.handle_text("p")
+            app.restart_service.assert_called_once()
+            # Delete the non-main instance via confirm modal keyboard.
+            app.handle_key(ui.KeyEvent("down"))
+            self.assertNotEqual(app.active_instance_id, "main")
+            app.handle_text("d")
+            self.assertEqual(app.modal["kind"], "confirm")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(len(app.instances.list()), 1)
+            self.assertEqual(app.active_instance_id, "main")
+            # Main instance deletion explains why and can be closed by Enter.
+            app.handle_text("d")
+            self.assertEqual(app.modal["kind"], "message")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertIsNone(app.modal)
+            app.close()
+
+    def test_keyboard_only_cache_page_bind_reuse_delete_clear(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cache_root = tmp_path / "cache"
+            old = cache_root / "vllm-docker-old"
+            new = cache_root / "vllm-docker-new"
+            old.mkdir(parents=True)
+            new.mkdir(parents=True)
+            (old / "k.bin").write_bytes(b"a" * 80)
+            (new / "k.bin").write_bytes(b"b" * 120)
+            meta_file = tmp_path / "jit-meta.json"
+            model = tmp_path / "CacheModel"
+            write_model(model)
+            env = {"LAUNCHER_JIT_CACHE_DIR": str(cache_root), "LAUNCHER_JIT_META_FILE": str(meta_file)}
+            with mock.patch.dict(os.environ, env):
+                app = self.make_app(tmp_path, page="cache")
+                app.config.set_model(str(model))
+                app.config.values["PORT"] = "8123"
+                app.config.save_state()
+                entries = app._refresh_cache_entries(force=True)
+                self.assertEqual(len(entries), 2)
+                self.assertTrue(all(entry.config is None for entry in entries))
+                app.handle_text("9")
+                self.assertEqual(app.page, "cache")
+                app.handle_key(ui.KeyEvent("down"))
+                selected = app.selected_cache_entry()
+                self.assertIsNotNone(selected)
+                app.handle_text("b")
+                entries = app._refresh_cache_entries(force=True)
+                bound = [entry for entry in entries if entry.config is not None]
+                self.assertEqual(len(bound), 1)
+                self.assertIn("CacheModel", bound[0].label)
+                self.assertEqual(bound[0].config["values"]["PORT"], "8123")
+                # Reuse restores the bound configuration.
+                app.cache_selected_sha = bound[0].sha
+                app.config.values["PORT"] = "9999"
+                app.handle_text("u")
+                self.assertEqual(app.config.get("PORT"), "8123")
+                # Delete selected with confirmation.
+                app.cache_selected_sha = selected.sha
+                app.handle_text("d")
+                self.assertEqual(app.modal["kind"], "confirm")
+                app.handle_key(ui.KeyEvent("enter"))
+                self.assertEqual(len(app._refresh_cache_entries(force=True)), 1)
+                # Clear all with confirmation text input.
+                app.handle_text("c")
+                self.assertEqual(app.modal["kind"], "confirm")
+                app.handle_text("y")
+                self.assertEqual(app._refresh_cache_entries(force=True), [])
+                self.assertEqual(app.toasts[-1]["kind"], "ok")
+                app.close()
+
+    def test_keyboard_only_update_page_check_confirm_and_log_scroll(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            update_root = tmp_path / "update-root"
+            update_root.mkdir()
+            (update_root / "VERSION").write_text("0.3.7-post3\n", encoding="utf-8")
+            script = update_root / "update.sh"
+            script.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \" $* \" == *\" --check \"* ]]; then\n"
+                "  printf '%s\\n' '{\"mode\":\"archive\",\"local_version\":\"0.3.7-post3\","
+                "\"remote_version\":\"0.3.8\",\"available\":true,\"can_update\":true,"
+                "\"branch\":\"\",\"commit\":\"\",\"dirty\":false,\"upstream\":\"\","
+                "\"git_behind\":0,\"error\":\"\"}'\n"
+                "  exit 0\n"
+                "fi\n"
+                "for n in 1 2 3 4 5 6 7 8 9 10; do echo \"update line $n\"; done\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            app = self.make_app(tmp_path, page="update")
+            app.update_manager = data.UpdateManager(update_root)
+            app.handle_text("0")
+            self.assertEqual(app.page, "update")
+            # Check updates asynchronously.
+            app.handle_text("c")
+            deadline = time.time() + 5
+            while time.time() < deadline and app.update_manager.checking:
+                time.sleep(0.02)
+            snap = app.update_manager.snapshot()
+            self.assertTrue(snap["available"])
+            app.tick(0.1)
+            self.assertTrue(any("Update check" in item["text"] for item in app.toasts))
+            # U opens confirm; Enter starts the update.
+            app.handle_text("u")
+            self.assertEqual(app.modal["kind"], "confirm")
+            app.handle_key(ui.KeyEvent("enter"))
+            deadline = time.time() + 5
+            while time.time() < deadline and app.update_manager.snapshot()["running"]:
+                time.sleep(0.02)
+            app.tick(0.1)
+            snap = app.update_manager.snapshot()
+            self.assertTrue(snap["done"])
+            self.assertEqual(snap["rc"], 0)
+            self.assertTrue(any("update line 10" in line for line in snap["lines"]))
+            app.update_scroll = 0
+            app.handle_key(ui.KeyEvent("pgup"))
+            self.assertGreater(app.update_scroll, 0)
+            app.handle_key(ui.KeyEvent("down"))
+            app.handle_key(ui.KeyEvent("pgdn"))
+            # B opens update+build confirm; Esc cancels.
+            app.handle_text("b")
+            self.assertEqual(app.modal["kind"], "confirm")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertIsNone(app.modal)
+            for lang in ("en", "zh"):
+                app.lang = lang
+                lines = app.snapshot_lines(118, 34, "none")
+                self.assertEqual(len(lines), 34)
+            app.close()
+
+    def test_keyboard_models_profiles_topology_monitor_and_chat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            model = tmp_path / "KeyboardModel"
+            write_model(model)
+            app = self.make_app(tmp_path, page="models")
+            app.config.scan_profiles()
+            app.handle_text("2")
+            self.assertEqual(app.page, "models")
+            app.handle_text("g")
+            app.handle_text("d")
+            self.assertEqual(app.models_mode, "draft")
+            app.config.set("SPECULATIVE_MODEL", str(model))
+            app.handle_text("c")
+            self.assertEqual(app.config.get("SPECULATIVE_MODEL"), "")
+            app.handle_text("d")
+            self.assertEqual(app.models_mode, "target")
+            app.handle_text("/")
+            self.assertTrue(app.browser().filter_focus)
+            app.handle_text("abc")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertFalse(app.browser().filter_focus)
+            app.handle_text("x")
+            self.assertEqual(app.browser().filter.text, "")
+            app.ui_state.recent_target_dirs = [str(tmp_path)]
+            app.handle_text("r")
+            self.assertEqual(app.modal["kind"], "choice")
+            app.handle_key(ui.KeyEvent("esc"))
+            app.handle_text("m")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("esc"))
+
+            # Profiles: preview scroll keys and apply/clear shortcuts.
+            profile_dir = app.config.profile_dir
+            target = profile_dir / "2x2080Ti" / "qwen" / "keyboard.env"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                "MODEL_FAMILY=qwen35\nQUANTIZATION=fp8\nMAX_MODEL_LEN=4096\nGPU_UTIL=0.9\n"
+                "MAX_NUM_SEQS=1\nKV_CACHE_DTYPE=fp8\nMESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\nMODE=fast\nMODEL_VARIANT=thinking\n",
+                encoding="utf-8",
+            )
+            app.config.scan_profiles()
+            app.switch_page("profiles")
+            app.profile_preview_scroll = 0
+            app.handle_text("]")
+            self.assertGreater(app.profile_preview_scroll, 0)
+            app.handle_text("[")
+            self.assertEqual(app.profile_preview_scroll, 0)
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertTrue(app.config.profile)
+            app.handle_text("c")
+            self.assertEqual(app.config.profile, "")
+            app.handle_text("s")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("esc"))
+
+            # Topology: keyboard focus and toggle GPU.
+            app.switch_page("topology")
+            app.topo_gpu_focus = 0
+            before = list(app.selected_gpus)
+            app.handle_text("g")
+            self.assertNotEqual(app.selected_gpus, before)
+            app.handle_text("g")
+            self.assertEqual(app.selected_gpus, before)
+            app.handle_text("]")
+            self.assertEqual(app.topo_gpu_focus, 1)
+            app.handle_text("[")
+            self.assertEqual(app.topo_gpu_focus, 0)
+            app.handle_text("d")
+            app.handle_text("p")
+            app.handle_text("o")
+            app.handle_text("m")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("esc"))
+
+            # Monitor scrolling keys and chat navigation/fold/stop/clear keys.
+            app.switch_page("monitor")
+            app.handle_key(ui.KeyEvent("down"))
+            app.handle_key(ui.KeyEvent("up"))
+            app.handle_key(ui.KeyEvent("pgdn"))
+            app.handle_key(ui.KeyEvent("pgup"))
+            app.handle_text(" ")
+            self.assertTrue(app.monitor_frozen)
+            app.handle_text(" ")
+            app.handle_text("c")
+            self.assertEqual(app.page, "chat")
+            app.config.values["MAX_NUM_SEQS"] = "2"
+            app.ensure_chat_slots()
+            self.assertEqual(len(app.chat_slots), 2)
+            app.chat_editing = False
+            app.chat_focus = 0
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.chat_focus, 1)
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.chat_focus, 0)
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.chat_focus, 1)
+            self.assertEqual(app.page, "chat")
+            app.handle_key(ui.KeyEvent("backtab"))
+            self.assertEqual(app.chat_focus, 0)
+            app.chat_block_cursors = {0: 0}
+            slot = app.chat_slots[0]
+            msg = data.ChatMessage(role="assistant", created_at=time.time())
+            msg.text = "answer <think>hidden thought</think>\n```python\nprint(1)\n```"
+            slot.messages.append(msg)
+            slot.render_cache.clear()
+            keys = slot.all_block_keys()
+            self.assertGreaterEqual(len(keys), 2)
+            app.handle_text("]")
+            app.handle_text(" ")
+            self.assertIn(keys[1], slot.expanded_blocks)
+            app.handle_text("a")
+            self.assertTrue(set(keys) <= slot.expanded_blocks)
+            app.handle_text("z")
+            self.assertFalse(slot.expanded_blocks)
+            with mock.patch.object(app, "stop_chat") as stop_mock:
+                app.handle_text("x")
+                stop_mock.assert_called_once_with(0)
+            app.handle_text("c")
+            self.assertEqual(slot.messages, [])
+            # Enter starts editing; Tab keeps switching slots instead of pages.
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertTrue(app.chat_editing)
+            app.handle_key(ui.KeyEvent("tab"))
+            self.assertEqual(app.page, "chat")
+            self.assertEqual(app.chat_focus, 1)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertFalse(app.chat_editing)
+            app.close()
+
+    def test_keyboard_message_modal_and_help_scroll(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home")
+            called: list[str] = []
+            app.open_message_modal(
+                "Choose",
+                ["Pick one"],
+                [("First", lambda: called.append("first")), ("Second", lambda: called.append("second"))],
+            )
+            self.assertEqual(app.modal["selected"], 0)
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.modal["selected"], 1)
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.modal["selected"], 0)
+            app.handle_key(ui.KeyEvent("end"))
+            self.assertEqual(app.modal["selected"], 1)
+            app.handle_key(ui.KeyEvent("home"))
+            app.handle_key(ui.KeyEvent("tab"))
+            self.assertEqual(app.modal["selected"], 1)
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertIsNone(app.modal)
+            self.assertEqual(called, ["second"])
+            # Digits activate a message button directly.
+            app.open_message_modal(
+                "Choose again",
+                ["Pick one"],
+                [("First", lambda: called.append("first2")), ("Second", lambda: called.append("second2"))],
+            )
+            app.handle_text("1")
+            self.assertEqual(called[-1], "first2")
+            # Help overlay scrolls with arrows, PgUp/PgDn, Home and End.
+            app.handle_text("?")
+            self.assertTrue(app.help_open)
+            app.help_scroll = 0
+            app.handle_key(ui.KeyEvent("down"))
+            self.assertEqual(app.help_scroll, 2)
+            app.handle_key(ui.KeyEvent("pgdn"))
+            self.assertEqual(app.help_scroll, 10)
+            app.handle_key(ui.KeyEvent("up"))
+            self.assertEqual(app.help_scroll, 8)
+            app.handle_key(ui.KeyEvent("pgup"))
+            self.assertEqual(app.help_scroll, 0)
+            app.handle_key(ui.KeyEvent("end"))
+            self.assertGreater(app.help_scroll, 0)
+            app.handle_key(ui.KeyEvent("home"))
+            self.assertEqual(app.help_scroll, 0)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertFalse(app.help_open)
+            app.close()
 
     def test_pty_interactive_console_mouse_language_and_clean_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

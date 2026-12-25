@@ -23,25 +23,34 @@ Launcher 控制台是全屏、支持鼠标的交互式 Launcher。它与经典�
 
 `--snapshot` 渲染一帧后退出，不需要 TTY，适合截图、冒烟测试和文档。其它参数包括
 `--root`、`--log-dir`、`--state-file`、`--profile-dir`、`--template-dir`、
-`--ui-state`、`--color auto|always|never` 和
-`--page home|models|profiles|topology|settings|monitor|chat`。环境变量覆盖：
-`LAUNCHER_UI_LANG=en|zh`、`LAUNCHER_UI_STATE=<json>`、
-`LAUNCHER_CONSOLE_PYTHON=<python>`、`LAUNCHER_CLASSIC=1`。
+`--ui-state`、`--color auto|always|never`、`--theme`（`aurora`、`mint`、`ember`、
+`nord`、`tokyo`、`gruvbox`、`rose`、`ocean`、`amber`）和
+`--page home|models|profiles|topology|settings|monitor|chat|instances|cache|update`。
+环境变量覆盖：`LAUNCHER_UI_LANG=en|zh`、`LAUNCHER_UI_STATE=<json>`、
+`LAUNCHER_CONSOLE_PYTHON=<python>`、`LAUNCHER_CLASSIC=1`、
+`LAUNCHER_INSTANCE_FILE=<json>`、`LAUNCHER_JIT_CACHE_DIR=<dir>`、
+`LAUNCHER_JIT_META_FILE=<json>`。
 
 控制台只使用 Python 标准库，项目 `.venv` 或系统 Python 3 都能运行；非 UTF-8 终端
 会回退到 ASCII 字符。终端至少需要 `72 × 18` 个字符单元格。
 
 ## 交互方式
 
-- **鼠标**：点击侧边栏页面、卡片、按钮、标签、列表行、筛选框和对话窗口；滚轮可滚动
-  列表、预览、监控样本、帮助与对话消息。双击模型目录直接使用、双击普通目录进入、
-  双击 Profile 直接应用。所有快捷键都有对应鼠标操作。
-- **键盘**：`1`–`7` 或 `Tab` / `Shift-Tab` 切换页面；`L` 中英文切换；`T` 切换配色
-  （`aurora`、`mint`、`ember`）；`?` 或 `F1` 打开帮助；`Ctrl+C` 随时退出；`Esc`
-  退出输入框或关闭弹窗；非输入状态下 `q` 退出。
+- **鼠标**：点击侧边栏页面、实例卡片、卡片、按钮、标签、列表行、筛选框和对话窗口；
+  滚轮可滚动列表、预览、监控样本、帮助、更新日志与对话消息。双击模型目录直接使用、
+  双击普通目录进入、双击 Profile 直接应用。
+- **纯键盘流程**：鼠标能做的每个操作都有纯键盘路径。`1`–`9` 打开前 9 页（首页、模型、
+  Profile、拓扑、设置、监控、对话、实例、JIT 缓存），`0` 打开更新页；`Tab` /
+  `Shift-Tab` 切页；`L` 中英文切换；`F2` 在全部 9 套配色主题间循环（非实例页也可按
+  `T`；实例页 `T`/`P` 为重启）；`F3`/`F4` 在任意页面切换当前实例；`?` 或 `F1`
+  打开帮助；`Ctrl+C` 随时退出；`Esc` 退出输入框或关闭弹窗；非输入状态下 `q` 退出。
+  列表行、标签和芯片用方向键/`PgUp`/`PgDn`/`Enter`，筛选框用 `/`，按钮用底部提示的
+  字母快捷键，弹窗用方向键/`Tab`/`Enter`/`Esc` 或数字键。
 - **编辑**：`Enter` 确认/发送；`Esc` 取消/退出输入；`Ctrl+U` 清空输入；对话中
   `Ctrl+J` 换行；所有输入框支持 UTF-8 中文和括号粘贴。
 - **弹窗**：输入、选项、确认、消息和启动日志弹窗都会压暗背景页面，鼠标与键盘均可操作。
+  消息弹窗可用 `←/→`/`Tab` 或数字 `1`–`9` 选按钮再按 `Enter`；确认弹窗支持
+  `Enter`/`Esc` 或 `y`/`n`。
 
 界面语言依次取已保存偏好、`LAUNCHER_UI_LANG`、系统 locale（`auto`）。语言、主题、
 思考链预览行数、对话偏好、最近模型目录和启动后自动打开对话等设置保存在
@@ -54,7 +63,8 @@ Launcher 控制台是全屏、支持鼠标的交互式 Launcher。它与经典�
 显示启动就绪状态、运行服务和启动按钮，并提供可点击的配置摘要（目标/草稿模型、
 Profile、拓扑、运行参数）。
 
-- `S` 启动服务，`X` 停止服务，`C` 打开对话，`M` 打开监控。
+- `S` 启动服务，`X` 停止服务，`C` 打开对话，`M` 打开监控，`V` 切换实时指标，
+  `R` 刷新 GPU。
 - 方向键移动当前选中按钮，`Enter` 或 `Space` 触发。
 - 服务正在运行时启动会先确认，然后在后台停止旧服务并启动新服务。
 - 启动在后台线程中执行 `launcher.sh --non-interactive`，日志弹窗实时显示输出。
@@ -73,6 +83,9 @@ Profile、拓扑、运行参数）。
   `~/models` / `workspace/models` 打开。
 - 支持面包屑、`Up`、`Home`、`Models root`、`Recent`、手动输入路径弹窗和实时筛选；
   `Target`/`Draft` 切换正在编辑的目标或草稿。
+- 键盘：`D` 切换目标/草稿，`U`/`Enter` 使用所选或当前目录，`B`/`←` 上一级，`H`
+  主目录，`G` 模型根目录，`R` 最近目录，`M` 手动路径，`C` 清除草稿模型，`/`
+  聚焦筛选，`X` 清空筛选。
 - 列出检测到 `config.json` 或 `.gguf` 的目录，并显示识别出的模型家族/量化；
   预览栏展示架构、原生上下文、检查点/GGUF 文件信息。
 - `Enter` 进入目录（详情按钮可应用模型）；工具栏 `Use this folder`、详情
@@ -87,18 +100,19 @@ Profile、拓扑、运行参数）。
 按当前模型家族和量化方式筛选路线 Profile。
 
 - 搜索筛选（`/` 或点击）、`M` 切换“仅看匹配”/全部配置、`↑↓` 选择、`Enter`
-  或双击应用、滚轮滚动预览。
+  或双击应用、滚轮或 `[` / `]` 滚动预览。
 - 显示路线字段、拓扑提示、匹配分数和当前激活状态。
 - `Save current as profile…` 会把当前配置以符合 schema 的 `.env` 保存到
-  `<profile-dir>/<family>/user/`（必需字段自动补安全默认值）并设为当前配置。
-  `Clear profile` 会移除 Profile 负责的字段，同时保留 Launcher 级设置和显式编辑的值。
+  `<profile-dir>/<family>/user/`（必需字段自动补安全默认值）并设为当前配置（`S`）；
+  `C` 清除 Profile 负责的字段同时保留 Launcher 级设置和显式编辑的值；`R` 刷新列表。
 
 ### 并行拓扑
 
 使用合并进来的 DP 布局能力选择 GPU 与并行方式。
 
-- 在 Compute GPUs 列表中勾选 GPU，或用 `M` 手动编辑 `GPU_DEVICES`；`R` 从
-  `nvidia-smi` 刷新。
+- 在 Compute GPUs 列表中用鼠标勾选 GPU；键盘用 `[` / `]` 移动 GPU 焦点、`G` 切换
+  当前 GPU；或用 `M` 手动编辑 `GPU_DEVICES`；`R` 从 `nvidia-smi` 刷新。焦点行与已选
+  GPU 使用不同高亮。
 - 选择 `DP`（所选 GPU 数的合法因数）以及匹配的 `TP × PP` 布局，始终强制
   `DP × TP × PP = 所选 GPU 数`。`D` 切换 DP，`P` 切换 TP/PP，方向键也可切换。
 - Rank 布局卡片输出与 `launcher.sh` 的 `format_tp_rank_groups` 相同的从 0 开始的
@@ -109,25 +123,40 @@ Profile、拓扑、运行参数）。
 
 ### 设置
 
-分类浏览、点击即编辑：
+分类浏览、点击即编辑；分类按功能 MECE 拆分，左侧一级菜单顶部新增模型专属分类：
 
-- **运行**：MODE、端口、对外模型名、服务范围、模型变体、量化方式、上下文、GPU 显存
-  比例、最大并发序列、最大批处理 token、长 prefill token 阈值，以及激活引导（开关、
-  向量文件/JSON、采集前缀）。
-- **KV 与投机解码**：KV 精度（含 `nvfp4`、`fp8_ds_mla`、`nvfp4_ds_mla`、TurboQuant
-  与 int4/int8 变体）、KV 容量/布局、解码上下文并行度、前缀缓存、消息类型
-  （`text-only` / `text+image`）、YaRN、投机方式（`none`/`mtp`/`dflash`/`dflash2`/
-  `dspark`）/token 数、草稿模型路径（打开草稿模型浏览器）、草稿采样方式、Qwen4
-  TP2×PP2 布局与 PP 层切分（校验合计 40）、循环式 Qwen4 及适配器、Qwen4 MoE
-  Top-K/校准、Muse 与 NemoChonk 并行层切分（校验合计 52 / 4 段合计 40）、
-  NemoChonk KV 显存预算、多模态处理器参数。
-- **对话与工具**：chat template 预设、reasoning 模式/解析器、自动工具选择、工具解析器、
-  prompt token 明细。
-- **服务**：启动超时、跳过 smoke 测试、eager/异步调度、超长上下文、Profile/模板目录、
-  磁盘 KV 缓存目录与 CPU 暂存字节数。
+- **模型专属**（左侧顶部，info 配色 + `◆` 标记）：只系于单一架构且不属于功能组的
+  选项，例如 Qwen4 循环/适配器/MoE Top-K/校准与 GGUF QSA/expert/文件选项。按所选
+  模型家族过滤；未选模型时只显示“请先选择模型”提示；所选架构没有独立专属项时提示其
+  模型专属设置仍保留在对应功能组中并以专属颜色高亮。
+- **运行**：MODE、端口、对外模型名、服务范围、vLLM 优化级别 `-O0`..`-O3`（或默认）、
+  prefill 调度间隔、注意力后端、模型变体、量化方式、上下文、GPU 显存比例、最大并发
+  序列、最大批处理 token、长 prefill 阈值、PLE 布局、Mamba 缓存模式、激活引导（开关/
+  向量文件/采集前缀）、消息类型（`text-only`/`text+image`）、YaRN、多模态处理器参数。
+- **KV**：KV 精度（含 `nvfp4`、`fp8_ds_mla`、`nvfp4_ds_mla`、TurboQuant 与
+  int4/int8 变体）、KV 容量/布局、解码上下文并行度 `DECODE_CONTEXT_PARALLEL_SIZE`
+  （仅支持的架构显示）、前缀缓存、混合 KV 管理切换、磁盘 KV 缓存目录与 CPU 暂存字节数。
+- **投机解码**：投机方式（`none`/`mtp`/`dflash`/`dflash2`/`dspark`）、token 数、
+  草稿模型路径（打开草稿浏览器）、草稿采样方式、草稿注意力后端/KV 精度、草稿 TP 大小、
+  本地 argmax 归约、逐请求投机指标。
+- **并行**：Qwen4 布局与 PP 层切分（校验合计 40）、Muse 布局与层切分（校验合计 52）、
+  NemoChonk 布局与层切分（校验 4 段合计 40）、自定义 all-reduce 模式/禁用、以及支持
+  架构的解码上下文并行。
+- **对话**：chat template 预设/文件、reasoning 模式/解析器、自动工具选择、工具调用
+  解析器/插件、严格工具调用、prompt token 明细、默认模板参数、多模态图片上限。
+- **服务**：启动超时、跳过 smoke 测试、eager/异步/CUDA 相关开关、超长上下文、日志
+  统计、API 允许来源、编译/附加配置 JSON、多模态限制 JSON、CUDA 设备顺序、Profile/
+  模板目录。
 - **外观**：语言、主题、思考链预览行数、自动匹配配置、启动后自动打开对话、实时指标
   （`DISABLE_LOG_STATS`）。
-- **全部参数**：列出当前状态/Profile 中的所有键，布尔项直接切换，其余按文本编辑。
+- **高级（全部参数）**：列出当前状态/Profile 中的所有键，布尔项直接切换，其余按文本编辑。
+
+属于 KV、并行等功能组的模型专属设置（例如 KV 中的 `NEMO_KV_GPU_MIB`、并行中的
+`QWEN4_PARALLEL`/`MUSE_PARALLEL`）留在原分类中，排序到最前，并使用相同的专属底色、
+`◆ 模型` 徽标和前导标记；当前模型家族不支持的字段直接隐藏而不是禁用展示。
+
+键盘：`↑↓`/`PgUp`/`PgDn` 移动字段，`←→` 切换分类，`Enter` 或 `Space` 编辑，
+滚轮滚动；左侧一级菜单中有模型专属字段的功能组会显示 `◆`。
 - 开关立即生效；选项弹出窗口（带“自定义…”可输入自由值）；整数/小数输入会先校验；
   每次修改立即写入共享的 Launcher 状态文件；路径通过参数/环境变量传给启动流程，
   其它启动器参数（包括状态/Profile 中出现的 `ACTIVATION_STEERING_*`、`QWEN4_*`
@@ -140,8 +169,8 @@ Profile、拓扑、运行参数）。
 
 - 路线标签、大号解码/预填充数字、状态脉冲、请求/KV/前缀/延迟指标、60 秒
   prefill/decode sparkline、KV/前缀进度条、最新优先的速度样本和引擎/日志详情。
-- `←`/`→` 切换路线，`Space`/`F` 冻结/继续，`R` 刷新，支持点击和滚轮。冻结时保留
-  最后画面并暂停轮询。
+- `←`/`→` 切换路线，`Space`/`F` 冻结/继续，`R` 刷新，`↑↓`/`PgUp`/`PgDn` 滚动
+  最近样本，`C` 打开对话；支持点击和滚轮。冻结时保留最后画面并暂停轮询。
 - 指标缺失时显示 `METRICS OFF` / `STATS OFF` 提示，并在可用时回退到日志统计；
   `--monitor` 和 `--monitor-once` 保持兼容。
 
@@ -159,9 +188,11 @@ Profile、拓扑、运行参数）。
   顶部条也有清空、全部展开、全部收起）。
 - 请求使用 OpenAI 兼容的 `POST /v1/chat/completions` 流式接口
   （`stream: true`、`stream_options.include_usage=true`），model 字段使用
-  `SERVED_NAME`/路线显示名。`Enter` 发送，`Ctrl+J` 换行，`Tab`/`Shift-Tab` 切换窗口，
-  `PgUp/PgDn` 或滚轮滚动，`Esc` 退出输入，`C` 清空当前窗口，`A`/`Z` 展开/收起全部
-  可折叠块。
+  `SERVED_NAME`/路线显示名。`Enter` 聚焦/发送，`Ctrl+J` 换行，`Tab`/`Shift-Tab`
+  或 `←`/`→` 切换窗口（编辑中 Tab 切到下一个输入框，非编辑时切当前窗口），
+  `↑↓`/`PgUp/PgDn` 或滚轮滚动，`Esc` 退出输入，`X` 停止生成，`C` 清空当前窗口，
+  `A`/`Z` 展开/收起全部可折叠块；`[` / `]` 在可折叠块间移动焦点，`Space` 或 `E`
+  展开/折叠当前块，焦点块会高亮并在右侧显示 `▸`。
 - **思考链**：`reasoning_content` / `reasoning` 增量和正文中的 `<think>…</think>`
   以折叠块显示，默认只展示前 N 行（`外观 → 思考链默认预览行数`，默认 4 行），并提示
   `… 还有 K 行`；点击标题或预览即可展开/收起全部内容。
@@ -171,6 +202,55 @@ Profile、拓扑、运行参数）。
 - 速度数据：服务总体来自 `/metrics`，每个窗口来自流式 token 统计（服务端返回
   usage 时使用 usage）。需要用控制台默认开启的实时指标启动服务，顶部服务速度才有值。
 - 监控发现运行中的服务及端口后对话即可用；没有服务时页面提供返回首页的按钮。
+- 多实例时监控与对话顶部会出现实例选择条；点击标签或按 `F3`/`F4` 切换当前实例，
+  监控/对话始终跟随当前实例。
+
+### 实例
+
+同机多实例管理器，可在 6 卡机器上例如 2 卡跑 Qwen4、2 卡跑 Muse。
+
+- 左侧栏底部始终显示实例列表（运行/停止状态点、端口、GPU、模型），点击切换当前
+  实例，`+` 新建；底部芯片进入 JIT 缓存/更新页。任意页面可用 `F3`/`F4` 循环切换。
+- 每个实例拥有独立状态/日志目录 `<log-dir>/instances/<id>/`，元数据保存在控制台 UI
+  状态同目录的 `launcher-instances.json`（可用 `LAUNCHER_INSTANCE_FILE` 覆盖）。
+  `main` 主实例继续使用共享 `start-manager.state`，且不可删除。
+- 页面展示实例列表、网关/API 卡片（对外模型名、端口、范围、本地/局域网 OpenAI 端点、
+  健康状态、PID、GPU 与可直接执行的 `curl` 示例）以及显存/内存分布（每卡
+  used/total/利用率与所属实例、主机内存、显存预算、已配置 KV、进程 RSS、磁盘 KV CPU
+  暂存）。
+- 键盘：`↑↓`/`←→` 切换当前实例，`N` 新建（克隆当前配置并自动分配空闲端口/GPU），
+  `R` 重命名，`D` 删除（确认），`S` 启动，`X` 停止，`T`/`P` 重启，`F` 刷新，`C`
+  对话，`M` 监控。
+- 新建时自动克隆当前模型/Profile/设置；启动前会检查与运行中/启动中实例的端口和 GPU
+  冲突；启动成功后自动绑定 JIT 缓存。
+
+### JIT 缓存
+
+按 SHA 管理 JIT 缓存：
+
+- 扫描 `.cache/vllm-docker-*`、`torchinductor-cache` 与 `triton-cache`（或
+  `LAUNCHER_JIT_CACHE_DIR`），记录 SHA、大小、文件数、各组件大小、路径、模型/Profile
+  与时间戳；元数据存于 UI 状态同目录的 `jit-caches.json`（可按 `LAUNCHER_JIT_META_FILE`
+  覆盖）。
+- 点击行或 `↑↓`/`PgUp`/`PgDn` 查看详情；`Enter`/双击或 `U` 复用已绑定配置（恢复
+  完整启动快照，包括模型/Profile/拓扑/端口/设置）；`B` 把当前配置绑定到所选缓存；
+  `D`/`X` 确认后删除单个缓存包；`C` 确认后一键清空；`R` 重新扫描。成功启动后也会
+  自动绑定启动配置（见“缓存绑定到上次启动配置”）。
+- 空目录不会当作缓存包；删除范围限制在管理的缓存根目录内。
+
+### 更新（运行时更新）
+
+在 TUI 内运行 `./update.sh`：
+
+- 异步执行 `./update.sh --check --json` 检查本地/远程版本与 Git 状态，显示分支/提交/
+  脏状态/upstream/落后提交数、可用更新或错误。
+- `C` 检查，`U` 确认后更新，`B` 确认后更新并构建（`--build`），`R` 触发构建，
+  `PgUp`/`PgDn` 或滚轮滚动实时日志。日志卡片按错误/警告着色并在运行中显示 spinner，
+  完成后 toast 报告成功/失败。
+- `./update.sh` 支持 `--check`、`--json`、`--yes`/`-y`、`--build`、`--no-build`、
+  `--help`，保留本地缓存/日志/虚拟环境/`profiles/local`；归档安装通过
+  `REMOTE_RELEASE_API`（支持 `file://`，便于离线测试）探测 Release；无更新时
+  `--build` 直接重建当前目录；非交互提示默认接受，除非指定 `--yes`/`--no-build`。
 
 ## 状态、启动与安全
 
@@ -183,6 +263,8 @@ Profile、拓扑、运行参数）。
 - 路径（`MODEL_DIR`、`PROFILE_DIR`、`TEMPLATE_DIR`、`LOG_DIR`、`STATE_FILE`、
   `RUNTIME_ROOT`）通过命令行/环境变量传递，不通过 `--set`。
 - 本地状态和日志保持原有位置，控制台不需要向 git 添加任何生成文件。
+- 控制台专用元数据（`launcher-instances.json`、`jit-caches.json` 与实例状态/日志
+  目录）位于 UI 状态/日志目录下，不纳入 git。
 
 ## 验证
 
@@ -196,10 +278,12 @@ bash tools/validate_profiles.sh
 ```
 
 控制台测试覆盖：UI 基础能力（宽字符、输入解析、鼠标/滚轮/粘贴、文本编辑、颜色）、
-状态/Profile/模型/拓扑辅助函数、对话 SSE 解析与取消/错误处理、思考链/代码/HTML
-折叠渲染、中英文页面快照、模型/Profile/设置/拓扑的鼠标与弹窗流程、假 vLLM 服务下的
-实时监控与并发对话、后台启动成功/失败，以及 PTY 下的鼠标导航、语言切换、帮助和
-Ctrl+C 干净退出。
+9 套完整配色主题、状态/Profile/模型/拓扑辅助函数、对话 SSE 解析与取消/错误处理、
+思考链/代码/HTML 折叠渲染、中英文页面快照、模型/Profile/设置/拓扑的鼠标与弹窗流程、
+模型专属设置过滤与着色、多实例创建/端口/切换/生命周期、JIT 缓存绑定/复用/删除/清空、
+update.sh 检查 JSON 与 UpdateManager 流式日志、纯键盘流程（含折叠块、消息弹窗导航与
+实例切换）、假 vLLM 服务下的实时监控与并发对话、后台启动成功/失败，以及 PTY 下的
+鼠标导航、语言切换、帮助和 Ctrl+C 干净退出。
 
 ## 相关文档
 

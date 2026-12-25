@@ -268,11 +268,13 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 
 Interactive TTY runs now open the mouse-aware bilingual **Launcher console** by
 default: model and route-profile browsers, DP/TP/PP topology picker, live
-monitor, and concurrent chat windows. The console launches services with live
-metrics enabled (`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in
-Appearance for benchmark-matched runs. Use `./launcher.sh --classic` for the
-numbered classic menu below, or `./launcher.sh --console` to force the console
-from scripts.
+monitor, concurrent chat windows, multi-instance management with per-instance
+gateways/VRAM breakdown, JIT cache management (delete/clear/bind/reuse by SHA),
+in-console runtime updates, nine color themes, and complete keyboard-only
+navigation. The console launches services with live metrics enabled
+(`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in Appearance for
+benchmark-matched runs. Use `./launcher.sh --classic` for the numbered classic
+menu below, or `./launcher.sh --console` to force the console from scripts.
 
 [Launcher console](docs/launcher-console.md) · [Classic interactive guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md) · [CLI monitor](docs/launcher-monitor.md)
 
@@ -296,7 +298,7 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### Update
 
-`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`. Run `./build.sh --with-nemochonk` after updating when NemoChonk is needed. Pull the matching GHCR image again when using GHCR.
+`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`. `./update.sh --check [--json]` reports local/remote versions and Git state without updating; `--yes`, `--build`, `--no-build` and `--help` support non-interactive use, and the console Update page runs the same flow with streamed logs. Run `./build.sh --with-nemochonk` after updating when NemoChonk is needed. Pull the matching GHCR image again when using GHCR.
 
 ## 🧭 Profiles
 

@@ -134,6 +134,57 @@ class RenderMixin:
             cv.add_hit(x, y, w, 1, action)
         return w
 
+    def _button_flow(
+        self,
+        cv: ui.Canvas,
+        x: int,
+        y: int,
+        max_w: int,
+        items: list[tuple[str, object | None, dict[str, Any]]],
+    ) -> int:
+        cx = x
+        limit = x + max_w
+        for label, action, opts in items:
+            avail = limit - cx
+            if avail < 6:
+                break
+            est = ui.display_width(f"[ {label} ]")
+            if est <= avail:
+                width = self._button(cv, cx, y, label, action, **opts)
+            else:
+                width = self._button(cv, cx, y, label, action, max_width=avail, **opts)
+                cx += width + 1
+                break
+            cx += width + 1
+        return cx
+
+    def _meter(
+        self,
+        cv: ui.Canvas,
+        x: int,
+        y: int,
+        width: int,
+        fraction: float,
+        *,
+        bg: str,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> None:
+        theme = self.theme
+        cv.bar(
+            x,
+            y,
+            max(1, width),
+            max(0.0, min(1.0, fraction)),
+            bg=bg,
+            glyphs=self.glyphs,
+            start=start or theme.accent2,
+            end=end or theme.accent,
+            empty=theme.faint,
+            t=self.t,
+            shimmer=False,
+        )
+
     def _route_status(self, route: Any | None) -> tuple[str, str]:
         return self.route_status_label(route)
 
@@ -221,6 +272,9 @@ class RenderMixin:
             if vx + 14 < width - 28:
                 cv.put_text(vx, 0, f"v{version}", fg=theme.faint, bg=theme.bg, max_width=max(4, width - vx - 26))
         controls: list[tuple[str, ui.Style, object | None]] = []
+        active_record = self.instances.active()
+        inst_text = f"[ ◆ {ui.clip_text(self.instance_display_name(active_record), 12, ellipsis=self.glyphs.ellipsis)} ]" if self.glyphs.unicode else f"[ <> {ui.clip_text(self.instance_display_name(active_record), 12, ellipsis=self.glyphs.ellipsis)} ]"
+        controls.append((inst_text, ui.Style(fg=theme.info, bg=theme.panel_alt, bold=True), ("nav", "instances")))
         route = self.active_route()
         if route is not None:
             label, color = self._route_status(route)
@@ -271,16 +325,21 @@ class RenderMixin:
             hint = self.tr("footer_editing")
         elif self.page == "profiles" and self.profile_filter_focus:
             hint = self.tr("footer_editing")
+        elif self.page == "chat":
+            hint = self.tr("footer_chat_idle")
         else:
             hint = self.tr(
                 {
                     "home": "footer_home",
-                    "models": "footer_list",
+                    "models": "footer_models",
                     "profiles": "footer_profiles",
                     "topology": "footer_topology",
                     "settings": "footer_settings",
                     "monitor": "footer_monitor",
-                    "chat": "footer_nav",
+                    "chat": "footer_chat_idle",
+                    "instances": "footer_instances",
+                    "cache": "footer_cache",
+                    "update": "footer_update",
                 }.get(self.page, "footer_nav")
             )
         right = "VLLM 2080 Ti Launcher"
@@ -316,11 +375,16 @@ class RenderMixin:
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
+            ("instances", "nav_instances"),
+            ("cache", "nav_cache"),
+            ("update", "nav_update"),
         ]
         compact = ih < 20
         row_h = 1 if compact else 2
+        extra_row_h = 2 if ih >= 28 else 1
         y_cursor = iy
         for idx, (page_id, label_key) in enumerate(pages):
+            current_row_h = row_h if idx < 7 else extra_row_h
             selected = self.page == page_id and not self.help_open
             row_y = y_cursor
             if selected:
@@ -337,43 +401,107 @@ class RenderMixin:
                 bold=selected,
                 max_width=iw - 2,
             )
-            cv.add_hit(x + 1, row_y, w - 2, row_h, ("nav", page_id))
-            y_cursor += row_h
+            cv.add_hit(x + 1, row_y, w - 2, current_row_h, ("nav", page_id))
+            y_cursor += current_row_h
         info_y = y_cursor + 1
         bottom = y + h - 2
         if info_y >= bottom:
             return
         cv.put_text(ix, info_y, self.glyphs.h * (iw - 1), fg=theme.line, bg=theme.panel, max_width=iw - 1)
         info_y += 1
-        lines: list[tuple[str, ui.Style]] = []
-        route = self.active_route()
-        label, color = self._route_status(route)
-        dot = self.glyphs.bullet if route is not None else self.glyphs.hollow
-        lines.append((f"{dot} {label}", ui.Style(fg=color, bg=theme.panel, bold=True)))
-        model = self.config.get("MODEL_DIR", "")
-        if model:
-            lines.append((f"◆ {Path(model).name}", ui.Style(fg=theme.ink_soft, bg=theme.panel)))
-            family = self.config.get("MODEL_FAMILY", "")
-            quant = self.config.get("QUANTIZATION", "")
-            detail = " · ".join(x for x in (family, quant) if x)
-            if detail:
-                lines.append((detail, ui.Style(fg=theme.muted, bg=theme.panel)))
-        else:
-            lines.append((self.tr("model_missing"), ui.Style(fg=theme.warn, bg=theme.panel)))
-        if self.config.profile:
-            lines.append((f"◇ {self.config.profile}", ui.Style(fg=theme.muted, bg=theme.panel)))
-        lines.append((self.topology_summary(), ui.Style(fg=theme.info, bg=theme.panel)))
-        metrics_text = self.tr("chat_live_on" if self.ui_state.live_metrics else "chat_live_off")
-        lines.append((metrics_text, ui.Style(fg=theme.ok if self.ui_state.live_metrics else theme.warn, bg=theme.panel)))
-        for text, style in lines:
-            if info_y > bottom:
-                break
-            wrapped = ui.wrap_text(text, max(4, iw - 2))
-            for wline in wrapped[:2]:
-                if info_y > bottom:
+        # Instances panel (click opens the selected instance's detail page)
+        if info_y > bottom:
+            return
+        infos_by_id = {item["record"].id: item for item in self.instance_infos()}
+        header = self.tr("instances_section").upper()
+        cv.put_text(ix, info_y, ui.clip_text(header, max(4, iw - 4), ellipsis=self.glyphs.ellipsis), fg=theme.accent_text, bg=theme.panel, bold=True, max_width=max(4, iw - 4))
+        cv.add_hit(x + 1, info_y, max(1, iw - 4), 1, ("nav", "instances"))
+        plus = "+"
+        cv.put_text(ix + iw - 1, info_y, plus, fg=theme.accent_text, bg=theme.accent_tint, bold=True, max_width=1)
+        cv.add_hit(ix + iw - 1, info_y, 1, 1, ("instance_new",))
+        info_y += 1
+        tools_y = bottom
+        list_rows = max(0, tools_y - info_y)
+        records = self.instances.list()
+        if list_rows > 0 and records:
+            two_line = list_rows >= len(records) * 2 and h >= 30
+            row_h_inst = 2 if two_line else 1
+            max_entries = max(1, list_rows // row_h_inst)
+            for record in records[:max_entries]:
+                if info_y + row_h_inst > tools_y:
                     break
-                cv.put_text(ix, info_y, wline, fg=style.fg, bg=style.bg, bold=style.bold, max_width=iw - 2)
-                info_y += 1
+                info = infos_by_id.get(record.id, {})
+                active = record.id == self.active_instance_id
+                running = bool(info.get("running") or info.get("launching"))
+                bg = theme.accent_tint if active else theme.panel
+                cv.fill(ix - 1, info_y, iw + 1, row_h_inst, bg=bg)
+                if active:
+                    cv.put_text(ix - 1, info_y, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+                dot = (self.glyphs.bullet if running else self.glyphs.hollow) if self.glyphs.unicode else ("*" if running else "o")
+                dot_color = theme.ok if running else theme.muted
+                name = self.instance_display_name(record)
+                port = info.get("port", "")
+                port_text = f":{port}" if port else ""
+                avail = max(4, iw - 3)
+                line = f"{dot} {name}"
+                cv.put_text(ix, info_y, ui.clip_text(line, avail, ellipsis=self.glyphs.ellipsis), fg=theme.accent_text if active else (dot_color if running else theme.ink_soft), bg=bg, bold=active, max_width=max(4, avail - ui.display_width(port_text) - 1))
+                if port_text:
+                    cv.put_text(ix + iw - len(port_text), info_y, port_text, fg=theme.muted, bg=bg, max_width=len(port_text))
+                if two_line:
+                    gpus = info.get("gpus") or []
+                    gpu_text = "GPU " + (data.format_devices(gpus) if gpus else "-")
+                    model_text = info.get("model_name", "")
+                    sub = f"{gpu_text} · {model_text}"
+                    cv.put_text(ix + 1, info_y + 1, ui.clip_text(sub, max(4, iw - 2), ellipsis=self.glyphs.ellipsis), fg=theme.faint if not active else theme.muted, bg=bg, max_width=max(4, iw - 2))
+                cv.add_hit(x + 1, info_y, w - 2, row_h_inst, ("instance_open", record.id))
+                info_y += row_h_inst
+        # Tools row at the bottom: Cache / Update (8/9/0 shortcuts also work)
+        if tools_y >= info_y:
+            labels = [
+                ("cache", self.tr("nav_cache"), theme.info, ("nav", "cache")),
+                ("update", self.tr("nav_update"), theme.warn, ("nav", "update")),
+            ]
+            cx = ix
+            for _id, label, color, action in labels:
+                chip = ui.clip_text(label, max(2, iw - 1), ellipsis=self.glyphs.ellipsis)
+                cw = ui.display_width(chip)
+                if cx + cw > ix + iw:
+                    break
+                self._chip(cv, cx, tools_y, chip, action, color=color, bg=theme.panel_alt)
+                cx += cw + 1
+
+    def draw_instance_bar(self, cv: ui.Canvas, x: int, y: int, w: int) -> bool:
+        records = self.instances.list()
+        if len(records) <= 1 or w < 20:
+            return False
+        theme = self.theme
+        cv.fill(x, y, w, 1, bg=theme.panel_alt)
+        cx = x
+        label = self.tr("instances_selector")
+        used = cv.put_text(cx, y, label, fg=theme.muted, bg=theme.panel_alt, bold=True, max_width=w)
+        cx += used + 1
+        infos = {item["record"].id: item for item in self.instance_infos()}
+        for record in records:
+            info = infos.get(record.id, {})
+            active = record.id == self.active_instance_id
+            running = bool(info.get("running") or info.get("launching"))
+            dot = self.glyphs.bullet if running else self.glyphs.hollow
+            text = f" {dot} {self.instance_display_name(record)} :{info.get('port', '?')} "
+            chip_w = ui.display_width(text)
+            if cx + chip_w > x + w:
+                break
+            self._chip(
+                cv,
+                cx,
+                y,
+                text,
+                ("instance_select", record.id),
+                selected=active,
+                color=theme.accent_text if active else (theme.ok if running else theme.ink_soft),
+                bg=theme.accent_tint if active else theme.panel_alt,
+            )
+            cx += chip_w + 1
+        return True
 
     def draw_compact_tabs(self, cv: ui.Canvas, x: int, y: int, w: int) -> None:
         theme = self.theme
@@ -385,6 +513,9 @@ class RenderMixin:
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
+            ("instances", "nav_instances"),
+            ("cache", "nav_cache"),
+            ("update", "nav_update"),
         ]
         cx = x
         for idx, (page_id, label_key) in enumerate(css):
@@ -440,6 +571,11 @@ class RenderMixin:
     # ------------------------------------------------------------------
 
     def draw_page(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        if self.page in {"monitor", "chat"} and len(self.instances.list()) > 1 and self.draw_instance_bar(cv, x, y, w):
+            y += 1
+            h -= 1
+            if h <= 2:
+                return
         if self.page == "home":
             self.draw_home(cv, x, y, w, h)
         elif self.page == "models":
@@ -454,6 +590,12 @@ class RenderMixin:
             self.draw_monitor(cv, x, y, w, h)
         elif self.page == "chat":
             self.draw_chat(cv, x, y, w, h)
+        elif self.page == "instances":
+            self.draw_instances(cv, x, y, w, h)
+        elif self.page == "cache":
+            self.draw_cache(cv, x, y, w, h)
+        elif self.page == "update":
+            self.draw_update(cv, x, y, w, h)
 
     def draw_help(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
         theme = self.theme
@@ -495,13 +637,17 @@ class RenderMixin:
             "help_key_lists",
             "help_key_chat",
             "help_key_fold",
+            "help_key_tools",
         ):
             add_bullet(key)
         add_heading("help_sources")
         for key in (
+            "help_key_tools",
             "help_source_monitor",
             "help_source_browser",
             "help_source_state",
+            "help_source_update",
+            "help_source_cache",
             "help_source_lang",
         ):
             add_bullet(key)
@@ -1428,15 +1574,22 @@ class RenderMixin:
             else:
                 check = self.glyphs.check if self.glyphs.unicode else "x"
                 empty = " "
-                for idx, gpu in enumerate(self.gpus):
-                    if idx >= gh:
-                        break
-                    yrow = gy + idx
+                focus_idx = max(0, min(len(self.gpus) - 1, int(getattr(self, "topo_gpu_focus", 0) or 0)))
+                visible_gpu_rows = max(1, gh)
+                gpu_start = 0
+                if len(self.gpus) > visible_gpu_rows:
+                    gpu_start = max(0, min(len(self.gpus) - visible_gpu_rows, focus_idx - visible_gpu_rows // 2))
+                for pos, idx in enumerate(range(gpu_start, min(len(self.gpus), gpu_start + visible_gpu_rows))):
+                    gpu = self.gpus[idx]
+                    yrow = gy + pos
                     selected = gpu.index in self.selected_gpus
-                    bg = theme.accent_tint if selected else theme.panel
+                    focused = idx == focus_idx
+                    bg = theme.accent_tint if selected else (theme.panel_high if focused else theme.panel)
                     cv.fill(gx, yrow, gw, 1, bg=bg)
                     if selected:
                         cv.put_text(gx, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+                    elif focused:
+                        cv.put_text(gx, yrow, "▸" if self.glyphs.unicode else ">", fg=theme.info, bg=bg, bold=True)
                     mark = check if selected else empty
                     cv.put_text(gx + 2, yrow, f"[{mark}]", fg=theme.ok if selected else theme.muted, bg=bg, bold=selected)
                     label = f"GPU {gpu.index}  {gpu.name}"
@@ -1448,7 +1601,8 @@ class RenderMixin:
                     avail = gw - 9 - (mem_w + 1 if show_mem else 0)
                     if show_mem:
                         cv.put_text(gx + gw - mem_w, yrow, mem, fg=theme.muted, bg=bg, max_width=mem_w)
-                    cv.put_text(gx + 7, yrow, ui.clip_text(label, max(6, avail), ellipsis=self.glyphs.ellipsis), fg=theme.ink if selected else theme.ink_soft, bg=bg, bold=selected, max_width=max(6, avail))
+                    label_fg = theme.accent_text if selected else (theme.info if focused else theme.ink_soft)
+                    cv.put_text(gx + 7, yrow, ui.clip_text(label, max(6, avail), ellipsis=self.glyphs.ellipsis), fg=label_fg, bg=bg, bold=selected or focused, max_width=max(6, avail))
                     cv.add_hit(gx, yrow, gw, 1, ("topo_gpu", gpu.index))
         if right_w < 24:
             return
@@ -1558,42 +1712,93 @@ class RenderMixin:
         self._clamp_settings()
         cats = self.settings_categories()
         fields = self.settings_fields()
+        family = self.config.effective_family()
+        model_color = theme.info
+        model_tint = ui.mix_hex(theme.panel, model_color, 0.10)
+        model_selected_tint = ui.mix_hex(theme.accent_tint, model_color, 0.30)
+        cat_has_model_fields: dict[str, bool] = {}
+        for spec in data.FIELD_SPECS:
+            if spec.category == "model" or not data.is_model_specific_key(spec.key):
+                continue
+            if data.field_supported_for_family(spec.key, family):
+                cat_has_model_fields[spec.category] = True
         if w < 60:
             cat_w = 0
         else:
-            cat_w = 24 if w >= 80 else 20
+            cat_w = 26 if w >= 80 else 21
         field_x = x + cat_w + (1 if cat_w else 0)
         field_w = w - cat_w - (1 if cat_w else 0)
         if cat_w:
             self._card(cv, x, y, cat_w, h, title=t("nav_settings"), bg=theme.panel, border=theme.edge)
             cx, cy, cw, ch = cv.content_rect(x, y, cat_w, h)
             if cw >= 6 and ch >= 1:
-                row_h = 2 if ch >= 14 else 1
+                row_h = 2 if ch >= len(cats) * 2 else 1
                 for idx, category in enumerate(cats):
                     if idx * row_h >= ch:
                         break
                     yrow = cy + idx * row_h
                     selected = idx == self.settings_cat
-                    bg = theme.accent_tint if selected else theme.panel
+                    is_model_cat = category == "model"
+                    if is_model_cat:
+                        bg = model_selected_tint if selected else model_tint
+                    else:
+                        bg = theme.accent_tint if selected else theme.panel
                     cv.fill(cx - 1, yrow, cw + 1, 1, bg=bg)
                     if selected:
-                        cv.put_text(cx - 1, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+                        cv.put_text(cx - 1, yrow, "▌" if self.glyphs.unicode else "|", fg=model_color if is_model_cat else theme.accent, bg=bg)
                     label = t(f"settings_cat_{category}")
-                    cv.put_text(cx, yrow, ui.clip_text(label, cw - 2, ellipsis=self.glyphs.ellipsis), fg=theme.accent_text if selected else theme.ink_soft, bg=bg, bold=selected, max_width=cw - 2)
+                    fg = model_color if is_model_cat else (theme.accent_text if selected else theme.ink_soft)
+                    prefix = "◆ " if is_model_cat and self.glyphs.unicode else ("* " if is_model_cat else "")
+                    badge_w = 0
+                    if not is_model_cat and cat_has_model_fields.get(category) and row_h == 2 and cw >= 16:
+                        badge = "◆" if self.glyphs.unicode else "*"
+                        badge_w = ui.display_width(badge) + 1
+                        cv.put_text(cx + cw - badge_w, yrow, badge, fg=model_color, bg=bg, bold=True, max_width=badge_w)
+                    text_w = max(2, cw - 1 - badge_w)
+                    cv.put_text(cx, yrow, ui.clip_text(prefix + label, text_w, ellipsis=self.glyphs.ellipsis), fg=fg, bg=bg, bold=selected or is_model_cat, max_width=text_w)
                     cv.add_hit(x + 1, yrow, cat_w - 2, row_h, ("settings_cat", idx))
         cat_name = cats[self.settings_cat] if 0 <= self.settings_cat < len(cats) else "runtime"
-        subtitle = t("settings_advanced_hint") if cat_name == "advanced" else t("settings_subtitle")
+        model_locked = cat_name == "model" and not family
+        if cat_name == "model":
+            subtitle = t("settings_model_locked") if model_locked else t("settings_model_fields", family=data.family_label(family))
+        elif cat_name == "advanced":
+            subtitle = t("settings_advanced_hint")
+        else:
+            subtitle = t("settings_subtitle")
         self._card(cv, field_x, y, field_w, h, title=t("settings_title"), subtitle=subtitle, bg=theme.panel, border=theme.edge, accent_top=True)
         fx, fy, fw, fh = cv.content_rect(field_x, y, field_w, h)
         if fw < 8 or fh < 2:
             return
-        hint = t("settings_field_hint") if cat_name != "advanced" else t("settings_advanced_hint")
+        if cat_name == "model":
+            hint = t("settings_model_hint") if model_locked else t("settings_model_fields", family=data.family_label(family))
+        elif cat_name == "advanced":
+            hint = t("settings_advanced_hint")
+        else:
+            hint = t("settings_field_hint")
         cv.put_text(fx, fy, ui.clip_text(hint, fw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=fw)
         fields_y = fy + 1
         fields_h = fh - 1
+        if model_locked:
+            box_bg = model_tint
+            box_h = min(fields_h, 5)
+            cv.fill(fx, fields_y, fw, box_h, bg=box_bg)
+            lock_glyph = "◆" if self.glyphs.unicode else "*"
+            cv.put_text(fx + 1, fields_y + 1, f"{lock_glyph} {t('settings_model_locked')}", fg=model_color, bg=box_bg, bold=True, max_width=fw - 2)
+            for i, line in enumerate(ui.wrap_text(t("settings_model_hint"), max(8, fw - 4))[: max(0, box_h - 2)]):
+                cv.put_text(fx + 2, fields_y + 2 + i, ui.clip_text(line, fw - 3, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=box_bg, max_width=fw - 3)
+            return
         row_h = 2
         visible_fields = max(1, fields_h // row_h)
         if not fields:
+            if cat_name == "model" and family:
+                box_bg = model_tint
+                box_h = min(fields_h, 4)
+                cv.fill(fx, fields_y, fw, box_h, bg=box_bg)
+                lock_glyph = "◆" if self.glyphs.unicode else "*"
+                cv.put_text(fx + 1, fields_y, f"{lock_glyph} {t('settings_model_fields', family=data.family_label(family))}", fg=model_color, bg=box_bg, bold=True, max_width=fw - 2)
+                for i, line in enumerate(ui.wrap_text(t("settings_model_hint"), max(8, fw - 4))[: max(0, box_h - 1)]):
+                    cv.put_text(fx + 2, fields_y + 1 + i, ui.clip_text(line, fw - 3, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=box_bg, max_width=fw - 3)
+                return
             cv.put_text(fx + 1, fields_y, t("no_matches"), fg=theme.muted, bg=theme.panel)
             return
         if self.settings_field < self.settings_scroll:
@@ -1611,12 +1816,26 @@ class RenderMixin:
             spec = fields[idx]
             yrow = fields_y + row * row_h
             selected = idx == self.settings_field
-            bg = theme.accent_tint if selected else theme.panel
+            model_specific = data.is_model_specific_key(spec.key)
+            if model_specific:
+                bg = model_selected_tint if selected else model_tint
+            else:
+                bg = theme.accent_tint if selected else theme.panel
             cv.fill(fx, yrow, content_w, row_h, bg=bg)
             if selected:
-                cv.put_text(fx, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+                cv.put_text(fx, yrow, "▌" if self.glyphs.unicode else "|", fg=model_color if model_specific else theme.accent, bg=bg)
             label = self.field_label(spec)
-            cv.put_text(fx + 2, yrow, ui.clip_text(label, content_w - 3, ellipsis=self.glyphs.ellipsis), fg=theme.accent_text if selected else theme.ink, bg=bg, bold=selected, max_width=content_w - 3)
+            badge_w = 0
+            badge_text = t("settings_model_badge")
+            if model_specific and content_w >= 24:
+                badge = f"{'◆' if self.glyphs.unicode else '*'} {badge_text}"
+                badge_w = min(ui.display_width(badge), content_w // 2)
+                cv.put_text(fx + content_w - badge_w, yrow, ui.clip_text(badge, badge_w, ellipsis=self.glyphs.ellipsis), fg=model_color, bg=bg, bold=True, max_width=badge_w)
+                badge_w += 1
+            prefix = "◆ " if model_specific and self.glyphs.unicode else ("* " if model_specific else "")
+            label_fg = model_color if model_specific else (theme.accent_text if selected else theme.ink)
+            label_max = max(3, content_w - 3 - badge_w)
+            cv.put_text(fx + 2, yrow, ui.clip_text(prefix + label, label_max, ellipsis=self.glyphs.ellipsis), fg=label_fg, bg=bg, bold=selected or model_specific, max_width=label_max)
             value_text, kind = self.field_display_value(spec)
             if kind == "on":
                 vfg = theme.ok
@@ -1624,6 +1843,8 @@ class RenderMixin:
                 vfg = theme.muted
             elif kind == "empty":
                 vfg = theme.faint
+            elif model_specific:
+                vfg = model_color
             else:
                 vfg = theme.ink_soft
             display = value_text
@@ -1636,7 +1857,7 @@ class RenderMixin:
                 display = value_text
             if kind == "empty":
                 display = f"({value_text})"
-            cv.put_text(fx + 3, yrow + 1, ui.clip_text(display, content_w - 4, ellipsis=self.glyphs.ellipsis), fg=vfg, bg=bg, max_width=content_w - 4)
+            cv.put_text(fx + 3 + (2 if model_specific else 0), yrow + 1, ui.clip_text(display, content_w - 4 - (2 if model_specific else 0), ellipsis=self.glyphs.ellipsis), fg=vfg, bg=bg, max_width=content_w - 4 - (2 if model_specific else 0))
             cv.add_hit(fx, yrow, content_w, row_h, ("settings_field", idx))
         if scrollbar_w:
             cv.scrollbar(
@@ -2372,14 +2593,24 @@ class RenderMixin:
                 slot.scroll_top = max_top
             slot.scroll_top = max(0, min(max_top, slot.scroll_top))
             visible = lines[slot.scroll_top : slot.scroll_top + vp_h]
+            focus_key: str | None = None
+            if focused:
+                focus_keys = slot.all_block_keys()
+                if focus_keys:
+                    focus_key = focus_keys[self.chat_block_cursors.get(slot_idx, 0) % len(focus_keys)]
             for row in range(vp_h):
                 yrow = vp_y + row
                 if row < len(visible):
                     rline = visible[row]
                     bg = rline.bg or theme.panel
+                    block_focused = bool(rline.action and focus_key and rline.action == focus_key)
+                    if block_focused:
+                        bg = ui.mix_hex(bg, theme.info, 0.22)
                     cv.fill(ix, yrow, content_w, 1, bg=bg)
                     if rline.line:
                         cv.put_segments(ix, yrow, rline.line, max_width=content_w, default_bg=bg)
+                    if block_focused and content_w >= 8:
+                        cv.put_text(ix + content_w - 1, yrow, "▸" if self.glyphs.unicode else ">", fg=theme.info, bg=bg, bold=True, max_width=1)
                     if rline.action:
                         cv.add_hit(ix, yrow, content_w, 1, ("chat_toggle", slot_idx, rline.action))
                 else:
@@ -2603,6 +2834,7 @@ class RenderMixin:
         if len(wrapped) > max_lines:
             wrapped = wrapped[: max_lines - 1] + [wrapped[-1][: max(4, frame_w - 10)] + ("…" if self.glyphs.unicode else "...")]
         buttons = list(modal.get("buttons", []))
+        selected_idx = max(0, min(len(buttons) - 1, int(modal.get("selected", 0) or 0))) if buttons else 0
         h = max(7, len(wrapped) + 6)
         x, y, w, h, ix, iy, iw, ih = self._modal_frame(cv, frame_w, h, str(modal.get("title", "")))
         if iw < 8 or ih < 4:
@@ -2618,8 +2850,19 @@ class RenderMixin:
             if bx - bw < ix:
                 break
             bx -= bw
-            primary = idx == 0 and len(buttons) > 1
-            self._button(cv, bx, row_y, label, ("modal_button", idx), primary=primary, bg_override=theme.panel_alt, max_width=bw)
+            selected_btn = idx == selected_idx
+            primary = selected_btn and len(buttons) > 1
+            self._button(
+                cv,
+                bx,
+                row_y,
+                label,
+                ("modal_button", idx),
+                primary=primary,
+                selected=selected_btn,
+                bg_override=theme.panel_alt,
+                max_width=bw,
+            )
             bx -= 1
 
     def _draw_modal_launch(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
@@ -2706,3 +2949,782 @@ class RenderMixin:
             bx -= bw
             self._button(cv, bx, buttons_y, label, action, primary=primary, bg_override=theme.panel_alt, max_width=bw)
             bx -= 1
+
+    # ------------------------------------------------------------------
+    # Instances page
+    # ------------------------------------------------------------------
+
+    def draw_instances(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        theme = self.theme
+        t = self.tr
+        records = self.instances.list()
+        infos = self.instance_infos()
+        by_id = {item["record"].id: item for item in infos}
+        active_id = self.active_instance_id
+        active = by_id.get(active_id)
+        if active is None and infos:
+            active = infos[0]
+            active_id = active["record"].id
+        hero_h = 6 if h >= 16 else 4
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            hero_h,
+            title=t("instances_title"),
+            subtitle=t("instances_subtitle"),
+            bg=theme.panel,
+            border=theme.edge,
+            accent_top=True,
+        )
+        ix, iy, iw, ih = cv.content_rect(x, y, w, hero_h)
+        if active is None:
+            cv.put_text(ix, iy, ui.clip_text(t("instances_empty"), iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=iw)
+            self._button_flow(cv, ix, iy + min(1, max(0, ih - 1)), iw, [(t("instances_new"), ("instance_new",), {"primary": True})])
+            return
+        if iw < 10 or ih < 1:
+            return
+        running = bool(active["running"] or active["launching"])
+        if active["launching"]:
+            status_text = t("instances_starting")
+            status_color = theme.warn
+        elif active["running"]:
+            status_text = t("instances_running")
+            status_color = theme.ok
+        else:
+            status_text = t("instances_stopped")
+            status_color = theme.muted
+        cv.fill(ix - 1, iy, iw + 2, 1, bg=theme.panel_alt)
+        summary = f"◆ {active['name']}  :{active['port']}  ·  {active['model_name']}"
+        status_w = ui.display_width(status_text)
+        cv.put_text(
+            ix,
+            iy,
+            ui.clip_text(summary, max(4, iw - status_w - 2), ellipsis=self.glyphs.ellipsis),
+            fg=theme.accent_text,
+            bg=theme.panel_alt,
+            bold=True,
+            max_width=max(4, iw - status_w - 2),
+        )
+        if iw >= status_w + 4:
+            cv.put_text(ix + iw - status_w, iy, status_text, fg=status_color, bg=theme.panel_alt, bold=True, max_width=status_w)
+        if ih >= 2:
+            is_main = active["record"].is_main
+            items: list[tuple[str, object | None, dict[str, Any]]] = [
+                (t("instances_new"), ("instance_new",), {"primary": True}),
+                (t("instances_rename"), ("instance_rename", active_id), {}),
+                (t("instances_delete"), ("instance_delete", active_id), {"danger": True, "disabled": is_main}),
+            ]
+            if running:
+                items.append((t("instances_stop"), ("instance_stop", active_id), {"disabled": bool(active["launching"])}))
+                items.append((t("instances_restart"), ("instance_restart", active_id), {"disabled": bool(active["launching"])}))
+            else:
+                items.append((t("instances_start"), ("instance_start", active_id), {"primary": True}))
+            items.append((t("instances_refresh"), ("instance_refresh",), {}))
+            self._button_flow(cv, ix, iy + 1, iw, items)
+        if ih >= 3:
+            hint = t("instances_switch_hint") if len(records) > 1 else t("instances_copy_hint")
+            cv.put_text(
+                ix,
+                iy + 2,
+                ui.clip_text(hint, iw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.muted,
+                bg=theme.panel,
+                max_width=iw,
+            )
+
+        body_y = y + hero_h + 1
+        body_h = h - hero_h - 1
+        if body_h < 4:
+            return
+        split = w >= 66
+        if split:
+            list_w = max(24, min(34, w // 3 + 2))
+            list_h = body_h
+            detail_x = x + list_w + 1
+            detail_y = body_y
+            detail_w = w - list_w - 1
+            detail_h = body_h
+        else:
+            list_w = w
+            list_h = min(6, max(3, body_h // 2))
+            detail_x = x
+            detail_y = body_y + list_h + 1
+            detail_w = w
+            detail_h = body_h - list_h - 1
+
+        # Instance list
+        self._card(
+            cv,
+            x,
+            body_y,
+            list_w,
+            list_h,
+            title=t("instances_section"),
+            subtitle=str(len(records)),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        lx, ly, lw, lh = cv.content_rect(x, body_y, list_w, list_h)
+        if lw >= 6 and lh >= 1:
+            row_h = 2 if lh >= len(records) * 2 else 1
+            visible = max(1, lh // row_h)
+            active_index = next((idx for idx, record in enumerate(records) if record.id == active_id), 0)
+            start = getattr(self, "instances_scroll", 0)
+            if active_index < start:
+                start = active_index
+            if active_index >= start + visible:
+                start = active_index - visible + 1
+            start = max(0, min(max(0, len(records) - visible), start))
+            self.instances_scroll = start
+            has_scroll = len(records) > visible
+            text_w = lw - (1 if has_scroll else 0)
+            for pos, record in enumerate(records[start : start + visible]):
+                row_y = ly + pos * row_h
+                item = by_id.get(record.id, {})
+                selected = record.id == active_id
+                row_bg = theme.accent_tint if selected else theme.panel_alt
+                cv.fill(lx - 1, row_y, lw + 1, row_h, bg=row_bg)
+                if selected:
+                    cv.put_text(lx - 1, row_y, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=row_bg)
+                is_running = bool(item.get("running") or item.get("launching"))
+                dot = self.glyphs.bullet if is_running else self.glyphs.hollow
+                name = self.instance_display_name(record)
+                port_text = f":{item.get('port', '?')}"
+                cv.put_text(
+                    lx,
+                    row_y,
+                    ui.clip_text(f"{dot} {name}", max(2, text_w - len(port_text) - 1), ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text if selected else (theme.ok if is_running else theme.ink_soft),
+                    bg=row_bg,
+                    bold=selected,
+                    max_width=max(2, text_w - len(port_text) - 1),
+                )
+                if text_w >= len(port_text) + 4:
+                    cv.put_text(lx + text_w - len(port_text), row_y, port_text, fg=theme.muted, bg=row_bg, max_width=len(port_text))
+                if row_h >= 2:
+                    gpus = item.get("gpus") or []
+                    gpu_text = f"GPU {data.format_devices(gpus)}" if gpus else "GPU -"
+                    sub = f"  {gpu_text} · {item.get('model_name', '-')}"
+                    cv.put_text(
+                        lx,
+                        row_y + 1,
+                        ui.clip_text(sub, text_w, ellipsis=self.glyphs.ellipsis),
+                        fg=theme.muted if selected else theme.faint,
+                        bg=row_bg,
+                        max_width=text_w,
+                    )
+                cv.add_hit(lx - 1, row_y, lw + 1, row_h, ("instance_open", record.id))
+            if has_scroll:
+                cv.scrollbar(
+                    lx + lw - 1,
+                    ly,
+                    lh,
+                    total=len(records),
+                    visible=visible,
+                    top=start,
+                    bg=theme.panel,
+                    glyphs=self.glyphs,
+                )
+
+        if detail_h < 3:
+            return
+
+        # Gateway / API detail
+        api_h = min(max(6, body_h // 2 + 1), 9)
+        if detail_h - api_h - 1 < 4:
+            api_h = max(4, detail_h - 5)
+        self._card(
+            cv,
+            detail_x,
+            detail_y,
+            detail_w,
+            api_h,
+            title=t("instances_gateway"),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        ax, ay, aw, ah = cv.content_rect(detail_x, detail_y, detail_w, api_h)
+        if aw >= 8 and ah >= 1:
+            state = active.get("state", {})
+            api_local = active.get("api_local") or f"http://127.0.0.1:{active['port']}/v1"
+            api_lan = active.get("api_lan") or "-"
+            gpus = active.get("gpus") or []
+            gpu_text = data.format_devices(gpus) if gpus else "-"
+            pid = active.get("pid") if (active.get("running") or active.get("launching")) else "-"
+            served = active.get("served_name") or active.get("model_name") or "-"
+            api_lines: list[tuple[str, str]] = [
+                (
+                    f"{t('instances_served_name')}: {served}  ·  {t('instances_port')}: {active['port']}  ·  {t('instances_scope')}: {active.get('scope', 'local')}",
+                    theme.ink_soft,
+                ),
+                (f"{t('instances_api_local')}: {api_local}", theme.info),
+                (f"{t('instances_api_lan')}: {api_lan}", theme.info if active.get("api_lan") else theme.muted),
+                (
+                    f"{t('instances_health')}: {status_text}  ·  {t('instances_pid')}: {pid}  ·  {t('instances_gpus')}: {gpu_text}",
+                    status_color,
+                ),
+                (f"{t('instances_openai')}: {api_local.rstrip('/')}/chat/completions", theme.muted),
+            ]
+            curl = t("instances_curl_hint", url=api_local.rstrip("/"), model=served)
+            if curl:
+                api_lines.extend((line, theme.faint) for line in ui.wrap_text(curl, max(10, aw)))
+            reserve_buttons = 1 if ah >= 4 else 0
+            rows_avail = max(0, ah - reserve_buttons)
+            for idx, (line, color) in enumerate(api_lines[:rows_avail]):
+                cv.put_text(
+                    ax,
+                    ay + idx,
+                    ui.clip_text(line, aw, ellipsis=self.glyphs.ellipsis),
+                    fg=color,
+                    bg=theme.panel,
+                    max_width=aw,
+                )
+            if reserve_buttons:
+                self._button_flow(
+                    cv,
+                    ax,
+                    ay + ah - 1,
+                    aw,
+                    [
+                        (t("instances_open_chat"), ("instance_edit", "chat"), {}),
+                        (t("instances_open_monitor"), ("instance_edit", "monitor"), {}),
+                    ],
+                )
+
+        # Resource breakdown
+        res_y = detail_y + api_h + 1
+        res_h = detail_h - api_h - 1
+        if res_h < 3:
+            return
+        self._card(
+            cv,
+            detail_x,
+            res_y,
+            detail_w,
+            res_h,
+            title=t("instances_resource_breakdown"),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        rx, ry, rw, rh = cv.content_rect(detail_x, res_y, detail_w, res_h)
+        if rw < 8 or rh < 1:
+            return
+        bar_w = min(12, max(6, rw // 3))
+
+        def draw_bar_row(row_y: int, text: str, fraction: float | None, color: str, *, bold: bool = False) -> None:
+            if fraction is None:
+                cv.put_text(
+                    rx,
+                    row_y,
+                    ui.clip_text(text, rw, ellipsis=self.glyphs.ellipsis),
+                    fg=color,
+                    bg=theme.panel,
+                    bold=bold,
+                    max_width=rw,
+                )
+                return
+            label_w = max(4, rw - bar_w - 1)
+            cv.put_text(
+                rx,
+                row_y,
+                ui.clip_text(text, label_w, ellipsis=self.glyphs.ellipsis),
+                fg=color,
+                bg=theme.panel,
+                bold=bold,
+                max_width=label_w,
+            )
+            bar_color = theme.danger if fraction >= 0.92 else theme.warn if fraction >= 0.75 else theme.accent2
+            self._meter(cv, rx + rw - bar_w, row_y, bar_w, fraction, bg=theme.panel, start=bar_color, end=theme.accent)
+
+        owners: dict[int, list[str]] = {}
+        for item in infos:
+            for gpu_index in item.get("gpus", []):
+                marker = "*" if item["record"].id == active_id else ""
+                owners.setdefault(gpu_index, []).append(f"{item['name']}{marker}")
+        state = active.get("state", {})
+        gpus_all = self.gpus
+        usage_rows: list[tuple[str, float | None, str, bool]] = []
+        max_gpu_rows = max(1, rh - 3)
+        shown_gpus = gpus_all[:max_gpu_rows]
+        for gpu in shown_gpus:
+            total = max(0, int(gpu.memory_total))
+            used = max(0, int(gpu.memory_used))
+            frac = (used / total) if total else None
+            owner = ",".join(owners.get(gpu.index, [])) or "-"
+            label = f"GPU{gpu.index} {used}/{total}M {gpu.utilization}% [{owner}]"
+            usage_rows.append((label, frac, theme.ink_soft, False))
+        if len(gpus_all) > len(shown_gpus):
+            extra = len(gpus_all) - len(shown_gpus)
+            usage_rows.append((f"  +{extra} GPU", None, theme.muted, False))
+        host_used, host_total = data.host_memory_info()
+        if host_total > 0:
+            ram_frac = host_used / host_total
+            ram_text = (
+                f"{t('instances_ram')}: {host_used:.0f}/{host_total:.0f} MiB"
+                if host_total >= 1024
+                else t("instances_host_mem", used=f"{host_used:.0f}", total=f"{host_total:.0f}")
+            )
+            usage_rows.append((ram_text, ram_frac, theme.ink_soft, False))
+        else:
+            usage_rows.append((f"{t('instances_ram')}: -", None, theme.muted, False))
+        selected_gpu_total = 0
+        known_gpus = {gpu.index: gpu for gpu in self.gpus}
+        for gpu_index in active.get("gpus", []):
+            gpu = known_gpus.get(gpu_index)
+            if gpu is not None:
+                selected_gpu_total += max(0, int(gpu.memory_total))
+        try:
+            gpu_util = float(state.get("GPU_UTIL") or 0.0)
+        except (TypeError, ValueError):
+            gpu_util = 0.0
+        if selected_gpu_total > 0 and gpu_util > 0:
+            budget_text = f"{int(selected_gpu_total * gpu_util)}/{selected_gpu_total} MiB"
+        else:
+            budget_text = "auto"
+        usage_rows.append((f"{t('instances_vram')}: {budget_text}", None, theme.accent_text, False))
+        kv_mib = state.get("KV_CACHE_MIB", "")
+        kv_text = f"{kv_mib} MiB" if str(kv_mib).strip() else "auto"
+        usage_rows.append((f"{t('instances_kv')}: {kv_text}", None, theme.accent_text, False))
+        if active.get("running") or active.get("launching"):
+            rss_text = f"{float(active.get('rss_mib') or 0.0):.0f} MiB"
+        else:
+            rss_text = "-"
+        usage_rows.append((f"{t('instances_rss')}: {rss_text}", None, theme.ink_soft, False))
+        disk_raw = state.get("KV_DISK_CPU_BYTES", "")
+        try:
+            disk_bytes = int(float(disk_raw)) if str(disk_raw).strip() else 0
+        except (TypeError, ValueError):
+            disk_bytes = 0
+        disk_text = data.format_bytes(disk_bytes) if disk_bytes > 0 else "-"
+        usage_rows.append((f"{t('instances_disk_kv')}: {disk_text}", None, theme.muted, False))
+        for row_idx, (text, frac, color, bold) in enumerate(usage_rows[:rh]):
+            draw_bar_row(ry + row_idx, text, frac, color, bold=bold)
+
+    # ------------------------------------------------------------------
+    # JIT cache page
+    # ------------------------------------------------------------------
+
+    def draw_cache(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        theme = self.theme
+        t = self.tr
+        entries = self._refresh_cache_entries(force=False)
+        selected = self.selected_cache_entry()
+        total_size = sum(entry.size_bytes for entry in entries)
+        total_files = sum(entry.file_count for entry in entries)
+        hero_h = 5 if h >= 16 else 4
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            hero_h,
+            title=t("cache_title"),
+            subtitle=t("cache_subtitle"),
+            bg=theme.panel,
+            border=theme.edge,
+            accent_top=True,
+        )
+        ix, iy, iw, ih = cv.content_rect(x, y, w, hero_h)
+        if iw >= 10 and ih >= 1:
+            summary = f"{len(entries)} bundles · {data.format_bytes(total_size)} · {total_files} files"
+            if selected is not None:
+                summary += f"  ·  ◆ {selected.short_sha}"
+            cv.put_text(ix, iy, ui.clip_text(summary, iw, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel, max_width=iw)
+        if ih >= 2:
+            has_entries = bool(entries)
+            self._button_flow(
+                cv,
+                ix,
+                iy + 1,
+                iw,
+                [
+                    (t("cache_refresh"), ("cache_refresh",), {}),
+                    (t("cache_reuse_short"), ("cache_reuse",), {"primary": True, "disabled": not has_entries or selected is None}),
+                    (t("cache_bind_short"), ("cache_bind",), {"disabled": not has_entries}),
+                    (t("cache_delete"), ("cache_delete",), {"danger": True, "disabled": not has_entries}),
+                    (t("cache_clear"), ("cache_clear",), {"danger": True, "disabled": not has_entries}),
+                ],
+            )
+        if ih >= 3 and not entries:
+            cv.put_text(
+                ix,
+                iy + 2,
+                ui.clip_text(t("cache_empty"), iw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.warn,
+                bg=theme.panel,
+                max_width=iw,
+            )
+
+        body_y = y + hero_h + 1
+        body_h = h - hero_h - 1
+        if body_h < 3:
+            return
+        if not entries:
+            self._card(cv, x, body_y, w, body_h, title=t("cache_details"), bg=theme.panel, border=theme.edge)
+            ex, ey, ew, eh = cv.content_rect(x, body_y, w, body_h)
+            if ew >= 8 and eh >= 2:
+                for idx, line in enumerate(ui.wrap_text(t("cache_hint"), max(10, ew))[:eh]):
+                    cv.put_text(ex, ey + idx, line, fg=theme.muted, bg=theme.panel, max_width=ew)
+            return
+        split = w >= 66
+        if split:
+            list_w = max(26, min(40, w * 2 // 5))
+            list_h = body_h
+            detail_x = x + list_w + 1
+            detail_w = w - list_w - 1
+            detail_h = body_h
+        else:
+            list_w = w
+            list_h = min(7, max(3, body_h // 2))
+            detail_x = x
+            detail_y = body_y + list_h + 1
+            detail_w = w
+            detail_h = body_h - list_h - 1
+        self._card(
+            cv,
+            x,
+            body_y,
+            list_w,
+            list_h,
+            title=t("cache_list_title"),
+            subtitle=str(len(entries)),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        lx, ly, lw, lh = cv.content_rect(x, body_y, list_w, list_h)
+        if lw >= 8 and lh >= 1:
+            row_h = 2 if lh >= len(entries) * 2 else 1
+            visible = max(1, lh // row_h)
+            selected_index = next((idx for idx, entry in enumerate(entries) if selected is not None and entry.sha == selected.sha), 0)
+            start = getattr(self, "cache_list_start", 0)
+            if selected_index < start:
+                start = selected_index
+            if selected_index >= start + visible:
+                start = selected_index - visible + 1
+            start = max(0, min(max(0, len(entries) - visible), start))
+            self.cache_list_start = start
+            has_scroll = len(entries) > visible
+            text_w = lw - (1 if has_scroll else 0)
+            for pos, entry in enumerate(entries[start : start + visible]):
+                row_y = ly + pos * row_h
+                is_selected = selected is not None and entry.sha == selected.sha
+                row_bg = theme.accent_tint if is_selected else theme.panel_alt
+                cv.fill(lx - 1, row_y, lw + 1, row_h, bg=row_bg)
+                if is_selected:
+                    cv.put_text(lx - 1, row_y, "▌" if self.glyphs.unicode else "|", fg=theme.info, bg=row_bg)
+                size_text = data.format_bytes(entry.size_bytes)
+                title = f"◆ {entry.short_sha}  {entry.label or entry.path.name}"
+                size_w = ui.display_width(size_text)
+                label_w = max(4, text_w - (size_w + 1 if text_w >= size_w + 8 else 0))
+                cv.put_text(
+                    lx,
+                    row_y,
+                    ui.clip_text(title, label_w, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.info if is_selected else theme.ink_soft,
+                    bg=row_bg,
+                    bold=is_selected,
+                    max_width=label_w,
+                )
+                if text_w >= size_w + 8:
+                    cv.put_text(lx + text_w - size_w, row_y, size_text, fg=theme.muted, bg=row_bg, max_width=size_w)
+                if row_h >= 2:
+                    comps = entry.components or {}
+                    comp_text = " · ".join(f"{name}:{value}" for name, value in sorted(comps.items()) if value)
+                    sub = comp_text or f"{entry.file_count} files"
+                    if entry.config:
+                        sub = f"{sub} · {entry.model_dir or entry.profile or 'bound'}"
+                    cv.put_text(
+                        lx,
+                        row_y + 1,
+                        ui.clip_text(f"  {sub}", text_w, ellipsis=self.glyphs.ellipsis),
+                        fg=theme.faint if not is_selected else theme.muted,
+                        bg=row_bg,
+                        max_width=text_w,
+                    )
+                cv.add_hit(lx - 1, row_y, lw + 1, row_h, ("cache_row", entry.sha))
+            cv.add_hit(lx, ly, lw, lh, ("cache_list_scroll",), wheel=True)
+            if has_scroll:
+                cv.scrollbar(
+                    lx + lw - 1,
+                    ly,
+                    lh,
+                    total=len(entries),
+                    visible=visible,
+                    top=start,
+                    bg=theme.panel,
+                    glyphs=self.glyphs,
+                )
+
+        if detail_h < 3:
+            return
+        if not split:
+            detail_y = body_y + list_h + 1
+        self._card(
+            cv,
+            detail_x,
+            detail_y,
+            detail_w,
+            detail_h,
+            title=t("cache_details"),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        dx, dy, dw, dh = cv.content_rect(detail_x, detail_y, detail_w, detail_h)
+        if dw < 8 or dh < 1 or selected is None:
+            return
+        lines: list[tuple[str, str]] = [
+            (f"{t('cache_sha')}: {selected.sha}", theme.ink_soft),
+            (f"{t('cache_size')}: {data.format_bytes(selected.size_bytes)}  ·  {t('cache_files')}: {selected.file_count}", theme.ink_soft),
+        ]
+        if selected.updated_at:
+            try:
+                updated = time.strftime("%Y-%m-%d %H:%M", time.localtime(selected.updated_at))
+            except (OSError, ValueError):
+                updated = "-"
+            lines.append((f"{t('instances_status')}: {updated}", theme.muted))
+        path_wrapped = ui.wrap_text(f"{t('cache_path')}: {selected.path}", max(10, dw))
+        lines.extend((line, theme.muted) for line in path_wrapped[:3])
+        comps = selected.components or {}
+        comp_text = " · ".join(f"{name}:{value}" for name, value in sorted(comps.items()) if value) or "-"
+        lines.extend((line, theme.muted) for line in ui.wrap_text(f"{t('cache_components')}: {comp_text}", max(10, dw))[:2])
+        lines.append(("", theme.ink_soft))
+        lines.append((t("cache_config"), theme.accent_text))
+        if selected.config:
+            values = selected.config.get("values", {}) if isinstance(selected.config, dict) else {}
+            model_dir = selected.model_dir or str(selected.config.get("model_dir") or "")
+            profile = selected.profile or str(selected.config.get("profile") or "")
+            model = Path(model_dir).name if model_dir else "-"
+            lines.append((f"  {t('instances_model')}: {model}", theme.ink_soft))
+            lines.append((f"  {t('instances_profile')}: {profile or '-'}", theme.ink_soft))
+            detail_parts: list[str] = []
+            if values.get("MODE"):
+                detail_parts.append(f"MODE {values['MODE']}")
+            if values.get("GPU_DEVICES"):
+                detail_parts.append(f"GPU {values['GPU_DEVICES']}")
+            if values.get("PORT"):
+                detail_parts.append(f"PORT {values['PORT']}")
+            if values.get("QUANTIZATION"):
+                detail_parts.append(str(values["QUANTIZATION"]))
+            if detail_parts:
+                lines.append(("  " + "  ·  ".join(detail_parts), theme.muted))
+            if values.get("OPTIMIZATION_LEVEL"):
+                lines.append((f"  O{values['OPTIMIZATION_LEVEL']}", theme.muted))
+            lines.append((f"  {t('cache_auto_bound') if values else ''}", theme.faint))
+        else:
+            lines.extend((line, theme.warn) for line in ui.wrap_text(f"⚠ {t('cache_no_config')}", max(10, dw))[:3])
+        hints = ui.wrap_text(t("cache_reuse_hint"), max(10, dw)) + ui.wrap_text(t("cache_bind_hint"), max(10, dw))
+        reserve_buttons = 1 if dh >= 5 else 0
+        rows_avail = max(0, dh - reserve_buttons)
+        base_used = min(len(lines), rows_avail)
+        for idx, (line, color) in enumerate(lines[:base_used]):
+            cv.put_text(dx, dy + idx, ui.clip_text(line, dw, ellipsis=self.glyphs.ellipsis), fg=color, bg=theme.panel, max_width=dw)
+        remaining = rows_avail - base_used
+        if remaining > 0:
+            for idx, line in enumerate(hints[:remaining]):
+                cv.put_text(
+                    dx,
+                    dy + base_used + idx,
+                    ui.clip_text(line, dw, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.faint,
+                    bg=theme.panel,
+                    max_width=dw,
+                )
+        if reserve_buttons:
+            self._button_flow(
+                cv,
+                dx,
+                dy + dh - 1,
+                dw,
+                [
+                    (t("cache_reuse_short"), ("cache_reuse",), {"primary": True}),
+                    (t("cache_bind_short"), ("cache_bind",), {}),
+                    (t("cache_delete"), ("cache_delete",), {"danger": True}),
+                ],
+            )
+
+    # ------------------------------------------------------------------
+    # Runtime update page
+    # ------------------------------------------------------------------
+
+    def draw_update(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        theme = self.theme
+        t = self.tr
+        snap = self.update_manager.snapshot()
+        running = bool(snap.get("running"))
+        checking = bool(snap.get("checking"))
+        busy = running or checking
+        hero_h = 8 if h >= 22 else 6
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            hero_h,
+            title=t("update_title"),
+            subtitle=t("update_subtitle"),
+            bg=theme.panel,
+            border=theme.edge,
+            accent_top=True,
+        )
+        ix, iy, iw, ih = cv.content_rect(x, y, w, hero_h)
+        if iw < 10 or ih < 1:
+            return
+        error = str(snap.get("error") or "")
+        local_v = str(snap.get("local_version") or "-")
+        remote_v = str(snap.get("remote_version") or "-")
+        checked_at = float(snap.get("checked_at") or 0.0)
+        if checking:
+            status_text = t("update_checking")
+            status_color = theme.warn
+        elif error:
+            status_text = t("update_blocked")
+            status_color = theme.danger
+        elif running:
+            status_text = t("update_started")
+            status_color = theme.warn
+        elif snap.get("available"):
+            status_text = t("update_available")
+            status_color = theme.warn
+        elif checked_at:
+            status_text = t("update_up_to_date")
+            status_color = theme.ok
+        else:
+            status_text = "-"
+            status_color = theme.muted
+        status_w = ui.display_width(status_text)
+        version_line = f"{t('update_local')}: {local_v}  ·  {t('update_remote')}: {remote_v}"
+        cv.put_text(
+            ix,
+            iy,
+            ui.clip_text(version_line, max(4, iw - status_w - 2), ellipsis=self.glyphs.ellipsis),
+            fg=theme.ink_soft,
+            bg=theme.panel,
+            max_width=max(4, iw - status_w - 2),
+        )
+        if iw >= status_w + 4:
+            cv.put_text(ix + iw - status_w, iy, status_text, fg=status_color, bg=theme.panel, bold=True, max_width=status_w)
+        mode = str(snap.get("mode") or "-")
+        if mode == "git":
+            git_line = f"{t('update_mode_git')}  ·  {t('update_git_branch')}: {snap.get('branch') or '-'}  ·  {t('update_git_commit')}: {snap.get('commit') or '-'}"
+        else:
+            git_line = f"{t('update_mode_archive')}  ·  {snap.get('root') or self.root}"
+        state_bits: list[str] = []
+        if snap.get("dirty"):
+            state_bits.append(f"{t('update_git_dirty')}: {t('update_yes')}")
+        if snap.get("upstream"):
+            state_bits.append(f"{t('update_git_upstream')}: {snap.get('upstream')}")
+        if snap.get("git_behind") is not None:
+            state_bits.append(f"{t('update_git_behind')}: {snap.get('git_behind')}")
+        if snap.get("can_update") and not error:
+            state_bits.append(f"{t('update_status')}: {t('update_run')}")
+
+        extra_lines: list[tuple[str, str]] = [(git_line, theme.muted)]
+        if error:
+            extra_lines.append((f"{t('update_error', error=error)}", theme.danger))
+        if state_bits:
+            extra_lines.append(("  ·  ".join(state_bits), theme.warn if snap.get("dirty") else theme.muted))
+        if running:
+            elapsed = max(0.0, time.time() - float(snap.get("started") or time.time()))
+            extra_lines.append((f"{self.spinner} {t('update_started')}  {elapsed:.0f}s", theme.warn))
+        elif checking:
+            extra_lines.append((f"{self.spinner} {t('update_checking')}", theme.warn))
+        else:
+            extra_lines.append((t("update_hint"), theme.faint))
+        # Reserve rows: summary, git/error/hint lines, buttons at last row.
+        rows_total = max(0, ih - 1)
+        for idx, (line, color) in enumerate(extra_lines[: max(0, rows_total - 1) if rows_total >= 1 else 0]):
+            cv.put_text(
+                ix,
+                iy + 1 + idx,
+                ui.clip_text(line, iw, ellipsis=self.glyphs.ellipsis),
+                fg=color,
+                bg=theme.panel,
+                max_width=iw,
+            )
+        script_ok = self.update_manager.script.is_file()
+        self._button_flow(
+            cv,
+            ix,
+            iy + ih - 1,
+            iw,
+            [
+                (t("update_check"), ("update_check",), {"disabled": busy or not script_ok}),
+                (t("update_run"), ("update_run", 0), {"primary": True, "disabled": busy or not script_ok}),
+                (t("update_run_build"), ("update_run", 1), {"disabled": busy or not script_ok}),
+            ],
+        )
+
+        log_y = y + hero_h + 1
+        log_h = h - hero_h - 1
+        if log_h < 3:
+            return
+        self._card(
+            cv,
+            x,
+            log_y,
+            w,
+            log_h,
+            title=t("update_log"),
+            subtitle=snap.get("rc") is not None and not running and f"rc={snap.get('rc')}" or "",
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        lx, ly, lw, lh = cv.content_rect(x, log_y, w, log_h)
+        if lw < 8 or lh < 1:
+            return
+        raw_lines = list(snap.get("lines") or [])
+        display_lines: list[str] = []
+        for raw in raw_lines[-300:]:
+            wrapped = ui.wrap_text(str(raw), max(10, lw - 1)) or [""]
+            display_lines.extend(wrapped)
+        if not display_lines:
+            empty_text = t("update_checking") if checking else t("update_no_log")
+            cv.put_text(
+                lx,
+                ly,
+                ui.clip_text(empty_text, lw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.faint,
+                bg=theme.panel,
+                italic=True,
+                max_width=lw,
+            )
+            cv.add_hit(lx, ly, lw, lh, ("update_log_scroll",), wheel=True)
+            return
+        max_scroll = max(0, len(display_lines) - lh)
+        self.update_scroll = max(0, min(max_scroll, int(getattr(self, "update_scroll", 0) or 0)))
+        start = max(0, len(display_lines) - lh - self.update_scroll)
+        visible = display_lines[start : start + lh]
+        for idx, line in enumerate(visible):
+            lower = line.lower()
+            if "error" in lower or "failed" in lower or line.startswith("✖"):
+                color = theme.danger
+            elif "warn" in lower:
+                color = theme.warn
+            elif line.startswith("$"):
+                color = theme.accent_text
+            elif "updated" in lower or "success" in lower or "done" in lower:
+                color = theme.ok
+            else:
+                color = theme.ink_soft
+            cv.put_text(
+                lx,
+                ly + idx,
+                ui.clip_text(line, lw - 1 if max_scroll else lw, ellipsis=self.glyphs.ellipsis),
+                fg=color,
+                bg=theme.panel,
+                max_width=lw - 1 if max_scroll else lw,
+            )
+        cv.add_hit(lx, ly, lw, lh, ("update_log_scroll",), wheel=True)
+        if max_scroll:
+            cv.scrollbar(
+                lx + lw - 1,
+                ly,
+                lh,
+                total=len(display_lines),
+                visible=lh,
+                top=start,
+                bg=theme.panel,
+                glyphs=self.glyphs,
+            )
