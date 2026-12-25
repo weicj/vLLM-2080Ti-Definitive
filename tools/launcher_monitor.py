@@ -809,7 +809,9 @@ class RouteState:
                 seeds.append(sample)
         if last_line:
             self.log_tail = clean_log_line(last_line)
+        self.log_stream_seen = bool(seeds)
         if seeds:
+            self.last_log_stat_mono = now_mono
             for sample in seeds[-60:]:
                 self.history.append(
                     HistoryPoint(

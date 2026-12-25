@@ -9,7 +9,7 @@ or start it directly:
 ```
 
 It uses only the Python standard library, so it works with either the project
-virtual environment or the system Python. It never starts, stops, restarts, or
+virtual environment or system Python 3.10–3.14. It never starts, stops, restarts, or
 changes a service; press `q` or `Esc` to return and the service keeps running.
 
 ## Preview
