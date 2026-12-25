@@ -2451,6 +2451,25 @@ select_model_path() {
   printf '%s\n' "$selected"
 }
 
+qwen4_fp8_mtp_draft() {
+  local draft=$1
+  [[ -r "$draft/config.json" ]] || return 1
+  [[ "$(model_family_from_config "$draft" 2>/dev/null)" == qwen4_moe &&
+     "$(MODEL_FAMILY=qwen4_moe guess_quantization "$draft" 2>/dev/null)" == fp8 ]] || return 1
+
+  python3 - "$draft/config.json" <<'PY_MTP'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    config = json.load(stream)
+text = config.get("text_config") or config
+mtp = text.get("mtp") or {}
+layers = text.get("mtp_num_hidden_layers") or mtp.get("num_hidden_layers")
+raise SystemExit(not (type(layers) is int and layers > 0))
+PY_MTP
+}
+
 resolve_relative_speculative_model() {
   local draft=${SPECULATIVE_MODEL:-} parent
   [[ -n "$draft" && "$draft" != /* && ! -d "$draft" ]] || return 0
@@ -2571,7 +2590,9 @@ configure_gpu_parallel_layout() {
       echo "ERROR: This Qwen4 TP2 x PP2 profile requires four GPUs." >&2
       return 1
     fi
-    local DP_SIZE=1 TP_SIZE=2 PP_SIZE=2
+    DP_SIZE=1
+    TP_SIZE=2
+    PP_SIZE=2
   elif [[ "${MUSE_PARALLEL:-}" == tp2pp2 ]]; then
     if [[ "$(gpu_device_count "$selected_devices")" != 4 ]]; then
       echo "ERROR: This Muse TP2 x PP2 profile requires four GPUs." >&2
@@ -7278,9 +7299,8 @@ prepare_runtime_defaults() {
         if [[ "$nvfp4_route" == 2:mtp:* ]]; then
           local draft_model
           draft_model=$(effective_speculative_model)
-          if [[ ! -r "$draft_model/config.json" || "$draft_model" -ef "$MODEL_DIR" ||
-                "$(model_family_from_config "$draft_model" 2>/dev/null)" != qwen4_moe ||
-                "$(guess_quantization "$draft_model" 2>/dev/null)" != fp8 ]]; then
+          if [[ -z "$draft_model" || "$draft_model" -ef "$MODEL_DIR" ]] ||
+             ! qwen4_fp8_mtp_draft "$draft_model"; then
             echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 MTP requires a separate FP8 MTP draft checkpoint via SPECULATIVE_MODEL." >&2
             return 1
           fi
@@ -7549,7 +7569,7 @@ main_menu_item_text() {
           tp_size=$((tp_size / (dp_size * pp_size)))
         fi
       fi
-          if [[ "${MUSE_PARALLEL:-}" == tp2pp2 || "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
+      if [[ "${MUSE_PARALLEL:-}" == tp2pp2 || "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
         dp_size=1
         tp_size=2
         pp_size=2

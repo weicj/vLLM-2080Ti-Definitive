@@ -569,10 +569,15 @@ grep -Fxq -- 'auto' <<<"$args"
     "$hybrid_root/Qwen4-35B-A3B-DFlash2"
   printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576}' \
     > "$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk/config.json"
-  printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576,"quantization_config":{"quant_method":"fp8"}}' \
+  printf '%s\n' '{"model_type":"qwen4_moe","max_position_embeddings":1048576,"quantization_config":{"quant_method":"fp8"},"mtp_num_hidden_layers":1}' \
     > "$hybrid_root/Qwen4-35B-A3B-FP8/config.json"
   printf '%s\n' '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' \
     > "$hybrid_root/Qwen4-35B-A3B-DFlash2/config.json"
+  qwen4_fp8_mtp_draft "$hybrid_root/Qwen4-35B-A3B-FP8"
+  if qwen4_fp8_mtp_draft "$hybrid_root/Qwen4-35B-A3B-DFlash2"; then
+    echo "DFlash2 checkpoint accepted as the FP8 MTP draft" >&2
+    exit 1
+  fi
   MODEL_DIR="$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk"
   apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env"
   prepare_runtime_defaults
