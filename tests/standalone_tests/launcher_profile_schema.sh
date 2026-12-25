@@ -330,6 +330,7 @@ SPECULATIVE_METHOD=dflash
 )
 
 (
+  unset COMPILATION_CONFIG_JSON
   reset_spec_test_state
   clear_speculative_decode_settings
   unset MODEL_FAMILY MODEL_VARIANT QUANTIZATION KV_CACHE_DTYPE TP_SIZE PP_SIZE
