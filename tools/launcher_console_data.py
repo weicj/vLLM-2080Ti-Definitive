@@ -776,6 +776,8 @@ PROFILE_KEYS: tuple[str, ...] = (
     "KV_CACHE_MIB",
     "MUSE_PARALLEL",
     "MUSE_PP_LAYER_PARTITION",
+    "QWEN4_PARALLEL",
+    "QWEN4_PP_LAYER_PARTITION",
     "NEMO_KV_GPU_MIB",
     "NEMO_PARALLEL",
     "NEMO_PP_LAYER_PARTITION",
@@ -808,7 +810,6 @@ PATH_KEYS = {
     "LOG_DIR",
     "STATE_FILE",
     "RUNTIME_ROOT",
-    "KV_DISK_CACHE_DIR",
 }
 
 META_KEYS = {
@@ -1694,13 +1695,15 @@ class LauncherConfig:
             if key in PROFILE_KEYS:
                 if self.base.get(key) != value:
                     self.explicit.add(key)
-            elif key not in PATH_KEYS and key not in META_KEYS and key not in {
-                "launcher_state_version",
-                "MODEL_FAMILY",
-            }:
-                # Non-profile settings are console-managed and passed explicitly.
-                if key in BOOLEAN_KEYS or key in EXTRA_CONFIG_KEYS:
-                    self.explicit.add(key)
+            elif (
+                key not in PATH_KEYS
+                and key not in META_KEYS
+                and key not in {"launcher_state_version", "MODEL_FAMILY"}
+                and re.match(r"^[A-Z][A-Z0-9_]*$", key)
+            ):
+                # Non-profile settings (including keys added by newer Launcher
+                # revisions) are console-managed and forwarded to launch.
+                self.explicit.add(key)
         # Map the console live-metrics toggle to DISABLE_LOG_STATS consistently.
         if not self.state_raw.get("DISABLE_LOG_STATS"):
             self.values["DISABLE_LOG_STATS"] = "0" if self.ui_state.live_metrics else "1"
@@ -2009,8 +2012,9 @@ class LauncherConfig:
                 continue
             if key.startswith("LAST_") or key in {"launcher_state_version", "PROFILE_FILE"}:
                 continue
-            if key in BOOLEAN_KEYS or key in EXTRA_CONFIG_KEYS:
-                pass_keys.add(key)
+            if not re.match(r"^[A-Z][A-Z0-9_]*$", key):
+                continue
+            pass_keys.add(key)
         pass_keys.add("DISABLE_LOG_STATS")
         values["DISABLE_LOG_STATS"] = self.ui_effective("DISABLE_LOG_STATS")
         # Always pass the model family/quant detected by the browser when no profile
@@ -2273,7 +2277,12 @@ def _parse_body_pieces(body: str, msg_index: int, blocks: list[ContentBlock]) ->
             _add_block(blocks, msg_index, "code", "\n".join(code_lines), lang)
             continue
         html_len = _looks_html_block(lines, index)
-        if html_len >= 2:
+        stripped_lower = stripped.lower()
+        fold_single_html = (
+            stripped_lower.startswith(("<!doctype", "<html", "<script", "<style"))
+            or len(line) >= 160
+        )
+        if html_len >= 2 or (html_len == 1 and fold_single_html):
             flush_text()
             html_lines = lines[index : index + html_len]
             _add_block(blocks, msg_index, "html", "\n".join(html_lines))

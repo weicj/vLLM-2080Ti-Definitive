@@ -751,7 +751,7 @@ class RenderMixin:
                 "topology",
                 t("home_topology"),
                 self.topology_summary(),
-                f"{t('service_scope') if False else ''}".strip(),
+                "",
                 theme.info,
             ),
             (
@@ -1486,7 +1486,7 @@ class RenderMixin:
                     cx += chip_w + 1
                 if dh >= 2:
                     info = data.format_devices(self.selected_gpus)
-                    cv.put_text(dx, dy + 1, ui.clip_text(f"{t('field_gpu_devices_hint') if False else ''} {info}".strip(), dw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=dw)
+                    cv.put_text(dx, dy + 1, ui.clip_text(info, dw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=dw)
         tpp_y = body_y + dp_h + 1
         tpp_h = min(7, max(5, remaining - dp_h - 1 - 4))
         self._card(cv, right_x, tpp_y, right_w, tpp_h, title=t("topology_tp_pp"), bg=theme.panel, border=theme.edge)
@@ -1980,6 +1980,13 @@ class RenderMixin:
         prefill, decode = self.overall_speeds()
         active_slots = sum(1 for slot in slots if slot.streaming)
         max_slots = self.max_concurrent_slots()
+        slot_decode_sum = sum(max(0.0, slot.display_decode) for slot in slots if slot.streaming)
+        slot_prefill_sum = sum(max(0.0, slot.prefill_rate or 0.0) for slot in slots if slot.streaming)
+        if (decode <= 0.0 and prefill <= 0.0 and (slot_decode_sum > 0.0 or slot_prefill_sum > 0.0)) or (
+            route is not None and route.status not in {"live", "log"} and (slot_decode_sum > 0.0 or slot_prefill_sum > 0.0)
+        ):
+            decode = slot_decode_sum
+            prefill = slot_prefill_sum
         # Row 0: total throughput (top of chatbot)
         row_y = iy
         xcur = ix
@@ -2005,11 +2012,17 @@ class RenderMixin:
         else:
             svc_text = t("no_service")
         sw = ui.display_width(svc_text)
+        slot_sum_label = f"{t('chat_slot_sum')} ↓ {slot_decode_sum:.1f} tok/s"
+        slot_sum_w = ui.display_width(slot_sum_label)
+        right_limit = ix + iw - sw - 2 if sw and xcur + sw + 7 < ix + iw else ix + iw
+        if xcur + slot_sum_w + 3 < right_limit:
+            cv.put_text(xcur + 3, row_y, slot_sum_label, fg=theme.info, bg=theme.panel, max_width=slot_sum_w)
+            xcur += slot_sum_w + 3
         if xcur + sw + 7 < ix + iw:
             cv.put_text(ix + iw - sw, row_y, svc_text, fg=svc_color, bg=theme.panel, max_width=sw)
             if route is not None:
                 cv.add_hit(ix + iw - sw, row_y, sw, 1, ("nav", "monitor"))
-        # Row 1: metrics / slot stats
+        # Row 1: service metrics
         row_y = iy + 1
         if route is not None:
             bits = [
@@ -2021,8 +2034,6 @@ class RenderMixin:
             ]
             if route.ttft_ms is not None:
                 bits.append(f"{t('ttft')} {route.ttft_ms:.0f}ms")
-            slot_sum = sum(max(0.0, slot.display_decode) for slot in slots)
-            bits.append(f"{t('chat_slot_sum')} {slot_sum:.1f} tok/s")
             stats = "  ·  ".join(bits)
         else:
             stats = t("chat_no_service_hint")
