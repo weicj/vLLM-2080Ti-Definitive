@@ -154,7 +154,10 @@ class ConsoleApp(RenderMixin):
         self.monitor_frozen = False
         self.monitor_scroll = 0
 
-        self.page = page if page in self.page_order() else "home"
+        open_cache_alias = page == "cache"
+        if open_cache_alias:
+            page = "settings"
+        self.page = page if page in self.page_order() or page == "instances" else "home"
         self.help_open = False
         self.help_scroll = 0
         self.modal: dict[str, Any] | None = None
@@ -204,6 +207,8 @@ class ConsoleApp(RenderMixin):
         self.settings_cat = 0
         self.settings_field = 0
         self.settings_scroll = 0
+        if open_cache_alias:
+            self.settings_cat = self.settings_categories().index("cache")
         self.gpus: list[data.GpuInfo] = []
         self.selected_gpus: list[int] = []
         self.topo_message = ""
@@ -243,8 +248,6 @@ class ConsoleApp(RenderMixin):
             "settings",
             "monitor",
             "chat",
-            "instances",
-            "cache",
             "update",
         ]
 
@@ -255,7 +258,10 @@ class ConsoleApp(RenderMixin):
         self.toasts = self.toasts[-3:]
 
     def switch_page(self, page: str) -> None:
-        if page not in self.page_order():
+        open_cache = page == "cache"
+        if open_cache:
+            page = "settings"
+        if page not in self.page_order() and page != "instances":
             return
         self.page = page
         self.help_open = False
@@ -268,14 +274,15 @@ class ConsoleApp(RenderMixin):
         elif page == "profiles":
             self._sync_profile_selection()
         elif page == "settings":
-            self._clamp_settings()
+            if open_cache:
+                self.select_setting_category(self.settings_categories().index("cache"))
+            else:
+                self._clamp_settings()
         elif page == "monitor":
             self.monitor_scroll = 0
         elif page == "instances":
             self.instances_scroll = 0
             self._instance_cache_at = 0.0
-        elif page == "cache":
-            self._refresh_cache_entries()
         elif page == "update":
             self.update_scroll = 0
 
@@ -1437,13 +1444,35 @@ class ConsoleApp(RenderMixin):
     # -- settings fields ------------------------------------------------------
 
     def settings_categories(self) -> list[str]:
-        return ["model", "runtime", "kv", "speculative", "parallel", "chat", "service", "appearance", "advanced"]
+        return [
+            "runtime",
+            "endpoint",
+            "context",
+            "steering",
+            "kv",
+            "speculative",
+            "parallel",
+            "chat",
+            "service",
+            "cache",
+            "appearance",
+            "advanced",
+            "model",
+        ]
+
+    def current_setting_category(self) -> str:
+        categories = self.settings_categories()
+        if not (0 <= self.settings_cat < len(categories)):
+            self.settings_cat = 0
+        return categories[self.settings_cat]
 
     def settings_fields(self) -> list[data.FieldSpec]:
         categories = self.settings_categories()
         if not (0 <= self.settings_cat < len(categories)):
             self.settings_cat = 0
         category = categories[self.settings_cat]
+        if category == "cache":
+            return []
         family = self.config.effective_family()
         if category == "appearance":
             return list(UI_FIELD_SPECS)
@@ -1457,7 +1486,7 @@ class ConsoleApp(RenderMixin):
                 and key not in excluded
                 and not key.startswith("LAST_")
             )
-            return [
+            specs = [
                 data.FieldSpec(
                     key,
                     key,
@@ -1466,6 +1495,9 @@ class ConsoleApp(RenderMixin):
                 )
                 for key in keys
             ]
+            # Explicit custom-override editor at the top of the Advanced category.
+            specs.insert(0, data.FieldSpec("__custom_override__", "field_custom_override", "advanced", "text"))
+            return specs
         if category == "model":
             return [
                 spec
@@ -1500,6 +1532,8 @@ class ConsoleApp(RenderMixin):
             self.settings_cat = idx
             self.settings_field = 0
             self.settings_scroll = 0
+            if categories[idx] == "cache":
+                self._refresh_cache_entries(force=False)
 
     def _settings_move(self, delta: int) -> None:
         fields = self.settings_fields()
@@ -1508,7 +1542,7 @@ class ConsoleApp(RenderMixin):
         self.settings_field = max(0, min(len(fields) - 1, self.settings_field + delta))
 
     def field_label(self, spec: data.FieldSpec) -> str:
-        if spec.category == "advanced":
+        if spec.category == "advanced" and spec.key != "__custom_override__":
             return spec.key
         return data.field_label(self.lang, spec)
 
@@ -1529,6 +1563,11 @@ class ConsoleApp(RenderMixin):
             return (self.tr("field_on") if self.ui_state.auto_open_chat else self.tr("field_off")), (
                 "on" if self.ui_state.auto_open_chat else "off"
             )
+        if key == "__custom_override__":
+            text = self.custom_override_text()
+            if text:
+                return text, "normal"
+            return self.tr("custom_overrides_entry_hint"), "normal"
         if key == "DISABLE_LOG_STATS":
             on = self.ui_state.live_metrics
             return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
@@ -1540,12 +1579,178 @@ class ConsoleApp(RenderMixin):
             return self.tr("settings_empty_hint"), "empty"
         return value, "normal"
 
+    # -- numeric stepping + custom overrides -----------------------------------
+
+    def _builtin_config_keys(self) -> set[str]:
+        return (
+            set(data.PROFILE_KEYS)
+            | set(data.EXTRA_CONFIG_KEYS)
+            | set(data.FIELD_BY_KEY)
+            | set(data.PATH_KEYS)
+            | set(data.META_KEYS)
+            | set(data.BASIC_FLAG_KEYS)
+            | {
+                "MODEL_DIR",
+                "MODEL_FAMILY",
+                "QUANTIZATION",
+                "SERVICE_SCOPE",
+                "PROFILE_DIR",
+                "TEMPLATE_DIR",
+            }
+        )
+
+    def custom_override_keys(self) -> list[str]:
+        builtin = self._builtin_config_keys()
+        return sorted(
+            key
+            for key in self.config.values
+            if re.match(r"^[A-Z][A-Z0-9_]*$", key)
+            and key not in builtin
+            and key not in data.META_KEYS
+            and key != "launcher_state_version"
+            and not key.startswith("LAST_")
+        )
+
+    def custom_override_text(self) -> str:
+        return "; ".join(f"{key}={self.config.values.get(key, '')}" for key in self.custom_override_keys())
+
+    def parse_custom_overrides(self, text: str) -> tuple[dict[str, str] | None, str]:
+        raw = str(text or "").strip()
+        if not raw:
+            return {}, ""
+        parts = re.split(
+            r"[;\n]+(?=\s*-{0,2}[A-Za-z_][A-Za-z0-9_-]*\s*=)",
+            raw.replace("\r\n", "\n").replace("\r", "\n"),
+        )
+        parsed: dict[str, str] = {}
+        for part in parts:
+            entry = part.strip()
+            if not entry:
+                continue
+            if "=" not in entry:
+                return None, self.tr("custom_overrides_invalid", entry=entry)
+            raw_key, value = entry.split("=", 1)
+            key = raw_key.strip()
+            if key.startswith("--"):
+                key = key[2:]
+            key = key.upper().replace("-", "_")
+            if not re.match(r"^[A-Z][A-Z0-9_]*$", key):
+                return None, self.tr("custom_overrides_invalid_key", key=raw_key.strip() or entry)
+            if key == "launcher_state_version" or key.startswith("LAST_") or key in data.META_KEYS:
+                return None, self.tr("custom_overrides_invalid_key", key=key)
+            parsed[key] = value.strip()
+        return parsed, ""
+
+    def validate_custom_overrides(self, text: str) -> tuple[bool, Any]:
+        parsed, error = self.parse_custom_overrides(text)
+        if parsed is None:
+            return False, error
+        return True, "; ".join(f"{key}={value}" for key, value in parsed.items())
+
+    def apply_custom_overrides(self, text: str) -> None:
+        parsed, error = self.parse_custom_overrides(text)
+        if parsed is None:
+            self.toast(error, "danger")
+            return
+        old_keys = set(self.custom_override_keys())
+        for key in old_keys - set(parsed):
+            self.config.values.pop(key, None)
+            self.config.explicit.discard(key)
+        for key, value in parsed.items():
+            self.config.set(key, value, explicit=True)
+        if hasattr(self.config, "_known_keys"):
+            self.config._known_keys = None
+        self.config.save_state()
+        self.ui_state.save()
+        self._after_config_changed()
+        self.toast(self.tr("custom_overrides_saved", count=len(parsed)), "ok")
+
+    def open_custom_override_modal(self) -> None:
+        self.open_input_modal(
+            self.tr("custom_overrides_title"),
+            self.tr("custom_overrides_label"),
+            self.custom_override_text(),
+            self.apply_custom_overrides,
+            validator=self.validate_custom_overrides,
+            placeholder="VLLM_FOO=1; MY_CUSTOM=value",
+        )
+
+    def setting_is_numeric(self, spec: data.FieldSpec) -> bool:
+        if spec.key == "__custom_override__":
+            return False
+        if spec.key == "__ui_thought_lines__":
+            return True
+        if spec.kind in {"int", "float"}:
+            return True
+        if spec.category == "advanced" and spec.kind == "text":
+            value = self.config.get(spec.key, "").strip()
+            return bool(re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", value))
+        return False
+
+    def setting_step_value(self, spec: data.FieldSpec, direction: int) -> str | None:
+        if spec.key == "__ui_thought_lines__":
+            current = int(self.ui_state.thought_lines)
+            new_value = max(1, min(12, current + direction))
+            return str(new_value) if new_value != current else None
+        key = spec.key
+        current = self.config.get(key, "")
+        if spec.category == "advanced" and spec.kind not in {"int", "float"}:
+            current_clean = current.strip()
+            if not current_clean:
+                return "1" if direction > 0 else None
+            kind = "float" if ("." in current_clean or "e" in current_clean.lower()) else "int"
+            return data.step_numeric_value(key, current_clean, direction, kind=kind, allow_generic=True)
+        return data.step_numeric_value(key, current, direction, kind=spec.kind)
+
+    def setting_step_text(self, spec: data.FieldSpec, text: str, direction: int) -> str | None:
+        if spec.key == "__ui_thought_lines__":
+            try:
+                current = int(str(text).strip())
+            except ValueError:
+                current = int(self.ui_state.thought_lines)
+            new_value = max(1, min(12, current + direction))
+            return str(new_value) if new_value != current else None
+        if spec.category == "advanced" and spec.kind not in {"int", "float"}:
+            clean = str(text or "").strip()
+            kind = "float" if ("." in clean or "e" in clean.lower()) else "int"
+            return data.step_numeric_value(spec.key, clean, direction, kind=kind, allow_generic=True)
+        return data.step_numeric_value(spec.key, str(text or ""), direction, kind=spec.kind)
+
+    def step_setting(self, idx: int, direction: int) -> bool:
+        fields = self.settings_fields()
+        if not (0 <= idx < len(fields)):
+            return False
+        self.settings_field = idx
+        spec = fields[idx]
+        if not self.setting_is_numeric(spec):
+            return False
+        new_value = self.setting_step_value(spec, direction)
+        if new_value is None:
+            return False
+        if spec.key == "__ui_thought_lines__":
+            try:
+                self.ui_state.thought_lines = max(1, min(12, int(new_value)))
+            except ValueError:
+                return False
+            self.ui_state.save()
+            self.toast(self.tr("field_stepped", label=self.field_label(spec), value=new_value), "info")
+            return True
+        current = self.config.get(spec.key, "")
+        if new_value == current:
+            return False
+        self.apply_config_value(spec.key, new_value, explicit=True)
+        self.toast(self.tr("field_stepped", label=self.field_label(spec), value=new_value), "info")
+        return True
+
     def activate_setting(self, idx: int) -> None:
         fields = self.settings_fields()
         if not (0 <= idx < len(fields)):
             return
         self.settings_field = idx
         spec = fields[idx]
+        if spec.key == "__custom_override__":
+            self.open_custom_override_modal()
+            return
         if spec.kind == "toggle":
             self.toggle_setting(spec)
             return
@@ -1739,9 +1944,28 @@ class ConsoleApp(RenderMixin):
                 self.apply_config_value(key, value)
 
         label = self.field_label(spec)
-        self.open_input_modal(self.tr("field_edit", label=label), label, initial, confirm, validator=validator)
+        step_callback = None
+        if self.setting_is_numeric(spec):
+            step_callback = lambda direction, current: self.setting_step_text(spec, current, direction)
+        self.open_input_modal(
+            self.tr("field_edit", label=label),
+            label,
+            initial,
+            confirm,
+            validator=validator,
+            step=step_callback,
+        )
 
     def apply_config_value(self, key: str, value: str, *, explicit: bool = True) -> None:
+        if key == "CUSTOM_ALL_REDUCE_MODE":
+            # The legacy boolean and the mode cannot be combined in launcher.sh.
+            self.config.values.pop("DISABLE_CUSTOM_ALL_REDUCE", None)
+            self.config.explicit.discard("DISABLE_CUSTOM_ALL_REDUCE")
+            self.config.state_raw.pop("DISABLE_CUSTOM_ALL_REDUCE", None)
+        elif key == "DISABLE_CUSTOM_ALL_REDUCE":
+            self.config.values.pop("CUSTOM_ALL_REDUCE_MODE", None)
+            self.config.explicit.discard("CUSTOM_ALL_REDUCE_MODE")
+            self.config.state_raw.pop("CUSTOM_ALL_REDUCE_MODE", None)
         if key == "PROFILE_DIR":
             self.config.set(key, value)
             self.config.profile_dir = Path(value).expanduser() if value else self.profile_dir
@@ -1766,7 +1990,7 @@ class ConsoleApp(RenderMixin):
         model = self.config.get("MODEL_DIR", "")
         if not model or not Path(model).is_dir():
             self.open_message_modal(
-                self.tr("instances_title"),
+                self.tr("instances_new"),
                 [self.tr("instances_need_model")],
                 [(self.tr("nav_models"), lambda: self.open_models_from_home()), (self.tr("close"), None)],
             )
@@ -2742,6 +2966,7 @@ class ConsoleApp(RenderMixin):
         *,
         validator: Callable[[str], tuple[bool, Any]] | None = None,
         placeholder: str = "",
+        step: Callable[[int, str], str | None] | None = None,
     ) -> None:
         self.modal = {
             "kind": "input",
@@ -2752,6 +2977,7 @@ class ConsoleApp(RenderMixin):
             "validator": validator,
             "error": "",
             "placeholder": placeholder,
+            "step": step,
         }
 
     def open_choice_modal(
@@ -2885,6 +3111,10 @@ class ConsoleApp(RenderMixin):
             return
         kind = modal.get("kind")
         if kind == "input":
+            step = modal.get("step")
+            if step and len(text) == 1 and text in {"[", "<", "]", ">"}:
+                self.modal_step(-1 if text in {"[", "<"} else 1)
+                return
             modal["buffer"].insert(text)
             modal["error"] = ""
         elif kind == "confirm":
@@ -3001,10 +3231,25 @@ class ConsoleApp(RenderMixin):
 
     # -- event handling -------------------------------------------------------
 
+    def modal_step(self, direction: int) -> bool:
+        modal = self.modal
+        if not modal or modal.get("kind") != "input":
+            return False
+        step = modal.get("step")
+        if step is None:
+            return False
+        new_text = step(direction, modal["buffer"].text)
+        if new_text is None:
+            return False
+        modal["buffer"].text = new_text
+        modal["buffer"].cursor = len(new_text)
+        modal["error"] = ""
+        return True
+
     def _handle_shortcut_char(self, ch: str) -> bool:
         if ch.isdigit():
             order = self.page_order()
-            index = int(ch) - 1 if ch != "0" else 9
+            index = int(ch) - 1 if ch != "0" else len(order) - 1
             if 0 <= index < len(order):
                 self.switch_page(order[index])
             return True
@@ -3051,6 +3296,11 @@ class ConsoleApp(RenderMixin):
                 routed = self._handle_profiles_char(ch)
             elif self.page == "topology":
                 routed = self._handle_topology_char(ch)
+            elif self.page == "settings":
+                if self.current_setting_category() == "cache":
+                    routed = self._handle_cache_char(ch)
+                else:
+                    routed = self._handle_settings_char(ch)
             elif self.page == "chat":
                 routed = self._handle_chat_shortcut_char(ch)
             elif self.page == "monitor":
@@ -3194,6 +3444,16 @@ class ConsoleApp(RenderMixin):
             return True
         if ch in {"]", "."}:
             self.move_topo_gpu_focus(1)
+            return True
+        return False
+
+    def _handle_settings_char(self, ch: str) -> bool:
+        if ch in {"-", "_", "[", "<"}:
+            return self.step_setting(self.settings_field, -1)
+        if ch in {"+", "=", "]", ">"}:
+            return self.step_setting(self.settings_field, 1)
+        if ch in {"a", "A"}:
+            self.open_custom_override_modal()
             return True
         return False
 
@@ -3382,6 +3642,22 @@ class ConsoleApp(RenderMixin):
                 self.cycle_tp_pp()
                 return
         if self.page == "settings":
+            if self.current_setting_category() == "cache":
+                if key in {"up", "down", "pgup", "pgdn"}:
+                    self.move_cache_selection({"up": -1, "down": 1, "pgup": -6, "pgdn": 6}[key])
+                    return
+                if key == "enter":
+                    self.reuse_selected_cache()
+                    return
+                if key == "left":
+                    self.select_setting_category(self.settings_cat - 1)
+                    return
+                if key == "right":
+                    self.select_setting_category(self.settings_cat + 1)
+                    return
+                if key == "esc":
+                    return
+                return
             if key == "up":
                 self._settings_move(-1)
                 return
@@ -3433,16 +3709,6 @@ class ConsoleApp(RenderMixin):
                 self.help_open = False
                 return
         if self.page == "instances":
-            records = self.instances.list()
-            if records and key in {"up", "down", "left", "right"}:
-                try:
-                    current = next(i for i, item in enumerate(records) if item.id == self.active_instance_id)
-                except StopIteration:
-                    current = 0
-                step = (-1 if key in {"up", "left"} else 1)
-                target = records[(current + step) % len(records)]
-                self.switch_instance(target.id)
-                return
             if key == "enter":
                 self.start_launch()
                 return
@@ -3636,6 +3902,10 @@ class ConsoleApp(RenderMixin):
         if name == "modal_ok":
             self.modal_confirm()
             return
+        if name == "modal_step":
+            if arguments:
+                self.modal_step(int(arguments[0]))
+            return
         if name == "modal_close":
             self.close_modal()
             return
@@ -3822,6 +4092,10 @@ class ConsoleApp(RenderMixin):
                 if 0 <= idx < len(fields):
                     self.settings_field = idx
                     self.activate_setting(idx)
+            return
+        if name == "settings_step":
+            if len(arguments) >= 2:
+                self.step_setting(int(arguments[0]), int(arguments[1]))
             return
         if name == "chat_focus":
             if arguments:

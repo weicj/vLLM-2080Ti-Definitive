@@ -327,6 +327,8 @@ class RenderMixin:
             hint = self.tr("footer_editing")
         elif self.page == "chat":
             hint = self.tr("footer_chat_idle")
+        elif self.page == "settings" and self.current_setting_category() == "cache":
+            hint = self.tr("footer_cache")
         else:
             hint = self.tr(
                 {
@@ -338,7 +340,6 @@ class RenderMixin:
                     "monitor": "footer_monitor",
                     "chat": "footer_chat_idle",
                     "instances": "footer_instances",
-                    "cache": "footer_cache",
                     "update": "footer_update",
                 }.get(self.page, "footer_nav")
             )
@@ -375,16 +376,12 @@ class RenderMixin:
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
-            ("instances", "nav_instances"),
-            ("cache", "nav_cache"),
-            ("update", "nav_update"),
         ]
         compact = ih < 20
         row_h = 1 if compact else 2
-        extra_row_h = 2 if ih >= 28 else 1
         y_cursor = iy
         for idx, (page_id, label_key) in enumerate(pages):
-            current_row_h = row_h if idx < 7 else extra_row_h
+            current_row_h = row_h
             selected = self.page == page_id and not self.help_open
             row_y = y_cursor
             if selected:
@@ -453,13 +450,12 @@ class RenderMixin:
                     model_text = info.get("model_name", "")
                     sub = f"{gpu_text} · {model_text}"
                     cv.put_text(ix + 1, info_y + 1, ui.clip_text(sub, max(4, iw - 2), ellipsis=self.glyphs.ellipsis), fg=theme.faint if not active else theme.muted, bg=bg, max_width=max(4, iw - 2))
-                cv.add_hit(x + 1, info_y, w - 2, row_h_inst, ("instance_open", record.id))
+                cv.add_hit(x + 1, info_y, w - 2, row_h_inst, ("instance_select", record.id))
                 info_y += row_h_inst
-        # Tools row at the bottom: Cache / Update (8/9/0 shortcuts also work)
+        # Tools row at the bottom: Update (8/0 shortcut also works)
         if tools_y >= info_y:
             labels = [
-                ("cache", self.tr("nav_cache"), theme.info, ("nav", "cache")),
-                ("update", self.tr("nav_update"), theme.warn, ("nav", "update")),
+                ("update", f"8 {self.tr('nav_update')}", theme.warn, ("nav", "update")),
             ]
             cx = ix
             for _id, label, color, action in labels:
@@ -469,39 +465,6 @@ class RenderMixin:
                     break
                 self._chip(cv, cx, tools_y, chip, action, color=color, bg=theme.panel_alt)
                 cx += cw + 1
-
-    def draw_instance_bar(self, cv: ui.Canvas, x: int, y: int, w: int) -> bool:
-        records = self.instances.list()
-        if len(records) <= 1 or w < 20:
-            return False
-        theme = self.theme
-        cv.fill(x, y, w, 1, bg=theme.panel_alt)
-        cx = x
-        label = self.tr("instances_selector")
-        used = cv.put_text(cx, y, label, fg=theme.muted, bg=theme.panel_alt, bold=True, max_width=w)
-        cx += used + 1
-        infos = {item["record"].id: item for item in self.instance_infos()}
-        for record in records:
-            info = infos.get(record.id, {})
-            active = record.id == self.active_instance_id
-            running = bool(info.get("running") or info.get("launching"))
-            dot = self.glyphs.bullet if running else self.glyphs.hollow
-            text = f" {dot} {self.instance_display_name(record)} :{info.get('port', '?')} "
-            chip_w = ui.display_width(text)
-            if cx + chip_w > x + w:
-                break
-            self._chip(
-                cv,
-                cx,
-                y,
-                text,
-                ("instance_select", record.id),
-                selected=active,
-                color=theme.accent_text if active else (theme.ok if running else theme.ink_soft),
-                bg=theme.accent_tint if active else theme.panel_alt,
-            )
-            cx += chip_w + 1
-        return True
 
     def draw_compact_tabs(self, cv: ui.Canvas, x: int, y: int, w: int) -> None:
         theme = self.theme
@@ -513,8 +476,6 @@ class RenderMixin:
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
-            ("instances", "nav_instances"),
-            ("cache", "nav_cache"),
             ("update", "nav_update"),
         ]
         cx = x
@@ -571,11 +532,6 @@ class RenderMixin:
     # ------------------------------------------------------------------
 
     def draw_page(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
-        if self.page in {"monitor", "chat"} and len(self.instances.list()) > 1 and self.draw_instance_bar(cv, x, y, w):
-            y += 1
-            h -= 1
-            if h <= 2:
-                return
         if self.page == "home":
             self.draw_home(cv, x, y, w, h)
         elif self.page == "models":
@@ -592,8 +548,6 @@ class RenderMixin:
             self.draw_chat(cv, x, y, w, h)
         elif self.page == "instances":
             self.draw_instances(cv, x, y, w, h)
-        elif self.page == "cache":
-            self.draw_cache(cv, x, y, w, h)
         elif self.page == "update":
             self.draw_update(cv, x, y, w, h)
 
@@ -638,6 +592,8 @@ class RenderMixin:
             "help_key_chat",
             "help_key_fold",
             "help_key_tools",
+            "help_key_numbers",
+            "help_key_overrides",
         ):
             add_bullet(key)
         add_heading("help_sources")
@@ -1642,7 +1598,13 @@ class RenderMixin:
                     info = data.format_devices(self.selected_gpus)
                     cv.put_text(dx, dy + 1, ui.clip_text(info, dw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=dw)
         tpp_y = body_y + dp_h + 1
-        tpp_h = min(7, max(5, remaining - dp_h - 1 - 4))
+        rank_dp = self.config.get_int("DP_SIZE", 1) if self.config.supports_dp() else 1
+        rank_pp = max(1, self.config.get_int("PP_SIZE", 1))
+        rank_groups = max(1, min(12, rank_dp * rank_pp))
+        rank_needed = max(4, min(11, rank_groups + 2 + (1 if self.topo_recommend_summary else 0)))
+        max_rank_h = max(4, remaining - dp_h - 2 - 5)
+        rank_reserve = min(rank_needed, max_rank_h)
+        tpp_h = min(7, max(5, remaining - dp_h - 2 - rank_reserve))
         self._card(cv, right_x, tpp_y, right_w, tpp_h, title=t("topology_tp_pp"), bg=theme.panel, border=theme.edge)
         tx, ty, tw, th = cv.content_rect(right_x, tpp_y, right_w, tpp_h)
         if tw >= 6 and th >= 2:
@@ -1689,10 +1651,13 @@ class RenderMixin:
                 dp_current = self.config.get_int("DP_SIZE", 1) if self.config.supports_dp() else 1
                 tp_current = self.config.get_int("TP_SIZE", 0)
                 pp_current = self.config.get_int("PP_SIZE", 0)
-                groups = data.format_rank_groups(self.selected_gpus, tp_current, pp_current, dp_current)
+                group_lines = data.format_rank_group_lines(self.selected_gpus, tp_current, pp_current, dp_current)
                 lines: list[tuple[str, ui.Style]] = []
-                if groups:
-                    for line in ui.wrap_text(groups, max(6, rw - 1))[: max(1, rh - 2)]:
+                if group_lines:
+                    # One row per DP/PP group so PP groups read vertically.
+                    for line in group_lines:
+                        if len(lines) >= rh:
+                            break
                         lines.append((line, ui.Style(fg=theme.info, bg=theme.panel)))
                 else:
                     lines.append((t("rank_labels") + ": —", ui.Style(fg=theme.muted, bg=theme.panel)))
@@ -1716,12 +1681,9 @@ class RenderMixin:
         model_color = theme.info
         model_tint = ui.mix_hex(theme.panel, model_color, 0.10)
         model_selected_tint = ui.mix_hex(theme.accent_tint, model_color, 0.30)
-        cat_has_model_fields: dict[str, bool] = {}
-        for spec in data.FIELD_SPECS:
-            if spec.category == "model" or not data.is_model_specific_key(spec.key):
-                continue
-            if data.field_supported_for_family(spec.key, family):
-                cat_has_model_fields[spec.category] = True
+        override_color = theme.warn
+        override_tint = ui.mix_hex(theme.panel, override_color, 0.10)
+        override_selected_tint = ui.mix_hex(theme.accent_tint, override_color, 0.30)
         if w < 60:
             cat_w = 0
         else:
@@ -1733,31 +1695,30 @@ class RenderMixin:
             cx, cy, cw, ch = cv.content_rect(x, y, cat_w, h)
             if cw >= 6 and ch >= 1:
                 row_h = 2 if ch >= len(cats) * 2 else 1
-                for idx, category in enumerate(cats):
-                    if idx * row_h >= ch:
-                        break
-                    yrow = cy + idx * row_h
+                visible_cats = max(1, ch // row_h)
+                start = getattr(self, "settings_cat_scroll", 0)
+                if self.settings_cat < start:
+                    start = self.settings_cat
+                elif self.settings_cat >= start + visible_cats:
+                    start = self.settings_cat - visible_cats + 1
+                start = max(0, min(max(0, len(cats) - visible_cats), start))
+                self.settings_cat_scroll = start
+                for pos, idx in enumerate(range(start, min(len(cats), start + visible_cats))):
+                    category = cats[idx]
+                    yrow = cy + pos * row_h
                     selected = idx == self.settings_cat
-                    is_model_cat = category == "model"
-                    if is_model_cat:
-                        bg = model_selected_tint if selected else model_tint
-                    else:
-                        bg = theme.accent_tint if selected else theme.panel
+                    bg = theme.accent_tint if selected else theme.panel
                     cv.fill(cx - 1, yrow, cw + 1, 1, bg=bg)
                     if selected:
-                        cv.put_text(cx - 1, yrow, "▌" if self.glyphs.unicode else "|", fg=model_color if is_model_cat else theme.accent, bg=bg)
+                        cv.put_text(cx - 1, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
                     label = t(f"settings_cat_{category}")
-                    fg = model_color if is_model_cat else (theme.accent_text if selected else theme.ink_soft)
-                    prefix = "◆ " if is_model_cat and self.glyphs.unicode else ("* " if is_model_cat else "")
-                    badge_w = 0
-                    if not is_model_cat and cat_has_model_fields.get(category) and row_h == 2 and cw >= 16:
-                        badge = "◆" if self.glyphs.unicode else "*"
-                        badge_w = ui.display_width(badge) + 1
-                        cv.put_text(cx + cw - badge_w, yrow, badge, fg=model_color, bg=bg, bold=True, max_width=badge_w)
-                    text_w = max(2, cw - 1 - badge_w)
-                    cv.put_text(cx, yrow, ui.clip_text(prefix + label, text_w, ellipsis=self.glyphs.ellipsis), fg=fg, bg=bg, bold=selected or is_model_cat, max_width=text_w)
+                    fg = theme.accent_text if selected else theme.ink_soft
+                    cv.put_text(cx, yrow, ui.clip_text(label, max(2, cw - 1), ellipsis=self.glyphs.ellipsis), fg=fg, bg=bg, bold=selected, max_width=max(2, cw - 1))
                     cv.add_hit(x + 1, yrow, cat_w - 2, row_h, ("settings_cat", idx))
         cat_name = cats[self.settings_cat] if 0 <= self.settings_cat < len(cats) else "runtime"
+        if cat_name == "cache":
+            self.draw_cache(cv, field_x, y, field_w, h)
+            return
         model_locked = cat_name == "model" and not family
         if cat_name == "model":
             subtitle = t("settings_model_locked") if model_locked else t("settings_model_fields", family=data.family_label(family))
@@ -1817,13 +1778,18 @@ class RenderMixin:
             yrow = fields_y + row * row_h
             selected = idx == self.settings_field
             model_specific = data.is_model_specific_key(spec.key)
-            if model_specific:
+            custom_override = spec.key == "__custom_override__"
+            numeric = self.setting_is_numeric(spec)
+            if custom_override:
+                bg = override_selected_tint if selected else override_tint
+            elif model_specific:
                 bg = model_selected_tint if selected else model_tint
             else:
                 bg = theme.accent_tint if selected else theme.panel
             cv.fill(fx, yrow, content_w, row_h, bg=bg)
             if selected:
-                cv.put_text(fx, yrow, "▌" if self.glyphs.unicode else "|", fg=model_color if model_specific else theme.accent, bg=bg)
+                marker_color = override_color if custom_override else (model_color if model_specific else theme.accent)
+                cv.put_text(fx, yrow, "▌" if self.glyphs.unicode else "|", fg=marker_color, bg=bg)
             label = self.field_label(spec)
             badge_w = 0
             badge_text = t("settings_model_badge")
@@ -1832,10 +1798,17 @@ class RenderMixin:
                 badge_w = min(ui.display_width(badge), content_w // 2)
                 cv.put_text(fx + content_w - badge_w, yrow, ui.clip_text(badge, badge_w, ellipsis=self.glyphs.ellipsis), fg=model_color, bg=bg, bold=True, max_width=badge_w)
                 badge_w += 1
-            prefix = "◆ " if model_specific and self.glyphs.unicode else ("* " if model_specific else "")
-            label_fg = model_color if model_specific else (theme.accent_text if selected else theme.ink)
+            if custom_override:
+                prefix = "＋ " if self.glyphs.unicode else "+ "
+                label_fg = override_color
+            elif model_specific:
+                prefix = "◆ " if self.glyphs.unicode else "* "
+                label_fg = model_color
+            else:
+                prefix = ""
+                label_fg = theme.accent_text if selected else theme.ink
             label_max = max(3, content_w - 3 - badge_w)
-            cv.put_text(fx + 2, yrow, ui.clip_text(prefix + label, label_max, ellipsis=self.glyphs.ellipsis), fg=label_fg, bg=bg, bold=selected or model_specific, max_width=label_max)
+            cv.put_text(fx + 2, yrow, ui.clip_text(prefix + label, label_max, ellipsis=self.glyphs.ellipsis), fg=label_fg, bg=bg, bold=selected or model_specific or custom_override, max_width=label_max)
             value_text, kind = self.field_display_value(spec)
             if kind == "on":
                 vfg = theme.ok
@@ -1843,6 +1816,8 @@ class RenderMixin:
                 vfg = theme.muted
             elif kind == "empty":
                 vfg = theme.faint
+            elif custom_override:
+                vfg = theme.warn
             elif model_specific:
                 vfg = model_color
             else:
@@ -1857,8 +1832,37 @@ class RenderMixin:
                 display = value_text
             if kind == "empty":
                 display = f"({value_text})"
-            cv.put_text(fx + 3 + (2 if model_specific else 0), yrow + 1, ui.clip_text(display, content_w - 4 - (2 if model_specific else 0), ellipsis=self.glyphs.ellipsis), fg=vfg, bg=bg, max_width=content_w - 4 - (2 if model_specific else 0))
             cv.add_hit(fx, yrow, content_w, row_h, ("settings_field", idx))
+            value_x = fx + 3 + (2 if model_specific else 0)
+            arrow_w = 3
+            arrow_gap = 1
+            show_arrows = numeric and content_w >= 30
+            arrows_w = arrow_w * 2 + arrow_gap + 1 if show_arrows else 0
+            value_max = max(4, content_w - (value_x - fx) - 1 - arrows_w)
+            cv.put_text(
+                value_x,
+                yrow + 1,
+                ui.clip_text(display, value_max, ellipsis=self.glyphs.ellipsis),
+                fg=vfg,
+                bg=bg,
+                max_width=value_max,
+            )
+            if show_arrows:
+                right_x = fx + content_w - arrow_w
+                left_x = right_x - arrow_gap - arrow_w
+                arrow_bg = theme.panel_alt if not selected else ui.mix_hex(bg, theme.panel_alt, 0.35)
+                can_down = self.setting_step_value(spec, -1) is not None
+                can_up = self.setting_step_value(spec, 1) is not None
+                down_fg = (theme.accent_text if selected else theme.ink_soft) if can_down else theme.faint
+                up_fg = (theme.accent_text if selected else theme.ink_soft) if can_up else theme.faint
+                cv.fill(left_x, yrow + 1, arrow_w, 1, bg=arrow_bg)
+                cv.put_text(left_x, yrow + 1, " < ", fg=down_fg, bg=arrow_bg, bold=can_down, max_width=arrow_w)
+                cv.fill(right_x, yrow + 1, arrow_w, 1, bg=arrow_bg)
+                cv.put_text(right_x, yrow + 1, " > ", fg=up_fg, bg=arrow_bg, bold=can_up, max_width=arrow_w)
+                if can_down:
+                    cv.add_hit(left_x, yrow + 1, arrow_w, 1, ("settings_step", idx, -1))
+                if can_up:
+                    cv.add_hit(right_x, yrow + 1, arrow_w, 1, ("settings_step", idx, 1))
         if scrollbar_w:
             cv.scrollbar(
                 fx + fw - 1,
@@ -2707,12 +2711,17 @@ class RenderMixin:
             return
         cv.put_text(ix, iy, ui.clip_text(str(modal.get("label", "")), iw), fg=theme.accent_text, bg=theme.panel_alt, bold=True, max_width=iw)
         field_y = iy + 1
-        cv.fill(ix, field_y, iw, 1, bg=theme.panel_high)
+        step_cb = modal.get("step")
+        arrow_w = 3
+        arrow_gap = 1
+        arrows_w = arrow_w * 2 + arrow_gap if step_cb else 0
+        field_w = max(8, iw - (arrows_w + 1 if arrows_w else 0))
+        cv.fill(ix, field_y, field_w, 1, bg=theme.panel_high)
         ui.draw_input_text(
             cv,
             ix + 1,
             field_y,
-            max(4, iw - 2),
+            max(4, field_w - 2),
             modal["buffer"],
             placeholder=str(modal.get("placeholder", "")),
             bg=theme.panel_high,
@@ -2721,11 +2730,28 @@ class RenderMixin:
             placeholder_fg=theme.faint,
         )
         cv.add_hit(ix, field_y, iw, 1, ("modal_block",))
+        if step_cb:
+            right_x = ix + iw - arrow_w
+            left_x = right_x - arrow_gap - arrow_w
+            current_text = modal["buffer"].text
+            can_down = step_cb(-1, current_text) is not None
+            can_up = step_cb(1, current_text) is not None
+            arrow_bg = theme.panel_alt
+            down_fg = theme.accent_text if can_down else theme.faint
+            up_fg = theme.accent_text if can_up else theme.faint
+            cv.fill(left_x, field_y, arrow_w, 1, bg=arrow_bg)
+            cv.put_text(left_x, field_y, " < ", fg=down_fg, bg=arrow_bg, bold=can_down, max_width=arrow_w)
+            cv.fill(right_x, field_y, arrow_w, 1, bg=arrow_bg)
+            cv.put_text(right_x, field_y, " > ", fg=up_fg, bg=arrow_bg, bold=can_up, max_width=arrow_w)
+            if can_down:
+                cv.add_hit(left_x, field_y, arrow_w, 1, ("modal_step", -1))
+            if can_up:
+                cv.add_hit(right_x, field_y, arrow_w, 1, ("modal_step", 1))
         error = modal.get("error") or ""
         if error:
             cv.put_text(ix, iy + 3, ui.clip_text(error, iw, ellipsis=self.glyphs.ellipsis), fg=theme.danger, bg=theme.panel_alt, bold=True, max_width=iw)
         else:
-            hint = self.tr("modal_hint_text")
+            hint = self.tr("modal_step_hint") if step_cb else self.tr("modal_hint_text")
             cv.put_text(ix, iy + 3, ui.clip_text(hint, iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel_alt, max_width=iw)
         row_y = iy + ih - 1
         cancel_label = self.tr("cancel")
@@ -2957,15 +2983,13 @@ class RenderMixin:
     def draw_instances(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
         theme = self.theme
         t = self.tr
-        records = self.instances.list()
         infos = self.instance_infos()
-        by_id = {item["record"].id: item for item in infos}
         active_id = self.active_instance_id
-        active = by_id.get(active_id)
+        active = next((item for item in infos if item["record"].id == active_id), None)
         if active is None and infos:
             active = infos[0]
             active_id = active["record"].id
-        hero_h = 6 if h >= 16 else 4
+        hero_h = 5 if h >= 16 else 4
         self._card(
             cv,
             x,
@@ -2973,7 +2997,6 @@ class RenderMixin:
             w,
             hero_h,
             title=t("instances_title"),
-            subtitle=t("instances_subtitle"),
             bg=theme.panel,
             border=theme.edge,
             accent_top=True,
@@ -3023,111 +3046,14 @@ class RenderMixin:
                 items.append((t("instances_start"), ("instance_start", active_id), {"primary": True}))
             items.append((t("instances_refresh"), ("instance_refresh",), {}))
             self._button_flow(cv, ix, iy + 1, iw, items)
-        if ih >= 3:
-            hint = t("instances_switch_hint") if len(records) > 1 else t("instances_copy_hint")
-            cv.put_text(
-                ix,
-                iy + 2,
-                ui.clip_text(hint, iw, ellipsis=self.glyphs.ellipsis),
-                fg=theme.muted,
-                bg=theme.panel,
-                max_width=iw,
-            )
-
         body_y = y + hero_h + 1
         body_h = h - hero_h - 1
         if body_h < 4:
             return
-        split = w >= 66
-        if split:
-            list_w = max(24, min(34, w // 3 + 2))
-            list_h = body_h
-            detail_x = x + list_w + 1
-            detail_y = body_y
-            detail_w = w - list_w - 1
-            detail_h = body_h
-        else:
-            list_w = w
-            list_h = min(6, max(3, body_h // 2))
-            detail_x = x
-            detail_y = body_y + list_h + 1
-            detail_w = w
-            detail_h = body_h - list_h - 1
-
-        # Instance list
-        self._card(
-            cv,
-            x,
-            body_y,
-            list_w,
-            list_h,
-            title=t("instances_section"),
-            subtitle=str(len(records)),
-            bg=theme.panel,
-            border=theme.edge,
-        )
-        lx, ly, lw, lh = cv.content_rect(x, body_y, list_w, list_h)
-        if lw >= 6 and lh >= 1:
-            row_h = 2 if lh >= len(records) * 2 else 1
-            visible = max(1, lh // row_h)
-            active_index = next((idx for idx, record in enumerate(records) if record.id == active_id), 0)
-            start = getattr(self, "instances_scroll", 0)
-            if active_index < start:
-                start = active_index
-            if active_index >= start + visible:
-                start = active_index - visible + 1
-            start = max(0, min(max(0, len(records) - visible), start))
-            self.instances_scroll = start
-            has_scroll = len(records) > visible
-            text_w = lw - (1 if has_scroll else 0)
-            for pos, record in enumerate(records[start : start + visible]):
-                row_y = ly + pos * row_h
-                item = by_id.get(record.id, {})
-                selected = record.id == active_id
-                row_bg = theme.accent_tint if selected else theme.panel_alt
-                cv.fill(lx - 1, row_y, lw + 1, row_h, bg=row_bg)
-                if selected:
-                    cv.put_text(lx - 1, row_y, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=row_bg)
-                is_running = bool(item.get("running") or item.get("launching"))
-                dot = self.glyphs.bullet if is_running else self.glyphs.hollow
-                name = self.instance_display_name(record)
-                port_text = f":{item.get('port', '?')}"
-                cv.put_text(
-                    lx,
-                    row_y,
-                    ui.clip_text(f"{dot} {name}", max(2, text_w - len(port_text) - 1), ellipsis=self.glyphs.ellipsis),
-                    fg=theme.accent_text if selected else (theme.ok if is_running else theme.ink_soft),
-                    bg=row_bg,
-                    bold=selected,
-                    max_width=max(2, text_w - len(port_text) - 1),
-                )
-                if text_w >= len(port_text) + 4:
-                    cv.put_text(lx + text_w - len(port_text), row_y, port_text, fg=theme.muted, bg=row_bg, max_width=len(port_text))
-                if row_h >= 2:
-                    gpus = item.get("gpus") or []
-                    gpu_text = f"GPU {data.format_devices(gpus)}" if gpus else "GPU -"
-                    sub = f"  {gpu_text} · {item.get('model_name', '-')}"
-                    cv.put_text(
-                        lx,
-                        row_y + 1,
-                        ui.clip_text(sub, text_w, ellipsis=self.glyphs.ellipsis),
-                        fg=theme.muted if selected else theme.faint,
-                        bg=row_bg,
-                        max_width=text_w,
-                    )
-                cv.add_hit(lx - 1, row_y, lw + 1, row_h, ("instance_open", record.id))
-            if has_scroll:
-                cv.scrollbar(
-                    lx + lw - 1,
-                    ly,
-                    lh,
-                    total=len(records),
-                    visible=visible,
-                    top=start,
-                    bg=theme.panel,
-                    glyphs=self.glyphs,
-                )
-
+        detail_x = x
+        detail_y = body_y
+        detail_w = w
+        detail_h = body_h
         if detail_h < 3:
             return
 
@@ -3373,6 +3299,7 @@ class RenderMixin:
             list_w = max(26, min(40, w * 2 // 5))
             list_h = body_h
             detail_x = x + list_w + 1
+            detail_y = body_y
             detail_w = w - list_w - 1
             detail_h = body_h
         else:

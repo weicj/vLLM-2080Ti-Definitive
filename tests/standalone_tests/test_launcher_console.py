@@ -328,6 +328,41 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(summary.quant, "fp8")
             self.assertEqual(summary.native_context, 262144)
             self.assertEqual(summary.config_size_files, 2)
+            # NemoChonk raw checkpoints have no stable model_type; identify
+            # them from the Mistral Large 5 feature fields or directory name.
+            nemo = root / "plain-model-dir"
+            nemo.mkdir()
+            (nemo / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "mistral3",
+                        "hybrid_layer_pattern": "M-M*E",
+                        "gdp": {"n_qk_heads": 2},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(data.detect_model_family(nemo), "nemochonk")
+            nemo_named = root / "NemoChonk-Nano-95B"
+            nemo_named.mkdir()
+            (nemo_named / "config.json").write_text(json.dumps({"model_type": "mistral3"}), encoding="utf-8")
+            self.assertEqual(data.detect_model_family(nemo_named), "nemochonk")
+            # DFlash assistant configs are Qwen3-based; the Muse / Qwen3.8
+            # directory name identifies their real family instead of Qwen.
+            muse_draft = root / "Muse-Glimmer-1.5-30B-NVFP4-assistant"
+            muse_draft.mkdir()
+            (muse_draft / "config.json").write_text(
+                json.dumps({"model_type": "qwen3", "architectures": ["DFlash2DraftModel"]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(data.detect_model_family(muse_draft), "muse_glimmer")
+            qwen_draft = root / "Qwen3.8-Flash-Next-DFlash2"
+            qwen_draft.mkdir()
+            (qwen_draft / "config.json").write_text(
+                json.dumps({"model_type": "qwen3", "architectures": ["DFlash2DraftModel"]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(data.detect_model_family(qwen_draft), "qwen4")
             gguf = root / "Nanbeige-GGUF"
             gguf.mkdir()
             (gguf / "model-Q4_K_M.gguf").write_text("x")
@@ -335,6 +370,33 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertTrue(gsum.looks_like_model)
             self.assertFalse(gsum.has_config)
             self.assertEqual(gsum.gguf_files, ["model-Q4_K_M.gguf"])
+
+    def test_custom_all_reduce_mode_migrates_legacy_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            pdir = root / "profiles"
+            pdir.mkdir()
+            state_file = log_dir / "state"
+            state_file.write_text(
+                "launcher_state_version=2\nDISABLE_CUSTOM_ALL_REDUCE=1\nCUSTOM_ALL_REDUCE_MODE=\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.get("CUSTOM_ALL_REDUCE_MODE"), "off")
+            self.assertNotIn("DISABLE_CUSTOM_ALL_REDUCE", config.values)
+            config.save_state()
+            saved = data.parse_shell_state(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved.get("CUSTOM_ALL_REDUCE_MODE"), "off")
+            self.assertNotIn("DISABLE_CUSTOM_ALL_REDUCE", saved)
 
     def test_profile_scan_rank_and_save_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -391,8 +453,33 @@ class ConsoleDataTests(unittest.TestCase):
             data.format_rank_groups([4, 5, 6, 7], 2, 2, 2),
             "DP0 PP0 (TP2)=[4, 5]  DP0 PP1 (TP2)=[6, 7]",
         )
+        self.assertEqual(
+            data.format_rank_group_lines([4, 5, 6, 7], 2, 2, 2),
+            ["DP0 PP0 (TP2)=[4, 5]", "DP0 PP1 (TP2)=[6, 7]"],
+        )
         self.assertEqual(data.format_devices([2, 0, 2]), "2,0,2")
         self.assertEqual(data.normalize_device_list(" 0, 1,x,2,0 "), [0, 1, 2])
+
+    def test_numeric_stepping_ladders(self) -> None:
+        self.assertEqual(data.step_numeric_value("MAX_MODEL_LEN", "1048576", -1), "524288")
+        self.assertEqual(data.step_numeric_value("MAX_MODEL_LEN", "524288", -1), "262144")
+        self.assertEqual(data.step_numeric_value("MAX_MODEL_LEN", "", 1), "4096")
+        self.assertIsNone(data.step_numeric_value("MAX_MODEL_LEN", "", -1))
+        self.assertEqual(data.step_numeric_value("MAX_BATCHED_TOKENS", "4096", -1), "3072")
+        self.assertEqual(data.step_numeric_value("MAX_BATCHED_TOKENS", "3072", -1), "2048")
+        self.assertEqual(data.step_numeric_value("MAX_BATCHED_TOKENS", "4096", 1), "6144")
+        self.assertEqual(data.step_numeric_value("GPU_UTIL", "0.90", 1), "0.95")
+        self.assertEqual(data.step_numeric_value("GPU_UTIL", "0.90", -1), "0.85")
+        self.assertEqual(data.step_numeric_value("PORT", "8000", -1), "7900")
+        self.assertEqual(data.step_numeric_value("START_TIMEOUT", "900", 1), "1200")
+        self.assertEqual(data.step_numeric_value("GGUF_QSA_CPU_GIB", "", 1), "1")
+        self.assertIsNone(data.step_numeric_value("GGUF_QSA_CPU_GIB", "0", -1))
+        self.assertEqual(
+            data.step_numeric_value("KV_DISK_CPU_BYTES", str(4096 * 1024 * 1024), -1),
+            str(3072 * 1024 * 1024),
+        )
+        self.assertEqual(data.step_numeric_value("MY_VALUE", "4096", -1, allow_generic=True), "3584")
+        self.assertEqual(data.step_numeric_value("MY_FLOAT", "1.0", 1, kind="float", allow_generic=True), "1.125")
 
     def test_config_apply_profile_state_and_launch_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -955,6 +1042,13 @@ class ConsoleAppTests(unittest.TestCase):
                     app.help_open = True
                     app.snapshot_lines(110, 30, "none")
                     app.help_open = False
+                # Instances detail page and the cache category inside Settings.
+                app.page = "instances"
+                app.snapshot_lines(118, 34, "none")
+                app.page = "settings"
+                app.select_setting_category(app.settings_categories().index("cache"))
+                app.snapshot_lines(118, 34, "none")
+                app.select_setting_category(0)
                 app.lang = "en"
                 app.page = "home"
                 cv = app.build_canvas(110, 30)
@@ -1126,7 +1220,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.config.get_int("DP_SIZE"), 2)
             # Settings choice, toggles, validation, custom option
             app.switch_page("settings")
-            app.select_setting_category(1)  # runtime
+            app.select_setting_category(app.settings_categories().index("runtime"))
             cv = app.build_canvas(112, 32)
             field_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
             app.handle_mouse(ui.MouseEvent("press", field_hit.x + 1, field_hit.y, 0))
@@ -1135,7 +1229,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("__custom__", values)
             app.handle_action(("modal_choice", values.index("normal")))
             self.assertEqual(app.config.get("MODE"), "normal")
-            app.select_setting_category(7)  # appearance
+            app.select_setting_category(app.settings_categories().index("appearance"))
             fields = app.settings_fields()
             live_index = [f.key for f in fields].index("DISABLE_LOG_STATS")
             app.activate_setting(live_index)
@@ -1149,8 +1243,9 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("99")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.ui_state.thought_lines, 12)
-            app.select_setting_category(1)  # runtime
-            app.activate_setting(1)  # PORT int
+            app.select_setting_category(app.settings_categories().index("endpoint"))
+            endpoint_by_key = {spec.key: idx for idx, spec in enumerate(app.settings_fields())}
+            app.activate_setting(endpoint_by_key["PORT"])
             app.handle_text("oops")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertIsNotNone(app.modal["error"])
@@ -1158,7 +1253,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("8080")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.config.get("PORT"), "8080")
-            app.select_setting_category(8)  # advanced (all keys)
+            app.select_setting_category(app.settings_categories().index("advanced"))
             self.assertTrue(len(app.settings_fields()) > 20)
             self.assertEqual(app.max_concurrent_slots(), 1)
             app.switch_page("chat")
@@ -1168,30 +1263,74 @@ class ConsoleAppTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="settings")
             categories = app.settings_categories()
-            self.assertEqual(categories[0], "model")
-            self.assertEqual(categories[:7], ["model", "runtime", "kv", "speculative", "parallel", "chat", "service"])
+            self.assertEqual(
+                categories,
+                [
+                    "runtime",
+                    "endpoint",
+                    "context",
+                    "steering",
+                    "kv",
+                    "speculative",
+                    "parallel",
+                    "chat",
+                    "service",
+                    "cache",
+                    "appearance",
+                    "advanced",
+                    "model",
+                ],
+            )
+            self.assertEqual(categories[-1], "model")
+            # Runtime is split into endpoint / context / steering groups.
+            app.select_setting_category(categories.index("endpoint"))
+            endpoint_keys = {spec.key for spec in app.settings_fields()}
+            self.assertTrue({"PORT", "SERVED_NAME", "SERVICE_SCOPE", "API_ALLOWED_ORIGINS"} <= endpoint_keys)
+            app.select_setting_category(categories.index("context"))
+            context_keys = {spec.key for spec in app.settings_fields()}
+            self.assertTrue({"MAX_MODEL_LEN", "MAX_BATCHED_TOKENS", "GPU_UTIL", "MAX_NUM_SEQS"} <= context_keys)
+            app.select_setting_category(categories.index("runtime"))
+            runtime_keys = {spec.key for spec in app.settings_fields()}
+            self.assertNotIn("PORT", runtime_keys)
+            self.assertNotIn("SERVICE_SCOPE", runtime_keys)
+            self.assertNotIn("MAX_MODEL_LEN", runtime_keys)
+            app.select_setting_category(categories.index("steering"))
+            steering_keys = {spec.key for spec in app.settings_fields()}
+            self.assertEqual(
+                steering_keys,
+                {"ACTIVATION_STEERING", "ACTIVATION_STEERING_VECTORS", "ACTIVATION_STEERING_CAPTURE"},
+            )
             # Without a model, model-specific groups are filtered out and the
             # dedicated category explains how to unlock them.
-            app.select_setting_category(0)
+            app.select_setting_category(categories.index("model"))
             self.assertEqual(app.settings_fields(), [])
             locked_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
             self.assertIn("Select a model first", locked_lines)
             self.assertIn("Model-specific", locked_lines)
-            app.select_setting_category(4)  # parallel
+            app.select_setting_category(categories.index("parallel"))
             parallel_keys = {spec.key for spec in app.settings_fields()}
             self.assertNotIn("QWEN4_PARALLEL", parallel_keys)
             self.assertNotIn("MUSE_PARALLEL", parallel_keys)
             # Configure a Qwen4 model family: Qwen4 fields appear in their
             # functional groups, Nemo/Muse fields stay hidden.
             app.config.values["MODEL_FAMILY"] = "qwen4_moe"
-            app.select_setting_category(0)  # model-specific
+            app.select_setting_category(categories.index("model"))
             model_fields = app.settings_fields()
             model_keys = {spec.key for spec in model_fields}
             self.assertIn("QWEN4_LOOP", model_keys)
             self.assertNotIn("NEMO_KV_GPU_MIB", model_keys)
-            app.select_setting_category(4)  # parallel
+            app.select_setting_category(categories.index("parallel"))
             fields = app.settings_fields()
             by_key = {spec.key: idx for idx, spec in enumerate(fields)}
+            self.assertIn("CUSTOM_ALL_REDUCE_MODE", by_key)
+            self.assertNotIn("DISABLE_CUSTOM_ALL_REDUCE", by_key)
+            app.apply_config_value("CUSTOM_ALL_REDUCE_MODE", "off")
+            app.apply_config_value("DISABLE_CUSTOM_ALL_REDUCE", "1")
+            self.assertEqual(app.config.get("CUSTOM_ALL_REDUCE_MODE", ""), "")
+            self.assertEqual(app.config.get("DISABLE_CUSTOM_ALL_REDUCE"), "1")
+            app.apply_config_value("CUSTOM_ALL_REDUCE_MODE", "auto")
+            self.assertNotIn("DISABLE_CUSTOM_ALL_REDUCE", app.config.values)
+            self.assertEqual(app.config.get("CUSTOM_ALL_REDUCE_MODE"), "auto")
             self.assertIn("QWEN4_PARALLEL", by_key)
             self.assertIn("QWEN4_PP_LAYER_PARTITION", by_key)
             self.assertNotIn("NEMO_PARALLEL", by_key)
@@ -1211,7 +1350,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("20,20")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.config.get("QWEN4_PP_LAYER_PARTITION"), "20,20")
-            app.select_setting_category(3)  # speculative
+            app.select_setting_category(app.settings_categories().index("speculative"))
             spec_fields = app.settings_fields()
             spec_by_key = {spec.key: idx for idx, spec in enumerate(spec_fields)}
             self.assertIn("SPECULATIVE_METHOD", spec_by_key)
@@ -1221,7 +1360,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("dspark", choices)
             app.handle_action(("modal_choice", choices.index("dspark")))
             self.assertEqual(app.config.get("SPECULATIVE_METHOD"), "dspark")
-            app.select_setting_category(1)  # runtime
+            app.select_setting_category(app.settings_categories().index("runtime"))
             runtime_fields = app.settings_fields()
             runtime_by_key = {spec.key: idx for idx, spec in enumerate(runtime_fields)}
             self.assertIn("MESSAGE_TYPE", runtime_by_key)
@@ -1230,18 +1369,21 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("text+image", message_choices)
             app.handle_action(("modal_choice", message_choices.index("text+image")))
             self.assertEqual(app.config.get("MESSAGE_TYPE"), "text+image")
-            self.assertIn("ACTIVATION_STEERING", runtime_by_key)
-            self.assertIn("ACTIVATION_STEERING_VECTORS", runtime_by_key)
-            app.activate_setting(runtime_by_key["ACTIVATION_STEERING"])
+            app.select_setting_category(app.settings_categories().index("steering"))
+            steering_fields = app.settings_fields()
+            steering_by_key = {spec.key: idx for idx, spec in enumerate(steering_fields)}
+            self.assertIn("ACTIVATION_STEERING", steering_by_key)
+            self.assertIn("ACTIVATION_STEERING_VECTORS", steering_by_key)
+            app.activate_setting(steering_by_key["ACTIVATION_STEERING"])
             self.assertEqual(app.config.get("ACTIVATION_STEERING"), "1")
-            app.activate_setting(runtime_by_key["ACTIVATION_STEERING_VECTORS"])
+            app.activate_setting(steering_by_key["ACTIVATION_STEERING_VECTORS"])
             app.handle_text("/opt/steering/vectors.json")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.config.get("ACTIVATION_STEERING_VECTORS"), "/opt/steering/vectors.json")
             # NemoChonk: model-specific KV setting stays in KV and is colored
             # as model-specific (placed at the head of the group).
             app.config.values["MODEL_FAMILY"] = "nemochonk"
-            app.select_setting_category(2)  # kv
+            app.select_setting_category(app.settings_categories().index("kv"))
             kv_fields = app.settings_fields()
             kv_keys = [spec.key for spec in kv_fields]
             self.assertIn("NEMO_KV_GPU_MIB", kv_keys)
@@ -1255,18 +1397,134 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(cell.style.bg, expected_bg)
             # Qwen4 model-only toggle lives in the dedicated model category.
             app.config.values["MODEL_FAMILY"] = "qwen4_moe"
-            app.select_setting_category(0)
+            app.select_setting_category(app.settings_categories().index("model"))
             model_fields = app.settings_fields()
             model_by_key = {spec.key: idx for idx, spec in enumerate(model_fields)}
             self.assertIn("QWEN4_LOOP", model_by_key)
             app.activate_setting(model_by_key["QWEN4_LOOP"])
             self.assertEqual(app.config.get("QWEN4_LOOP"), "1")
+            # Model-specific is the bottom category and uses normal styling.
+            cv = app.build_canvas(118, 34)
+            model_cat = categories.index("model")
+            model_cat_hit = next(
+                h for h in cv.hits if h.action == ("settings_cat", model_cat)
+            )
+            cat_cell = cv.grid[model_cat_hit.y][model_cat_hit.x]
+            self.assertEqual(cat_cell.style.bg, app.theme.accent_tint)
             # Section renders cleanly in both languages after adding fields.
             app.switch_page("settings")
             for lang in ("en", "zh"):
                 app.lang = lang
                 lines = app.snapshot_lines(118, 34, "none")
                 self.assertEqual(len(lines), 34)
+
+    def test_numeric_steppers_custom_overrides_and_vertical_ranks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="settings")
+            app.config.values["MAX_MODEL_LEN"] = "1048576"
+            app.config.values["MAX_BATCHED_TOKENS"] = "4096"
+            app.select_setting_category(app.settings_categories().index("context"))
+            fields = app.settings_fields()
+            by_key = {spec.key: idx for idx, spec in enumerate(fields)}
+            app.settings_field = by_key["MAX_MODEL_LEN"]
+            cv = app.build_canvas(118, 34)
+            down_hit = next(
+                h
+                for h in cv.hits
+                if h.action == ("settings_step", by_key["MAX_MODEL_LEN"], -1)
+            )
+            # Clicking the inline < button steps immediately without opening a modal.
+            app.handle_mouse(ui.MouseEvent("press", down_hit.x + 1, down_hit.y, 0))
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "524288")
+            self.assertIsNone(app.modal)
+            # Keyboard equivalents step the focused numeric field.
+            app.handle_text("-")
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "262144")
+            app.handle_text("[")
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "131072")
+            app.handle_text("]")
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "262144")
+            app.handle_text("+")
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "524288")
+            app.settings_field = by_key["MAX_BATCHED_TOKENS"]
+            app.handle_text("<")
+            self.assertEqual(app.config.get("MAX_BATCHED_TOKENS"), "3072")
+            app.handle_text("-")
+            self.assertEqual(app.config.get("MAX_BATCHED_TOKENS"), "2048")
+            app.handle_text(">")
+            self.assertEqual(app.config.get("MAX_BATCHED_TOKENS"), "3072")
+            # Numeric edit modal exposes clickable < > buttons and [ ] / < >
+            # keyboard stepping while Enter still confirms the exact value.
+            app.config.values["MAX_MODEL_LEN"] = "1048576"
+            app.settings_field = by_key["MAX_MODEL_LEN"]
+            app.handle_key(ui.KeyEvent("enter"))
+            modal = app.modal
+            self.assertEqual(modal["kind"], "input")
+            self.assertIsNotNone(modal.get("step"))
+            cv = app.build_canvas(118, 34)
+            modal_down = next(
+                h for h in cv.hits if h.action == ("modal_step", -1)
+            )
+            app.handle_mouse(ui.MouseEvent("press", modal_down.x + 1, modal_down.y, 0))
+            self.assertEqual(modal["buffer"].text, "524288")
+            app.handle_text("[")
+            self.assertEqual(modal["buffer"].text, "262144")
+            app.handle_text("]")
+            self.assertEqual(modal["buffer"].text, "524288")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "524288")
+            self.assertIsNone(app.modal)
+            # Custom KEY=VALUE overrides: A shortcut, validation, --set forwarding.
+            app.handle_text("A")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_text("vllm-test-flag=1; MY-CUSTOM=hello")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.config.get("VLLM_TEST_FLAG"), "1")
+            self.assertEqual(app.config.get("MY_CUSTOM"), "hello")
+            self.assertEqual(app.custom_override_keys(), ["MY_CUSTOM", "VLLM_TEST_FLAG"])
+            args, _env = app.config.build_launch_command()
+            self.assertIn("VLLM_TEST_FLAG=1", args)
+            self.assertIn("MY_CUSTOM=hello", args)
+            app.select_setting_category(app.settings_categories().index("advanced"))
+            advanced = app.settings_fields()
+            self.assertEqual(advanced[0].key, "__custom_override__")
+            app.settings_field = 0
+            cv = app.build_canvas(118, 34)
+            override_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
+            app.handle_mouse(ui.MouseEvent("press", override_hit.x + 1, override_hit.y, 0))
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text("NO_EQUALS")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertIsNotNone(app.modal)
+            self.assertTrue(app.modal.get("error"))
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text("VLLM_TEST_FLAG=2")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.config.get("VLLM_TEST_FLAG"), "2")
+            self.assertNotIn("MY_CUSTOM", app.config.values)
+            app.handle_text("A")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.custom_override_keys(), [])
+            self.assertNotIn("VLLM_TEST_FLAG", app.config.values)
+            # Rank layout renders one PP group per row.
+            app.page = "topology"
+            app.gpus = [data.GpuInfo(i, f"GPU{i}", 11264, 0, 11264, 0) for i in range(4)]
+            app.selected_gpus = [0, 1, 2, 3]
+            app.config.set("GPU_DEVICES", "0,1,2,3")
+            app.config.set("DP_SIZE", "1")
+            app.config.set("TP_SIZE", "1")
+            app.config.set("PP_SIZE", "4")
+            self.assertTrue(app.topology_valid())
+            lines = app.snapshot_lines(118, 34, "none")
+            for group in ("PP0 (TP1)=[0]", "PP1 (TP1)=[1]", "PP2 (TP1)=[2]", "PP3 (TP1)=[3]"):
+                matches = [line for line in lines if group in line]
+                self.assertEqual(len(matches), 1, group)
+            self.assertFalse(
+                any("PP0 (TP1)=[0]" in line and "PP1 (TP1)=[1]" in line for line in lines)
+            )
+            app.snapshot_lines(100, 28, "none")
 
     def test_monitor_and_concurrent_chat_with_fake_service(self) -> None:
         server = FakeVllmServer().start()
@@ -1466,7 +1724,7 @@ class ConsoleAppTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="home")
             app.switch_page("settings")
-            app.select_setting_category(7)  # appearance
+            app.select_setting_category(app.settings_categories().index("appearance"))
             fields = app.settings_fields()
             theme_idx = [spec.key for spec in fields].index("__ui_theme__")
             app.activate_setting(theme_idx)
@@ -1517,14 +1775,20 @@ class ConsoleAppTests(unittest.TestCase):
             tmp_path = Path(tmp)
             model = tmp_path / "MyModel"
             write_model(model)
-            app = self.make_app(tmp_path, page="instances")
+            app = self.make_app(tmp_path, page="home")
             app.config.set_model(str(model))
             app.config.values.update(
                 {"GPU_DEVICES": "0,1", "PORT": "8000", "TP_SIZE": "2", "PP_SIZE": "1", "DP_SIZE": "1"}
             )
             app.config.save_state()
             app.selected_gpus = [0, 1]
-            app.handle_text("8")
+            self.assertNotIn("instances", app.page_order())
+            self.assertNotIn("cache", app.page_order())
+            # The header instance chip opens details; sidebar instance rows
+            # only switch the active instance without leaving the page.
+            cv = app.build_canvas(118, 34)
+            chip = next(h for h in cv.hits if h.action == ("nav", "instances"))
+            app.handle_mouse(ui.MouseEvent("press", chip.x + 1, chip.y, 0))
             self.assertEqual(app.page, "instances")
             app.handle_text("n")
             self.assertEqual(app.modal["kind"], "input")
@@ -1546,9 +1810,8 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("muse2")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.instances.active().name, "muse2")
-            # Arrow keys switch instances on the Instances page; F3/F4 switch
-            # globally from any page.
-            app.handle_key(ui.KeyEvent("up"))
+            # F3/F4 switch instances globally from any page.
+            app.handle_key(ui.KeyEvent("f3"))
             self.assertEqual(app.active_instance_id, "main")
             app.handle_key(ui.KeyEvent("f4"))
             self.assertEqual(app.instances.active().name, "muse2")
@@ -1556,7 +1819,22 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.page, "chat")
             app.handle_key(ui.KeyEvent("f3"))
             self.assertEqual(app.active_instance_id, "main")
-            app.handle_text("8")
+            # Clicking a sidebar instance row switches without changing page.
+            cv = app.build_canvas(118, 34)
+            other = next(r.id for r in app.instances.list() if r.id != app.active_instance_id)
+            row = next(
+                h
+                for h in cv.hits
+                if h.action == ("instance_select", other)
+            )
+            app.handle_mouse(ui.MouseEvent("press", row.x + 1, row.y, 0))
+            self.assertEqual(app.active_instance_id, other)
+            self.assertEqual(app.page, "chat")
+            app.handle_key(ui.KeyEvent("f3"))
+            self.assertEqual(app.active_instance_id, "main")
+            self.assertEqual(app.page, "chat")
+            app.handle_text("1")  # home
+            app.handle_text("i")  # details page keyboard route
             self.assertEqual(app.page, "instances")
             app.handle_text("f")  # refresh
             app.start_launch = mock.Mock()
@@ -1571,7 +1849,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("p")
             app.restart_service.assert_called_once()
             # Delete the non-main instance via confirm modal keyboard.
-            app.handle_key(ui.KeyEvent("down"))
+            app.handle_key(ui.KeyEvent("f4"))
             self.assertNotEqual(app.active_instance_id, "main")
             app.handle_text("d")
             self.assertEqual(app.modal["kind"], "confirm")
@@ -1600,15 +1878,19 @@ class ConsoleAppTests(unittest.TestCase):
             write_model(model)
             env = {"LAUNCHER_JIT_CACHE_DIR": str(cache_root), "LAUNCHER_JIT_META_FILE": str(meta_file)}
             with mock.patch.dict(os.environ, env):
-                app = self.make_app(tmp_path, page="cache")
+                app = self.make_app(tmp_path, page="home")
                 app.config.set_model(str(model))
                 app.config.values["PORT"] = "8123"
                 app.config.save_state()
                 entries = app._refresh_cache_entries(force=True)
                 self.assertEqual(len(entries), 2)
                 self.assertTrue(all(entry.config is None for entry in entries))
-                app.handle_text("9")
-                self.assertEqual(app.page, "cache")
+                # JIT cache is a Settings category; the legacy cache route
+                # redirects there.
+                app.switch_page("cache")
+                self.assertEqual(app.page, "settings")
+                self.assertEqual(app.current_setting_category(), "cache")
+                self.assertIn("Enter reuse", app.snapshot_lines(118, 34, "none")[-1])
                 app.handle_key(ui.KeyEvent("down"))
                 selected = app.selected_cache_entry()
                 self.assertIsNotNone(selected)

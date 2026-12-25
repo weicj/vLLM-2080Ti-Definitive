@@ -226,8 +226,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "settings_cat_service": "Service",
         "settings_cat_appearance": "Appearance",
         "settings_cat_advanced": "All keys",
-        "settings_field_hint": "Enter/click to edit · toggles switch instantly",
-        "settings_advanced_hint": "Every launcher key currently present in state/profile",
+        "settings_field_hint": "Enter edit · -/+ step · click < > · A overrides",
+        "settings_advanced_hint": "All keys · top row adds KEY=VALUE overrides",
         "settings_empty_hint": "No value set",
         "setting_edited": "Updated {key}",
         "field_on": "ON",
@@ -337,7 +337,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_title": "Launcher console help",
         "help_keys": "Keyboard & mouse",
         "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-0/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Double-click a model to use it, a folder to open it, or a profile to apply it.",
-        "help_key_tabs": "1-0 or click sidebar: switch page · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
+        "help_key_tabs": "1-7 or click sidebar: switch page · 8/0: Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
         "help_key_lang": "L: switch Chinese / English · T (or F2): cycle color theme · ?: open / close help",
         "help_key_quit": "Ctrl+C: quit anytime · Esc: leave text input / close dialog · q: quit when not typing",
         "help_key_launch": "Home: S start, X stop, C chat, M monitor, V live metrics · Topology: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
@@ -359,7 +359,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "footer_list": "↑↓ move · Enter open/use · / filter · U use folder · B parent · Esc blur",
         "footer_profiles": "↑↓ move · Enter apply · / filter · M matching · S save · C clear · R refresh · [ ] preview",
         "footer_topology": "[ ] GPU · G toggle GPU · D DP · P TP/PP · O recommend · R refresh · M manual · click chips too",
-        "footer_settings": "↑↓ fields · ←→ category · PgUp/PgDn · Enter edit · mouse wheel scroll",
+        "footer_settings": "↑↓ fields · ←→ category · Enter edit · -/+ step numeric · A override · ? help",
         "footer_monitor": "←→ route · ↑↓/PgUp/PgDn scroll · Space freeze · C chat · R refresh · mouse chips/buttons",
         "footer_help": "Esc / ? close help · mouse clicks also work",
         "toast_launch_hidden": "Launch continues in background",
@@ -588,8 +588,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "settings_cat_service": "服务",
         "settings_cat_appearance": "外观",
         "settings_cat_advanced": "全部参数",
-        "settings_field_hint": "Enter / 点击编辑 · 开关项可一键切换",
-        "settings_advanced_hint": "当前状态与配置中出现的所有启动器参数",
+        "settings_field_hint": "Enter 编辑 · -/+ 调数值 · 点击 < > · A 覆写",
+        "settings_advanced_hint": "全部参数 · 顶部一行添加 KEY=VALUE 覆写",
         "settings_empty_hint": "未设置",
         "setting_edited": "已更新 {key}",
         "field_on": "开",
@@ -699,7 +699,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_title": "启动器控制台帮助",
         "help_keys": "键盘与鼠标",
         "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-0/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。双击模型直接使用、双击目录进入、双击配置应用。",
-        "help_key_tabs": "1-0 或点击侧边栏：切换页面 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
+        "help_key_tabs": "1-7 或点击侧边栏：切换页面 · 8/0：更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
         "help_key_lang": "L：中英文切换 · T（或 F2）：切换配色主题 · ?：打开 / 关闭帮助",
         "help_key_quit": "Ctrl+C：随时退出 · Esc：退出输入框 / 关闭弹窗 · q：非输入状态退出",
         "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控、V 实时指标 · 拓扑页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
@@ -721,7 +721,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "footer_list": "↑↓ 移动 · Enter 打开/使用 · / 筛选 · U 使用目录 · B 上一级 · Esc 退出筛选",
         "footer_profiles": "↑↓ 移动 · Enter 应用 · / 筛选 · M 仅匹配 · S 保存 · C 清除 · R 刷新 · [ ] 预览滚动",
         "footer_topology": "[ ] 选择 GPU · G 切换 GPU · D DP · P TP/PP · O 推荐 · R 刷新 · M 手动 · 支持点击芯片",
-        "footer_settings": "↑↓ 字段 · ←→ 分类 · PgUp/PgDn 翻页 · Enter 编辑 · 支持滚轮",
+        "footer_settings": "↑↓ 字段 · ←→ 分类 · Enter 编辑 · -/+ 调整数字 · A 自定义覆写 · ? 帮助",
         "footer_monitor": "←→ 路线 · ↑↓/PgUp/PgDn 滚动 · Space 冻结 · C 对话 · R 刷新 · 支持点击",
         "footer_help": "Esc / ? 关闭帮助 · 也支持鼠标点击",
         "toast_launch_hidden": "启动在后台继续",
@@ -771,8 +771,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "nav_cache": "JIT Cache",
         "nav_update": "Update",
         "active_instance": "Active instance",
-        "instances_title": "Multi-instance manager",
-        "instances_subtitle": "Run several models side by side, inspect GPU/RAM use and manage each gateway API",
+        "instances_title": "Instance details",
+        "instances_subtitle": "API endpoints and resource usage for the active instance",
         "instances_section": "Instances",
         "instances_new": "New instance",
         "instances_rename": "Rename",
@@ -845,7 +845,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "instances_start_failed": "Instance could not start",
         "instances_need_model": "Select a model before creating another instance",
         "cache_title": "JIT cache manager",
-        "cache_subtitle": "Each cache bundle is keyed by SHA and can remember the launch configuration that produced it",
+        "cache_subtitle": "SHA-keyed bundles with saved launch configs",
         "cache_empty": "No JIT cache bundles found",
         "cache_refresh": "Refresh",
         "cache_clear": "Clear all",
@@ -950,11 +950,28 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "settings_cat_kv": "KV cache",
         "settings_cat_speculative": "Speculative decoding",
         "settings_cat_parallel": "Parallel & layout",
+        "settings_cat_endpoint": "Endpoint",
+        "settings_cat_context": "Context & batching",
+        "settings_cat_steering": "Activation steering",
+        "settings_cat_cache": "JIT Cache",
         "settings_model_hint": "Select a model to unlock model-specific options. Model-only settings stay in their functional groups (KV, parallel, …) and are highlighted there.",
         "settings_model_badge": "MODEL",
         "settings_model_locked": "Select a model first",
         "settings_model_fields": "{family} options",
-        "footer_instances": "N new · R rename · D delete · S start · X stop · T/P restart · F refresh · ↑↓/F3/F4 switch · C chat · M monitor",
+        "field_custom_override": "Custom parameter overrides (KEY=VALUE)",
+        "custom_overrides_title": "Custom parameter overrides",
+        "custom_overrides_label": "KEY=VALUE pairs, separated by ; (empty clears custom keys)",
+        "custom_overrides_entry_hint": "KEY=VALUE; KEY2=VALUE2 (Enter)",
+        "custom_overrides_summary": "{count} custom override(s)",
+        "custom_overrides_saved": "Saved {count} custom override(s)",
+        "custom_overrides_invalid": "Invalid override: {entry}",
+        "custom_overrides_invalid_key": "Invalid parameter name: {key}",
+        "custom_overrides_badge": "OVERRIDE",
+        "field_stepped": "{label}: {value}",
+        "help_key_numbers": "Settings numbers: -/+ or [ ] or < > on the focused numeric field steps to the next proportional/binary ladder value (e.g. 1M→512K, 4096→3072→2048); Enter still opens exact input",
+        "help_key_overrides": "Settings overrides: A (or the first row under Advanced) opens the custom KEY=VALUE override editor; keys are passed with --set, and VLLM_* overrides are forwarded to the runtime container",
+        "modal_step_hint": "Click < > or press [ ] / < > to step the value · Enter confirms",
+        "footer_instances": "N new · R rename · D delete · S start · X stop · T/P restart · F refresh · F3/F4 switch · C chat · M monitor",
         "footer_cache": "↑↓ select · Enter reuse · B bind · D delete · C clear all · R refresh",
         "footer_update": "C check · U update · B update+build · R rebuild · PgUp/PgDn/↑↓ scroll log",
         "update_yes": "yes",
@@ -962,17 +979,17 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "chat_no_blocks": "No foldable blocks in this chat slot",
         "chat_block_focus": "Block {index}/{total}: {block}",
         "field_ctx_size_hint": "Qwen4 only supports DCP2 with TP4 × PP1, FP8 KV, BLNHC and DFlash2/looped AR.",
-        "help_key_tools": "Instances/cache/update: 8 Instances, 9 JIT Cache, 0 Update; F3/F4 cycle the active instance globally; the sidebar lists instances and click/arrow switching works everywhere.",
+        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. JIT cache lives in Settings → JIT Cache (R refresh, B bind, U/Enter reuse, D delete, C clear). Update: 8 or 0.",
         "help_source_update": "The update page calls ./update.sh with check, update and update+build actions and streams the log.",
-        "help_source_cache": "The JIT cache page lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
+        "help_source_cache": "Settings → JIT Cache lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
     },
     "zh": {
         "nav_instances": "实例",
         "nav_cache": "JIT 缓存",
         "nav_update": "更新",
         "active_instance": "当前实例",
-        "instances_title": "多实例管理",
-        "instances_subtitle": "在同一台机器上并行运行多个模型，查看显存/内存分布并管理各自的网关 API",
+        "instances_title": "实例详情",
+        "instances_subtitle": "当前实例的 API 与资源占用",
         "instances_section": "实例",
         "instances_new": "新建实例",
         "instances_rename": "重命名",
@@ -1045,7 +1062,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "instances_start_failed": "实例启动失败",
         "instances_need_model": "请先选择模型，再创建新实例",
         "cache_title": "JIT 缓存管理",
-        "cache_subtitle": "每个缓存包都有 SHA 标识，并可记住产生它的启动配置",
+        "cache_subtitle": "按 SHA 管理缓存包，并复用已保存的启动配置",
         "cache_empty": "未找到 JIT 缓存目录",
         "cache_refresh": "刷新",
         "cache_clear": "一键清空",
@@ -1150,11 +1167,28 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "settings_cat_kv": "KV 缓存",
         "settings_cat_speculative": "投机解码",
         "settings_cat_parallel": "并行与布局",
+        "settings_cat_endpoint": "服务端点",
+        "settings_cat_context": "上下文与并发",
+        "settings_cat_steering": "激活引导",
+        "settings_cat_cache": "JIT 缓存",
         "settings_model_hint": "选择模型后会显示该架构专属选项；属于 KV、并行等功能域的模型专属设置仍留在对应分类中，并用专属颜色高亮。",
         "settings_model_badge": "模型",
         "settings_model_locked": "请先选择模型",
         "settings_model_fields": "{family} 专属选项",
-        "footer_instances": "N 新建 · R 重命名 · D 删除 · S 启动 · X 停止 · T/P 重启 · F 刷新 · ↑↓/F3/F4 切换 · C 对话 · M 监控",
+        "field_custom_override": "自定义参数覆写（KEY=VALUE）",
+        "custom_overrides_title": "自定义参数覆写",
+        "custom_overrides_label": "每项 KEY=VALUE，多个用分号分隔（留空可清除自定义项）",
+        "custom_overrides_entry_hint": "KEY=VALUE；多项用 ; 分隔（Enter）",
+        "custom_overrides_summary": "{count} 项自定义覆写",
+        "custom_overrides_saved": "已保存 {count} 项自定义覆写",
+        "custom_overrides_invalid": "覆写格式无效：{entry}",
+        "custom_overrides_invalid_key": "参数名无效：{key}",
+        "custom_overrides_badge": "覆写",
+        "field_stepped": "{label}：{value}",
+        "help_key_numbers": "设置数字项：聚焦后按 -/+、[ ] 或 < >，按比例阶梯快速调整（如 1M→512K、4096→3072→2048）；Enter 仍可精确输入",
+        "help_key_overrides": "设置覆写：按 A（或进入“高级”分类顶部）打开自定义 KEY=VALUE 覆写编辑器；参数通过 --set 传入，VLLM_* 覆写会转发进运行时容器",
+        "modal_step_hint": "点击 < > 或按 [ ] / < > 阶梯调整数值 · Enter 确认",
+        "footer_instances": "N 新建 · R 重命名 · D 删除 · S 启动 · X 停止 · T/P 重启 · F 刷新 · F3/F4 切换 · C 对话 · M 监控",
         "footer_cache": "↑↓ 选择 · Enter 复用 · B 绑定 · D 删除 · C 清空全部 · R 刷新",
         "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · PgUp/PgDn/↑↓ 滚动日志",
         "update_yes": "是",
@@ -1162,9 +1196,9 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "chat_no_blocks": "当前对话窗口没有可折叠的块",
         "chat_block_focus": "块 {index}/{total}：{block}",
         "field_ctx_size_hint": "Qwen4 仅在 TP4 × PP1、FP8 KV、BLNHC 与 DFlash2/循环 AR 下支持 DCP2。",
-        "help_key_tools": "实例/缓存/更新：8 实例、9 JIT 缓存、0 更新；任意页面可按 F3/F4 切换当前实例；侧栏实例列表可点击或方向键切换。",
+        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。JIT 缓存已并入 设置 → JIT 缓存（R 刷新、B 绑定、U/Enter 复用、D 删除、C 清空）。更新：8 或 0。",
         "help_source_update": "更新页调用仓库里的 ./update.sh，支持检查、更新、更新并构建；日志会实时滚动。",
-        "help_source_cache": "JIT 缓存页列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
+        "help_source_cache": "设置 → JIT 缓存列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
     },
 }
 for _lang in ("en", "zh"):
@@ -1452,51 +1486,79 @@ def read_json_file(path: Path) -> dict[str, Any]:
 def detect_model_family(path: str | Path) -> str:
     directory = Path(path)
     config = read_json_file(directory / "config.json") if (directory / "config.json").is_file() else {}
-    identifiers = [str(config.get("model_type", ""))]
+    text_cfg = config.get("text_config") if isinstance(config.get("text_config"), dict) else {}
+    identifiers = [str(config.get("model_type", "")), str(text_cfg.get("model_type", ""))]
     arch = config.get("architectures")
     if isinstance(arch, list):
         identifiers.extend(str(item) for item in arch)
-    text_cfg = config.get("text_config")
-    if isinstance(text_cfg, dict):
-        identifiers.append(str(text_cfg.get("model_type", "")))
+    text_arch = text_cfg.get("architectures") if isinstance(text_cfg, dict) else None
+    if isinstance(text_arch, list):
+        identifiers.extend(str(item) for item in text_arch)
     normalized = " ".join(identifiers).lower().replace("-", "_")
-    if "deepseek_v41" in normalized or "deepseekv41" in normalized:
-        return "deepseek_v41"
-    if "mistral_large5" in normalized or "mistrallarge5" in normalized:
+    compact = re.sub(r"[^a-z0-9]+", "", normalized)
+    # NemoChonk checkpoints use the Mistral Large 5 sparse-MQA layout and can
+    # wrap it in a Pixtral config. The raw HF config identifies it by these
+    # feature fields rather than by a stable model_type.
+    configs = [config] + ([text_cfg] if text_cfg else [])
+    if any(isinstance(cfg, dict) and cfg.get("hybrid_layer_pattern") and cfg.get("gdp") for cfg in configs):
         return "nemochonk"
-    if "muse_glimmer" in normalized or "museglimmer" in normalized:
+    if "deepseek_v41" in normalized or "deepseekv41" in compact:
+        return "deepseek_v41"
+    if (
+        "mistral_large5" in normalized
+        or "mistral_large_5" in normalized
+        or "mistrallarge5" in compact
+        or "nemochonk" in compact
+    ):
+        return "nemochonk"
+    if "muse_glimmer" in normalized or "museglimmer" in compact:
         return "muse_glimmer"
-    if "qwen4_moe" in normalized or "qwen4moe" in normalized:
-        return "qwen4_moe"
-    if "qwen4" in normalized:
-        return "qwen4"
-    if "qwen3_5_moe" in normalized or "qwen3_5moe" in normalized:
-        return "qwen35moe"
-    if "qwen3_5" in normalized or "qwen3.5" in normalized or "qwen3_8" in normalized or "qwen38" in normalized:
-        return "qwen35"
-    if "gemma4" in normalized:
-        return "gemma4"
-    if "inkling2" in normalized or "inkling_2" in normalized:
-        return "inkling2"
-    if "qwen" in normalized:
-        return "qwen"
+    # Directory names are more reliable than the config model_type for
+    # DFlash draft/assistant checkpoints: their config is Qwen3-based even
+    # when they belong to a Muse or NemoChonk wrapper.
     lower = str(path).lower()
-    if any(token in lower for token in ("qwen4", "flash-next", "flash_next")):
-        return "qwen4"
-    if any(token in lower for token in ("qwen*moe", "moe*qwen")):
-        return "qwen35moe"
-    if any(token in lower for token in ("qwen3.5", "qwen3_5", "qwen35", "qwen3.6", "qwen36", "qwen3.8", "qwen38")):
-        return "qwen35"
-    if "gemma" in lower:
-        return "gemma4"
-    if "inkling-2" in lower or "inkling2" in lower:
-        return "inkling2"
-    if "nemochonk" in lower:
+    if any(token in lower for token in ("nemochonk", "nemo-chonk", "nemo_chonk")):
         return "nemochonk"
     if "muse-glimmer" in lower or "muse_glimmer" in lower or "museglimmer" in lower:
         return "muse_glimmer"
     if "deepseek" in lower and ("v4.1" in lower or "v41" in lower):
         return "deepseek_v41"
+    if "qwen4_moe" in normalized or "qwen4moe" in compact:
+        return "qwen4_moe"
+    if "qwen4" in compact:
+        return "qwen4"
+    if "qwen3_5_moe" in normalized or "qwen35moe" in compact:
+        return "qwen35moe"
+    if (
+        "qwen3_5" in normalized
+        or "qwen3.5" in normalized
+        or "qwen3_8" in normalized
+        or "qwen3.8" in normalized
+        or "qwen35" in compact
+        or "qwen38" in compact
+    ):
+        return "qwen35"
+    if "gemma4" in compact:
+        return "gemma4"
+    if "inkling2" in compact:
+        return "inkling2"
+    # DFlash draft configs (for example Qwen3.8 Flash Next) use Qwen3
+    # architectures; the directory name identifies the target family.
+    if "gemma" in lower:
+        return "gemma4"
+    if "inkling-2" in lower or "inkling2" in lower:
+        return "inkling2"
+    if any(token in lower for token in ("qwen4", "flash-next", "flash_next")):
+        return "qwen4"
+    if any(token in lower for token in ("qwen*moe", "moe*qwen")):
+        return "qwen35moe"
+    if any(
+        token in lower
+        for token in ("qwen3.5", "qwen3_5", "qwen35", "qwen3.6", "qwen36", "qwen3.8", "qwen38", "qwen3_8")
+    ):
+        return "qwen35"
+    if "qwen" in compact:
+        return "qwen"
     return "qwen"
 
 
@@ -1924,10 +1986,11 @@ def layout_label(dp: int, tp: int, pp: int) -> str:
     return f"TP{tp} x PP{pp}"
 
 
-def format_rank_groups(devices: Sequence[int], tp: int, pp: int = 1, dp: int = 1) -> str:
+def format_rank_group_lines(devices: Sequence[int], tp: int, pp: int = 1, dp: int = 1) -> list[str]:
+    """Return one line per DP/PP group so PP groups stack vertically."""
     if tp <= 0 or pp <= 0 or dp <= 0:
-        return ""
-    groups = []
+        return []
+    groups: list[str] = []
     stride = tp * pp
     if stride <= 0 or len(devices) < dp * stride:
         # Preserve as much of the selection as possible for previews.
@@ -1945,11 +2008,201 @@ def format_rank_groups(devices: Sequence[int], tp: int, pp: int = 1, dp: int = 1
             if pp > 1:
                 prefix += f"PP{pp_index} "
             groups.append(f"{prefix}(TP{tp})={ranks}")
-    return "  ".join(groups)
+    return groups
+
+
+def format_rank_groups(devices: Sequence[int], tp: int, pp: int = 1, dp: int = 1) -> str:
+    return "  ".join(format_rank_group_lines(devices, tp, pp, dp))
 
 
 def rank_groups_compact(devices: Sequence[int], tp: int, pp: int = 1, dp: int = 1) -> str:
     return format_rank_groups(devices, tp, pp, dp).replace("'", "")
+
+
+def _chunk_ladder(start_exp: int = 4, end_exp: int = 16) -> tuple[int, ...]:
+    """Binary-friendly ladder (4*2^k and 3*2^k) for batch/chunk style sizes."""
+    values: set[int] = set()
+    for exp in range(start_exp, end_exp + 1):
+        values.add(3 * (2**exp))
+        values.add(4 * (2**exp))
+    return tuple(sorted(values))
+
+
+_MAX_MODEL_LEN_LADDER: tuple[int, ...] = tuple(2**exp for exp in range(9, 23))
+_BATCH_TOKEN_LADDER: tuple[int, ...] = _chunk_ladder(4, 16)
+_LONG_PREFILL_LADDER: tuple[int, ...] = _chunk_ladder(3, 14)
+_MAX_NUM_SEQS_LADDER: tuple[int, ...] = (1, 2) + _chunk_ladder(0, 10)
+_PREFILL_INTERVAL_LADDER: tuple[int, ...] = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256)
+_MM_IMAGE_LADDER: tuple[int, ...] = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024)
+_KV_MIB_LADDER: tuple[int, ...] = (512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536)
+_DISK_KV_BYTES_LADDER: tuple[int, ...] = tuple(
+    value * (1024 * 1024)
+    for value in (
+        256,
+        512,
+        768,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288,
+        16384,
+        24576,
+        32768,
+        49152,
+        65536,
+        98304,
+        131072,
+        196608,
+        262144,
+        393216,
+        524288,
+    )
+)
+_GGUF_GIB_LADDER: tuple[int, ...] = (0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256)
+_GGUF_MIB_LADDER: tuple[int, ...] = (0, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072)
+_GGUF_SLOTS_LADDER: tuple[int, ...] = (0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512)
+_SMALL_COUNT_LADDER: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64)
+_TIMEOUT_LADDER: tuple[int, ...] = (30, 60, 90, 120, 180, 300, 600, 900, 1200, 1800, 2400, 3600, 5400, 7200, 10800)
+
+NUMERIC_STEP_LADDERS: dict[str, tuple[int, ...]] = {
+    "MAX_MODEL_LEN": _MAX_MODEL_LEN_LADDER,
+    "MAX_BATCHED_TOKENS": _BATCH_TOKEN_LADDER,
+    "LONG_PREFILL_TOKEN_THRESHOLD": _LONG_PREFILL_LADDER,
+    "MAX_NUM_SEQS": _MAX_NUM_SEQS_LADDER,
+    "PREFILL_SCHEDULE_INTERVAL": _PREFILL_INTERVAL_LADDER,
+    "MM_IMAGE_LIMIT": _MM_IMAGE_LADDER,
+    "KV_CACHE_MIB": _KV_MIB_LADDER,
+    "NEMO_KV_GPU_MIB": _KV_MIB_LADDER,
+    "KV_DISK_CPU_BYTES": _DISK_KV_BYTES_LADDER,
+    "GGUF_QSA_CPU_GIB": _GGUF_GIB_LADDER,
+    "GGUF_QSA_GPU_MIB": _GGUF_MIB_LADDER,
+    "GGUF_EXPERT_CPU_GIB": _GGUF_GIB_LADDER,
+    "GGUF_EXPERT_CACHE_SLOTS": _GGUF_SLOTS_LADDER,
+    "QWEN4_MOE_TOP_K": _SMALL_COUNT_LADDER,
+    "SPECULATIVE_TOKENS": _SMALL_COUNT_LADDER[:11],
+    "SPECULATIVE_DRAFT_TP_SIZE": (1, 2, 4, 8),
+    "START_TIMEOUT": _TIMEOUT_LADDER,
+}
+
+NUMERIC_EMPTY_DEFAULTS: dict[str, str] = {
+    "MAX_MODEL_LEN": "4096",
+    "MAX_BATCHED_TOKENS": "4096",
+    "LONG_PREFILL_TOKEN_THRESHOLD": "128",
+    "MAX_NUM_SEQS": "32",
+    "PREFILL_SCHEDULE_INTERVAL": "4",
+    "MM_IMAGE_LIMIT": "4",
+    "KV_CACHE_MIB": "1024",
+    "NEMO_KV_GPU_MIB": "1024",
+    "KV_DISK_CPU_BYTES": str(4096 * 1024 * 1024),
+    "QWEN4_MOE_TOP_K": "1",
+    "SPECULATIVE_TOKENS": "1",
+    "SPECULATIVE_DRAFT_TP_SIZE": "1",
+    "START_TIMEOUT": "900",
+}
+
+NUMERIC_ZERO_DEFAULT_KEYS = {
+    "GGUF_QSA_CPU_GIB",
+    "GGUF_QSA_GPU_MIB",
+    "GGUF_EXPERT_CPU_GIB",
+    "GGUF_EXPERT_CACHE_SLOTS",
+}
+
+
+def step_numeric_value(
+    key: str,
+    current: str,
+    direction: int,
+    *,
+    kind: str = "int",
+    allow_generic: bool = False,
+) -> str | None:
+    """Step a numeric setting to the next proportional/nice value.
+
+    Returns None when the value is already at a boundary or cannot be stepped.
+    """
+    if direction not in (-1, 1):
+        return None
+    text = str(current or "").strip()
+    if key == "PORT":
+        if not text:
+            return "8000" if direction > 0 else None
+        try:
+            value = int(text)
+        except ValueError:
+            return "8000" if direction > 0 else None
+        new_value = max(1024, min(65535, value + direction * 100))
+        return None if new_value == value else str(new_value)
+    if key == "GPU_UTIL":
+        if not text:
+            return "0.90" if direction > 0 else None
+        try:
+            value = float(text)
+        except ValueError:
+            return "0.90" if direction > 0 else None
+        new_value = max(0.10, min(0.99, round(value + direction * 0.05, 2)))
+        return None if abs(new_value - value) < 1e-9 else f"{new_value:.2f}"
+    ladder = NUMERIC_STEP_LADDERS.get(key)
+    if ladder is not None:
+        if not text:
+            if key in NUMERIC_ZERO_DEFAULT_KEYS:
+                number = 0
+            elif direction > 0:
+                return NUMERIC_EMPTY_DEFAULTS.get(key, str(ladder[0]))
+            else:
+                return None
+        else:
+            try:
+                number = int(text)
+            except ValueError:
+                try:
+                    number = int(float(text))
+                except ValueError:
+                    if direction > 0:
+                        return NUMERIC_EMPTY_DEFAULTS.get(key, str(ladder[0]))
+                    return None
+        if number in ladder:
+            index = ladder.index(number) + direction
+            if index < 0 or index >= len(ladder):
+                return None
+            target = ladder[index]
+        elif direction > 0:
+            candidates = [item for item in ladder if item > number]
+            if not candidates:
+                return None
+            target = candidates[0]
+        else:
+            candidates = [item for item in ladder if item < number]
+            if not candidates:
+                return None
+            target = candidates[-1]
+        return str(target)
+    if allow_generic:
+        if not text:
+            return "1" if direction > 0 else None
+        is_float = kind == "float" or "." in text or "e" in text.lower()
+        try:
+            if is_float:
+                value_f = float(text)
+                delta = max(abs(value_f) / 8.0, 0.1)
+                new_f = value_f + direction * delta
+                if new_f < 0:
+                    new_f = 0.0
+                if abs(new_f - value_f) < 1e-9:
+                    return None
+                return f"{new_f:g}"
+            value_i = int(round(float(text)))
+            delta_i = max(1, int(round(abs(value_i) / 8.0)))
+            new_i = value_i + direction * delta_i
+            if new_i < 0:
+                new_i = 0
+            return None if new_i == value_i else str(new_i)
+        except ValueError:
+            return None
+    return None
 
 
 def recommend_topology(
@@ -2010,25 +2263,25 @@ class FieldSpec:
 
 FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("MODE", "field_mode", "runtime", "choice", ("safe", "normal", "fast", "aggressive")),
-    FieldSpec("PORT", "field_port", "runtime", "int"),
-    FieldSpec("SERVED_NAME", "field_served_name", "runtime", "text"),
-    FieldSpec("SERVICE_SCOPE", "field_scope", "runtime", "choice", ("local", "lan")),
+    FieldSpec("PORT", "field_port", "endpoint", "int"),
+    FieldSpec("SERVED_NAME", "field_served_name", "endpoint", "text"),
+    FieldSpec("SERVICE_SCOPE", "field_scope", "endpoint", "choice", ("local", "lan")),
     FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
-    FieldSpec("PREFILL_SCHEDULE_INTERVAL", "field_prefill_interval", "runtime", "int"),
+    FieldSpec("PREFILL_SCHEDULE_INTERVAL", "field_prefill_interval", "context", "int"),
     FieldSpec("PER_REQUEST_SPEC_DECODE_METRICS", "field_spec_metrics", "speculative", "choice", ("none", "summary", "detailed")),
     FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
     FieldSpec("MODEL_VARIANT", "field_model_variant", "runtime", "text"),
     FieldSpec("QUANTIZATION", "field_quantization", "runtime", "text"),
-    FieldSpec("MAX_MODEL_LEN", "field_max_model_len", "runtime", "int"),
-    FieldSpec("GPU_UTIL", "field_gpu_util", "runtime", "float"),
-    FieldSpec("MAX_NUM_SEQS", "field_max_num_seqs", "runtime", "int"),
-    FieldSpec("MAX_BATCHED_TOKENS", "field_max_batched_tokens", "runtime", "int"),
-    FieldSpec("LONG_PREFILL_TOKEN_THRESHOLD", "field_long_prefill", "runtime", "int"),
+    FieldSpec("MAX_MODEL_LEN", "field_max_model_len", "context", "int"),
+    FieldSpec("GPU_UTIL", "field_gpu_util", "context", "float"),
+    FieldSpec("MAX_NUM_SEQS", "field_max_num_seqs", "context", "int"),
+    FieldSpec("MAX_BATCHED_TOKENS", "field_max_batched_tokens", "context", "int"),
+    FieldSpec("LONG_PREFILL_TOKEN_THRESHOLD", "field_long_prefill", "context", "int"),
     FieldSpec("PLE_PLACEMENT", "field_ple_placement", "runtime", "choice", ("", "auto", "ram", "ssd")),
     FieldSpec("MAMBA_CACHE_MODE", "field_mamba_cache_mode", "runtime", "choice", ("", "align")),
-    FieldSpec("ACTIVATION_STEERING", "field_activation_steering", "runtime", "toggle"),
-    FieldSpec("ACTIVATION_STEERING_VECTORS", "field_activation_vectors", "runtime", "text"),
-    FieldSpec("ACTIVATION_STEERING_CAPTURE", "field_activation_capture", "runtime", "text"),
+    FieldSpec("ACTIVATION_STEERING", "field_activation_steering", "steering", "toggle"),
+    FieldSpec("ACTIVATION_STEERING_VECTORS", "field_activation_vectors", "steering", "text"),
+    FieldSpec("ACTIVATION_STEERING_CAPTURE", "field_activation_capture", "steering", "text"),
     FieldSpec("GGUF_QSA_CPU_GIB", "field_gguf_qsa_cpu", "model", "int"),
     FieldSpec("GGUF_QSA_GPU_MIB", "field_gguf_qsa_gpu", "model", "int"),
     FieldSpec("GGUF_EXPERT_CPU_GIB", "field_gguf_expert_cpu", "model", "int"),
@@ -2047,7 +2300,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("DISABLE_PREFIX_CACHING", "field_disable_prefix_cache", "kv", "toggle"),
     FieldSpec("DISABLE_HYBRID_KV_CACHE_MANAGER", "field_disable_hybrid_kv", "kv", "toggle"),
     FieldSpec("MESSAGE_TYPE", "field_message_type", "runtime", "choice", ("text-only", "text+image")),
-    FieldSpec("ENABLE_YARN", "field_yarn", "runtime", "toggle"),
+    FieldSpec("ENABLE_YARN", "field_yarn", "context", "toggle"),
     FieldSpec("QWEN4_PARALLEL", "field_qwen4_parallel", "parallel", "choice", ("", "tp2pp2")),
     FieldSpec("QWEN4_PP_LAYER_PARTITION", "field_qwen4_pp_layers", "parallel", "text"),
     FieldSpec("QWEN4_LOOP", "field_qwen4_loop", "model", "toggle"),
@@ -2068,7 +2321,6 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("SPECULATIVE_DRAFT_TP_SIZE", "field_spec_draft_tp", "speculative", "int"),
     FieldSpec("SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION", "field_spec_local_argmax", "speculative", "toggle"),
     FieldSpec("CUSTOM_ALL_REDUCE_MODE", "field_custom_all_reduce", "parallel", "choice", ("", "auto", "off")),
-    FieldSpec("DISABLE_CUSTOM_ALL_REDUCE", "field_disable_custom_all_reduce", "parallel", "toggle"),
     FieldSpec("MM_PROCESSOR_KWARGS", "field_mm_processor_kwargs", "runtime", "text"),
     FieldSpec("CHAT_TEMPLATE_PRESET", "field_chat_template", "chat", "text"),
     FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "text"),
@@ -2087,7 +2339,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("NO_ASYNC_SCHEDULING", "field_no_async", "service", "toggle"),
     FieldSpec("VLLM_ALLOW_LONG_MAX_MODEL_LEN", "field_allow_long", "service", "toggle"),
     FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "service", "toggle"),
-    FieldSpec("API_ALLOWED_ORIGINS", "field_api_origins", "service", "text"),
+    FieldSpec("API_ALLOWED_ORIGINS", "field_api_origins", "endpoint", "text"),
     FieldSpec("COMPILATION_CONFIG_JSON", "field_compilation_config", "service", "text"),
     FieldSpec("ADDITIONAL_CONFIG_JSON", "field_additional_config", "service", "text"),
     FieldSpec("MM_LIMIT_JSON", "field_mm_limit_json", "service", "text"),
@@ -2446,6 +2698,17 @@ class LauncherConfig:
             self.values["DISABLE_LOG_STATS"] = "0" if self.ui_state.live_metrics else "1"
         else:
             self.ui_state.live_metrics = self.values.get("DISABLE_LOG_STATS", "0") != "1"
+        # Migrate the legacy DISABLE_CUSTOM_ALL_REDUCE boolean to the single
+        # CUSTOM_ALL_REDUCE_MODE setting; launcher.sh rejects specifying both.
+        legacy_reduce = self.values.get("DISABLE_CUSTOM_ALL_REDUCE", "").strip()
+        if legacy_reduce:
+            mode = self.values.get("CUSTOM_ALL_REDUCE_MODE", "").strip()
+            if not mode and legacy_reduce.lower() not in {"0", "false", "no", "off"}:
+                self.values["CUSTOM_ALL_REDUCE_MODE"] = "off"
+                self.explicit.add("CUSTOM_ALL_REDUCE_MODE")
+            self.values.pop("DISABLE_CUSTOM_ALL_REDUCE", None)
+            self.explicit.discard("DISABLE_CUSTOM_ALL_REDUCE")
+            self.state_raw.pop("DISABLE_CUSTOM_ALL_REDUCE", None)
         self.scan_profiles()
 
     def scan_profiles(self) -> None:

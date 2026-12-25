@@ -268,9 +268,10 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 
 Interactive TTY runs now open the mouse-aware bilingual **Launcher console** by
 default: model and route-profile browsers, DP/TP/PP topology picker, live
-monitor, concurrent chat windows, multi-instance management with per-instance
-gateways/VRAM breakdown, JIT cache management (delete/clear/bind/reuse by SHA),
-in-console runtime updates, nine color themes, and complete keyboard-only
+monitor, concurrent chat windows, multi-instance switching and details from
+the sidebar with per-instance gateways/VRAM breakdown, JIT cache management in
+Settings (delete/clear/bind/reuse by SHA), in-console runtime updates, nine
+color themes, and complete keyboard-only
 navigation. The console launches services with live metrics enabled
 (`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in Appearance for
 benchmark-matched runs. Use `./launcher.sh --classic` for the numbered classic

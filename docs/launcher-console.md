@@ -27,7 +27,9 @@ handy for screenshots, smoke checks and documentation. Other CLI options:
 `--root`, `--log-dir`, `--state-file`, `--profile-dir`, `--template-dir`,
 `--ui-state`, `--color auto|always|never`, `--theme` (any of `aurora`, `mint`,
 `ember`, `nord`, `tokyo`, `gruvbox`, `rose`, `ocean`, `amber`), and `--page
-home|models|profiles|topology|settings|monitor|chat|instances|cache|update`.
+home|models|profiles|topology|settings|monitor|chat|update`. The legacy
+`instances` and `cache` values are still accepted as deep links (`cache` opens
+Settings → JIT Cache).
 Environment overrides: `LAUNCHER_UI_LANG=en|zh`,
 `LAUNCHER_UI_STATE=<json>`, `LAUNCHER_CONSOLE_PYTHON=<python>`,
 `LAUNCHER_CLASSIC=1`, `LAUNCHER_INSTANCE_FILE=<json>`,
@@ -39,21 +41,21 @@ terminals. It needs at least a `72 × 18` terminal cell area.
 
 ## Interaction model
 
-- **Mouse**: click sidebar pages, instance cards, cards, buttons, chips, list
+- **Mouse**: click sidebar pages, instance rows, cards, buttons, chips, list
   rows, filters and chat panes. The wheel scrolls lists, previews, monitor
   samples, help, update logs and chat message panes. Double-click a model folder
   to use it, a normal folder to enter it, or a route profile to apply it.
 - **Keyboard-only workflow**: every mouse interaction also has a keyboard route.
-  `1`–`9` open pages 1–9 (`Home`, `Models`, `Profiles`, `Topology`, `Settings`,
-  `Monitor`, `Chat`, `Instances`, `JIT Cache`), `0` opens `Update`; `Tab` /
+  `1`–`7` open the workspace pages (`Home`, `Models`, `Profiles`, `Topology`,
+  `Settings`, `Monitor`, `Chat`), `8` or `0` opens `Update`; `Tab` /
   `Shift-Tab` switch pages; `L` switches Chinese/English; `F2` cycles all nine
   color themes (`T` does the same outside the Instances page, where `T`/`P`
-  restarts the active instance); `F3`/`F4` cycle the active instance from any
-  page; `?` or `F1` opens help; `Ctrl+C` exits immediately; `Esc` leaves text
-  input or closes a dialog. `q` quits when no text field is active. List rows,
-  tabs and chips use arrows/`PgUp`/`PgDn`/`Enter`, filters use `/`, buttons use
-  their letter shortcut (shown in the footer/help), and dialogs use
-  arrows/`Tab`/`Enter`/`Esc` or digit shortcuts.
+  restarts the active instance); `F3`/`F4` switch the active instance from any
+  page (as do the sidebar instance rows); `?` or `F1` opens help; `Ctrl+C`
+  exits immediately; `Esc` leaves text input or closes a dialog. `q` quits when
+  no text field is active. List rows, tabs and chips use arrows/`PgUp`/`PgDn`/
+  `Enter`, filters use `/`, buttons use their letter shortcut (shown in the
+  footer/help), and dialogs use arrows/`Tab`/`Enter`/`Esc` or digit shortcuts.
 - **Editing**: `Enter` confirms/sends; `Esc` cancels/leaves input; `Ctrl+U`
   clears a field; `Ctrl+J` inserts a newline in chat; bracketed paste and UTF-8
   text (including Chinese) work in every input.
@@ -144,7 +146,8 @@ work.
   `TP × PP` layout; the invariant `DP × TP × PP = selected GPUs` is enforced.
   `D` cycles DP, `P` cycles TP/PP, arrow keys cycle DP/layout too.
 - The rank layout card prints the same zero-based DP/PP/TP groups as
-  `format_tp_rank_groups` in `launcher.sh`.
+  `format_tp_rank_groups` in `launcher.sh`, one DP/PP group per row so PP
+  groups read vertically.
 - `Topology recommendation` calls `tools/recommend_gpu_topology.py` (`O`),
   applies the recommended device order when valid, and keeps the current order
   with a warning if probing is unavailable.
@@ -153,22 +156,22 @@ work.
 
 ### Settings
 
-Category browser with clickable fields. The categories are MECE by function,
-with a dedicated model-specific category at the top of the sidebar:
+Category browser with clickable fields. The categories are MECE by function;
+model-specific options are the last category at the bottom of the secondary
+menu and are displayed like every other category (no special highlight — the
+right pane already names the selected model family):
 
-- **Model-specific** (top of the sidebar, highlighted with the info color and a
-  `◆` marker): options that only exist for one architecture and do not belong to
-  a functional group — for example Qwen4 loop/adapter/MoE top-k/calibration and
-  GGUF QSA/expert/file settings. It is filtered by the selected model family;
-  with no model selected it shows a “Select a model first” hint, and for a
-  family without exclusive options it explains that its model-only settings stay
-  in their functional groups.
-- **Runtime**: mode, port, served name, scope, vLLM optimization level
-  (`-O0`..`-O3`, plus default), prefill schedule interval, attention backend,
-  model variant, quantization, context, GPU utilization, max sequences, max
-  batched tokens, long-prefill threshold, PLE placement, Mamba cache mode,
-  activation steering (toggle, vectors file/JSON, capture prefix), message type
-  (`text-only`/`text+image`), YaRN and multimodal processor kwargs.
+- **Runtime**: launch mode, vLLM optimization level (`-O0`..`-O3`, plus
+  default), attention backend, model variant, quantization, PLE placement,
+  Mamba cache mode, message type (`text-only`/`text+image`) and multimodal
+  processor kwargs.
+- **Endpoint**: API port, served model name, service scope (`local`/`lan`) and
+  allowed API origins.
+- **Context & batching**: context tokens (`MAX_MODEL_LEN`), GPU memory
+  utilization, max concurrent sequences, max batched tokens, long-prefill
+  threshold, prefill schedule interval and YaRN context scaling.
+- **Activation steering**: steering toggle, vectors file/JSON and capture
+  prefix.
 - **KV**: KV precision (including `nvfp4`, `fp8_ds_mla`, `nvfp4_ds_mla`,
   TurboQuant and int4/int8 variants), KV MiB/layout, decode context parallel
   (`DECODE_CONTEXT_PARALLEL_SIZE`, shown only for families that support it),
@@ -180,19 +183,42 @@ with a dedicated model-specific category at the top of the sidebar:
   per-request speculative metrics.
 - **Parallel**: Qwen4 layout/layer partition (validated to total 40), Muse
   layout/layer partition (validated to 52), NemoChonk layout/layer partition
-  (validated to 4×40), custom all-reduce mode/disable, and decode context
-  parallel sizing when supported.
+  (validated to 4×40), custom all-reduce mode (`auto`/`off`), and decode context
+  parallel sizing when supported. This is the only custom all-reduce control
+  in the UI; a legacy `DISABLE_CUSTOM_ALL_REDUCE` state value is migrated to
+  `CUSTOM_ALL_REDUCE_MODE=off` instead of being exposed as a conflicting
+  second toggle.
 - **Chat**: chat template preset/file, reasoning mode/parser, auto tool choice,
   tool call parser/plugin, strict tool calling, prompt token details, default
   template kwargs and multimodal image limit.
 - **Service**: startup timeout, smoke test skip, eager/no-async/NVML/CUDA
-  toggles, long-context allowance, log stats, API allowed origins, compilation
-  and additional config JSON, multimodal limit JSON, CUDA device order, profile
-  and template directories.
+  toggles, long-context allowance, compilation and additional config JSON,
+  multimodal limit JSON, CUDA device order, profile and template directories.
+- **JIT Cache**: JIT cache manager keyed by SHA. Scans `.cache/vllm-docker-*`,
+  `torchinductor-cache` and `triton-cache` (or `LAUNCHER_JIT_CACHE_DIR`) and
+  records SHA, size, file count, component sizes, path, model/profile and
+  timestamps; metadata lives in `jit-caches.json` beside the console UI state
+  (`LAUNCHER_JIT_META_FILE` overrides). Click a row or use
+  `↑↓`/`PgUp`/`PgDn` to inspect; `Enter`/double-click or `U` reuses its bound
+  launch configuration; `B` binds the active configuration; `D`/`X` deletes one
+  bundle after confirmation; `C` clears all after confirmation; `R` rescans.
+  Empty directories are ignored as bundles; deletion is restricted to managed
+  cache roots. Successful launches bind the launched configuration automatically
+  (see “Cache bound to last launched configuration”).
 - **Appearance**: language, theme, thought preview lines, auto-match profiles,
   auto-open chat after launch, live metrics (`DISABLE_LOG_STATS`).
 - **Advanced (all keys)**: every current state/profile key, with booleans
-  toggled directly and other values edited as text.
+  toggled directly and other values edited as text. Its first row opens the
+  custom `KEY=VALUE` override editor; `A` opens the same editor from any
+  Settings category. Overrides are passed with `--set`, and `VLLM_*`
+  overrides are forwarded into the runtime container.
+- **Model-specific** (bottom of the sidebar, normal styling): options that only
+  exist for one architecture and do not belong to a functional group — for
+  example Qwen4 loop/adapter/MoE top-k/calibration and GGUF QSA/expert/file
+  settings. It is filtered by the selected model family; with no model selected
+  it shows a “Select a model first” hint, and for a family without exclusive
+  options it explains that its model-only settings stay in their functional
+  groups.
 
 Model-only settings that belong to a functional group (for example
 `NEMO_KV_GPU_MIB` in **KV**, or `QWEN4_PARALLEL` / `MUSE_PARALLEL` in
@@ -201,8 +227,12 @@ special info tint, `◆ MODEL` badge and leading marker. Fields unsupported by
 the selected family are hidden instead of being shown disabled.
 
 Keyboard: `↑↓`/`PgUp`/`PgDn` move fields, `←→` switch categories, `Enter` or
-`Space` edits, and the mouse wheel scrolls. The left sidebar marks
-functional groups that currently contain model-specific fields with a `◆`.
+`Space` edits, and the mouse wheel scrolls. Numeric fields also expose
+clickable `<` / `>` buttons and accept `-`/`+`,
+`[`/`]` or `<`/`>` on the focused field (and inside the edit dialog) to step
+along proportional ladders: powers of two for `MAX_MODEL_LEN`, `4×2^k` /
+`3×2^k` for `MAX_BATCHED_TOKENS`, and similar ladders for batch, KV, GGUF,
+speculative and timeout settings; `Enter` still opens exact input.
 - Toggles apply immediately. Choices open a dialog (with a **Custom…** option for
   free-form values). Integer/decimal inputs validate before saving. Every change
   is saved to the shared Launcher state file; path directories and launcher
@@ -263,53 +293,37 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   top service numbers.
 - Chat is available once the monitor discovers the running service on its port;
   without a service the page shows a shortcut back to Home.
-- With multiple instances, a selector bar appears at the top of Monitor and
-  Chat; click a chip or press `F3`/`F4` to switch the active instance
-  (Monitor/Chat always follow the active instance).
+- Monitor and Chat always follow the active instance. Switch it from the
+  sidebar instance panel or with `F3`/`F4`; there is no duplicate selector bar.
 
-### Instances
+### Instance details
 
-Multi-instance manager for running several models side by side on the same
+Multi-instance support for running several models side by side on the same
 machine (for example two GPUs for Qwen4 and two for Muse on a six-GPU host).
+Instances are not a Workspace nav page: the bottom-left panel is the switcher,
+and the header instance chip (or the `INSTANCES` header in the sidebar) opens
+the details page for the active instance.
 
-- The sidebar bottom always lists instances with running/stopped dots, port,
-  GPUs and model; clicking a row selects it, `+` creates a new one, and the
-  bottom chips open JIT Cache / Update. `F3`/`F4` switch instances globally.
+- The sidebar bottom lists instances with running/stopped dots, port, GPUs and
+  model; clicking a row switches the active instance without leaving the
+  current page, `+` creates a new one, and `F3`/`F4` cycle instances globally.
+  The bottom tools row opens Update (`8`/`0`); JIT Cache lives in Settings.
 - Each instance owns its state/log directory under
   `<log-dir>/instances/<id>/` and persists its metadata in
   `launcher-instances.json` next to the console UI state (`LAUNCHER_INSTANCE_FILE`
   overrides the path). The `main` instance stores its state at the shared
   `start-manager.state` and cannot be deleted.
-- The page shows the instance list, a gateway/API card (served model name, port,
-  scope, local/LAN OpenAI endpoints, health, PID, GPUs and a ready `curl`
-  example) and a VRAM/memory breakdown (per-GPU used/total/utilization and
-  owner instances, host RAM, GPU memory budget, configured KV, process RSS and
-  disk KV CPU staging).
-- Keyboard: `↑↓`/`←→` select active instance, `N` new (clones the current
-  configuration, auto-assigns a free port and free GPUs), `R` rename, `D`
-  delete (confirm), `S` start, `X` stop, `T`/`P` restart, `F` refresh, `C`
-  chat, `M` monitor.
+- The compact details page shows only the active instance: a gateway/API card
+  (served model name, port, scope, local/LAN OpenAI endpoints, health, PID,
+  GPUs and a ready `curl` example) and a VRAM/memory breakdown (per-GPU
+  used/total/utilization and owner instances, host RAM, GPU memory budget,
+  configured KV, process RSS and disk KV CPU staging).
+- Keyboard: `N` new (clones the current configuration, auto-assigns a free port
+  and free GPUs), `R` rename, `D` delete (confirm), `S` start, `X` stop, `T`/`P`
+  restart, `F` refresh, `C` chat, `M` monitor; `F3`/`F4` switch instances.
 - New instances clone the active model/profile/settings; launching checks port
   and GPU conflicts against running/launching instances before starting. The
   existing JIT cache binding runs automatically after a successful launch.
-
-### JIT Cache
-
-JIT cache manager keyed by SHA:
-
-- Scans `.cache/vllm-docker-*`, `torchinductor-cache` and `triton-cache` (or
-  `LAUNCHER_JIT_CACHE_DIR`) and records SHA, size, file count, component sizes,
-  path, model/profile and timestamps. Metadata is stored in `jit-caches.json`
-  beside the console UI state (`LAUNCHER_JIT_META_FILE` overrides).
-- Click a row or use `↑↓`/`PgUp`/`PgDn` to inspect; `Enter`/double-click or `U`
-  reuses its bound launch configuration (restores the full snapshot, including
-  model/profile/topology/port/settings); `B` binds the active configuration to
-  the selected cache; `D`/`X` deletes one bundle after confirmation; `C` clears
-  all bundles after confirmation; `R` rescans. Successful launches also bind
-  the launched configuration automatically (see “Cache bound to last launched
-  configuration”).
-- Empty directories are ignored as bundles; deletion is restricted to the
-  managed cache roots.
 
 ### Update (runtime update)
 
@@ -364,6 +378,7 @@ mouse/wheel/paste, text editing, colors), nine complete color themes,
 state/profile/model/topology helpers, chat SSE parsing plus
 cancellation/error handling, foldable thought/code/HTML rendering, bilingual
 page snapshots, model/profile/settings/topology mouse and modal flows,
+model-family detection (NemoChonk, Muse/Qwen DFlash assistants),
 model-specific settings filtering/coloring, multi-instance creation/ports/
 switching/lifecycle, JIT cache bind/reuse/delete/clear, update.sh check JSON /
 UpdateManager streaming, keyboard-only flows (including block folding, message

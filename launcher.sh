@@ -5226,8 +5226,9 @@ model_family_from_config() {
   local config_file=${1%/}/config.json
   [[ -f "$config_file" ]] || return 1
 
-  python3 - "$config_file" <<'PY'
+  python3 - "$config_file" "${1%/}" <<'PY'
 import json
+import re
 import sys
 
 try:
@@ -5236,33 +5237,55 @@ try:
 except (OSError, json.JSONDecodeError):
     raise SystemExit(1)
 
-identifiers = [config.get("model_type", "")]
-identifiers.extend(config.get("architectures") or [])
 text_config = config.get("text_config")
-if isinstance(text_config, dict):
-    identifiers.append(text_config.get("model_type", ""))
+if not isinstance(text_config, dict):
+    text_config = {}
+identifiers = [config.get("model_type", ""), text_config.get("model_type", "")]
+identifiers.extend(config.get("architectures") or [])
+identifiers.extend(text_config.get("architectures") or [])
 normalized = " ".join(str(value).lower().replace("-", "_") for value in identifiers)
+compact = re.sub(r"[^a-z0-9]+", "", normalized)
+configs = (config, text_config)
+directory = (sys.argv[2] if len(sys.argv) > 2 else "").lower()
 
-if "deepseek_v41" in normalized or "deepseekv41" in normalized:
-    print("deepseek_v41")
-elif "mistral_large5" in normalized or "mistrallarge5" in normalized:
+if any(isinstance(cfg, dict) and cfg.get("hybrid_layer_pattern") and cfg.get("gdp") for cfg in configs):
     print("nemochonk")
-elif "muse_glimmer" in normalized or "museglimmer" in normalized:
+elif "deepseek_v41" in normalized or "deepseekv41" in compact:
+    print("deepseek_v41")
+elif (
+    "mistral_large5" in normalized
+    or "mistral_large_5" in normalized
+    or "mistrallarge5" in compact
+    or "nemochonk" in compact
+):
+    print("nemochonk")
+elif "muse_glimmer" in normalized or "museglimmer" in compact:
     print("muse_glimmer")
-elif "qwen4_moe" in normalized or "qwen4moe" in normalized:
+elif any(token in directory for token in ("nemochonk", "nemo-chonk", "nemo_chonk")):
+    print("nemochonk")
+elif any(token in directory for token in ("muse-glimmer", "muse_glimmer", "museglimmer")):
+    print("muse_glimmer")
+elif "deepseek" in directory and ("v4.1" in directory or "v41" in directory):
+    print("deepseek_v41")
+elif "qwen4_moe" in normalized or "qwen4moe" in compact:
     print("qwen4_moe")
-elif "qwen4" in normalized:
+elif "qwen4" in compact:
     print("qwen4")
-elif "qwen3_5_moe" in normalized or "qwen3_5moe" in normalized:
+elif "qwen3_5_moe" in normalized or "qwen35moe" in compact:
     print("qwen35moe")
-elif "qwen3_5" in normalized or "qwen3.5" in normalized:
+elif (
+    "qwen3_5" in normalized
+    or "qwen3.5" in normalized
+    or "qwen3_8" in normalized
+    or "qwen3.8" in normalized
+    or "qwen35" in compact
+    or "qwen38" in compact
+):
     print("qwen35")
-elif "gemma4" in normalized:
+elif "gemma4" in compact:
     print("gemma4")
-elif "inkling2" in normalized or "inkling_2" in normalized:
+elif "inkling2" in compact:
     print("inkling2")
-elif "qwen" in normalized:
-    print("qwen")
 else:
     raise SystemExit(1)
 PY
@@ -5280,14 +5303,14 @@ guess_model_family() {
   fi
 
   case "$dir_l" in
-    *qwen4*|*flash-next*|*flash_next*) echo qwen4 ;;
-    *qwen*moe*|*moe*qwen*) echo qwen35moe ;;
-    *qwen3.5*|*qwen3_5*|*qwen35*|*qwen3.6*|*qwen36*) echo qwen35 ;;
-    *gemma*) echo gemma4 ;;
-    *inkling-2*|*inkling2*) echo inkling2 ;;
-    *nemochonk*) echo nemochonk ;;
+    *nemochonk*|*nemo-chonk*|*nemo_chonk*) echo nemochonk ;;
     *muse-glimmer*|*muse_glimmer*|*museglimmer*) echo muse_glimmer ;;
     *deepseek*v4.1*|*deepseek*v41*) echo deepseek_v41 ;;
+    *gemma*) echo gemma4 ;;
+    *inkling-2*|*inkling2*) echo inkling2 ;;
+    *qwen4*|*flash-next*|*flash_next*) echo qwen4 ;;
+    *qwen*moe*|*moe*qwen*) echo qwen35moe ;;
+    *qwen3.5*|*qwen3_5*|*qwen35*|*qwen3.6*|*qwen36*|*qwen3.8*|*qwen3_8*|*qwen38*) echo qwen35 ;;
     *) echo qwen ;;
   esac
 }

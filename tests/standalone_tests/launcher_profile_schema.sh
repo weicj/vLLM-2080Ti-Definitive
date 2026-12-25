@@ -772,4 +772,19 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--data-parallel-size' <<<"$args" | grep -Fxq '2'
 )
 
+(
+  model_tmp=$(mktemp -d)
+  trap 'rm -rf "$model_tmp"' EXIT
+  mkdir -p \
+    "$model_tmp/plain-nemo" \
+    "$model_tmp/Muse-Glimmer-1.5-30B-NVFP4-assistant" \
+    "$model_tmp/Qwen3.8-Flash-Next-DFlash2"
+  printf '%s\n' '{"model_type":"mistral3","hybrid_layer_pattern":"M-M*E","gdp":{"n_qk_heads":2}}' > "$model_tmp/plain-nemo/config.json"
+  printf '%s\n' '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' > "$model_tmp/Muse-Glimmer-1.5-30B-NVFP4-assistant/config.json"
+  printf '%s\n' '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' > "$model_tmp/Qwen3.8-Flash-Next-DFlash2/config.json"
+  assert_eq nemochonk "$(guess_model_family "$model_tmp/plain-nemo")" "NemoChonk config feature detection"
+  assert_eq muse_glimmer "$(guess_model_family "$model_tmp/Muse-Glimmer-1.5-30B-NVFP4-assistant")" "Muse DFlash assistant family detection"
+  assert_eq qwen4 "$(guess_model_family "$model_tmp/Qwen3.8-Flash-Next-DFlash2")" "Qwen DFlash draft family detection"
+)
+
 echo "launcher_profile_schema_ok"
