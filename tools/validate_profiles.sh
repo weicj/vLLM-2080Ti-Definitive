@@ -70,7 +70,7 @@ expected_profiles=(
   experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x210K-gpu-kv-text-only.env
-  4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
+  experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
   4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-2x180K-gpu-kv-text-only.env
   2xT10/inkling-2-mini/dflash2-fp8kv-1x262K-text-image.env
   2xT10/inkling-2-mini/dflash2-fp8kv-2x128K-text-image.env

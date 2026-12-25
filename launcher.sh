@@ -1528,6 +1528,9 @@ resolve_profile_file() {
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x98K-gpu-kv-text-only)
       renamed="${file%/*}/mtp3-nvfp4kv-pp4-1x210K-gpu-kv-text-only.env"
       ;;
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only)
+      renamed="$PROFILE_DIR/experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env"
+      ;;
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x240K-text-image-dcp1)
       renamed="$PROFILE_DIR/experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env"
       ;;

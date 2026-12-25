@@ -13,6 +13,7 @@ Language: English | [简体中文](README.zh-CN.md)
 ## NemoChonk Nano 95B
 
 - [FP8 host KV, PP4, 2 × 500K on 4 × T10](../4xT10/nemochonk-nano/README.md#test-notes)
+- [NVFP4 device KV, PP4, 1 × 368K on 4 × T10](../4xT10/nemochonk-nano/README.md#test-notes)
 
 ## Qwen3.8 Flash Next
 

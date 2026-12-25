@@ -113,6 +113,10 @@ reset_message_type_test_state() {
 
 (
   unset PROFILE_FILE
+  PROFILE=4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
+  assert_eq "$PROFILE_DIR/experimental/nemochonk-nano/4xT10/${PROFILE##*/}" \
+    "$(resolve_profile_file)" "legacy NemoChonk NVFP4 368K profile"
+
   PROFILE=8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
   assert_eq "$PROFILE_DIR/experimental/qwen38-flash-next/8xT10/nvfp4/${PROFILE##*/}" \
     "$(resolve_profile_file)" "legacy Flash Next NVFP4 profile"

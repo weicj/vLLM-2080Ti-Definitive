@@ -13,6 +13,7 @@
 ## NemoChonk Nano 95B
 
 - [4 × T10 上的 FP8 主存 KV、PP4、2 × 500K](../4xT10/nemochonk-nano/README.zh-CN.md#测试口径)
+- [4 × T10 上的 NVFP4 显存 KV、PP4、1 × 368K](../4xT10/nemochonk-nano/README.zh-CN.md#测试口径)
 
 ## Qwen3.8 Flash Next
 

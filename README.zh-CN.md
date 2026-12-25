@@ -97,7 +97,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **运行时** · 测速使用本仓库 v0.3.6 定义的 NemoChonk 专用运行时，其中包含本 fork 集成的 Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。主存 KV 为实验配置。 [测试环境与数据来源](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
+· **运行时** · 测速使用本仓库 v0.3.6 定义的 NemoChonk 专用运行时，其中包含本 fork 集成的 Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。1 × 368K 显存 KV 档和 2 × 500K 主存 KV 档为实验配置。 [测试环境与数据来源](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
 
 · **KV 与输入** · 六个 profile 包含五个显存 KV 档和一个锁页主存 KV 档。测速请求为纯文本，另行验证文本和图文质量。
 
