@@ -510,7 +510,9 @@ class IntegrationTests(unittest.TestCase):
         return result.stdout
 
     def test_once_snapshot_reads_live_metrics(self):
-        def respond(_path: str, request_count: int) -> tuple[str, int]:
+        def respond(path: str, request_count: int) -> tuple[str, int]:
+            if path != "/metrics":
+                return "not found", 404
             # The second poll sees a counter delta, so a rate is available.
             prompt = 1000.0 + request_count * 120.0
             generation = 200.0 + request_count * 12.0
@@ -542,6 +544,26 @@ class IntegrationTests(unittest.TestCase):
             output = self.run_once(root, state)
             self.assertIn("METRICS OFF", output)
             self.assertIn("DISABLE_LOG_STATS=0", output)
+
+    def test_once_snapshot_falls_back_to_existing_log(self):
+        def respond(_path: str, _count: int) -> tuple[str, int]:
+            return "metrics unavailable", 503
+
+        with tempfile.TemporaryDirectory() as directory, FakeMetricsServer(respond) as server:
+            root = Path(directory)
+            _, state = prepare_service(
+                root,
+                server.port,
+                extra_log=(
+                    "Avg prompt throughput: 850.0 tokens/s, "
+                    "Avg generation throughput: 75.0 tokens/s, "
+                    "Running: 1 reqs, Waiting: 0 reqs, "
+                    "GPU KV cache usage: 10.0%, Prefix cache hit rate: 0.0%\n"
+                ),
+            )
+            output = self.run_once(root, state)
+            self.assertIn("LOG STREAM", output)
+            self.assertNotIn("UNREACHABLE", output)
 
     def test_once_snapshot_reports_unreachable_metrics(self):
         with socket.socket() as sock:
