@@ -74,9 +74,9 @@ relative paths in inline JSON are resolved against the current working
 directory. Every vector must have the model's hidden size.
 
 With the Docker launcher, exported `VLLM_*` variables are forwarded into the
-container. The launcher mounts the directory of a host-side vector or JSON
-registry at the same path. Keep relative vector paths inside that directory.
-For custom `docker run` invocations, mount the vector files yourself.
+container. Place the registry and every referenced vector under a mounted
+directory, such as the model directory or `HF_HOME`. For a custom `docker run`,
+mount the registry and its referenced files at the paths used by the registry.
 
 ### Launcher switch
 
@@ -93,10 +93,10 @@ toggled without editing environment variables:
 # Disable explicitly, including when VLLM_ACTIVATION_STEERING_VECTORS is exported.
 ./launcher.sh --activation-steering 0 ...
 
-# Fitting capture (residuals are written under this prefix).
-./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /models/vectors/probe.json \
-  --activation-steering-capture /path/capture ...
+# Fitting capture (use an existing writable directory mounted via HF_HOME).
+HF_HOME=/path/to/steering-work ./launcher.sh --activation-steering 1 \
+  --activation-steering-vectors /path/to/steering-work/probe.json \
+  --activation-steering-capture /path/to/steering-work/residual ...
 ```
 
 `--activation-steering-vectors` also enables steering when the switch is not
@@ -168,8 +168,8 @@ held-out prompts. It needs only Python and NumPy.
    either with `--activation-steering 1 --activation-steering-vectors
    /path/to/vectors/probe.json --activation-steering-capture /path/capture`, or by exporting
    `VLLM_ACTIVATION_STEERING_VECTORS` and
-   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`. The Docker launcher mounts
-   the existing parent of the capture prefix read/write. For fitting, set
+   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`. Use an existing writable
+   directory visible inside the container. For fitting, set
    `--set DISABLE_PREFIX_CACHING=1` so repeated prefixes execute prefill.
    Steering requests then skip
    projection and append a binary residual record per layer to
@@ -186,12 +186,13 @@ held-out prompts. It needs only Python and NumPy.
 
 ```bash
 python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
-./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /path/to/vectors/probe.json \
-  --activation-steering-capture /path/to/capture-work/residual ...
+HF_HOME=/path/to/steering-work ./launcher.sh --activation-steering 1 \
+  --activation-steering-vectors /path/to/steering-work/probe.json \
+  --activation-steering-capture /path/to/steering-work/residual \
+  --set DISABLE_PREFIX_CACHING=1 ...
 python3 tools/fit_activation_steering.py collect \
   --url http://127.0.0.1:8000 --model YOUR_MODEL \
-  --sets /tmp/prompts --run /tmp/fit-run --capture /path/to/capture-work/residual
+  --sets /tmp/prompts --run /tmp/fit-run --capture /path/to/steering-work/residual
 python3 tools/fit_activation_steering.py fit \
   --run /tmp/fit-run --out /tmp/refusal.npy --mode per-layer
 ```

@@ -67,8 +67,8 @@ JSON 文件中的相对路径相对于该 JSON 文件所在目录解析；内联
 相对于当前工作目录解析。所有向量的隐藏维度必须与模型一致。
 
 使用 Docker 启动器时，已导出的 `VLLM_*` 变量会自动传入容器。请把向量文件放在
-模型目录内（该目录以只读方式挂载到容器内相同路径），或在自定义 `docker run`
-中自行挂载向量所在目录。
+模型目录或 `HF_HOME` 等已挂载目录内。使用自定义 `docker run` 时，需按注册表
+使用的路径挂载注册表和它引用的所有向量文件。
 
 ### Launcher 开关
 
@@ -86,9 +86,9 @@ Launcher 将 activation steering 作为高级参数提供，不需要手动编�
 ./launcher.sh --activation-steering 0 ...
 
 # 拟合抓取（残差写到该前缀）。
-./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /models/vectors/probe.json \
-  --activation-steering-capture /path/capture ...
+HF_HOME=/path/to/steering-work ./launcher.sh --activation-steering 1 \
+  --activation-steering-vectors /path/to/steering-work/probe.json \
+  --activation-steering-capture /path/to/steering-work/residual ...
 ```
 
 如果未显式给出开关，只传 `--activation-steering-vectors` 也会自动启用。交互式
@@ -147,8 +147,8 @@ prompt 集合，在每个层最后一个 prompt token 处计算两组残差均�
    `--activation-steering 1 --activation-steering-vectors /path/to/vectors/probe.json
    --activation-steering-capture /path/capture`，也可以手动导出
    `VLLM_ACTIVATION_STEERING_VECTORS` 与
-   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`。Docker 启动器将捕获前缀
-   已存在的父目录挂载为可写目录。拟合时可用 `--set DISABLE_PREFIX_CACHING=1`
+   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`。捕获前缀的父目录需已存在，
+   并且在容器内可写。拟合时可用 `--set DISABLE_PREFIX_CACHING=1`
    确保重复的前缀也执行预填充。开启引导的请求会跳过投影，
    并在 `/path/capture.pp<pp_rank>` 中为每个层追加一条二进制残差记录（只有 TP
    rank 0 写入），采样该 batch 中最后一个有效 prompt token。Qwen4Exp 抓取时
@@ -161,12 +161,13 @@ prompt 集合，在每个层最后一个 prompt token 处计算两组残差均�
 
 ```bash
 python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
-./launcher.sh --activation-steering 1 \
-  --activation-steering-vectors /path/to/vectors/probe.json \
-  --activation-steering-capture /path/to/capture-work/residual ...
+HF_HOME=/path/to/steering-work ./launcher.sh --activation-steering 1 \
+  --activation-steering-vectors /path/to/steering-work/probe.json \
+  --activation-steering-capture /path/to/steering-work/residual \
+  --set DISABLE_PREFIX_CACHING=1 ...
 python3 tools/fit_activation_steering.py collect \
   --url http://127.0.0.1:8000 --model YOUR_MODEL \
-  --sets /tmp/prompts --run /tmp/fit-run --capture /path/to/capture-work/residual
+  --sets /tmp/prompts --run /tmp/fit-run --capture /path/to/steering-work/residual
 python3 tools/fit_activation_steering.py fit \
   --run /tmp/fit-run --out /tmp/refusal.npy --mode per-layer
 ```
