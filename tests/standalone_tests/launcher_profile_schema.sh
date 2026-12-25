@@ -73,15 +73,6 @@ reset_message_type_test_state() {
 
 (
   unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
-  for route in "qwen4_moe nvfp4 nvfp4 1" "qwen4 flash-next-nvfp4 fp8 1" \
-    "deepseek_v41 gguf nvfp4_ds_mla 1" "nemochonk official fp8_ds_mla 4"; do
-    read -r MODEL_FAMILY MODEL_VARIANT KV_CACHE_DTYPE PP_SIZE <<< "$route"
-    assert_eq enabled "$(current_prefix_cache_label)" "$MODEL_FAMILY inherits the launcher default"
-    ENABLE_PREFIX_CACHING=0
-    assert_eq disabled "$(current_prefix_cache_label)" "$MODEL_FAMILY inherits global cache off"
-    unset ENABLE_PREFIX_CACHING
-  done
-
   MODEL_FAMILY=qwen4_moe
   unset MAMBA_CACHE_MODE
   apply_prefix_cache_defaults
@@ -431,6 +422,52 @@ grep -Fxq -- 'auto' <<<"$args"
   grep -Fxq -- '--no-enable-prefix-caching' <<< "$args"
   ! grep -Fxq -- '--mamba-cache-mode' <<< "$args"
 )
+
+# Exercise the family-specific launch path with real profiles and local metadata fixtures.
+for route in \
+  experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env \
+  experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env \
+  experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env; do
+  (
+    unset PROFILE_FILE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE
+    unset SPECULATIVE_MODEL SPECULATIVE_CONFIG GGUF_FILE DP_SIZE TP_SIZE PP_SIZE
+    CONFIG_OVERRIDE_SOURCE=()
+    CONFIG_OVERRIDE_UNSET=()
+    PROFILE=$route
+    apply_profile_overrides "$(resolve_profile_file)"
+
+    MODEL_DIR="$model_dir/${route##*/}"
+    mkdir -p "$MODEL_DIR"
+    GPU_DEVICES=0,1,2,3,4,5,6,7
+    case "$MODEL_FAMILY" in
+      qwen4)
+        printf '%s\n' '{"text_config":{"ple_layer_ids":[0]}}' > "$MODEL_DIR/config.json"
+        PLE_PLACEMENT=ssd
+        SPECULATIVE_MODEL="$model_dir/draft"
+        ;;
+      deepseek_v41)
+        for shard in 00001 00002 00003 00004 00005 00006; do
+          touch "$MODEL_DIR/DeepSeek-IQ2_XXS-$shard-of-00006.gguf"
+        done
+        ;;
+      nemochonk)
+        touch "$MODEL_DIR/params.json"
+        GPU_DEVICES=0,1,2,3
+        ;;
+    esac
+
+    prepare_runtime_defaults
+    build_args 127.0.0.1
+    flags=$(printf '%s\n' "${VLLM_ARGS[@]}" | grep -Ex -- '--(no-)?enable-prefix-caching')
+    assert_eq --enable-prefix-caching "$flags" "$route inherits the launcher default"
+
+    ENABLE_PREFIX_CACHING=0
+    prepare_runtime_defaults
+    build_args 127.0.0.1
+    flags=$(printf '%s\n' "${VLLM_ARGS[@]}" | grep -Ex -- '--(no-)?enable-prefix-caching')
+    assert_eq --no-enable-prefix-caching "$flags" "$route inherits global cache off"
+  )
+done
 
 (
   unset PROFILE_FILE
