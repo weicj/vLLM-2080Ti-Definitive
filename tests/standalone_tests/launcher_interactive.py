@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import suppress
@@ -250,6 +251,151 @@ class LauncherInteractiveTest(unittest.TestCase):
                 unrelated.wait(timeout=5)
                 with suppress(ProcessLookupError):
                     os.kill(worker_pid, 9)
+
+    def test_stop_leaves_other_vllm_instances_running(self):
+        prompts = (
+            'menu_select() { printf "%s\\n" "$2"; }; '
+            "read_line_with_esc() { echo y; }; "
+            "pause_enter() { :; }; "
+        )
+        container = 'docker_stop_service() { kill "$(cat "$1")"; rm -f "$1"*; }; '
+        cases = {
+            "pid file": 'stop_pid_file "$1"',
+            "menu": prompts + "stop_service",
+            "container menu": prompts + container + "stop_service",
+        }
+        for name, command in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                managed = subprocess.Popen(["sleep", "30"], start_new_session=True)
+                # Upstream vLLM gives its workers the same process names.
+                other = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        "open('/proc/self/comm', 'w').write('VLLM::Worker_0'); "
+                        "print(flush=True); input()",
+                    ],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    start_new_session=True,
+                )
+                try:
+                    other.stdout.readline()
+                    pid_file = Path(directory) / "service.pid"
+                    pid_file.write_text(f"{managed.pid}\n")
+                    if name == "container menu":
+                        Path(f"{pid_file}.container").write_text("container\n")
+                    # Reap the service, as its launcher would.
+                    reaper = threading.Thread(target=managed.wait)
+                    reaper.start()
+                    subprocess.run(
+                        ["bash", "-c", f"source ./launcher.sh; {command}", "_", pid_file],
+                        cwd=ROOT,
+                        env={**os.environ, "LOG_DIR": directory},
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        check=True,
+                    )
+                    reaper.join(timeout=5)
+                    self.assertIsNotNone(managed.returncode)
+                    self.assertFalse(pid_file.exists())
+                    self.assertIsNone(other.poll())
+                finally:
+                    for process in (managed, other):
+                        if process.poll() is None:
+                            process.kill()
+                        process.wait(timeout=5)
+                    other.stdin.close()
+                    other.stdout.close()
+
+    def test_recorded_pid_with_different_start_time_is_ignored(self):
+        with subprocess.Popen(["sleep", "30"]) as child:
+            try:
+                result = subprocess.run(
+                    ["bash", "-c",
+                     'source ./launcher.sh; stop_recorded_pids "$1 0" force; kill -0 "$1"',
+                     "_", str(child.pid)],
+                    cwd=ROOT, capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIsNone(child.poll())
+            finally:
+                child.terminate()
+
+    def test_stop_without_pid_file_ends_stubborn_workers(self):
+        worker_code = (
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print(flush=True); time.sleep(30)"
+        )
+        server_code = (
+            "import subprocess, sys; "
+            f"worker = subprocess.Popen([sys.executable, '-c', {worker_code!r}], "
+            "stdout=subprocess.PIPE); worker.stdout.readline(); "
+            "print(worker.pid, flush=True); worker.wait()"
+        )
+        server = subprocess.Popen(
+            [sys.executable, "-c", server_code, "vllm.entrypoints.openai.api_server"],
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        other = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "open('/proc/self/comm', 'w').write('VLLM::Worker_0'); "
+                "print(flush=True); input()",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            start_new_session=True,
+        )
+        worker_pid = None
+        # Reap the server, as its parent would.
+        reaper = threading.Thread(target=server.wait)
+        try:
+            worker_pid = int(server.stdout.readline())
+            other.stdout.readline()
+            reaper.start()
+            with tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        "source ./launcher.sh; "
+                        'menu_select() { printf "%s\\n" "$@" | grep -m1 " pid=$SERVER$"; }; '
+                        "read_line_with_esc() { echo y; }; "
+                        "pause_enter() { :; }; "
+                        "stop_service",
+                    ],
+                    cwd=ROOT,
+                    env={**os.environ, "LOG_DIR": directory, "SERVER": str(server.pid)},
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                )
+            self.assertIn("Stopped.", result.stdout)
+            reaper.join(timeout=5)
+            self.assertIsNotNone(server.returncode)
+            state = subprocess.run(
+                ["ps", "-o", "stat=", "-p", str(worker_pid)],
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            self.assertTrue(not state or state.startswith("Z"), state)
+            self.assertIsNone(other.poll())
+        finally:
+            if worker_pid:
+                with suppress(ProcessLookupError):
+                    os.kill(worker_pid, signal.SIGKILL)
+            if server.returncode is None:
+                server.kill()
+            server.wait(timeout=5)
+            other.kill()
+            other.wait(timeout=5)
+            server.stdout.close()
+            other.stdin.close()
+            other.stdout.close()
 
     def test_failed_cancel_keeps_record(self):
         with tempfile.TemporaryDirectory() as directory:
