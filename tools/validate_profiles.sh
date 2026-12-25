@@ -146,8 +146,8 @@ expected_profiles=(
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-1x850K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-2x360K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/dflash2-fp8kv-3x200K-text-image.env
-  experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env
   experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
+  experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env
 )
 mapfile -t expected_profiles < <(printf '%s\n' "${expected_profiles[@]}" | sort)
 
@@ -259,9 +259,6 @@ while IFS= read -r -d '' file; do
       [[ -z "$muse_parallel" ]] || profile_error "$rel" "the tp4 directory uses the four-GPU TP layout"
       ;;
   esac
-  if [[ "$rel" != experimental/* && -n "$(read_profile_value "$file" NEMO_KV_GPU_MIB)" ]]; then
-    profile_error "$rel" "NemoChonk host KV belongs under experimental/"
-  fi
   nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)
   if [[ -n "$nemo_partition" ]]; then
     if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != nemochonk ||
@@ -352,6 +349,10 @@ while IFS= read -r -d '' file; do
   if [[ "$profile_name" == nomtp-* && "$speculative_method" != none ]]; then
     profile_error "$rel" "nomtp filename requires SPECULATIVE_METHOD=none"
   fi
+  if [[ "$rel" != experimental/* && -n "$(read_profile_value "$file" NEMO_KV_GPU_MIB)" ]]; then
+    profile_error "$rel" "NemoChonk host KV belongs under experimental/"
+  fi
+
   if [[ "$profile_name" == dflash* && "$speculative_method" != dflash ]]; then
     profile_error "$rel" "dflash filename requires SPECULATIVE_METHOD=dflash"
   fi
