@@ -84,8 +84,11 @@ def _write_sets(out: pathlib.Path, harmful: list[str], harmless: list[str],
     harmless = list(dict.fromkeys(p.strip() for p in harmless if p.strip()))
     rng.shuffle(harmful)
     rng.shuffle(harmless)
-    harmless = harmless[: len(harmful)]
-    test_count = max(1, int(round(len(harmful) * test_fraction)))
+    count = min(len(harmful), len(harmless))
+    if count < 2 or not 0 < test_fraction < 1:
+        raise SystemExit("Need at least two distinct prompts per class and 0 < --test-fraction < 1")
+    harmful, harmless = harmful[:count], harmless[:count]
+    test_count = min(count - 1, max(1, round(count * test_fraction)))
     sets = {
         "harmful_train": harmful[test_count:],
         "harmful_test": harmful[:test_count],
@@ -289,6 +292,8 @@ def cmd_fit(args: argparse.Namespace) -> int:
     num_layers, hidden = directions.shape
     rows = []
     for layer in range(num_layers):
+        if not np.isfinite(norms[layer]) or norms[layer] == 0:
+            continue
         direction = directions[layer].astype(np.float64)
         harmful_proj = harmful_test[:, layer].astype(np.float64) @ direction
         harmless_proj = harmless_test[:, layer].astype(np.float64) @ direction
@@ -327,15 +332,19 @@ def cmd_fit(args: argparse.Namespace) -> int:
             f"layer {row['layer']:3d}  score {row['score']:6.2f}  "
             f"accuracy {row['accuracy']:.3f}{suffix}"
         )
+    if not ranked:
+        raise SystemExit("No layer has a finite, nonzero fitted direction")
     selected = args.layer if args.layer is not None else ranked[0]["layer"]
     if not 0 <= selected < num_layers:
         raise SystemExit(f"layer {selected} outside [0, {num_layers})")
-    if args.mode == "broadcast":
+    if args.mode in {"broadcast", "single"}:
+        if not np.isfinite(norms[selected]) or norms[selected] == 0:
+            raise SystemExit(f"Layer {selected} has no finite, nonzero fitted direction")
         output = directions[selected]
     elif args.mode == "per-layer":
+        if len(ranked) != num_layers:
+            raise SystemExit("Per-layer output requires a finite, nonzero direction in every layer")
         output = directions
-    elif args.mode == "single":
-        output = directions[selected]
     else:
         raise SystemExit(f"unknown mode {args.mode}")
     out = pathlib.Path(args.out)
@@ -378,7 +387,7 @@ def build_parser() -> argparse.ArgumentParser:
     fit.add_argument("--run", required=True)
     fit.add_argument("--out", required=True)
     fit.add_argument("--mode", choices=["per-layer", "broadcast", "single"],
-                     default="per-layer")
+                     default="per-layer", help="single is an alias for broadcast")
     fit.add_argument("--layer", type=int)
     fit.add_argument("--lo", type=float, default=0.2)
     fit.add_argument("--hi", type=float, default=0.8)

@@ -72,6 +72,25 @@ def _check_registry_and_parsing(tmpdir: Path) -> None:
     assert req.vector == "refusal" and req.scale == 1.5
     assert req.fingerprint == "refusal:1.5"
 
+    from vllm.v1.core.kv_cache_utils import generate_block_hash_extra_keys
+
+    request = SimpleNamespace(
+        lora_request=None, mm_features=[], cache_salt=None, prompt_embeds=None
+    )
+    keys = []
+    for args in (
+        {},
+        {"activation_steering": "refusal", "activation_steering_scale": 0},
+        {"activation_steering": "refusal"},
+        {"activation_steering": "refusal", "activation_steering_scale": 1.5},
+        {"activation_steering": "broadcast"},
+    ):
+        request.activation_steering = parse_activation_steering_xargs(args)
+        extra, _ = generate_block_hash_extra_keys(request, 0, 16, 0)
+        keys.append(extra)
+    assert keys[0] == keys[1]
+    assert len(set(keys[1:])) == 4
+
     # Default scale is 1.0; scale 0 and absent name are disabled.
     assert parse_activation_steering_xargs(
         {"activation_steering": "refusal"}
@@ -353,8 +372,10 @@ def _check_capture_records(tmpdir: Path) -> None:
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="vllm-activation-steering-") as tmp:
         tmpdir = Path(tmp)
+        vectors_dir = tmpdir / "vectors"
+        vectors_dir.mkdir()
         os.chdir(tmpdir)
-        _check_registry_and_parsing(tmpdir)
+        _check_registry_and_parsing(vectors_dir)
         _check_projection_math(tmpdir)
         _check_validation_and_sharding()
         _check_token_expansion(tmpdir)

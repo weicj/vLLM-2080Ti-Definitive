@@ -1727,7 +1727,7 @@ save_manager_state() {
     printf 'TOOL_PARSER_PLUGIN=%q\n' "${TOOL_PARSER_PLUGIN:-}"
     printf 'VLLM_ENFORCE_STRICT_TOOL_CALLING=%q\n' "${VLLM_ENFORCE_STRICT_TOOL_CALLING:-}"
     printf 'ENFORCE_EAGER=%q\n' "${ENFORCE_EAGER:-}"
-    printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-0}"
+    printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-}"
     printf 'ACTIVATION_STEERING_VECTORS=%q\n' "${ACTIVATION_STEERING_VECTORS:-}"
     printf 'ACTIVATION_STEERING_CAPTURE=%q\n' "${ACTIVATION_STEERING_CAPTURE:-}"
     printf 'NO_ASYNC_SCHEDULING=%q\n' "${NO_ASYNC_SCHEDULING:-}"
@@ -6953,6 +6953,55 @@ prepare_deepseek_v41_profile() {
   KV_CACHE_DTYPE=nvfp4_ds_mla
 }
 
+prepare_activation_steering_runtime() {
+  local enabled vectors capture
+
+  enabled=${ACTIVATION_STEERING:-}
+  if [[ -z "$enabled" ]]; then
+    if [[ -n "${ACTIVATION_STEERING_VECTORS:-}${ACTIVATION_STEERING_CAPTURE:-}${VLLM_ACTIVATION_STEERING_VECTORS:-}${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
+      enabled=1
+    else
+      enabled=0
+    fi
+  fi
+  if [[ "$(normalize_bool "$enabled")" != 1 ]]; then
+    unset VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE
+    return 0
+  fi
+
+  if config_key_has_explicit_value ACTIVATION_STEERING_VECTORS; then
+    vectors=${ACTIVATION_STEERING_VECTORS:-}
+  elif [[ -n "${ACTIVATION_STEERING_VECTORS:-}" ]]; then
+    vectors=$ACTIVATION_STEERING_VECTORS
+  else
+    vectors=${VLLM_ACTIVATION_STEERING_VECTORS:-}
+  fi
+  if [[ -z "$vectors" ]]; then
+    echo "ERROR: ACTIVATION_STEERING=1 requires --activation-steering-vectors (or VLLM_ACTIVATION_STEERING_VECTORS)." >&2
+    return 1
+  fi
+  ACTIVATION_STEERING_VECTORS=$vectors
+  VLLM_ACTIVATION_STEERING_VECTORS=$vectors
+  export VLLM_ACTIVATION_STEERING_VECTORS
+
+  if config_key_has_explicit_value ACTIVATION_STEERING_CAPTURE; then
+    capture=${ACTIVATION_STEERING_CAPTURE:-}
+  elif [[ -n "${ACTIVATION_STEERING_CAPTURE:-}" ]]; then
+    capture=$ACTIVATION_STEERING_CAPTURE
+  else
+    capture=${VLLM_ACTIVATION_STEERING_CAPTURE:-}
+  fi
+  if [[ -n "$capture" ]]; then
+    ACTIVATION_STEERING_CAPTURE=$capture
+    VLLM_ACTIVATION_STEERING_CAPTURE=$capture
+    export VLLM_ACTIVATION_STEERING_CAPTURE
+  else
+    ACTIVATION_STEERING_CAPTURE=""
+    unset VLLM_ACTIVATION_STEERING_CAPTURE
+  fi
+  return 0
+}
+
 prepare_nemochonk_profile() {
   [[ "$MODEL_FAMILY" == nemochonk ]] || return 0
   if [[ ! ( "$TP_SIZE" == 4 && "${PP_SIZE:-1}" == 1 ) &&
@@ -7025,56 +7074,6 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     config = json.load(stream)
 raise SystemExit(not config.get("text_config", config).get("ple_layer_ids"))
 PY_CONFIG
-}
-
-prepare_activation_steering_runtime() {
-  local enabled vectors capture
-
-  enabled=${ACTIVATION_STEERING:-}
-  if [[ -z "$enabled" ]]; then
-    if [[ -n "${ACTIVATION_STEERING_VECTORS:-}${ACTIVATION_STEERING_CAPTURE:-}${VLLM_ACTIVATION_STEERING_VECTORS:-}${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
-      enabled=1
-    else
-      enabled=0
-    fi
-  fi
-  ACTIVATION_STEERING=$(normalize_bool "$enabled")
-  if [[ "$ACTIVATION_STEERING" != 1 ]]; then
-    unset VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE
-    return 0
-  fi
-
-  if config_key_has_explicit_value ACTIVATION_STEERING_VECTORS; then
-    vectors=${ACTIVATION_STEERING_VECTORS:-}
-  elif [[ -n "${ACTIVATION_STEERING_VECTORS:-}" ]]; then
-    vectors=$ACTIVATION_STEERING_VECTORS
-  else
-    vectors=${VLLM_ACTIVATION_STEERING_VECTORS:-}
-  fi
-  if [[ -z "$vectors" ]]; then
-    echo "ERROR: ACTIVATION_STEERING=1 requires --activation-steering-vectors (or VLLM_ACTIVATION_STEERING_VECTORS)." >&2
-    return 1
-  fi
-  ACTIVATION_STEERING_VECTORS=$vectors
-  VLLM_ACTIVATION_STEERING_VECTORS=$vectors
-  export VLLM_ACTIVATION_STEERING_VECTORS
-
-  if config_key_has_explicit_value ACTIVATION_STEERING_CAPTURE; then
-    capture=${ACTIVATION_STEERING_CAPTURE:-}
-  elif [[ -n "${ACTIVATION_STEERING_CAPTURE:-}" ]]; then
-    capture=$ACTIVATION_STEERING_CAPTURE
-  else
-    capture=${VLLM_ACTIVATION_STEERING_CAPTURE:-}
-  fi
-  if [[ -n "$capture" ]]; then
-    ACTIVATION_STEERING_CAPTURE=$capture
-    VLLM_ACTIVATION_STEERING_CAPTURE=$capture
-    export VLLM_ACTIVATION_STEERING_CAPTURE
-  else
-    ACTIVATION_STEERING_CAPTURE=""
-    unset VLLM_ACTIVATION_STEERING_CAPTURE
-  fi
-  return 0
 }
 
 prepare_runtime_defaults() {

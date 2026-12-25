@@ -569,6 +569,89 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
 ! grep -Fxq -- '--per-request-spec-decode-metrics' <<<"$args"
 
 (
+  unset ACTIVATION_STEERING ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE \
+    VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE
+  ACTIVATION_STEERING_VECTORS=/tmp/vectors.json
+  prepare_activation_steering_runtime
+  assert_eq "" "${ACTIVATION_STEERING:-}" "Vector auto-enable preserves the unset switch"
+  assert_eq /tmp/vectors.json "$VLLM_ACTIVATION_STEERING_VECTORS" "Steering vectors exported"
+
+  ACTIVATION_STEERING_CAPTURE=/tmp/capture
+  prepare_activation_steering_runtime
+  assert_eq /tmp/capture "$VLLM_ACTIVATION_STEERING_CAPTURE" "Steering capture exported"
+
+  ACTIVATION_STEERING=0
+  prepare_activation_steering_runtime
+  assert_eq 0 "$ACTIVATION_STEERING" "Steering switch off"
+  [[ ! -v VLLM_ACTIVATION_STEERING_VECTORS ]]
+  [[ ! -v VLLM_ACTIVATION_STEERING_CAPTURE ]]
+
+  unset ACTIVATION_STEERING ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE
+  prepare_activation_steering_runtime
+  assert_eq "" "${ACTIVATION_STEERING:-}" "No vectors leaves the steering switch unset"
+  ACTIVATION_STEERING=1
+  if prepare_activation_steering_runtime 2>/dev/null; then
+    echo "Steering enabled without vectors" >&2
+    exit 1
+  fi
+
+  unset ACTIVATION_STEERING
+  export VLLM_ACTIVATION_STEERING_VECTORS=/legacy/vectors.gguf
+  prepare_activation_steering_runtime
+  assert_eq "" "${ACTIVATION_STEERING:-}" "Legacy env preserves the unset switch"
+  assert_eq /legacy/vectors.gguf "$VLLM_ACTIVATION_STEERING_VECTORS" "Legacy env is preserved"
+  unset VLLM_ACTIVATION_STEERING_VECTORS
+)
+
+(
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  unset ACTIVATION_STEERING ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE \
+    VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE
+  init_config_registry
+  parse_launcher_args --activation-steering 1 \
+    --activation-steering-vectors /tmp/vectors.json \
+    --activation-steering-capture /tmp/capture
+  assert_eq 1 "$ACTIVATION_STEERING" "CLI steering switch"
+  assert_eq /tmp/vectors.json "$ACTIVATION_STEERING_VECTORS" "CLI steering vectors"
+  assert_eq /tmp/capture "$ACTIVATION_STEERING_CAPTURE" "CLI steering capture"
+  prepare_activation_steering_runtime
+  assert_eq /tmp/vectors.json "$VLLM_ACTIVATION_STEERING_VECTORS" "CLI vectors reach vLLM"
+  assert_eq /tmp/capture "$VLLM_ACTIVATION_STEERING_CAPTURE" "CLI capture reaches vLLM"
+)
+
+(
+  unset ACTIVATION_STEERING ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE
+  is_tty() { return 0; }
+  prompt_toggle01() { printf '1\n'; }
+  prompt_optional() {
+    case "$1" in
+      *vectors*) printf '/tmp/vec.npy\n' ;;
+      *) printf '/tmp/cap\n' ;;
+    esac
+  }
+  edit_activation_steering_settings
+  assert_eq 1 "$ACTIVATION_STEERING" "Interactive steering switch"
+  assert_eq /tmp/vec.npy "$ACTIVATION_STEERING_VECTORS" "Interactive steering vectors"
+  assert_eq /tmp/cap "$ACTIVATION_STEERING_CAPTURE" "Interactive steering capture"
+  prompt_toggle01() { printf '0\n'; }
+  edit_activation_steering_settings
+  assert_eq 0 "$ACTIVATION_STEERING" "Interactive steering off"
+  assert_eq /tmp/vec.npy "$ACTIVATION_STEERING_VECTORS" "Interactive toggle preserves vectors"
+)
+
+(
+  unset ENFORCE_EAGER
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  VLLM_ACTIVATION_STEERING_CAPTURE=/tmp/capture
+  MODEL_FAMILY=nemochonk
+  MODE=fast
+  apply_mode
+  assert_eq 1 "$ENFORCE_EAGER" "NemoChonk capture enables eager prefill"
+)
+
+(
   reset_spec_test_state
   unset PREFILL_SCHEDULE_INTERVAL
   SPECULATIVE_METHOD=none
@@ -653,84 +736,6 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   edit_runtime_parameters
   assert_eq 256 "$LONG_PREFILL_TOKEN_THRESHOLD" "Bulk editor prefill threshold"
   assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Bulk editor prefill interval"
-)
-
-(
-  unset ACTIVATION_STEERING ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE \
-    VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE
-  ACTIVATION_STEERING_VECTORS=/tmp/vectors.json
-  prepare_activation_steering_runtime
-  assert_eq 1 "$ACTIVATION_STEERING" "Steering auto-enabled by vectors"
-  assert_eq /tmp/vectors.json "$VLLM_ACTIVATION_STEERING_VECTORS" "Steering vectors exported"
-
-  ACTIVATION_STEERING_CAPTURE=/tmp/capture
-  prepare_activation_steering_runtime
-  assert_eq /tmp/capture "$VLLM_ACTIVATION_STEERING_CAPTURE" "Steering capture exported"
-
-  ACTIVATION_STEERING=0
-  prepare_activation_steering_runtime
-  assert_eq 0 "$ACTIVATION_STEERING" "Steering switch off"
-  [[ ! -v VLLM_ACTIVATION_STEERING_VECTORS ]]
-  [[ ! -v VLLM_ACTIVATION_STEERING_CAPTURE ]]
-
-  unset ACTIVATION_STEERING ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE
-  ACTIVATION_STEERING=1
-  ! prepare_activation_steering_runtime 2>/dev/null
-
-  unset ACTIVATION_STEERING
-  export VLLM_ACTIVATION_STEERING_VECTORS=/legacy/vectors.gguf
-  prepare_activation_steering_runtime
-  assert_eq 1 "$ACTIVATION_STEERING" "Legacy env auto-enables steering"
-  assert_eq /legacy/vectors.gguf "$VLLM_ACTIVATION_STEERING_VECTORS" "Legacy env is preserved"
-  unset VLLM_ACTIVATION_STEERING_VECTORS
-)
-
-(
-  CONFIG_OVERRIDE_SOURCE=()
-  CONFIG_OVERRIDE_UNSET=()
-  unset ACTIVATION_STEERING ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE \
-    VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE
-  init_config_registry
-  parse_launcher_args --activation-steering 1 \
-    --activation-steering-vectors /tmp/vectors.json \
-    --activation-steering-capture /tmp/capture
-  assert_eq 1 "$ACTIVATION_STEERING" "CLI steering switch"
-  assert_eq /tmp/vectors.json "$ACTIVATION_STEERING_VECTORS" "CLI steering vectors"
-  assert_eq /tmp/capture "$ACTIVATION_STEERING_CAPTURE" "CLI steering capture"
-  prepare_activation_steering_runtime
-  assert_eq /tmp/vectors.json "$VLLM_ACTIVATION_STEERING_VECTORS" "CLI vectors reach vLLM"
-  assert_eq /tmp/capture "$VLLM_ACTIVATION_STEERING_CAPTURE" "CLI capture reaches vLLM"
-)
-
-(
-  unset ACTIVATION_STEERING ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE
-  is_tty() { return 0; }
-  prompt_toggle01() { printf '1\n'; }
-  prompt_optional() {
-    case "$1" in
-      *vectors*) printf '/tmp/vec.npy\n' ;;
-      *) printf '/tmp/cap\n' ;;
-    esac
-  }
-  edit_activation_steering_settings
-  assert_eq 1 "$ACTIVATION_STEERING" "Interactive steering switch"
-  assert_eq /tmp/vec.npy "$ACTIVATION_STEERING_VECTORS" "Interactive steering vectors"
-  assert_eq /tmp/cap "$ACTIVATION_STEERING_CAPTURE" "Interactive steering capture"
-  prompt_toggle01() { printf '0\n'; }
-  edit_activation_steering_settings
-  assert_eq 0 "$ACTIVATION_STEERING" "Interactive steering off"
-  assert_eq /tmp/vec.npy "$ACTIVATION_STEERING_VECTORS" "Interactive toggle preserves vectors"
-)
-
-(
-  unset ENFORCE_EAGER
-  CONFIG_OVERRIDE_SOURCE=()
-  CONFIG_OVERRIDE_UNSET=()
-  VLLM_ACTIVATION_STEERING_CAPTURE=/tmp/capture
-  MODEL_FAMILY=nemochonk
-  MODE=fast
-  apply_mode
-  assert_eq 1 "$ENFORCE_EAGER" "NemoChonk capture enables eager prefill"
 )
 
 echo "launcher_profile_schema_ok"

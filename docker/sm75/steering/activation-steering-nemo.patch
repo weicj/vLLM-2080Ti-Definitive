@@ -917,7 +917,7 @@ index 1ec115e..3b5394a 100644
  
          speculative = vllm_config.speculative_config
          local_draft = (
-@@ -816,9 +832,32 @@ class MistralLarge5Model(nn.Module):
+@@ -816,9 +832,36 @@ class MistralLarge5Model(nn.Module):
              assert intermediate_tensors is not None
              residual_streams = intermediate_tensors["hidden_states"]
  
@@ -937,8 +937,12 @@ index 1ec115e..3b5394a 100644
 +                )
 +
          num_tokens = positions.shape[-1]
++        capture_steering = (
++            steering_state is not None and activation_steering_capture_enabled()
++        )
          if self.sp_residual is not None and self.sp_residual.applies(num_tokens):
              residual_streams = sp_shard(residual_streams)
++            gather, _ = sp_residual_ops(num_tokens)
 +            sp_steering_state = steering_state
 +            if sp_steering_state is not None:
 +                sp_steering_state = shard_activation_steering_state(
@@ -950,20 +954,21 @@ index 1ec115e..3b5394a 100644
              with self.sp_residual.active():
                  block_input: tuple[WideReadResult, ...] | None = None
                  for idx in range(self.start_layer, self.end_layer):
-@@ -826,8 +865,38 @@ class MistralLarge5Model(nn.Module):
+@@ -826,8 +869,37 @@ class MistralLarge5Model(nn.Module):
                      residual_streams, block_input = layer(
                          positions, residual_streams, block_input, sp_residual=True
                      )
 -            assert block_input is not None and block_input[0][0] is not None
+-            gather, _ = sp_residual_ops(num_tokens)
 +                    if (
 +                        sp_steering_state is not None
 +                        and self._activation_steering_tables is not None
 +                    ):
-+                        if activation_steering_capture_enabled():
++                        if capture_steering:
 +                            capture_activation_steering_residual(
 +                                idx,
-+                                sp_steering_state,
-+                                residual_streams,
++                                steering_state,
++                                gather(residual_streams),
 +                                num_streams=self.num_residual_streams,
 +                            )
 +                        else:
@@ -978,9 +983,8 @@ index 1ec115e..3b5394a 100644
 +                                        num_streams=self.num_residual_streams,
 +                                    )
 +                                )
-+                        block_input = None
-             gather, _ = sp_residual_ops(num_tokens)
-+            if self._activation_steering_tables is not None:
++                                block_input = None
++            if block_input is None:
 +                return gather(
 +                    self.wide_residual_readout.read_normed(
 +                        residual_streams, self.norm
@@ -990,7 +994,7 @@ index 1ec115e..3b5394a 100644
              return gather(block_input[0][0])
  
          block_input = None
-@@ -836,10 +905,34 @@ class MistralLarge5Model(nn.Module):
+@@ -836,10 +908,32 @@ class MistralLarge5Model(nn.Module):
              residual_streams, block_input = layer(
                  positions, residual_streams, block_input
              )
@@ -998,7 +1002,7 @@ index 1ec115e..3b5394a 100644
 +                steering_state is not None
 +                and self._activation_steering_tables is not None
 +            ):
-+                if activation_steering_capture_enabled():
++                if capture_steering:
 +                    capture_activation_steering_residual(
 +                        idx,
 +                        steering_state,
@@ -1015,13 +1019,11 @@ index 1ec115e..3b5394a 100644
 +                            steering_state[1],
 +                            num_streams=self.num_residual_streams,
 +                        )
-+                block_input = None
++                        block_input = None
  
          if not get_pp_group().is_last_rank:
              return IntermediateTensors({"hidden_states": residual_streams})
  
-+        if self._activation_steering_tables is not None:
-+            return self.wide_residual_readout.read_normed(residual_streams, self.norm)
          if block_input is not None:
              output = block_input[0][0]
              assert output is not None

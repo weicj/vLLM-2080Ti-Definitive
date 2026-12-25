@@ -9,8 +9,8 @@
 - **Muse-Glimmer**（`MuseGlimmerModel`）：单流 decoder 残差。
 - **Qwen4Exp**（`Qwen4ExpModel`）：HyperConnection 多流 decoder 残差。
 - **NemoChonk / Mistral Large 5**（`MistralLarge5Model`）：3 流 wide residual、
-  40 个 decoder block、隐藏维度 3072，支持位于可选的
-  `./build.sh --with-nemochonk` 运行时镜像。每个 decoder block 之后会对每条
+  40 个 decoder block、隐藏维度 3072，在可选的
+  `./build.sh --with-nemochonk` 运行时镜像中提供支持。每个 decoder block 之后会对每条
   残差流分别投影；MTP 草稿模型不做引导。
 
 在补充对应适配器之前，配置了向量注册表的其他模型家族会在启动阶段报错。
@@ -39,7 +39,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 | `activation_steering_scale` | 可选有限浮点数，默认 `1.0`；`0` 表示该请求关闭引导。 |
 
 默认关闭：未提供 `activation_steering` 的请求行为不变。未知向量、未配置注册表、
-非有限缩放系数，或只设置缩放系数而未提供向量，都会在请求校验阶段被拒绝
+非有限缩放系数，或只设置非零缩放系数而未提供向量，都会在请求校验阶段被拒绝
 （OpenAI 兼容接口返回 `VLLMValidationError`）。
 
 vLLM 的 OpenAI 兼容 chat、completion 和 responses 请求 schema 已经把

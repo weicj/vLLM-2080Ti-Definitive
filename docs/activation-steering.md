@@ -42,7 +42,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 | `activation_steering_scale` | Optional finite float, default `1.0`. `0` disables steering for the request. |
 
 Default behavior is off: requests without `activation_steering` are unchanged.
-An unknown vector, a missing registry, a non-finite scale, or a scale set without
+An unknown vector, a missing registry, a non-finite scale, or a nonzero scale set without
 a vector is rejected during request validation (`VLLMValidationError` on the
 OpenAI-compatible endpoint).
 
