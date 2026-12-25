@@ -78,6 +78,38 @@ container. Put vector files inside the model directory (which is mounted
 read-only at the same path), or mount their directory yourself for a custom
 `docker run` invocation.
 
+### Launcher switch
+
+The launcher exposes activation steering as an advanced option so it can be
+toggled without editing environment variables:
+
+```bash
+# Enable with a registry file (or single vector file).
+./launcher.sh \
+  --activation-steering 1 \
+  --activation-steering-vectors /models/vectors/vectors.json \
+  ...
+
+# Disable explicitly, including when VLLM_ACTIVATION_STEERING_VECTORS is exported.
+./launcher.sh --activation-steering 0 ...
+
+# Fitting capture (residuals are written under this prefix).
+./launcher.sh --activation-steering 1 \
+  --activation-steering-vectors /models/vectors/probe.json \
+  --activation-steering-capture /path/capture ...
+```
+
+`--activation-steering-vectors` also enables steering when the switch is not
+given explicitly. In the interactive launcher, open `Edit runtime parameters`
+→ `Advanced options` → `Activation steering` (or the direct `Activation
+steering` item). The switch, vectors value and capture prefix are saved in the
+launcher state. Vector files must be visible inside the container; placing them
+under the model directory or `HF_HOME` works with the default mounts. The
+existing `VLLM_ACTIVATION_STEERING_VECTORS` and
+`VLLM_ACTIVATION_STEERING_CAPTURE` environment variables remain supported; the
+launcher-level switch wins when set. For NemoChonk capture the launcher
+automatically enables eager prefill unless `ENFORCE_EAGER` was explicitly set.
+
 ### Supported vector formats
 
 - **llama.cpp control-vector GGUF**: tensors named `direction.<n>`, one 1-D
@@ -132,24 +164,28 @@ held-out prompts. It needs only Python and NumPy.
    `harmless_test`). By default it downloads pinned AdvBench and Alpaca
    sources; local files can be supplied with `--harmful-csv` and
    `--harmless-txt`.
-2. Start the model with a dummy vector in
+2. Start the model with a dummy vector in the registry and capture enabled,
+   either with `--activation-steering 1 --activation-steering-vectors
+   /tmp/probe.json --activation-steering-capture /path/capture`, or by exporting
    `VLLM_ACTIVATION_STEERING_VECTORS` and
-   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture` exported. Steering requests
-   then skip projection and append a binary residual record per layer to
+   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`. Steering requests then skip
+   projection and append a binary residual record per layer to
    `/path/capture.pp<pp_rank>` (only TP rank 0 writes), using the last active
    prompt token in the batch. Qwen4Exp capture automatically forces the
    non-sequence-parallel prefill path so TP rank 0 sees the whole prompt.
-   NemoChonk capture runs in Python during eager prefill; if the profile enables
-   prefill CUDA graphs, pass `ENFORCE_EAGER=1` to the launcher while capturing
-   because graph replay does not execute the capture hook. Capture mode skips
-   projection, so captured requests are for fitting only, not evaluation.
+   NemoChonk capture runs in Python during eager prefill; the launcher enables
+   eager prefill automatically when capture is set unless `ENFORCE_EAGER` is
+   explicitly overridden, because graph replay does not execute the capture
+   hook. Capture mode skips projection, so captured requests are for fitting
+   only, not evaluation.
 3. Collect residuals with one `max_tokens=1` request per prompt, fit the
    per-layer directions, and write a runtime `.npy` vector:
 
 ```bash
 python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
-VLLM_ACTIVATION_STEERING_CAPTURE=/tmp/capture \
-  ./launcher.sh ... --set VLLM_ACTIVATION_STEERING_VECTORS=/tmp/probe.json
+./launcher.sh --activation-steering 1 \
+  --activation-steering-vectors /tmp/probe.json \
+  --activation-steering-capture /tmp/capture ...
 python3 tools/fit_activation_steering.py collect \
   --url http://127.0.0.1:8000 --model YOUR_MODEL \
   --sets /tmp/prompts --run /tmp/fit-run --capture /tmp/capture

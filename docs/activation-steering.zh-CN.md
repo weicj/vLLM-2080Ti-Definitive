@@ -70,6 +70,36 @@ JSON 文件中的相对路径相对于该 JSON 文件所在目录解析；内联
 模型目录内（该目录以只读方式挂载到容器内相同路径），或在自定义 `docker run`
 中自行挂载向量所在目录。
 
+### Launcher 开关
+
+Launcher 将 activation steering 作为高级参数提供，不需要手动编辑环境变量即可
+切换开关：
+
+```bash
+# 启用并指定 registry 文件（或单个向量文件）。
+./launcher.sh \
+  --activation-steering 1 \
+  --activation-steering-vectors /models/vectors/vectors.json \
+  ...
+
+# 显式关闭，即使已导出 VLLM_ACTIVATION_STEERING_VECTORS 也会生效。
+./launcher.sh --activation-steering 0 ...
+
+# 拟合抓取（残差写到该前缀）。
+./launcher.sh --activation-steering 1 \
+  --activation-steering-vectors /models/vectors/probe.json \
+  --activation-steering-capture /path/capture ...
+```
+
+如果未显式给出开关，只传 `--activation-steering-vectors` 也会自动启用。交互式
+启动器中可进入 `编辑运行时参数` → `高级选项` → `Activation steering`（运行时
+参数菜单里也有直接的 `Activation steering` 项）。开关、向量路径和抓取前缀都会
+保存到 launcher 状态。向量文件必须能在容器内访问；默认挂载下放在模型目录或
+`HF_HOME` 内即可。原有的 `VLLM_ACTIVATION_STEERING_VECTORS` 与
+`VLLM_ACTIVATION_STEERING_CAPTURE` 环境变量仍然支持；显式设置 launcher 开关时
+以 launcher 开关为准。NemoChonk 抓取时，除非显式设置过 `ENFORCE_EAGER`，launcher
+会自动启用 eager prefill。
+
 ### 支持的向量格式
 
 - **llama.cpp control-vector GGUF**：张量名为 `direction.<n>`，每个 decoder 层
@@ -113,21 +143,25 @@ prompt 集合，在每个层最后一个 prompt token 处计算两组残差均�
 1. 生成 prompt 集合（`harmful_train`、`harmless_train`、`harmful_test`、
    `harmless_test`）。默认下载固定版本的 AdvBench 与 Alpaca 数据；也可以用
    `--harmful-csv`、`--harmless-txt` 指定本地文件。
-2. 启动模型时在 `VLLM_ACTIVATION_STEERING_VECTORS` 中加载一个占位向量，并导出
+2. 启动模型时加载一个占位向量并开启抓取，可以使用
+   `--activation-steering 1 --activation-steering-vectors /tmp/probe.json
+   --activation-steering-capture /path/capture`，也可以手动导出
+   `VLLM_ACTIVATION_STEERING_VECTORS` 与
    `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`。开启引导的请求会跳过投影，
    并在 `/path/capture.pp<pp_rank>` 中为每个层追加一条二进制残差记录（只有 TP
    rank 0 写入），采样该 batch 中最后一个有效 prompt token。Qwen4Exp 抓取时
    会自动走非序列并行 prefill 路径，确保 TP rank 0 看到完整 prompt。NemoChonk
-   的抓取在 eager prefill 的 Python 前向中执行；如果所用 profile 开启了 prefill
-   CUDA Graph，抓取时请给 launcher 传入 `ENFORCE_EAGER=1`，因为图重放不会执行
-   Python 抓取钩子。抓取模式会跳过投影，因此只应用于拟合，而不是效果评测。
+   的抓取在 eager prefill 的 Python 前向中执行；开启抓取时 launcher 会自动启用
+   eager prefill（除非显式覆盖 `ENFORCE_EAGER`），因为图重放不会执行 Python
+   抓取钩子。抓取模式会跳过投影，因此只应用于拟合，而不是效果评测。
 3. 使用每个 prompt 一个 `max_tokens=1` 请求收集残差，拟合逐层方向并写出运行时
    可加载的 `.npy` 向量：
 
 ```bash
 python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
-VLLM_ACTIVATION_STEERING_CAPTURE=/tmp/capture \
-  ./launcher.sh ... --set VLLM_ACTIVATION_STEERING_VECTORS=/tmp/probe.json
+./launcher.sh --activation-steering 1 \
+  --activation-steering-vectors /tmp/probe.json \
+  --activation-steering-capture /tmp/capture ...
 python3 tools/fit_activation_steering.py collect \
   --url http://127.0.0.1:8000 --model YOUR_MODEL \
   --sets /tmp/prompts --run /tmp/fit-run --capture /tmp/capture

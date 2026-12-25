@@ -1016,6 +1016,9 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   VLLM_ENFORCE_STRICT_TOOL_CALLING
   MAMBA_CACHE_MODE
   ENFORCE_EAGER
+  ACTIVATION_STEERING
+  ACTIVATION_STEERING_VECTORS
+  ACTIVATION_STEERING_CAPTURE
   CUSTOM_ALL_REDUCE_MODE
   DISABLE_LOG_STATS
   RUNTIME_ROOT
@@ -1038,6 +1041,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   DISABLE_PREFIX_CACHING
   VLLM_ENFORCE_STRICT_TOOL_CALLING
   ENFORCE_EAGER
+  ACTIVATION_STEERING
   NO_ASYNC_SCHEDULING
   DISABLE_HYBRID_KV_CACHE_MANAGER
   DISABLE_CUSTOM_ALL_REDUCE
@@ -1723,6 +1727,9 @@ save_manager_state() {
     printf 'TOOL_PARSER_PLUGIN=%q\n' "${TOOL_PARSER_PLUGIN:-}"
     printf 'VLLM_ENFORCE_STRICT_TOOL_CALLING=%q\n' "${VLLM_ENFORCE_STRICT_TOOL_CALLING:-}"
     printf 'ENFORCE_EAGER=%q\n' "${ENFORCE_EAGER:-}"
+    printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-0}"
+    printf 'ACTIVATION_STEERING_VECTORS=%q\n' "${ACTIVATION_STEERING_VECTORS:-}"
+    printf 'ACTIVATION_STEERING_CAPTURE=%q\n' "${ACTIVATION_STEERING_CAPTURE:-}"
     printf 'NO_ASYNC_SCHEDULING=%q\n' "${NO_ASYNC_SCHEDULING:-}"
     printf 'DISABLE_HYBRID_KV_CACHE_MANAGER=%q\n' "${DISABLE_HYBRID_KV_CACHE_MANAGER:-}"
     printf 'DISABLE_PREFIX_CACHING=%q\n' "${DISABLE_PREFIX_CACHING:-}"
@@ -2105,6 +2112,32 @@ current_prefix_cache_label() {
     printf 'enabled'
   else
     printf 'auto'
+  fi
+}
+
+current_activation_steering_label() {
+  local vectors capture
+
+  if [[ -z "${ACTIVATION_STEERING:-}" ]]; then
+    if [[ -z "${ACTIVATION_STEERING_VECTORS:-}${ACTIVATION_STEERING_CAPTURE:-}${VLLM_ACTIVATION_STEERING_VECTORS:-}${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
+      printf 'off\n'
+      return 0
+    fi
+  elif [[ "$(normalize_bool "$ACTIVATION_STEERING")" != 1 ]]; then
+    printf 'off\n'
+    return 0
+  fi
+
+  vectors=${ACTIVATION_STEERING_VECTORS:-${VLLM_ACTIVATION_STEERING_VECTORS:-}}
+  case "$vectors" in
+    "") vectors=unset ;;
+    \{*) vectors="inline JSON" ;;
+  esac
+  capture=${ACTIVATION_STEERING_CAPTURE:-${VLLM_ACTIVATION_STEERING_CAPTURE:-}}
+  if [[ -n "$capture" ]]; then
+    printf 'on (vectors: %s, capture: %s)\n' "$vectors" "$capture"
+  else
+    printf 'on (vectors: %s)\n' "$vectors"
   fi
 }
 
@@ -3208,6 +3241,12 @@ Notes:
   - Use --long-prefill-token-threshold to cap per-request prefill under load
     (default 128, 0 disables the cap). --prefill-schedule-interval controls
     how often prefill runs alongside decode (default 4, 1 allows every step).
+  - Activation steering is off by default. Enable it from Advanced options or
+    with --activation-steering 1 --activation-steering-vectors PATH (setting
+    only --activation-steering-vectors also enables it; --activation-steering 0
+    disables it). --activation-steering-capture PREFIX records residuals for
+    fitting. Vector files must be visible inside the container (for example
+    under the model directory or HF_HOME).
   - --print-config prints the final launch summary and exits without starting.
 EOF
   echo
@@ -3880,6 +3919,32 @@ prompt_toggle01() {
   done
 }
 
+edit_activation_steering_settings() {
+  local enabled vectors capture
+
+  if ! is_tty; then
+    return 0
+  fi
+
+  enabled=$(prompt_toggle01 "Enable activation steering (control vectors)" "${ACTIVATION_STEERING:-0}") || return 0
+  ACTIVATION_STEERING=$enabled
+  if [[ "$enabled" != 1 ]]; then
+    return 0
+  fi
+
+  vectors=$(prompt_optional "Activation steering vectors file or JSON mapping (visible inside container)" \
+    "${ACTIVATION_STEERING_VECTORS:-${VLLM_ACTIVATION_STEERING_VECTORS:-}}") || return 0
+  if [[ -z "$vectors" ]]; then
+    echo "ERROR: Activation steering requires a vectors file or JSON mapping." >&2
+    pause_enter
+    return 1
+  fi
+  ACTIVATION_STEERING_VECTORS=$vectors
+  capture=$(prompt_optional "Activation steering capture prefix (optional, for fitting)" \
+    "${ACTIVATION_STEERING_CAPTURE:-${VLLM_ACTIVATION_STEERING_CAPTURE:-}}") || return 0
+  ACTIVATION_STEERING_CAPTURE=$capture
+}
+
 edit_advanced_parameters() {
   local answer
 
@@ -4308,9 +4373,11 @@ advanced_parameter_menu() {
   interval=${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL}
   selected=$(menu_select "Advanced options" "Return" \
     "Prefill scheduling: $threshold tokens / $interval steps" \
+    "Activation steering: $(current_activation_steering_label)" \
     "Other advanced parameters" "Return") || return 1
   case "$selected" in
     "Prefill scheduling:"*) edit_prefill_settings ;;
+    "Activation steering:"*) edit_activation_steering_settings ;;
     "Other advanced parameters") edit_advanced_parameters ;;
   esac
 }
@@ -4321,6 +4388,7 @@ runtime_parameter_menu() {
   local quantization_value kv_value context_value gpu_util_value
   local batch_tokens_value max_sequences_value spec_decode_value spec_metrics_value message_type_value
   local template_value reasoning_value tool_calling_value prefix_cache_value disk_kv_value
+  local activation_steering_value
 
   while true; do
     model_family_value=$(menu_value "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}")
@@ -4340,6 +4408,7 @@ runtime_parameter_menu() {
     tool_calling_value=$(menu_value "$(current_tool_calling_label)")
     prefix_cache_value=$(menu_value "$(current_prefix_cache_label)")
     disk_kv_value=$(menu_value "${KV_DISK_CACHE_DIR:-disabled}")
+    activation_steering_value=$(menu_value "$(current_activation_steering_label)")
 
     if is_tty; then
       clear >/dev/tty 2>/dev/null || true
@@ -4365,6 +4434,7 @@ runtime_parameter_menu() {
       "Tool calling: $tool_calling_value"
       "Prefix cache: $prefix_cache_value"
       "Disk KV cache: $disk_kv_value"
+      "Activation steering: $activation_steering_value"
       "Advanced options"
       "Edit all fields"
       "Return"
@@ -4490,6 +4560,10 @@ runtime_parameter_menu() {
         ;;
       "Disk KV cache:"*)
         edit_disk_kv_cache_menu
+        ;;
+      "Activation steering:"*)
+        edit_activation_steering_settings || continue
+        save_manager_state
         ;;
       "Advanced options")
         advanced_parameter_menu || continue
@@ -5244,6 +5318,13 @@ apply_mode() {
       set_derived_default ENFORCE_EAGER 1
       ;;
   esac
+  if [[ -n "${VLLM_ACTIVATION_STEERING_CAPTURE:-}" && "${MODEL_FAMILY:-}" == nemochonk ]]; then
+    if ! config_key_has_explicit_value ENFORCE_EAGER; then
+      ENFORCE_EAGER=1
+    elif [[ "${ENFORCE_EAGER:-0}" != 1 ]]; then
+      echo "WARNING: NemoChonk residual capture needs eager prefill; ENFORCE_EAGER=0 will not record capture residuals." >&2
+    fi
+  fi
 }
 
 build_generated_speculative_config() {
@@ -6541,6 +6622,7 @@ launch_server() {
     echo "  MTP graph policy: $(spec_graph_policy_label)"
     echo "  VLLM_DISABLE_TILELANG=${VLLM_DISABLE_TILELANG:-0}"
     echo "  VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}"
+    echo "  Activation steering: $(current_activation_steering_label)"
     echo "Command:"
     echo "  $(server_command_summary)"
     return 0
@@ -6584,6 +6666,7 @@ launch_server() {
     echo "DFlash draft fetch: $(current_dflash_download_route_label)"
     echo "TQ diagnostics: $(current_tq_diagnostics_label)"
     echo "Strict tool calling: VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}"
+    echo "Activation steering: $(current_activation_steering_label)"
     echo "Command: $(server_command_summary)"
     echo "============================================================"
   } > "$log_file"
@@ -6597,6 +6680,7 @@ launch_server() {
   echo "  DFlash draft fetch: $(current_dflash_download_route_label)"
   echo "  TQ diagnostics: $(current_tq_diagnostics_label)"
   echo "  Strict tool calling: VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}"
+  echo "  Activation steering: $(current_activation_steering_label)"
   echo "  Served name: $SERVED_NAME"
   echo "  Model: $MODEL_DIR"
   echo "  Bind: $host_arg:$PORT"
@@ -6943,6 +7027,56 @@ raise SystemExit(not config.get("text_config", config).get("ple_layer_ids"))
 PY_CONFIG
 }
 
+prepare_activation_steering_runtime() {
+  local enabled vectors capture
+
+  enabled=${ACTIVATION_STEERING:-}
+  if [[ -z "$enabled" ]]; then
+    if [[ -n "${ACTIVATION_STEERING_VECTORS:-}${ACTIVATION_STEERING_CAPTURE:-}${VLLM_ACTIVATION_STEERING_VECTORS:-}${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
+      enabled=1
+    else
+      enabled=0
+    fi
+  fi
+  ACTIVATION_STEERING=$(normalize_bool "$enabled")
+  if [[ "$ACTIVATION_STEERING" != 1 ]]; then
+    unset VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE
+    return 0
+  fi
+
+  if config_key_has_explicit_value ACTIVATION_STEERING_VECTORS; then
+    vectors=${ACTIVATION_STEERING_VECTORS:-}
+  elif [[ -n "${ACTIVATION_STEERING_VECTORS:-}" ]]; then
+    vectors=$ACTIVATION_STEERING_VECTORS
+  else
+    vectors=${VLLM_ACTIVATION_STEERING_VECTORS:-}
+  fi
+  if [[ -z "$vectors" ]]; then
+    echo "ERROR: ACTIVATION_STEERING=1 requires --activation-steering-vectors (or VLLM_ACTIVATION_STEERING_VECTORS)." >&2
+    return 1
+  fi
+  ACTIVATION_STEERING_VECTORS=$vectors
+  VLLM_ACTIVATION_STEERING_VECTORS=$vectors
+  export VLLM_ACTIVATION_STEERING_VECTORS
+
+  if config_key_has_explicit_value ACTIVATION_STEERING_CAPTURE; then
+    capture=${ACTIVATION_STEERING_CAPTURE:-}
+  elif [[ -n "${ACTIVATION_STEERING_CAPTURE:-}" ]]; then
+    capture=$ACTIVATION_STEERING_CAPTURE
+  else
+    capture=${VLLM_ACTIVATION_STEERING_CAPTURE:-}
+  fi
+  if [[ -n "$capture" ]]; then
+    ACTIVATION_STEERING_CAPTURE=$capture
+    VLLM_ACTIVATION_STEERING_CAPTURE=$capture
+    export VLLM_ACTIVATION_STEERING_CAPTURE
+  else
+    ACTIVATION_STEERING_CAPTURE=""
+    unset VLLM_ACTIVATION_STEERING_CAPTURE
+  fi
+  return 0
+}
+
 prepare_runtime_defaults() {
   if [[ -z "${MODEL_DIR:-}" ]]; then
     echo "ERROR: MODEL_DIR is required. Choose item 1 first." >&2
@@ -7098,6 +7232,7 @@ prepare_runtime_defaults() {
     fi
   fi
   normalize_message_type_defaults || return 1
+  prepare_activation_steering_runtime || return 1
   prepare_nemochonk_profile || return 1
   if [[ "$MODEL_FAMILY" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MESSAGE_TYPE" == text+image ]]; then
     MM_PROCESSOR_KWARGS='{"size":{"shortest_edge":50176,"longest_edge":50176}}'
@@ -7253,6 +7388,7 @@ Launch summary:
   Mode:                 $MODE
   Spec graph policy:    $(spec_graph_policy_label)
   Strict tool calling:  VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}
+  Activation steering:  $(current_activation_steering_label)
   Port:                 $PORT
   Scope:                $SERVICE_SCOPE
   API CORS origins:     $(effective_api_allowed_origins)
