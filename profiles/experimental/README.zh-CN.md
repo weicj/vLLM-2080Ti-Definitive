@@ -10,6 +10,10 @@
 - [循环模式](qwen4-35b-a3b-loop/README.zh-CN.md)
 - [DCP1](qwen4-35b-a3b-dcp1/README.zh-CN.md)
 
+## NemoChonk Nano 95B
+
+- [4 × T10 上的 FP8 主存 KV、PP4、2 × 500K](../4xT10/nemochonk-nano/README.zh-CN.md#测试口径)
+
 ## GGUF
 
 - [Qwen3.8 Flash Next GGUF](qwen38-flash-next-gguf/README.zh-CN.md)

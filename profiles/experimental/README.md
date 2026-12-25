@@ -10,6 +10,10 @@ Language: English | [简体中文](README.zh-CN.md)
 - [Loop mode](qwen4-35b-a3b-loop/README.md)
 - [DCP1](qwen4-35b-a3b-dcp1/README.md)
 
+## NemoChonk Nano 95B
+
+- [FP8 host KV, PP4, 2 × 500K on 4 × T10](../4xT10/nemochonk-nano/README.md#test-notes)
+
 ## GGUF
 
 - [Qwen3.8 Flash Next GGUF](qwen38-flash-next-gguf/README.md)
