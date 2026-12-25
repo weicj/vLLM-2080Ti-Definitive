@@ -40,6 +40,9 @@ HF_ACTIVE_ENDPOINT=${HF_ACTIVE_ENDPOINT:-}
 HF_ROUTE_MODE_ACTIVE=${HF_ROUTE_MODE_ACTIVE:-}
 MONITOR_MODE=${MONITOR_MODE:-0}
 MONITOR_ONCE=${MONITOR_ONCE:-0}
+CONSOLE_MODE=${CONSOLE_MODE:-0}
+LAUNCHER_CLASSIC=${LAUNCHER_CLASSIC:-0}
+CONSOLE_ARGS=()
 
 banner() {
   cat <<EOF
@@ -1248,6 +1251,15 @@ parse_launcher_args() {
       --monitor-once)
         MONITOR_MODE=1
         MONITOR_ONCE=1
+        ;;
+      --console|--tui)
+        CONSOLE_MODE=1
+        CONSOLE_ARGS=("$@")
+        break
+        ;;
+      --classic)
+        CONSOLE_MODE=0
+        LAUNCHER_CLASSIC=1
         ;;
       --set)
         (($#)) || die "--set expects KEY=VALUE."
@@ -3292,28 +3304,57 @@ Notes:
   - --print-config prints the final launch summary and exits without starting.
   - --monitor opens the read-only CLI monitor; --monitor-once prints one
     snapshot. Start services with DISABLE_LOG_STATS=0 to expose /metrics.
+  - --console (or --tui) opens the full-screen mouse-aware bilingual Launcher
+    console: model/profile browsers, topology picker, live monitor and
+    concurrent chat windows. Arguments after --console are passed to the
+    console (for example: --console --page chat --lang zh). Interactive runs
+    open the console by default; use --classic or LAUNCHER_CLASSIC=1 for the
+    numbered classic menu.
 EOF
   echo
   pause_enter
 }
 
-run_cli_monitor() {
-  local python_bin=${LAUNCHER_MONITOR_PYTHON:-}
+launcher_python_bin() {
+  local override=$1 python_bin=""
+  case "$override" in
+    LAUNCHER_MONITOR_PYTHON) python_bin=${LAUNCHER_MONITOR_PYTHON:-} ;;
+    LAUNCHER_CONSOLE_PYTHON) python_bin=${LAUNCHER_CONSOLE_PYTHON:-} ;;
+  esac
   if [[ -z "$python_bin" ]]; then
     if [[ -x "$RUNTIME_ROOT/.venv/bin/python" ]]; then
       python_bin="$RUNTIME_ROOT/.venv/bin/python"
     elif command -v python3 >/dev/null 2>&1; then
       python_bin=python3
     else
-      echo "ERROR: python3 is required for the CLI monitor." >&2
+      echo "ERROR: python3 is required for the Launcher console." >&2
       return 1
     fi
   fi
+  printf '%s\n' "$python_bin"
+}
+
+run_cli_monitor() {
+  local python_bin
+  python_bin=$(launcher_python_bin LAUNCHER_MONITOR_PYTHON) || return 1
   local -a monitor_args=(--log-dir "$LOG_DIR" --state-file "$STATE_FILE")
   if [[ "${MONITOR_ONCE:-0}" == "1" ]]; then
     monitor_args+=(--once)
   fi
   "$python_bin" "$MANAGER_ROOT/tools/launcher_monitor.py" "${monitor_args[@]}" "$@"
+}
+
+run_launcher_console() {
+  local python_bin
+  python_bin=$(launcher_python_bin LAUNCHER_CONSOLE_PYTHON) || return 1
+  local -a console_args=(
+    --root "$MANAGER_ROOT"
+    --log-dir "$LOG_DIR"
+    --state-file "$STATE_FILE"
+    --profile-dir "$PROFILE_DIR"
+    --template-dir "$TEMPLATE_DIR"
+  )
+  "$python_bin" "$MANAGER_ROOT/tools/launcher_console.py" "${console_args[@]}" "$@"
 }
 
 show_profiles() {
@@ -7830,12 +7871,19 @@ main() {
     exit $?
   fi
 
+  if [[ "${CONSOLE_MODE:-0}" == "1" ]]; then
+    run_launcher_console "${CONSOLE_ARGS[@]}"
+    exit $?
+  fi
+
   mkdir -p "$LOG_DIR"
 
   if [[ "${NON_INTERACTIVE:-0}" == "1" || "${PRINT_CONFIG:-0}" == "1" || ! -t 0 ]]; then
     run_start_flow "$@"
-  else
+  elif [[ "${LAUNCHER_CLASSIC:-0}" == "1" || ! -t 1 ]]; then
     service_manager
+  else
+    run_launcher_console
   fi
 }
 

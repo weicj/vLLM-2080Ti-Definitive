@@ -1,8 +1,12 @@
 # 交互式 Launcher
 
-在仓库根目录运行 `./launcher.sh`。菜单会把当前运行配置保存到本地状态文件，Profile 作为可编辑的路线预设使用。
+在仓库根目录运行 `./launcher.sh`。交互式 TTY 默认进入支持鼠标的中英双语
+[Launcher 控制台](launcher-console.zh-CN.md)；控制台与经典菜单共用同一份本地状态
+文件，并把 Profile 作为可编辑的路线预设使用。使用 `./launcher.sh --classic`（或
+`LAUNCHER_CLASSIC=1`）进入下面描述的经典数字菜单；脚本中强制进入控制台可用
+`./launcher.sh --console`。
 
-## 主菜单
+## 经典主菜单
 
 1. 选择主模型权重和可选的 DFlash 草稿权重。
 2. 应用 Profile，选择 chat template，编辑运行参数。
@@ -46,6 +50,12 @@ NemoChonk 使用 `./build.sh --with-nemochonk` 构建的 nightly 镜像。其它
 
 ```bash
 ./launcher.sh --monitor
+```
+
+也可以直接打开全屏控制台（`--console` 后的参数会转发给控制台）：
+
+```bash
+./launcher.sh --console --lang zh --page chat
 ```
 
 服务以 `DISABLE_LOG_STATS=0` 启动时，监控台会读取 `/metrics`。Launcher 的

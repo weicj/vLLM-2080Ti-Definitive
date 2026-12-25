@@ -1,0 +1,2821 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Data, configuration and chat protocol helpers for the Launcher console.
+
+This module is deliberately free of terminal/rendering state so it can be
+tested headlessly: bilingual strings, Launcher state round-tripping, route
+profile and model discovery, topology layout math, launcher command building,
+and the OpenAI-compatible streaming chat protocol with thought/HTML/code
+folding.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess
+import threading
+import time
+import urllib.parse
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+try:  # pragma: no cover - import style depends on how the module is loaded
+    from .launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
+except ImportError:  # pragma: no cover
+    from launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
+
+
+# ---------------------------------------------------------------------------
+# Bilingual strings
+# ---------------------------------------------------------------------------
+
+STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "app_title": "VLLM 2080 Ti",
+        "app_subtitle": "LAUNCHER CONSOLE",
+        "nav_home": "Home",
+        "nav_models": "Models",
+        "label_mode": "mode",
+        "label_port": "port",
+        "label_scope": "scope",
+        "label_seqs": "seqs",
+        "label_ctx": "ctx",
+        "label_kv": "kv",
+        "target_short": "Target",
+        "draft_short": "Draft",
+        "folders_count": "{count} folders",
+        "profile_active": "active",
+        "monitor_history": "Throughput history",
+        "monitor_samples": "Recent samples",
+        "nav_profiles": "Profiles",
+        "nav_topology": "Topology",
+        "nav_settings": "Settings",
+        "nav_monitor": "Monitor",
+        "nav_chat": "Chat",
+        "nav_section": "WORKSPACE",
+        "service_running": "RUNNING",
+        "service_starting": "STARTING",
+        "service_stopped": "STOPPED",
+        "service_failed": "FAILED",
+        "service_stopping": "STOPPING",
+        "service_idle": "IDLE",
+        "live": "LIVE",
+        "paused": "PAUSED",
+        "read_only": "read-only",
+        "language": "中文",
+        "language_name": "English",
+        "theme": "Theme",
+        "lang_en": "English",
+        "lang_zh": "简体中文",
+        "prefill": "Prefill",
+        "decode": "Decode",
+        "total": "Total",
+        "running": "Running",
+        "waiting": "Waiting",
+        "kv_cache": "KV cache",
+        "prefix_hit": "Prefix hit",
+        "req_s": "Req/s",
+        "ttft": "TTFT",
+        "itl": "ITL",
+        "avg_req": "Avg req",
+        "completed": "Completed",
+        "log_stream": "LOG STREAM",
+        "metrics_off": "METRICS OFF",
+        "unreachable": "UNREACHABLE",
+        "connecting": "CONNECTING",
+        "no_service": "No managed service running",
+        "service_ready": "Service ready",
+        "service_started": "Service started successfully",
+        "service_start_failed": "Service failed to start",
+        "service_stopped_toast": "Service stopped",
+        "service_stopping_toast": "Stopping service…",
+        "language_switched": "Language switched",
+        "theme_switched": "Theme switched",
+        "profile_applied": "Profile applied: {name}",
+        "profile_cleared": "Profile cleared",
+        "profile_saved": "Profile saved: {name}",
+        "profile_auto_applied": "Auto-applied matching profile: {name}",
+        "model_selected": "Target model: {name}",
+        "draft_selected": "Draft model: {name}",
+        "draft_cleared": "Draft model cleared",
+        "topology_applied": "Topology updated: {layout}",
+        "field_saved": "{key} updated",
+        "copied": "Copied",
+        "loaded": "Loaded",
+        "saved": "Saved",
+        "cancelled": "Cancelled",
+        "unknown_error": "Unknown error",
+        "confirm": "Confirm",
+        "cancel": "Cancel",
+        "close": "Close",
+        "ok": "OK",
+        "save": "Save",
+        "apply": "Apply",
+        "clear": "Clear",
+        "select": "Select",
+        "open": "Open",
+        "up": "Up",
+        "back": "Back",
+        "hide": "Hide",
+        "retry": "Retry",
+        "home": "Home",
+        "workspace": "Workspace",
+        "root": "Root",
+        "recent": "Recent",
+        "models_root": "Models",
+        "parent_dir": "Parent folder",
+        "filter": "Filter",
+        "search": "Search",
+        "matches_only": "Matching only",
+        "all_profiles": "All profiles",
+        "no_matches": "No matching items",
+        "no_profiles": "No .env profiles found under {dir}",
+        "no_models_here": "No model checkpoint detected here",
+        "model_folder_hint": "Look for config.json (HF checkpoint) or .gguf files",
+        "model_use_target": "Use as target",
+        "model_use_draft": "Use as draft",
+        "model_use_here": "Use this folder",
+        "model_manual": "Type path…",
+        "model_details": "Model details",
+        "model_path": "Path",
+        "model_family": "Family",
+        "model_quant": "Quantization",
+        "model_arch": "Architecture",
+        "model_context": "Native context",
+        "model_files": "Checkpoint files",
+        "model_gguf": "GGUF file",
+        "model_missing": "Missing target model",
+        "model_missing_hint": "Choose a target model directory before starting.",
+        "home_title": "Launch overview",
+        "home_subtitle": "Pick a model, profile and topology — then start with one click",
+        "home_target": "Target model",
+        "home_draft": "Draft model",
+        "home_profile": "Route profile",
+        "home_topology": "GPU / DP / TP / PP",
+        "home_runtime": "Runtime",
+        "home_summary": "Launch configuration",
+        "home_actions": "Actions",
+        "home_recent": "Service",
+        "home_checklist": "Readiness",
+        "home_click_to_edit": "click to edit",
+        "home_ready": "Ready to launch",
+        "home_not_ready": "Needs attention",
+        "home_profile_none": "No profile (manual / model defaults)",
+        "home_profile_recommended": "{count} matching profile(s)",
+        "home_live_metrics": "Live metrics",
+        "home_live_metrics_on": "on · monitor & chat speeds available",
+        "home_live_metrics_off": "off · start with live metrics to see speeds",
+        "start": "Start service",
+        "stop": "Stop service",
+        "restart": "Restart",
+        "open_chat": "Open chat",
+        "open_monitor": "Open monitor",
+        "starting_service": "Starting service…",
+        "starting_hint": "Esc hides this dialog; launch continues in the background",
+        "launch_log": "Launch log",
+        "launch_failed_hint": "Check the log below, then adjust the configuration.",
+        "replace_running_title": "Service already running",
+        "replace_running_body": "A running service will be replaced. Continue?",
+        "stop_confirm_title": "Stop service",
+        "stop_confirm_body": "Stop the running service now?",
+        "models_title": "Target model browser",
+        "models_subtitle": "Browse local checkpoints like a file manager",
+        "models_draft_title": "Draft model browser",
+        "models_draft_subtitle": "Choose the DFlash draft checkpoint (optional)",
+        "profiles_title": "Route profile browser",
+        "profiles_subtitle": "Presets matched to your model and GPU",
+        "profiles_preview": "Profile preview",
+        "profiles_save": "Save current as profile…",
+        "profiles_clear": "Clear profile",
+        "profiles_name_label": "New profile name",
+        "profiles_overwrite_title": "Profile exists",
+        "profiles_overwrite_body": "Overwrite {path}?",
+        "profiles_dir_label": "Profile directory",
+        "profiles_filter_all": "Show all families",
+        "profiles_filter_match": "Match selected model",
+        "topology_title": "GPU & parallel topology",
+        "topology_subtitle": "DP × TP × PP must equal selected GPUs",
+        "topology_gpus": "Compute GPUs",
+        "topology_dp": "Data parallel (DP)",
+        "topology_tp_pp": "TP / PP layout",
+        "topology_rank": "Rank layout",
+        "topology_recommend": "Topology recommendation",
+        "topology_auto_order": "Use recommended order",
+        "topology_refresh": "Refresh GPUs",
+        "topology_manual": "Manual GPU devices…",
+        "topology_no_gpu": "No GPU detected by nvidia-smi; using manual selection",
+        "topology_need_gpu": "Select at least one GPU",
+        "topology_invalid": "DP × TP × PP must equal the selected GPU count",
+        "topology_dp_unsupported": "DP selection unavailable here",
+        "gpu_selected": "selected",
+        "gpu_free": "free",
+        "settings_title": "Settings & appearance",
+        "settings_subtitle": "Click any field to edit",
+        "settings_cat_runtime": "Runtime",
+        "settings_cat_parallel": "KV & speculative",
+        "settings_cat_chat": "Chat & tools",
+        "settings_cat_service": "Service",
+        "settings_cat_appearance": "Appearance",
+        "settings_cat_advanced": "All keys",
+        "settings_field_hint": "Enter/click to edit · toggles switch instantly",
+        "settings_advanced_hint": "Every launcher key currently present in state/profile",
+        "settings_empty_hint": "No value set",
+        "setting_edited": "Updated {key}",
+        "field_on": "ON",
+        "field_off": "OFF",
+        "field_live_metrics": "Live metrics (DISABLE_LOG_STATS=0)",
+        "field_auto_match": "Auto-apply matching profile",
+        "field_auto_chat": "Open chat after launch",
+        "field_thought_lines": "Thought preview lines",
+        "field_theme": "Color theme",
+        "field_language": "Language",
+        "field_custom": "Custom…",
+        "field_choose": "Choose {label}",
+        "field_edit": "Edit {label}",
+        "field_invalid_int": "Invalid integer value",
+        "field_invalid_float": "Invalid decimal value",
+        "field_required": "Value cannot be empty",
+        "field_profile_dir": "Profile directory",
+        "field_template_dir": "Template directory",
+        "field_draft": "Draft model path",
+        "field_browse": "Browse…",
+        "monitor_title": "Live monitor",
+        "monitor_subtitle": "Throughput, samples and engine health",
+        "monitor_no_route": "No managed service is running under this log directory",
+        "monitor_no_route_hint": "Start a service from Home, or press 1 to open the launch page.",
+        "monitor_recent": "Recent speeds",
+        "monitor_engine": "Engine",
+        "monitor_route": "Route",
+        "monitor_help": "Help",
+        "monitor_freeze": "Freeze",
+        "monitor_resume": "Resume",
+        "monitor_recent_empty": "No speed samples yet — send a request to see live throughput.",
+        "monitor_stats_off": "This service was started with --disable-log-stats.",
+        "monitor_stats_off_hint": "Restart it with DISABLE_LOG_STATS=0 to stream live throughput.",
+        "monitor_metrics_error": "Metrics endpoint unavailable: {error}",
+        "monitor_log_fallback": "Using vLLM log statistics (metrics endpoint unavailable)",
+        "monitor_last_60s": "last 60s",
+        "monitor_sample_time": "TIME",
+        "monitor_sample_pre": "PREFILL",
+        "monitor_sample_dec": "DECODE",
+        "monitor_sample_tot": "TOTAL",
+        "monitor_sample_req": "REQ/S",
+        "monitor_sample_rw": "RUN/WAIT",
+        "monitor_sample_kv": "KV%",
+        "monitor_sample_prefix": "PREFIX%",
+        "chat_title": "Concurrent chat",
+        "chat_subtitle": "Independent windows up to max concurrency",
+        "chat_slot": "Slot {index}",
+        "chat_slots": "Slots",
+        "chat_concurrency": "Max concurrency {max}",
+        "chat_active": "{active}/{max} active",
+        "chat_top_speed": "Total throughput",
+        "chat_slot_sum": "Slot decode sum",
+        "chat_live_on": "live metrics on",
+        "chat_live_off": "live metrics off",
+        "chat_live_off_hint": "Set DISABLE_LOG_STATS=0 in Settings to see metrics-backed speeds.",
+        "chat_no_service": "No running service for chat",
+        "chat_no_service_hint": "Start a service from Home first. Chat becomes available as soon as the API is ready.",
+        "chat_no_service_btn": "Go to launch page",
+        "chat_empty_title": "Start a conversation",
+        "chat_empty_hint": "Type below and press Enter. Each slot keeps its own history and live speed.",
+        "chat_suggestion_1": "Explain this model's throughput in one sentence",
+        "chat_suggestion_2": "Write a Python HTTP health check",
+        "chat_suggestion_3": "Summarize the current launch setup",
+        "chat_placeholder": "Message slot {index}… (Enter send · Ctrl+J newline · Esc leave input)",
+        "chat_placeholder_unfocused": "Click or press Tab to focus slot {index} input",
+        "chat_send": "Send",
+        "chat_stop": "Stop",
+        "chat_clear": "Clear",
+        "chat_stop_generating": "Stop generating",
+        "chat_user": "YOU",
+        "chat_assistant": "ASSISTANT",
+        "chat_system": "SYSTEM",
+        "chat_thinking": "Thinking",
+        "chat_thinking_stream": "Thinking…",
+        "chat_thought_lines": "{count} lines",
+        "chat_thought_collapsed": "expand",
+        "chat_thought_more": "… {count} more · expand",
+        "chat_code_lines": "{count} lines",
+        "chat_html_lines": "{count} lines",
+        "chat_code_more": "… {count} more · expand",
+        "chat_expand_all": "Expand all",
+        "chat_collapse_all": "Collapse all",
+        "chat_waiting_first": "Waiting for first token…",
+        "chat_prefilling": "Prefilling…",
+        "chat_starting": "Sending request…",
+        "chat_streaming": "Streaming",
+        "chat_done": "Done",
+        "chat_error": "Request failed",
+        "chat_cancelled": "Cancelled",
+        "chat_idle": "Idle",
+        "chat_tokens": "{count} tok",
+        "chat_time": "{seconds:.1f}s",
+        "chat_ttft": "TTFT {seconds:.2f}s",
+        "chat_avg_speed": "avg {rate:.1f} tok/s",
+        "chat_speed": "{rate:.1f} tok/s",
+        "chat_estimated": "est.",
+        "chat_request_cancelled": "Generation cancelled",
+        "chat_generation_failed": "Generation failed: {error}",
+        "chat_open": "Open chat",
+        "chat_expand": "Expand",
+        "chat_collapse": "Collapse",
+        "help_title": "Launcher console help",
+        "help_keys": "Keyboard & mouse",
+        "help_key_nav": "Mouse: click tabs, cards, list rows and buttons; wheel scrolls lists and chat panes. Double-click a model to use it, a folder to open it, or a profile to apply it.",
+        "help_key_tabs": "1-7 or click sidebar: switch page · Tab / Shift-Tab: next / previous page",
+        "help_key_lang": "L: switch Chinese / English · T: cycle color theme · ?: open / close help",
+        "help_key_quit": "Ctrl+C: quit anytime · Esc: leave text input / close dialog · q: quit when not typing",
+        "help_key_launch": "Home: S start, X stop, C chat, M monitor · Topology: D DP, P TP/PP, O recommendation, R refresh",
+        "help_key_lists": "Lists: arrows move, PgUp/PgDn page, Enter opens/applies, / focuses filter, M toggles matching profiles",
+        "help_key_chat": "Chat: Enter send · Ctrl+J newline · Tab switch slot · PgUp/PgDn scroll · Esc leave input",
+        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header to expand or collapse it · A / Z expand / collapse all · C clears the focused slot",
+        "help_sources": "Data & behaviour",
+        "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Services launched by the console enable DISABLE_LOG_STATS=0 by default.",
+        "help_source_browser": "The model browser is read-only; it only inspects config.json and .gguf files. Launcher remains the single source of truth for startup validation.",
+        "help_source_state": "Configuration is saved in the Launcher state file, so classic menu, non-interactive CLI, monitor and this console share the same state.",
+        "help_source_lang": "Language, theme, thought preview lines and chat preferences are stored in the console UI state file.",
+        "footer_nav": "1-7 pages · L language · T theme · ? help · Ctrl+C quit",
+        "footer_editing": "Esc leave input · Enter confirm · Ctrl+J newline · Ctrl+U clear",
+        "footer_modal": "Enter confirm · Esc cancel · mouse supported",
+        "footer_chat": "Enter send · Ctrl+J newline · Tab slot · PgUp/PgDn scroll · Esc leave input",
+        "footer_home": "S start · X stop · C chat · M monitor · L language · ? help",
+        "footer_list": "↑↓ move · Enter open · / filter · U use folder · B parent · Esc blur",
+        "footer_profiles": "↑↓ move · Enter apply · / filter · M matching only · S save current",
+        "footer_topology": "Click GPUs & layouts · D cycle DP · P cycle TP/PP · O recommendation · R refresh",
+        "footer_settings": "↑↓ fields · ←→ category · Enter edit · Esc blur · mouse wheel scroll",
+        "footer_monitor": "←→ route · Space freeze · R refresh · mouse chips/buttons",
+        "footer_help": "Esc / ? close help · mouse clicks also work",
+        "toast_launch_hidden": "Launch continues in background",
+        "toast_gpus": "GPUs: {count}",
+        "toast_recommendation": "Topology recommendation applied",
+        "toast_recommendation_failed": "Topology probe unavailable; using selected order",
+        "toast_no_running": "No running service",
+        "toast_metrics_live": "Live metrics enabled for next launch",
+        "toast_metrics_off": "Live metrics disabled for next launch",
+        "confirm_save_profile": "Save current configuration as a profile?",
+        "profile_saved_path": "Saved to {path}",
+        "auto_match_on": "Auto-match profiles enabled",
+        "auto_match_off": "Auto-match profiles disabled",
+        "modal_hint_text": "Enter saves · Esc cancels · Ctrl+U clears the field",
+        "modal_hint_confirm": "Enter confirms · Esc cancels",
+        "modal_hint_choice": "↑↓ select · Enter confirm · Esc cancel",
+        "launch_modal_title": "Launching service",
+        "launch_modal_done": "Launch finished",
+        "launch_modal_failed": "Launch failed",
+        "launch_modal_running": "Running launcher.sh …",
+        "model_scan_failed": "Unable to read this directory",
+        "empty_dir": "Empty folder",
+        "dir_parent": ".. (parent folder)",
+        "model_badge_model": "MODEL",
+        "model_badge_gguf": "GGUF",
+        "model_badge_folder": "DIR",
+        "gpu_memory": "{used}/{total} MiB",
+        "gpu_label": "GPU {index}",
+        "rank_labels": "Rank labels",
+        "speed_ticker": "PREFILL ↑ {prefill}   DECODE ↓ {decode}",
+        "max_concurrency": "Concurrency",
+        "profile_recommend_score": "match",
+        "topology_available": "{count} GPU(s) selected",
+        "stop_in_progress": "Stopping service…",
+        "restart_in_progress": "Restarting service…",
+        "draft_none": "none",
+        "service_log_tail": "Last log line",
+        "service_api": "API",
+        "service_pid": "PID",
+        "service_port": "Port",
+    },
+    "zh": {
+        "app_title": "VLLM 2080 Ti",
+        "app_subtitle": "启动器控制台",
+        "nav_home": "首页",
+        "nav_models": "模型",
+        "label_mode": "模式",
+        "label_port": "端口",
+        "label_scope": "范围",
+        "label_seqs": "并发",
+        "label_ctx": "上下文",
+        "label_kv": "KV",
+        "target_short": "目标",
+        "draft_short": "草稿",
+        "folders_count": "{count} 个目录",
+        "profile_active": "当前",
+        "monitor_history": "吞吐历史",
+        "monitor_samples": "最近样本",
+        "nav_profiles": "配置",
+        "nav_topology": "并行拓扑",
+        "nav_settings": "设置",
+        "nav_monitor": "监控",
+        "nav_chat": "对话",
+        "nav_section": "工作区",
+        "service_running": "运行中",
+        "service_starting": "启动中",
+        "service_stopped": "已停止",
+        "service_failed": "启动失败",
+        "service_stopping": "停止中",
+        "service_idle": "空闲",
+        "live": "实时",
+        "paused": "已暂停",
+        "read_only": "只读",
+        "language": "EN",
+        "language_name": "简体中文",
+        "theme": "主题",
+        "lang_en": "English",
+        "lang_zh": "简体中文",
+        "prefill": "预填充",
+        "decode": "解码",
+        "total": "合计",
+        "running": "运行",
+        "waiting": "等待",
+        "kv_cache": "KV 缓存",
+        "prefix_hit": "前缀命中",
+        "req_s": "请求/秒",
+        "ttft": "首字延迟",
+        "itl": "字间延迟",
+        "avg_req": "平均请求",
+        "completed": "已完成",
+        "log_stream": "日志流",
+        "metrics_off": "统计关闭",
+        "unreachable": "不可达",
+        "connecting": "连接中",
+        "no_service": "当前没有运行中的托管服务",
+        "service_ready": "服务已就绪",
+        "service_started": "服务启动成功",
+        "service_start_failed": "服务启动失败",
+        "service_stopped_toast": "服务已停止",
+        "service_stopping_toast": "正在停止服务…",
+        "language_switched": "已切换语言",
+        "theme_switched": "已切换主题",
+        "profile_applied": "已应用配置：{name}",
+        "profile_cleared": "已清除配置",
+        "profile_saved": "已保存配置：{name}",
+        "profile_auto_applied": "已自动匹配并应用配置：{name}",
+        "model_selected": "目标模型：{name}",
+        "draft_selected": "草稿模型：{name}",
+        "draft_cleared": "已清除草稿模型",
+        "topology_applied": "拓扑已更新：{layout}",
+        "field_saved": "已更新 {key}",
+        "copied": "已复制",
+        "loaded": "已加载",
+        "saved": "已保存",
+        "cancelled": "已取消",
+        "unknown_error": "未知错误",
+        "confirm": "确认",
+        "cancel": "取消",
+        "close": "关闭",
+        "ok": "确定",
+        "save": "保存",
+        "apply": "应用",
+        "clear": "清除",
+        "select": "选择",
+        "open": "打开",
+        "up": "上一级",
+        "back": "返回",
+        "hide": "隐藏",
+        "retry": "重试",
+        "home": "主目录",
+        "workspace": "工作区",
+        "root": "根目录",
+        "recent": "最近使用",
+        "models_root": "模型目录",
+        "parent_dir": "上一级目录",
+        "filter": "筛选",
+        "search": "搜索",
+        "matches_only": "仅看匹配",
+        "all_profiles": "全部配置",
+        "no_matches": "没有匹配项",
+        "no_profiles": "在 {dir} 下没有找到 .env 配置",
+        "no_models_here": "这里没有检测到模型检查点",
+        "model_folder_hint": "寻找 config.json（HF 检查点）或 .gguf 文件",
+        "model_use_target": "设为目标模型",
+        "model_use_draft": "设为草稿模型",
+        "model_use_here": "使用当前文件夹",
+        "model_manual": "手动输入路径…",
+        "model_details": "模型详情",
+        "model_path": "路径",
+        "model_family": "模型家族",
+        "model_quant": "量化方式",
+        "model_arch": "架构",
+        "model_context": "原生上下文",
+        "model_files": "检查点文件",
+        "model_gguf": "GGUF 文件",
+        "model_missing": "尚未选择目标模型",
+        "model_missing_hint": "启动前请先选择一个目标模型目录。",
+        "home_title": "启动总览",
+        "home_subtitle": "选好模型、配置和拓扑，一键启动",
+        "home_target": "目标模型",
+        "home_draft": "草稿模型",
+        "home_profile": "路线配置",
+        "home_topology": "GPU / DP / TP / PP",
+        "home_runtime": "运行参数",
+        "home_summary": "启动配置摘要",
+        "home_actions": "操作",
+        "home_recent": "服务状态",
+        "home_checklist": "就绪检查",
+        "home_click_to_edit": "点击编辑",
+        "home_ready": "可以启动",
+        "home_not_ready": "还有项目需要处理",
+        "home_profile_none": "未使用配置（手动 / 模型默认）",
+        "home_profile_recommended": "{count} 个匹配的配置",
+        "home_live_metrics": "实时指标",
+        "home_live_metrics_on": "已开启 · 监控与对话可显示实时速度",
+        "home_live_metrics_off": "已关闭 · 开启后才能看到实时速度",
+        "start": "启动服务",
+        "stop": "停止服务",
+        "restart": "重启",
+        "open_chat": "打开对话",
+        "open_monitor": "打开监控",
+        "starting_service": "正在启动服务…",
+        "starting_hint": "按 Esc 收起此窗口，启动会在后台继续",
+        "launch_log": "启动日志",
+        "launch_failed_hint": "请查看下方日志，然后调整配置。",
+        "replace_running_title": "服务正在运行",
+        "replace_running_body": "继续启动将替换当前运行中的服务，确定吗？",
+        "stop_confirm_title": "停止服务",
+        "stop_confirm_body": "确定要停止当前运行中的服务吗？",
+        "models_title": "目标模型浏览器",
+        "models_subtitle": "像文件管理器一样浏览本地模型",
+        "models_draft_title": "草稿模型浏览器",
+        "models_draft_subtitle": "选择 DFlash 草稿检查点（可选）",
+        "profiles_title": "路线配置浏览器",
+        "profiles_subtitle": "按模型与显卡筛选预设",
+        "profiles_preview": "配置预览",
+        "profiles_save": "当前配置另存为…",
+        "profiles_clear": "清除配置",
+        "profiles_name_label": "新配置名称",
+        "profiles_overwrite_title": "配置已存在",
+        "profiles_overwrite_body": "是否覆盖 {path}？",
+        "profiles_dir_label": "配置目录",
+        "profiles_filter_all": "显示全部家族",
+        "profiles_filter_match": "匹配当前模型",
+        "topology_title": "GPU 与并行拓扑",
+        "topology_subtitle": "DP × TP × PP 需匹配所选 GPU 数",
+        "topology_gpus": "计算 GPU",
+        "topology_dp": "数据并行（DP）",
+        "topology_tp_pp": "TP / PP 布局",
+        "topology_rank": "Rank 布局",
+        "topology_recommend": "拓扑推荐",
+        "topology_auto_order": "采用推荐顺序",
+        "topology_refresh": "刷新 GPU",
+        "topology_manual": "手动设置 GPU…",
+        "topology_no_gpu": "nvidia-smi 未检测到 GPU，请手动选择设备",
+        "topology_need_gpu": "请至少选择一个 GPU",
+        "topology_invalid": "DP × TP × PP 必须等于所选 GPU 数",
+        "topology_dp_unsupported": "当前版本不支持 DP",
+        "gpu_selected": "已选",
+        "gpu_free": "空闲",
+        "settings_title": "设置与外观",
+        "settings_subtitle": "点击字段即可编辑",
+        "settings_cat_runtime": "运行",
+        "settings_cat_parallel": "KV 与投机解码",
+        "settings_cat_chat": "对话与工具",
+        "settings_cat_service": "服务",
+        "settings_cat_appearance": "外观",
+        "settings_cat_advanced": "全部参数",
+        "settings_field_hint": "Enter / 点击编辑 · 开关项可一键切换",
+        "settings_advanced_hint": "当前状态与配置中出现的所有启动器参数",
+        "settings_empty_hint": "未设置",
+        "setting_edited": "已更新 {key}",
+        "field_on": "开",
+        "field_off": "关",
+        "field_live_metrics": "实时指标（DISABLE_LOG_STATS=0）",
+        "field_auto_match": "自动应用匹配的配置",
+        "field_auto_chat": "启动后自动打开对话",
+        "field_thought_lines": "思考链默认预览行数",
+        "field_theme": "配色主题",
+        "field_language": "语言",
+        "field_custom": "自定义…",
+        "field_choose": "选择 {label}",
+        "field_edit": "编辑 {label}",
+        "field_invalid_int": "请输入整数",
+        "field_invalid_float": "请输入小数",
+        "field_required": "不能为空",
+        "field_profile_dir": "配置目录",
+        "field_template_dir": "模板目录",
+        "field_draft": "草稿模型路径",
+        "field_browse": "浏览…",
+        "monitor_title": "实时监控",
+        "monitor_subtitle": "实时吞吐、样本与引擎健康状态",
+        "monitor_no_route": "该日志目录下没有运行中的托管服务",
+        "monitor_no_route_hint": "请从首页启动服务，或按 1 打开启动页。",
+        "monitor_recent": "最近速度",
+        "monitor_engine": "引擎",
+        "monitor_route": "路线",
+        "monitor_help": "帮助",
+        "monitor_freeze": "冻结",
+        "monitor_resume": "继续",
+        "monitor_recent_empty": "还没有速度样本，发送请求后即可看到实时吞吐。",
+        "monitor_stats_off": "该服务以 --disable-log-stats 启动。",
+        "monitor_stats_off_hint": "请用 DISABLE_LOG_STATS=0 重新启动以获取实时吞吐。",
+        "monitor_metrics_error": "指标端点不可用：{error}",
+        "monitor_log_fallback": "当前使用 vLLM 日志统计（指标端点不可用）",
+        "monitor_last_60s": "最近 60 秒",
+        "monitor_sample_time": "时间",
+        "monitor_sample_pre": "预填充",
+        "monitor_sample_dec": "解码",
+        "monitor_sample_tot": "合计",
+        "monitor_sample_req": "请求/秒",
+        "monitor_sample_rw": "运行/等待",
+        "monitor_sample_kv": "KV%",
+        "monitor_sample_prefix": "前缀%",
+        "chat_title": "多并发对话",
+        "chat_subtitle": "按最大并发拆分独立窗口",
+        "chat_slot": "窗口 {index}",
+        "chat_slots": "窗口",
+        "chat_concurrency": "最大并发 {max}",
+        "chat_active": "{active}/{max} 活跃",
+        "chat_top_speed": "总体吞吐",
+        "chat_slot_sum": "窗口解码合计",
+        "chat_live_on": "实时指标已开启",
+        "chat_live_off": "实时指标已关闭",
+        "chat_live_off_hint": "在设置中开启 DISABLE_LOG_STATS=0 后才能看到指标速度。",
+        "chat_no_service": "当前没有可用的对话服务",
+        "chat_no_service_hint": "请先在首页启动服务，API 就绪后对话功能立即可用。",
+        "chat_no_service_btn": "前往启动页",
+        "chat_empty_title": "开始对话",
+        "chat_empty_hint": "在下方输入并按 Enter 发送。每个窗口拥有独立历史和实时速度。",
+        "chat_suggestion_1": "用一句话解释当前模型的吞吐表现",
+        "chat_suggestion_2": "写一个 Python HTTP 健康检查",
+        "chat_suggestion_3": "总结当前启动配置",
+        "chat_placeholder": "给窗口 {index} 发消息…（Enter 发送 · Ctrl+J 换行 · Esc 退出输入）",
+        "chat_placeholder_unfocused": "点击或按 Tab 聚焦窗口 {index} 输入框",
+        "chat_send": "发送",
+        "chat_stop": "停止",
+        "chat_clear": "清空",
+        "chat_stop_generating": "停止生成",
+        "chat_user": "你",
+        "chat_assistant": "助手",
+        "chat_system": "系统",
+        "chat_thinking": "思考过程",
+        "chat_thinking_stream": "思考中…",
+        "chat_thought_lines": "{count} 行",
+        "chat_thought_collapsed": "展开",
+        "chat_thought_more": "… 还有 {count} 行 · 展开",
+        "chat_code_lines": "{count} 行",
+        "chat_html_lines": "{count} 行",
+        "chat_code_more": "… 还有 {count} 行 · 展开",
+        "chat_expand_all": "全部展开",
+        "chat_collapse_all": "全部收起",
+        "chat_waiting_first": "等待首个 token…",
+        "chat_prefilling": "预填充中…",
+        "chat_starting": "正在发送请求…",
+        "chat_streaming": "生成中",
+        "chat_done": "完成",
+        "chat_error": "请求失败",
+        "chat_cancelled": "已取消",
+        "chat_idle": "空闲",
+        "chat_tokens": "{count} tok",
+        "chat_time": "{seconds:.1f}s",
+        "chat_ttft": "首字 {seconds:.2f}s",
+        "chat_avg_speed": "平均 {rate:.1f} tok/s",
+        "chat_speed": "{rate:.1f} tok/s",
+        "chat_estimated": "估算",
+        "chat_request_cancelled": "已停止生成",
+        "chat_generation_failed": "生成失败：{error}",
+        "chat_open": "打开对话",
+        "chat_expand": "展开",
+        "chat_collapse": "收起",
+        "help_title": "启动器控制台帮助",
+        "help_keys": "键盘与鼠标",
+        "help_key_nav": "鼠标：点击标签、卡片、列表行、按钮；滚轮滚动列表与对话窗口；双击模型可直接使用、双击目录进入、双击配置应用。",
+        "help_key_tabs": "1-7 或点击侧边栏：切换页面 · Tab / Shift-Tab：下一页 / 上一页",
+        "help_key_lang": "L：中英文切换 · T：切换配色主题 · ?：打开 / 关闭帮助",
+        "help_key_quit": "Ctrl+C：随时退出 · Esc：退出输入框 / 关闭弹窗 · q：非输入状态退出",
+        "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控 · 拓扑页：D 切换 DP、P 切换 TP/PP、O 推荐、R 刷新",
+        "help_key_lists": "列表：方向键移动、PgUp/PgDn 翻页、Enter 打开/应用、/ 聚焦筛选、M 切换仅看匹配配置",
+        "help_key_chat": "对话：Enter 发送 · Ctrl+J 换行 · Tab 切换窗口 · PgUp/PgDn 滚动 · Esc 退出输入",
+        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
+        "help_sources": "数据与行为",
+        "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；由控制台启动的服务默认开启 DISABLE_LOG_STATS=0。",
+        "help_source_browser": "模型浏览器只读，仅检查 config.json 与 .gguf 文件；最终启动校验仍由 Launcher 负责。",
+        "help_source_state": "配置写入 Launcher 状态文件，因此经典菜单、非交互命令行、监控台和控制台共享同一份状态。",
+        "help_source_lang": "语言、主题、思考链预览行数与对话偏好保存在控制台 UI 状态文件中。",
+        "footer_nav": "1-7 页面 · L 语言 · T 主题 · ? 帮助 · Ctrl+C 退出",
+        "footer_editing": "Esc 退出输入 · Enter 确认 · Ctrl+J 换行 · Ctrl+U 清空",
+        "footer_modal": "Enter 确认 · Esc 取消 · 支持鼠标",
+        "footer_chat": "Enter 发送 · Ctrl+J 换行 · Tab 切窗口 · PgUp/PgDn 滚动 · Esc 退出输入",
+        "footer_home": "S 启动 · X 停止 · C 对话 · M 监控 · L 语言 · ? 帮助",
+        "footer_list": "↑↓ 移动 · Enter 打开 · / 筛选 · U 使用当前目录 · B 上一级 · Esc 退出筛选",
+        "footer_profiles": "↑↓ 移动 · Enter 应用 · / 筛选 · M 仅看匹配 · S 另存当前配置",
+        "footer_topology": "点击 GPU 与布局 · D 切换 DP · P 切换 TP/PP · O 拓扑推荐 · R 刷新 GPU",
+        "footer_settings": "↑↓ 字段 · ←→ 分类 · Enter 编辑 · Esc 退出编辑 · 滚轮滚动",
+        "footer_monitor": "←→ 切换路线 · Space 冻结 · R 刷新 · 支持点击路线与按钮",
+        "footer_help": "Esc / ? 关闭帮助 · 也支持鼠标点击",
+        "toast_launch_hidden": "启动在后台继续",
+        "toast_gpus": "GPU：{count} 张",
+        "toast_recommendation": "已应用拓扑推荐",
+        "toast_recommendation_failed": "拓扑探测不可用，保留当前顺序",
+        "toast_no_running": "当前没有运行中的服务",
+        "toast_metrics_live": "下次启动将开启实时指标",
+        "toast_metrics_off": "下次启动将关闭实时指标",
+        "confirm_save_profile": "将当前配置保存为路线配置？",
+        "profile_saved_path": "已保存到 {path}",
+        "auto_match_on": "已开启自动匹配配置",
+        "auto_match_off": "已关闭自动匹配配置",
+        "modal_hint_text": "Enter 保存 · Esc 取消 · Ctrl+U 清空输入",
+        "modal_hint_confirm": "Enter 确认 · Esc 取消",
+        "modal_hint_choice": "↑↓ 选择 · Enter 确认 · Esc 取消",
+        "launch_modal_title": "正在启动服务",
+        "launch_modal_done": "启动完成",
+        "launch_modal_failed": "启动失败",
+        "launch_modal_running": "正在运行 launcher.sh …",
+        "model_scan_failed": "无法读取该目录",
+        "empty_dir": "空文件夹",
+        "dir_parent": "..（上一级目录）",
+        "model_badge_model": "模型",
+        "model_badge_gguf": "GGUF",
+        "model_badge_folder": "目录",
+        "gpu_memory": "{used}/{total} MiB",
+        "gpu_label": "GPU {index}",
+        "rank_labels": "Rank 标签",
+        "speed_ticker": "预填充 ↑ {prefill}   解码 ↓ {decode}",
+        "max_concurrency": "并发上限",
+        "profile_recommend_score": "匹配",
+        "topology_available": "已选 {count} 张 GPU",
+        "stop_in_progress": "正在停止服务…",
+        "restart_in_progress": "正在重启服务…",
+        "draft_none": "无",
+        "service_log_tail": "最后日志",
+        "service_api": "API",
+        "service_pid": "PID",
+        "service_port": "端口",
+    },
+}
+
+
+def translate(lang: str, key: str, **kwargs: Any) -> str:
+    table = STRINGS.get(lang) or STRINGS["en"]
+    template = table.get(key)
+    if template is None:
+        template = STRINGS["en"].get(key, key)
+    if kwargs:
+        try:
+            return template.format(**kwargs)
+        except (KeyError, ValueError):
+            return template
+    return template
+
+
+# ---------------------------------------------------------------------------
+# Model / profile metadata
+# ---------------------------------------------------------------------------
+
+PROFILE_KEYS: tuple[str, ...] = (
+    "MODE",
+    "MODEL_FAMILY",
+    "MODEL_VARIANT",
+    "QUANTIZATION",
+    "KV_CACHE_DTYPE",
+    "KV_CACHE_MIB",
+    "MUSE_PARALLEL",
+    "MUSE_PP_LAYER_PARTITION",
+    "NEMO_KV_GPU_MIB",
+    "NEMO_PARALLEL",
+    "NEMO_PP_LAYER_PARTITION",
+    "VLLM_KV_CACHE_LAYOUT",
+    "DECODE_CONTEXT_PARALLEL_SIZE",
+    "ENABLE_YARN",
+    "MAX_MODEL_LEN",
+    "GPU_UTIL",
+    "MAX_BATCHED_TOKENS",
+    "MAX_NUM_SEQS",
+    "LONG_PREFILL_TOKEN_THRESHOLD",
+    "NO_ASYNC_SCHEDULING",
+    "SPECULATIVE_METHOD",
+    "SPECULATIVE_MODEL",
+    "QWEN4_LOOP",
+    "QWEN4_MOE_TOP_K",
+    "QWEN4_MOE_NORM_CALIBRATION",
+    "SPECULATIVE_TOKENS",
+    "SPECULATIVE_DRAFT_SAMPLE_METHOD",
+    "MESSAGE_TYPE",
+    "MM_PROCESSOR_KWARGS",
+)
+
+PROFILE_RESET_KEYS = tuple(k for k in PROFILE_KEYS if k != "MODE")
+
+PATH_KEYS = {
+    "MODEL_DIR",
+    "PROFILE_DIR",
+    "TEMPLATE_DIR",
+    "LOG_DIR",
+    "STATE_FILE",
+    "RUNTIME_ROOT",
+    "KV_DISK_CACHE_DIR",
+}
+
+META_KEYS = {
+    "PROFILE",
+    "PROFILE_FILE",
+    "LAST_PID_FILE",
+    "LAST_LOG_FILE",
+    "LAST_API_LOCAL",
+    "LAST_API_LAN",
+    "LAST_SMOKE_OUTPUT",
+}
+
+BASIC_FLAG_KEYS = {
+    "MODEL_DIR",
+    "PROFILE",
+    "SERVED_NAME",
+    "MODE",
+    "GPU_DEVICES",
+    "TP_SIZE",
+    "PP_SIZE",
+    "DP_SIZE",
+    "PORT",
+    "SERVICE_SCOPE",
+    "START_TIMEOUT",
+}
+
+# Extra keys from the Launcher registry beyond route-profile keys.
+EXTRA_CONFIG_KEYS = (
+    "MODEL_DIR",
+    "SERVED_NAME",
+    "SPECULATIVE_MODEL",
+    "PER_REQUEST_SPEC_DECODE_METRICS",
+    "PREFILL_SCHEDULE_INTERVAL",
+    "PROFILE_DIR",
+    "PROFILE",
+    "PROFILE_FILE",
+    "PLE_PLACEMENT",
+    "QWEN4_LOOP_ADAPTER",
+    "GGUF_QSA_CPU_GIB",
+    "GGUF_QSA_GPU_MIB",
+    "GGUF_EXPERT_CPU_GIB",
+    "GGUF_EXPERT_CACHE_SLOTS",
+    "GGUF_FILE",
+    "GGUF_MM_PROJ",
+    "MODE",
+    "PORT",
+    "SERVICE_SCOPE",
+    "API_ALLOWED_ORIGINS",
+    "GPU_DEVICES",
+    "TP_SIZE",
+    "PP_SIZE",
+    "DP_SIZE",
+    "CHAT_TEMPLATE_FILE",
+    "CHAT_TEMPLATE_PRESET",
+    "TEMPLATE_DIR",
+    "REASONING_PARSER",
+    "DEFAULT_CHAT_TEMPLATE_KWARGS",
+    "REASONING_MODE",
+    "REASONING_BUDGET",
+    "ENABLE_AUTO_TOOL_CHOICE",
+    "TOOL_CALL_PARSER",
+    "TOOL_PARSER_PLUGIN",
+    "ENABLE_PREFIX_CACHING",
+    "KV_DISK_CACHE_DIR",
+    "KV_DISK_CPU_BYTES",
+    "ENABLE_YARN",
+    "ENABLE_PROMPT_TOKENS_DETAILS",
+    "DISABLE_PREFIX_CACHING",
+    "VLLM_ENFORCE_STRICT_TOOL_CALLING",
+    "MAMBA_CACHE_MODE",
+    "ENFORCE_EAGER",
+    "CUSTOM_ALL_REDUCE_MODE",
+    "DISABLE_LOG_STATS",
+    "RUNTIME_ROOT",
+    "LOG_DIR",
+    "STATE_FILE",
+    "START_TIMEOUT",
+    "MM_IMAGE_LIMIT",
+    "MM_LIMIT_JSON",
+    "CUDA_VISIBLE_DEVICES",
+    "CUDA_DEVICE_ORDER",
+    "SKIP_STARTUP_SMOKE",
+)
+
+BOOLEAN_KEYS = {
+    "LANGUAGE_MODEL_ONLY",
+    "SKIP_MM_PROFILING",
+    "ENABLE_AUTO_TOOL_CHOICE",
+    "ENABLE_PREFIX_CACHING",
+    "ENABLE_YARN",
+    "ENABLE_PROMPT_TOKENS_DETAILS",
+    "DISABLE_PREFIX_CACHING",
+    "VLLM_ENFORCE_STRICT_TOOL_CALLING",
+    "ENFORCE_EAGER",
+    "NO_ASYNC_SCHEDULING",
+    "DISABLE_HYBRID_KV_CACHE_MANAGER",
+    "DISABLE_CUSTOM_ALL_REDUCE",
+    "DISABLE_LOG_STATS",
+    "VLLM_ALLOW_LONG_MAX_MODEL_LEN",
+    "VLLM_TURBOQUANT_SPEC_DECODE_CHUNK_SIZE",
+    "VLLM_INT8KV_FA_CASCADE_DEQUANT",
+    "VLLM_INT8KV_FA_CONTINUATION_DEQUANT",
+    "VLLM_INT8KV_FA_PREFILL",
+    "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH",
+    "SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION",
+    "SKIP_STARTUP_SMOKE",
+}
+
+
+def parse_shell_state(text: str) -> dict[str, str]:
+    """Parse the shell-quoted KEY=VALUE state written by launcher.sh."""
+    values: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+            continue
+        parsed = raw_value
+        try:
+            parts = shlex.split(raw_value, posix=True)
+            if not parts:
+                parsed = ""
+            elif len(parts) == 1:
+                parsed = parts[0]
+            else:
+                parsed = " ".join(parts)
+        except ValueError:
+            parsed = raw_value.strip("'\"")
+        values[key] = parsed
+    return values
+
+
+def shell_quote(value: str) -> str:
+    return shlex.quote(value)
+
+
+def dump_shell_state(values: dict[str, str], order: Sequence[str] | None = None) -> str:
+    preferred = list(order or [])
+    if "launcher_state_version" not in preferred and "launcher_state_version" in values:
+        preferred.insert(0, "launcher_state_version")
+    seen: set[str] = set()
+    lines: list[str] = []
+    keys = [k for k in preferred if k in values]
+    keys += sorted(k for k in values if k not in seen and k not in keys)
+    for key in keys:
+        if key in seen:
+            continue
+        seen.add(key)
+        lines.append(f"{key}={shell_quote(values[key])}")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def read_env_profile(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return values
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+            continue
+        value = raw_value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            try:
+                parts = shlex.split(value, posix=True)
+                value = parts[0] if parts else ""
+            except ValueError:
+                value = value[1:-1]
+        values[key] = value
+    return values
+
+
+@dataclass
+class ModelSummary:
+    path: Path
+    exists: bool = False
+    is_dir: bool = False
+    has_config: bool = False
+    family: str = ""
+    quant: str = ""
+    architectures: list[str] = field(default_factory=list)
+    model_type: str = ""
+    native_context: int | None = None
+    gguf_files: list[str] = field(default_factory=list)
+    config_size_files: int = 0
+    error: str | None = None
+
+    @property
+    def looks_like_model(self) -> bool:
+        return self.has_config or bool(self.gguf_files)
+
+
+def read_json_file(path: Path) -> dict[str, Any]:
+    try:
+        with path.open(encoding="utf-8") as stream:
+            data = json.load(stream)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def detect_model_family(path: str | Path) -> str:
+    directory = Path(path)
+    config = read_json_file(directory / "config.json") if (directory / "config.json").is_file() else {}
+    identifiers = [str(config.get("model_type", ""))]
+    arch = config.get("architectures")
+    if isinstance(arch, list):
+        identifiers.extend(str(item) for item in arch)
+    text_cfg = config.get("text_config")
+    if isinstance(text_cfg, dict):
+        identifiers.append(str(text_cfg.get("model_type", "")))
+    normalized = " ".join(identifiers).lower().replace("-", "_")
+    if "deepseek_v41" in normalized or "deepseekv41" in normalized:
+        return "deepseek_v41"
+    if "mistral_large5" in normalized or "mistrallarge5" in normalized:
+        return "nemochonk"
+    if "muse_glimmer" in normalized or "museglimmer" in normalized:
+        return "muse_glimmer"
+    if "qwen4_moe" in normalized or "qwen4moe" in normalized:
+        return "qwen4_moe"
+    if "qwen4" in normalized:
+        return "qwen4"
+    if "qwen3_5_moe" in normalized or "qwen3_5moe" in normalized:
+        return "qwen35moe"
+    if "qwen3_5" in normalized or "qwen3.5" in normalized or "qwen3_8" in normalized or "qwen38" in normalized:
+        return "qwen35"
+    if "gemma4" in normalized:
+        return "gemma4"
+    if "inkling2" in normalized or "inkling_2" in normalized:
+        return "inkling2"
+    if "qwen" in normalized:
+        return "qwen"
+    lower = str(path).lower()
+    if any(token in lower for token in ("qwen4", "flash-next", "flash_next")):
+        return "qwen4"
+    if any(token in lower for token in ("qwen*moe", "moe*qwen")):
+        return "qwen35moe"
+    if any(token in lower for token in ("qwen3.5", "qwen3_5", "qwen35", "qwen3.6", "qwen36", "qwen3.8", "qwen38")):
+        return "qwen35"
+    if "gemma" in lower:
+        return "gemma4"
+    if "inkling-2" in lower or "inkling2" in lower:
+        return "inkling2"
+    if "nemochonk" in lower:
+        return "nemochonk"
+    if "muse-glimmer" in lower or "muse_glimmer" in lower or "museglimmer" in lower:
+        return "muse_glimmer"
+    if "deepseek" in lower and ("v4.1" in lower or "v41" in lower):
+        return "deepseek_v41"
+    return "qwen"
+
+
+def detect_quantization(path: str | Path, family: str | None = None) -> str:
+    directory = Path(path)
+    config = read_json_file(directory / "config.json") if (directory / "config.json").is_file() else {}
+    family = family or detect_model_family(directory)
+    if family == "qwen4_moe" and config:
+        quant = config.get("quantization_config") or {}
+        text_cfg = config.get("text_config")
+        if isinstance(text_cfg, dict) and not quant:
+            quant = text_cfg.get("quantization_config") or {}
+        if isinstance(quant, dict):
+            method = quant.get("quant_method")
+            if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
+                method = "modelopt_mixed"
+            if method in {"fp8", "modelopt", "modelopt_mixed"}:
+                return str(method)
+            if (
+                method == "compressed-tensors"
+                and quant.get("provider") == "auto-round"
+                and quant.get("format") == "pack-quantized"
+            ):
+                return str(method)
+    lower = str(path).lower()
+    if "fp8" in lower:
+        return "fp8"
+    if "gptq" in lower:
+        return "gptq_marlin"
+    if "awq" in lower:
+        return "awq_marlin"
+    if "quark" in lower:
+        return "quark"
+    return ""
+
+
+def read_model_summary(path: str | Path) -> ModelSummary:
+    directory = Path(path).expanduser()
+    summary = ModelSummary(path=directory, exists=directory.exists(), is_dir=directory.is_dir())
+    if not summary.is_dir:
+        return summary
+    config_path = directory / "config.json"
+    summary.has_config = config_path.is_file()
+    summary.family = detect_model_family(directory)
+    summary.quant = detect_quantization(directory, summary.family)
+    config = read_json_file(config_path) if summary.has_config else {}
+    arch = config.get("architectures")
+    if isinstance(arch, list):
+        summary.architectures = [str(item) for item in arch]
+    summary.model_type = str(config.get("model_type", ""))
+    text_cfg = config.get("text_config")
+    candidates = [config.get("max_position_embeddings")]
+    if isinstance(text_cfg, dict):
+        candidates.append(text_cfg.get("max_position_embeddings"))
+    for candidate in candidates:
+        if isinstance(candidate, int) and candidate > 0:
+            summary.native_context = candidate
+            break
+    try:
+        with os.scandir(directory) as entries:
+            count = 0
+            for entry in entries:
+                if not entry.is_file():
+                    continue
+                count += 1
+                if entry.name.lower().endswith(".gguf"):
+                    summary.gguf_files.append(entry.name)
+            summary.config_size_files = count
+    except OSError as exc:
+        summary.error = str(exc)
+    summary.gguf_files.sort()
+    return summary
+
+
+@dataclass
+class ProfileInfo:
+    path: Path
+    relative: str
+    values: dict[str, str]
+    family: str
+    variant: str
+    quant: str
+    kv_dtype: str
+    max_model_len: str
+    max_num_seqs: str
+    speculative: str
+    message_type: str
+    topology_hint: str
+    score: int = 0
+
+    @property
+    def name(self) -> str:
+        return self.relative
+
+
+def _profile_topology_hint(relative: str) -> str:
+    parts = relative.split("/")
+    if not parts:
+        return ""
+    first = parts[0]
+    match = re.match(r"^(\d+)x[A-Za-z0-9]+$", first)
+    gpu = f"{match.group(1)}G" if match else ""
+    flags = []
+    for part in parts[:-1]:
+        if part.startswith("tp"):
+            flags.append(part.upper())
+    return " ".join(x for x in [gpu, *flags] if x)
+
+
+def scan_profiles(profile_dir: Path) -> list[ProfileInfo]:
+    profiles: list[ProfileInfo] = []
+    if not profile_dir.is_dir():
+        return profiles
+    for path in profile_dir.rglob("*.env"):
+        if "templates" in path.parts:
+            continue
+        relative = str(path.relative_to(profile_dir))
+        values = read_env_profile(path)
+        profiles.append(
+            ProfileInfo(
+                path=path,
+                relative=relative,
+                values=values,
+                family=values.get("MODEL_FAMILY", ""),
+                variant=values.get("MODEL_VARIANT", ""),
+                quant=values.get("QUANTIZATION", ""),
+                kv_dtype=values.get("KV_CACHE_DTYPE", ""),
+                max_model_len=values.get("MAX_MODEL_LEN", ""),
+                max_num_seqs=values.get("MAX_NUM_SEQS", ""),
+                speculative=values.get("SPECULATIVE_METHOD", ""),
+                message_type=values.get("MESSAGE_TYPE", ""),
+                topology_hint=_profile_topology_hint(relative),
+            )
+        )
+    profiles.sort(key=lambda item: item.relative)
+    return profiles
+
+
+def score_profile(profile: ProfileInfo, family: str, quant: str, gpu_count: int) -> int:
+    score = 0
+    if family and profile.family == family:
+        score += 100
+    elif family and profile.family and profile.family != family:
+        score -= 60
+    if quant and profile.quant == quant:
+        score += 25
+    elif quant and profile.quant and profile.quant != quant:
+        score -= 10
+    match_gpu = re.match(r"^(\d+)G", profile.topology_hint)
+    if match_gpu and gpu_count:
+        hinted = int(match_gpu.group(1))
+        if hinted == gpu_count:
+            score += 20
+        else:
+            score -= 20
+    name = profile.relative.lower()
+    if "/user/" in name:
+        score += 2
+    return score
+
+
+def ranked_profiles(
+    profiles: Sequence[ProfileInfo],
+    family: str,
+    quant: str,
+    gpu_count: int,
+) -> list[ProfileInfo]:
+    scored = [ProfileInfo(**{**p.__dict__, "score": score_profile(p, family, quant, gpu_count)}) for p in profiles]
+    scored.sort(key=lambda item: (-item.score, item.relative))
+    return scored
+
+
+# ---------------------------------------------------------------------------
+# GPU / topology helpers
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class GpuInfo:
+    index: int
+    name: str = "GPU"
+    memory_total: int = 0
+    memory_used: int = 0
+
+
+def query_gpus() -> list[GpuInfo]:
+    override = os.environ.get("LAUNCHER_CONSOLE_GPU_SPEC", "").strip()
+    if override:
+        gpus: list[GpuInfo] = []
+        for item in override.split(","):
+            parts = item.split(":")
+            try:
+                index = int(parts[0])
+            except ValueError:
+                continue
+            name = parts[1] if len(parts) > 1 and parts[1] else "RTX 2080 Ti"
+            total = 11264
+            if len(parts) > 2:
+                try:
+                    total = int(parts[2])
+                except ValueError:
+                    pass
+            used = 0
+            if len(parts) > 3:
+                try:
+                    used = int(parts[3])
+                except ValueError:
+                    pass
+            gpus.append(GpuInfo(index, name, total, used))
+        return gpus
+    try:
+        result = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=index,name,memory.total,memory.used",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+    gpus = []
+    for raw in result.stdout.splitlines():
+        parts = [part.strip() for part in raw.split(",")]
+        if len(parts) < 4:
+            continue
+        try:
+            index = int(parts[0])
+            total = int(float(parts[2]))
+            used = int(float(parts[3]))
+        except ValueError:
+            continue
+        gpus.append(GpuInfo(index, parts[1], total, used))
+    return gpus
+
+
+def normalize_device_list(devices: str) -> list[int]:
+    out: list[int] = []
+    for raw in str(devices).split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            index = int(raw)
+        except ValueError:
+            continue
+        if index >= 0 and index not in out:
+            out.append(index)
+    return out
+
+
+def format_devices(indices: Sequence[int]) -> str:
+    return ",".join(str(index) for index in indices)
+
+
+def valid_dp_sizes(gpu_count: int) -> list[int]:
+    if gpu_count <= 0:
+        return []
+    return [dp for dp in range(1, gpu_count + 1) if gpu_count % dp == 0]
+
+
+def valid_tp_pp_layouts(gpu_count: int, dp: int) -> list[tuple[int, int]]:
+    if gpu_count <= 0 or dp <= 0 or gpu_count % dp:
+        return []
+    per_replica = gpu_count // dp
+    layouts = []
+    for pp in range(per_replica, 0, -1):
+        if per_replica % pp == 0:
+            layouts.append((per_replica // pp, pp))
+    # TP descending reads naturally as TP4 x PP1, TP2 x PP2, TP1 x PP4.
+    layouts.sort(key=lambda pair: (-pair[0], pair[1]))
+    return layouts
+
+
+def layout_label(dp: int, tp: int, pp: int) -> str:
+    if dp > 1:
+        return f"DP{dp} x TP{tp} x PP{pp}"
+    return f"TP{tp} x PP{pp}"
+
+
+def format_rank_groups(devices: Sequence[int], tp: int, pp: int = 1, dp: int = 1) -> str:
+    if tp <= 0 or pp <= 0 or dp <= 0:
+        return ""
+    groups = []
+    stride = tp * pp
+    if stride <= 0 or len(devices) < dp * stride:
+        # Preserve as much of the selection as possible for previews.
+        pass
+    for dp_index in range(dp):
+        for pp_index in range(pp):
+            start = dp_index * stride + pp_index * tp
+            ranks = devices[start : start + tp]
+            if not ranks:
+                continue
+            if dp > 1:
+                prefix = f"DP{dp_index} "
+            else:
+                prefix = ""
+            if pp > 1:
+                prefix += f"PP{pp_index} "
+            groups.append(f"{prefix}(TP{tp})={ranks}")
+    return "  ".join(groups)
+
+
+def rank_groups_compact(devices: Sequence[int], tp: int, pp: int = 1, dp: int = 1) -> str:
+    return format_rank_groups(devices, tp, pp, dp).replace("'", "")
+
+
+def recommend_topology(
+    root: Path,
+    devices: Sequence[int],
+    tp: int,
+    pp: int,
+    dp: int = 1,
+    supports_dp: bool = False,
+) -> tuple[str | None, str]:
+    """Return (ordered_devices_csv, summary) or (None, error text)."""
+    helper = root / "tools" / "recommend_gpu_topology.py"
+    if not helper.is_file():
+        return None, "recommend_gpu_topology.py not found"
+    if not devices:
+        return None, "no devices selected"
+    command = [
+        "python3",
+        str(helper),
+        "--devices",
+        format_devices(devices),
+        "--tp-size",
+        str(tp),
+        "--pp-size",
+        str(pp),
+    ]
+    if supports_dp and dp > 1:
+        command.extend(["--dp-size", str(dp)])
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, str(exc)
+    if result.returncode != 0:
+        return None, (result.stderr or result.stdout or "topology helper failed").strip()
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        return None, "invalid topology helper output"
+    ordered = data.get("ordered_devices")
+    summary = str(data.get("summary") or "")
+    return (str(ordered) if ordered else None), summary
+
+
+# ---------------------------------------------------------------------------
+# Field specs for Settings
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    key: str
+    label_key: str
+    category: str
+    kind: str = "text"
+    options: tuple[str, ...] = ()
+    hint_key: str = ""
+
+
+FIELD_SPECS: tuple[FieldSpec, ...] = (
+    FieldSpec("MODE", "field_mode", "runtime", "choice", ("safe", "normal", "fast", "aggressive")),
+    FieldSpec("PORT", "field_port", "runtime", "int"),
+    FieldSpec("SERVED_NAME", "field_served_name", "runtime", "text"),
+    FieldSpec("SERVICE_SCOPE", "field_scope", "runtime", "choice", ("local", "lan")),
+    FieldSpec("MAX_MODEL_LEN", "field_max_model_len", "runtime", "int"),
+    FieldSpec("GPU_UTIL", "field_gpu_util", "runtime", "float"),
+    FieldSpec("MAX_NUM_SEQS", "field_max_num_seqs", "runtime", "int"),
+    FieldSpec("MAX_BATCHED_TOKENS", "field_max_batched_tokens", "runtime", "int"),
+    FieldSpec("KV_CACHE_DTYPE", "field_kv_dtype", "parallel", "choice", ("auto", "fp16", "fp8", "nvfp4", "int4", "int8", "quark")),
+    FieldSpec("ENABLE_PREFIX_CACHING", "field_prefix_cache", "parallel", "toggle"),
+    FieldSpec("SPECULATIVE_METHOD", "field_spec_method", "parallel", "choice", ("none", "mtp", "dflash", "dflash2")),
+    FieldSpec("SPECULATIVE_TOKENS", "field_spec_tokens", "parallel", "int"),
+    FieldSpec("SPECULATIVE_MODEL", "field_draft", "parallel", "draft"),
+    FieldSpec("MESSAGE_TYPE", "field_message_type", "parallel", "choice", ("text-only", "text-image")),
+    FieldSpec("ENABLE_YARN", "field_yarn", "parallel", "toggle"),
+    FieldSpec("CHAT_TEMPLATE_PRESET", "field_chat_template", "chat", "text"),
+    FieldSpec("REASONING_MODE", "field_reasoning_mode", "chat", "choice", ("template default", "on", "off", "custom")),
+    FieldSpec("REASONING_PARSER", "field_reasoning_parser", "chat", "text"),
+    FieldSpec("ENABLE_AUTO_TOOL_CHOICE", "field_auto_tool", "chat", "toggle"),
+    FieldSpec("TOOL_CALL_PARSER", "field_tool_parser", "chat", "text"),
+    FieldSpec("ENABLE_PROMPT_TOKENS_DETAILS", "field_prompt_details", "chat", "toggle"),
+    FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "service", "toggle"),
+    FieldSpec("START_TIMEOUT", "field_start_timeout", "service", "int"),
+    FieldSpec("SKIP_STARTUP_SMOKE", "field_skip_smoke", "service", "toggle"),
+    FieldSpec("ENFORCE_EAGER", "field_eager", "service", "toggle"),
+    FieldSpec("NO_ASYNC_SCHEDULING", "field_no_async", "service", "toggle"),
+    FieldSpec("VLLM_ALLOW_LONG_MAX_MODEL_LEN", "field_allow_long", "service", "toggle"),
+    FieldSpec("PROFILE_DIR", "field_profile_dir", "service", "dir"),
+    FieldSpec("TEMPLATE_DIR", "field_template_dir", "service", "dir"),
+    FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "service", "dir"),
+)
+
+FIELD_BY_KEY = {spec.key: spec for spec in FIELD_SPECS}
+
+EXTRA_LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "field_mode": "Launch mode",
+        "field_port": "API port",
+        "field_served_name": "Served model name",
+        "field_scope": "Service scope",
+        "field_max_model_len": "Max model length",
+        "field_gpu_util": "GPU memory utilization",
+        "field_max_num_seqs": "Max concurrent sequences",
+        "field_max_batched_tokens": "Max batched tokens",
+        "field_kv_dtype": "KV cache precision",
+        "field_prefix_cache": "Prefix caching",
+        "field_spec_method": "Speculative method",
+        "field_spec_tokens": "Speculative tokens",
+        "field_message_type": "Message type",
+        "field_yarn": "YaRN context scaling",
+        "field_chat_template": "Chat template preset",
+        "field_reasoning_mode": "Reasoning mode",
+        "field_reasoning_parser": "Reasoning parser",
+        "field_auto_tool": "Auto tool choice",
+        "field_tool_parser": "Tool call parser",
+        "field_prompt_details": "Prompt token details",
+        "field_start_timeout": "Startup timeout (s)",
+        "field_skip_smoke": "Skip startup smoke test",
+        "field_eager": "Enforce eager mode",
+        "field_no_async": "Disable async scheduling",
+        "field_allow_long": "Allow long max model len",
+        "field_disk_kv_dir": "Disk KV cache directory",
+    },
+    "zh": {
+        "field_mode": "启动模式",
+        "field_port": "API 端口",
+        "field_served_name": "对外模型名",
+        "field_scope": "服务范围",
+        "field_max_model_len": "最大上下文长度",
+        "field_gpu_util": "GPU 显存占用比例",
+        "field_max_num_seqs": "最大并发序列数",
+        "field_max_batched_tokens": "最大批处理 token 数",
+        "field_kv_dtype": "KV 缓存精度",
+        "field_prefix_cache": "前缀缓存",
+        "field_spec_method": "投机解码方式",
+        "field_spec_tokens": "投机 token 数",
+        "field_message_type": "消息类型",
+        "field_yarn": "YaRN 上下文扩展",
+        "field_chat_template": "对话模板预设",
+        "field_reasoning_mode": "推理模式",
+        "field_reasoning_parser": "推理内容解析器",
+        "field_auto_tool": "自动工具选择",
+        "field_tool_parser": "工具调用解析器",
+        "field_prompt_details": "提示词 token 明细",
+        "field_start_timeout": "启动超时（秒）",
+        "field_skip_smoke": "跳过启动冒烟测试",
+        "field_eager": "强制 eager 模式",
+        "field_no_async": "禁用异步调度",
+        "field_allow_long": "允许超长上下文",
+        "field_disk_kv_dir": "磁盘 KV 缓存目录",
+    },
+}
+
+
+def field_label(lang: str, spec: FieldSpec) -> str:
+    if spec.label_key in STRINGS.get(lang, {}):
+        return translate(lang, spec.label_key)
+    return EXTRA_LABELS.get(lang, EXTRA_LABELS["en"]).get(spec.label_key, spec.key)
+
+
+# ---------------------------------------------------------------------------
+# UI state and Launcher configuration
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class UiState:
+    lang: str = "en"
+    theme: str = "aurora"
+    thought_lines: int = 4
+    auto_match_profile: bool = True
+    auto_open_chat: bool = True
+    live_metrics: bool = True
+    temperature: float = 0.7
+    max_tokens: int = 0
+    recent_target_dirs: list[str] = field(default_factory=list)
+    recent_draft_dirs: list[str] = field(default_factory=list)
+    path: Path | None = None
+    layout_debug: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, path: Path) -> "UiState":
+        state = cls(path=path)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return state
+        if not isinstance(data, dict):
+            return state
+        state.lang = "zh" if str(data.get("lang", "en")).startswith("zh") else "en"
+        state.theme = str(data.get("theme", "aurora"))
+        try:
+            state.thought_lines = max(1, min(12, int(data.get("thought_lines", 4))))
+        except (TypeError, ValueError):
+            state.thought_lines = 4
+        state.auto_match_profile = bool(data.get("auto_match_profile", True))
+        state.auto_open_chat = bool(data.get("auto_open_chat", True))
+        state.live_metrics = bool(data.get("live_metrics", True))
+        try:
+            state.temperature = float(data.get("temperature", 0.7))
+        except (TypeError, ValueError):
+            state.temperature = 0.7
+        try:
+            state.max_tokens = max(0, int(data.get("max_tokens", 0)))
+        except (TypeError, ValueError):
+            state.max_tokens = 0
+        if isinstance(data.get("recent_target_dirs"), list):
+            state.recent_target_dirs = [str(item) for item in data["recent_target_dirs"]][:12]
+        if isinstance(data.get("recent_draft_dirs"), list):
+            state.recent_draft_dirs = [str(item) for item in data["recent_draft_dirs"]][:12]
+        state.layout_debug = data.get("layout_debug") if isinstance(data.get("layout_debug"), dict) else {}
+        return state
+
+    def save(self) -> None:
+        target = self.path or default_ui_state_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "lang": self.lang,
+            "theme": self.theme,
+            "thought_lines": self.thought_lines,
+            "auto_match_profile": self.auto_match_profile,
+            "auto_open_chat": self.auto_open_chat,
+            "live_metrics": self.live_metrics,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "recent_target_dirs": self.recent_target_dirs[:12],
+            "recent_draft_dirs": self.recent_draft_dirs[:12],
+        }
+        tmp = target.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, target)
+        except OSError:
+            pass
+
+
+def default_ui_state_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME")
+    if base:
+        return Path(base) / "vllm-2080ti" / "launcher-console.json"
+    return Path.home() / ".config" / "vllm-2080ti" / "launcher-console.json"
+
+
+def detect_default_lang() -> str:
+    for var in ("LAUNCHER_UI_LANG", "LAUNCHER_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
+        value = os.environ.get(var, "")
+        if value:
+            lower = value.lower()
+            if lower.startswith("zh") or ".utf-8" in lower and "zh" in lower:
+                return "zh"
+            if lower.startswith(("en", "c", "posix")):
+                return "en"
+    return "en"
+
+
+class LauncherConfig:
+    """Editable view of Launcher state + profile values."""
+
+    def __init__(
+        self,
+        root: Path,
+        log_dir: Path,
+        state_file: Path,
+        profile_dir: Path,
+        template_dir: Path,
+        ui_state: UiState,
+    ):
+        self.root = root
+        self.log_dir = log_dir
+        self.state_file = state_file
+        self.profile_dir = profile_dir
+        self.template_dir = template_dir
+        self.ui_state = ui_state
+        self.values: dict[str, str] = {}
+        self.base: dict[str, str] = {}
+        self.explicit: set[str] = set()
+        self.profile: str = ""
+        self.profile_file: str = ""
+        self.state_raw: dict[str, str] = {}
+        self.state_order: list[str] = []
+        self.profiles: list[ProfileInfo] = []
+        self._launcher_text: str | None = None
+        self._known_keys: set[str] | None = None
+        self.reload()
+
+    def reload(self) -> None:
+        self.state_raw = {}
+        if self.state_file.is_file():
+            try:
+                text = self.state_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            self.state_raw = parse_shell_state(text)
+            self.state_order = [
+                line.split("=", 1)[0].strip()
+                for line in text.splitlines()
+                if "=" in line and not line.lstrip().startswith("#")
+            ]
+        self.values = dict(self.state_raw)
+        self.values.setdefault("MODE", "fast")
+        self.values.setdefault("PORT", "8000")
+        self.values.setdefault("SERVICE_SCOPE", "local")
+        self.values.setdefault("DISABLE_LOG_STATS", "0")
+        self.values.setdefault("START_TIMEOUT", "900")
+        self.profile = self.state_raw.get("PROFILE", "")
+        self.profile_file = self.state_raw.get("PROFILE_FILE", "")
+        self.base = {}
+        if self.profile:
+            candidate = self.profile_dir / self.profile
+            if candidate.is_file():
+                self.base = read_env_profile(candidate)
+            elif self.profile_file and Path(self.profile_file).is_file():
+                self.base = read_env_profile(Path(self.profile_file))
+        self.explicit = set()
+        for key, value in self.values.items():
+            if key in PROFILE_KEYS:
+                if self.base.get(key) != value:
+                    self.explicit.add(key)
+            elif key not in PATH_KEYS and key not in META_KEYS and key not in {
+                "launcher_state_version",
+                "MODEL_FAMILY",
+            }:
+                # Non-profile settings are console-managed and passed explicitly.
+                if key in BOOLEAN_KEYS or key in EXTRA_CONFIG_KEYS:
+                    self.explicit.add(key)
+        # Map the console live-metrics toggle to DISABLE_LOG_STATS consistently.
+        if not self.state_raw.get("DISABLE_LOG_STATS"):
+            self.values["DISABLE_LOG_STATS"] = "0" if self.ui_state.live_metrics else "1"
+        else:
+            self.ui_state.live_metrics = self.values.get("DISABLE_LOG_STATS", "0") != "1"
+        self.scan_profiles()
+
+    def scan_profiles(self) -> None:
+        self.profiles = scan_profiles(self.profile_dir)
+
+    def get(self, key: str, default: str = "") -> str:
+        value = self.values.get(key)
+        if value is None:
+            return default
+        return str(value)
+
+    def get_int(self, key: str, default: int = 0) -> int:
+        try:
+            return int(float(self.get(key, str(default)) or default))
+        except (TypeError, ValueError):
+            return default
+
+    def get_float(self, key: str, default: float = 0.0) -> float:
+        try:
+            return float(self.get(key, str(default)) or default)
+        except (TypeError, ValueError):
+            return default
+
+    def is_on(self, key: str, default: bool = False) -> bool:
+        value = self.get(key, "")
+        if value == "":
+            return default
+        return value.lower() not in {"0", "false", "no", "off"}
+
+    def set(self, key: str, value: str, *, explicit: bool = True) -> None:
+        self.values[key] = value
+        if explicit:
+            self.explicit.add(key)
+        if key == "DISABLE_LOG_STATS":
+            self.ui_state.live_metrics = value != "1"
+        if key == "PROFILE_DIR":
+            self.profile_dir = Path(value).expanduser() if value else self.profile_dir
+            self.scan_profiles()
+        if key == "TEMPLATE_DIR":
+            self.template_dir = Path(value).expanduser() if value else self.template_dir
+
+    def launcher_text(self) -> str:
+        if self._launcher_text is None:
+            launcher = self.root / "launcher.sh"
+            try:
+                self._launcher_text = launcher.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                self._launcher_text = ""
+        return self._launcher_text
+
+    def supports_dp(self) -> bool:
+        text = self.launcher_text()
+        return "DP_SIZE" in text and "select_dp_layout" in text
+
+    def known_keys(self) -> set[str]:
+        if self._known_keys is None:
+            keys = set(PROFILE_KEYS) | set(EXTRA_CONFIG_KEYS) | set(self.values)
+            keys.update(self.state_raw.keys())
+            self._known_keys = {key for key in keys if re.match(r"^[A-Z][A-Z0-9_]*$", key)}
+        return self._known_keys
+
+    def current_profile_info(self) -> ProfileInfo | None:
+        if not self.profile:
+            return None
+        for item in self.profiles:
+            if item.relative == self.profile:
+                return item
+        if self.profile_file:
+            path = Path(self.profile_file)
+            if path.is_file():
+                values = read_env_profile(path)
+                return ProfileInfo(
+                    path=path,
+                    relative=self.profile,
+                    values=values,
+                    family=values.get("MODEL_FAMILY", ""),
+                    variant=values.get("MODEL_VARIANT", ""),
+                    quant=values.get("QUANTIZATION", ""),
+                    kv_dtype=values.get("KV_CACHE_DTYPE", ""),
+                    max_model_len=values.get("MAX_MODEL_LEN", ""),
+                    max_num_seqs=values.get("MAX_NUM_SEQS", ""),
+                    speculative=values.get("SPECULATIVE_METHOD", ""),
+                    message_type=values.get("MESSAGE_TYPE", ""),
+                    topology_hint=_profile_topology_hint(self.profile),
+                )
+        return None
+
+    def recommended_profiles(self, gpu_count: int = 0) -> list[ProfileInfo]:
+        family = self.get("MODEL_FAMILY", "")
+        quant = self.get("QUANTIZATION", "")
+        if not family:
+            model_dir = self.get("MODEL_DIR", "")
+            if model_dir and Path(model_dir).is_dir():
+                family = detect_model_family(model_dir)
+                quant = quant or detect_quantization(model_dir, family)
+        ranked = ranked_profiles(self.profiles, family, quant, gpu_count)
+        matching = [item for item in ranked if item.score > 0]
+        return matching or ranked
+
+    def apply_profile(self, info: ProfileInfo) -> None:
+        # Remove keys contributed by the previous profile unless explicitly edited.
+        for key, value in self.base.items():
+            if key in self.explicit:
+                continue
+            if self.values.get(key) == value:
+                self.values.pop(key, None)
+        for key, value in info.values.items():
+            self.values[key] = value
+            self.explicit.discard(key)
+        self.base = dict(info.values)
+        self.profile = info.relative
+        self.profile_file = ""
+        self.save_state()
+
+    def clear_profile(self) -> None:
+        for key, value in self.base.items():
+            if key in self.explicit:
+                continue
+            if self.values.get(key) == value:
+                self.values.pop(key, None)
+        self.base = {}
+        self.profile = ""
+        self.profile_file = ""
+        self.save_state()
+
+    def set_model(self, path: str, *, draft: bool = False) -> None:
+        directory = Path(path).expanduser()
+        if draft:
+            self.set("SPECULATIVE_MODEL", str(directory))
+            self.note_recent("draft", str(directory))
+            self.save_state()
+            return
+        text = str(directory)
+        self.set("MODEL_DIR", text)
+        self.set("SERVED_NAME", directory.name or "vllm")
+        family = detect_model_family(directory)
+        quant = detect_quantization(directory, family)
+        self.set("MODEL_FAMILY", family)
+        if quant:
+            self.set("QUANTIZATION", quant)
+        self.note_recent("target", text)
+        # Drop a profile that belongs to another model family; auto-match if enabled.
+        current = self.current_profile_info()
+        if current and current.family and family and current.family != family:
+            self.profile = ""
+            self.profile_file = ""
+            self.base = {}
+            self.explicit.difference_update(set(PROFILE_KEYS))
+        self.save_state()
+        if self.ui_state.auto_match_profile:
+            gpu_count = len(normalize_device_list(self.get("GPU_DEVICES", "")))
+            matches = ranked_profiles(self.profiles, family, quant, gpu_count)
+            best = matches[0] if matches else None
+            if best and best.family == family and best.score >= 80:
+                self.apply_profile(best)
+                return
+        self.save_state()
+
+    def note_recent(self, kind: str, path: str) -> None:
+        target = self.ui_state.recent_draft_dirs if kind == "draft" else self.ui_state.recent_target_dirs
+        if path in target:
+            target.remove(path)
+        target.insert(0, path)
+        del target[12:]
+
+    def save_as_profile(self, name: str) -> Path:
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip()).strip(".-") or "user-profile"
+        family = self.get("MODEL_FAMILY", "")
+        if not family:
+            model_dir = self.get("MODEL_DIR", "")
+            if model_dir and Path(model_dir).is_dir():
+                family = detect_model_family(model_dir)
+        family = family or "qwen35"
+        target_dir = self.profile_dir / family / "user"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{safe}.env"
+        model_summary = read_model_summary(self.get("MODEL_DIR", "")) if self.get("MODEL_DIR") else None
+        allowed_kv = {
+            "float16",
+            "fp8",
+            "int4_group32_swa_fp16",
+            "fp8_ds_mla",
+            "nvfp4",
+            "nvfp4_ds_mla",
+            "turboquant_4bit_nc",
+            "turboquant_k8v4",
+        }
+        defaults = {
+            "MODEL_FAMILY": family,
+            "MODEL_VARIANT": self.get("MODEL_VARIANT", "") or "custom",
+            "QUANTIZATION": self.get("QUANTIZATION", "") or "auto",
+            "KV_CACHE_DTYPE": "fp16",
+            "MAX_MODEL_LEN": str((model_summary.native_context if model_summary and model_summary.native_context else 0) or 131072),
+            "GPU_UTIL": "0.92",
+            "MAX_NUM_SEQS": "1",
+            "MESSAGE_TYPE": "text-only",
+            "SPECULATIVE_METHOD": "none",
+            "SPECULATIVE_TOKENS": "0",
+        }
+        values: dict[str, str] = {}
+        for key in PROFILE_KEYS:
+            value = self.get(key, "")
+            if key == "MODE" and value not in {"fast", "normal"}:
+                continue
+            if key == "KV_CACHE_DTYPE" and value not in allowed_kv:
+                continue
+            if value != "":
+                values[key] = value
+        for key, value in defaults.items():
+            if not values.get(key):
+                values[key] = value
+        if values.get("SPECULATIVE_METHOD") in {"none", ""}:
+            values["SPECULATIVE_TOKENS"] = values.get("SPECULATIVE_TOKENS") or "0"
+        lines = ["# Saved by VLLM 2080 Ti Launcher Console"]
+        for key in PROFILE_KEYS:
+            if key in values:
+                lines.append(f"{key}={values[key]}")
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.profile = str(target.relative_to(self.profile_dir))
+        self.profile_file = ""
+        self.base = read_env_profile(target)
+        for key, value in self.base.items():
+            self.values[key] = value
+            self.explicit.discard(key)
+        self.scan_profiles()
+        self.save_state()
+        return target
+
+    def save_state(self) -> None:
+        state = dict(self.state_raw)
+        state["launcher_state_version"] = state.get("launcher_state_version", "2")
+        state["MODEL_DIR"] = self.get("MODEL_DIR", "")
+        state["PROFILE_DIR"] = str(self.profile_dir)
+        state["TEMPLATE_DIR"] = str(self.template_dir)
+        state["PROFILE"] = self.profile
+        state["PROFILE_FILE"] = self.profile_file
+        for key, value in self.values.items():
+            if key.startswith("LAST_") or key == "launcher_state_version":
+                continue
+            state[key] = value
+        # Remove managed profile keys that were cleared.
+        managed = set(PROFILE_KEYS) | {"SERVED_NAME", "MODEL_DIR"}
+        for key in list(state.keys()):
+            if key in managed and key not in self.values and key not in {"PROFILE", "PROFILE_FILE"}:
+                state.pop(key, None)
+        order = list(self.state_order)
+        for key in ("launcher_state_version", "MODEL_DIR", "PROFILE_DIR", "TEMPLATE_DIR", "PROFILE", "PROFILE_FILE"):
+            if key not in order:
+                order.append(key)
+        for key in sorted(state):
+            if key not in order:
+                order.append(key)
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_file.with_name(self.state_file.name + ".tmp")
+        try:
+            tmp.write_text(dump_shell_state(state, order), encoding="utf-8")
+            os.replace(tmp, self.state_file)
+            self.state_raw = state
+            self.state_order = order
+        except OSError:
+            pass
+
+    def ui_effective(self, key: str) -> str:
+        if key == "DISABLE_LOG_STATS":
+            return "0" if self.ui_state.live_metrics else "1"
+        return self.get(key, "")
+
+    def build_launch_command(self) -> tuple[list[str], dict[str, str]]:
+        args = [str(self.root / "launcher.sh"), "--non-interactive"]
+        values = dict(self.values)
+
+        def add_flag(flag: str, key: str) -> None:
+            value = values.get(key, "")
+            if value != "":
+                args.extend([flag, str(value)])
+
+        add_flag("--model-dir", "MODEL_DIR")
+        if self.profile:
+            args.extend(["--profile", self.profile])
+        add_flag("--served-name", "SERVED_NAME")
+        add_flag("--mode", "MODE")
+        add_flag("--gpu-devices", "GPU_DEVICES")
+        add_flag("--tp-size", "TP_SIZE")
+        add_flag("--pp-size", "PP_SIZE")
+        if self.supports_dp():
+            add_flag("--dp-size", "DP_SIZE")
+        add_flag("--port", "PORT")
+        add_flag("--service-scope", "SERVICE_SCOPE")
+        add_flag("--start-timeout", "START_TIMEOUT")
+
+        pass_keys: set[str] = set()
+        for key in self.explicit:
+            if key in BASIC_FLAG_KEYS or key in PATH_KEYS or key in META_KEYS:
+                continue
+            pass_keys.add(key)
+        for key in PROFILE_KEYS:
+            if key in values and self.base.get(key) != values.get(key) and key not in BASIC_FLAG_KEYS:
+                pass_keys.add(key)
+        for key, value in values.items():
+            if key in PROFILE_KEYS or key in BASIC_FLAG_KEYS or key in PATH_KEYS or key in META_KEYS:
+                continue
+            if key.startswith("LAST_") or key in {"launcher_state_version", "PROFILE_FILE"}:
+                continue
+            if key in BOOLEAN_KEYS or key in EXTRA_CONFIG_KEYS:
+                pass_keys.add(key)
+        pass_keys.add("DISABLE_LOG_STATS")
+        values["DISABLE_LOG_STATS"] = self.ui_effective("DISABLE_LOG_STATS")
+        # Always pass the model family/quant detected by the browser when no profile
+        # is selected, so manual launches stay consistent with the UI summary.
+        if not self.profile or self.profile not in {p.relative for p in self.profiles}:
+            for key in ("MODEL_FAMILY", "QUANTIZATION"):
+                if values.get(key):
+                    pass_keys.add(key)
+        for key in sorted(pass_keys):
+            value = values.get(key, "")
+            if key == "DISABLE_LOG_STATS":
+                value = self.ui_effective(key)
+            if value == "":
+                if key in self.base:
+                    args.extend(["--set", f"{key}="])
+                continue
+            args.extend(["--set", f"{key}={value}"])
+
+        env = dict(os.environ)
+        # Strip launcher config keys inherited from the shell so only our explicit
+        # choices override the selected profile inside launcher.sh.
+        for key in self.known_keys():
+            env.pop(key, None)
+        env.update(
+            {
+                "LOG_DIR": str(self.log_dir),
+                "STATE_FILE": str(self.state_file),
+                "PROFILE_DIR": str(self.profile_dir),
+                "TEMPLATE_DIR": str(self.template_dir),
+                "RUNTIME_ROOT": str(self.root),
+                "LAUNCHER_UI_LANG": self.ui_state.lang,
+            }
+        )
+        return args, env
+
+
+# ---------------------------------------------------------------------------
+# Service discovery / stop helper
+# ---------------------------------------------------------------------------
+
+
+def find_pid_file(log_dir: Path, name: str | None = None, state: dict[str, str] | None = None) -> Path | None:
+    if state:
+        last = state.get("LAST_PID_FILE", "")
+        if last and Path(last).is_file():
+            if not name:
+                return Path(last)
+    if name:
+        candidate = log_dir / f"vllm-{name}.pid"
+        if candidate.is_file():
+            return candidate
+    if log_dir.is_dir():
+        pid_files = sorted(log_dir.glob("*.pid"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if pid_files:
+            return pid_files[0]
+    return None
+
+
+def stop_service_sync(
+    root: Path,
+    log_dir: Path,
+    state_file: Path,
+    pid_file: Path | None,
+    *,
+    timeout: float = 40.0,
+) -> tuple[bool, str]:
+    if pid_file is None or not pid_file.is_file():
+        return False, "no running service"
+    launcher = root / "launcher.sh"
+    script = (
+        'source "$1" >/dev/null 2>&1 || exit 1\n'
+        'apply_launcher_path_defaults >/dev/null 2>&1 || true\n'
+        'stop_pid_file "$2"\n'
+    )
+    env = dict(os.environ)
+    env["LOG_DIR"] = str(log_dir)
+    env["STATE_FILE"] = str(state_file)
+    env["PROFILE_DIR"] = str(root / "profiles")
+    env["RUNTIME_ROOT"] = str(root)
+    try:
+        result = subprocess.run(
+            ["bash", "-c", script, "launcher-stop", str(launcher), str(pid_file)],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            start_new_session=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    output = (result.stdout + "\n" + result.stderr).strip()
+    if result.returncode != 0:
+        return False, output or f"stop failed (rc={result.returncode})"
+    # Clear LAST_* fields from state after a successful stop.
+    try:
+        state = parse_shell_state(state_file.read_text(encoding="utf-8", errors="replace"))
+        state_file_text = state_file.read_text(encoding="utf-8", errors="replace")
+        order = [
+            line.split("=", 1)[0].strip()
+            for line in state_file_text.splitlines()
+            if "=" in line and not line.lstrip().startswith("#")
+        ]
+        for key in ("LAST_PID_FILE", "LAST_LOG_FILE", "LAST_API_LOCAL", "LAST_API_LAN", "LAST_SMOKE_OUTPUT"):
+            state[key] = ""
+        state_file.write_text(dump_shell_state(state, order), encoding="utf-8")
+    except OSError:
+        pass
+    return True, output
+
+
+# ---------------------------------------------------------------------------
+# Chat protocol + message parsing
+# ---------------------------------------------------------------------------
+
+THINK_RE = re.compile(r"<think>(.*?)(?:</think>|$)", re.IGNORECASE | re.DOTALL)
+HTML_DOC_RE = re.compile(r"^\s*<(?P<tag>!doctype|html|head|body)\b", re.IGNORECASE)
+HTML_LINE_RE = re.compile(
+    r"^\s*</?(?P<tag>!doctype|html|head|body|div|span|p|a|img|br|hr|script|style|"
+    r"section|article|header|footer|main|nav|table|thead|tbody|tr|td|th|ul|ol|li|"
+    r"form|input|button|label|select|option|textarea|h[1-6]|svg|canvas|template|"
+    r"meta|link|video|audio|source|pre|code|blockquote|iframe|details|summary)"
+    r"(?=[\s/>]|$)",
+    re.IGNORECASE,
+)
+HTML_SPECIAL_RE = re.compile(r"^\s*<(script|style)\b", re.IGNORECASE)
+INLINE_MD_RE = re.compile(
+    r"(\*\*.+?\*\*|__.+?__|`[^`]+`|\[[^\]]+\]\([^)]+\)|\*[^*\s][^*]*\*)"
+)
+
+
+@dataclass
+class ChatMessage:
+    role: str
+    text: str = ""
+    reasoning: str = ""
+    created_at: float = field(default_factory=time.time)
+    first_token_at: float | None = None
+    finished_at: float | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    finish_reason: str | None = None
+    error: str | None = None
+    cancelled: bool = False
+    chunks: int = 0
+    version: int = 0
+
+    def append_delta(self, content: str = "", reasoning: str = "") -> None:
+        if content:
+            self.text += content
+            self.chunks += 1
+        if reasoning:
+            self.reasoning += reasoning
+        self.version += 1
+
+    @property
+    def partial(self) -> bool:
+        return self.finished_at is None and self.error is None and not self.cancelled
+
+
+@dataclass
+class ContentBlock:
+    kind: str  # text / thought / code / html
+    content: str
+    lang: str = ""
+    key: str = ""
+
+
+def _add_block(blocks: list[ContentBlock], msg_index: int, kind: str, content: str, lang: str = "") -> None:
+    if kind != "text" and not content.strip():
+        return
+    if kind == "text" and not content.strip():
+        return
+    key = f"m{msg_index}:{kind}:{len(blocks)}"
+    blocks.append(ContentBlock(kind=kind, content=content, lang=lang, key=key))
+
+
+def _looks_html_block(lines: list[str], index: int) -> int:
+    """Return number of lines starting at index that form an HTML block, or 0."""
+    line = lines[index]
+    stripped = line.strip()
+    if not stripped:
+        return 0
+    doc = HTML_DOC_RE.match(stripped)
+    if doc:
+        tag = doc.group("tag").lower()
+        end_tag = "</html>" if tag in {"html", "!doctype"} else {
+            "head": "</head>",
+            "body": "</body>",
+        }.get(tag, "</html>")
+        count = 0
+        for offset in range(index, len(lines)):
+            count += 1
+            if end_tag in lines[offset].lower():
+                return count
+        return len(lines) - index
+    special = HTML_SPECIAL_RE.match(stripped)
+    if special:
+        tag = special.group(1).lower()
+        end_tag = f"</{tag}>"
+        count = 0
+        for offset in range(index, len(lines)):
+            count += 1
+            if end_tag in lines[offset].lower():
+                return count
+        return len(lines) - index
+    if not HTML_LINE_RE.match(stripped):
+        return 0
+    count = 0
+    offset = index
+    saw_close_or_pair = False
+    while offset < len(lines):
+        current = lines[offset]
+        stripped_current = current.strip()
+        if not stripped_current:
+            # Include a blank line only if an HTML line follows.
+            look = offset + 1
+            while look < len(lines) and not lines[look].strip():
+                look += 1
+            if look < len(lines) and HTML_LINE_RE.match(lines[look].strip()):
+                count += 1
+                offset += 1
+                continue
+            break
+        if HTML_LINE_RE.match(stripped_current) or current.startswith((" ", "\t")) or (count and re.search(r"</[A-Za-z0-9]+\s*>", current)):
+            if "</" in stripped_current or count:
+                saw_close_or_pair = True
+            count += 1
+            offset += 1
+            continue
+        break
+    if count >= 2 or saw_close_or_pair:
+        return count
+    return 0
+
+
+def _parse_body_pieces(body: str, msg_index: int, blocks: list[ContentBlock]) -> None:
+    lines = body.splitlines()
+    text_buf: list[str] = []
+
+    def flush_text() -> None:
+        if text_buf:
+            _add_block(blocks, msg_index, "text", "\n".join(text_buf).strip("\n"))
+            text_buf.clear()
+
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            flush_text()
+            lang = stripped[3:].strip()
+            index += 1
+            code_lines: list[str] = []
+            while index < len(lines) and not lines[index].strip().startswith("```"):
+                code_lines.append(lines[index])
+                index += 1
+            if index < len(lines):
+                index += 1
+            _add_block(blocks, msg_index, "code", "\n".join(code_lines), lang)
+            continue
+        html_len = _looks_html_block(lines, index)
+        if html_len >= 2:
+            flush_text()
+            html_lines = lines[index : index + html_len]
+            _add_block(blocks, msg_index, "html", "\n".join(html_lines))
+            index += html_len
+            continue
+        text_buf.append(line)
+        index += 1
+    flush_text()
+
+
+def parse_message_blocks(message: ChatMessage, msg_index: int) -> list[ContentBlock]:
+    blocks: list[ContentBlock] = []
+    if message.reasoning.strip():
+        _add_block(blocks, msg_index, "thought", message.reasoning)
+    body = message.text
+    pos = 0
+    for match in THINK_RE.finditer(body):
+        before = body[pos : match.start()]
+        if before.strip():
+            _parse_body_pieces(before, msg_index, blocks)
+        thought = match.group(1)
+        if thought.strip():
+            _add_block(blocks, msg_index, "thought", thought)
+        pos = match.end()
+    rest = body[pos:]
+    if rest.strip():
+        _parse_body_pieces(rest, msg_index, blocks)
+    if not blocks and (message.text or message.reasoning):
+        _add_block(blocks, msg_index, "text", message.text)
+    return blocks
+
+
+# ---------------------------------------------------------------------------
+# Markdown-lite / block rendering to styled lines
+# ---------------------------------------------------------------------------
+
+
+def parse_inline_markdown(text: str, base: Style, theme: Theme, code_style: Style) -> list[Segment]:
+    segments: list[Segment] = []
+    position = 0
+    for match in INLINE_MD_RE.finditer(text):
+        if match.start() > position:
+            segments.append((text[position : match.start()], base))
+        token = match.group(0)
+        if token.startswith("**") and token.endswith("**") and len(token) >= 4:
+            segments.append((token[2:-2], base.replace(bold=True)))
+        elif token.startswith("__") and token.endswith("__") and len(token) >= 4:
+            segments.append((token[2:-2], base.replace(bold=True)))
+        elif token.startswith("`") and token.endswith("`") and len(token) >= 2:
+            segments.append((token[1:-1], code_style))
+        elif token.startswith("[") and "](" in token and token.endswith(")"):
+            label, url = token[1:-1].split("](", 1)
+            segments.append((label, base.replace(fg=theme.accent_text, underline=True)))
+            if url and url != label:
+                segments.append((f" ({url})", base.replace(fg=theme.muted)))
+        elif token.startswith("*") and token.endswith("*") and len(token) >= 2:
+            segments.append((token[1:-1], base.replace(italic=True)))
+        else:
+            segments.append((token, base))
+        position = match.end()
+    if position < len(text):
+        segments.append((text[position:], base))
+    return segments
+
+
+def render_markdown_text(
+    text: str,
+    width: int,
+    theme: Theme,
+    *,
+    base_bg: str,
+    glyphs_unicode: bool = True,
+) -> list[Line]:
+    """Render simple Markdown (headings, lists, quotes, bold/code/links)."""
+    if width <= 0:
+        return []
+    out: list[Line] = []
+    base = Style(fg=theme.ink, bg=base_bg)
+    code_style = Style(fg=theme.code, bg=theme.panel_alt, italic=False)
+    muted = Style(fg=theme.muted, bg=base_bg)
+    bullet = "•" if glyphs_unicode else "*"
+    for line in text.splitlines() or [""]:
+        stripped = line.strip()
+        if not stripped:
+            out.append([])
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if heading:
+            level = len(heading.group(1))
+            color = theme.accent_text if level <= 2 else theme.ink_soft
+            segments = parse_inline_markdown(heading.group(2), base.replace(fg=color, bold=True), theme, code_style)
+            out.extend(wrap_segments(segments, width))
+            continue
+        if re.match(r"^\s*([-*_])(\s*\1){2,}\s*$", line):
+            out.append([("─" * width if glyphs_unicode else "-" * width, Style(fg=theme.edge, bg=base_bg))])
+            continue
+        quote = re.match(r"^\s*>\s?(.*)$", line)
+        if quote:
+            quote_segments = [("│ " if glyphs_unicode else "| ", Style(fg=theme.accent, bg=base_bg))]
+            quote_segments.extend(parse_inline_markdown(quote.group(1), muted.replace(italic=True), theme, code_style))
+            out.extend(wrap_segments(quote_segments, width, prefix=[("│ " if glyphs_unicode else "| ", Style(fg=theme.accent, bg=base_bg))]))
+            continue
+        list_item = re.match(r"^(\s*)([-*+])\s+(.*)$", line)
+        if list_item:
+            indent = list_item.group(1).replace("\t", "  ")
+            prefix = f"{indent}{bullet} "
+            segments = parse_inline_markdown(list_item.group(3), base, theme, code_style)
+            cont = " " * display_width(prefix)
+            out.extend(wrap_segments(segments, width, first_prefix=[(prefix, Style(fg=theme.accent2, bg=base_bg))], prefix=[(cont, base)]))
+            continue
+        numbered = re.match(r"^(\s*)(\d+)[.)]\s+(.*)$", line)
+        if numbered:
+            indent = numbered.group(1).replace("\t", "  ")
+            prefix = f"{indent}{numbered.group(2)}. "
+            segments = parse_inline_markdown(numbered.group(3), base, theme, code_style)
+            cont = " " * display_width(prefix)
+            out.extend(wrap_segments(segments, width, first_prefix=[(prefix, Style(fg=theme.accent2, bg=base_bg))], prefix=[(cont, base)]))
+            continue
+        segments = parse_inline_markdown(line, base, theme, code_style)
+        out.extend(wrap_segments(segments, width))
+    return out
+
+
+@dataclass
+class RenderLine:
+    line: Line
+    bg: str
+    action: str | None = None
+    meta: str = ""
+
+
+def _format_bytes(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / 1024 / 1024:.1f} MB"
+
+
+def render_message(
+    message: ChatMessage,
+    msg_index: int,
+    width: int,
+    theme: Theme,
+    *,
+    lang: str,
+    expanded: set[str],
+    thought_preview_lines: int = 4,
+    now: float = 0.0,
+    spinner: str = "⠋",
+    glyphs_unicode: bool = True,
+    is_last: bool = False,
+) -> list[RenderLine]:
+    """Render one chat message into styled scrollable lines."""
+    if width <= 2:
+        return []
+    t = lambda key, **kw: translate(lang, key, **kw)
+    blocks = parse_message_blocks(message, msg_index)
+    lines: list[RenderLine] = []
+    is_user = message.role == "user"
+    bg = theme.user_bubble if is_user else theme.assistant_bubble
+    base = Style(fg=theme.ink, bg=bg)
+    role_color = theme.accent2 if is_user else theme.accent_text
+    role_label = t("chat_user") if is_user else t("chat_assistant")
+    timestamp = time.strftime("%H:%M:%S", time.localtime(message.created_at))
+
+    # Role header
+    header: Line = [
+        ("▌ " if glyphs_unicode else "| ", Style(fg=role_color, bg=bg, bold=True)),
+        (role_label, Style(fg=role_color, bg=bg, bold=True)),
+    ]
+    if is_user or width >= 46:
+        header.append((f"  {timestamp}", Style(fg=theme.faint, bg=bg)))
+    stats: list[str] = []
+    if not is_user:
+        if message.prompt_tokens or message.completion_tokens or message.chunks:
+            tokens = message.completion_tokens if message.completion_tokens is not None else message.chunks
+            stats.append(t("chat_tokens", count=tokens))
+        if message.first_token_at is not None and message.created_at:
+            elapsed = (message.finished_at or now or time.time()) - message.created_at
+            stats.append(t("chat_time", seconds=max(0.0, elapsed)))
+        if message.partial:
+            phase = t("chat_streaming") if message.first_token_at else t("chat_prefilling")
+            stats.append(f"{spinner} {phase}")
+        elif message.cancelled:
+            stats.append(t("chat_cancelled"))
+        elif message.finish_reason:
+            stats.append(t("chat_done"))
+    if stats:
+        header.append((f"  {' · '.join(stats)}", Style(fg=theme.muted, bg=bg)))
+    lines.append(RenderLine(header, bg))
+
+    content_width = max(8, width - 4)
+    indent = "  "
+
+    if is_user:
+        if message.text:
+            for raw_line in render_markdown_text(message.text, content_width, theme, base_bg=bg, glyphs_unicode=glyphs_unicode):
+                l = [(indent, base)] + raw_line
+                l[0] = (indent, base)
+                lines.append(RenderLine(l, bg))
+        return lines
+
+    if message.error:
+        err_line: Line = [
+            (indent + "✖ " if glyphs_unicode else indent + "x ", Style(fg=theme.danger, bg=bg, bold=True)),
+            (message.error, Style(fg=theme.danger, bg=bg)),
+        ]
+        lines.append(RenderLine(err_line, bg))
+
+    if not blocks and message.partial:
+        phase = t("chat_waiting_first") if message.first_token_at is None else t("chat_streaming")
+        lines.append(RenderLine([(indent + f"{spinner} {phase}", Style(fg=theme.muted, bg=bg, italic=True))], bg))
+        return lines
+
+    for block in blocks:
+        expanded_now = block.key in expanded
+        if block.kind == "thought":
+            count = len(block.content.splitlines()) or 1
+            title_text = t("chat_thinking_stream") if (message.partial and block is blocks[-1]) else t("chat_thinking")
+            marker = "▾" if expanded_now else "▸"
+            if not glyphs_unicode:
+                marker = "v" if expanded_now else ">"
+            header_line: Line = [
+                (indent, base),
+                (f"{marker} ", Style(fg=theme.thought, bg=bg, bold=True)),
+                (title_text, Style(fg=theme.thought, bg=bg, bold=True)),
+                (f" · {t('chat_thought_lines', count=count)}", Style(fg=theme.muted, bg=bg)),
+                (f" · {t('chat_thought_collapsed') if not expanded_now else t('chat_collapse')}", Style(fg=theme.faint, bg=bg)),
+            ]
+            lines.append(RenderLine(header_line, bg, action=block.key))
+            thought_style = Style(fg=theme.muted, bg=bg, italic=True)
+            raw_lines = block.content.splitlines()
+            if expanded_now:
+                visible = raw_lines
+                for raw in visible:
+                    wrapped = wrap_segments([(raw, thought_style)], content_width - 2) or [[]]
+                    for wline in wrapped:
+                        lines.append(RenderLine([(indent + "│ ", Style(fg=theme.thought, bg=bg)), *wline], bg, action=block.key))
+            else:
+                preview = raw_lines[: max(1, thought_preview_lines)]
+                for raw in preview:
+                    clipped = clip_text(raw, content_width - 4, ellipsis="…" if glyphs_unicode else "...")
+                    lines.append(RenderLine([(indent + "│ ", Style(fg=theme.thought, bg=bg)), (clipped, thought_style)], bg, action=block.key))
+                remaining = len(raw_lines) - len(preview)
+                if remaining > 0:
+                    more = t("chat_thought_more", count=remaining)
+                    lines.append(RenderLine([(indent + "  ", base), (more, Style(fg=theme.faint, bg=bg))], bg, action=block.key))
+            continue
+        if block.kind in {"code", "html"}:
+            content_lines = block.content.splitlines()
+            count = len(content_lines)
+            size = _format_bytes(len(block.content.encode("utf-8")))
+            label = "HTML" if block.kind == "html" else (block.lang or "CODE").upper()
+            marker = "▾" if expanded_now else "▸"
+            if not glyphs_unicode:
+                marker = "v" if expanded_now else ">"
+            color = theme.code if block.kind == "code" else theme.warn
+            header_line: Line = [
+                (indent, base),
+                (f"{marker} ", Style(fg=color, bg=bg, bold=True)),
+                (label, Style(fg=color, bg=bg, bold=True)),
+                (f" · {t('chat_code_lines', count=count)} · {size}", Style(fg=theme.muted, bg=bg)),
+                (f" · {t('chat_thought_collapsed') if not expanded_now else t('chat_collapse')}", Style(fg=theme.faint, bg=bg)),
+            ]
+            lines.append(RenderLine(header_line, bg, action=block.key))
+            code_style = Style(fg=theme.ink_soft, bg=theme.panel_alt)
+            if expanded_now:
+                for raw in content_lines:
+                    wrapped = wrap_segments([(raw, code_style)], content_width - 4) or [[]]
+                    for wline in wrapped:
+                        lines.append(RenderLine([(indent + "│ ", Style(fg=color, bg=bg)), *wline], bg, action=block.key))
+                if not content_lines:
+                    lines.append(RenderLine([(indent + "│ ", Style(fg=color, bg=bg)), ("(empty)", Style(fg=theme.faint, bg=theme.panel_alt))], bg))
+            else:
+                preview = content_lines[:2]
+                for raw in preview:
+                    clipped = clip_text(raw.strip(), content_width - 8, ellipsis="…" if glyphs_unicode else "...")
+                    lines.append(RenderLine([(indent + "│ ", Style(fg=color, bg=bg)), (" " + clipped, code_style)], bg, action=block.key))
+                remaining = count - len(preview)
+                more = t("chat_code_more", count=remaining) if remaining > 0 else t("chat_thought_collapsed")
+                lines.append(RenderLine([(indent + "  ", base), (more, Style(fg=theme.faint, bg=bg))], bg, action=block.key))
+            continue
+        # regular markdown text
+        for md_line in render_markdown_text(block.content, content_width, theme, base_bg=bg, glyphs_unicode=glyphs_unicode):
+            l = [(indent, base)] + md_line
+            lines.append(RenderLine(l, bg))
+    if message.partial and not message.text and not message.reasoning:
+        lines.append(RenderLine([(indent + f"{spinner} {t('chat_waiting_first')}", Style(fg=theme.muted, bg=bg, italic=True))], bg))
+    return lines
+
+
+@dataclass
+class ChatSlot:
+    index: int
+    input_text: str = ""
+    messages: list[ChatMessage] = field(default_factory=list)
+    status: str = "idle"
+    streaming: bool = False
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    connection: Any = None
+    thread: threading.Thread | None = None
+    events: Any = field(default_factory=lambda: __import__("queue").Queue())
+    started_at: float | None = None
+    first_token_at: float | None = None
+    finished_at: float | None = None
+    chunks: int = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    decode_rate: float = 0.0
+    display_decode: float = 0.0
+    last_token_at: float = 0.0
+    token_times: deque[float] = field(default_factory=deque)
+    ttft: float | None = None
+    prefill_rate: float | None = None
+    scroll_top: int = 0
+    auto_scroll: bool = True
+    expanded_blocks: set[str] = field(default_factory=set)
+    fold_rev: int = 0
+    render_cache: dict[int, tuple[Any, list[RenderLine]]] = field(default_factory=dict)
+    focus_message: int | None = None
+
+    def message_payload(self) -> list[dict[str, str]]:
+        payload: list[dict[str, str]] = []
+        for message in self.messages:
+            if message.role == "user":
+                payload.append({"role": "user", "content": message.text})
+            elif message.role == "assistant" and message.text and not message.error and not message.cancelled:
+                payload.append({"role": "assistant", "content": message.text})
+        return payload
+
+    def reset_stats(self) -> None:
+        self.started_at = None
+        self.first_token_at = None
+        self.finished_at = None
+        self.chunks = 0
+        self.prompt_tokens = None
+        self.completion_tokens = None
+        self.decode_rate = 0.0
+        self.last_token_at = 0.0
+        self.token_times.clear()
+        self.ttft = None
+        self.prefill_rate = None
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+        conn = self.connection
+        if conn is not None:
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+        self.status = "cancelling"
+
+    @property
+    def active(self) -> bool:
+        return bool(self.streaming)
+
+    def active_speed(self) -> float:
+        if self.streaming:
+            return self.decode_rate
+        if self.finished_at and self.first_token_at and self.completion_tokens:
+            span = self.finished_at - self.first_token_at
+            if span > 0.05:
+                return self.completion_tokens / span
+        return self.display_decode
+
+    def add_tokens(self, count: int, now: float) -> None:
+        if count <= 0:
+            return
+        self.last_token_at = now
+        for _ in range(count):
+            self.token_times.append(now)
+        while self.token_times and now - self.token_times[0] > 2.0:
+            self.token_times.popleft()
+        if len(self.token_times) >= 2:
+            span = max(0.25, min(2.0, now - self.token_times[0]))
+            self.decode_rate = min(9999.0, len(self.token_times) / span)
+        else:
+            self.decode_rate = 0.0
+
+    def ease(self, dt: float) -> None:
+        now = time.monotonic()
+        if self.streaming and now - self.last_token_at > 1.2:
+            self.decode_rate = 0.0
+        factor = 1.0 - __import__("math").exp(-7.0 * max(0.0, dt))
+        self.display_decode += (self.decode_rate - self.display_decode) * factor
+
+    def toggle_block(self, key: str) -> None:
+        if key in self.expanded_blocks:
+            self.expanded_blocks.remove(key)
+        else:
+            self.expanded_blocks.add(key)
+        self.fold_rev += 1
+        self.render_cache.clear()
+
+    def all_block_keys(self) -> list[str]:
+        keys: list[str] = []
+        for msg_index, message in enumerate(self.messages):
+            for block in parse_message_blocks(message, msg_index):
+                if block.kind in {"thought", "code", "html"}:
+                    keys.append(block.key)
+        return keys
+
+    def expand_all(self) -> None:
+        self.expanded_blocks.update(self.all_block_keys())
+        self.fold_rev += 1
+        self.render_cache.clear()
+
+    def collapse_all(self) -> None:
+        self.expanded_blocks.clear()
+        self.fold_rev += 1
+        self.render_cache.clear()
+
+
+def start_chat_stream(
+    slot: ChatSlot,
+    *,
+    host: str,
+    port: int,
+    model: str,
+    payload_messages: list[dict[str, str]],
+    temperature: float = 0.7,
+    max_tokens: int = 0,
+) -> threading.Thread:
+    """Start an OpenAI-compatible streaming request for ``slot``.
+
+    Network I/O runs in a daemon thread and delivers simple events onto
+    ``slot.events``; the UI thread owns all slot/message mutation.
+    """
+    slot.cancel_event.clear()
+    slot.events = __import__("queue").Queue()
+    slot.connection = None
+
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": payload_messages,
+        "stream": True,
+        "temperature": temperature,
+        "stream_options": {"include_usage": True},
+    }
+    if max_tokens > 0:
+        body["max_tokens"] = max_tokens
+    raw_body = json.dumps(body).encode("utf-8")
+
+    def worker() -> None:
+        events = slot.events
+        connection = None
+        try:
+            connection = http.client.HTTPConnection(host, port, timeout=600)
+            slot.connection = connection
+            connection.request(
+                "POST",
+                "/v1/chat/completions",
+                body=raw_body,
+                headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+            )
+            response = connection.getresponse()
+            if response.status >= 400:
+                text = response.read().decode("utf-8", "replace")
+                try:
+                    parsed = json.loads(text)
+                    detail = parsed.get("error", {}).get("message") or parsed.get("message") or text
+                except (ValueError, AttributeError):
+                    detail = text
+                events.put({"type": "error", "message": str(detail)[:800]})
+                return
+            while not slot.cancel_event.is_set():
+                try:
+                    raw = response.readline()
+                except (OSError, socket.timeout) as exc:
+                    if slot.cancel_event.is_set():
+                        break
+                    events.put({"type": "error", "message": str(exc)})
+                    return
+                if not raw:
+                    break
+                line = raw.decode("utf-8", "replace").strip()
+                if not line or line.startswith(":"):
+                    continue
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                except ValueError:
+                    continue
+                usage = obj.get("usage")
+                choices = obj.get("choices") or []
+                if choices:
+                    choice = choices[0]
+                    delta = choice.get("delta") or {}
+                    content = delta.get("content") or ""
+                    reasoning = (
+                        delta.get("reasoning_content")
+                        or delta.get("reasoning")
+                        or ""
+                    )
+                    finish = choice.get("finish_reason")
+                    if content or reasoning or finish or usage:
+                        events.put(
+                            {
+                                "type": "delta",
+                                "content": content,
+                                "reasoning": reasoning,
+                                "finish": finish,
+                                "usage": usage,
+                            }
+                        )
+                elif usage:
+                    events.put({"type": "delta", "content": "", "reasoning": "", "finish": None, "usage": usage})
+            events.put({"type": "done", "cancelled": slot.cancel_event.is_set()})
+        except Exception as exc:  # noqa: BLE001 - network errors must be shown in the UI
+            if slot.cancel_event.is_set():
+                events.put({"type": "done", "cancelled": True})
+            else:
+                events.put({"type": "error", "message": str(exc)[:800]})
+        finally:
+            if connection is not None:
+                try:
+                    connection.close()
+                except OSError:
+                    pass
+            if slot.connection is connection:
+                slot.connection = None
+
+    thread = threading.Thread(target=worker, name=f"launcher-chat-{slot.index}", daemon=True)
+    slot.thread = thread
+    slot.streaming = True
+    slot.status = "connecting"
+    slot.started_at = time.time()
+    slot.finished_at = None
+    slot.first_token_at = None
+    slot.reset_stats()
+    slot.started_at = time.time()
+    thread.start()
+    return thread

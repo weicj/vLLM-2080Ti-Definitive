@@ -262,11 +262,17 @@ Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 
 ./launcher.sh
 ```
 
-[启动器使用说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md) · [CLI 监控台](docs/launcher-monitor.zh-CN.md)
+交互式 TTY 启动现在默认进入支持鼠标的中英双语 **Launcher 控制台**：模型与路线
+Profile 浏览器、DP/TP/PP 拓扑选择、实时监控和多并发对话窗口。控制台默认以实时指标
+（`DISABLE_LOG_STATS=0`）启动服务，保证速度显示可用；如需与已验证基准路线保持
+一致，可在“外观”中关闭。数字经典菜单使用 `./launcher.sh --classic`，脚本中强制
+进入控制台可用 `./launcher.sh --console`。
 
-![0.2.x launcher.sh 交互式主菜单](docs/assets/launcher-main-menu.png)
+[Launcher 控制台](docs/launcher-console.zh-CN.md) · [经典交互式说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md) · [CLI 监控台](docs/launcher-monitor.zh-CN.md)
 
-在交互菜单按 `M`，或运行 `./launcher.sh --monitor`，可打开只读 CLI 监控台。
+![0.2.x launcher.sh 经典交互式主菜单](docs/assets/launcher-main-menu.png)
+
+在经典菜单按 `M`，或运行 `./launcher.sh --monitor`，可打开只读 CLI 监控台。
 它显示每条运行中路线实时的 prefill/decode 吞吐、最近几条速度、60 秒
 sparkline、KV/Prefix Cache 与延迟指标。启动服务时使用
 `DISABLE_LOG_STATS=0`（或 `--set DISABLE_LOG_STATS=0`）即可暴露实时指标。

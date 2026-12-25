@@ -111,6 +111,10 @@ python3 tools/launcher_monitor.py --once --plain --width 100 --height 30
 python3 tools/launcher_monitor.py --help
 ```
 
+需要带模型/Profile 浏览器、拓扑选择、多并发对话和内置监控页的全屏交互式入口，
+请使用 [Launcher 控制台](launcher-console.zh-CN.md)；`--monitor` 仍保留为轻量只读
+监控台。
+
 `tools/launcher_monitor.py` 支持 `--log-dir`、`--state-file`、`--interval`、
 `--fps`、`--once`、`--plain`、`--color auto|always|never`、`--width` 和
 `--height`。`--width` 与 `--height` 只作用于快照（`--once` 或非 TTY 输出）。

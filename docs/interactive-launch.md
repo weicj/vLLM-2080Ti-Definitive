@@ -1,8 +1,13 @@
 # Interactive Launcher
 
-Run `./launcher.sh` from the repository root. The menu keeps the current runtime configuration in a local state file and applies profiles as editable presets.
+Run `./launcher.sh` from the repository root. Interactive TTY runs open the
+mouse-aware bilingual [Launcher console](launcher-console.md) by default; the
+console keeps the current runtime configuration in the same local state file
+and applies profiles as editable presets. Use `./launcher.sh --classic` (or
+`LAUNCHER_CLASSIC=1`) to open the classic numbered menu described below, and
+`./launcher.sh --console` to force the console.
 
-## Main menu
+## Classic main menu
 
 1. Choose target model weights and the optional DFlash draft checkpoint.
 2. Apply a profile, select a chat template, and edit runtime parameters.
@@ -46,6 +51,12 @@ Open the monitor without entering the menu:
 
 ```bash
 ./launcher.sh --monitor
+```
+
+Open the full-screen console directly (forwarding arguments after `--console`):
+
+```bash
+./launcher.sh --console --lang zh --page chat
 ```
 
 The monitor reads `/metrics` when the service runs with `DISABLE_LOG_STATS=0`.

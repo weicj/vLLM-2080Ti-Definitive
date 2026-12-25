@@ -1,0 +1,3179 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Full-screen, mouse-aware bilingual Launcher console.
+
+Run interactively with ``--console`` (or ``--tui``) from ``launcher.sh``.
+The console shares the Launcher state/profile files with the classic menu,
+non-interactive CLI and the live monitor, and renders with the same zero-
+dependency terminal UI primitives used by the monitor.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import launcher_ui as ui  # noqa: E402
+import launcher_console_data as data  # noqa: E402
+from launcher_monitor import MonitorController  # noqa: E402
+
+try:  # pragma: no cover - only exists when the full console is installed
+    from launcher_console_pages import RenderMixin
+except ImportError:  # pragma: no cover
+    class RenderMixin:  # type: ignore[no-redef]
+        pass
+
+
+HOME_ACTION_LABELS = {
+    "start": "start",
+    "replace": "restart",
+    "stop": "stop",
+    "restart": "restart",
+    "chat": "open_chat",
+    "monitor": "open_monitor",
+}
+
+UI_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
+    data.FieldSpec("__ui_language__", "field_language", "appearance", "choice", ("en", "zh")),
+    data.FieldSpec("__ui_theme__", "field_theme", "appearance", "choice", tuple(ui.THEME_ORDER)),
+    data.FieldSpec("__ui_thought_lines__", "field_thought_lines", "appearance", "int"),
+    data.FieldSpec("__ui_auto_match__", "field_auto_match", "appearance", "toggle"),
+    data.FieldSpec("__ui_auto_chat__", "field_auto_chat", "appearance", "toggle"),
+    data.FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "appearance", "toggle"),
+)
+
+
+@dataclass
+class BrowserState:
+    cwd: Path
+    mode: str = "target"
+    all_entries: list[Path] = field(default_factory=list)
+    entries: list[Path] = field(default_factory=list)
+    selected: int = 0
+    scroll: int = 0
+    filter: ui.TextBuffer = field(default_factory=ui.TextBuffer)
+    filter_focus: bool = False
+    error: str = ""
+
+
+class ConsoleApp(RenderMixin):
+    def __init__(
+        self,
+        *,
+        root: Path,
+        log_dir: Path,
+        state_file: Path,
+        profile_dir: Path,
+        template_dir: Path,
+        ui_state_path: Path,
+        lang: str = "auto",
+        theme: str = "",
+        color_mode: str = "auto",
+        page: str = "home",
+        fps: float = 15.0,
+        snapshot: bool = False,
+    ):
+        self.root = root.resolve()
+        self.log_dir = log_dir
+        self.state_file = state_file
+        self.profile_dir = profile_dir
+        self.template_dir = template_dir
+        self.ui_state_path = ui_state_path
+        self.color_mode = color_mode
+        self.fps = max(2.0, min(60.0, fps))
+        self.snapshot = snapshot
+
+        self.ui_state = data.UiState.load(ui_state_path)
+        det_lang = data.detect_default_lang()
+        if lang in {"en", "zh"}:
+            self.ui_state.lang = lang
+        elif lang == "auto":
+            # Persisted UI choice wins if the file already exists; otherwise
+            # follow the environment locale.
+            if not ui_state_path.is_file() and os.environ.get("LAUNCHER_UI_LANG") is None:
+                self.ui_state.lang = det_lang
+            elif os.environ.get("LAUNCHER_UI_LANG") in {"en", "zh"}:
+                self.ui_state.lang = os.environ["LAUNCHER_UI_LANG"]
+        if theme:
+            self.ui_state.theme = theme
+        self.lang = "zh" if self.ui_state.lang.startswith("zh") else "en"
+        self.theme_name = self.ui_state.theme if self.ui_state.theme in ui.THEMES else "aurora"
+        self.theme = ui.get_theme(self.theme_name)
+        self.glyphs = ui.choose_glyphs()
+
+        self.config = data.LauncherConfig(
+            root=self.root,
+            log_dir=log_dir,
+            state_file=state_file,
+            profile_dir=profile_dir,
+            template_dir=template_dir,
+            ui_state=self.ui_state,
+        )
+        self.controller = MonitorController(log_dir, state_file, interval=0.5)
+        self._frame_views: list[Any] = []
+        self.selected_route_name: str | None = None
+        self.monitor_frozen = False
+        self.monitor_scroll = 0
+
+        self.page = page if page in self.page_order() else "home"
+        self.help_open = False
+        self.help_scroll = 0
+        self.modal: dict[str, Any] | None = None
+        self.toasts: list[dict[str, Any]] = []
+        self.t = 0.0
+        self.spinner = self.glyphs.spinner[0]
+        self.should_quit = False
+        self.last_canvas: ui.Canvas | None = None
+        self.last_geometry: dict[str, Any] = {}
+        self.last_click_at = 0.0
+        self.last_click_action: object = None
+        self.last_click_xy = (-1, -1)
+        self.pending_click_action: object = None
+
+        self._summary_cache: dict[str, tuple[float, data.ModelSummary]] = {}
+        self._brief_cache: dict[str, tuple[float, tuple[bool, str, str, int]]] = {}
+        self._launch_lock = threading.Lock()
+        self._launch_handled = True
+        self._stop_lock = threading.Lock()
+        self._stop_handled = True
+        self.launch_info: dict[str, Any] = {
+            "running": False,
+            "done": False,
+            "rc": None,
+            "lines": deque(maxlen=600),
+            "started": 0.0,
+            "hidden": False,
+        }
+        self.stop_info: dict[str, Any] = {
+            "running": False,
+            "done": False,
+            "ok": False,
+            "message": "",
+            "callback": None,
+        }
+
+        # Page state
+        self.browsers: dict[str, BrowserState] = {}
+        self.models_mode = "target"
+        self.models_return_page: str | None = None
+        self.profile_selected_path: str | None = None
+        self.profile_scroll = 0
+        self.profile_filter = ui.TextBuffer()
+        self.profile_filter_focus = False
+        self.profile_preview_scroll = 0
+        self.profile_match_only = True
+        self.settings_cat = 0
+        self.settings_field = 0
+        self.settings_scroll = 0
+        self.gpus: list[data.GpuInfo] = []
+        self.selected_gpus: list[int] = []
+        self.topo_message = ""
+        self.topo_recommend_summary = ""
+        self.home_focus = 0
+        self.chat_slots: list[data.ChatSlot] = []
+        self.chat_buffers: list[ui.TextBuffer] = []
+        self.chat_focus = 0
+        self.chat_editing = False
+        self._last_chat_settings = None
+
+        self._init_runtime_state()
+        self.ensure_chat_slots()
+        self._init_browser("target")
+        self._init_browser("draft")
+        self._sync_profile_selection()
+        if self.page == "chat":
+            self.chat_editing = True
+        self.refresh_views_snapshot()
+
+    # -- basic text/UI helpers ------------------------------------------------
+
+    def tr(self, key: str, **kwargs: Any) -> str:
+        return data.translate(self.lang, key, **kwargs)
+
+    @staticmethod
+    def page_order() -> list[str]:
+        return ["home", "models", "profiles", "topology", "settings", "monitor", "chat"]
+
+    def toast(self, text: str, kind: str = "info", ttl: float = 3.6) -> None:
+        now = time.monotonic()
+        self.toasts = [item for item in self.toasts if item["expires"] > now]
+        self.toasts.append({"text": text, "kind": kind, "expires": now + ttl, "created": now})
+        self.toasts = self.toasts[-3:]
+
+    def switch_page(self, page: str) -> None:
+        if page not in self.page_order():
+            return
+        self.page = page
+        self.help_open = False
+        if page == "chat":
+            self.ensure_chat_slots()
+            self.chat_editing = True
+            self._focus_chat_input(self.chat_focus)
+        elif page == "models":
+            self._init_browser(self.models_mode)
+        elif page == "profiles":
+            self._sync_profile_selection()
+        elif page == "settings":
+            self._clamp_settings()
+        elif page == "monitor":
+            self.monitor_scroll = 0
+
+    def toggle_lang(self) -> None:
+        self.lang = "zh" if self.lang == "en" else "en"
+        self.ui_state.lang = self.lang
+        self.ui_state.save()
+        self.toast(self.tr("language_switched"), "ok")
+
+    def cycle_theme(self) -> None:
+        order = ui.THEME_ORDER
+        try:
+            index = order.index(self.theme_name)
+        except ValueError:
+            index = 0
+        self.theme_name = order[(index + 1) % len(order)]
+        self.theme = ui.get_theme(self.theme_name)
+        self.ui_state.theme = self.theme_name
+        self.ui_state.save()
+        self.toast(f"{self.tr('theme_switched')}: {self.theme_name}", "ok")
+
+    # -- service / monitor views ---------------------------------------------
+
+    def refresh_views_snapshot(self) -> None:
+        try:
+            self._frame_views = self.controller.views()
+        except Exception:  # noqa: BLE001 - keep UI alive
+            self._frame_views = []
+        views = self._frame_views
+        if self.selected_route_name and not any(v.name == self.selected_route_name for v in views):
+            self.selected_route_name = None
+        if views and not self.selected_route_name:
+            preferred = None
+            state_last = self.config.state_raw.get("LAST_PID_FILE", "")
+            for view in views:
+                if view.pid and state_last and f"vllm-{view.name}.pid" in state_last:
+                    preferred = view
+                    break
+            if preferred is None:
+                for view in views:
+                    if view.status in {"live", "log", "stats-off"}:
+                        preferred = view
+                        break
+            if preferred is None:
+                preferred = views[0]
+            self.selected_route_name = preferred.name
+
+    def views(self) -> list[Any]:
+        return list(self._frame_views)
+
+    def active_route(self) -> Any | None:
+        views = self.views()
+        if not views:
+            return None
+        if self.selected_route_name:
+            for view in views:
+                if view.name == self.selected_route_name:
+                    return view
+        return views[0]
+
+    def chat_route(self) -> Any | None:
+        views = [v for v in self.views() if v.port or v.api_root]
+        if not views:
+            return None
+        if self.selected_route_name:
+            for view in views:
+                if view.name == self.selected_route_name:
+                    return view
+        for view in views:
+            if view.status in {"live", "log", "stats-off"}:
+                return view
+        return views[0]
+
+    def running_routes(self) -> list[Any]:
+        return self.views()
+
+    def route_status_label(self, route: Any | None) -> tuple[str, str]:
+        if route is None:
+            return self.tr("service_stopped"), self.theme.muted
+        status = getattr(route, "status", "")
+        if status == "live":
+            return self.tr("live"), self.theme.ok
+        if status == "log":
+            return self.tr("log_stream"), self.theme.info
+        if status == "stats-off":
+            return self.tr("metrics_off"), self.theme.warn
+        if status == "starting":
+            return self.tr("connecting"), self.theme.warn
+        if status == "unreachable":
+            return self.tr("unreachable"), self.theme.danger
+        return status or self.tr("service_idle"), self.theme.muted
+
+    def overall_speeds(self) -> tuple[float, float]:
+        prefill = 0.0
+        decode = 0.0
+        for view in self.views():
+            prefill += max(0.0, float(getattr(view, "prefill", 0.0) or 0.0))
+            decode += max(0.0, float(getattr(view, "decode", 0.0) or 0.0))
+        return prefill, decode
+
+    # -- topology -------------------------------------------------------------
+
+    def _init_runtime_state(self) -> None:
+        self.refresh_gpus(save=False, initial=True)
+        self.config.scan_profiles()
+        self.topo_message = ""
+
+    def refresh_gpus(self, *, save: bool = True, initial: bool = False) -> None:
+        existing = data.normalize_device_list(self.config.get("GPU_DEVICES", ""))
+        found = data.query_gpus()
+        if found:
+            self.gpus = found
+            valid_indices = {gpu.index for gpu in found}
+            selected = [idx for idx in existing if idx in valid_indices]
+        else:
+            self.gpus = []
+            valid_indices = set()
+            selected = existing[:]
+        if initial:
+            if not selected and self.gpus:
+                count = len(self.gpus)
+                # Prefer a GPU count hinted by the best matching profile.
+                try:
+                    profiles = self.config.recommended_profiles(count)
+                    for profile in profiles:
+                        match = re.match(r"^(\d+)G", profile.topology_hint)
+                        if match and 1 <= int(match.group(1)) <= count:
+                            count = int(match.group(1))
+                            break
+                except Exception:  # noqa: BLE001
+                    pass
+                selected = [gpu.index for gpu in self.gpus[:count]]
+            elif not selected and not self.gpus:
+                # Keep configured devices visible even without nvidia-smi.
+                selected = existing[:]
+            if self.gpus and selected:
+                by_index = {gpu.index: gpu for gpu in self.gpus}
+                self.selected_gpus = [idx for idx in selected if idx in by_index]
+            else:
+                self.selected_gpus = selected
+                if not self.gpus and selected:
+                    self.gpus = [data.GpuInfo(idx, "GPU") for idx in selected]
+            self.reconcile_topology(save=False, initial=True)
+        else:
+            if not self.gpus and selected:
+                self.gpus = [data.GpuInfo(idx, "GPU") for idx in selected]
+            self.selected_gpus = selected
+            self.reconcile_topology(save=save)
+            self.toast(self.tr("toast_gpus", count=len(self.selected_gpus)), "info")
+
+    def _topology_changed(self) -> None:
+        self.config.save_state()
+
+    def reconcile_topology(self, *, save: bool = True, initial: bool = False) -> None:
+        count = len(self.selected_gpus)
+        supports_dp = self.config.supports_dp()
+        dp = self.config.get_int("DP_SIZE", 1)
+        if not supports_dp:
+            dp = 1
+        if count <= 0:
+            if self.config.get("GPU_DEVICES", "") != "":
+                self.config.values["GPU_DEVICES"] = ""
+                if save:
+                    self._topology_changed()
+            return
+        if dp <= 0 or count % dp != 0:
+            dp = 1
+        tp = self.config.get_int("TP_SIZE", 0)
+        pp = self.config.get_int("PP_SIZE", 0)
+        if initial or tp <= 0 or pp <= 0 or dp * tp * pp != count:
+            per = count // dp
+            tp, pp = per, 1
+        self.config.values["GPU_DEVICES"] = data.format_devices(self.selected_gpus)
+        self.config.values["TP_SIZE"] = str(tp)
+        self.config.values["PP_SIZE"] = str(pp)
+        if supports_dp:
+            self.config.values["DP_SIZE"] = str(dp)
+        else:
+            self.config.values.pop("DP_SIZE", None)
+        self.topo_message = ""
+        if save:
+            self._topology_changed()
+
+    def topology_summary(self) -> str:
+        count = len(self.selected_gpus)
+        if count <= 0:
+            return self.tr("topology_need_gpu")
+        dp = self.config.get_int("DP_SIZE", 1) if self.config.supports_dp() else 1
+        tp = self.config.get_int("TP_SIZE", 0)
+        pp = self.config.get_int("PP_SIZE", 0)
+        if dp <= 0 or tp <= 0 or pp <= 0 or dp * tp * pp != count:
+            return self.tr("topology_invalid")
+        return f"{count} GPU · {data.layout_label(dp, tp, pp)}"
+
+    def topology_valid(self) -> bool:
+        count = len(self.selected_gpus)
+        if count <= 0:
+            return False
+        dp = self.config.get_int("DP_SIZE", 1) if self.config.supports_dp() else 1
+        tp = self.config.get_int("TP_SIZE", 0)
+        pp = self.config.get_int("PP_SIZE", 0)
+        return dp > 0 and tp > 0 and pp > 0 and dp * tp * pp == count
+
+    def toggle_gpu(self, index: int) -> None:
+        if index in self.selected_gpus:
+            self.selected_gpus.remove(index)
+        else:
+            self.selected_gpus.append(index)
+            self.selected_gpus.sort()
+        self.reconcile_topology(save=True)
+        self.topo_recommend_summary = ""
+
+    def set_dp(self, dp: int) -> None:
+        if not self.config.supports_dp():
+            self.toast(self.tr("topology_dp_unsupported"), "warn")
+            return
+        count = len(self.selected_gpus)
+        if count <= 0 or dp <= 0 or count % dp != 0:
+            self.toast(self.tr("topology_invalid"), "warn")
+            return
+        self.config.values["DP_SIZE"] = str(dp)
+        per = count // dp
+        layouts = data.valid_tp_pp_layouts(count, dp)
+        tp = self.config.get_int("TP_SIZE", 0)
+        pp = self.config.get_int("PP_SIZE", 0)
+        if not layouts:
+            self.reconcile_topology(save=True)
+            return
+        if (tp, pp) not in layouts:
+            tp, pp = layouts[0]
+        self.config.values["TP_SIZE"] = str(tp)
+        self.config.values["PP_SIZE"] = str(pp)
+        self.reconcile_topology(save=True)
+        self.topo_recommend_summary = ""
+
+    def cycle_dp(self) -> None:
+        if not self.config.supports_dp():
+            self.toast(self.tr("topology_dp_unsupported"), "warn")
+            return
+        options = data.valid_dp_sizes(len(self.selected_gpus))
+        if not options:
+            return
+        current = self.config.get_int("DP_SIZE", 1)
+        try:
+            index = options.index(current)
+        except ValueError:
+            index = -1
+        self.set_dp(options[(index + 1) % len(options)])
+
+    def set_tp_pp(self, tp: int, pp: int) -> None:
+        count = len(self.selected_gpus)
+        dp = self.config.get_int("DP_SIZE", 1) if self.config.supports_dp() else 1
+        if count <= 0 or (tp, pp) not in data.valid_tp_pp_layouts(count, dp):
+            self.toast(self.tr("topology_invalid"), "warn")
+            return
+        self.config.values["TP_SIZE"] = str(tp)
+        self.config.values["PP_SIZE"] = str(pp)
+        self.reconcile_topology(save=True)
+        self.topo_recommend_summary = ""
+
+    def cycle_tp_pp(self) -> None:
+        count = len(self.selected_gpus)
+        dp = self.config.get_int("DP_SIZE", 1) if self.config.supports_dp() else 1
+        options = data.valid_tp_pp_layouts(count, dp)
+        if not options:
+            return
+        current = (self.config.get_int("TP_SIZE", 0), self.config.get_int("PP_SIZE", 0))
+        try:
+            index = options.index(current)
+        except ValueError:
+            index = -1
+        tp, pp = options[(index + 1) % len(options)]
+        self.set_tp_pp(tp, pp)
+
+    def recommend_topology_order(self) -> None:
+        if not self.selected_gpus:
+            self.toast(self.tr("topology_need_gpu"), "warn")
+            return
+        dp = self.config.get_int("DP_SIZE", 1) if self.config.supports_dp() else 1
+        tp = self.config.get_int("TP_SIZE", 0)
+        pp = self.config.get_int("PP_SIZE", 0)
+        ordered, summary = data.recommend_topology(
+            self.root,
+            self.selected_gpus,
+            tp,
+            pp,
+            dp,
+            self.config.supports_dp(),
+        )
+        if ordered:
+            new_order = data.normalize_device_list(ordered)
+            if set(new_order) == set(self.selected_gpus):
+                self.selected_gpus = new_order
+                self.config.values["GPU_DEVICES"] = data.format_devices(new_order)
+                self.config.save_state()
+                self.topo_recommend_summary = summary
+                self.toast(self.tr("toast_recommendation"), "ok")
+                return
+        self.topo_recommend_summary = summary
+        self.toast(self.tr("toast_recommendation_failed"), "warn")
+
+    def open_manual_gpu_modal(self) -> None:
+        initial = self.config.get("GPU_DEVICES", "") or data.format_devices(self.selected_gpus)
+        self.open_input_modal(
+            self.tr("topology_manual"),
+            "GPU_DEVICES (comma separated)",
+            initial,
+            on_confirm=self._apply_manual_gpu_modal,
+            validator=self._validate_gpu_devices,
+        )
+
+    def _validate_gpu_devices(self, value: str) -> tuple[bool, str]:
+        value = value.strip()
+        if not value:
+            return True, ""
+        if not re.match(r"^\d+(?:\s*,\s*\d+)*$", value):
+            return False, "Example: 0,1,2,3"
+        return True, ",".join(str(x) for x in data.normalize_device_list(value))
+
+    def _apply_manual_gpu_modal(self, value: str) -> None:
+        indices = data.normalize_device_list(value)
+        known = {gpu.index: gpu for gpu in self.gpus}
+        added = [known.get(idx) or data.GpuInfo(idx, "GPU") for idx in indices]
+        extras = [gpu for gpu in self.gpus if gpu.index not in set(indices)]
+        self.gpus = sorted(added + extras, key=lambda gpu: gpu.index)
+        self.selected_gpus = indices
+        self.reconcile_topology(save=True)
+        self.toast(self.tr("topology_applied", layout=self.topology_summary()), "ok")
+
+    # -- model browser --------------------------------------------------------
+
+    def _browser_default_root(self, mode: str) -> tuple[Path, Path | None]:
+        current = self.config.get("SPECULATIVE_MODEL" if mode == "draft" else "MODEL_DIR", "")
+        if current and Path(current).expanduser().is_dir():
+            path = Path(current).expanduser()
+            return path.parent, path
+        history = self.log_dir / f"model-{mode}-history"
+        if history.is_file():
+            try:
+                for line in history.read_text(encoding="utf-8", errors="replace").splitlines():
+                    candidate = line.strip()
+                    if candidate and Path(candidate).expanduser().is_dir():
+                        path = Path(candidate).expanduser()
+                        return path.parent, path
+            except OSError:
+                pass
+        candidates = [
+            Path.home() / "models",
+            self.root / "models",
+            self.root.parent / "models",
+            Path.home() / "workspace" / "models",
+        ]
+        for candidate in candidates:
+            if candidate.is_dir():
+                return candidate, None
+        return Path.home(), None
+
+    def _init_browser(self, mode: str, *, force: bool = False) -> BrowserState:
+        if mode in self.browsers and not force:
+            return self.browsers[mode]
+        root, select = self._browser_default_root(mode)
+        if not root.exists():
+            root = Path.home() if Path.home().exists() else Path("/")
+        state = BrowserState(cwd=root, mode=mode)
+        self.browsers[mode] = state
+        self._refresh_browser(mode)
+        if select is not None:
+            try:
+                index = state.entries.index(select)
+            except ValueError:
+                index = -1
+            if index >= 0:
+                state.selected = index
+        return state
+
+    def browser(self, mode: str | None = None) -> BrowserState:
+        mode = mode or self.models_mode
+        if mode not in self.browsers:
+            return self._init_browser(mode)
+        return self.browsers[mode]
+
+    def _refresh_browser(self, mode: str | None = None) -> None:
+        state = self.browser(mode)
+        directories: list[Path] = []
+        try:
+            if state.cwd.is_dir():
+                with os.scandir(state.cwd) as entries:
+                    for entry in entries:
+                        if entry.name.startswith("."):
+                            continue
+                        try:
+                            if entry.is_dir():
+                                directories.append(Path(entry.path))
+                        except OSError:
+                            continue
+                state.error = ""
+            else:
+                state.error = self.tr("model_scan_failed")
+        except OSError as exc:
+            state.error = f"{self.tr('model_scan_failed')}: {exc}"
+        directories.sort(key=lambda path: path.name.lower())
+        state.all_entries = directories
+        needle = state.filter.text.strip().lower()
+        if needle:
+            state.entries = [path for path in directories if needle in path.name.lower()]
+        else:
+            state.entries = list(directories)
+        if state.entries:
+            state.selected = max(0, min(state.selected, len(state.entries) - 1))
+        else:
+            state.selected = 0
+            state.scroll = 0
+
+    def browser_cd(self, mode: str | None, path: str | Path) -> None:
+        state = self.browser(mode)
+        target = Path(path).expanduser()
+        try:
+            target = target.resolve()
+        except OSError:
+            pass
+        if not target.is_dir():
+            self.toast(self.tr("model_scan_failed"), "warn")
+            return
+        state.cwd = target
+        state.selected = 0
+        state.scroll = 0
+        state.filter.clear()
+        state.filter_focus = False
+        self._refresh_browser(mode)
+
+    def browser_parent(self, mode: str | None = None) -> None:
+        state = self.browser(mode)
+        parent = state.cwd.parent
+        if parent != state.cwd:
+            self.browser_cd(mode, parent)
+
+    def browser_cd_default(self, mode: str | None = None) -> None:
+        state = self.browser(mode)
+        root, _ = self._browser_default_root(mode or state.mode)
+        self.browser_cd(mode, root)
+
+    def browser_model_folder(self, mode: str | None = None) -> Path | None:
+        state = self.browser(mode)
+        if state.entries:
+            selected = _safe_entry(state)
+            if selected is not None:
+                summary = self.model_summary(selected)
+                if summary.looks_like_model:
+                    return selected
+        summary = self.model_summary(state.cwd)
+        if summary.looks_like_model:
+            return state.cwd
+        return None
+
+    def browser_use(self, mode: str | None = None, *, from_selection: bool = True) -> None:
+        mode = mode or self.models_mode
+        state = self.browser(mode)
+        chosen: Path | None = None
+        if from_selection and state.entries:
+            selected = _safe_entry(state)
+            if selected is not None and self.model_summary(selected).looks_like_model:
+                chosen = selected
+        if chosen is None:
+            summary = self.model_summary(state.cwd)
+            if summary.looks_like_model:
+                chosen = state.cwd
+        if chosen is None:
+            self.toast(self.tr("no_models_here"), "warn")
+            return
+        self.use_model_path(str(chosen), draft=(mode == "draft"))
+        if self.models_return_page:
+            target_page = self.models_return_page
+            self.models_return_page = None
+            self.switch_page(target_page)
+
+    def use_model_path(self, path: str, *, draft: bool = False) -> None:
+        self.config.set_model(path, draft=draft)
+        self.config.save_state()
+        self.ui_state.save()
+        state = self.browser("draft" if draft else "target")
+        chosen = Path(path).expanduser()
+        state.cwd = chosen.parent if chosen.parent.is_dir() else chosen
+        state.filter.clear()
+        state.filter_focus = False
+        state.selected = 0
+        self._refresh_browser(state.mode)
+        try:
+            index = state.entries.index(chosen)
+        except ValueError:
+            index = -1
+        if index >= 0:
+            state.selected = index
+        name = chosen.name
+        if draft:
+            self.toast(self.tr("draft_selected", name=name), "ok")
+        else:
+            self.toast(self.tr("model_selected", name=name), "ok")
+            if self.ui_state.auto_match_profile:
+                info = self.config.current_profile_info()
+                if info and info.relative:
+                    self.toast(self.tr("profile_auto_applied", name=info.relative), "info")
+        self._sync_profile_selection()
+        self.ensure_chat_slots()
+
+    def browser_enter_selected(self, mode: str | None = None) -> None:
+        state = self.browser(mode)
+        selected = _safe_entry(state)
+        if selected is None:
+            return
+        summary = self.model_summary(selected)
+        if summary.looks_like_model:
+            self.use_model_path(str(selected), draft=(state.mode == "draft"))
+        else:
+            self.browser_cd(state.mode, selected)
+
+    def browser_recent_dirs(self, mode: str) -> list[Path]:
+        candidates: list[str] = []
+        ui_recent = self.ui_state.recent_draft_dirs if mode == "draft" else self.ui_state.recent_target_dirs
+        candidates.extend(ui_recent)
+        history = self.log_dir / f"model-{mode}-history"
+        if history.is_file():
+            try:
+                candidates.extend(
+                    line.strip()
+                    for line in history.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if line.strip()
+                )
+            except OSError:
+                pass
+        out: list[Path] = []
+        seen: set[str] = set()
+        for item in candidates:
+            path = Path(item).expanduser()
+            if not path.is_dir():
+                continue
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(path)
+        return out[:20]
+
+    def open_recent_dirs_modal(self, mode: str) -> None:
+        dirs = self.browser_recent_dirs(mode)
+        if not dirs:
+            self.toast(self.tr("no_matches"), "info")
+            return
+        items = [(str(path), path.name, str(path)) for path in dirs]
+
+        def choose(value: str) -> None:
+            path = Path(value)
+            state = self.browser(mode)
+            if self.model_summary(path).looks_like_model:
+                self.use_model_path(str(path), draft=(mode == "draft"))
+                if self.models_return_page:
+                    target_page = self.models_return_page
+                    self.models_return_page = None
+                    self.switch_page(target_page)
+            else:
+                self.browser_cd(mode, path)
+
+        self.open_choice_modal(self.tr("recent"), items, choose, subtitle=self.tr("recent"))
+
+    def open_manual_model_modal(self, mode: str) -> None:
+        state = self.browser(mode)
+        initial = self.config.get("SPECULATIVE_MODEL" if mode == "draft" else "MODEL_DIR", "") or str(state.cwd)
+
+        def confirm(value: str) -> None:
+            value = value.strip()
+            if not value:
+                return
+            path = Path(value).expanduser()
+            if not path.is_dir():
+                self.toast(self.tr("model_scan_failed"), "warn")
+                return
+            if self.model_summary(path).looks_like_model:
+                self.use_model_path(str(path), draft=(mode == "draft"))
+            else:
+                self.browser_cd(mode, path)
+
+        self.open_input_modal(self.tr("model_manual"), self.tr("model_path"), initial, confirm)
+
+    def model_summary(self, path: str | Path) -> data.ModelSummary:
+        key = str(path)
+        directory = Path(path)
+        mtime = 0.0
+        try:
+            mtime = directory.stat().st_mtime
+        except OSError:
+            pass
+        cached = self._summary_cache.get(key)
+        if cached and cached[0] == mtime:
+            return cached[1]
+        summary = data.read_model_summary(directory)
+        self._summary_cache[key] = (mtime, summary)
+        return summary
+
+    def model_brief(self, path: Path) -> tuple[bool, str, str, int]:
+        key = str(path)
+        mtime = 0.0
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            pass
+        cached = self._brief_cache.get(key)
+        if cached and cached[0] == mtime:
+            return cached[1]
+        config_file = path / "config.json"
+        has_config = config_file.is_file()
+        family = ""
+        quant = ""
+        gguf = 0
+        if has_config:
+            summary = self.model_summary(path)
+            family = summary.family
+            quant = summary.quant
+            gguf = len(summary.gguf_files)
+        else:
+            try:
+                with os.scandir(path) as entries:
+                    for entry in entries:
+                        if entry.is_file() and entry.name.lower().endswith(".gguf"):
+                            gguf += 1
+            except OSError:
+                pass
+        brief = (has_config, family, quant, gguf)
+        self._brief_cache[key] = (mtime, brief)
+        return brief
+
+    def _browser_text(self, text: str) -> None:
+        state = self.browser()
+        if not state.filter_focus:
+            return
+        state.filter.insert(text)
+        state.selected = 0
+        state.scroll = 0
+        self._refresh_browser(state.mode)
+
+    def _browser_key(self, event: ui.KeyEvent) -> bool:
+        state = self.browser()
+        key = event.key
+        if state.filter_focus:
+            if key == "esc":
+                state.filter_focus = False
+                return True
+            if key == "enter":
+                state.filter_focus = False
+                return True
+            if key == "backspace":
+                state.filter.backspace()
+                state.selected = 0
+                self._refresh_browser(state.mode)
+                return True
+            if key == "delete":
+                state.filter.delete()
+                self._refresh_browser(state.mode)
+                return True
+            if key == "left":
+                state.filter.move_left()
+                return True
+            if key == "right":
+                state.filter.move_right()
+                return True
+            if key == "home":
+                state.filter.home()
+                return True
+            if key == "end":
+                state.filter.end()
+                return True
+            if key == "ctrl-u":
+                state.filter.clear()
+                self._refresh_browser(state.mode)
+                return True
+            if key == "up":
+                self._browser_move(state, -1)
+                return True
+            if key == "down":
+                self._browser_move(state, 1)
+                return True
+            return True
+        if key == "up":
+            self._browser_move(state, -1)
+            return True
+        if key == "down":
+            self._browser_move(state, 1)
+            return True
+        if key == "pgup":
+            self._browser_move(state, -8)
+            return True
+        if key == "pgdn":
+            self._browser_move(state, 8)
+            return True
+        if key == "home":
+            state.selected = 0
+            return True
+        if key == "end":
+            state.selected = max(0, len(state.entries) - 1)
+            return True
+        if key == "enter":
+            self.browser_enter_selected()
+            return True
+        if key in {"backspace", "left"}:
+            if key == "left" or event.mods:
+                self.browser_parent()
+                return True
+            self.browser_parent()
+            return True
+        if key == "right":
+            selected = _safe_entry(state)
+            if selected is not None:
+                self.browser_cd(state.mode, selected)
+            return True
+        if key == "esc":
+            self.models_return_page = None
+            return True
+        return False
+
+    def _browser_move(self, state: BrowserState, delta: int) -> None:
+        if not state.entries:
+            return
+        state.selected = max(0, min(len(state.entries) - 1, state.selected + delta))
+
+    # -- profile browser ------------------------------------------------------
+
+    def profiles_list(self) -> list[data.ProfileInfo]:
+        profiles = list(self.config.profiles)
+        family = self.config.get("MODEL_FAMILY", "")
+        quant = self.config.get("QUANTIZATION", "")
+        gpu_count = len(self.selected_gpus)
+        if not family:
+            model_dir = self.config.get("MODEL_DIR", "")
+            if model_dir and Path(model_dir).is_dir():
+                family = data.detect_model_family(model_dir)
+                quant = quant or data.detect_quantization(model_dir, family)
+        if self.profile_match_only and family:
+            filtered = [p for p in profiles if not p.family or p.family == family]
+            if not filtered:
+                filtered = profiles
+        else:
+            filtered = profiles
+        needle = self.profile_filter.text.strip().lower()
+        if needle:
+            filtered = [
+                p
+                for p in filtered
+                if needle in p.relative.lower()
+                or needle in p.family.lower()
+                or needle in p.quant.lower()
+                or needle in p.speculative.lower()
+            ]
+        return data.ranked_profiles(filtered, family, quant, gpu_count)
+
+    def _sync_profile_selection(self) -> None:
+        profiles = self.profiles_list()
+        if not profiles:
+            self.profile_selected_path = None
+            self.profile_scroll = 0
+            return
+        paths = [str(p.path) for p in profiles]
+        if self.config.profile in [p.relative for p in profiles]:
+            current = next(p for p in profiles if p.relative == self.config.profile)
+            if self.profile_selected_path is None:
+                self.profile_selected_path = str(current.path)
+        if self.profile_selected_path not in paths:
+            self.profile_selected_path = str(profiles[0].path)
+            self.profile_preview_scroll = 0
+
+    def selected_profile(self) -> data.ProfileInfo | None:
+        profiles = self.profiles_list()
+        for profile in profiles:
+            if str(profile.path) == self.profile_selected_path:
+                return profile
+        return profiles[0] if profiles else None
+
+    def _profile_move(self, delta: int) -> None:
+        profiles = self.profiles_list()
+        if not profiles:
+            return
+        current_path = self.profile_selected_path
+        index = 0
+        for idx, profile in enumerate(profiles):
+            if str(profile.path) == current_path:
+                index = idx
+                break
+        index = max(0, min(len(profiles) - 1, index + delta))
+        self.profile_selected_path = str(profiles[index].path)
+        self.profile_preview_scroll = 0
+
+    def _profiles_text(self, text: str) -> None:
+        if not self.profile_filter_focus:
+            return
+        self.profile_filter.insert(text)
+        self._sync_profile_selection()
+
+    def _profiles_key(self, event: ui.KeyEvent) -> bool:
+        key = event.key
+        if self.profile_filter_focus:
+            if key == "esc":
+                self.profile_filter_focus = False
+                return True
+            if key == "enter":
+                self.profile_filter_focus = False
+                return True
+            if key == "backspace":
+                self.profile_filter.backspace()
+                self._sync_profile_selection()
+                return True
+            if key == "delete":
+                self.profile_filter.delete()
+                self._sync_profile_selection()
+                return True
+            if key == "left":
+                self.profile_filter.move_left()
+                return True
+            if key == "right":
+                self.profile_filter.move_right()
+                return True
+            if key == "home":
+                self.profile_filter.home()
+                return True
+            if key == "end":
+                self.profile_filter.end()
+                return True
+            if key == "ctrl-u":
+                self.profile_filter.clear()
+                self._sync_profile_selection()
+                return True
+            if key == "up":
+                self._profile_move(-1)
+                return True
+            if key == "down":
+                self._profile_move(1)
+                return True
+            return True
+        if key == "up":
+            self._profile_move(-1)
+            return True
+        if key == "down":
+            self._profile_move(1)
+            return True
+        if key == "pgup":
+            self._profile_move(-8)
+            return True
+        if key == "pgdn":
+            self._profile_move(8)
+            return True
+        if key == "home":
+            profiles = self.profiles_list()
+            if profiles:
+                self.profile_selected_path = str(profiles[0].path)
+            return True
+        if key == "end":
+            profiles = self.profiles_list()
+            if profiles:
+                self.profile_selected_path = str(profiles[-1].path)
+            return True
+        if key == "enter":
+            self.apply_selected_profile()
+            return True
+        return False
+
+    def apply_selected_profile(self) -> None:
+        profile = self.selected_profile()
+        if profile is None:
+            return
+        self.config.apply_profile(profile)
+        self._after_config_changed(profile=True)
+        self.profile_preview_scroll = 0
+        self.toast(self.tr("profile_applied", name=profile.relative), "ok")
+
+    def toggle_profile_match_only(self) -> None:
+        self.profile_match_only = not self.profile_match_only
+        self.profile_selected_path = None
+        self._sync_profile_selection()
+
+    def clear_profile(self) -> None:
+        self.config.clear_profile()
+        self._after_config_changed(profile=True)
+        self.toast(self.tr("profile_cleared"), "info")
+
+    def open_save_profile_modal(self) -> None:
+        def confirm(name: str) -> None:
+            target_dir = self.config.profile_dir / (self.config.get("MODEL_FAMILY", "") or "user") / "user"
+            safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip()).strip(".-") or "user-profile"
+            target = target_dir / f"{safe}.env"
+            if target.exists():
+                self.open_confirm_modal(
+                    self.tr("profiles_overwrite_title"),
+                    self.tr("profiles_overwrite_body", path=target),
+                    lambda: self._do_save_profile(name),
+                )
+            else:
+                self._do_save_profile(name)
+
+        self.open_input_modal(self.tr("profiles_save"), self.tr("profiles_name_label"), "", confirm)
+
+    def _do_save_profile(self, name: str) -> None:
+        try:
+            target = self.config.save_as_profile(name)
+        except OSError as exc:
+            self.toast(str(exc), "danger")
+            return
+        self.config.scan_profiles()
+        self.profile_selected_path = str(target)
+        self.profile_preview_scroll = 0
+        self.toast(self.tr("profile_saved", name=target.name), "ok")
+
+    # -- settings fields ------------------------------------------------------
+
+    def settings_categories(self) -> list[str]:
+        return ["runtime", "parallel", "chat", "service", "appearance", "advanced"]
+
+    def settings_fields(self) -> list[data.FieldSpec]:
+        categories = self.settings_categories()
+        if not (0 <= self.settings_cat < len(categories)):
+            self.settings_cat = 0
+        category = categories[self.settings_cat]
+        if category == "appearance":
+            return list(UI_FIELD_SPECS)
+        if category == "advanced":
+            keys = set(self.config.known_keys()) | set(self.config.values) | set(self.config.base)
+            excluded = set(data.META_KEYS) | {"LOG_DIR", "STATE_FILE", "RUNTIME_ROOT", "launcher_state_version"}
+            keys = sorted(
+                key
+                for key in keys
+                if re.match(r"^[A-Z][A-Z0-9_]*$", key)
+                and key not in excluded
+                and not key.startswith("LAST_")
+            )
+            return [
+                data.FieldSpec(
+                    key,
+                    key,
+                    "advanced",
+                    "toggle" if key in data.BOOLEAN_KEYS else "text",
+                )
+                for key in keys
+            ]
+        return [spec for spec in data.FIELD_SPECS if spec.category == category and spec.key != "DISABLE_LOG_STATS"]
+
+    def _clamp_settings(self) -> None:
+        fields = self.settings_fields()
+        if not fields:
+            self.settings_field = 0
+            self.settings_scroll = 0
+            return
+        self.settings_field = max(0, min(len(fields) - 1, self.settings_field))
+        self.settings_scroll = max(0, min(max(0, len(fields) - 1), self.settings_scroll))
+
+    def select_setting_category(self, idx: int) -> None:
+        categories = self.settings_categories()
+        if 0 <= idx < len(categories):
+            self.settings_cat = idx
+            self.settings_field = 0
+            self.settings_scroll = 0
+
+    def _settings_move(self, delta: int) -> None:
+        fields = self.settings_fields()
+        if not fields:
+            return
+        self.settings_field = max(0, min(len(fields) - 1, self.settings_field + delta))
+
+    def field_label(self, spec: data.FieldSpec) -> str:
+        if spec.category == "advanced":
+            return spec.key
+        return data.field_label(self.lang, spec)
+
+    def field_display_value(self, spec: data.FieldSpec) -> tuple[str, str]:
+        """Return (text, kind) where kind is normal/on/off/empty."""
+        key = spec.key
+        if key == "__ui_language__":
+            return ("简体中文" if self.lang == "zh" else "English"), "normal"
+        if key == "__ui_theme__":
+            return self.theme_name, "normal"
+        if key == "__ui_thought_lines__":
+            return str(self.ui_state.thought_lines), "normal"
+        if key == "__ui_auto_match__":
+            return (self.tr("field_on") if self.ui_state.auto_match_profile else self.tr("field_off")), (
+                "on" if self.ui_state.auto_match_profile else "off"
+            )
+        if key == "__ui_auto_chat__":
+            return (self.tr("field_on") if self.ui_state.auto_open_chat else self.tr("field_off")), (
+                "on" if self.ui_state.auto_open_chat else "off"
+            )
+        if key == "DISABLE_LOG_STATS":
+            on = self.ui_state.live_metrics
+            return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
+        value = self.config.get(key, "")
+        if spec.kind == "toggle":
+            on = self.config.is_on(key, False)
+            return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
+        if value == "":
+            return self.tr("settings_empty_hint"), "empty"
+        return value, "normal"
+
+    def activate_setting(self, idx: int) -> None:
+        fields = self.settings_fields()
+        if not (0 <= idx < len(fields)):
+            return
+        self.settings_field = idx
+        spec = fields[idx]
+        if spec.kind == "toggle":
+            self.toggle_setting(spec)
+            return
+        if spec.kind == "draft":
+            self.models_mode = "draft"
+            self.models_return_page = "settings"
+            self._init_browser("draft")
+            self.switch_page("models")
+            return
+        if spec.kind == "choice":
+            self.open_choice_for_spec(spec)
+            return
+        if spec.kind in {"int", "float"}:
+            self.open_input_for_spec(spec)
+            return
+        self.open_input_for_spec(spec)
+
+    def toggle_setting(self, spec: data.FieldSpec) -> None:
+        key = spec.key
+        if key == "__ui_auto_match__":
+            self.ui_state.auto_match_profile = not self.ui_state.auto_match_profile
+            self.ui_state.save()
+            self.toast(self.tr("auto_match_on" if self.ui_state.auto_match_profile else "auto_match_off"), "ok")
+            return
+        if key == "__ui_auto_chat__":
+            self.ui_state.auto_open_chat = not self.ui_state.auto_open_chat
+            self.ui_state.save()
+            return
+        if key == "DISABLE_LOG_STATS":
+            new_on = not self.ui_state.live_metrics
+            self.config.set("DISABLE_LOG_STATS", "0" if new_on else "1")
+            self.ui_state.live_metrics = new_on
+            self.config.save_state()
+            self.ui_state.save()
+            self.toast(self.tr("toast_metrics_live" if new_on else "toast_metrics_off"), "ok")
+            return
+        current = self.config.is_on(key, False)
+        self.apply_config_value(key, "0" if current else "1")
+
+    def open_choice_for_spec(self, spec: data.FieldSpec) -> None:
+        key = spec.key
+        current = ""
+        if key == "__ui_language__":
+            current = self.lang
+        elif key == "__ui_theme__":
+            current = self.theme_name
+        else:
+            current = self.config.get(key, "")
+        options = list(spec.options)
+        if current and current not in options:
+            options.insert(0, current)
+        items: list[tuple[Any, str, str]] = []
+        for option in options:
+            label = option
+            if key == "__ui_language__":
+                label = "English" if option == "en" else "简体中文"
+            elif key == "__ui_theme__":
+                label = option
+            items.append((option, label, ""))
+        items.append(("__custom__", self.tr("field_custom"), ""))
+        try:
+            selected = options.index(current)
+        except ValueError:
+            selected = 0
+
+        def choose(value: Any) -> None:
+            if value == "__custom__":
+                self.open_input_for_spec(spec, initial=current)
+                return
+            if key == "__ui_language__":
+                self.lang = "zh" if value == "zh" else "en"
+                self.ui_state.lang = self.lang
+                self.ui_state.save()
+                self.toast(self.tr("language_switched"), "ok")
+            elif key == "__ui_theme__":
+                self.theme_name = value if value in ui.THEMES else "aurora"
+                self.theme = ui.get_theme(self.theme_name)
+                self.ui_state.theme = self.theme_name
+                self.ui_state.save()
+                self.toast(f"{self.tr('theme_switched')}: {self.theme_name}", "ok")
+            else:
+                self.apply_config_value(key, str(value))
+
+        self.open_choice_modal(self.tr("field_choose", label=self.field_label(spec)), items, choose, selected=selected)
+
+    def open_input_for_spec(self, spec: data.FieldSpec, initial: str | None = None) -> None:
+        key = spec.key
+        if initial is None:
+            _, display_kind = self.field_display_value(spec)
+            initial = self.config.get(key, "") if spec.category != "advanced" else self.config.get(key, "")
+            if spec.kind == "float":
+                initial = self.config.get(key, "")
+            if spec.kind == "int" and key == "__ui_thought_lines__":
+                initial = str(self.ui_state.thought_lines)
+        validator: Callable[[str], tuple[bool, Any]] | None = None
+        if spec.kind == "int":
+            def _val_int(value: str) -> tuple[bool, Any]:
+                text = value.strip()
+                if text == "" and spec.category == "advanced":
+                    return True, ""
+                if text == "":
+                    return False, self.tr("field_required")
+                try:
+                    number = int(text)
+                except ValueError:
+                    return False, self.tr("field_invalid_int")
+                if key == "__ui_thought_lines__":
+                    number = max(1, min(12, number))
+                return True, str(number)
+            validator = _val_int
+        elif spec.kind == "float":
+            def _val_float(value: str) -> tuple[bool, Any]:
+                text = value.strip()
+                if text == "":
+                    return False, self.tr("field_required")
+                try:
+                    number = float(text)
+                except ValueError:
+                    return False, self.tr("field_invalid_float")
+                return True, f"{number:g}"
+            validator = _val_float
+        else:
+            def _val_text(value: str) -> tuple[bool, Any]:
+                return True, value.strip()
+            validator = _val_text
+
+        def confirm(value: str) -> None:
+            if key == "__ui_thought_lines__":
+                try:
+                    self.ui_state.thought_lines = max(1, min(12, int(float(value))))
+                except ValueError:
+                    return
+                self.ui_state.save()
+                return
+            if spec.category == "advanced":
+                self.apply_config_value(key, value, explicit=True)
+            else:
+                self.apply_config_value(key, value)
+
+        label = self.field_label(spec)
+        self.open_input_modal(self.tr("field_edit", label=label), label, initial, confirm, validator=validator)
+
+    def apply_config_value(self, key: str, value: str, *, explicit: bool = True) -> None:
+        if key == "PROFILE_DIR":
+            self.config.set(key, value)
+            self.config.profile_dir = Path(value).expanduser() if value else self.profile_dir
+            self.config.scan_profiles()
+            self.config.profile_dir = Path(value).expanduser() if value else self.profile_dir
+        elif key == "TEMPLATE_DIR":
+            self.config.set(key, value)
+        else:
+            self.config.set(key, value, explicit=explicit)
+        self.config.save_state()
+        self.ui_state.save()
+        self._after_config_changed()
+
+    def _after_config_changed(self, *, profile: bool = False) -> None:
+        if profile:
+            self._sync_profile_selection()
+        self.ensure_chat_slots()
+
+    # -- chat -----------------------------------------------------------------
+
+    def max_concurrent_slots(self) -> int:
+        value = self.config.get_int("MAX_NUM_SEQS", 1)
+        if value <= 0:
+            value = 1
+        return max(1, min(12, value))
+
+    def ensure_chat_slots(self) -> None:
+        wanted = self.max_concurrent_slots()
+        active_max = 0
+        for idx, slot in enumerate(self.chat_slots):
+            if slot.streaming or slot.messages:
+                active_max = idx + 1
+        wanted = max(wanted, active_max, 1)
+        while len(self.chat_slots) < wanted:
+            idx = len(self.chat_slots)
+            self.chat_slots.append(data.ChatSlot(index=idx))
+            self.chat_buffers.append(ui.TextBuffer())
+        while len(self.chat_slots) > wanted and len(self.chat_slots) > 1:
+            last = self.chat_slots[-1]
+            if not last.messages and not last.streaming:
+                self.chat_slots.pop()
+                self.chat_buffers.pop()
+            else:
+                break
+        if self.chat_focus >= len(self.chat_slots):
+            self.chat_focus = len(self.chat_slots) - 1
+
+    def _focus_chat_input(self, index: int) -> None:
+        self.ensure_chat_slots()
+        if not (0 <= index < len(self.chat_slots)):
+            return
+        self.chat_focus = index
+        self.chat_editing = True
+        buffer = self.chat_buffers[index]
+        buffer.cursor = len(buffer.text)
+
+    def _chat_text(self, text: str) -> None:
+        self.ensure_chat_slots()
+        if not self.chat_editing:
+            return
+        buffer = self.chat_buffers[self.chat_focus]
+        buffer.insert(text)
+        slot = self.chat_slots[self.chat_focus]
+        slot.auto_scroll = True
+
+    def _current_chat_slot(self) -> data.ChatSlot:
+        self.ensure_chat_slots()
+        return self.chat_slots[self.chat_focus]
+
+    def chat_service_model(self, route: Any) -> str:
+        name = self.config.get("SERVED_NAME", "")
+        if name:
+            return name
+        if getattr(route, "display_name", ""):
+            return route.display_name
+        return "model"
+
+    def send_chat(self, index: int | None = None) -> None:
+        self.ensure_chat_slots()
+        index = self.chat_focus if index is None else index
+        if not (0 <= index < len(self.chat_slots)):
+            return
+        slot = self.chat_slots[index]
+        buffer = self.chat_buffers[index]
+        text = buffer.text.strip()
+        if slot.streaming:
+            return
+        if not text:
+            return
+        route = self.chat_route()
+        if route is None or not getattr(route, "port", None):
+            self.toast(self.tr("chat_no_service"), "warn")
+            return
+        buffer.clear()
+        slot.messages.append(data.ChatMessage(role="user", text=text, created_at=time.time()))
+        assistant = data.ChatMessage(role="assistant", created_at=time.time())
+        slot.messages.append(assistant)
+        slot.render_cache.clear()
+        slot.scroll_top = 10**9
+        slot.auto_scroll = True
+        slot.focus_message = len(slot.messages) - 1
+        payload = slot.message_payload()
+        host = "127.0.0.1"
+        port = int(route.port)
+        api_root = getattr(route, "api_root", None) or f"http://127.0.0.1:{port}"
+        try:
+            parsed = urllib.parse.urlsplit(api_root if "://" in api_root else "http://" + api_root)
+            host = parsed.hostname or host
+            if parsed.port:
+                port = parsed.port
+        except ValueError:
+            pass
+        slot.reset_stats()
+        slot.status = "connecting"
+        slot.cancel_event.clear()
+        self.chat_focus = index
+        self.config.save_state()
+        data.start_chat_stream(
+            slot,
+            host=host,
+            port=port,
+            model=self.chat_service_model(route),
+            payload_messages=payload,
+            temperature=self.ui_state.temperature,
+            max_tokens=self.ui_state.max_tokens,
+        )
+
+    def stop_chat(self, index: int | None = None) -> None:
+        self.ensure_chat_slots()
+        index = self.chat_focus if index is None else index
+        if not (0 <= index < len(self.chat_slots)):
+            return
+        slot = self.chat_slots[index]
+        if slot.streaming:
+            slot.cancel()
+            slot.status = "cancelling"
+
+    def clear_chat(self, index: int | None = None) -> None:
+        self.ensure_chat_slots()
+        index = self.chat_focus if index is None else index
+        if not (0 <= index < len(self.chat_slots)):
+            return
+        slot = self.chat_slots[index]
+        if slot.streaming:
+            self.toast(self.tr("chat_stop_generating"), "warn")
+            return
+        slot.messages.clear()
+        slot.render_cache.clear()
+        slot.expanded_blocks.clear()
+        slot.scroll_top = 0
+        slot.auto_scroll = True
+        slot.status = "idle"
+        slot.focus_message = None
+        slot.events = queue.Queue()
+        slot.reset_stats()
+        self.chat_buffers[index].clear()
+
+    def toggle_chat_block(self, index: int, key: str) -> None:
+        self.ensure_chat_slots()
+        if 0 <= index < len(self.chat_slots):
+            self.chat_focus = index
+            self.chat_editing = False
+            self.chat_slots[index].toggle_block(key)
+
+    def expand_all_chat(self) -> None:
+        self.ensure_chat_slots()
+        for slot in self.chat_slots:
+            slot.expand_all()
+
+    def collapse_all_chat(self) -> None:
+        self.ensure_chat_slots()
+        for slot in self.chat_slots:
+            slot.collapse_all()
+
+    def _apply_chat_delta(self, slot: data.ChatSlot, event: dict[str, Any], now: float) -> None:
+        if not slot.messages:
+            return
+        message = slot.messages[-1]
+        if message.role != "assistant":
+            return
+        content = event.get("content") or ""
+        reasoning = event.get("reasoning") or ""
+        if (content or reasoning) and message.first_token_at is None:
+            message.first_token_at = now
+            slot.first_token_at = now
+            if slot.started_at is not None:
+                slot.ttft = max(0.0, now - slot.started_at)
+            if slot.prompt_tokens:
+                slot.prefill_rate = slot.prompt_tokens / max(0.05, slot.ttft or 0.05)
+            slot.status = "streaming"
+        if content or reasoning:
+            message.append_delta(content, reasoning)
+            if reasoning and not content:
+                message.chunks += 1
+            tokens = (1 if content else 0) + (1 if reasoning else 0)
+            slot.chunks += tokens
+            slot.add_tokens(tokens, time.monotonic())
+        usage = event.get("usage")
+        if isinstance(usage, dict):
+            prompt = usage.get("prompt_tokens")
+            completion = usage.get("completion_tokens")
+            if isinstance(prompt, int):
+                message.prompt_tokens = prompt
+                slot.prompt_tokens = prompt
+                if slot.ttft:
+                    slot.prefill_rate = prompt / max(0.05, slot.ttft)
+            if isinstance(completion, int):
+                message.completion_tokens = completion
+                slot.completion_tokens = completion
+        finish = event.get("finish")
+        if finish:
+            message.finish_reason = str(finish)
+            if slot.completion_tokens is None:
+                slot.completion_tokens = message.chunks
+        if not event.get("finish") and content == "" and reasoning == "" and not usage:
+            return
+
+    def _finish_chat_slot(self, slot: data.ChatSlot, *, cancelled: bool = False, error: str | None = None) -> None:
+        now = time.time()
+        message = slot.messages[-1] if slot.messages and slot.messages[-1].role == "assistant" else None
+        if message is not None:
+            if error is not None:
+                message.error = error
+                message.finished_at = now
+            else:
+                message.finished_at = message.finished_at or now
+                message.cancelled = bool(cancelled) or slot.cancel_event.is_set()
+                if message.cancelled and not message.text and not message.reasoning:
+                    message.error = None
+            message.version += 1
+        slot.streaming = False
+        slot.finished_at = slot.finished_at or now
+        slot.connection = None
+        if error is not None:
+            slot.status = "error"
+            self.toast(self.tr("chat_generation_failed", error=error), "danger", ttl=4.5)
+        elif cancelled or slot.cancel_event.is_set():
+            slot.status = "cancelled"
+        else:
+            slot.status = "done"
+        slot.decode_rate = 0.0
+        if slot.completion_tokens is None:
+            slot.completion_tokens = message.chunks if message else slot.chunks
+        slot.auto_scroll = True
+        slot.fold_rev += 1
+
+    def drain_chat_events(self) -> None:
+        self.ensure_chat_slots()
+        now = time.time()
+        for slot in self.chat_slots:
+            handled = 0
+            while handled < 300:
+                try:
+                    event = slot.events.get_nowait()
+                except queue.Empty:
+                    break
+                handled += 1
+                kind = event.get("type") if isinstance(event, dict) else None
+                if kind == "delta":
+                    self._apply_chat_delta(slot, event, now)
+                elif kind == "error":
+                    self._finish_chat_slot(slot, error=str(event.get("message") or self.tr("unknown_error")))
+                elif kind == "done":
+                    cancelled = bool(event.get("cancelled")) or slot.status == "cancelling"
+                    if slot.messages and slot.messages[-1].role == "assistant" and slot.messages[-1].error is None:
+                        message = slot.messages[-1]
+                        if cancelled:
+                            message.cancelled = True
+                        if message.first_token_at is None and not cancelled and not message.text:
+                            # An empty successful completion still counts as done.
+                            pass
+                    self._finish_chat_slot(slot, cancelled=cancelled)
+
+    def _chat_key(self, event: ui.KeyEvent) -> bool:
+        key = event.key
+        self.ensure_chat_slots()
+        if self.chat_editing:
+            buffer = self.chat_buffers[self.chat_focus]
+            slot = self.chat_slots[self.chat_focus]
+            if key == "esc":
+                self.chat_editing = False
+                return True
+            if key == "enter":
+                self.send_chat(self.chat_focus)
+                return True
+            if key == "ctrl-j":
+                buffer.insert("\n")
+                slot.auto_scroll = True
+                return True
+            if key == "tab":
+                self._focus_chat_input((self.chat_focus + 1) % len(self.chat_slots))
+                return True
+            if key == "backtab":
+                self._focus_chat_input((self.chat_focus - 1) % len(self.chat_slots))
+                return True
+            if key == "backspace":
+                buffer.backspace()
+                return True
+            if key == "delete":
+                buffer.delete()
+                return True
+            if key == "left":
+                buffer.move_left()
+                return True
+            if key == "right":
+                buffer.move_right()
+                return True
+            if key == "home":
+                buffer.home()
+                return True
+            if key == "end":
+                buffer.end()
+                return True
+            if key in {"ctrl-a",}:
+                buffer.home()
+                return True
+            if key in {"ctrl-e",}:
+                buffer.end()
+                return True
+            if key == "ctrl-u":
+                buffer.clear()
+                return True
+            if key in {"ctrl-w", "alt-backspace"}:
+                before = buffer.text[: buffer.cursor]
+                after = buffer.text[buffer.cursor :]
+                trimmed = before.rstrip()
+                cut = re.findall(r"\S+", trimmed)
+                if cut:
+                    trimmed = trimmed[: len(trimmed) - len(cut[-1])]
+                buffer.text = trimmed + after
+                buffer.cursor = len(trimmed)
+                return True
+            if key == "up":
+                self._chat_scroll_slot(slot, -3)
+                return True
+            if key == "down":
+                self._chat_scroll_slot(slot, 3)
+                return True
+            if key == "pgup":
+                self._chat_scroll_slot(slot, -12)
+                return True
+            if key == "pgdn":
+                self._chat_scroll_slot(slot, 12)
+                return True
+            return False
+        # Not editing: navigation and shortcuts
+        if key == "enter":
+            self._focus_chat_input(self.chat_focus)
+            return True
+        if key == "tab":
+            self._focus_chat_input((self.chat_focus + 1) % len(self.chat_slots))
+            return True
+        if key == "backtab":
+            self._focus_chat_input((self.chat_focus - 1) % len(self.chat_slots))
+            return True
+        if key == "pgup":
+            self._chat_scroll_slot(self.chat_slots[self.chat_focus], -12)
+            return True
+        if key == "pgdn":
+            self._chat_scroll_slot(self.chat_slots[self.chat_focus], 12)
+            return True
+        if key == "delete":
+            self.clear_chat(self.chat_focus)
+            return True
+        return False
+
+    def _chat_scroll_slot(self, slot: data.ChatSlot, delta: int) -> None:
+        if delta < 0:
+            slot.auto_scroll = False
+        slot.scroll_top = max(0, slot.scroll_top + delta)
+        if delta > 0:
+            # If we reach the bottom, re-enable auto-follow.
+            total = self._chat_total_lines(slot)
+            visible = self._chat_visible_est
+            if slot.scroll_top >= max(0, total - visible):
+                slot.auto_scroll = True
+
+    def _chat_total_lines(self, slot: data.ChatSlot) -> int:
+        total = 0
+        for idx, message in enumerate(slot.messages):
+            cached = slot.render_cache.get(idx)
+            if cached:
+                total += len(cached[1])
+            else:
+                total += 6
+        total += max(0, len(slot.messages) - 1)
+        return total
+
+    def _handle_chat_text(self, text: str) -> None:
+        if self.chat_editing:
+            self._chat_text(text)
+            return
+        for ch in text:
+            if ch in {"a", "A"}:
+                self.expand_all_chat()
+            elif ch in {"z", "Z"}:
+                self.collapse_all_chat()
+            elif ch == " ":
+                continue
+            else:
+                self._handle_shortcut_char(ch)
+
+    # -- launcher process ----------------------------------------------------
+
+    def validate_launch_config(self) -> tuple[bool, str]:
+        model_dir = self.config.get("MODEL_DIR", "")
+        if not model_dir or not Path(model_dir).is_dir():
+            return False, self.tr("model_missing")
+        if not self.topology_valid():
+            return False, self.tr("topology_need_gpu") if not self.selected_gpus else self.tr("topology_invalid")
+        port = self.config.get_int("PORT", 8000)
+        if port <= 0 or port > 65535:
+            return False, self.tr("field_invalid_int")
+        return True, ""
+
+    def open_launch_modal(self) -> None:
+        if self.launch_info.get("running") or self.launch_info.get("done"):
+            self.launch_info["hidden"] = False
+            self.modal = {"kind": "launch"}
+
+    def start_launch(self) -> None:
+        with self._launch_lock:
+            if self.launch_info.get("running"):
+                self.launch_info["hidden"] = False
+                self.modal = {"kind": "launch"}
+                return
+        ok, message = self.validate_launch_config()
+        if not ok:
+            lines = [message]
+            if not self.config.get("MODEL_DIR"):
+                lines.append(self.tr("model_missing_hint"))
+            buttons = [
+                (self.tr("nav_models"), lambda: self.open_models_from_home()),
+                (self.tr("close"), None),
+            ]
+            self.open_message_modal(self.tr("model_missing") if not self.config.get("MODEL_DIR") else self.tr("home_not_ready"), lines, buttons)
+            return
+        running = self.active_route()
+        if running is not None and getattr(running, "pid", 0):
+            self.open_confirm_modal(
+                self.tr("replace_running_title"),
+                self.tr("replace_running_body"),
+                lambda: self._launch_background(replace=True),
+                confirm_key="restart",
+            )
+            return
+        self._launch_background(replace=False)
+
+    def open_models_from_home(self) -> None:
+        self.models_mode = "target"
+        self.models_return_page = "home"
+        self.switch_page("models")
+
+    def _launch_background(self, *, replace: bool) -> None:
+        with self._launch_lock:
+            if self.launch_info.get("running"):
+                return
+        self.config.save_state()
+        self.ui_state.save()
+        args, env = self.config.build_launch_command()
+        with self._launch_lock:
+            self.launch_info = {
+                "running": True,
+                "done": False,
+                "rc": None,
+                "lines": deque(maxlen=600),
+                "started": time.time(),
+                "hidden": False,
+            }
+            self._launch_handled = False
+            self._launch_cmd = args
+            self._launch_env = env
+            self._launch_replace = replace
+        self.modal = {"kind": "launch"}
+        thread = threading.Thread(target=self._launch_worker, name="launcher-console-launch", daemon=True)
+        thread.start()
+
+    def _launch_log(self, line: str) -> None:
+        line = line.rstrip("\r\n")
+        if not line:
+            return
+        with self._launch_lock:
+            self.launch_info["lines"].append(line[-1200:])
+
+    def _launch_worker(self) -> None:
+        rc = 1
+        try:
+            replace = bool(getattr(self, "_launch_replace", False))
+            if replace:
+                route = self.active_route()
+                pid_file = data.find_pid_file(
+                    self.log_dir,
+                    getattr(route, "name", None) if route is not None else None,
+                    self.config.state_raw,
+                )
+                if pid_file is not None:
+                    self._launch_log(f"$ stopping previous service ({pid_file.name})")
+                    ok, output = data.stop_service_sync(
+                        self.root,
+                        self.log_dir,
+                        self.state_file,
+                        pid_file,
+                        timeout=60.0,
+                    )
+                    for line in output.splitlines():
+                        self._launch_log(line)
+                    if not ok:
+                        self._launch_log("ERROR: failed to stop the previous service")
+                        rc = 1
+                        return
+            cmd = list(getattr(self, "_launch_cmd", []))
+            env = dict(getattr(self, "_launch_env", {}))
+            self._launch_log("$ " + " ".join(cmd))
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(self.root),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    self._launch_log(line)
+                proc.stdout.close()
+            rc = proc.wait()
+        except Exception as exc:  # noqa: BLE001 - surface on the modal
+            self._launch_log(f"ERROR: {exc}")
+            rc = 1
+        finally:
+            with self._launch_lock:
+                self.launch_info["running"] = False
+                self.launch_info["done"] = True
+                self.launch_info["rc"] = rc
+
+    def launch_snapshot(self) -> dict[str, Any]:
+        with self._launch_lock:
+            return {
+                "running": bool(self.launch_info.get("running")),
+                "done": bool(self.launch_info.get("done")),
+                "rc": self.launch_info.get("rc"),
+                "lines": list(self.launch_info.get("lines", [])),
+                "started": float(self.launch_info.get("started", 0.0)),
+                "hidden": bool(self.launch_info.get("hidden", False)),
+            }
+
+    def _handle_launch_done(self) -> None:
+        snapshot = self.launch_snapshot()
+        rc = snapshot.get("rc")
+        self._launch_handled = True
+        self.config.reload()
+        self.controller.request_refresh()
+        if rc == 0:
+            self.toast(self.tr("service_started"), "ok", ttl=4.5)
+            if self.ui_state.auto_open_chat:
+                self.modal = None
+                self.switch_page("chat")
+                self._focus_chat_input(self.chat_focus)
+            else:
+                self.modal = {"kind": "launch"}
+        else:
+            self.toast(self.tr("service_start_failed"), "danger", ttl=5.0)
+            self.modal = {"kind": "launch"}
+
+    def open_stop_confirm(self) -> None:
+        route = self.active_route()
+        if route is None:
+            self.toast(self.tr("toast_no_running"), "info")
+            return
+        self.open_confirm_modal(
+            self.tr("stop_confirm_title"),
+            self.tr("stop_confirm_body"),
+            lambda: self.request_stop(route),
+            confirm_key="stop",
+            danger=True,
+        )
+
+    def request_stop(self, route: Any | None = None, callback: Callable[[], None] | None = None) -> None:
+        route = route or self.active_route()
+        if route is None:
+            self.toast(self.tr("toast_no_running"), "info")
+            return
+        pid_file = data.find_pid_file(self.log_dir, getattr(route, "name", None), self.config.state_raw)
+        if pid_file is None:
+            self.toast(self.tr("toast_no_running"), "info")
+            return
+        with self._stop_lock:
+            if self.stop_info.get("running"):
+                return
+            self.stop_info = {
+                "running": True,
+                "done": False,
+                "ok": False,
+                "message": "",
+                "callback": callback,
+            }
+            self._stop_handled = False
+        self.toast(self.tr("service_stopping_toast"), "info")
+        thread = threading.Thread(
+            target=self._stop_worker,
+            args=(pid_file, callback),
+            name="launcher-console-stop",
+            daemon=True,
+        )
+        thread.start()
+
+    def _stop_worker(self, pid_file: Path, callback: Callable[[], None] | None) -> None:
+        try:
+            ok, message = data.stop_service_sync(
+                self.root,
+                self.log_dir,
+                self.state_file,
+                pid_file,
+                timeout=60.0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            ok, message = False, str(exc)
+        with self._stop_lock:
+            self.stop_info["running"] = False
+            self.stop_info["done"] = True
+            self.stop_info["ok"] = ok
+            self.stop_info["message"] = message
+            self.stop_info["callback"] = callback
+
+    def stop_snapshot(self) -> dict[str, Any]:
+        with self._stop_lock:
+            return dict(self.stop_info)
+
+    def _handle_stop_done(self) -> None:
+        snapshot = self.stop_snapshot()
+        self._stop_handled = True
+        ok = bool(snapshot.get("ok"))
+        message = str(snapshot.get("message") or "")
+        callback = snapshot.get("callback")
+        if ok:
+            self.toast(self.tr("service_stopped_toast"), "ok")
+            self.config.reload()
+            self.controller.request_refresh()
+            try:
+                self.controller.poll_once()
+            except Exception:  # noqa: BLE001
+                pass
+            self.refresh_views_snapshot()
+            if callback:
+                callback()
+        else:
+            self.toast(message or self.tr("unknown_error"), "danger", ttl=4.5)
+
+    def restart_service(self) -> None:
+        route = self.active_route()
+        if route is None:
+            self.start_launch()
+            return
+        self.open_confirm_modal(
+            self.tr("restart"),
+            self.tr("replace_running_body"),
+            lambda: self.request_stop(route, callback=lambda: self._launch_background(replace=False)),
+            confirm_key="restart",
+        )
+
+    # -- modal helpers --------------------------------------------------------
+
+    def open_input_modal(
+        self,
+        title: str,
+        label: str,
+        initial: str = "",
+        on_confirm: Callable[[str], None] | None = None,
+        *,
+        validator: Callable[[str], tuple[bool, Any]] | None = None,
+        placeholder: str = "",
+    ) -> None:
+        self.modal = {
+            "kind": "input",
+            "title": title,
+            "label": label,
+            "buffer": ui.TextBuffer(str(initial)),
+            "on_confirm": on_confirm,
+            "validator": validator,
+            "error": "",
+            "placeholder": placeholder,
+        }
+
+    def open_choice_modal(
+        self,
+        title: str,
+        items: Sequence[tuple[Any, str, str]],
+        on_select: Callable[[Any], None],
+        *,
+        selected: int = 0,
+        subtitle: str = "",
+    ) -> None:
+        self.modal = {
+            "kind": "choice",
+            "title": title,
+            "items": list(items),
+            "selected": max(0, min(len(items) - 1, selected)) if items else 0,
+            "scroll": 0,
+            "on_select": on_select,
+            "subtitle": subtitle,
+            "visible": min(12, max(3, len(items))),
+        }
+
+    def open_confirm_modal(
+        self,
+        title: str,
+        body: str,
+        on_confirm: Callable[[], None],
+        *,
+        confirm_key: str = "confirm",
+        cancel_key: str = "cancel",
+        danger: bool = False,
+    ) -> None:
+        self.modal = {
+            "kind": "confirm",
+            "title": title,
+            "body": body,
+            "on_confirm": on_confirm,
+            "confirm_label": self.tr(confirm_key),
+            "cancel_label": self.tr(cancel_key),
+            "danger": danger,
+        }
+
+    def open_message_modal(
+        self,
+        title: str,
+        lines: Sequence[str],
+        buttons: Sequence[tuple[str, Callable[[], None] | None]] | None = None,
+    ) -> None:
+        if buttons is None:
+            buttons = [(self.tr("close"), None)]
+        self.modal = {
+            "kind": "message",
+            "title": title,
+            "lines": list(lines),
+            "buttons": list(buttons),
+        }
+
+    def close_modal(self) -> None:
+        modal = self.modal
+        if modal and modal.get("kind") == "launch":
+            snapshot = self.launch_snapshot()
+            if snapshot.get("running") and not snapshot.get("done"):
+                self.launch_info["hidden"] = True
+        self.modal = None
+
+    def modal_confirm(self) -> None:
+        modal = self.modal
+        if not modal:
+            return
+        kind = modal.get("kind")
+        if kind == "input":
+            value = modal["buffer"].text
+            validator = modal.get("validator")
+            if validator is not None:
+                ok, result = validator(value)
+                if not ok:
+                    modal["error"] = str(result)
+                    return
+                value = str(result)
+            callback = modal.get("on_confirm")
+            self.modal = None
+            if callback:
+                callback(value)
+            return
+        if kind == "choice":
+            items = modal.get("items", [])
+            index = modal.get("selected", 0)
+            callback = modal.get("on_select")
+            if not (0 <= index < len(items)):
+                self.modal = None
+                return
+            value = items[index][0]
+            self.modal = None
+            if callback:
+                callback(value)
+            return
+        if kind == "confirm":
+            callback = modal.get("on_confirm")
+            self.modal = None
+            if callback:
+                callback()
+            return
+        if kind == "message":
+            if modal.get("buttons"):
+                self._modal_button(0)
+            else:
+                self.modal = None
+            return
+        if kind == "launch":
+            snapshot = self.launch_snapshot()
+            if snapshot.get("done"):
+                self.close_modal()
+            return
+
+    def _modal_button(self, index: int) -> None:
+        modal = self.modal
+        if not modal or modal.get("kind") != "message":
+            return
+        buttons = modal.get("buttons", [])
+        if not (0 <= index < len(buttons)):
+            return
+        _, callback = buttons[index]
+        self.modal = None
+        if callback:
+            callback()
+
+    def _modal_text(self, text: str) -> None:
+        modal = self.modal
+        if not modal:
+            return
+        kind = modal.get("kind")
+        if kind == "input":
+            modal["buffer"].insert(text)
+            modal["error"] = ""
+        elif kind == "confirm":
+            if text.lower() in {"y", "yes"}:
+                self.modal_confirm()
+            elif text.lower() in {"n", "no"}:
+                self.close_modal()
+        elif kind == "launch":
+            if text == " ":
+                self.close_modal()
+
+    def _modal_key(self, event: ui.KeyEvent) -> None:
+        modal = self.modal
+        if not modal:
+            return
+        kind = modal.get("kind")
+        key = event.key
+        if kind == "input":
+            buffer = modal["buffer"]
+            if key == "enter":
+                self.modal_confirm()
+            elif key == "esc":
+                self.close_modal()
+            elif key == "backspace":
+                buffer.backspace()
+                modal["error"] = ""
+            elif key == "delete":
+                buffer.delete()
+                modal["error"] = ""
+            elif key == "left":
+                buffer.move_left()
+            elif key == "right":
+                buffer.move_right()
+            elif key == "home" or key == "ctrl-a":
+                buffer.home()
+            elif key == "end" or key == "ctrl-e":
+                buffer.end()
+            elif key == "ctrl-u":
+                buffer.clear()
+                modal["error"] = ""
+            elif key == "ctrl-w":
+                before = buffer.text[: buffer.cursor]
+                after = buffer.text[buffer.cursor :]
+                trimmed = before.rstrip()
+                words = re.findall(r"\S+", trimmed)
+                if words:
+                    trimmed = trimmed[: len(trimmed) - len(words[-1])]
+                buffer.text = trimmed + after
+                buffer.cursor = len(trimmed)
+            return
+        if kind == "choice":
+            items = modal.get("items", [])
+            if not items:
+                if key in {"esc", "enter"}:
+                    self.close_modal()
+                return
+            selected = modal.get("selected", 0)
+            if key == "up":
+                modal["selected"] = max(0, selected - 1)
+            elif key == "down":
+                modal["selected"] = min(len(items) - 1, selected + 1)
+            elif key == "pgup":
+                modal["selected"] = max(0, selected - 8)
+            elif key == "pgdn":
+                modal["selected"] = min(len(items) - 1, selected + 8)
+            elif key == "home":
+                modal["selected"] = 0
+            elif key == "end":
+                modal["selected"] = len(items) - 1
+            elif key == "enter":
+                self.modal_confirm()
+            elif key == "esc":
+                self.close_modal()
+            return
+        if kind == "confirm":
+            if key == "enter":
+                self.modal_confirm()
+            elif key == "esc":
+                self.close_modal()
+            return
+        if kind == "message":
+            if key in {"enter", "esc"}:
+                self.modal_confirm() if key == "enter" else self.close_modal()
+            return
+        if kind == "launch":
+            if key == "esc":
+                self.close_modal()
+            elif key == "enter":
+                snapshot = self.launch_snapshot()
+                if snapshot.get("done"):
+                    if snapshot.get("rc") == 0:
+                        self.modal = None
+                        self.switch_page("chat")
+                    else:
+                        self.close_modal()
+            return
+
+    # -- event handling -------------------------------------------------------
+
+    def _handle_shortcut_char(self, ch: str) -> bool:
+        if ch in "1234567":
+            self.switch_page(self.page_order()[int(ch) - 1])
+            return True
+        if ch == "?":
+            self.help_open = True
+            self.help_scroll = 0
+            return True
+        if ch in {"l", "L"}:
+            self.toggle_lang()
+            return True
+        if ch in {"t", "T"}:
+            self.cycle_theme()
+            return True
+        if ch in {"q", "Q"}:
+            self.should_quit = True
+            return True
+        return False
+
+    def handle_text(self, text: str) -> None:
+        if self.modal:
+            self._modal_text(text)
+            return
+        if self.help_open:
+            if text.strip() in {"?", "q"}:
+                self.help_open = False
+            return
+        if self.page == "chat" and self.chat_editing:
+            self._chat_text(text)
+            return
+        if self.page == "models" and self.browser().filter_focus:
+            self._browser_text(text)
+            return
+        if self.page == "profiles" and self.profile_filter_focus:
+            self._profiles_text(text)
+            return
+        for ch in text:
+            if self._handle_shortcut_char(ch):
+                continue
+            if self.page == "home":
+                routed = self._handle_home_char(ch)
+            elif self.page == "models":
+                routed = self._handle_models_char(ch)
+            elif self.page == "profiles":
+                routed = self._handle_profiles_char(ch)
+            elif self.page == "topology":
+                routed = self._handle_topology_char(ch)
+            elif self.page == "chat":
+                routed = self._handle_chat_shortcut_char(ch)
+            elif self.page == "monitor":
+                routed = self._handle_monitor_char(ch)
+            else:
+                routed = False
+            if routed:
+                continue
+
+    def _handle_home_char(self, ch: str) -> bool:
+        if ch in {"s", "S"}:
+            self.run_home_action("start")
+            return True
+        if ch in {"x", "X"}:
+            self.run_home_action("stop")
+            return True
+        if ch in {"c", "C"}:
+            self.switch_page("chat")
+            return True
+        if ch in {"m", "M"}:
+            self.switch_page("monitor")
+            return True
+        if ch in {"r", "R"}:
+            self.refresh_gpus(save=False)
+            self.toast(self.tr("loaded"), "info")
+            return True
+        if ch == " ":
+            self.run_home_action(self.home_action_ids()[self.home_focus])
+            return True
+        return False
+
+    def _handle_models_char(self, ch: str) -> bool:
+        if ch in {"u", "U"}:
+            self.browser_use()
+            return True
+        if ch in {"b", "B"}:
+            self.browser_parent()
+            return True
+        if ch in {"h", "H"}:
+            self.browser_cd(self.models_mode, Path.home())
+            return True
+        if ch in {"/", "f", "F"}:
+            state = self.browser()
+            state.filter_focus = True
+            state.filter.cursor = len(state.filter.text)
+            return True
+        if ch in {"r", "R"}:
+            self.open_recent_dirs_modal(self.models_mode)
+            return True
+        if ch in {"m", "M"}:
+            self.open_manual_model_modal(self.models_mode)
+            return True
+        if ch in {"d", "D"}:
+            self.models_mode = "draft" if self.models_mode == "target" else "target"
+            self._init_browser(self.models_mode)
+            return True
+        if ch in {"x", "X"}:
+            state = self.browser()
+            if state.filter.text:
+                state.filter.clear()
+                self._refresh_browser(state.mode)
+            return True
+        return False
+
+    def _handle_profiles_char(self, ch: str) -> bool:
+        if ch in {"/", "f", "F"}:
+            self.profile_filter_focus = True
+            self.profile_filter.cursor = len(self.profile_filter.text)
+            return True
+        if ch in {"m", "M"}:
+            self.toggle_profile_match_only()
+            return True
+        if ch in {"s", "S"}:
+            self.open_save_profile_modal()
+            return True
+        if ch in {"c", "C"}:
+            self.clear_profile()
+            return True
+        if ch in {"r", "R"}:
+            self.config.scan_profiles()
+            self.profile_selected_path = None
+            self._sync_profile_selection()
+            self.toast(self.tr("loaded"), "info")
+            return True
+        return False
+
+    def _handle_topology_char(self, ch: str) -> bool:
+        if ch in {"d", "D"}:
+            self.cycle_dp()
+            return True
+        if ch in {"p", "P"}:
+            self.cycle_tp_pp()
+            return True
+        if ch in {"o", "O"}:
+            self.recommend_topology_order()
+            return True
+        if ch in {"r", "R"}:
+            self.refresh_gpus(save=True)
+            return True
+        if ch in {"m", "M"}:
+            self.open_manual_gpu_modal()
+            return True
+        return False
+
+    def _handle_chat_shortcut_char(self, ch: str) -> bool:
+        if ch in {"a", "A"}:
+            self.expand_all_chat()
+            return True
+        if ch in {"z", "Z"}:
+            self.collapse_all_chat()
+            return True
+        if ch in {"c", "C"}:
+            self.clear_chat(self.chat_focus)
+            return True
+        return False
+
+    def _handle_monitor_char(self, ch: str) -> bool:
+        if ch in {" ", "f", "F"}:
+            self.toggle_monitor_pause()
+            return True
+        if ch in {"r", "R"}:
+            self.controller.request_refresh()
+            self.refresh_views_snapshot()
+            self.toast(self.tr("loaded"), "info")
+            return True
+        if ch in {"c", "C"}:
+            self.switch_page("chat")
+            return True
+        return False
+
+    def handle_key(self, event: ui.KeyEvent) -> None:
+        key = event.key
+        if key == "ctrl-c":
+            self.should_quit = True
+            return
+        if self.modal:
+            self._modal_key(event)
+            return
+        if self.help_open:
+            if key in {"esc", "f1"}:
+                self.help_open = False
+            elif key == "pgup":
+                self.help_scroll = max(0, self.help_scroll - 8)
+            elif key == "pgdn":
+                self.help_scroll += 8
+            elif key in {"tab", "backtab"}:
+                self.help_open = False
+            return
+        if key == "f1":
+            self.help_open = True
+            self.help_scroll = 0
+            return
+        if key == "tab":
+            order = self.page_order()
+            self.switch_page(order[(order.index(self.page) + 1) % len(order)])
+            return
+        if key == "backtab":
+            order = self.page_order()
+            self.switch_page(order[(order.index(self.page) - 1) % len(order)])
+            return
+        if self.page == "chat":
+            if self._chat_key(event):
+                return
+            if not self.chat_editing:
+                return
+        if self.page == "models":
+            if self._browser_key(event):
+                return
+        if self.page == "profiles":
+            if self._profiles_key(event):
+                return
+        if self.page == "home":
+            if key in {"up", "left"}:
+                actions = self.home_action_ids()
+                self.home_focus = (self.home_focus - 1) % max(1, len(actions))
+                return
+            if key in {"down", "right"}:
+                actions = self.home_action_ids()
+                self.home_focus = (self.home_focus + 1) % max(1, len(actions))
+                return
+            if key == "enter":
+                actions = self.home_action_ids()
+                if actions:
+                    self.run_home_action(actions[self.home_focus % len(actions)])
+                return
+        if self.page == "topology":
+            if key in {"left", "right"}:
+                self.cycle_dp()
+                return
+            if key in {"up", "down"}:
+                self.cycle_tp_pp()
+                return
+        if self.page == "settings":
+            if key == "up":
+                self._settings_move(-1)
+                return
+            if key == "down":
+                self._settings_move(1)
+                return
+            if key == "pgup":
+                self._settings_move(-8)
+                return
+            if key == "pgdn":
+                self._settings_move(8)
+                return
+            if key == "left":
+                self.select_setting_category(self.settings_cat - 1)
+                return
+            if key == "right":
+                self.select_setting_category(self.settings_cat + 1)
+                return
+            if key in {"enter", " "}:
+                self.activate_setting(self.settings_field)
+                return
+            if key == "esc":
+                return
+        if self.page == "monitor":
+            views = self.views()
+            if key in {"left", "right"} and views:
+                names = [v.name for v in views]
+                try:
+                    index = names.index(self.selected_route_name or names[0])
+                except ValueError:
+                    index = 0
+                index = (index + (-1 if key == "left" else 1)) % len(names)
+                self.selected_route_name = names[index]
+                self.monitor_scroll = 0
+                return
+            if key == "esc":
+                self.help_open = False
+                return
+        if key in {"esc"}:
+            if self.page == "chat":
+                self.chat_editing = False
+            elif self.page == "models":
+                state = self.browser()
+                if state.filter_focus:
+                    state.filter_focus = False
+            elif self.page == "profiles":
+                self.profile_filter_focus = False
+            return
+        if key == "home" and self.page in {"models", "profiles"}:
+            return
+
+    def home_action_ids(self) -> list[str]:
+        route = self.active_route()
+        launch_running = self.launch_snapshot().get("running")
+        if launch_running:
+            return ["start", "chat", "monitor"]
+        if route is not None:
+            return ["stop", "restart", "chat", "monitor"]
+        return ["start", "chat", "monitor"]
+
+    def run_home_action(self, action: str) -> None:
+        if action == "start":
+            if self.launch_snapshot().get("running"):
+                self.open_launch_modal()
+                return
+            self.start_launch()
+        elif action == "stop":
+            self.open_stop_confirm()
+        elif action == "restart":
+            self.restart_service()
+        elif action == "chat":
+            self.switch_page("chat")
+        elif action == "monitor":
+            self.switch_page("monitor")
+
+    def toggle_monitor_pause(self) -> None:
+        self.monitor_frozen = not self.monitor_frozen
+        self.controller.set_paused(self.monitor_frozen)
+
+    def handle_event(self, event: object) -> None:
+        if isinstance(event, ui.MouseEvent):
+            self.handle_mouse(event)
+        elif isinstance(event, ui.TextEvent):
+            self.handle_text(event.text)
+        elif isinstance(event, ui.KeyEvent):
+            self.handle_key(event)
+
+    def handle_mouse(self, event: ui.MouseEvent) -> None:
+        if event.kind == "wheel_up":
+            self.handle_wheel(event.x, event.y, -1)
+            return
+        if event.kind == "wheel_down":
+            self.handle_wheel(event.x, event.y, 1)
+            return
+        if event.kind != "press" or event.button != 0:
+            return
+        if self.last_canvas is None:
+            return
+        hit = self.last_canvas.hit_test(event.x, event.y)
+        now = time.monotonic()
+        double = (
+            now - self.last_click_at < 0.42
+            and hit is not None
+            and hit.action == self.last_click_action
+            and abs(event.x - self.last_click_xy[0]) <= 1
+            and abs(event.y - self.last_click_xy[1]) <= 1
+        )
+        self.last_click_at = now
+        self.last_click_action = hit.action if hit else None
+        self.last_click_xy = (event.x, event.y)
+        if hit is None:
+            if self.page == "chat":
+                self.chat_editing = False
+            elif self.page == "models":
+                self.browser().filter_focus = False
+            elif self.page == "profiles":
+                self.profile_filter_focus = False
+            return
+        action = hit.action
+        if isinstance(action, tuple):
+            self.handle_action(action[0], action[1:], double=double)
+        elif action == "wheel":
+            return
+        else:
+            self.handle_action(action, (hit.data,) if hit.data is not None else (), double=double)
+
+    def handle_wheel(self, x: int, y: int, direction: int) -> None:
+        if self.modal:
+            modal = self.modal
+            if modal.get("kind") == "choice":
+                items = modal.get("items", [])
+                if items:
+                    modal["selected"] = max(0, min(len(items) - 1, modal.get("selected", 0) + direction))
+            elif modal.get("kind") == "launch":
+                pass
+            return
+        if self.last_canvas is None:
+            return
+        hit = self.last_canvas.wheel_test(x, y)
+        if hit is None:
+            return
+        action = hit.action
+        data_value = hit.data
+        if isinstance(action, tuple):
+            name = action[0]
+            args = action[1:]
+        else:
+            name = action
+            args = (data_value,)
+        if name == "chat_scroll":
+            index = int(args[0]) if args else self.chat_focus
+            if 0 <= index < len(self.chat_slots):
+                self.chat_focus = index
+                self._chat_scroll_slot(self.chat_slots[index], direction * 3)
+        elif name == "models_scroll":
+            self._browser_move(self.browser(), direction * 3)
+        elif name == "profiles_scroll":
+            self._profile_move(direction * 3)
+        elif name == "profiles_preview_scroll":
+            self.profile_preview_scroll = max(0, self.profile_preview_scroll + direction * 3)
+        elif name == "settings_scroll":
+            self._settings_move(direction * 2)
+        elif name == "monitor_scroll":
+            routes = self.views()
+            length = len(routes[0].recent) if len(routes) == 1 else 0
+            route = self.active_route()
+            if route is not None:
+                max_offset = max(0, len(route.recent) - 3)
+                self.monitor_scroll = max(0, min(max_offset, self.monitor_scroll - direction * 3))
+        elif name == "help_scroll":
+            self.help_scroll = max(0, self.help_scroll + direction * 3)
+        elif name == "choice_scroll":
+            # handled above via modal; kept for defensive compatibility
+            pass
+
+    # -- actions --------------------------------------------------------------
+
+    def handle_action(self, action: object, args: Sequence[Any] = (), *, double: bool = False) -> None:
+        if isinstance(action, tuple):
+            full = action
+            name = str(full[0])
+            arguments = list(full[1:])
+        else:
+            name = str(action)
+            arguments = list(args)
+        if name == "modal_block":
+            return
+        if name == "modal_cancel":
+            self.close_modal()
+            return
+        if name == "modal_ok":
+            self.modal_confirm()
+            return
+        if name == "modal_close":
+            self.close_modal()
+            return
+        if name == "modal_choice":
+            if self.modal and self.modal.get("kind") == "choice" and arguments:
+                idx = int(arguments[0])
+                items = self.modal.get("items", [])
+                if 0 <= idx < len(items):
+                    self.modal["selected"] = idx
+                    self.modal_confirm()
+            return
+        if name == "modal_button":
+            if arguments:
+                self._modal_button(int(arguments[0]))
+            return
+        if name == "modal_launch_chat":
+            snapshot = self.launch_snapshot()
+            if snapshot.get("rc") == 0:
+                self.modal = None
+                self.switch_page("chat")
+            return
+        if name == "nav":
+            if arguments:
+                self.models_return_page = None if arguments[0] != "models" else self.models_return_page
+                self.switch_page(str(arguments[0]))
+            return
+        if name == "toggle_lang":
+            self.toggle_lang()
+            return
+        if name == "cycle_theme":
+            self.cycle_theme()
+            return
+        if name == "home_action":
+            if arguments:
+                self._home_color_focus(str(arguments[0]))
+                self.run_home_action(str(arguments[0]))
+            return
+        if name == "home_focus":
+            if arguments:
+                self._home_color_focus(str(arguments[0]))
+            return
+        if name == "home_goto":
+            if arguments:
+                target = str(arguments[0])
+                if target == "models":
+                    self.models_mode = "target"
+                    self.models_return_page = "home"
+                    self.switch_page("models")
+                elif target == "draft":
+                    self.models_mode = "draft"
+                    self.models_return_page = "home"
+                    self._init_browser("draft")
+                    self.switch_page("models")
+                else:
+                    self.switch_page(target)
+            return
+        if name == "home_service":
+            self.switch_page("monitor")
+            return
+        if name == "toggle_live_metrics":
+            self.toggle_setting(
+                next(spec for spec in UI_FIELD_SPECS if spec.key == "DISABLE_LOG_STATS")
+            )
+            return
+        if name == "home_resume_launch":
+            self.open_launch_modal()
+            return
+        if name == "models_mode":
+            if arguments:
+                self.models_mode = "draft" if str(arguments[0]) == "draft" else "target"
+                self._init_browser(self.models_mode)
+                self.models_return_page = None
+            return
+        if name == "models_up":
+            self.browser_parent()
+            return
+        if name == "models_home":
+            self.browser_cd(self.models_mode, Path.home())
+            return
+        if name == "models_root":
+            self.browser_cd_default()
+            return
+        if name == "models_recent":
+            self.open_recent_dirs_modal(self.models_mode)
+            return
+        if name == "models_manual":
+            self.open_manual_model_modal(self.models_mode)
+            return
+        if name == "models_filter":
+            state = self.browser()
+            state.filter_focus = True
+            state.filter.cursor = len(state.filter.text)
+            return
+        if name == "models_filter_clear":
+            state = self.browser()
+            state.filter.clear()
+            state.filter_focus = True
+            state.selected = 0
+            self._refresh_browser(state.mode)
+            return
+        if name == "models_use":
+            if arguments and arguments[0]:
+                path = str(arguments[0])
+                mode = str(arguments[1]) if len(arguments) > 1 else self.models_mode
+                self.use_model_path(path, draft=(mode == "draft"))
+                if self.models_return_page:
+                    target_page = self.models_return_page
+                    self.models_return_page = None
+                    self.switch_page(target_page)
+            else:
+                self.browser_use()
+            return
+        if name == "models_clear_draft":
+            self.config.set("SPECULATIVE_MODEL", "")
+            self.config.save_state()
+            self.toast(self.tr("draft_cleared"), "info")
+            return
+        if name == "models_row":
+            if arguments:
+                self._model_row_action(str(arguments[0]), double=double)
+            return
+        if name == "models_filter_click":
+            state = self.browser()
+            state.filter_focus = True
+            state.filter.cursor = len(state.filter.text)
+            return
+        if name == "profiles_filter":
+            self.profile_filter_focus = True
+            self.profile_filter.cursor = len(self.profile_filter.text)
+            return
+        if name == "profiles_toggle_match":
+            self.toggle_profile_match_only()
+            return
+        if name == "profiles_apply":
+            if arguments:
+                self._apply_profile_by_path(str(arguments[0]))
+            else:
+                self.apply_selected_profile()
+            return
+        if name == "profiles_row":
+            if arguments:
+                self._profile_row_action(str(arguments[0]), double=double)
+            return
+        if name == "profiles_save":
+            self.open_save_profile_modal()
+            return
+        if name == "profiles_clear":
+            self.clear_profile()
+            return
+        if name == "profiles_refresh":
+            self.config.scan_profiles()
+            self.profile_selected_path = None
+            self._sync_profile_selection()
+            return
+        if name == "topo_gpu":
+            if arguments:
+                self.toggle_gpu(int(arguments[0]))
+            return
+        if name == "topo_dp":
+            if arguments:
+                self.set_dp(int(arguments[0]))
+            return
+        if name == "topo_tpp":
+            if len(arguments) >= 2:
+                self.set_tp_pp(int(arguments[0]), int(arguments[1]))
+            return
+        if name == "topo_refresh":
+            self.refresh_gpus(save=True)
+            return
+        if name == "topo_recommend":
+            self.recommend_topology_order()
+            return
+        if name == "topo_manual":
+            self.open_manual_gpu_modal()
+            return
+        if name == "settings_cat":
+            if arguments:
+                self.select_setting_category(int(arguments[0]))
+            return
+        if name == "settings_field":
+            if arguments:
+                idx = int(arguments[0])
+                fields = self.settings_fields()
+                if 0 <= idx < len(fields):
+                    self.settings_field = idx
+                    self.activate_setting(idx)
+            return
+        if name == "chat_focus":
+            if arguments:
+                idx = int(arguments[0])
+                self.ensure_chat_slots()
+                if 0 <= idx < len(self.chat_slots):
+                    self.chat_focus = idx
+                    self.chat_editing = False
+            return
+        if name == "chat_focus_input":
+            if arguments:
+                self._focus_chat_input(int(arguments[0]))
+            return
+        if name == "chat_send":
+            if arguments:
+                self.send_chat(int(arguments[0]))
+            return
+        if name == "chat_stop":
+            if arguments:
+                self.stop_chat(int(arguments[0]))
+            return
+        if name == "chat_clear":
+            if arguments:
+                self.clear_chat(int(arguments[0]))
+            return
+        if name == "chat_toggle":
+            if len(arguments) >= 2:
+                self.toggle_chat_block(int(arguments[0]), str(arguments[1]))
+            return
+        if name == "chat_suggest":
+            if len(arguments) >= 2:
+                idx = int(arguments[0])
+                self._focus_chat_input(idx)
+                self.chat_buffers[idx].set_text(str(arguments[1]))
+            return
+        if name == "chat_expand_all":
+            self.expand_all_chat()
+            return
+        if name == "chat_collapse_all":
+            self.collapse_all_chat()
+            return
+        if name == "monitor_route":
+            if arguments:
+                name_value = str(arguments[0])
+                if any(v.name == name_value for v in self.views()):
+                    self.selected_route_name = name_value
+                    self.monitor_scroll = 0
+            return
+        if name == "monitor_pause":
+            self.toggle_monitor_pause()
+            return
+        if name == "monitor_refresh":
+            self.controller.request_refresh()
+            self.refresh_views_snapshot()
+            return
+        if name == "monitor_help":
+            self.help_open = True
+            self.help_scroll = 0
+            return
+        if name == "help_close":
+            self.help_open = False
+            return
+        if name == "open_url":
+            return
+
+    def _home_color_focus(self, action: str) -> None:
+        try:
+            actions = self.home_action_ids()
+            if action in actions:
+                self.home_focus = actions.index(action)
+        except ValueError:
+            pass
+
+    def _model_row_action(self, path_str: str, *, double: bool) -> None:
+        state = self.browser()
+        for idx, path in enumerate(state.entries):
+            if str(path) == path_str:
+                state.selected = idx
+                break
+        path = Path(path_str)
+        if double:
+            summary = self.model_summary(path)
+            if summary.looks_like_model:
+                self.use_model_path(path_str, draft=(state.mode == "draft"))
+                if self.models_return_page:
+                    target_page = self.models_return_page
+                    self.models_return_page = None
+                    self.switch_page(target_page)
+            else:
+                self.browser_cd(state.mode, path)
+
+    def _profile_row_action(self, path_str: str, *, double: bool) -> None:
+        profiles = self.profiles_list()
+        for profile in profiles:
+            if str(profile.path) == path_str:
+                self.profile_selected_path = path_str
+                self.profile_preview_scroll = 0
+                break
+        if double:
+            self.apply_selected_profile()
+
+    def _apply_profile_by_path(self, path_str: str) -> None:
+        self.profile_selected_path = path_str
+        self.apply_selected_profile()
+
+    # -- animation/tick -------------------------------------------------------
+
+    def tick(self, dt: float) -> None:
+        self.t += dt
+        self.spinner = ui.spinner_frame(self.t, self.glyphs)
+        if not self.snapshot:
+            self.controller.ease(dt)
+        self.drain_chat_events()
+        for slot in self.chat_slots:
+            slot.ease(dt)
+        self.ensure_chat_slots()
+        self.refresh_views_snapshot()
+        if self.selected_route_name is None and self._frame_views:
+            self.refresh_views_snapshot()
+        now = time.monotonic()
+        self.toasts = [item for item in self.toasts if item["expires"] > now]
+        # Launch completion
+        snapshot = self.launch_snapshot()
+        if snapshot.get("running") and not snapshot.get("hidden"):
+            if self.modal is None and snapshot.get("started", 0) > 0 and not self.launch_info.get("closed"):
+                # Do not force the modal back open after the user closed it.
+                pass
+        if not snapshot.get("running") and snapshot.get("done") and not self._launch_handled:
+            self._handle_launch_done()
+        # Stop completion
+        stop_snapshot = self.stop_snapshot()
+        if not stop_snapshot.get("running") and stop_snapshot.get("done") and not self._stop_handled:
+            self._handle_stop_done()
+        # Clamp selection states
+        self.home_focus = max(0, min(len(self.home_action_ids()) - 1, self.home_focus))
+        self._clamp_settings()
+        # Keep selected tabs aligned
+        if self.page == "models" and self.models_return_page:
+            pass
+        if self.page == "chat":
+            self._chat_visible_est = max(3, getattr(self, "_chat_visible_est", 8))
+
+    # -- main loop -----------------------------------------------------------
+
+    def snapshot_lines(self, width: int, height: int, color_mode: str = "none") -> list[str]:
+        self.refresh_views_snapshot()
+        self.controller.ease(0.016)
+        self.controller.snap_displays()
+        self.refresh_views_snapshot()
+        canvas = self.build_canvas(width, height)
+        renderer = ui.StyleRenderer(color_mode, self.theme.bg)
+        lines = canvas.render(renderer, self.theme.bg)
+        return lines
+
+    def run(self) -> int:
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            print("The interactive console requires a TTY. Use --snapshot for a one-frame render.", file=sys.stderr)
+            return 1
+        self.ui_state.path = self.ui_state_path
+        self.controller.start()
+        renderer = ui.StyleRenderer(ui.resolve_color_mode(self.color_mode, sys.stdout), self.theme.bg)
+        parser = ui.InputParser()
+        try:
+            with ui.TerminalSession() as terminal:
+                last = time.monotonic()
+                while not self.should_quit:
+                    now = time.monotonic()
+                    dt = min(0.12, max(0.0, now - last))
+                    last = now
+                    self.tick(dt)
+                    width, height = terminal.size()
+                    canvas = self.build_canvas(width, height)
+                    self.last_canvas = canvas
+                    try:
+                        terminal.write(ui.screen_payload(canvas.render(renderer, self.theme.bg)))
+                    except OSError:
+                        break
+                    timeout = max(0.02, 1.0 / self.fps)
+                    raw = terminal.read(timeout)
+                    if raw:
+                        events = parser.feed(raw)
+                        if parser.pending_escape:
+                            extra = terminal.read(0.02)
+                            if extra:
+                                events.extend(parser.feed(extra))
+                            else:
+                                events.extend(parser.flush())
+                        for event in events:
+                            self.handle_event(event)
+                            if self.should_quit:
+                                break
+        finally:
+            self.controller.stop()
+        return 0
+
+    def close(self) -> None:
+        self.controller.stop()
+
+
+def _safe_entry(state: BrowserState) -> Path | None:
+    if state.entries and 0 <= state.selected < len(state.entries):
+        return state.entries[state.selected]
+    return None
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="VLLM 2080 Ti Launcher interactive console (mouse-aware, bilingual, chat + monitor)"
+    )
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent), help="Launcher repository root")
+    parser.add_argument("--log-dir", default=os.environ.get("LOG_DIR", ""), help="Launcher log directory")
+    parser.add_argument("--state-file", default=os.environ.get("STATE_FILE", ""), help="Launcher state file")
+    parser.add_argument("--profile-dir", default=os.environ.get("PROFILE_DIR", ""), help="Route profile directory")
+    parser.add_argument("--template-dir", default=os.environ.get("TEMPLATE_DIR", ""), help="Chat template directory")
+    parser.add_argument("--ui-state", default=os.environ.get("LAUNCHER_UI_STATE", ""), help="Console UI state JSON")
+    parser.add_argument("--lang", default=os.environ.get("LAUNCHER_UI_LANG", "auto"), choices=("auto", "en", "zh"))
+    parser.add_argument("--theme", default="", choices=("", *ui.THEME_ORDER))
+    parser.add_argument("--color", default="auto", choices=("auto", "always", "never"))
+    parser.add_argument("--page", default="home", choices=("home", "models", "profiles", "topology", "settings", "monitor", "chat"))
+    parser.add_argument("--fps", type=float, default=15.0)
+    parser.add_argument("--snapshot", action="store_true", help="Render one frame and exit")
+    parser.add_argument("--width", type=int, default=118)
+    parser.add_argument("--height", type=int, default=34)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+    log_dir = Path(args.log_dir).expanduser() if args.log_dir else root / "run-logs"
+    state_file = Path(args.state_file).expanduser() if args.state_file else log_dir / "start-manager.state"
+    profile_dir = Path(args.profile_dir).expanduser() if args.profile_dir else root / "profiles"
+    template_dir = Path(args.template_dir).expanduser() if args.template_dir else profile_dir / "templates"
+    ui_state_path = Path(args.ui_state).expanduser() if args.ui_state else data.default_ui_state_path()
+    try:
+        app = ConsoleApp(
+            root=root,
+            log_dir=log_dir,
+            state_file=state_file,
+            profile_dir=profile_dir,
+            template_dir=template_dir,
+            ui_state_path=ui_state_path,
+            lang=args.lang,
+            theme=args.theme,
+            color_mode=args.color,
+            page=args.page,
+            fps=args.fps,
+            snapshot=args.snapshot,
+        )
+    except Exception as exc:  # noqa: BLE001 - startup should fail cleanly
+        print(f"ERROR: unable to start Launcher console: {exc}", file=sys.stderr)
+        if os.environ.get("LAUNCHER_CONSOLE_DEBUG"):
+            raise
+        return 1
+    if args.snapshot:
+        try:
+            app.controller.poll_once()
+        except Exception:  # noqa: BLE001 - snapshot should still render
+            pass
+        app.refresh_views_snapshot()
+        color_mode = ui.resolve_color_mode("always" if args.color == "always" else "never", sys.stdout)
+        for line in app.snapshot_lines(max(40, args.width), max(12, args.height), color_mode):
+            print(line)
+        app.close()
+        return 0
+    return app.run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

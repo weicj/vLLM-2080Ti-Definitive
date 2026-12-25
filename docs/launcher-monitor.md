@@ -119,6 +119,11 @@ python3 tools/launcher_monitor.py --once --plain --width 100 --height 30
 python3 tools/launcher_monitor.py --help
 ```
 
+For the full-screen interactive Launcher with model/profile browsers, topology
+selection, concurrent chat and an embedded monitor page, see the
+[Launcher console](launcher-console.md). `--monitor` remains the lightweight
+read-only monitor.
+
 `tools/launcher_monitor.py` accepts `--log-dir`, `--state-file`, `--interval`,
 `--fps`, `--once`, `--plain`, `--color auto|always|never`, `--width` and
 `--height`. `--width` and `--height` apply to snapshots (`--once` or non-TTY

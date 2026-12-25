@@ -266,11 +266,19 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 ./launcher.sh
 ```
 
-[Launcher guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md) · [CLI monitor](docs/launcher-monitor.md)
+Interactive TTY runs now open the mouse-aware bilingual **Launcher console** by
+default: model and route-profile browsers, DP/TP/PP topology picker, live
+monitor, and concurrent chat windows. The console launches services with live
+metrics enabled (`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in
+Appearance for benchmark-matched runs. Use `./launcher.sh --classic` for the
+numbered classic menu below, or `./launcher.sh --console` to force the console
+from scripts.
 
-![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
+[Launcher console](docs/launcher-console.md) · [Classic interactive guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md) · [CLI monitor](docs/launcher-monitor.md)
 
-Press `M` in the interactive menu, or run `./launcher.sh --monitor`, to open the
+![launcher.sh classic interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
+
+Press `M` in the classic menu, or run `./launcher.sh --monitor`, to open the
 read-only CLI monitor. It shows each running route's live prefill/decode
 throughput, recent speed samples, 60-second sparkline, KV/prefix cache and
 latency telemetry. Start the service with `DISABLE_LOG_STATS=0` (or
