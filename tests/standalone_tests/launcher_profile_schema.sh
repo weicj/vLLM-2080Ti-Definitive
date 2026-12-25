@@ -18,16 +18,18 @@ assert_eq() {
 (
   checkpoint=$(mktemp -d)
   trap 'rm -rf -- "$checkpoint"' EXIT
-  mkdir "$checkpoint/INT8"
-  cat > "$checkpoint/INT8/config.json" <<'JSON'
+  mkdir "$checkpoint/weights"
+  cat > "$checkpoint/weights/config.json" <<'JSON'
 {"quantization_config":{"format":"int-quantized","config_groups":{"group_0":{
   "weights":{"num_bits":8,"type":"int"},
   "input_activations":{"num_bits":8,"type":"int","dynamic":true}
 }}}}
 JSON
-  assert_eq W8A8 "$(guess_precision_scheme "$checkpoint/INT8" compressed-tensors)" "INT8 weights and activations"
-  sed -i 's/"input_activations":.*/"input_activations":null/' "$checkpoint/INT8/config.json"
-  assert_eq W8A16 "$(guess_precision_scheme "$checkpoint/INT8" compressed-tensors)" "INT8 weights only"
+  assert_eq W8A8 "$(guess_precision_scheme "$checkpoint/weights" compressed-tensors)" "INT8 weights and activations"
+  sed -i 's/"input_activations":.*/"input_activations":null/' "$checkpoint/weights/config.json"
+  assert_eq auto "$(guess_precision_scheme "$checkpoint/weights" compressed-tensors)" "INT8 weights-only metadata is not W8A8"
+  mv "$checkpoint/weights" "$checkpoint/INT8"
+  assert_eq W8A16 "$(guess_precision_scheme "$checkpoint/INT8" compressed-tensors)" "INT8 directory fallback"
 )
 
 (
