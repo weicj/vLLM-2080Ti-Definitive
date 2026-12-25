@@ -6148,28 +6148,39 @@ PY
   # Runtime sitecustomize hooks may print diagnostic lines on Python startup.
   model_id=$(printf '%s\n' "$model_output" | tail -n 1)
 
-  python3 - "$url_host" "$PORT" "$model_id" <<'PY'
+  python3 - "$url_host" "$PORT" "$model_id" "${MODEL_FAMILY:-}" <<'PY'
 import json
 import sys
+import urllib.error
 import urllib.request
 
-host, port, model_id = sys.argv[1], sys.argv[2], sys.argv[3]
+host, port, model_id, model_family = sys.argv[1:]
 payload = {
     "model": model_id,
     "messages": [{"role": "user", "content": "Reply with OK."}],
     "max_tokens": 64,
     "temperature": 0,
     "stream": False,
-    "chat_template_kwargs": {"enable_thinking": False},
 }
+if model_family == "nemochonk":
+    # Mistral's native tokenizer rejects per-request chat template kwargs.
+    payload.update(max_tokens=256, include_reasoning=False)
+else:
+    payload["chat_template_kwargs"] = {"enable_thinking": False}
 req = urllib.request.Request(
     f"http://{host}:{port}/v1/chat/completions",
     data=json.dumps(payload).encode("utf-8"),
     headers={"Content-Type": "application/json"},
     method="POST",
 )
-with urllib.request.urlopen(req, timeout=120) as resp:
-    data = json.load(resp)
+try:
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = json.load(resp)
+except urllib.error.HTTPError as exc:
+    raise SystemExit(
+        f"Smoke request HTTP {exc.code}: "
+        f"{exc.read(4096).decode(errors='replace')}"
+    ) from None
 msg = data["choices"][0]["message"]
 text = (
     msg.get("content")
