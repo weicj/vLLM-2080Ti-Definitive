@@ -1283,7 +1283,9 @@ class ConsoleApp(RenderMixin):
         items: list[tuple[Any, str, str]] = []
         for option in options:
             label = option
-            if key == "__ui_language__":
+            if option == "":
+                label = self.tr("field_default")
+            elif key == "__ui_language__":
                 label = "English" if option == "en" else "简体中文"
             elif key == "__ui_theme__":
                 label = option
@@ -1324,10 +1326,23 @@ class ConsoleApp(RenderMixin):
             if spec.kind == "int" and key == "__ui_thought_lines__":
                 initial = str(self.ui_state.thought_lines)
         validator: Callable[[str], tuple[bool, Any]] | None = None
+        optional_int_keys = {
+            "KV_CACHE_MIB",
+            "LONG_PREFILL_TOKEN_THRESHOLD",
+            "DECODE_CONTEXT_PARALLEL_SIZE",
+            "QWEN4_MOE_TOP_K",
+            "NEMO_KV_GPU_MIB",
+            "SPECULATIVE_TOKENS",
+        }
+        partition_rules = {
+            "QWEN4_PP_LAYER_PARTITION": (2, 40, "field_invalid_qwen4_partition"),
+            "MUSE_PP_LAYER_PARTITION": (2, 52, "field_invalid_muse_partition"),
+            "NEMO_PP_LAYER_PARTITION": (4, 40, "field_invalid_nemo_partition"),
+        }
         if spec.kind == "int":
             def _val_int(value: str) -> tuple[bool, Any]:
                 text = value.strip()
-                if text == "" and spec.category == "advanced":
+                if text == "" and (spec.category == "advanced" or key in optional_int_keys):
                     return True, ""
                 if text == "":
                     return False, self.tr("field_required")
@@ -1337,10 +1352,27 @@ class ConsoleApp(RenderMixin):
                     return False, self.tr("field_invalid_int")
                 if key == "__ui_thought_lines__":
                     number = max(1, min(12, number))
-                if key == "KV_DISK_CPU_BYTES" and number <= 0:
+                if key in {"KV_DISK_CPU_BYTES", "QWEN4_MOE_TOP_K"} and number <= 0:
+                    return False, self.tr("field_positive_int")
+                if key in {"KV_CACHE_MIB", "NEMO_KV_GPU_MIB", "LONG_PREFILL_TOKEN_THRESHOLD", "DECODE_CONTEXT_PARALLEL_SIZE"} and number < 0:
                     return False, self.tr("field_positive_int")
                 return True, str(number)
             validator = _val_int
+        elif key in partition_rules:
+            count, total, error_key = partition_rules[key]
+
+            def _val_partition(value: str) -> tuple[bool, Any]:
+                text = value.strip()
+                if text == "":
+                    return True, ""
+                parts = [part.strip() for part in text.split(",")]
+                if len(parts) != count or any(not part.isdigit() or int(part) <= 0 for part in parts):
+                    return False, self.tr(error_key)
+                if sum(int(part) for part in parts) != total:
+                    return False, self.tr(error_key)
+                return True, ",".join(str(int(part)) for part in parts)
+
+            validator = _val_partition
         elif spec.kind == "float":
             def _val_float(value: str) -> tuple[bool, Any]:
                 text = value.strip()

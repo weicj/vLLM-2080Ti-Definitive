@@ -448,6 +448,76 @@ class ConsoleDataTests(unittest.TestCase):
             args3, _ = config3.build_launch_command()
             self.assertNotIn("--dp-size", args3)
 
+    def test_newer_launcher_options_exposed_and_forwarded(self) -> None:
+        required = {
+            "QWEN4_PARALLEL",
+            "QWEN4_PP_LAYER_PARTITION",
+            "QWEN4_LOOP",
+            "QWEN4_LOOP_ADAPTER",
+            "QWEN4_MOE_TOP_K",
+            "QWEN4_MOE_NORM_CALIBRATION",
+            "MUSE_PARALLEL",
+            "MUSE_PP_LAYER_PARTITION",
+            "NEMO_PARALLEL",
+            "NEMO_PP_LAYER_PARTITION",
+            "NEMO_KV_GPU_MIB",
+            "ACTIVATION_STEERING",
+            "ACTIVATION_STEERING_VECTORS",
+            "ACTIVATION_STEERING_CAPTURE",
+            "VLLM_KV_CACHE_LAYOUT",
+            "DECODE_CONTEXT_PARALLEL_SIZE",
+        }
+        self.assertTrue(required <= set(data.FIELD_BY_KEY))
+        self.assertIn("dspark", data.FIELD_BY_KEY["SPECULATIVE_METHOD"].options)
+        self.assertIn("text+image", data.FIELD_BY_KEY["MESSAGE_TYPE"].options)
+        self.assertIn("int8_per_token_head", data.FIELD_BY_KEY["KV_CACHE_DTYPE"].options)
+        self.assertIn("ACTIVATION_STEERING", data.BOOLEAN_KEYS)
+        self.assertIn("QWEN4_LOOP", data.BOOLEAN_KEYS)
+        self.assertIn("ACTIVATION_STEERING_VECTORS", data.EXTRA_CONFIG_KEYS)
+        for lang in ("en", "zh"):
+            for spec in data.FIELD_SPECS:
+                self.assertNotEqual(data.field_label(lang, spec), spec.key)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "launcher.sh").write_text("#!/usr/bin/env bash\n# DP_SIZE select_dp_layout\n", encoding="utf-8")
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            pdir = root / "profiles"
+            pdir.mkdir()
+            state_file = log_dir / "state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                "QWEN4_PARALLEL=tp2pp2\nQWEN4_PP_LAYER_PARTITION=20,20\n"
+                "MUSE_PARALLEL=tp2pp2\nMUSE_PP_LAYER_PARTITION=29,23\n"
+                "NEMO_PARALLEL=pp4\nNEMO_PP_LAYER_PARTITION=12,10,10,8\nNEMO_KV_GPU_MIB=1024\n"
+                "ACTIVATION_STEERING=1\nACTIVATION_STEERING_VECTORS=/vectors/steer.json\n"
+                "ACTIVATION_STEERING_CAPTURE=capture-1\nVLLM_KV_CACHE_LAYOUT=LBNHC\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            args, _ = config.build_launch_command()
+            for item in (
+                "QWEN4_PARALLEL=tp2pp2",
+                "QWEN4_PP_LAYER_PARTITION=20,20",
+                "MUSE_PARALLEL=tp2pp2",
+                "MUSE_PP_LAYER_PARTITION=29,23",
+                "NEMO_PARALLEL=pp4",
+                "NEMO_PP_LAYER_PARTITION=12,10,10,8",
+                "NEMO_KV_GPU_MIB=1024",
+                "ACTIVATION_STEERING=1",
+                "ACTIVATION_STEERING_VECTORS=/vectors/steer.json",
+                "ACTIVATION_STEERING_CAPTURE=capture-1",
+                "VLLM_KV_CACHE_LAYOUT=LBNHC",
+            ):
+                self.assertIn(item, args)
+
     def test_parse_blocks_and_message_rendering(self) -> None:
         msg = data.ChatMessage(role="assistant", created_at=1000.0)
         msg.reasoning = "thought one\nthought two\nthought three\nthought four"
@@ -867,6 +937,58 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.max_concurrent_slots(), 1)
             app.switch_page("chat")
             self.assertEqual(len(app.chat_slots), 1)
+
+    def test_settings_expose_newer_options_and_partition_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="settings")
+            app.select_setting_category(1)  # KV & speculative
+            fields = app.settings_fields()
+            by_key = {spec.key: idx for idx, spec in enumerate(fields)}
+            self.assertIn("QWEN4_PARALLEL", by_key)
+            self.assertIn("QWEN4_PP_LAYER_PARTITION", by_key)
+            self.assertIn("NEMO_KV_GPU_MIB", by_key)
+            app.activate_setting(by_key["QWEN4_PARALLEL"])
+            values = [item[0] for item in app.modal["items"]]
+            self.assertIn("", values)
+            self.assertIn("tp2pp2", values)
+            app.handle_action(("modal_choice", values.index("tp2pp2")))
+            self.assertEqual(app.config.get("QWEN4_PARALLEL"), "tp2pp2")
+            app.activate_setting(by_key["QWEN4_PP_LAYER_PARTITION"])
+            app.handle_text("10,10")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertIsNotNone(app.modal["error"])
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text("20,20")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.config.get("QWEN4_PP_LAYER_PARTITION"), "20,20")
+            app.activate_setting(by_key["SPECULATIVE_METHOD"])
+            choices = [item[0] for item in app.modal["items"]]
+            self.assertIn("dspark", choices)
+            app.handle_action(("modal_choice", choices.index("dspark")))
+            self.assertEqual(app.config.get("SPECULATIVE_METHOD"), "dspark")
+            app.activate_setting(by_key["MESSAGE_TYPE"])
+            message_choices = [item[0] for item in app.modal["items"]]
+            self.assertIn("text+image", message_choices)
+            app.handle_action(("modal_choice", message_choices.index("text+image")))
+            self.assertEqual(app.config.get("MESSAGE_TYPE"), "text+image")
+            # Runtime category: activation steering toggle + vectors field
+            app.select_setting_category(0)
+            runtime_fields = app.settings_fields()
+            runtime_by_key = {spec.key: idx for idx, spec in enumerate(runtime_fields)}
+            self.assertIn("ACTIVATION_STEERING", runtime_by_key)
+            self.assertIn("ACTIVATION_STEERING_VECTORS", runtime_by_key)
+            app.activate_setting(runtime_by_key["ACTIVATION_STEERING"])
+            self.assertEqual(app.config.get("ACTIVATION_STEERING"), "1")
+            app.activate_setting(runtime_by_key["ACTIVATION_STEERING_VECTORS"])
+            app.handle_text("/opt/steering/vectors.json")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.config.get("ACTIVATION_STEERING_VECTORS"), "/opt/steering/vectors.json")
+            # Section renders cleanly in both languages after adding fields.
+            app.switch_page("settings")
+            for lang in ("en", "zh"):
+                app.lang = lang
+                lines = app.snapshot_lines(118, 34, "none")
+                self.assertEqual(len(lines), 34)
 
     def test_monitor_and_concurrent_chat_with_fake_service(self) -> None:
         server = FakeVllmServer().start()

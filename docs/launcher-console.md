@@ -134,22 +134,33 @@ work.
 
 Category browser with clickable fields:
 
-- **Runtime**: mode, port, served name, scope, context, GPU utilization, max
-  sequences, max batched tokens.
-- **KV & speculative**: KV precision, prefix caching, speculative method/tokens,
-  draft path (opens the draft model browser), message type, YaRN.
+- **Runtime**: mode, port, served name, scope, model variant, quantization,
+  context, GPU utilization, max sequences, max batched tokens, long-prefill
+  threshold, and activation steering (toggle, vectors file/JSON, capture prefix).
+- **KV & speculative**: KV precision (including `nvfp4`, `fp8_ds_mla`,
+  `nvfp4_ds_mla`, TurboQuant and int4/int8 variants), KV MiB/layout, decode
+  context parallel, prefix caching, message type (`text-only` / `text+image`),
+  YaRN, speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`), tokens,
+  draft path (opens the draft model browser), draft sampling method, Qwen4
+  TP2×PP2 layout and layer partition (validated to total 40), Looped Qwen4 and
+  adapter, Qwen4 MoE top-k/calibration, Muse and NemoChonk parallel layers
+  (validated to 52 / 4×40), NemoChonk KV GPU budget and multimodal processor
+  kwargs.
 - **Chat & tools**: chat template preset, reasoning mode/parser, auto tool
   choice, tool parser, prompt token details.
-- **Service**: live metrics, startup timeout, smoke test, eager/no-async flags,
-  long-context allowance, profile/template directories, disk KV cache dir.
+- **Service**: startup timeout, smoke test, eager/no-async flags, long-context
+  allowance, profile/template directories, disk KV cache directory and CPU
+  staging bytes.
 - **Appearance**: language, theme, thought preview lines, auto-match profiles,
-  auto-open chat after launch, live metrics.
+  auto-open chat after launch, live metrics (`DISABLE_LOG_STATS`).
 - **All keys**: every current state/profile key, with booleans toggled directly
   and other values edited as text.
 - Toggles apply immediately. Choices open a dialog (with a **Custom…** option for
   free-form values). Integer/decimal inputs validate before saving. Every change
   is saved to the shared Launcher state file; path directories and launcher
-  configuration keys are passed via `--set` to the non-interactive start path.
+  configuration keys (including newer keys such as `ACTIVATION_STEERING_*` and
+  `QWEN4_*` when present in the state/profile) are passed via `--set` to the
+  non-interactive start path.
 
 ### Monitor
 
