@@ -5,10 +5,15 @@ request can opt into a named control vector and scale through `vllm_xargs`
 without restarting the engine, and different requests in the same batch can use
 opposite settings.
 
-The initial implementation is experimental and targets two model families:
+The initial implementation is experimental and targets three model families:
 
 - **Muse-Glimmer** (`MuseGlimmerModel`): single-stream decoder residual.
 - **Qwen4Exp** (`Qwen4ExpModel`): HyperConnection multi-stream decoder residual.
+- **NemoChonk / Mistral Large 5** (`MistralLarge5Model`): 3-stream wide
+  residual, 40 decoder blocks, hidden size 3072, supported in the optional
+  `./build.sh --with-nemochonk` runtime image. Each residual stream is
+  projected independently after every decoder block; the MTP draft model is
+  not steered.
 
 Other model families reject startup with a configured registry until a
 per-family adapter is added.
@@ -110,6 +115,12 @@ every stream and to the pending single-stream MLP output. Because the
 projection is linear, this is equivalent to projecting the materialized
 combined residual while preserving the fused combine path.
 
+NemoChonk keeps a 3-stream wide residual (`num_residual_streams * hidden`).
+Each stream is projected independently after the block's mixer and FFN/MoE
+writes, matching the single-stream formula per stream. The direction is part
+of the global 40-block layer numbering, so PP4 ranks steer their own blocks.
+The MTP draft model is separate and remains unsteered.
+
 ## CUDA graphs and prefix cache
 
 - **CUDA graphs**: the model runner writes per-token scale and vector ids into
@@ -128,10 +139,12 @@ combined residual while preserving the fused combine path.
 ## Scope and follow-ups
 
 This patch covers the startup vector registry, per-request opt-in/scale,
-residual-stream hook points for Muse-Glimmer and Qwen4Exp, CUDA-graph-safe
-buffers, and prefix-cache fingerprinting. The optional Qwen4 looped-core
-adapter (`QWEN4_LOOP`) is not fully covered yet. Per-token/position selection
-and MoE router-logit steering from EasySteer remain future work.
+residual-stream hook points for Muse-Glimmer, Qwen4Exp, and NemoChonk,
+CUDA-graph-safe buffers, and prefix-cache fingerprinting. NemoChonk steering
+is built into the optional `--with-nemochonk` image; the default image keeps
+Muse-Glimmer and Qwen4Exp support. The optional Qwen4 looped-core adapter
+(`QWEN4_LOOP`) is not fully covered yet. Per-token/position selection and MoE
+router-logit steering from EasySteer remain future work.
 
 Regression coverage lives in
 [`tests/standalone_tests/test_activation_steering.py`](../tests/standalone_tests/test_activation_steering.py)

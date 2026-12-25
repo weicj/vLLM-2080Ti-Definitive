@@ -4,10 +4,14 @@
 `vllm_xargs` 按需选择已命名的控制向量和缩放系数，无需重启引擎；同一批处理中
 的不同请求可以使用相反的配置。
 
-本初始实现为实验性功能，当前面向两类模型：
+本初始实现为实验性功能，当前面向三类模型：
 
 - **Muse-Glimmer**（`MuseGlimmerModel`）：单流 decoder 残差。
 - **Qwen4Exp**（`Qwen4ExpModel`）：HyperConnection 多流 decoder 残差。
+- **NemoChonk / Mistral Large 5**（`MistralLarge5Model`）：3 流 wide residual、
+  40 个 decoder block、隐藏维度 3072，支持位于可选的
+  `./build.sh --with-nemochonk` 运行时镜像。每个 decoder block 之后会对每条
+  残差流分别投影；MTP 草稿模型不做引导。
 
 在补充对应适配器之前，配置了向量注册表的其他模型家族会在启动阶段报错。
 
@@ -95,6 +99,11 @@ Qwen4Exp 使用 HyperConnection 多流残差（`hc_count * hidden`），并延�
 本实现会对每条流以及待合并的单流 MLP 输出分别应用同一投影。由于投影是线性
 算子，这与先合并再投影残差等价，同时保留了融合的合并路径。
 
+NemoChonk 使用 3 流 wide residual（`num_residual_streams * hidden`）。本实现在
+每个 block 的 mixer 与 FFN/MoE 写入之后，对每条流分别做同样的投影。方向向量
+使用全局 40 个 block 的层编号，因此 PP4 的各个 rank 会引导各自负责的 block。
+MTP 草稿模型独立运行，不做引导。
+
 ## CUDA Graph 与前缀缓存
 
 - **CUDA Graph**：模型 runner 在每次前向前把逐 token 的缩放系数和向量 id 写入
@@ -108,10 +117,11 @@ Qwen4Exp 使用 HyperConnection 多流残差（`hc_count * hidden`），并延�
 
 ## 范围与后续工作
 
-本补丁包含启动向量注册表、按请求开启与缩放、Muse-Glimmer 和 Qwen4Exp 的残差流
-挂接点、CUDA Graph 安全缓冲区以及前缀缓存指纹。可选的 Qwen4 looped-core 适配器
-（`QWEN4_LOOP`）目前尚未完整覆盖。EasySteer 中的按 token/位置选择以及 MoE
-router-logit 引导留作后续工作。
+本补丁包含启动向量注册表、按请求开启与缩放、Muse-Glimmer、Qwen4Exp 和
+NemoChonk 的残差流挂接点、CUDA Graph 安全缓冲区以及前缀缓存指纹。NemoChonk
+引导构建在可选的 `--with-nemochonk` 镜像中；默认镜像保持 Muse-Glimmer 和
+Qwen4Exp 支持。可选的 Qwen4 looped-core 适配器（`QWEN4_LOOP`）目前尚未完整
+覆盖。EasySteer 中的按 token/位置选择以及 MoE router-logit 引导留作后续工作。
 
 回归测试位于
 [`tests/standalone_tests/test_activation_steering.py`](../tests/standalone_tests/test_activation_steering.py)，

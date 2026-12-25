@@ -31,6 +31,8 @@ from vllm.activation_steering import (
     parse_activation_steering_xargs,
     prepare_activation_steering_buffers,
     reset_activation_steering,
+    shard_activation_steering_state,
+    validate_activation_steering_model,
 )
 
 
@@ -176,8 +178,52 @@ def _check_projection_math(tmpdir: Path) -> None:
     )
     assert torch.allclose(out_multi, expected_multi)
 
+    # NemoChonk wide residual: prefill shape [tokens, 3 * hidden].
+    wide = torch.tensor(
+        [
+            [2.0, 1.0, 0.5, -1.0, 3.0, 2.0, 0.0, 1.0, -4.0, 0.5, 1.0, 2.0]
+        ],
+        dtype=torch.float32,
+    )
+    out_wide = registry.apply(
+        wide, 0, multi_scale, multi_ids, num_streams=3
+    )
+    expected_wide = torch.tensor(
+        [[0.0, 1.0, 0.5, -1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.5, 1.0, 2.0]],
+        dtype=torch.float32,
+    )
+    assert torch.allclose(out_wide, expected_wide)
+
     envs.VLLM_ACTIVATION_STEERING_VECTORS = ""
     reset_activation_steering()
+
+
+def _check_validation_and_sharding() -> None:
+    class MistralLarge5Model(torch.nn.Module):
+        pass
+
+    class UnsupportedModel(torch.nn.Module):
+        pass
+
+    envs.VLLM_ACTIVATION_STEERING_VECTORS = "placeholder.npy"
+    try:
+        validate_activation_steering_model(MistralLarge5Model())
+        try:
+            validate_activation_steering_model(UnsupportedModel())
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Expected unsupported model to be rejected")
+    finally:
+        envs.VLLM_ACTIVATION_STEERING_VECTORS = ""
+        reset_activation_steering()
+
+    scale = torch.tensor([1.0, 2.0, 3.0, 4.0])
+    ids = torch.tensor([1, 1, 2, 1], dtype=torch.int32)
+    # 3 tokens with TP=2 pads to 4 tokens, then rank 1 takes [3, pad].
+    sharded = shard_activation_steering_state((scale, ids), 3, 2, 1)
+    assert torch.equal(sharded[0], torch.tensor([3.0, 0.0]))
+    assert torch.equal(sharded[1], torch.tensor([2, 0], dtype=torch.int32))
 
 
 def _check_token_expansion(tmpdir: Path) -> None:
@@ -238,6 +284,7 @@ def main() -> int:
         os.chdir(tmpdir)
         _check_registry_and_parsing(tmpdir)
         _check_projection_math(tmpdir)
+        _check_validation_and_sharding()
         _check_token_expansion(tmpdir)
     print("activation steering standalone checks passed")
     return 0

@@ -1,0 +1,1210 @@
+diff --git a/vllm/activation_steering.py b/vllm/activation_steering.py
+new file mode 100644
+index 0000000..d948f1f
+--- /dev/null
++++ b/vllm/activation_steering.py
+@@ -0,0 +1,683 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Per-request activation steering with layer-wise control vectors.
++
++The engine loads a named registry of control vectors from
++``VLLM_ACTIVATION_STEERING_VECTORS``. A request opts in through ``vllm_xargs``
++(which arrives in ``SamplingParams.extra_args``)::
++
++    {
++        "activation_steering": "refusal",
++        "activation_steering_scale": 1.0,
++    }
++
++For each selected vector ``v`` at decoder layer ``n`` (unit-normalized on
++load), the residual stream is steered by orthogonal projection ablation::
++
++    h <- h - scale * (h . v) * v
++
++``scale=0`` is treated as disabled, matching the default-off behavior. The
++selection and scale are part of the prefix-cache key so steered and unsteered
++requests never share KV blocks.
++
++Supported model families in this fork: Muse-Glimmer, Qwen4Exp, and
++NemoChonk (Mistral Large 5 wide-residual). For NemoChonk the vector is
++projected onto every residual stream after each decoder block, and the
++draft MTP model is not steered.
++
++* Muse-Glimmer (single-stream residual; ``MuseGlimmerModel.forward``).
++* Qwen4Exp (HyperConnection multi-stream residual; every stream is steered).
++* NemoChonk / Mistral Large 5 (3-stream wide residual; every stream is
++  steered after each decoder block; the MTP draft model is not steered).
++
++Vector formats:
++
++* llama.cpp control-vector GGUF with tensors ``direction.<n>`` (``direction.n``
++  applies after 0-based decoder layer ``n``). Layer 0 may be omitted.
++* ``.npy``: 1-D ``[hidden]`` applies to every decoder layer; 2-D
++  ``[num_layers, hidden]`` row ``i`` applies after layer ``i``.
++* ``.pt``/``.pth``: a tensor with the same shapes as ``.npy``, a dict mapping
++  layer indices / ``direction.<n>`` names to vectors, or a dict with a
++  ``directions`` entry.
++"""
++
++from __future__ import annotations
++
++import json
++import math
++import os
++import re
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++
++import numpy as np
++
++from vllm import envs
++from vllm.logger import init_logger
++
++if TYPE_CHECKING:
++    import torch
++
++logger = init_logger(__name__)
++
++_DIRECTION_NAME_RE = re.compile(r"(?:^|\.)direction\.(\d+)$")
++_LAYER_KEY_RE = re.compile(r"^(?:direction\.)?(\d+)$")
++
++
++@dataclass(frozen=True)
++class ActivationSteeringRequest:
++    vector: str
++    scale: float
++
++    @property
++    def fingerprint(self) -> str:
++        # Use repr(float) so values that differ only in precision cannot alias.
++        return f"{self.vector}:{self.scale!r}"
++
++
++class _VectorData:
++    __slots__ = ("layers", "all_layers", "hidden_size")
++
++    def __init__(
++        self,
++        layers: dict[int, np.ndarray] | None = None,
++        all_layers: np.ndarray | None = None,
++    ) -> None:
++        layers = layers or {}
++        vectors: list[np.ndarray] = list(layers.values())
++        if all_layers is not None:
++            vectors.append(all_layers)
++        if not vectors:
++            raise ValueError("Steering vector file contains no direction tensors.")
++        hidden_size = int(vectors[0].shape[0])
++        for vector in vectors:
++            if vector.ndim != 1 or vector.shape[0] != hidden_size:
++                raise ValueError(
++                    "Activation steering directions must be 1-D vectors of a "
++                    f"single hidden size; got shape {tuple(vector.shape)}, "
++                    f"expected ({hidden_size},)."
++                )
++            if not np.all(np.isfinite(vector)):
++                raise ValueError(
++                    "Activation steering direction contains non-finite values."
++                )
++        self.layers = layers
++        self.all_layers = all_layers
++        self.hidden_size = hidden_size
++
++    def vector_for_layer(self, layer_idx: int) -> np.ndarray | None:
++        vector = self.layers.get(layer_idx)
++        if vector is not None:
++            return vector
++        return self.all_layers
++
++
++def _normalize(vector: np.ndarray) -> np.ndarray:
++    arr = np.asarray(vector, dtype=np.float32).reshape(-1)
++    if not np.all(np.isfinite(arr)):
++        raise ValueError("Activation steering direction contains non-finite values.")
++    norm = float(np.linalg.norm(arr.astype(np.float64)))
++    if norm == 0.0:
++        raise ValueError("Activation steering direction must be non-zero.")
++    return (arr.astype(np.float64) / norm).astype(np.float32)
++
++
++def _from_array(array: np.ndarray) -> _VectorData:
++    arr = np.asarray(array)
++    if arr.ndim == 1:
++        return _VectorData(all_layers=_normalize(arr))
++    if arr.ndim == 2:
++        return _VectorData(
++            layers={i: _normalize(arr[i]) for i in range(arr.shape[0])}
++        )
++    if arr.ndim == 3 and arr.shape[0] == 1:
++        return _from_array(arr[0])
++    raise ValueError(
++        "Activation steering array must be 1-D [hidden] or 2-D "
++        f"[num_layers, hidden]; got shape {arr.shape}."
++    )
++
++
++def _gguf_tensor_to_float32(reader: Any, tensor: Any) -> np.ndarray:
++    import gguf
++
++    tensor_type = tensor.tensor_type
++    if tensor_type == gguf.GGMLQuantizationType.F32:
++        arr = np.asarray(tensor.data, dtype=np.float32)
++    elif tensor_type == gguf.GGMLQuantizationType.F64:
++        arr = np.asarray(tensor.data, dtype=np.float32)
++    elif tensor_type == gguf.GGMLQuantizationType.F16:
++        arr = np.asarray(tensor.data, dtype=np.float32)
++    elif getattr(gguf.GGMLQuantizationType, "BF16", None) == tensor_type:
++        start = int(tensor.data_offset)
++        raw = np.asarray(reader.data[start : start + int(tensor.n_bytes)])
++        u16 = np.frombuffer(raw.tobytes(), dtype="<u2").astype(np.uint32)
++        arr = (u16 << 16).view(np.float32)
++    else:
++        raise ValueError(
++            f"Unsupported GGUF tensor type {tensor_type} for activation "
++            f"steering tensor '{tensor.name}'."
++        )
++    expected = int(np.prod(tensor.shape)) if len(tensor.shape) else 1
++    arr = arr.reshape(-1)
++    if arr.size != expected:
++        raise ValueError(
++            f"Unexpected element count for GGUF tensor '{tensor.name}': "
++            f"{arr.size} vs {expected}."
++        )
++    return arr
++
++
++def _load_gguf_vectors(path: Path) -> _VectorData:
++    try:
++        import gguf
++    except ImportError as exc:  # pragma: no cover - dependency error path
++        raise ValueError(
++            "Loading a GGUF activation steering vector requires the 'gguf' "
++            "Python package."
++        ) from exc
++
++    reader = gguf.GGUFReader(str(path))
++    layers: dict[int, np.ndarray] = {}
++    for tensor in reader.tensors:
++        match = _DIRECTION_NAME_RE.search(tensor.name)
++        if match is None:
++            continue
++        layer_idx = int(match.group(1))
++        if layer_idx in layers:
++            raise ValueError(
++                f"Duplicate direction tensor for layer {layer_idx} in {path}."
++            )
++        layers[layer_idx] = _normalize(_gguf_tensor_to_float32(reader, tensor))
++    if not layers:
++        raise ValueError(
++            f"GGUF file {path} contains no 'direction.<n>' tensors."
++        )
++    return _VectorData(layers=layers)
++
++
++def _load_npy_vectors(path: Path) -> _VectorData:
++    return _from_array(np.load(path, allow_pickle=False))
++
++
++def _load_pt_vectors(path: Path) -> _VectorData:
++    import torch
++
++    obj = torch.load(path, map_location="cpu", weights_only=True)
++
++    if isinstance(obj, dict) and "directions" in obj:
++        obj = obj["directions"]
++
++    if isinstance(obj, dict):
++        layers: dict[int, np.ndarray] = {}
++        for key, value in obj.items():
++            match = _LAYER_KEY_RE.match(str(key).strip())
++            if match is None:
++                continue
++            if torch.is_tensor(value):
++                value = value.detach().cpu().numpy()
++            layers[int(match.group(1))] = _normalize(np.asarray(value))
++        if not layers:
++            raise ValueError(
++                f"PyTorch vector file {path} contains no layer directions."
++            )
++        return _VectorData(layers=layers)
++
++    if torch.is_tensor(obj):
++        obj = obj.detach().cpu().numpy()
++    return _from_array(np.asarray(obj))
++
++
++def _load_vector_file(path: Path) -> _VectorData:
++    suffix = path.suffix.lower()
++    if suffix == ".gguf":
++        return _load_gguf_vectors(path)
++    if suffix == ".npy":
++        return _load_npy_vectors(path)
++    if suffix in (".pt", ".pth"):
++        return _load_pt_vectors(path)
++    raise ValueError(
++        f"Unsupported activation steering vector format for {path}; "
++        "expected .gguf, .npy, .pt, or .pth."
++    )
++
++
++def _parse_registry_env(raw: str) -> dict[str, str]:
++    value = raw.strip()
++    if not value:
++        return {}
++
++    base_dir = Path.cwd()
++    candidate = Path(value)
++    if candidate.is_file():
++        if candidate.suffix.lower() == ".json":
++            data = json.loads(candidate.read_text())
++            base_dir = candidate.parent
++        else:
++            # Single vector shorthand: use the "default" name.
++            data = {"default": value}
++    elif value.startswith("{"):
++        data = json.loads(value)
++    else:
++        raise ValueError(
++            "VLLM_ACTIVATION_STEERING_VECTORS must be a JSON object mapping "
++            "vector names to files, a path to such a JSON file, or a single "
++            "vector file path."
++        )
++
++    if not isinstance(data, dict) or not data:
++        raise ValueError(
++            "VLLM_ACTIVATION_STEERING_VECTORS must contain a non-empty JSON "
++            "object mapping vector names to file paths."
++        )
++
++    specs: dict[str, str] = {}
++    for name, spec in data.items():
++        if not isinstance(name, str) or not name.strip():
++            raise ValueError(
++                "Activation steering vector names must be non-empty strings."
++            )
++        if isinstance(spec, dict):
++            spec = spec.get("path")
++        if not isinstance(spec, str) or not spec.strip():
++            raise ValueError(
++                f"Activation steering vector '{name}' must map to a file path."
++            )
++        vector_path = Path(spec)
++        if not vector_path.is_absolute():
++            vector_path = base_dir / vector_path
++        specs[name.strip()] = str(vector_path)
++    return specs
++
++
++class ActivationSteeringRegistry:
++    def __init__(self, specs: dict[str, str]) -> None:
++        self.specs = dict(specs)
++        self.names = list(self.specs)
++        self.name_to_id = {name: idx + 1 for idx, name in enumerate(self.names)}
++        self.vectors: dict[str, _VectorData] = {}
++        self.hidden_size: int | None = None
++        self._layer_tables: dict[tuple[int, Any, Any], Any] = {}
++
++        for name, path_str in self.specs.items():
++            path = Path(path_str)
++            if not path.is_file():
++                raise ValueError(
++                    f"Activation steering vector '{name}' file does not exist: "
++                    f"{path}"
++                )
++            data = _load_vector_file(path)
++            if self.hidden_size is None:
++                self.hidden_size = data.hidden_size
++            elif data.hidden_size != self.hidden_size:
++                raise ValueError(
++                    f"Activation steering vector '{name}' has hidden size "
++                    f"{data.hidden_size}, expected {self.hidden_size}."
++                )
++            self.vectors[name] = data
++
++        logger.info(
++            "Loaded %d activation steering vector(s): %s (hidden_size=%s)",
++            len(self.names),
++            ", ".join(self.names),
++            self.hidden_size,
++        )
++
++    def vector_id(self, name: str) -> int:
++        return self.name_to_id[name]
++
++    def validate_hidden_size(self, hidden_size: int) -> None:
++        if self.hidden_size is not None and self.hidden_size != hidden_size:
++            raise ValueError(
++                "Activation steering vectors have hidden size "
++                f"{self.hidden_size}, but the model hidden size is {hidden_size}."
++            )
++
++    def build_layer_tables(
++        self, device: Any, dtype: Any, num_layers: int
++    ) -> list[torch.Tensor | None]:
++        """Pre-build per-layer vector tables outside the model forward pass."""
++        return [
++            self._get_layer_table(layer_idx, device, dtype)
++            for layer_idx in range(num_layers)
++        ]
++
++    def _get_layer_table(
++        self, layer_idx: int, device: Any, dtype: Any
++    ) -> torch.Tensor | None:
++        import torch
++
++        key = (layer_idx, device, dtype)
++        if key in self._layer_tables:
++            return self._layer_tables[key]
++
++        table = np.zeros(
++            (len(self.names) + 1, int(self.hidden_size or 0)), dtype=np.float32
++        )
++        any_nonzero = False
++        for name, vector_id in self.name_to_id.items():
++            vector = self.vectors[name].vector_for_layer(layer_idx)
++            if vector is not None:
++                table[vector_id] = vector
++                any_nonzero = True
++
++        if not any_nonzero:
++            self._layer_tables[key] = None
++            return None
++
++        tensor = torch.from_numpy(table).to(device=device, dtype=dtype)
++        self._layer_tables[key] = tensor
++        return tensor
++
++    def apply(
++        self,
++        hidden_states: torch.Tensor,
++        layer_idx: int,
++        scale: torch.Tensor,
++        vector_ids: torch.Tensor,
++        *,
++        num_streams: int = 1,
++    ) -> torch.Tensor:
++        hidden_size = int(self.hidden_size or 0)
++        if hidden_size == 0:
++            return hidden_states
++
++        table = self._get_layer_table(layer_idx, hidden_states.device, hidden_states.dtype)
++        if table is None:
++            return hidden_states
++        return apply_activation_steering_projection(
++            hidden_states,
++            table,
++            scale,
++            vector_ids,
++            num_streams=num_streams,
++        )
++
++
++def apply_activation_steering_projection(
++    hidden_states: torch.Tensor,
++    table: torch.Tensor,
++    scale: torch.Tensor,
++    vector_ids: torch.Tensor,
++    *,
++    num_streams: int = 1,
++) -> torch.Tensor:
++    """Apply one layer's vector table to a residual stream.
++
++    This is intentionally pure tensor math with no registry or global lookups
++    so it can be traced by torch.compile/TorchDynamo inside compiled models.
++    """
++    import torch
++
++    num_tokens = hidden_states.shape[0]
++    hidden_size = table.shape[-1]
++    if table.dtype != hidden_states.dtype:
++        table = table.to(dtype=hidden_states.dtype)
++    scale = scale[:num_tokens].to(dtype=hidden_states.dtype)
++    ids = vector_ids[:num_tokens].to(dtype=torch.long)
++    vectors = table[ids]  # [T, H]
++
++    if num_streams > 1:
++        if hidden_states.shape[-1] != num_streams * hidden_size:
++            raise ValueError(
++                f"Expected multi-stream hidden width {num_streams * hidden_size}, "
++                f"got {hidden_states.shape[-1]}."
++            )
++        view = hidden_states.reshape(num_tokens, num_streams, hidden_size)
++        v = vectors.unsqueeze(1)
++        proj = (view * v).sum(dim=-1, keepdim=True)
++        view = view - (scale.view(num_tokens, 1, 1) * proj) * v
++        return view.reshape(num_tokens, num_streams * hidden_size)
++
++    if hidden_states.shape[-1] != hidden_size:
++        raise ValueError(
++            f"Expected hidden size {hidden_size}, got {hidden_states.shape[-1]}."
++        )
++    proj = (hidden_states * vectors).sum(dim=-1, keepdim=True)
++    return hidden_states - (scale.unsqueeze(-1) * proj) * vectors
++
++
++_ACTIVATION_STEERING_REGISTRY: ActivationSteeringRegistry | None = None
++_ACTIVATION_STEERING_REGISTRY_LOADED = False
++
++
++def reset_activation_steering() -> None:
++    """Clear the cached registry (intended for tests)."""
++    global _ACTIVATION_STEERING_REGISTRY, _ACTIVATION_STEERING_REGISTRY_LOADED
++    _ACTIVATION_STEERING_REGISTRY = None
++    _ACTIVATION_STEERING_REGISTRY_LOADED = False
++
++
++def activation_steering_enabled() -> bool:
++    raw = envs.VLLM_ACTIVATION_STEERING_VECTORS
++    return bool(raw and raw.strip())
++
++
++def get_activation_steering() -> ActivationSteeringRegistry | None:
++    global _ACTIVATION_STEERING_REGISTRY, _ACTIVATION_STEERING_REGISTRY_LOADED
++    if _ACTIVATION_STEERING_REGISTRY_LOADED:
++        return _ACTIVATION_STEERING_REGISTRY
++
++    raw = envs.VLLM_ACTIVATION_STEERING_VECTORS
++    if not raw or not raw.strip():
++        _ACTIVATION_STEERING_REGISTRY = None
++    else:
++        specs = _parse_registry_env(raw)
++        _ACTIVATION_STEERING_REGISTRY = (
++            ActivationSteeringRegistry(specs) if specs else None
++        )
++    _ACTIVATION_STEERING_REGISTRY_LOADED = True
++    return _ACTIVATION_STEERING_REGISTRY
++
++
++def _validate_scale(value: Any) -> float:
++    if isinstance(value, bool) or not isinstance(value, (int, float)):
++        raise ValueError(
++            "activation_steering_scale must be a finite number, got "
++            f"{value!r}."
++        )
++    scale = float(value)
++    if not math.isfinite(scale):
++        raise ValueError(
++            f"activation_steering_scale must be finite, got {value!r}."
++        )
++    return scale
++
++
++def parse_activation_steering_xargs(
++    extra_args: dict[str, Any] | None,
++) -> ActivationSteeringRequest | None:
++    if not extra_args:
++        return None
++
++    has_name = "activation_steering" in extra_args
++    has_scale = "activation_steering_scale" in extra_args
++    if not has_name:
++        if has_scale and _validate_scale(extra_args["activation_steering_scale"]) != 0.0:
++            raise ValueError(
++                "activation_steering_scale was set without activation_steering."
++            )
++        return None
++
++    name = extra_args["activation_steering"]
++    if not isinstance(name, str) or not name.strip():
++        raise ValueError(
++            "activation_steering must be a non-empty vector name string."
++        )
++    name = name.strip()
++    scale = _validate_scale(extra_args.get("activation_steering_scale", 1.0))
++    if scale == 0.0:
++        return None
++
++    registry = get_activation_steering()
++    if registry is None:
++        raise ValueError(
++            "activation_steering was requested, but "
++            "VLLM_ACTIVATION_STEERING_VECTORS is not configured."
++        )
++    if name not in registry.name_to_id:
++        raise ValueError(
++            f"Unknown activation steering vector '{name}'. Configured vectors: "
++            f"{', '.join(registry.names)}."
++        )
++    return ActivationSteeringRequest(vector=name, scale=scale)
++
++
++def build_activation_steering_tables(
++    hidden_size: int, model_name: str, num_layers: int | None = None
++) -> list[torch.Tensor | None] | None:
++    registry = get_activation_steering()
++    if registry is None:
++        return None
++    registry.validate_hidden_size(hidden_size)
++    if num_layers is None:
++        return None
++    import torch
++
++    device = torch.empty(0).device
++    if getattr(device, "type", None) == "meta":
++        return None
++    tables = registry.build_layer_tables(
++        device, torch.get_default_dtype(), num_layers
++    )
++    logger.info_once(
++        "Activation steering enabled for %s with %d vector(s), hidden_size=%d.",
++        model_name,
++        len(registry.names),
++        hidden_size,
++    )
++    return tables
++
++
++def validate_activation_steering_model(model: Any) -> None:
++    if not activation_steering_enabled():
++        return
++    for module in model.modules():
++        if type(module).__name__ in {
++            "MuseGlimmerModel",
++            "Qwen4ExpModel",
++            "MistralLarge5Model",
++        }:
++            return
++    raise ValueError(
++        "Activation steering is only supported for Muse-Glimmer, Qwen4Exp, "
++        "and NemoChonk models in this build."
++    )
++
++
++def get_forward_activation_steering() -> tuple[torch.Tensor, torch.Tensor] | None:
++    from vllm.forward_context import get_forward_context, is_forward_context_available
++
++    if not is_forward_context_available():
++        return None
++    forward_context = get_forward_context()
++    scale = getattr(forward_context, "activation_steering_scale", None)
++    vector_ids = getattr(forward_context, "activation_steering_vector_ids", None)
++    if scale is None or vector_ids is None:
++        return None
++    return scale, vector_ids
++
++
++def apply_activation_steering(
++    hidden_states: torch.Tensor,
++    layer_idx: int,
++    *,
++    state: tuple[torch.Tensor, torch.Tensor] | None = None,
++    num_streams: int = 1,
++) -> torch.Tensor:
++    registry = get_activation_steering()
++    if registry is None:
++        return hidden_states
++    if state is None:
++        state = get_forward_activation_steering()
++    if state is None:
++        return hidden_states
++    scale, vector_ids = state
++    return registry.apply(
++        hidden_states,
++        layer_idx,
++        scale,
++        vector_ids,
++        num_streams=num_streams,
++    )
++
++
++def shard_activation_steering_state(
++    state: tuple[torch.Tensor, torch.Tensor],
++    num_tokens: int,
++    tp_size: int,
++    tp_rank: int,
++) -> tuple[torch.Tensor, torch.Tensor]:
++    """Shard the token-axis steering state the same way as sequence parallel."""
++    import torch
++
++    scale, vector_ids = state
++    scale = scale[:num_tokens]
++    vector_ids = vector_ids[:num_tokens]
++    sp_pad = (-num_tokens) % tp_size
++    if sp_pad > 0:
++        scale = torch.nn.functional.pad(scale, (0, sp_pad), value=0.0)
++        vector_ids = torch.nn.functional.pad(vector_ids, (0, sp_pad), value=0)
++    chunk = scale.shape[0] // tp_size
++    start = tp_rank * chunk
++    return scale[start : start + chunk], vector_ids[start : start + chunk]
++
++
++def prepare_activation_steering_buffers(
++    input_batch: Any, req_states: Any, input_buffers: Any
++) -> None:
++    """Fill per-token steering scale/vector buffers for the current batch."""
++    if not activation_steering_enabled():
++        return
++    scale_buf = getattr(input_buffers, "activation_steering_scale", None)
++    ids_buf = getattr(input_buffers, "activation_steering_vector_ids", None)
++    if scale_buf is None or ids_buf is None:
++        return
++
++    import torch
++    from vllm.utils.torch_utils import async_tensor_h2d
++
++    num_tokens = int(input_batch.num_tokens_after_padding)
++    if num_tokens <= 0:
++        return
++    out_scale = scale_buf[:num_tokens]
++    out_ids = ids_buf[:num_tokens]
++
++    if getattr(input_batch, "is_dummy", False):
++        out_scale.zero_()
++        out_ids.zero_()
++        return
++
++    async_tensor_h2d(
++        req_states.activation_steering_scale_np,
++        out=req_states.activation_steering_scale,
++    )
++    async_tensor_h2d(
++        req_states.activation_steering_vector_id_np,
++        out=req_states.activation_steering_vector_id,
++    )
++
++    num_reqs = int(input_batch.num_reqs)
++    if num_reqs <= 0:
++        out_scale.zero_()
++        out_ids.zero_()
++        return
++
++    query_start_loc = input_batch.query_start_loc
++    ends = query_start_loc[1 : num_reqs + 1]
++    token_idx = torch.arange(
++        num_tokens, dtype=ends.dtype, device=ends.device
++    )
++    # A token belongs to the first request whose exclusive end exceeds it.
++    req_in_batch = torch.searchsorted(ends, token_idx, right=True)
++    valid = req_in_batch < num_reqs
++    safe_req = req_in_batch.clamp_max(num_reqs - 1)
++    req_state_idx = input_batch.idx_mapping[safe_req]
++
++    token_scale = req_states.activation_steering_scale[req_state_idx]
++    token_ids = req_states.activation_steering_vector_id[req_state_idx]
++    zero_scale = token_scale.new_zeros(())
++    zero_ids = token_ids.new_zeros(())
++    out_scale.copy_(torch.where(valid, token_scale, zero_scale))
++    out_ids.copy_(torch.where(valid, token_ids, zero_ids))
+diff --git a/vllm/compilation/decorators.py b/vllm/compilation/decorators.py
+index a2fa984..319bf02 100644
+--- a/vllm/compilation/decorators.py
++++ b/vllm/compilation/decorators.py
+@@ -621,9 +621,18 @@ def _support_torch_compile(
+         # dynamic too, otherwise AOT-compiled artifacts bake a static guard
+         # for the compile-time batch size.
+         if is_forward_context_available():
+-            is_padding = get_forward_context().is_padding
++            forward_context = get_forward_context()
++            is_padding = forward_context.is_padding
+             if is_padding is not None:
+                 torch._dynamo.mark_dynamic(is_padding, 0)
++            activation_steering_scale = forward_context.activation_steering_scale
++            if activation_steering_scale is not None:
++                torch._dynamo.mark_dynamic(activation_steering_scale, 0)
++            activation_steering_ids = (
++                forward_context.activation_steering_vector_ids
++            )
++            if activation_steering_ids is not None:
++                torch._dynamo.mark_dynamic(activation_steering_ids, 0)
+ 
+         original_code_object = self.original_code_object()
+         logger.debug("Start compiling function %s", original_code_object)
+diff --git a/vllm/envs.py b/vllm/envs.py
+index d1e1b96..5fa077f 100644
+--- a/vllm/envs.py
++++ b/vllm/envs.py
+@@ -211,6 +211,7 @@ if TYPE_CHECKING:
+     VLLM_HUMMING_ONLINE_QUANT_CONFIG: dict[str, Any] | None = None
+     VLLM_HUMMING_INPUT_QUANT_CONFIG: dict[str, Any] | None = None
+     VLLM_SM75_PREFER_HUMMING: bool = False
++    VLLM_ACTIVATION_STEERING_VECTORS: str = ""
+     VLLM_HUMMING_USE_F16_ACCUM: bool = False
+     VLLM_HUMMING_MOE_GEMM_TYPE: Literal["indexed", "grouped", "auto"] | None = None
+     VLLM_B12X_MOE_FP4_FORCE_A16: bool = False
+@@ -1753,6 +1754,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     "VLLM_SM75_PREFER_HUMMING": lambda: maybe_convert_bool(
+         os.environ.get("VLLM_SM75_PREFER_HUMMING", "0")
+     ),
++    # Named activation steering vectors for per-request residual steering.
++    # Accepts a JSON object mapping names to vector files, a path to such a
++    # JSON file, or a single vector file path (registered as "default").
++    "VLLM_ACTIVATION_STEERING_VECTORS": lambda: os.environ.get(
++        "VLLM_ACTIVATION_STEERING_VECTORS", ""
++    ),
+     # Whether to use fp16 accumulator mma
+     "VLLM_HUMMING_USE_F16_ACCUM": lambda: maybe_convert_bool(
+         os.environ.get("VLLM_HUMMING_USE_F16_ACCUM", "0")
+diff --git a/vllm/forward_context.py b/vllm/forward_context.py
+index eb25b32..e16c033 100644
+--- a/vllm/forward_context.py
++++ b/vllm/forward_context.py
+@@ -160,6 +160,11 @@ class ForwardContext:
+     # the producer does not set it.
+     is_padding: torch.Tensor | None = None
+ 
++    # Per-token activation steering state: [num_tokens] scale and vector id
++    # (0 = disabled). Populated by the model runner from per-request vllm_xargs.
++    activation_steering_scale: torch.Tensor | None = None
++    activation_steering_vector_ids: torch.Tensor | None = None
++
+     # If True, bypass the compiled model call, e.g. by using .forward() directly
+     skip_compiled: bool = False
+ 
+@@ -234,6 +239,8 @@ def create_forward_context(
+     additional_kwargs: dict[str, Any] | None = None,
+     skip_compiled: bool = False,
+     is_padding: torch.Tensor | None = None,
++    activation_steering_scale: torch.Tensor | None = None,
++    activation_steering_vector_ids: torch.Tensor | None = None,
+ ):
+     if vllm_config.compilation_config.fast_moe_cold_start:
+         all_moe_layers = vllm_config.compilation_config.static_all_moe_layers
+@@ -252,6 +259,8 @@ def create_forward_context(
+         skip_compiled=skip_compiled,
+         additional_kwargs=additional_kwargs or {},
+         is_padding=is_padding,
++        activation_steering_scale=activation_steering_scale,
++        activation_steering_vector_ids=activation_steering_vector_ids,
+     )
+ 
+ 
+@@ -282,6 +291,8 @@ def set_forward_context(
+     slot_mapping: dict[str, torch.Tensor] | list[dict[str, torch.Tensor]] | None = None,
+     skip_compiled: bool = False,
+     is_padding: torch.Tensor | None = None,
++    activation_steering_scale: torch.Tensor | None = None,
++    activation_steering_vector_ids: torch.Tensor | None = None,
+ ):
+     """A context manager that stores the current forward context,
+     can be attention metadata, etc.
+@@ -349,6 +360,8 @@ def set_forward_context(
+         additional_kwargs,
+         skip_compiled,
+         is_padding=is_padding,
++        activation_steering_scale=activation_steering_scale,
++        activation_steering_vector_ids=activation_steering_vector_ids,
+     )
+ 
+     try:
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/model.py b/vllm/models/mistral/mistral_large5/nvidia/model.py
+index 1ec115e..cbd4b82 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/model.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/model.py
+@@ -24,12 +24,23 @@ import torch
+ from torch import nn
+ from transformers import PreTrainedConfig
+ 
++from vllm.activation_steering import (
++    apply_activation_steering_projection,
++    build_activation_steering_tables,
++    shard_activation_steering_state,
++)
+ from vllm.compilation.decorators import support_torch_compile
+ from vllm.config import VllmConfig
+ from vllm.distributed import (
+     get_pp_group,
++    get_tensor_model_parallel_rank,
++    get_tensor_model_parallel_world_size,
+     tensor_model_parallel_all_reduce,
+ )
++from vllm.forward_context import (
++    get_forward_context,
++    is_forward_context_available,
++)
+ from vllm.logger import init_logger
+ from vllm.model_executor.layers.fused_moe import RoutedExperts
+ from vllm.model_executor.layers.fusion.quant_activation import QuantizedActivation
+@@ -702,6 +713,9 @@ class MistralLarge5Model(nn.Module):
+         self.layer_specs = get_ml5_layer_specs(config)
+         self.num_residual_streams = config.num_residual_streams
+         self.residual_in_fp32 = bool(getattr(config, "residual_in_fp32", False))
++        self._activation_steering_tables = build_activation_steering_tables(
++            config.hidden_size, "NemoChonk", len(self.layer_specs)
++        )
+ 
+         speculative = vllm_config.speculative_config
+         local_draft = (
+@@ -816,9 +830,32 @@ class MistralLarge5Model(nn.Module):
+             assert intermediate_tensors is not None
+             residual_streams = intermediate_tensors["hidden_states"]
+ 
++        steering_state = None
++        if (
++            self._activation_steering_tables is not None
++            and is_forward_context_available()
++        ):
++            forward_context = get_forward_context()
++            if (
++                forward_context.activation_steering_scale is not None
++                and forward_context.activation_steering_vector_ids is not None
++            ):
++                steering_state = (
++                    forward_context.activation_steering_scale,
++                    forward_context.activation_steering_vector_ids,
++                )
++
+         num_tokens = positions.shape[-1]
+         if self.sp_residual is not None and self.sp_residual.applies(num_tokens):
+             residual_streams = sp_shard(residual_streams)
++            sp_steering_state = steering_state
++            if sp_steering_state is not None:
++                sp_steering_state = shard_activation_steering_state(
++                    sp_steering_state,
++                    num_tokens,
++                    get_tensor_model_parallel_world_size(),
++                    get_tensor_model_parallel_rank(),
++                )
+             with self.sp_residual.active():
+                 block_input: tuple[WideReadResult, ...] | None = None
+                 for idx in range(self.start_layer, self.end_layer):
+@@ -826,8 +863,28 @@ class MistralLarge5Model(nn.Module):
+                     residual_streams, block_input = layer(
+                         positions, residual_streams, block_input, sp_residual=True
+                     )
+-            assert block_input is not None and block_input[0][0] is not None
++                    if (
++                        sp_steering_state is not None
++                        and self._activation_steering_tables is not None
++                    ):
++                        table = self._activation_steering_tables[idx]
++                        if table is not None:
++                            residual_streams = apply_activation_steering_projection(
++                                residual_streams,
++                                table,
++                                sp_steering_state[0],
++                                sp_steering_state[1],
++                                num_streams=self.num_residual_streams,
++                            )
++                            block_input = None
+             gather, _ = sp_residual_ops(num_tokens)
++            if self._activation_steering_tables is not None:
++                return gather(
++                    self.wide_residual_readout.read_normed(
++                        residual_streams, self.norm
++                    )
++                )
++            assert block_input is not None and block_input[0][0] is not None
+             return gather(block_input[0][0])
+ 
+         block_input = None
+@@ -836,10 +893,26 @@ class MistralLarge5Model(nn.Module):
+             residual_streams, block_input = layer(
+                 positions, residual_streams, block_input
+             )
++            if (
++                steering_state is not None
++                and self._activation_steering_tables is not None
++            ):
++                table = self._activation_steering_tables[idx]
++                if table is not None:
++                    residual_streams = apply_activation_steering_projection(
++                        residual_streams,
++                        table,
++                        steering_state[0],
++                        steering_state[1],
++                        num_streams=self.num_residual_streams,
++                    )
++                    block_input = None
+ 
+         if not get_pp_group().is_last_rank:
+             return IntermediateTensors({"hidden_states": residual_streams})
+ 
++        if self._activation_steering_tables is not None:
++            return self.wide_residual_readout.read_normed(residual_streams, self.norm)
+         if block_input is not None:
+             output = block_input[0][0]
+             assert output is not None
+diff --git a/vllm/v1/core/kv_cache_utils.py b/vllm/v1/core/kv_cache_utils.py
+index 131dda6..ab434b8 100644
+--- a/vllm/v1/core/kv_cache_utils.py
++++ b/vllm/v1/core/kv_cache_utils.py
+@@ -700,12 +700,22 @@ def generate_block_hash_extra_keys(
+         if (start_token_idx == 0 and request.cache_salt)
+         else []
+     )
++    activation_steering = getattr(request, "activation_steering", None)
++    activation_steering_keys: list[tuple[str, str]] = (
++        [("activation_steering", activation_steering.fingerprint)]
++        if (start_token_idx == 0 and activation_steering is not None)
++        else []
++    )
+     prompt_embeds_keys = _gen_prompt_embeds_extra_hash_keys(
+         request, start_token_idx, end_token_idx
+     )
+ 
+     extra_keys: list[Any] = (
+-        lora_extra_keys + mm_extra_keys + cache_salt_keys + prompt_embeds_keys
++        lora_extra_keys
++        + mm_extra_keys
++        + cache_salt_keys
++        + activation_steering_keys
++        + prompt_embeds_keys
+     )
+ 
+     if not extra_keys:
+diff --git a/vllm/v1/engine/input_processor.py b/vllm/v1/engine/input_processor.py
+index 805448d..9dfafba 100644
+--- a/vllm/v1/engine/input_processor.py
++++ b/vllm/v1/engine/input_processor.py
+@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
+ from typing import Any, Literal
+ 
+ import vllm.envs as envs
++from vllm.activation_steering import parse_activation_steering_xargs
+ from vllm.config import VllmConfig
+ from vllm.config.utils import hash_factors
+ from vllm.distributed.aux_output_connector.params import check_object_request_n
+@@ -192,6 +193,12 @@ class InputProcessor:
+                 )
+ 
+             self.validate_logits_processors_params(params)
++            try:
++                parse_activation_steering_xargs(params.extra_args)
++            except ValueError as exc:
++                raise VLLMValidationError(
++                    str(exc), parameter="vllm_xargs"
++                ) from exc
+ 
+             if self.model_config.is_diffusion:
+                 # Without --diffusion-config the served canvas is unknown here;
+diff --git a/vllm/v1/request.py b/vllm/v1/request.py
+index e4a8a5d..2ca90da 100644
+--- a/vllm/v1/request.py
++++ b/vllm/v1/request.py
+@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
+ import numpy as np
+ import torch
+ 
++from vllm.activation_steering import parse_activation_steering_xargs
+ from vllm.multimodal.inputs import MultiModalFeatureSpec
+ from vllm.pooling_params import PoolingParams
+ from vllm.sampling_params import SamplingParams
+@@ -140,6 +141,12 @@ class Request:
+         else:
+             raise ValueError("sampling_params and pooling_params can't both be unset")
+ 
++        self.activation_steering = (
++            parse_activation_steering_xargs(sampling_params.extra_args)
++            if sampling_params is not None
++            else None
++        )
++
+         # An int32 ndarray from the frontends is copied, not read per token.
+         self.prompt_token_ids: list[int] | None = (
+             TokenBuffer(prompt_token_ids) if prompt_token_ids is not None else None
+diff --git a/vllm/v1/worker/gpu/cudagraph_utils.py b/vllm/v1/worker/gpu/cudagraph_utils.py
+index 7a5f676..bfdb14d 100644
+--- a/vllm/v1/worker/gpu/cudagraph_utils.py
++++ b/vllm/v1/worker/gpu/cudagraph_utils.py
+@@ -776,6 +776,12 @@ class ModelCudaGraphManager(CudaGraphManager):
+             num_tokens = desc.num_tokens
+             num_reqs = desc.dummy_num_reqs(self.max_num_reqs)
+ 
++            # Capture graphs with steering disabled; live requests fill the
++            # persistent buffers before replay and update the captured reads.
++            if input_buffers.activation_steering_scale is not None:
++                input_buffers.activation_steering_scale[:num_tokens].zero_()
++                input_buffers.activation_steering_vector_ids[:num_tokens].zero_()
++
+             # Set LoRA state before capture so kernels see correct adapters.
+             if lora_capture_hook is not None:
+                 lora_capture_hook(desc.num_active_loras, num_reqs, num_tokens)
+@@ -881,6 +887,10 @@ class ModelCudaGraphManager(CudaGraphManager):
+                     slot_mapping=slot_mappings,
+                     batch_descriptor=batch_descriptor,
+                     is_padding=is_padding,
++                    activation_steering_scale=input_buffers.activation_steering_scale,
++                    activation_steering_vector_ids=(
++                        input_buffers.activation_steering_vector_ids
++                    ),
+                 ):
+                     if cg_mode == CUDAGraphMode.PIECEWISE:
+                         # PIECEWISE graph (compiled PW or breakable, chosen inside
+diff --git a/vllm/v1/worker/gpu/input_batch.py b/vllm/v1/worker/gpu/input_batch.py
+index 2cdec30..336971a 100644
+--- a/vllm/v1/worker/gpu/input_batch.py
++++ b/vllm/v1/worker/gpu/input_batch.py
+@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
+ import numpy as np
+ import torch
+ 
++from vllm.activation_steering import activation_steering_enabled
+ from vllm.triton_utils import tl, triton
+ from vllm.utils import random_uuid
+ from vllm.utils.math_utils import cdiv
+@@ -37,6 +38,15 @@ class InputBuffers:
+         self.dcp_local_seq_lens = torch.zeros(
+             max_num_reqs, dtype=torch.int32, device=device
+         )
++        self.activation_steering_scale: torch.Tensor | None = None
++        self.activation_steering_vector_ids: torch.Tensor | None = None
++        if activation_steering_enabled():
++            self.activation_steering_scale = torch.zeros(
++                max_num_tokens, dtype=torch.float32, device=device
++            )
++            self.activation_steering_vector_ids = torch.zeros(
++                max_num_tokens, dtype=torch.int32, device=device
++            )
+ 
+ 
+ @dataclass(slots=True)
+@@ -135,6 +145,10 @@ class InputBatch:
+     # group_id -> {row_idx: (checkpoint_offset, checkpoint_block_id)}.
+     mamba_prefill_checkpoints: dict[int, dict[int, tuple[int, int]]] | None = None
+ 
++    # True for synthetic capture/profile batches; activation steering buffers
++    # are zeroed instead of expanded from live requests.
++    is_dummy: bool = False
++
+     @classmethod
+     def make_dummy(
+         cls,
+@@ -247,6 +261,7 @@ class InputBatch:
+             has_structured_output_reqs=False,
+             prompt_lens=None,
+             max_query_len=max_query_len,
++            is_dummy=True,
+         )
+ 
+ 
+diff --git a/vllm/v1/worker/gpu/model_runner.py b/vllm/v1/worker/gpu/model_runner.py
+index a096c5c..e3b1c53 100644
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -30,6 +30,12 @@ import torch
+ import torch.nn as nn
+ 
+ import vllm.envs as envs
++from vllm.activation_steering import (
++    get_activation_steering,
++    parse_activation_steering_xargs,
++    prepare_activation_steering_buffers,
++    validate_activation_steering_model,
++)
+ from vllm.compilation.breakable_cudagraph import (
+     BreakableCUDAGraphWrapper,
+     is_breakable_cudagraph_enabled,
+@@ -451,6 +457,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
+                 self.model = self.load_lora_model(
+                     self.model, self.vllm_config, self.device
+                 )
++            validate_activation_steering_model(self.model)
+ 
+             if self.use_aux_hidden_state_outputs:
+                 assert self.speculative_config is not None
+@@ -1400,6 +1407,12 @@ class GPUModelRunner(LoRAModelRunnerMixin):
+ 
+             prompt_len = new_req_data.prompt_len
+             sampling_params = new_req_data.sampling_params
++            steering = (
++                parse_activation_steering_xargs(sampling_params.extra_args)
++                if sampling_params is not None
++                and self.req_states.activation_steering_enabled
++                else None
++            )
+             self.req_states.add_request(
+                 req_id=req_id,
+                 prompt_len=prompt_len,
+@@ -1408,6 +1421,21 @@ class GPUModelRunner(LoRAModelRunnerMixin):
+                 max_tokens=sampling_params.max_tokens if sampling_params else 1,  # type: ignore[arg-type]
+             )
+             req_index = self.req_states.req_id_to_index[req_id]
++            if self.req_states.activation_steering_enabled:
++                if steering is None:
++                    steering_scale = 0.0
++                    steering_vector_id = 0
++                else:
++                    registry = get_activation_steering()
++                    assert registry is not None
++                    steering_scale = steering.scale
++                    steering_vector_id = registry.vector_id(steering.vector)
++                self.req_states.activation_steering_scale_np[req_index] = (
++                    steering_scale
++                )
++                self.req_states.activation_steering_vector_id_np[req_index] = (
++                    steering_vector_id
++                )
+             if self.adaptive_verification is not None:
+                 self.adaptive_verification.add_request(req_index)
+             if self.speculator is not None:
+@@ -2151,6 +2179,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
+                         input_block_tables=block_tables,
+                     )
+ 
++        prepare_activation_steering_buffers(
++            input_batch, self.req_states, self.input_buffers
++        )
++
+         if self.dcp_size > 1 and not (dummy_run and skip_attn_for_dummy_run):
+             input_buffers = self.input_buffers
+             if self.pcp_manager is not None:
+@@ -2312,6 +2344,12 @@ class GPUModelRunner(LoRAModelRunnerMixin):
+                 slot_mapping=slot_mappings_by_layer,
+                 skip_compiled=skip_compiled,
+                 is_padding=input_batch.is_padding,
++                activation_steering_scale=(
++                    self.input_buffers.activation_steering_scale
++                ),
++                activation_steering_vector_ids=(
++                    self.input_buffers.activation_steering_vector_ids
++                ),
+             ):
+                 self.kv_connector.pre_forward(
+                     scheduler_output, input_batch, attn_metadata=attn_metadata
+diff --git a/vllm/v1/worker/gpu/states.py b/vllm/v1/worker/gpu/states.py
+index c29c26a..2a4b479 100644
+--- a/vllm/v1/worker/gpu/states.py
++++ b/vllm/v1/worker/gpu/states.py
+@@ -3,6 +3,7 @@
+ import numpy as np
+ import torch
+ 
++from vllm.activation_steering import activation_steering_enabled
+ from vllm.v1.worker.gpu.buffer_utils import StagedWriteTensor, UvaBackedTensor
+ 
+ 
+@@ -84,6 +85,23 @@ class RequestState:
+             num_prefill_lookahead, self.max_num_reqs, dtype=torch.int32, device=device
+         )
+ 
++        self.activation_steering_enabled = activation_steering_enabled()
++        self.activation_steering_scale_np = np.zeros(
++            self.max_num_reqs, dtype=np.float32
++        )
++        self.activation_steering_vector_id_np = np.zeros(
++            self.max_num_reqs, dtype=np.int32
++        )
++        self.activation_steering_scale: torch.Tensor | None = None
++        self.activation_steering_vector_id: torch.Tensor | None = None
++        if self.activation_steering_enabled:
++            self.activation_steering_scale = torch.zeros(
++                self.max_num_reqs, dtype=torch.float32, device=device
++            )
++            self.activation_steering_vector_id = torch.zeros(
++                self.max_num_reqs, dtype=torch.int32, device=device
++            )
++
+     @property
+     def num_reqs(self) -> int:
+         return len(self.req_id_to_index)
+@@ -116,6 +134,9 @@ class RequestState:
+ 
+         if self.num_speculative_steps > 0:
+             self.draft_tokens[req_idx].zero_()
++        if self.activation_steering_enabled:
++            self.activation_steering_scale_np[req_idx] = 0.0
++            self.activation_steering_vector_id_np[req_idx] = 0
+ 
+     def apply_staged_writes(self) -> None:
+         self.prompt_len.copy_to_uva()
+@@ -130,5 +151,8 @@ class RequestState:
+         if req_idx is None:
+             return None
+         self.index_to_req_id.pop(req_idx, None)
++        if self.activation_steering_enabled:
++            self.activation_steering_scale_np[req_idx] = 0.0
++            self.activation_steering_vector_id_np[req_idx] = 0
+         self.free_indices.append(req_idx)
+         return req_idx

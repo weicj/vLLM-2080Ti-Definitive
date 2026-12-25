@@ -1,9 +1,9 @@
 diff --git a/vllm/activation_steering.py b/vllm/activation_steering.py
 new file mode 100644
-index 0000000..81ae0f2
+index 0000000..e7462cf
 --- /dev/null
 +++ b/vllm/activation_steering.py
-@@ -0,0 +1,672 @@
+@@ -0,0 +1,674 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 +"""Per-request activation steering with layer-wise control vectors.
@@ -607,6 +607,8 @@ index 0000000..81ae0f2
 +    tp_rank: int,
 +) -> tuple[torch.Tensor, torch.Tensor]:
 +    """Shard the token-axis steering state the same way as sequence parallel."""
++    import torch
++
 +    scale, vector_ids = state
 +    scale = scale[:num_tokens]
 +    vector_ids = vector_ids[:num_tokens]
