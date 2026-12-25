@@ -52,7 +52,7 @@ NVFP4 使用 RadixArk 的 NVFP4 权重。TP2 × PP2 档以 NVFP4 KV 搭配 MTP n
 | [mtp3-fp8draft-nvfp4kv-4x800K-text-image.env](nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env) | MTP n=3，FP8 草稿 | 4 × 800,000 | 3,436,132 | 0.49% / 0.04% | 5137.45 / 374.92 | 6010.43 / 367.13 |
 | [mtp3-fp8draft-nvfp4kv-8x400K-text-image.env](nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-8x400K-text-image.env) | MTP n=3，FP8 草稿 | 8 × 400,000 | 3,211,483 | 0.59% / 0.77% | 6212.18 / 612.58 | 6534.90 / 217.03 |
 
-三档均通过启动 smoke、图像问答、预热及合成续写。启动 NVFP4 KV 池容量为 3.21M–3.49M tokens，可覆盖 3 × 1M、4 × 800K 与 8 × 400K；KV 池已支持超过三路 1M 并发，因此不提供会浪费并发的 1 × 1M 档，也不提供超出容量的 4 × 1M 档。8 × 400K 使用 0.95，因为 0.94 下八路与 CUDA Graph 开销会使 KV 池低于 8 × 400K。四卡启动与峰值差保持在 3% 以内。NVFP4 权重 + NVFP4 KV 的 DFlash2 候选未发布：3 × 1M 因 KV 准入不足（2,868,163 < 3,145,728）失败，2 × 1M 因 DFlash2 草稿 KV 与目标 embedding 副本位于 PP1，启动差 5.35%、峰值差 5.75%。
+三档均通过启动 smoke、图像问答、预热及合成续写。启动 NVFP4 KV 池容量为 3.21M–3.49M tokens，可覆盖 3 × 1M、4 × 800K 与 8 × 400K，其中 1M 上下文最多可容纳三路。8 × 400K 使用 0.95，因为 0.94 下八路与 CUDA Graph 开销会使 KV 池低于 8 × 400K。四卡启动与峰值差保持在 3% 以内。NVFP4 权重 + NVFP4 KV 的 DFlash2 候选未发布：3 × 1M 因 KV 准入不足（2,868,163 < 3,145,728）失败，2 × 1M 因 DFlash2 草稿 KV 与目标 embedding 副本位于 PP1，启动差 5.35%、峰值差 5.75%。
 
 ### TP4
 
