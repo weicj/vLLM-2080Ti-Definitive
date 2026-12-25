@@ -260,7 +260,7 @@ To fetch the base through a Docker Hub mirror, prefix the build command with `VL
 
 ### Launch
 
-Launcher is a runtime parameter orchestrator, not only a TUI. It selects the image, KV route, speculative decoding and compatibility parameters for the selected model and profile. It also manages GPU/TP/PP topology, network scope, health checks, smoke tests and service shutdown. You can launch interactively or use the non-interactive command line.
+Launcher is a runtime parameter orchestrator, not only a TUI. It selects the image, KV route, speculative decoding and compatibility parameters for the selected model and profile. It also manages GPU/DP/TP/PP topology, network scope, health checks, smoke tests and service shutdown. You can launch interactively or use the non-interactive command line.
 
 ```bash
 ./launcher.sh

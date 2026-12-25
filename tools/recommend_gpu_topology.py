@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recommend TP rank groups from the local NVIDIA topology matrix."""
+"""Recommend DP/TP/PP rank groups from the local NVIDIA topology matrix."""
 
 import argparse
 import json
@@ -83,11 +83,19 @@ def order_pipeline_stages(groups, topology, p2p):
     return best[1]
 
 
-def recommend(devices, tp_size, topology, p2p=None, pp_size=None):
-    if not devices or len(set(devices)) != len(devices) or len(devices) % tp_size:
-        raise ValueError("selected GPUs must be unique and divisible by TP size")
-    if pp_size is not None and pp_size != len(devices) // tp_size:
-        raise ValueError("selected GPU count must equal TP size times PP size")
+def recommend(devices, tp_size, topology, p2p=None, pp_size=None, dp_size=None):
+    dp_size = 1 if dp_size is None else dp_size
+    if dp_size < 1 or tp_size < 1:
+        raise ValueError("TP size and DP size must be positive integers")
+    if (
+        not devices
+        or len(set(devices)) != len(devices)
+        or len(devices) % (tp_size * dp_size)
+    ):
+        raise ValueError("selected GPUs must be unique and divisible by TP size and DP size")
+    expected_pp = len(devices) // (tp_size * dp_size)
+    if pp_size is not None and pp_size != expected_pp:
+        raise ValueError("selected GPU count must equal DP size times TP size times PP size")
     if len(devices) > MAX_SELECTED_GPUS:
         raise ValueError(
             f"topology ranking supports at most {MAX_SELECTED_GPUS} selected GPUs"
@@ -135,7 +143,17 @@ def recommend(devices, tp_size, topology, p2p=None, pp_size=None):
         groups = order_pipeline_stages(groups, topology, p2p)
 
     ordered = [name[3:] for group in groups for name in group]
-    if len(groups) > 1:
+    if dp_size > 1:
+        pp_levels = len(groups) // dp_size
+        summary = "DP/PP groups: " + "  ".join(
+            (
+                f"DP{index // pp_levels}"
+                + (f" PP{index % pp_levels}" if pp_levels > 1 else "")
+                + f"(TP{tp_size})=[{','.join(name[3:] for name in group)}]"
+            )
+            for index, group in enumerate(groups)
+        )
+    elif len(groups) > 1:
         summary = "PP stages: " + "  ".join(
             f"PP{index}(TP{tp_size})=[{','.join(name[3:] for name in group)}]"
             for index, group in enumerate(groups)
@@ -146,7 +164,10 @@ def recommend(devices, tp_size, topology, p2p=None, pp_size=None):
         "; P2P read/write checked." if p2p is not None else "; P2P probe unavailable."
     )
     if len(groups) > 1:
-        summary += " PP stage links ranked by topology."
+        if dp_size > 1:
+            summary += " rank groups ordered by topology."
+        else:
+            summary += " PP stage links ranked by topology."
     return {"ordered_devices": ",".join(ordered), "summary": summary}
 
 
@@ -161,13 +182,15 @@ def main():
     parser.add_argument("--devices", required=True)
     parser.add_argument("--tp-size", type=int, required=True)
     parser.add_argument("--pp-size", type=int)
+    parser.add_argument("--dp-size", type=int, default=1)
     args = parser.parse_args()
     if (
         args.tp_size < 1
+        or args.dp_size < 1
         or (args.pp_size is not None and args.pp_size < 1)
         or not re.fullmatch(r"\d+(,\d+)*", args.devices)
     ):
-        parser.error("invalid GPU selection or TP size")
+        parser.error("invalid GPU selection or DP/TP size")
     devices = args.devices.split(",")
     try:
         topology = read_matrix(probe(["nvidia-smi", "topo", "-m"]))
@@ -188,7 +211,14 @@ def main():
             pass
         if args.tp_size > 1 and p2p is None:
             raise ValueError("P2P read/write probe unavailable")
-        result = recommend(devices, args.tp_size, topology, p2p, args.pp_size)
+        result = recommend(
+            devices,
+            args.tp_size,
+            topology,
+            p2p,
+            args.pp_size,
+            args.dp_size,
+        )
     except (KeyError, ValueError, subprocess.SubprocessError, FileNotFoundError) as exc:
         print(f"Topology probe unavailable: {exc}", file=sys.stderr)
         return 1

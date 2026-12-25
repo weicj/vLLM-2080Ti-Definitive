@@ -286,7 +286,7 @@ docker_server_options() {
         "${CUSTOM_ALL_REDUCE_MODE:-}" != off &&
         "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ]] &&
      is_docker_tp4_t10_qwen_profile && ! docker_t10_220k_prefix_cache &&
-     recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" >/dev/null 2>&1; then
+     recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
   fi
   IFS=, read -r -a indices <<<"$GPU_DEVICES"
