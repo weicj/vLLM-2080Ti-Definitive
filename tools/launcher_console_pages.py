@@ -337,8 +337,15 @@ class RenderMixin:
             hint = self.tr("footer_editing")
         elif self.page == "models" and self.browser().mode.startswith("dir:"):
             hint = self.tr("footer_dir_browser")
-        elif self.page == "profiles" and self.profile_filter_focus:
-            hint = self.tr("footer_editing")
+        elif self.page == "models" and self.browser().mode.startswith("file:"):
+            hint = self.tr("footer_file_browser")
+        elif self.page == "profiles":
+            if self.profile_filter_focus:
+                hint = self.tr("footer_editing")
+            elif self.profile_show_all:
+                hint = self.tr("footer_profiles")
+            else:
+                hint = self.tr("footer_profiles_tree")
         elif self.page == "chat":
             hint = self.tr("footer_chat_idle")
         elif self.focus_pane == "nav":
@@ -1027,12 +1034,20 @@ class RenderMixin:
         state = self.browser()
         mode = state.mode
         is_dir_mode = mode.startswith("dir:")
+        is_file_mode = mode.startswith("file:")
+        is_picker_mode = is_dir_mode or is_file_mode
         if is_dir_mode:
             key = mode.split(":", 1)[1]
-            spec = data.FIELD_BY_KEY.get(key)
+            spec = self.field_spec_for_key(key)
             field_label = self.field_label(spec) if spec is not None else key
             title = t("dir_browser_title", label=field_label)
             subtitle = t("dir_browser_subtitle")
+        elif is_file_mode:
+            key = mode.split(":", 1)[1]
+            spec = self.field_spec_for_key(key)
+            field_label = self.field_label(spec) if spec is not None else key
+            title = t("file_browser_title", label=field_label)
+            subtitle = t("file_browser_subtitle")
         elif mode == "draft":
             title = t("models_draft_title")
             subtitle = t("models_draft_subtitle")
@@ -1045,7 +1060,7 @@ class RenderMixin:
         if iw < 8 or ih < 1:
             return
         # Row 0: breadcrumb + target/draft switch
-        mode_buttons = [] if is_dir_mode else [
+        mode_buttons = [] if is_picker_mode else [
             ("target", t("target_short")),
             ("draft", t("draft_short")),
         ]
@@ -1070,21 +1085,28 @@ class RenderMixin:
         cv.put_text(ix, iy, ui.clip_text(crumb, avail, ellipsis=self.glyphs.ellipsis), fg=theme.accent_text, bg=theme.panel, max_width=avail)
         # Row 1: toolbar
         row_y = iy + 1 if ih >= 2 else iy
-        use_label = t("dir_use_here") if is_dir_mode else t("model_use_here")
+        selected_entry = (
+            state.entries[state.selected]
+            if state.entries and 0 <= state.selected < len(state.entries)
+            else None
+        )
+        selected_file = selected_entry if is_file_mode and selected_entry is not None and selected_entry.is_file() else None
+        use_label = t("file_use") if is_file_mode else (t("dir_use_here") if is_dir_mode else t("model_use_here"))
         use_w = ui.display_width(f"[ {use_label} ]")
         if use_w > max(10, iw // 3):
-            short = t("model_use_here")
+            short = t("file_use") if is_file_mode else t("model_use_here")
             use_w = min(use_w, max(10, iw // 3))
         use_x = ix + iw - use_w
-        cwd_is_model = False if is_dir_mode else self.model_summary(state.cwd).looks_like_model
+        cwd_is_model = False if is_picker_mode else self.model_summary(state.cwd).looks_like_model
+        use_path = str(selected_file) if is_file_mode and selected_file is not None else ("" if is_file_mode else str(state.cwd))
         self._button(
             cv,
             use_x,
             row_y,
             use_label,
-            ("models_use", str(state.cwd), mode),
-            primary=cwd_is_model or is_dir_mode,
-            disabled=False,
+            ("models_use", use_path, mode),
+            primary=(selected_file is not None) if is_file_mode else (cwd_is_model or is_dir_mode),
+            disabled=bool(is_file_mode and selected_file is None),
             max_width=use_w,
             bg_override=theme.panel,
         )
@@ -1126,9 +1148,12 @@ class RenderMixin:
         list_w = int((w * 60) // 100) if split else w
         detail_w = w - list_w - 1 if split else 0
         list_title = state.cwd.name or str(state.cwd)
-        list_sub = t("folders_count", count=len(state.entries))
-        if self.lang == "en" and len(state.entries) == 1:
-            list_sub = f"1 folder"
+        if is_file_mode:
+            list_sub = t("picker_items_count", count=len(state.entries))
+        else:
+            list_sub = t("folders_count", count=len(state.entries))
+            if self.lang == "en" and len(state.entries) == 1:
+                list_sub = "1 folder"
         self._card(cv, x, body_y, list_w, body_h, title=list_title, subtitle=list_sub, bg=theme.panel, border=theme.edge)
         lx, ly, lw, lh = cv.content_rect(x, body_y, list_w, body_h)
         if lw < 8 or lh < 2:
@@ -1160,7 +1185,8 @@ class RenderMixin:
             state.scroll = state.selected - visible_rows + 1
         state.scroll = max(0, min(state.scroll, max(0, len(entries) - visible_rows)))
         if not entries:
-            msg = state.error or (t("no_matches") if state.filter.text.strip() else t("empty_dir"))
+            empty_key = "file_empty" if is_file_mode else "empty_dir"
+            msg = state.error or (t("no_matches") if state.filter.text.strip() else t(empty_key))
             cv.put_text(lx + 1, entries_y + 1 if visible_rows > 1 else entries_y, ui.clip_text(msg, lw - 2, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, italic=True, max_width=lw - 2)
         else:
             for row in range(visible_rows):
@@ -1174,11 +1200,19 @@ class RenderMixin:
                 cv.fill(lx, yrow, lw, 1, bg=bg)
                 if selected:
                     cv.put_text(lx, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
-                if is_dir_mode:
+                if is_dir_mode or (is_file_mode and path.is_dir()):
                     looks_model = False
                     icon = "▸" if self.glyphs.unicode else ">"
                     icon_color = theme.muted
                     meta = ""
+                elif is_file_mode:
+                    looks_model = False
+                    icon = "◆" if self.glyphs.unicode else "*"
+                    icon_color = theme.info
+                    try:
+                        meta = data.format_bytes(path.stat().st_size)
+                    except OSError:
+                        meta = ""
                 else:
                     has_config, family, quant, gguf = self.model_brief(path)
                     looks_model = has_config or gguf > 0
@@ -1224,6 +1258,9 @@ class RenderMixin:
     def _draw_model_details(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, mode: str) -> None:
         if mode.startswith("dir:"):
             self._draw_dir_details(cv, x, y, w, h, mode)
+            return
+        if mode.startswith("file:"):
+            self._draw_file_details(cv, x, y, w, h, mode)
             return
         theme = self.theme
         t = self.tr
@@ -1385,6 +1422,73 @@ class RenderMixin:
                 bg_override=theme.panel,
             )
 
+    def _draw_file_details(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, mode: str) -> None:
+        theme = self.theme
+        t = self.tr
+        state = self.browser(mode)
+        selected = state.entries[state.selected] if state.entries and 0 <= state.selected < len(state.entries) else None
+        selected_file = selected if selected is not None and selected.is_file() else None
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            title=t("file_details"),
+            subtitle=selected_file.name if selected_file is not None else (state.cwd.name or str(state.cwd)),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        ix, iy, iw, ih = cv.content_rect(x, y, w, h)
+        if iw < 6 or ih < 2:
+            return
+        button_row = 1 if ih >= 3 and selected_file is not None else 0
+        lines: list[tuple[str, str, bool]] = [
+            (t("dir_current"), theme.muted, False),
+        ]
+        for line in ui.wrap_text(str(state.cwd), max(4, iw - 1))[:2]:
+            lines.append((line, theme.ink_soft, False))
+        if selected_file is not None:
+            lines.append((t("file_selected"), theme.muted, False))
+            for line in ui.wrap_text(str(selected_file), max(4, iw - 1))[:3]:
+                lines.append((line, theme.accent_text, True))
+            try:
+                lines.append((f"{t('file_size')}: {data.format_bytes(selected_file.stat().st_size)}", theme.muted, False))
+            except OSError:
+                pass
+        elif selected is not None:
+            lines.append((t("dir_selected"), theme.muted, False))
+            for line in ui.wrap_text(str(selected), max(4, iw - 1))[:2]:
+                lines.append((line, theme.ink_soft, False))
+        else:
+            for line in ui.wrap_text(t("file_empty"), max(4, iw - 1))[:3]:
+                lines.append((line, theme.faint, False))
+        max_lines = max(1, ih - button_row)
+        for idx, (text, color, bold) in enumerate(lines[:max_lines]):
+            cv.put_text(
+                ix,
+                iy + idx,
+                ui.clip_text(text, iw, ellipsis=self.glyphs.ellipsis),
+                fg=color,
+                bg=theme.panel,
+                bold=bold,
+                max_width=iw,
+            )
+        if button_row:
+            label = t("file_use")
+            bw = ui.display_width(f"[ {label} ]")
+            bx = ix + iw - bw
+            self._button(
+                cv,
+                bx,
+                iy + ih - 1,
+                label,
+                ("models_use", str(selected_file), mode),
+                primary=True,
+                max_width=bw,
+                bg_override=theme.panel,
+            )
+
     # ------------------------------------------------------------------
     # Profiles
     # ------------------------------------------------------------------
@@ -1392,10 +1496,12 @@ class RenderMixin:
     def draw_profiles(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
         theme = self.theme
         t = self.tr
-        profiles = self.profiles_list()
-        selected = self.selected_profile()
         self._sync_profile_selection()
+        show_all = self.profile_show_all
+        profiles = self.profiles_list()
+        entries = [] if show_all else self.profile_tree_entries()
         selected = self.selected_profile()
+        selected_entry = None if show_all else self.selected_profile_entry()
         top_h = 4
         self._card(cv, x, y, w, top_h, title=t("profiles_title"), subtitle=t("profiles_subtitle"), bg=theme.panel, border=theme.edge, accent_top=True)
         ix, iy, iw, ih = cv.content_rect(x, y, w, top_h)
@@ -1431,28 +1537,37 @@ class RenderMixin:
         # Row 1: buttons
         row_y = iy + 1 if ih >= 2 else iy
         bx = ix
-        match_label = t("matches_only")
-        bw = self._button(
-            cv,
-            bx,
-            row_y,
-            match_label,
-            ("profiles_toggle_match",),
-            selected=self.profile_match_only,
-            bg_override=theme.panel,
+        buttons: list[tuple[str, str, bool]] = []
+        if show_all:
+            buttons.append(("profiles_toggle_all", t("profiles_folders"), False))
+        else:
+            buttons.append(("profiles_toggle_all", t("profiles_show_all"), False))
+            if self.profile_cwd:
+                buttons.append(("profiles_up", t("up"), False))
+        buttons.extend(
+            [
+                ("profiles_toggle_match", t("matches_only"), self.profile_match_only),
+                ("profiles_save", t("profiles_save"), False),
+                ("profiles_clear", t("profiles_clear"), False),
+            ]
         )
-        bx += bw + 1
-        for action_name, label, primary in (
-            ("profiles_save", t("profiles_save"), False),
-            ("profiles_clear", t("profiles_clear"), False),
-        ):
+        for action_name, label, is_selected in buttons:
             if bx >= ix + iw:
                 break
             max_w = ix + iw - bx
             est = ui.display_width(f"[ {label} ]")
             if est > max_w:
                 break
-            bw = self._button(cv, bx, row_y, label, (action_name,), primary=primary, bg_override=theme.panel, max_width=max_w)
+            bw = self._button(
+                cv,
+                bx,
+                row_y,
+                label,
+                (action_name,),
+                selected=is_selected,
+                bg_override=theme.panel,
+                max_width=max_w,
+            )
             bx += bw + 1
         active_text = f"{t('profile_active')}: {self.config.profile}" if self.config.profile else t("home_profile_none")
         active_w = ui.display_width(active_text)
@@ -1466,37 +1581,91 @@ class RenderMixin:
         split = w >= 66 and body_h >= 8
         list_w = int((w * 55) // 100) if split else w
         preview_w = w - list_w - 1 if split else 0
-        self._card(cv, x, body_y, list_w, body_h, title=t("nav_profiles"), subtitle=f"{len(profiles)}", bg=theme.panel, border=theme.edge)
+        if show_all:
+            list_title = t("nav_profiles")
+            list_sub = str(len(profiles))
+        else:
+            list_title = self.profile_cwd.rsplit("/", 1)[-1] if self.profile_cwd else t("nav_profiles")
+            crumb = self.profile_cwd or "/"
+            marker = "▸" if self.glyphs.unicode else ">"
+            list_sub = f"{marker} {crumb} · {len(entries)}"
+        self._card(cv, x, body_y, list_w, body_h, title=list_title, subtitle=list_sub, bg=theme.panel, border=theme.edge)
         lx, ly, lw, lh = cv.content_rect(x, body_y, list_w, body_h)
         if lw < 8 or lh < 2:
             return
-        if not profiles:
-            text = t("no_profiles", dir=self.config.profile_dir)
+        item_count = len(entries) if not show_all else len(profiles)
+        if not item_count:
+            text = t("no_matches") if self.config.profiles else t("no_profiles", dir=self._profile_root())
             wrapped = ui.wrap_text(text, max(6, lw - 2))[: max(1, lh - 1)]
             for idx, line in enumerate(wrapped):
                 cv.put_text(lx + 1, ly + idx, line, fg=theme.muted, bg=theme.panel, italic=True, max_width=lw - 2)
+            if split:
+                self._draw_profile_preview(cv, x + list_w + 1, body_y, preview_w, body_h, None)
             return
-        selected_index = max(0, next((i for i, p in enumerate(profiles) if str(p.path) == self.profile_selected_path), 0))
+        if show_all:
+            selected_index = max(0, next((i for i, p in enumerate(profiles) if str(p.path) == self.profile_selected_path), 0))
+        else:
+            selected_index = max(0, next((i for i, entry in enumerate(entries) if entry.key == self.profile_tree_selected), 0))
         item_rows = 2 if lh >= 8 else 1
         visible_items = max(1, lh // item_rows)
         if selected_index < self.profile_scroll:
             self.profile_scroll = selected_index
         elif selected_index >= self.profile_scroll + visible_items:
             self.profile_scroll = selected_index - visible_items + 1
-        max_scroll = max(0, len(profiles) - visible_items)
+        max_scroll = max(0, item_count - visible_items)
         self.profile_scroll = max(0, min(max_scroll, self.profile_scroll))
         for row in range(visible_items):
             idx = self.profile_scroll + row
-            if idx >= len(profiles):
+            if idx >= item_count:
                 break
-            profile = profiles[idx]
             yrow = ly + row * item_rows
             is_selected = idx == selected_index
-            is_active = profile.relative == self.config.profile
             bg = theme.accent_tint if is_selected else theme.panel
             cv.fill(lx, yrow, lw, item_rows, bg=bg)
             if is_selected:
                 cv.put_text(lx, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+            if not show_all:
+                entry = entries[idx]
+                if entry.kind == "dir":
+                    count_text = t("profiles_folder_count", count=entry.count)
+                    if lw >= 26 and ui.display_width(count_text) + 8 < lw:
+                        meta = count_text
+                    elif lw >= 16:
+                        meta = str(entry.count)
+                    else:
+                        meta = ""
+                    meta_w = ui.display_width(meta)
+                    avail = max(4, lw - 5 - (meta_w + 1 if meta else 0))
+                    cv.put_text(lx + 2, yrow, "▸" if self.glyphs.unicode else ">", fg=theme.info, bg=bg, bold=is_selected)
+                    cv.put_text(
+                        lx + 4,
+                        yrow,
+                        ui.clip_text(entry.name, avail, ellipsis=self.glyphs.ellipsis),
+                        fg=theme.accent_text if is_selected else theme.ink,
+                        bg=bg,
+                        bold=True,
+                        max_width=avail,
+                    )
+                    if meta:
+                        cv.put_text(lx + lw - meta_w, yrow, meta, fg=theme.muted, bg=bg, max_width=meta_w)
+                    if item_rows == 2:
+                        hint = t("profiles_folder_hint")
+                        cv.put_text(
+                            lx + 4,
+                            yrow + 1,
+                            ui.clip_text(hint, max(4, lw - 5), ellipsis=self.glyphs.ellipsis),
+                            fg=theme.faint,
+                            bg=bg,
+                            max_width=max(4, lw - 5),
+                        )
+                    cv.add_hit(lx, yrow, lw, item_rows, ("profiles_dir_row", entry.relative))
+                    continue
+                profile = entry.profile
+            else:
+                profile = profiles[idx]
+            if profile is None:
+                continue
+            is_active = profile.relative == self.config.profile
             name = profile.path.name
             score = f"★{profile.score}" if self.glyphs.unicode else f"*{profile.score}"
             score_color = theme.ok if profile.score >= 100 else (theme.info if profile.score > 0 else theme.faint)
@@ -1505,24 +1674,63 @@ class RenderMixin:
             if lw > 16:
                 cv.put_text(lx + lw - score_w, yrow, score, fg=score_color, bg=bg, max_width=score_w)
             if item_rows == 2:
-                if is_active:
-                    active_badge = f" {t('profile_active')}"
-                    parent = profile.relative
-                else:
-                    active_badge = ""
-                    parent = profile.relative
-                meta = f"{profile.family or '?'} · {profile.topo_hint if hasattr(profile, 'topo_hint') else profile.topology_hint or ''}".strip()
                 bits = [profile.family or "?", profile.quant or "-", profile.kv_dtype or "kv?"]
                 if profile.max_model_len:
                     bits.append(f"{t('label_ctx')} {profile.max_model_len}")
                 if profile.speculative and profile.speculative not in {"none", "None"}:
                     bits.append(profile.speculative)
-                meta_line = " · ".join(bits) + active_badge
+                meta_line = " · ".join(bits) + (f" {t('profile_active')}" if is_active else "")
                 cv.put_text(lx + 2, yrow + 1, ui.clip_text(meta_line, max(4, lw - 3), ellipsis=self.glyphs.ellipsis), fg=theme.ok if is_active else theme.muted, bg=bg, max_width=max(4, lw - 3))
             cv.add_hit(lx, yrow, lw, item_rows, ("profiles_row", str(profile.path)))
         cv.add_hit(lx, ly, lw, visible_items * item_rows, ("profiles_scroll",), wheel=True)
         if split:
-            self._draw_profile_preview(cv, x + list_w + 1, body_y, preview_w, body_h, selected)
+            if not show_all and selected is None and selected_entry is not None and selected_entry.kind == "dir":
+                self._draw_profile_folder_preview(cv, x + list_w + 1, body_y, preview_w, body_h, selected_entry)
+            else:
+                self._draw_profile_preview(cv, x + list_w + 1, body_y, preview_w, body_h, selected)
+
+    def _draw_profile_folder_preview(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, entry: data.ProfileEntry) -> None:
+        theme = self.theme
+        t = self.tr
+        self._card(cv, x, y, w, h, title=t("profiles_folder_preview"), subtitle=entry.name, bg=theme.panel, border=theme.edge)
+        ix, iy, iw, ih = cv.content_rect(x, y, w, h)
+        if iw < 6 or ih < 2:
+            return
+        accent = ui.Style(fg=theme.accent_text, bg=theme.panel, bold=True)
+        normal = ui.Style(fg=theme.ink_soft, bg=theme.panel)
+        muted = ui.Style(fg=theme.muted, bg=theme.panel)
+        lines: list[tuple[str, ui.Style]] = []
+        for line in ui.wrap_text(entry.relative, max(6, iw - 1)):
+            lines.append((line, accent))
+        lines.append(("", normal))
+        lines.append((t("profiles_folder_count", count=entry.count), normal))
+        lines.append((t("profiles_folder_hint"), muted))
+        lines.append(("", normal))
+        for line in ui.wrap_text(f"{t('profiles_path')}: {entry.path}", max(6, iw - 1)):
+            lines.append((line, muted))
+        buttons_h = 1 if ih >= 3 else 0
+        visible_rows = max(1, ih - buttons_h)
+        max_scroll = max(0, len(lines) - visible_rows)
+        self.profile_preview_scroll = max(0, min(max_scroll, self.profile_preview_scroll))
+        for row in range(visible_rows):
+            idx = self.profile_preview_scroll + row
+            if idx >= len(lines):
+                break
+            text, style = lines[idx]
+            cv.put_text(ix, iy + row, ui.clip_text(text, iw - 1, ellipsis=self.glyphs.ellipsis), fg=style.fg, bg=theme.panel, bold=style.bold, max_width=iw - 1)
+        if len(lines) > visible_rows:
+            cv.scrollbar(ix + iw - 1, iy, visible_rows, total=len(lines), visible=visible_rows, top=self.profile_preview_scroll, bg=theme.panel, glyphs=self.glyphs)
+        cv.add_hit(ix, iy, iw, visible_rows, ("profiles_preview_scroll",), wheel=True)
+        if ih >= 3:
+            self._button(
+                cv,
+                ix,
+                iy + ih - 1,
+                t("profiles_folder_open"),
+                ("profiles_open", entry.relative),
+                primary=True,
+                bg_override=theme.panel,
+            )
 
     def _draw_profile_preview(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, profile: data.ProfileInfo | None) -> None:
         theme = self.theme

@@ -267,10 +267,10 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 ```
 
 Interactive TTY runs now open the mouse-aware bilingual **Launcher console** by
-default: model and route-profile browsers, GPU selection with a DP/TP/PP
+default: model and hierarchical route-profile browsers (with a Show all toggle), GPU selection with a DP/TP/PP
 layout picker, live monitor, concurrent chat windows, multi-instance switching
 and details from the sidebar with per-instance gateways and scoped resource usage, a
-System workspace for runtime/tool directories, update and JIT cache management
+System workspace for editable runtime/log/cache paths, update and JIT cache management
 (delete/clear/bind/reuse by SHA), startup update auto-checks with release
 notes, nine color themes, and complete keyboard-only
 navigation. The console launches services with live metrics enabled

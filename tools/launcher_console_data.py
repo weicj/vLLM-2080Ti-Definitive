@@ -25,7 +25,7 @@ import time
 import urllib.parse
 from collections import deque
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Sequence
 
 try:  # pragma: no cover - import style depends on how the module is loaded
@@ -191,7 +191,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "models_title": "Target model browser",
         "models_subtitle": "Browse local checkpoints like a file manager",
         "dir_browser_title": "Select directory — {label}",
-        "dir_browser_subtitle": "Same browser as model selection · Enter opens folder · U chooses current folder",
+        "dir_browser_subtitle": "Directory browser · Enter open · U use folder · M manual",
         "dir_use_here": "Use this folder",
         "dir_choose": "Choose directory",
         "dir_chosen": "Directory set: {path}",
@@ -568,7 +568,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "models_title": "目标模型浏览器",
         "models_subtitle": "像文件管理器一样浏览本地模型",
         "dir_browser_title": "选择目录 — {label}",
-        "dir_browser_subtitle": "与选择模型相同的浏览器 · Enter 进入文件夹 · U 选择当前目录",
+        "dir_browser_subtitle": "目录浏览器 · Enter 进入 · U 选择目录 · M 手动输入",
         "dir_use_here": "选择当前目录",
         "dir_choose": "选择目录",
         "dir_chosen": "目录已设置：{path}",
@@ -1007,11 +1007,11 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "sys_path_jit_meta": "JIT metadata file",
         "sys_path_ui_state": "Console UI state",
         "sys_path_instance_file": "Instance registry",
-        "system_paths_hint": "Profile/template dirs open the directory browser · other paths are runtime-managed (read-only)",
-        "system_paths_browse_badge": "Directory",
+        "system_paths_hint": "Profile, template, log and JIT cache dirs are editable · other paths are runtime-managed (read-only)",
+        "system_paths_browse_badge": "Editable",
         "system_paths_readonly_badge": "Read-only",
         "system_path_readonly": "This path is managed by the runtime and is read-only here.",
-        "footer_system_paths": "↑↓ path · Enter browse directory · ←/Esc panel · ? help",
+        "footer_system_paths": "↑↓ path · Enter edit directory · ←/Esc panel · ? help",
         "settings_model_hint": "Select a model to unlock model-specific options. Model-only settings stay in their functional groups (KV, parallel, …) and are highlighted there.",
         "settings_model_badge": "MODEL",
         "settings_model_locked": "Select a model first",
@@ -1043,6 +1043,28 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. System holds runtime paths (Profile/Template dirs editable via directory browser; runtime root/tools/log/state/JIT/UI paths shown read-only), JIT cache and Update (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check).",
         "help_source_update": "System → Update calls ./update.sh, auto-checks once at startup (A toggles), shows release notes before asking to update, and streams the log.",
         "help_source_cache": "System → JIT Cache lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
+        "profiles_show_all": "Show all",
+        "profiles_folders": "Folders",
+        "profiles_folder_preview": "Folder preview",
+        "profiles_folder_count": "{count} profiles",
+        "profiles_folder_hint": "Folder · Enter opens",
+        "profiles_folder_open": "Open folder",
+        "profiles_path": "Path",
+        "footer_profiles": "↑↓ move · Enter apply · A folders · / filter · M matching · S save · C clear · R refresh · [ ] preview",
+        "footer_profiles_tree": "↑↓ move · Enter open/apply · ←/B up · G root · A show all · / filter · M matching · S save · C clear · R refresh",
+        "file_browser_title": "Select file — {label}",
+        "file_browser_subtitle": "File browser · Enter open/select · U use file · M manual",
+        "file_use": "Use file",
+        "file_choose": "Choose file",
+        "file_chosen": "File set: {path}",
+        "file_not_found": "File not found: {path}",
+        "file_path_required": "Enter a file path",
+        "file_details": "File",
+        "file_selected": "Highlighted file",
+        "file_empty": "No selectable files here — open a folder or press M to type a path.",
+        "file_size": "Size",
+        "footer_file_browser": "Enter open/choose · U select file · ↑↓ select · B parent · H home · G root · R recent · M manual · / filter · Esc cancel",
+        "picker_items_count": "{count} items",
     },
     "zh": {
         "nav_instances": "实例",
@@ -1255,11 +1277,11 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "sys_path_jit_meta": "JIT 元数据文件",
         "sys_path_ui_state": "控制台 UI 状态",
         "sys_path_instance_file": "实例注册表",
-        "system_paths_hint": "配置/模板目录可用目录浏览器修改 · 其余为运行时管理的只读路径",
-        "system_paths_browse_badge": "目录",
+        "system_paths_hint": "配置、模板、日志与 JIT 缓存目录可设置 · 其余为运行时管理的只读路径",
+        "system_paths_browse_badge": "可设置",
         "system_paths_readonly_badge": "只读",
         "system_path_readonly": "该路径由运行时管理，此处只读。",
-        "footer_system_paths": "↑↓ 路径 · Enter 选择目录 · ←/Esc 分类 · ? 帮助",
+        "footer_system_paths": "↑↓ 路径 · Enter 设置目录 · ←/Esc 分类 · ? 帮助",
         "settings_model_hint": "选择模型后会显示该架构专属选项；属于 KV、并行等功能域的模型专属设置仍留在对应分类中，并用专属颜色高亮。",
         "settings_model_badge": "模型",
         "settings_model_locked": "请先选择模型",
@@ -1291,6 +1313,28 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。系统页包含运行时与目录（配置/模板目录可用目录浏览器修改；运行时根目录/工具目录/日志/状态/JIT/UI 路径只读展示）、JIT 缓存与更新（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查）。",
         "help_source_update": "系统 → 更新调用仓库里的 ./update.sh；启动时自动检查一次（A 可关闭），发现新版本先展示更新说明再询问是否更新，日志实时滚动。",
         "help_source_cache": "系统 → JIT 缓存列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
+        "profiles_show_all": "显示全部",
+        "profiles_folders": "目录",
+        "profiles_folder_preview": "目录预览",
+        "profiles_folder_count": "{count} 个配置",
+        "profiles_folder_hint": "目录 · Enter 进入",
+        "profiles_folder_open": "进入目录",
+        "profiles_path": "位置",
+        "footer_profiles": "↑↓ 移动 · Enter 应用 · A 目录 · / 筛选 · M 仅匹配 · S 保存 · C 清除 · R 刷新 · [ ] 预览",
+        "footer_profiles_tree": "↑↓ 移动 · Enter 进入/应用 · ←/B 上级 · G 根目录 · A 显示全部 · / 筛选 · M 仅匹配 · S 保存 · C 清除",
+        "file_browser_title": "选择文件 — {label}",
+        "file_browser_subtitle": "文件浏览器 · Enter 进入/选择 · U 选择文件 · M 手动输入",
+        "file_use": "选择文件",
+        "file_choose": "选择文件",
+        "file_chosen": "文件已设置：{path}",
+        "file_not_found": "找不到文件：{path}",
+        "file_path_required": "请输入文件路径",
+        "file_details": "文件",
+        "file_selected": "高亮文件",
+        "file_empty": "此处没有可选文件，可进入文件夹或按 M 手动输入路径。",
+        "file_size": "大小",
+        "footer_file_browser": "Enter 进入/选择 · U 选择文件 · ↑↓ 选择 · B 上级 · H 主目录 · G 根目录 · R 最近 · M 手动输入 · / 筛选 · Esc 取消",
+        "picker_items_count": "{count} 项",
     },
 }
 for _lang in ("en", "zh"):
@@ -1744,6 +1788,62 @@ class ProfileInfo:
     @property
     def name(self) -> str:
         return self.relative
+
+
+@dataclass
+class ProfileEntry:
+    """One row in the hierarchical profile browser: a folder or a profile."""
+
+    kind: str
+    key: str
+    name: str
+    relative: str
+    path: Path
+    profile: ProfileInfo | None = None
+    count: int = 0
+
+
+def profile_entries(root: Path, profiles: Sequence[ProfileInfo], cwd: str) -> list[ProfileEntry]:
+    """List folders and route profiles directly under ``cwd``.
+
+    Folders are included only when they contain at least one profile from
+    ``profiles`` (which is already filtered by the Profile workspace). This
+    keeps README-only or empty directories out of the hierarchy view.
+    """
+
+    prefix = tuple(part for part in cwd.replace("\\", "/").strip("/").split("/") if part and part != ".")
+    folders: dict[str, ProfileEntry] = {}
+    files: list[ProfileEntry] = []
+    for profile in profiles:
+        parts = PurePosixPath(profile.relative.replace("\\", "/")).parts
+        if tuple(parts[:-1]) == prefix:
+            files.append(
+                ProfileEntry(
+                    "profile",
+                    f"file:{profile.path}",
+                    profile.path.name,
+                    profile.relative,
+                    profile.path,
+                    profile=profile,
+                )
+            )
+        elif len(parts) > len(prefix) + 1 and tuple(parts[: len(prefix)]) == prefix:
+            name = parts[len(prefix)]
+            relative = "/".join((*prefix, name))
+            entry = folders.get(relative)
+            if entry is None:
+                entry = ProfileEntry(
+                    "dir",
+                    f"dir:{relative}",
+                    name,
+                    relative,
+                    root.joinpath(*prefix, name),
+                )
+                folders[relative] = entry
+            entry.count += 1
+    ordered_dirs = sorted(folders.values(), key=lambda entry: entry.name.casefold())
+    ordered_files = sorted(files, key=lambda entry: entry.name.casefold())
+    return [*ordered_dirs, *ordered_files]
 
 
 def _profile_topology_hint(relative: str) -> str:
@@ -2430,8 +2530,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("GGUF_QSA_GPU_MIB", "field_gguf_qsa_gpu", "model", "int"),
     FieldSpec("GGUF_EXPERT_CPU_GIB", "field_gguf_expert_cpu", "model", "int"),
     FieldSpec("GGUF_EXPERT_CACHE_SLOTS", "field_gguf_expert_slots", "model", "int"),
-    FieldSpec("GGUF_FILE", "field_gguf_file", "model", "text"),
-    FieldSpec("GGUF_MM_PROJ", "field_gguf_mm_proj", "model", "text"),
+    FieldSpec("GGUF_FILE", "field_gguf_file", "model", "file"),
+    FieldSpec("GGUF_MM_PROJ", "field_gguf_mm_proj", "model", "file"),
     FieldSpec("KV_CACHE_DTYPE", "field_kv_dtype", "kv", "choice", (
         "auto", "fp16", "float16", "fp8", "nvfp4", "int4", "int8", "int8_per_token_head",
         "quark", "turboquant_4bit_nc", "turboquant_k8v4", "int4_group32_swa_fp16",
@@ -2447,7 +2547,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("QWEN4_PARALLEL", "field_qwen4_parallel", "parallel", "choice", ("", "tp2pp2")),
     FieldSpec("QWEN4_PP_LAYER_PARTITION", "field_qwen4_pp_layers", "parallel", "text"),
     FieldSpec("QWEN4_LOOP", "field_qwen4_loop", "model", "toggle"),
-    FieldSpec("QWEN4_LOOP_ADAPTER", "field_qwen4_loop_adapter", "model", "text"),
+    FieldSpec("QWEN4_LOOP_ADAPTER", "field_qwen4_loop_adapter", "model", "file"),
     FieldSpec("QWEN4_MOE_TOP_K", "field_qwen4_moe_top_k", "model", "int"),
     FieldSpec("QWEN4_MOE_NORM_CALIBRATION", "field_qwen4_moe_calibration", "model", "choice", ("none", "token_alpha")),
     FieldSpec("MUSE_PARALLEL", "field_muse_parallel", "parallel", "choice", ("", "tp2pp2")),
@@ -2466,12 +2566,12 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("CUSTOM_ALL_REDUCE_MODE", "field_custom_all_reduce", "parallel", "choice", ("", "auto", "off")),
     FieldSpec("MM_PROCESSOR_KWARGS", "field_mm_processor_kwargs", "runtime", "text"),
     FieldSpec("CHAT_TEMPLATE_PRESET", "field_chat_template", "chat", "text"),
-    FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "text"),
+    FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "file"),
     FieldSpec("REASONING_MODE", "field_reasoning_mode", "chat", "choice", ("template default", "on", "off", "custom")),
     FieldSpec("REASONING_PARSER", "field_reasoning_parser", "chat", "text"),
     FieldSpec("ENABLE_AUTO_TOOL_CHOICE", "field_auto_tool", "chat", "toggle"),
     FieldSpec("TOOL_CALL_PARSER", "field_tool_parser", "chat", "text"),
-    FieldSpec("TOOL_PARSER_PLUGIN", "field_tool_parser_plugin", "chat", "text"),
+    FieldSpec("TOOL_PARSER_PLUGIN", "field_tool_parser_plugin", "chat", "file"),
     FieldSpec("VLLM_ENFORCE_STRICT_TOOL_CALLING", "field_strict_tool", "chat", "toggle"),
     FieldSpec("ENABLE_PROMPT_TOKENS_DETAILS", "field_prompt_details", "chat", "toggle"),
     FieldSpec("DEFAULT_CHAT_TEMPLATE_KWARGS", "field_default_template_kwargs", "chat", "text"),
@@ -2684,6 +2784,7 @@ class UiState:
     max_tokens: int = 0
     recent_target_dirs: list[str] = field(default_factory=list)
     recent_draft_dirs: list[str] = field(default_factory=list)
+    path_overrides: dict[str, str] = field(default_factory=dict)
     active_instance: str = "main"
     path: Path | None = None
     layout_debug: dict[str, Any] = field(default_factory=dict)
@@ -2719,6 +2820,12 @@ class UiState:
             state.recent_target_dirs = [str(item) for item in data["recent_target_dirs"]][:12]
         if isinstance(data.get("recent_draft_dirs"), list):
             state.recent_draft_dirs = [str(item) for item in data["recent_draft_dirs"]][:12]
+        if isinstance(data.get("paths"), dict):
+            state.path_overrides = {
+                str(key): str(value)
+                for key, value in data["paths"].items()
+                if isinstance(key, str) and isinstance(value, str) and value.strip()
+            }
         state.active_instance = str(data.get("active_instance", "main")) or "main"
         state.layout_debug = data.get("layout_debug") if isinstance(data.get("layout_debug"), dict) else {}
         return state
@@ -2738,6 +2845,7 @@ class UiState:
             "max_tokens": self.max_tokens,
             "recent_target_dirs": self.recent_target_dirs[:12],
             "recent_draft_dirs": self.recent_draft_dirs[:12],
+            "paths": {key: value for key, value in sorted(self.path_overrides.items()) if value},
             "active_instance": self.active_instance,
         }
         tmp = target.with_suffix(".tmp")
@@ -3226,6 +3334,9 @@ class LauncherConfig:
                 "LAUNCHER_UI_LANG": self.ui_state.lang,
             }
         )
+        jit_override = self.ui_state.path_overrides.get("JIT_CACHE_DIR", "").strip()
+        if jit_override:
+            env["LAUNCHER_JIT_CACHE_DIR"] = jit_override
         return args, env
 
     def effective_family(self) -> str:
@@ -3340,13 +3451,27 @@ class JitCacheEntry:
 class JitCacheManager:
     """Manage runtime JIT cache bundles and their bound launch configs."""
 
-    def __init__(self, root: Path, ui_state_path: Path | None = None):
+    def __init__(
+        self,
+        root: Path,
+        ui_state_path: Path | None = None,
+        *,
+        cache_dir: Path | None = None,
+        meta_file: Path | None = None,
+    ):
         self.root = Path(root).resolve()
         override = os.environ.get("LAUNCHER_JIT_CACHE_DIR", "").strip()
-        self.override_dir = Path(override).expanduser().resolve() if override else None
+        if cache_dir is not None:
+            self.override_dir = Path(cache_dir).expanduser().resolve()
+        elif override:
+            self.override_dir = Path(override).expanduser().resolve()
+        else:
+            self.override_dir = None
         meta_override = os.environ.get("LAUNCHER_JIT_META_FILE", "").strip()
         if meta_override:
             self.meta_file = Path(meta_override).expanduser()
+        elif meta_file is not None:
+            self.meta_file = Path(meta_file).expanduser()
         elif ui_state_path is not None:
             self.meta_file = Path(ui_state_path).expanduser().with_name("jit-caches.json")
         else:
@@ -3355,6 +3480,11 @@ class JitCacheManager:
         self.entries: list[JitCacheEntry] = []
         self.last_scan = 0.0
         self.last_error = ""
+
+    def set_override_dir(self, path: Path | None) -> None:
+        self.override_dir = Path(path).expanduser().resolve() if path is not None else None
+        self.entries = []
+        self.last_scan = 0.0
 
     def _load_meta(self) -> dict[str, Any]:
         try:

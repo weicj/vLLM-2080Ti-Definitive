@@ -34,6 +34,9 @@ Environment overrides: `LAUNCHER_UI_LANG=en|zh`,
 `LAUNCHER_UI_STATE=<json>`, `LAUNCHER_CONSOLE_PYTHON=<python>`,
 `LAUNCHER_CLASSIC=1`, `LAUNCHER_INSTANCE_FILE=<json>`,
 `LAUNCHER_JIT_CACHE_DIR=<dir>`, `LAUNCHER_JIT_META_FILE=<json>`.
+Path choices made in System → Runtime & paths are remembered in the console
+UI state (`paths`) and restored on later launches; `LAUNCHER_JIT_CACHE_DIR`
+also sets the runtime cache root used by the Docker wrapper.
 
 Only the Python standard library is required. The console works with the
 project `.venv` or system Python 3 and falls back to ASCII glyphs on non-UTF-8
@@ -123,21 +126,38 @@ A read-only checkpoint browser replacing long path typing.
   `QUANTIZATION`, then auto-applies the best matching route profile when
   Auto-apply matching profile is enabled.
 - Directory settings such as **Disk KV cache directory** (Settings → KV) and
-  **Profile directory** / **Template directory** (System → Runtime & paths)
-  open the same browser in directory mode (`Select directory — <field>`):
-  `Enter` opens the highlighted folder, `U` or `Use this folder` chooses the
-  current folder, and `Esc` cancels back to the previous page.
+  the **Profile**, **Template**, **Log** and **JIT cache** directories
+  (System → Runtime & paths) open the directory browser
+  (`Select directory — <field>`): `Enter` opens the highlighted folder, `U` or
+  `Use this folder` chooses the current folder, `M` opens the manual path
+  dialog (missing folders are created), and `Esc` cancels back.
+- File settings such as **Chat template file**, **GGUF file**, **GGUF
+  multimodal projector**, **Looped Qwen4 adapter** and **Tool parser plugin**
+  open the shared browser in file mode (`Select file — <field>`). It lists
+  folders and files together (`▸` folders, `◆` files with size); `Enter` opens
+  a folder or selects the highlighted file, `U` / `Use file` chooses it, `M`
+  opens a validated manual path dialog, `/` filters, and `Esc` cancels.
 - Model detection mirrors Launcher's family/quantization rules and remains
   read-only; Launcher still performs all validation before start.
 
 ### Profiles
 
 Route profile browser filtered to the selected model family and quantization.
+It opens in a directory hierarchy (folders first, then `.env` profiles) so
+large profile sets stay browsable.
 
-- Search filter (`/` or click), `M` toggles matching-only vs all families, `↑↓`
-  select, `Enter` or double-click applies, preview scrolls with the wheel or
-  `[` / `]`.
-- Shows route fields, topology hint, match score and active state.
+- In hierarchy view, `Enter`, double-click or `→` opens the highlighted folder;
+  on a profile, `Enter` or double-click applies it. `←`/`Backspace`/`B` goes up
+  one folder (`Esc` goes up first, then leaves the content), `G` jumps to the
+  profile root, and the list header shows the current breadcrumb and item
+  count. Folder previews summarize the folder and offer `Open folder`; profile
+  previews show route fields, topology hint, match score and active state.
+- `Show all` (`A`) flattens the browser into the ranked list of every profile
+  (matching-only is cleared, the search filter still applies); the same button
+  then reads `Folders` and returns to the hierarchy. In hierarchy view the
+  search filter (`/` or click) and `M` matching-only keep folders that contain
+  matching descendants.
+- `↑↓` select, preview scrolls with the wheel or `[` / `]`.
 - `Save current as profile…` writes a schema-complete `.env` under
   `<profile-dir>/<family>/user/` (required route fields get safe defaults), then
   makes it active (`S`). `Clear profile` (`C`) removes profile-owned keys while
@@ -255,13 +275,22 @@ Environment and maintenance tasks live in their own **System** workspace
 It has three panels with the same category-focus navigation as Settings:
 
 - **Runtime & paths**: console/launcher runtime paths and tool directories.
-  - **Profile directory** and **Template directory** are editable and open the
-    shared directory browser.
-  - **Runtime root**, **Tools directory** (`RUNTIME_ROOT/tools`), active-instance
-    **Log directory** and **State file**, **JIT cache directory**, **JIT metadata
-    file**, **Console UI state** and **Instance registry** are shown read-only
-    because they are managed by the runtime; activating a read-only row shows
-    an explanatory toast.
+  - **Profile directory**, **Template directory**, **Log directory** and **JIT
+    cache directory** are editable: `Enter` opens the directory browser (`U`
+    chooses the current folder, `M` opens the manual path dialog and can create
+    missing folders). Changes are saved under `paths` in the console UI state
+    and restored on the next launch.
+  - Changing **Log directory** relocates the console state file and the
+    per-instance log/state directories used by later launches; existing log
+    files are not moved automatically.
+  - Changing **JIT cache directory** updates the cache scanner and is forwarded
+    to `launcher.sh` as `LAUNCHER_JIT_CACHE_DIR`, so the Docker wrapper writes
+    new `vllm-docker-*`, `vllm`, `torchinductor`, `triton` and `flashinfer`
+    caches under that root. Existing cache bundles are not moved automatically.
+  - **Runtime root**, **Tools directory** (`RUNTIME_ROOT/tools`), **State file**,
+    **JIT metadata file**, **Console UI state** and **Instance registry** are
+    shown read-only because they are managed by the runtime; activating a
+    read-only row shows an explanatory toast.
 - **Update (runtime update)**: runs `./update.sh` without leaving the TUI.
   - On startup the console automatically checks once for updates by default
     (`update_auto_check` in the UI state; toggle with `A` or the
@@ -404,9 +433,11 @@ the details page for the active instance.
   smoke/health checks.
 - Paths (`MODEL_DIR`, `PROFILE_DIR`, `TEMPLATE_DIR`, `LOG_DIR`, `STATE_FILE`,
   `RUNTIME_ROOT`) are passed via command-line flags/environment rather than
-  `--set`.
-- Local state and logs remain in their existing locations; no generated files
-  from the console are needed in git.
+  `--set`; the editable System paths (`PROFILE_DIR`, `TEMPLATE_DIR`, `LOG_DIR`,
+  `STATE_FILE`, `JIT_CACHE_DIR`) are persisted as console overrides and
+  exported to launches (`JIT_CACHE_DIR` via `LAUNCHER_JIT_CACHE_DIR`).
+- Default state/log locations stay in place unless changed from System; no
+  generated files from the console are needed in git.
 - Console-only metadata (`launcher-instances.json`, `jit-caches.json`, and the
   per-instance state/log directories) lives under the same UI state / log
   directories as the console and is intentionally git-ignored.
@@ -432,7 +463,9 @@ model-specific settings filtering/coloring, multi-instance creation/ports/
 switching/lifecycle, JIT cache bind/reuse/delete/clear, update.sh check JSON /
 release notes / UpdateManager streaming, startup auto-check and release-notes
 dialogs, single-focus nav/category/content keyboard navigation, the shared
-directory browser for path settings, single prefix-cache toggle migration,
+directory and file browser for path/file settings, hierarchical Profiles view
+with Show all, editable System paths with restart persistence, single
+prefix-cache toggle migration,
 keyboard-only flows (including block folding, message dialog navigation and
 instance switching), live monitor + concurrent chat
 against a fake vLLM endpoint, background launch success/failure, and a PTY test

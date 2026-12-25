@@ -302,7 +302,8 @@ docker_server_options() {
     --env "CUDA_VISIBLE_DEVICES=$gpu_uuids"
     --env "HF_ENDPOINT=${HF_ACTIVE_ENDPOINT:-${HF_ENDPOINT:-$HF_OFFICIAL_ENDPOINT}}"
   )
-  cache_dir="$RUNTIME_ROOT/.cache/vllm-docker-${DOCKER_RUNTIME_IDENTITY##*-}-$DOCKER_VLLM_VERSION"
+  local cache_root="${LAUNCHER_JIT_CACHE_DIR:-$RUNTIME_ROOT/.cache}"
+  cache_dir="$cache_root/vllm-docker-${DOCKER_RUNTIME_IDENTITY##*-}-$DOCKER_VLLM_VERSION"
   mkdir -p -- "$cache_dir" || return 1
   docker_runtime_mount "$cache_dir" || return 1
   DOCKER_RUNTIME_OPTIONS+=(--env "XDG_CACHE_HOME=$cache_dir"

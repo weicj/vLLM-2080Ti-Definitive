@@ -14,6 +14,7 @@ import argparse
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -55,6 +56,18 @@ UI_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
     data.FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "appearance", "toggle"),
 )
 
+SYSTEM_PATH_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
+    data.FieldSpec("__sys_runtime_root__", "sys_path_runtime_root", "system", "info"),
+    data.FieldSpec("__sys_tools_dir__", "sys_path_tools", "system", "info"),
+    data.FieldSpec("__sys_log_dir__", "sys_path_log_dir", "system", "dir"),
+    data.FieldSpec("__sys_state_file__", "sys_path_state_file", "system", "info"),
+    data.FieldSpec("__sys_jit_cache_dir__", "sys_path_jit_cache", "system", "dir"),
+    data.FieldSpec("__sys_jit_meta_file__", "sys_path_jit_meta", "system", "info"),
+    data.FieldSpec("__sys_ui_state__", "sys_path_ui_state", "system", "info"),
+    data.FieldSpec("__sys_instance_file__", "sys_path_instance_file", "system", "info"),
+)
+SYSTEM_PATH_SPEC_BY_KEY = {spec.key: spec for spec in SYSTEM_PATH_FIELD_SPECS}
+
 
 @dataclass
 class BrowserState:
@@ -87,12 +100,6 @@ class ConsoleApp(RenderMixin):
         snapshot: bool = False,
     ):
         self.root = root.resolve()
-        self.base_log_dir = log_dir
-        self.base_state_file = state_file
-        self.log_dir = log_dir
-        self.state_file = state_file
-        self.profile_dir = profile_dir
-        self.template_dir = template_dir
         self.ui_state_path = ui_state_path
         self.color_mode = color_mode
         self.fps = max(2.0, min(60.0, fps))
@@ -116,6 +123,33 @@ class ConsoleApp(RenderMixin):
         self.theme = ui.get_theme(self.theme_name)
         self.glyphs = ui.choose_glyphs()
 
+        overrides = self.ui_state.path_overrides
+
+        def effective_path(key: str, fallback: Path, env_name: str) -> Path:
+            stored = overrides.get(key, "").strip()
+            if stored:
+                return Path(stored).expanduser()
+            env_value = os.environ.get(env_name, "").strip()
+            if env_value:
+                return Path(env_value).expanduser()
+            return fallback
+
+        self.base_log_dir = effective_path("LOG_DIR", log_dir, "LOG_DIR")
+        env_state = os.environ.get("STATE_FILE", "").strip()
+        stored_state = overrides.get("STATE_FILE", "").strip()
+        if stored_state:
+            self.base_state_file = Path(stored_state).expanduser()
+        elif overrides.get("LOG_DIR", "").strip():
+            self.base_state_file = self.base_log_dir / "start-manager.state"
+        elif env_state:
+            self.base_state_file = Path(env_state).expanduser()
+        else:
+            self.base_state_file = state_file
+        self.log_dir = self.base_log_dir
+        self.state_file = self.base_state_file
+        self.profile_dir = effective_path("PROFILE_DIR", profile_dir, "PROFILE_DIR")
+        self.template_dir = effective_path("TEMPLATE_DIR", template_dir, "TEMPLATE_DIR")
+
         instance_meta = os.environ.get("LAUNCHER_INSTANCE_FILE", "").strip()
         self.instance_file = (
             Path(instance_meta).expanduser()
@@ -127,8 +161,8 @@ class ConsoleApp(RenderMixin):
             base_log_dir=self.base_log_dir,
             base_state_file=self.base_state_file,
             meta_file=self.instance_file,
-            profile_dir=profile_dir,
-            template_dir=template_dir,
+            profile_dir=self.profile_dir,
+            template_dir=self.template_dir,
             ui_state=self.ui_state,
         )
         self.active_instance_id = self.instances.active().id
@@ -138,7 +172,12 @@ class ConsoleApp(RenderMixin):
         self.config = self.instances.config_for(active_record)
         self.controller = MonitorController(self.log_dir, self.state_file, interval=0.5)
         self._controller_started = False
-        self.jit_cache = data.JitCacheManager(self.root, ui_state_path)
+        stored_jit = overrides.get("JIT_CACHE_DIR", "").strip()
+        self.jit_cache = data.JitCacheManager(
+            self.root,
+            ui_state_path,
+            cache_dir=Path(stored_jit).expanduser() if stored_jit else None,
+        )
         self.update_manager = data.UpdateManager(self.root)
         self._update_handled = True
         self._update_was_checking = False
@@ -206,6 +245,9 @@ class ConsoleApp(RenderMixin):
         self.profile_filter_focus = False
         self.profile_preview_scroll = 0
         self.profile_match_only = True
+        self.profile_show_all = False
+        self.profile_cwd = ""
+        self.profile_tree_selected: str | None = None
         self.settings_cat = 0
         self.settings_field = 0
         self.settings_scroll = 0
@@ -270,6 +312,10 @@ class ConsoleApp(RenderMixin):
             page = "system"
         if page not in self.page_order() and page != "instances":
             return
+        if page != "models" and self.models_mode.startswith(("dir:", "file:")):
+            # Leaving a picker returns future Models visits to the model browser.
+            self.models_mode = "target"
+            self.models_return_page = None
         self.page = page
         self.help_open = False
         self.fullscreen = False
@@ -895,26 +941,33 @@ class ConsoleApp(RenderMixin):
     # -- model browser --------------------------------------------------------
 
     def _browser_default_root(self, mode: str) -> tuple[Path, Path | None]:
-        if mode.startswith("dir:"):
+        if mode.startswith(("dir:", "file:")):
+            file_mode = mode.startswith("file:")
             key = mode.split(":", 1)[1]
-            current = self.config.get(key, "").strip()
+            current = self.picker_current_path(key)
             if current:
                 path = Path(current).expanduser()
-                if path.is_dir():
+                if file_mode and path.is_file():
                     return path.parent, path
-                probe = path
+                if path.is_dir():
+                    return (path, None) if file_mode else (path.parent, path)
+                probe = path if path.is_dir() else path.parent
                 while probe != probe.parent and not probe.is_dir():
                     probe = probe.parent
                 if probe.is_dir():
                     return probe, None
-            history = self.log_dir / f"dir-{key}-history"
+            history = self.log_dir / f"{'file' if file_mode else 'dir'}-{key}-history"
             if history.is_file():
                 try:
                     for line in history.read_text(encoding="utf-8", errors="replace").splitlines():
                         candidate = line.strip()
-                        if candidate and Path(candidate).expanduser().is_dir():
-                            path = Path(candidate).expanduser()
+                        path = Path(candidate).expanduser() if candidate else None
+                        if path is None:
+                            continue
+                        if path.is_dir():
                             return path, None
+                        if file_mode and path.is_file():
+                            return path.parent, None
                 except OSError:
                     pass
             if Path("/mnt").is_dir():
@@ -971,7 +1024,9 @@ class ConsoleApp(RenderMixin):
 
     def _refresh_browser(self, mode: str | None = None) -> None:
         state = self.browser(mode)
+        file_mode = state.mode.startswith("file:")
         directories: list[Path] = []
+        files: list[Path] = []
         try:
             if state.cwd.is_dir():
                 with os.scandir(state.cwd) as entries:
@@ -981,20 +1036,24 @@ class ConsoleApp(RenderMixin):
                         try:
                             if entry.is_dir():
                                 directories.append(Path(entry.path))
+                            elif file_mode and entry.is_file():
+                                files.append(Path(entry.path))
                         except OSError:
                             continue
                 state.error = ""
             else:
                 state.error = self.tr("model_scan_failed")
         except OSError as exc:
-            state.error = f"{self.tr('model_scan_failed')}: {exc}"
+                state.error = f"{self.tr('model_scan_failed')}: {exc}"
         directories.sort(key=lambda path: path.name.lower())
-        state.all_entries = directories
+        files.sort(key=lambda path: path.name.lower())
+        all_entries = [*directories, *files] if file_mode else directories
+        state.all_entries = all_entries
         needle = state.filter.text.strip().lower()
         if needle:
-            state.entries = [path for path in directories if needle in path.name.lower()]
+            state.entries = [path for path in all_entries if needle in path.name.lower()]
         else:
-            state.entries = list(directories)
+            state.entries = list(all_entries)
         if state.entries:
             state.selected = max(0, min(state.selected, len(state.entries) - 1))
         else:
@@ -1045,6 +1104,13 @@ class ConsoleApp(RenderMixin):
     def browser_use(self, mode: str | None = None, *, from_selection: bool = True) -> None:
         mode = mode or self.models_mode
         state = self.browser(mode)
+        if mode.startswith("file:"):
+            selected = _safe_entry(state) if from_selection else None
+            if selected is not None and selected.is_file():
+                self.use_file_path(str(selected), mode.split(":", 1)[1])
+            else:
+                self.toast(self.tr("file_choose"), "info")
+            return
         if mode.startswith("dir:"):
             self.use_dir_path(str(state.cwd), mode.split(":", 1)[1])
             return
@@ -1100,7 +1166,10 @@ class ConsoleApp(RenderMixin):
         selected = _safe_entry(state)
         if selected is None:
             return
-        if state.mode.startswith("dir:"):
+        if state.mode.startswith(("dir:", "file:")):
+            if state.mode.startswith("file:") and selected.is_file():
+                self.use_file_path(str(selected), state.mode.split(":", 1)[1])
+                return
             self.browser_cd(state.mode, selected)
             return
         summary = self.model_summary(selected)
@@ -1111,9 +1180,10 @@ class ConsoleApp(RenderMixin):
 
     def browser_recent_dirs(self, mode: str) -> list[Path]:
         candidates: list[str] = []
-        if mode.startswith("dir:"):
+        file_mode = mode.startswith("file:")
+        if mode.startswith(("dir:", "file:")):
             key = mode.split(":", 1)[1]
-            history = self.log_dir / f"dir-{key}-history"
+            history = self.log_dir / f"{'file' if file_mode else 'dir'}-{key}-history"
         else:
             ui_recent = self.ui_state.recent_draft_dirs if mode == "draft" else self.ui_state.recent_target_dirs
             candidates.extend(ui_recent)
@@ -1131,7 +1201,7 @@ class ConsoleApp(RenderMixin):
         seen: set[str] = set()
         for item in candidates:
             path = Path(item).expanduser()
-            if not path.is_dir():
+            if not (path.is_dir() or (file_mode and path.is_file())):
                 continue
             key = str(path)
             if key in seen:
@@ -1145,7 +1215,7 @@ class ConsoleApp(RenderMixin):
         self.models_mode = mode
         self.models_return_page = self.page
         state = self._init_browser(mode, force=True)
-        current_text = self.config.get(spec.key, "").strip()
+        current_text = self.picker_current_path(spec.key)
         if current_text:
             current_path = Path(current_text).expanduser()
             if current_path.is_dir():
@@ -1155,13 +1225,44 @@ class ConsoleApp(RenderMixin):
                     pass
         self.switch_page("models")
 
-    def use_dir_path(self, path: str, key: str) -> None:
+    def open_file_browser_for_spec(self, spec: data.FieldSpec) -> None:
+        mode = f"file:{spec.key}"
+        self.models_mode = mode
+        self.models_return_page = self.page
+        state = self._init_browser(mode, force=True)
+        current_text = self.picker_current_path(spec.key)
+        if current_text:
+            current_path = Path(current_text).expanduser()
+            if current_path.is_file():
+                try:
+                    state.selected = state.entries.index(current_path)
+                except ValueError:
+                    try:
+                        resolved = current_path.resolve()
+                        state.selected = next(
+                            idx for idx, path in enumerate(state.entries) if path.resolve() == resolved
+                        )
+                    except (OSError, StopIteration):
+                        pass
+        self.switch_page("models")
+
+    def use_dir_path(self, path: str, key: str, *, create: bool = False) -> None:
         target = Path(path).expanduser()
+        if create and not target.exists():
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
         if not target.is_dir():
             self.toast(self.tr("model_scan_failed"), "warn")
             return
         resolved = str(target.resolve())
-        self.apply_config_value(key, resolved, explicit=True)
+        if key == "__sys_log_dir__":
+            self.apply_log_directory(resolved)
+        elif key == "__sys_jit_cache_dir__":
+            self.apply_jit_cache_directory(resolved)
+        else:
+            self.apply_config_value(key, resolved, explicit=True)
         try:
             history = self.log_dir / f"dir-{key}-history"
             history.parent.mkdir(parents=True, exist_ok=True)
@@ -1176,20 +1277,62 @@ class ConsoleApp(RenderMixin):
             self.models_return_page = None
             self.switch_page(target_page)
 
+    def use_file_path(self, path: str, key: str) -> None:
+        target = Path(path).expanduser()
+        if not target.is_file():
+            self.toast(self.tr("file_not_found", path=target), "warn")
+            return
+        resolved = str(target.resolve())
+        self.apply_config_value(key, resolved, explicit=True)
+        try:
+            history = self.log_dir / f"file-{key}-history"
+            history.parent.mkdir(parents=True, exist_ok=True)
+            existing = history.read_text(encoding="utf-8", errors="replace").splitlines() if history.is_file() else []
+            entries = [resolved] + [item for item in existing if item != resolved]
+            history.write_text("\n".join(entries[:20]) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        self.toast(self.tr("file_chosen", path=resolved), "ok", ttl=4.0)
+        if self.models_return_page:
+            target_page = self.models_return_page
+            self.models_return_page = None
+            self.switch_page(target_page)
+
     def open_manual_dir_modal(self, mode: str) -> None:
         key = mode.split(":", 1)[1]
-        spec = data.FIELD_BY_KEY.get(key)
+        spec = self.field_spec_for_key(key)
         label = self.field_label(spec) if spec is not None else key
         state = self.browser(mode)
-        initial = self.config.get(key, "") or str(state.cwd)
+        initial = self.picker_current_path(key) or str(state.cwd)
 
         def confirm(value: str) -> None:
             value = value.strip()
             if not value:
                 return
-            self.use_dir_path(value, key)
+            self.use_dir_path(value, key, create=True)
 
         self.open_input_modal(self.tr("dir_choose"), label, initial, confirm)
+
+    def open_manual_file_modal(self, mode: str) -> None:
+        key = mode.split(":", 1)[1]
+        spec = self.field_spec_for_key(key)
+        label = self.field_label(spec) if spec is not None else key
+        state = self.browser(mode)
+        initial = self.picker_current_path(key) or str(state.cwd)
+
+        def validate(value: str) -> tuple[bool, str]:
+            text = value.strip()
+            if not text:
+                return False, self.tr("file_path_required")
+            path = Path(text).expanduser()
+            if not path.is_file():
+                return False, self.tr("file_not_found", path=path)
+            return True, text
+
+        def confirm(value: str) -> None:
+            self.use_file_path(value.strip(), key)
+
+        self.open_input_modal(self.tr("file_choose"), label, initial, confirm, validator=validate)
 
     def open_recent_dirs_modal(self, mode: str) -> None:
         dirs = self.browser_recent_dirs(mode)
@@ -1201,6 +1344,9 @@ class ConsoleApp(RenderMixin):
         def choose(value: str) -> None:
             path = Path(value)
             state = self.browser(mode)
+            if mode.startswith("file:") and path.is_file():
+                self.use_file_path(str(path), mode.split(":", 1)[1])
+                return
             if mode.startswith("dir:"):
                 self.browser_cd(mode, path)
                 return
@@ -1362,16 +1508,19 @@ class ConsoleApp(RenderMixin):
         if key == "right":
             selected = _safe_entry(state)
             if selected is not None:
-                self.browser_cd(state.mode, selected)
+                if state.mode.startswith("file:") and selected.is_file():
+                    self.use_file_path(str(selected), state.mode.split(":", 1)[1])
+                else:
+                    self.browser_cd(state.mode, selected)
             return True
         if key == "esc":
-            if state.mode.startswith("dir:") and self.models_return_page:
+            if state.mode.startswith(("dir:", "file:")) and self.models_return_page:
                 target_page = self.models_return_page
                 self.models_return_page = None
                 self.switch_page(target_page)
             else:
                 self.models_return_page = None
-                if not state.mode.startswith("dir:"):
+                if not state.mode.startswith(("dir:", "file:")):
                     self.focus_pane = "nav"
             return True
         return False
@@ -1382,6 +1531,45 @@ class ConsoleApp(RenderMixin):
         state.selected = max(0, min(len(state.entries) - 1, state.selected + delta))
 
     # -- profile browser ------------------------------------------------------
+
+    def _profile_root(self) -> Path:
+        return Path(self.config.profile_dir or self.profile_dir).expanduser()
+
+    def _resolve_profile_dir(self, relative: str) -> str | None:
+        raw = str(relative).replace("\\", "/").strip("/")
+        parts = [part for part in raw.split("/") if part and part != "."]
+        if not parts:
+            return ""
+        if any(part == ".." for part in parts):
+            return None
+        if not self._profile_root().joinpath(*parts).is_dir():
+            return None
+        return "/".join(parts)
+
+    def _clamp_profile_cwd(self) -> str:
+        resolved = self._resolve_profile_dir(self.profile_cwd)
+        self.profile_cwd = resolved if resolved is not None else ""
+        return self.profile_cwd
+
+    def profile_tree_entries(self) -> list[data.ProfileEntry]:
+        cwd = self._clamp_profile_cwd()
+        return data.profile_entries(self._profile_root(), self.profiles_list(), cwd)
+
+    def selected_profile_entry(self) -> data.ProfileEntry | None:
+        entries = self.profile_tree_entries()
+        if not entries:
+            return None
+        for entry in entries:
+            if entry.key == self.profile_tree_selected:
+                return entry
+        return entries[0]
+
+    def _profile_filter_changed(self) -> None:
+        if not self.profile_show_all:
+            self.profile_cwd = ""
+            self.profile_tree_selected = None
+            self.profile_scroll = 0
+        self._sync_profile_selection()
 
     def profiles_list(self) -> list[data.ProfileInfo]:
         profiles = list(self.config.profiles)
@@ -1412,46 +1600,156 @@ class ConsoleApp(RenderMixin):
         return data.ranked_profiles(filtered, family, quant, gpu_count)
 
     def _sync_profile_selection(self) -> None:
-        profiles = self.profiles_list()
-        if not profiles:
+        if self.profile_show_all:
+            self.profile_tree_selected = None
+            profiles = self.profiles_list()
+            if not profiles:
+                self.profile_selected_path = None
+                self.profile_scroll = 0
+                return
+            paths = [str(p.path) for p in profiles]
+            if self.config.profile in [p.relative for p in profiles]:
+                current = next(p for p in profiles if p.relative == self.config.profile)
+                if self.profile_selected_path is None:
+                    self.profile_selected_path = str(current.path)
+            if self.profile_selected_path not in paths:
+                self.profile_selected_path = str(profiles[0].path)
+                self.profile_preview_scroll = 0
+            return
+        entries = self.profile_tree_entries()
+        if not entries and self.profile_cwd and self.profiles_list():
+            self.profile_cwd = ""
+            self.profile_tree_selected = None
+            entries = self.profile_tree_entries()
+        if not entries:
+            self.profile_tree_selected = None
             self.profile_selected_path = None
             self.profile_scroll = 0
             return
-        paths = [str(p.path) for p in profiles]
-        if self.config.profile in [p.relative for p in profiles]:
-            current = next(p for p in profiles if p.relative == self.config.profile)
-            if self.profile_selected_path is None:
-                self.profile_selected_path = str(current.path)
-        if self.profile_selected_path not in paths:
-            self.profile_selected_path = str(profiles[0].path)
+        keys = [entry.key for entry in entries]
+        if self.profile_tree_selected not in keys:
+            preferred = None
+            if self.config.profile:
+                for entry in entries:
+                    if entry.profile is not None and entry.profile.relative == self.config.profile:
+                        preferred = entry.key
+                        break
+            self.profile_tree_selected = preferred or entries[0].key
             self.profile_preview_scroll = 0
+        selected = next(entry for entry in entries if entry.key == self.profile_tree_selected)
+        self.profile_selected_path = str(selected.profile.path) if selected.profile is not None else None
 
     def selected_profile(self) -> data.ProfileInfo | None:
-        profiles = self.profiles_list()
-        for profile in profiles:
-            if str(profile.path) == self.profile_selected_path:
-                return profile
-        return profiles[0] if profiles else None
+        if self.profile_show_all:
+            profiles = self.profiles_list()
+            for profile in profiles:
+                if str(profile.path) == self.profile_selected_path:
+                    return profile
+            return profiles[0] if profiles else None
+        entry = self.selected_profile_entry()
+        return entry.profile if entry is not None else None
 
     def _profile_move(self, delta: int) -> None:
-        profiles = self.profiles_list()
-        if not profiles:
+        if self.profile_show_all:
+            profiles = self.profiles_list()
+            if not profiles:
+                return
+            current_path = self.profile_selected_path
+            index = 0
+            for idx, profile in enumerate(profiles):
+                if str(profile.path) == current_path:
+                    index = idx
+                    break
+            index = max(0, min(len(profiles) - 1, index + delta))
+            self.profile_selected_path = str(profiles[index].path)
+            self.profile_preview_scroll = 0
             return
-        current_path = self.profile_selected_path
-        index = 0
-        for idx, profile in enumerate(profiles):
-            if str(profile.path) == current_path:
-                index = idx
-                break
-        index = max(0, min(len(profiles) - 1, index + delta))
-        self.profile_selected_path = str(profiles[index].path)
+        entries = self.profile_tree_entries()
+        if not entries:
+            return
+        index = next((idx for idx, entry in enumerate(entries) if entry.key == self.profile_tree_selected), 0)
+        index = max(0, min(len(entries) - 1, index + delta))
+        entry = entries[index]
+        self.profile_tree_selected = entry.key
+        self.profile_selected_path = str(entry.profile.path) if entry.profile is not None else None
         self.profile_preview_scroll = 0
+
+    def _profile_select_edge(self, *, first: bool) -> None:
+        if self.profile_show_all:
+            profiles = self.profiles_list()
+            if profiles:
+                self.profile_selected_path = str((profiles[0] if first else profiles[-1]).path)
+                self.profile_preview_scroll = 0
+            return
+        entries = self.profile_tree_entries()
+        if not entries:
+            return
+        entry = entries[0] if first else entries[-1]
+        self.profile_tree_selected = entry.key
+        self.profile_selected_path = str(entry.profile.path) if entry.profile is not None else None
+        self.profile_preview_scroll = 0
+
+    def profile_cd(self, relative: str) -> None:
+        target = self._resolve_profile_dir(relative)
+        if target is None:
+            return
+        old = self.profile_cwd
+        self.profile_cwd = target
+        self.profile_tree_selected = None
+        self.profile_selected_path = None
+        self.profile_scroll = 0
+        self.profile_preview_scroll = 0
+        self._sync_profile_selection()
+        if old and old != target and (not target or old.startswith(target + "/")):
+            remainder = old if not target else old[len(target) + 1 :]
+            child = remainder.split("/", 1)[0]
+            child_rel = f"{target}/{child}" if target else child
+            if any(entry.key == f"dir:{child_rel}" for entry in self.profile_tree_entries()):
+                self.profile_tree_selected = f"dir:{child_rel}"
+                self.profile_selected_path = None
+                self.profile_scroll = 0
+                self.profile_preview_scroll = 0
+
+    def profile_parent(self) -> None:
+        if self.profile_show_all or not self.profile_cwd:
+            return
+        self.profile_cd(self.profile_cwd.rsplit("/", 1)[0] if "/" in self.profile_cwd else "")
+
+    def profile_root(self) -> None:
+        if not self.profile_show_all:
+            self.profile_cd("")
+
+    def profile_enter_selected(self) -> None:
+        if self.profile_show_all:
+            self.apply_selected_profile()
+            return
+        entry = self.selected_profile_entry()
+        if entry is None:
+            return
+        if entry.kind == "dir":
+            self.profile_cd(entry.relative)
+        else:
+            self.apply_selected_profile()
+
+    def toggle_profile_show_all(self) -> None:
+        self.profile_show_all = not self.profile_show_all
+        self.profile_tree_selected = None
+        self.profile_cwd = ""
+        self.profile_scroll = 0
+        self.profile_preview_scroll = 0
+        if self.profile_show_all:
+            # "Show all" flattens the browser into all profiles, not only the
+            # family matched to the current model. M can still re-enable it.
+            self.profile_match_only = False
+        if not self.profile_show_all:
+            self.profile_selected_path = None
+        self._sync_profile_selection()
 
     def _profiles_text(self, text: str) -> None:
         if not self.profile_filter_focus:
             return
         self.profile_filter.insert(text)
-        self._sync_profile_selection()
+        self._profile_filter_changed()
 
     def _profiles_key(self, event: ui.KeyEvent) -> bool:
         key = event.key
@@ -1464,11 +1762,11 @@ class ConsoleApp(RenderMixin):
                 return True
             if key == "backspace":
                 self.profile_filter.backspace()
-                self._sync_profile_selection()
+                self._profile_filter_changed()
                 return True
             if key == "delete":
                 self.profile_filter.delete()
-                self._sync_profile_selection()
+                self._profile_filter_changed()
                 return True
             if key == "left":
                 self.profile_filter.move_left()
@@ -1484,7 +1782,7 @@ class ConsoleApp(RenderMixin):
                 return True
             if key == "ctrl-u":
                 self.profile_filter.clear()
-                self._sync_profile_selection()
+                self._profile_filter_changed()
                 return True
             if key == "up":
                 self._profile_move(-1)
@@ -1493,6 +1791,18 @@ class ConsoleApp(RenderMixin):
                 self._profile_move(1)
                 return True
             return True
+        if not self.profile_show_all:
+            if key in {"left", "backspace"}:
+                self.profile_parent()
+                return True
+            if key == "right":
+                entry = self.selected_profile_entry()
+                if entry is not None and entry.kind == "dir":
+                    self.profile_cd(entry.relative)
+                return True
+            if key == "esc" and self.profile_cwd:
+                self.profile_parent()
+                return True
         if key == "up":
             self._profile_move(-1)
             return True
@@ -1506,17 +1816,13 @@ class ConsoleApp(RenderMixin):
             self._profile_move(8)
             return True
         if key == "home":
-            profiles = self.profiles_list()
-            if profiles:
-                self.profile_selected_path = str(profiles[0].path)
+            self._profile_select_edge(first=True)
             return True
         if key == "end":
-            profiles = self.profiles_list()
-            if profiles:
-                self.profile_selected_path = str(profiles[-1].path)
+            self._profile_select_edge(first=False)
             return True
         if key == "enter":
-            self.apply_selected_profile()
+            self.profile_enter_selected()
             return True
         return False
 
@@ -1563,6 +1869,15 @@ class ConsoleApp(RenderMixin):
             return
         self.config.scan_profiles()
         self.profile_selected_path = str(target)
+        self.profile_tree_selected = None
+        if not self.profile_show_all:
+            try:
+                rel = target.resolve().relative_to(self._profile_root().resolve())
+                self.profile_cwd = rel.parent.as_posix()
+            except ValueError:
+                self.profile_cwd = ""
+            self.profile_tree_selected = f"file:{target}"
+        self._sync_profile_selection()
         self.profile_preview_scroll = 0
         self.toast(self.tr("profile_saved", name=target.name), "ok")
 
@@ -1688,14 +2003,7 @@ class ConsoleApp(RenderMixin):
         return [
             data.FIELD_BY_KEY["PROFILE_DIR"],
             data.FIELD_BY_KEY["TEMPLATE_DIR"],
-            data.FieldSpec("__sys_runtime_root__", "sys_path_runtime_root", "system", "info"),
-            data.FieldSpec("__sys_tools_dir__", "sys_path_tools", "system", "info"),
-            data.FieldSpec("__sys_log_dir__", "sys_path_log_dir", "system", "info"),
-            data.FieldSpec("__sys_state_file__", "sys_path_state_file", "system", "info"),
-            data.FieldSpec("__sys_jit_cache_dir__", "sys_path_jit_cache", "system", "info"),
-            data.FieldSpec("__sys_jit_meta_file__", "sys_path_jit_meta", "system", "info"),
-            data.FieldSpec("__sys_ui_state__", "sys_path_ui_state", "system", "info"),
-            data.FieldSpec("__sys_instance_file__", "sys_path_instance_file", "system", "info"),
+            *SYSTEM_PATH_FIELD_SPECS,
         ]
 
     def system_field_value(self, spec: data.FieldSpec) -> str:
@@ -1709,9 +2017,9 @@ class ConsoleApp(RenderMixin):
         if key == "__sys_tools_dir__":
             return str(self.root / "tools")
         if key == "__sys_log_dir__":
-            return str(self.log_dir)
+            return str(self.base_log_dir)
         if key == "__sys_state_file__":
-            return str(self.state_file)
+            return str(self.base_state_file)
         if key == "__sys_jit_cache_dir__":
             return str(self.jit_cache.override_dir or (self.root / ".cache"))
         if key == "__sys_jit_meta_file__":
@@ -1746,6 +2054,9 @@ class ConsoleApp(RenderMixin):
         if spec.kind == "dir":
             self.open_dir_browser_for_spec(spec)
             return
+        if spec.kind == "file":
+            self.open_file_browser_for_spec(spec)
+            return
         self.toast(self.tr("system_path_readonly"), "info")
 
     def _settings_move(self, delta: int) -> None:
@@ -1758,6 +2069,21 @@ class ConsoleApp(RenderMixin):
         if spec.category == "advanced" and spec.key != "__custom_override__":
             return spec.key
         return data.field_label(self.lang, spec)
+
+    def field_spec_for_key(self, key: str) -> data.FieldSpec | None:
+        spec = data.FIELD_BY_KEY.get(key) or SYSTEM_PATH_SPEC_BY_KEY.get(key)
+        return spec
+
+    def picker_current_path(self, key: str) -> str:
+        if key == "__sys_log_dir__":
+            return str(self.base_log_dir)
+        if key == "__sys_jit_cache_dir__":
+            return str(self.jit_cache.override_dir or (self.root / ".cache"))
+        if key == "PROFILE_DIR":
+            return self.config.get("PROFILE_DIR", "") or str(self.config.profile_dir or self.profile_dir)
+        if key == "TEMPLATE_DIR":
+            return self.config.get("TEMPLATE_DIR", "") or str(self.config.template_dir or self.template_dir)
+        return self.config.get(key, "").strip()
 
     def field_display_value(self, spec: data.FieldSpec) -> tuple[str, str]:
         """Return (text, kind) where kind is normal/on/off/empty."""
@@ -1979,6 +2305,9 @@ class ConsoleApp(RenderMixin):
         if spec.kind == "dir":
             self.open_dir_browser_for_spec(spec)
             return
+        if spec.kind == "file":
+            self.open_file_browser_for_spec(spec)
+            return
         if spec.kind in {"int", "float"}:
             self.open_input_for_spec(spec)
             return
@@ -2188,17 +2517,93 @@ class ConsoleApp(RenderMixin):
             self.config.explicit.discard("CUSTOM_ALL_REDUCE_MODE")
             self.config.state_raw.pop("CUSTOM_ALL_REDUCE_MODE", None)
         if key == "PROFILE_DIR":
+            resolved = Path(value).expanduser().resolve() if value else None
             self.config.set(key, value)
-            self.config.profile_dir = Path(value).expanduser() if value else self.profile_dir
+            if resolved is not None:
+                self.config.profile_dir = resolved
+                self.profile_dir = resolved
+                self.instances.profile_dir = resolved
+                self.ui_state.path_overrides["PROFILE_DIR"] = str(resolved)
             self.config.scan_profiles()
-            self.config.profile_dir = Path(value).expanduser() if value else self.profile_dir
+            self.config.profile_dir = Path(self.profile_dir)
+            self.profile_selected_path = None
+            self.profile_tree_selected = None
+            self.profile_cwd = ""
         elif key == "TEMPLATE_DIR":
+            resolved = Path(value).expanduser().resolve() if value else None
             self.config.set(key, value)
+            if resolved is not None:
+                self.config.template_dir = resolved
+                self.template_dir = resolved
+                self.instances.template_dir = resolved
+                self.ui_state.path_overrides["TEMPLATE_DIR"] = str(resolved)
         else:
             self.config.set(key, value, explicit=explicit)
         self.config.save_state()
         self.ui_state.save()
         self._after_config_changed()
+
+    def apply_log_directory(self, value: str) -> None:
+        target = Path(value).expanduser()
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        if not target.is_dir():
+            self.toast(self.tr("model_scan_failed"), "warn")
+            return
+        new_base = target.resolve()
+        new_state = new_base / "start-manager.state"
+        if new_base == self.base_log_dir and new_state == self.base_state_file:
+            return
+        self.base_log_dir = new_base
+        self.base_state_file = new_state
+        for record in self.instances.records:
+            if record.is_main:
+                new_log = new_base
+                new_record_state = new_state
+            else:
+                new_log = new_base / "instances" / record.id
+                new_record_state = new_log / "start-manager.state"
+            try:
+                new_log.mkdir(parents=True, exist_ok=True)
+                old_state = record.state_file
+                if old_state.is_file() and old_state != new_record_state and not new_record_state.exists():
+                    shutil.copy2(old_state, new_record_state)
+            except OSError:
+                pass
+            record.log_dir = new_log
+            record.state_file = new_record_state
+        self.instances.base_log_dir = new_base
+        self.instances.base_state_file = new_state
+        self.instances.save()
+        active = self.instances.active()
+        self.log_dir = active.log_dir
+        self.state_file = active.state_file
+        self.config.log_dir = self.log_dir
+        self.config.state_file = self.state_file
+        self.config.save_state()
+        self._replace_controller()
+        self.ui_state.path_overrides["LOG_DIR"] = str(new_base)
+        self.ui_state.path_overrides["STATE_FILE"] = str(new_state)
+        self.ui_state.save()
+        self.refresh_views_snapshot()
+
+    def apply_jit_cache_directory(self, value: str) -> None:
+        target = Path(value).expanduser()
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        if not target.is_dir():
+            self.toast(self.tr("model_scan_failed"), "warn")
+            return
+        resolved = target.resolve()
+        self.jit_cache.set_override_dir(resolved)
+        self.ui_state.path_overrides["JIT_CACHE_DIR"] = str(resolved)
+        self.ui_state.save()
+        self._cache_next_scan = 0.0
+        self._refresh_cache_entries(force=True)
 
     def _after_config_changed(self, *, profile: bool = False) -> None:
         if profile:
@@ -3668,7 +4073,7 @@ class ConsoleApp(RenderMixin):
         return False
 
     def _handle_models_char(self, ch: str) -> bool:
-        is_dir_browser = self.models_mode.startswith("dir:")
+        is_picker = self.models_mode.startswith(("dir:", "file:"))
         if ch in {"u", "U"}:
             self.browser_use()
             return True
@@ -3690,12 +4095,14 @@ class ConsoleApp(RenderMixin):
             self.open_recent_dirs_modal(self.models_mode)
             return True
         if ch in {"m", "M"}:
-            if is_dir_browser:
+            if self.models_mode.startswith("file:"):
+                self.open_manual_file_modal(self.models_mode)
+            elif self.models_mode.startswith("dir:"):
                 self.open_manual_dir_modal(self.models_mode)
             else:
                 self.open_manual_model_modal(self.models_mode)
             return True
-        if is_dir_browser and ch in {"d", "D", "c", "C"}:
+        if is_picker and ch in {"d", "D", "c", "C"}:
             return True
         if ch in {"d", "D"}:
             self.models_mode = "draft" if self.models_mode == "target" else "target"
@@ -3715,6 +4122,16 @@ class ConsoleApp(RenderMixin):
         return False
 
     def _handle_profiles_char(self, ch: str) -> bool:
+        if ch in {"a", "A"}:
+            self.toggle_profile_show_all()
+            return True
+        if not self.profile_show_all:
+            if ch in {"b", "B"}:
+                self.profile_parent()
+                return True
+            if ch in {"g", "G"}:
+                self.profile_root()
+                return True
         if ch in {"/", "f", "F"}:
             self.profile_filter_focus = True
             self.profile_filter.cursor = len(self.profile_filter.text)
@@ -3731,6 +4148,9 @@ class ConsoleApp(RenderMixin):
         if ch in {"r", "R"}:
             self.config.scan_profiles()
             self.profile_selected_path = None
+            self.profile_tree_selected = None
+            if not self.profile_show_all:
+                self._clamp_profile_cwd()
             self._sync_profile_selection()
             self.toast(self.tr("loaded"), "info")
             return True
@@ -4409,7 +4829,9 @@ class ConsoleApp(RenderMixin):
             self.open_recent_dirs_modal(self.models_mode)
             return
         if name == "models_manual":
-            if self.models_mode.startswith("dir:"):
+            if self.models_mode.startswith("file:"):
+                self.open_manual_file_modal(self.models_mode)
+            elif self.models_mode.startswith("dir:"):
                 self.open_manual_dir_modal(self.models_mode)
             else:
                 self.open_manual_model_modal(self.models_mode)
@@ -4430,7 +4852,9 @@ class ConsoleApp(RenderMixin):
             if arguments and arguments[0]:
                 path = str(arguments[0])
                 mode = str(arguments[1]) if len(arguments) > 1 else self.models_mode
-                if mode.startswith("dir:"):
+                if mode.startswith("file:"):
+                    self.use_file_path(path, mode.split(":", 1)[1])
+                elif mode.startswith("dir:"):
                     self.use_dir_path(path, mode.split(":", 1)[1])
                 else:
                     self.use_model_path(path, draft=(mode == "draft"))
@@ -4462,6 +4886,16 @@ class ConsoleApp(RenderMixin):
         if name == "profiles_toggle_match":
             self.toggle_profile_match_only()
             return
+        if name == "profiles_toggle_all":
+            self.toggle_profile_show_all()
+            return
+        if name == "profiles_up":
+            self.profile_parent()
+            return
+        if name == "profiles_open":
+            if arguments:
+                self.profile_cd(str(arguments[0]))
+            return
         if name == "profiles_apply":
             if arguments:
                 self._apply_profile_by_path(str(arguments[0]))
@@ -4472,6 +4906,10 @@ class ConsoleApp(RenderMixin):
             if arguments:
                 self._profile_row_action(str(arguments[0]), double=double)
             return
+        if name == "profiles_dir_row":
+            if arguments:
+                self._profile_dir_row_action(str(arguments[0]), double=double)
+            return
         if name == "profiles_save":
             self.open_save_profile_modal()
             return
@@ -4481,6 +4919,9 @@ class ConsoleApp(RenderMixin):
         if name == "profiles_refresh":
             self.config.scan_profiles()
             self.profile_selected_path = None
+            self.profile_tree_selected = None
+            if not self.profile_show_all:
+                self._clamp_profile_cwd()
             self._sync_profile_selection()
             return
         if name == "topo_gpu":
@@ -4694,13 +5135,16 @@ class ConsoleApp(RenderMixin):
 
     def _model_row_action(self, path_str: str, *, double: bool) -> None:
         state = self.browser()
-        if state.mode.startswith("dir:"):
+        if state.mode.startswith(("dir:", "file:")):
             for idx, path in enumerate(state.entries):
                 if str(path) == path_str:
                     state.selected = idx
                     break
             if double:
-                self.browser_cd(state.mode, path_str)
+                if state.mode.startswith("file:") and Path(path_str).is_file():
+                    self.use_file_path(path_str, state.mode.split(":", 1)[1])
+                else:
+                    self.browser_cd(state.mode, path_str)
             return
         for idx, path in enumerate(state.entries):
             if str(path) == path_str:
@@ -4719,6 +5163,18 @@ class ConsoleApp(RenderMixin):
                 self.browser_cd(state.mode, path)
 
     def _profile_row_action(self, path_str: str, *, double: bool) -> None:
+        if not self.profile_show_all:
+            entry = next(
+                (item for item in self.profile_tree_entries() if item.profile is not None and str(item.profile.path) == path_str),
+                None,
+            )
+            if entry is not None:
+                self.profile_tree_selected = entry.key
+                self.profile_selected_path = path_str
+                self.profile_preview_scroll = 0
+            if double:
+                self.apply_selected_profile()
+            return
         profiles = self.profiles_list()
         for profile in profiles:
             if str(profile.path) == path_str:
@@ -4728,9 +5184,37 @@ class ConsoleApp(RenderMixin):
         if double:
             self.apply_selected_profile()
 
+    def _profile_dir_row_action(self, relative: str, *, double: bool) -> None:
+        if self.profile_show_all:
+            return
+        key = f"dir:{relative}"
+        if any(entry.key == key for entry in self.profile_tree_entries()):
+            self.profile_tree_selected = key
+            self.profile_selected_path = None
+            self.profile_preview_scroll = 0
+            if double:
+                self.profile_cd(relative)
+
     def _apply_profile_by_path(self, path_str: str) -> None:
-        self.profile_selected_path = path_str
-        self.apply_selected_profile()
+        if self.profile_show_all:
+            self.profile_selected_path = path_str
+            self.apply_selected_profile()
+            return
+        entry = next(
+            (item for item in self.profile_tree_entries() if item.profile is not None and str(item.profile.path) == path_str),
+            None,
+        )
+        if entry is not None:
+            self.profile_tree_selected = entry.key
+            self.apply_selected_profile()
+            return
+        profile = next((item for item in self.config.profiles if str(item.path) == path_str), None)
+        if profile is None:
+            return
+        self.config.apply_profile(profile)
+        self._after_config_changed(profile=True)
+        self.profile_preview_scroll = 0
+        self.toast(self.tr("profile_applied", name=profile.relative), "ok")
 
     # -- animation/tick -------------------------------------------------------
 

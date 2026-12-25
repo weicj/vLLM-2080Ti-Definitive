@@ -1219,6 +1219,131 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.config.get("MODEL_FAMILY"), "")
             self.assertFalse(any(k in app.config.values and k in data.PROFILE_KEYS for k in ("MAX_MODEL_LEN",)))
 
+    def test_profiles_directory_hierarchy_and_show_all_toggle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pdir = tmp_path / "profiles"
+            base = (
+                "MODEL_VARIANT=fp8\nKV_CACHE_DTYPE=fp8\nMAX_MODEL_LEN=131072\nGPU_UTIL=0.92\n"
+                "MAX_NUM_SEQS=2\nMESSAGE_TYPE=text-only\nSPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\n"
+            )
+
+            def add_profile(relative: str, family: str, quant: str = "fp8") -> Path:
+                target = pdir / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(base + f"MODEL_FAMILY={family}\nQUANTIZATION={quant}\n", encoding="utf-8")
+                return target
+
+            add_profile("2x2080Ti/qwen38-27b/w4a16/dflash.env", "qwen4")
+            add_profile("2x2080Ti/qwen38-27b/w8a16/mtp.env", "qwen4")
+            add_profile("2x2080Ti/qwen36/route.env", "qwen35")
+            add_profile("4xT10/gemma/route.env", "gemma4")
+            add_profile("root.env", "qwen4")
+            add_profile("templates/skip.env", "qwen4")
+            app = self.make_app(tmp_path, page="profiles")
+            app.config.scan_profiles()
+            app.switch_page("profiles")
+            self.assertFalse(app.profile_show_all)
+            self.assertEqual(app.profile_cwd, "")
+            entries = app.profile_tree_entries()
+            self.assertEqual(
+                [(entry.kind, entry.name) for entry in entries],
+                [("dir", "2x2080Ti"), ("dir", "4xT10"), ("profile", "root.env")],
+            )
+            self.assertEqual(entries[0].count, 3)
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Show all", lines)
+            self.assertIn("2x2080Ti", lines)
+            self.assertIn("Folder preview", lines)
+            self.assertNotIn("skip.env", "\n".join(app.snapshot_lines(160, 40, "none")))
+
+            # Mouse selects a folder row; Enter opens it.
+            cv = app.build_canvas(118, 34)
+            folder_hit = next(h for h in cv.hits if h.action == ("profiles_dir_row", "2x2080Ti"))
+            app.handle_mouse(ui.MouseEvent("press", folder_hit.x + 2, folder_hit.y, 0))
+            self.assertEqual(app.profile_tree_selected, "dir:2x2080Ti")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.profile_cwd, "2x2080Ti")
+            self.assertEqual(
+                [entry.name for entry in app.profile_tree_entries()],
+                ["qwen36", "qwen38-27b"],
+            )
+            self.assertIn("2x2080Ti", "\n".join(app.snapshot_lines(118, 34, "none")))
+
+            # Navigate down the hierarchy and apply a leaf profile.
+            app.handle_key(ui.KeyEvent("down"))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.profile_cwd, "2x2080Ti/qwen38-27b")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.profile_cwd, "2x2080Ti/qwen38-27b/w4a16")
+            self.assertIn("dflash.env", "\n".join(app.snapshot_lines(118, 34, "none")))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.config.profile, "2x2080Ti/qwen38-27b/w4a16/dflash.env")
+            self.assertEqual(app.profile_selected_path, str(pdir / "2x2080Ti/qwen38-27b/w4a16/dflash.env"))
+
+            # Left/Esc go up one folder level and re-select the child folder; G
+            # jumps to the profile root. Esc at the root leaves the content.
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.profile_cwd, "2x2080Ti/qwen38-27b")
+            self.assertEqual(app.profile_tree_selected, "dir:2x2080Ti/qwen38-27b/w4a16")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertEqual(app.profile_cwd, "2x2080Ti")
+            self.assertEqual(app.profile_tree_selected, "dir:2x2080Ti/qwen38-27b")
+            app.handle_text("g")
+            self.assertEqual(app.profile_cwd, "")
+            self.assertEqual(app.profile_tree_selected, "dir:2x2080Ti")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertEqual(app.focus_pane, "nav")
+            app.focus_pane = "content"
+
+            # Show all switches to the flat ranked list and back to folders.
+            app.handle_text("a")
+            self.assertTrue(app.profile_show_all)
+            flat_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Folders", flat_lines)
+            self.assertIn("root.env", flat_lines)
+            self.assertIn("dflash.env", flat_lines)
+            self.assertEqual(len(app.profiles_list()), 5)
+            selected = app.selected_profile()
+            self.assertIsNotNone(selected)
+            assert selected is not None
+            self.assertEqual(selected.relative, "2x2080Ti/qwen38-27b/w4a16/dflash.env")
+            cv = app.build_canvas(118, 34)
+            toggle_hit = next(h for h in cv.hits if h.action == ("profiles_toggle_all",))
+            app.handle_mouse(ui.MouseEvent("press", toggle_hit.x + 1, toggle_hit.y, 0))
+            self.assertFalse(app.profile_show_all)
+            self.assertEqual(app.profile_cwd, "")
+
+            # Matching-only filters the hierarchy; M shows all families again.
+            app.config.values["MODEL_FAMILY"] = "qwen4"
+            app._sync_profile_selection()
+            app.handle_action(("profiles_toggle_match",))
+            self.assertTrue(app.profile_match_only)
+            self.assertEqual(
+                [(entry.kind, entry.name) for entry in app.profile_tree_entries()],
+                [("dir", "2x2080Ti"), ("profile", "root.env")],
+            )
+            app.handle_action(("profiles_toggle_match",))
+            self.assertFalse(app.profile_match_only)
+            self.assertEqual(
+                [(entry.kind, entry.name) for entry in app.profile_tree_entries()],
+                [("dir", "2x2080Ti"), ("dir", "4xT10"), ("profile", "root.env")],
+            )
+
+            # Search filters folders by matching descendants and resets to root.
+            app.profile_cd("4xT10")
+            app.handle_action(("profiles_filter",))
+            app.handle_text("gemma")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(
+                [(entry.kind, entry.name) for entry in app.profile_tree_entries()],
+                [("dir", "4xT10")],
+            )
+            app.handle_action(("profiles_open", "4xT10"))
+            self.assertEqual(app.profile_cwd, "4xT10")
+            self.assertEqual([entry.name for entry in app.profile_tree_entries()], ["gemma"])
+            app.close()
+
     def test_topology_settings_modals_and_mouse_clicks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -2083,6 +2208,9 @@ class ConsoleAppTests(unittest.TestCase):
             )
             app.config.scan_profiles()
             app.switch_page("profiles")
+            # Flat Show all mode preserves the ranked preview/apply shortcuts.
+            app.handle_text("a")
+            self.assertTrue(app.profile_show_all)
             app.profile_preview_scroll = 0
             app.handle_text("]")
             self.assertGreater(app.profile_preview_scroll, 0)
@@ -2440,6 +2568,104 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.page, "settings")
             app.close()
 
+    def test_file_browser_for_chat_template_and_file_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            templates = tmp_path / "templates"
+            nested = templates / "nested"
+            nested.mkdir(parents=True)
+            template_file = templates / "template.jinja"
+            other_file = templates / "other.txt"
+            nested_file = nested / "nested.jinja"
+            template_file.write_text("{{ messages }}", encoding="utf-8")
+            other_file.write_text("other", encoding="utf-8")
+            nested_file.write_text("nested", encoding="utf-8")
+            for key in ("CHAT_TEMPLATE_FILE", "GGUF_FILE", "GGUF_MM_PROJ", "QWEN4_LOOP_ADAPTER", "TOOL_PARSER_PLUGIN"):
+                self.assertEqual(data.FIELD_BY_KEY[key].kind, "file")
+            self.assertEqual(data.FIELD_BY_KEY["ACTIVATION_STEERING_VECTORS"].kind, "text")
+            dir_subtitle = data.translate("en", "dir_browser_subtitle")
+            self.assertNotIn("model selection", dir_subtitle)
+            self.assertIn("Directory browser", dir_subtitle)
+            self.assertIn("manual", dir_subtitle)
+            self.assertNotIn("选择模型", data.translate("zh", "dir_browser_subtitle"))
+            app = self.make_app(tmp_path, page="settings")
+            app.select_setting_category(app.settings_categories().index("chat"))
+            fields = app.settings_fields()
+            by_key = {spec.key: idx for idx, spec in enumerate(fields)}
+            self.assertIn("CHAT_TEMPLATE_FILE", by_key)
+            app.config.values["CHAT_TEMPLATE_FILE"] = str(template_file)
+            app.focus_pane = "content"
+            app.activate_setting(by_key["CHAT_TEMPLATE_FILE"])
+            self.assertEqual(app.page, "models")
+            self.assertEqual(app.models_mode, "file:CHAT_TEMPLATE_FILE")
+            self.assertEqual(app.browser().cwd, templates)
+            self.assertEqual(app.browser().entries[app.browser().selected], template_file)
+            self.assertEqual([path.name for path in app.browser().entries], ["nested", "other.txt", "template.jinja"])
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Select file", lines)
+            self.assertIn("Chat template file", lines)
+            self.assertIn("Use file", lines)
+            self.assertIn("template.jinja", lines)
+            self.assertNotIn("Same browser", lines)
+
+            # U selects the highlighted file and returns to Settings.
+            app.handle_text("u")
+            self.assertEqual(app.page, "settings")
+            self.assertEqual(app.config.get("CHAT_TEMPLATE_FILE"), str(template_file.resolve()))
+            self.assertEqual(app.toasts[-1]["text"], app.tr("file_chosen", path=str(template_file.resolve())))
+            self.assertEqual(data.parse_shell_state(app.state_file.read_text())["CHAT_TEMPLATE_FILE"], str(template_file.resolve()))
+
+            # Folder navigation, filter, and Enter on a file choose it.
+            app.activate_setting(by_key["CHAT_TEMPLATE_FILE"])
+            self.assertEqual(app.browser().cwd, templates)
+            app.handle_key(ui.KeyEvent("home"))
+            self.assertEqual(app.browser().entries[app.browser().selected].name, "nested")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.browser().cwd, nested)
+            self.assertEqual([path.name for path in app.browser().entries], ["nested.jinja"])
+            app.handle_text("b")
+            self.assertEqual(app.browser().cwd, templates)
+            app.handle_text("/")
+            app.handle_text("other")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual([path.name for path in app.browser().entries], ["other.txt"])
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.page, "settings")
+            self.assertEqual(app.config.get("CHAT_TEMPLATE_FILE"), str(other_file.resolve()))
+
+            # Manual entry still works and validates the typed path.
+            app.activate_setting(by_key["CHAT_TEMPLATE_FILE"])
+            app.handle_text("m")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text(str(nested_file))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.page, "settings")
+            self.assertEqual(app.config.get("CHAT_TEMPLATE_FILE"), str(nested_file.resolve()))
+
+            app.activate_setting(by_key["CHAT_TEMPLATE_FILE"])
+            app.handle_text("m")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text(str(templates / "missing.jinja"))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["kind"], "input")
+            self.assertTrue(app.modal["error"])
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertIsNone(app.modal)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertEqual(app.page, "settings")
+
+            # Double-click a file row in the browser applies it directly.
+            app.config.values["CHAT_TEMPLATE_FILE"] = str(template_file)
+            app.activate_setting(by_key["CHAT_TEMPLATE_FILE"])
+            app.handle_action(("models_row", str(other_file)), double=True)
+            self.assertEqual(app.page, "settings")
+            self.assertEqual(app.config.get("CHAT_TEMPLATE_FILE"), str(other_file.resolve()))
+            # Returning to Models later opens the normal model browser again.
+            app.switch_page("models")
+            self.assertEqual(app.models_mode, "target")
+            app.close()
+
     def test_escape_goes_up_one_level_and_chat_keeps_arrow_editing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="settings")
@@ -2626,6 +2852,113 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.current_system_category(), "paths")
             self.assertEqual(app.config.get("PROFILE_DIR"), str(new_profiles.resolve()))
             app.close()
+
+    def test_system_paths_edit_log_cache_profile_and_persist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="system")
+            app.select_system_category(app.system_categories().index("paths"))
+            fields = app.system_fields()
+            keys = [spec.key for spec in fields]
+            by_key = {spec.key: idx for idx, spec in enumerate(fields)}
+            for key in ("PROFILE_DIR", "TEMPLATE_DIR", "__sys_log_dir__", "__sys_jit_cache_dir__"):
+                self.assertEqual(fields[by_key[key]].kind, "dir")
+            for key in ("__sys_runtime_root__", "__sys_tools_dir__", "__sys_state_file__", "__sys_jit_meta_file__", "__sys_ui_state__", "__sys_instance_file__"):
+                self.assertEqual(fields[by_key[key]].kind, "info")
+
+            # Log directory is editable; manual path creates nested folders.
+            old_logs = app.base_log_dir
+            app.focus_pane = "content"
+            app.handle_action(("system_field", by_key["__sys_log_dir__"]))
+            self.assertEqual(app.page, "models")
+            self.assertEqual(app.models_mode, "dir:__sys_log_dir__")
+            self.assertEqual(app.browser().cwd, old_logs.parent)
+            self.assertIn(old_logs, app.browser().entries)
+            picker_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Select directory", picker_lines)
+            self.assertIn("Log directory", picker_lines)
+            self.assertIn("Directory browser", picker_lines)
+            self.assertNotIn("model selection", picker_lines)
+            new_logs = tmp_path / "external-disk" / "run-logs"
+            app.handle_text("m")
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text(str(new_logs))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.page, "system")
+            new_logs = new_logs.resolve()
+            new_state = new_logs / "start-manager.state"
+            self.assertEqual(app.base_log_dir, new_logs)
+            self.assertEqual(app.log_dir, new_logs)
+            self.assertEqual(app.state_file, new_state)
+            self.assertTrue(new_state.is_file())
+            self.assertEqual(app.config.log_dir, new_logs)
+            self.assertEqual(app.config.state_file, new_state)
+            self.assertEqual(app.instances.main().log_dir, new_logs)
+            self.assertEqual(app.instances.main().state_file, new_state)
+            self.assertEqual(app.ui_state.path_overrides["LOG_DIR"], str(new_logs))
+            self.assertEqual(app.ui_state.path_overrides["STATE_FILE"], str(new_state))
+            lines = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn(str(new_logs), lines)
+            self.assertIn(str(new_state), lines)
+
+            # JIT cache directory is editable, persisted, forwarded to runtime,
+            # and scanned by the cache manager.
+            new_cache = tmp_path / "external-disk" / "jit-cache"
+            new_cache.mkdir(parents=True)
+            app.handle_action(("system_field", by_key["__sys_jit_cache_dir__"]))
+            self.assertEqual(app.page, "models")
+            self.assertEqual(app.models_mode, "dir:__sys_jit_cache_dir__")
+            app.handle_text("m")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text(str(new_cache))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.page, "system")
+            self.assertEqual(app.jit_cache.override_dir, new_cache.resolve())
+            self.assertEqual(app.ui_state.path_overrides["JIT_CACHE_DIR"], str(new_cache.resolve()))
+            _args, env = app.config.build_launch_command()
+            self.assertEqual(env["LAUNCHER_JIT_CACHE_DIR"], str(new_cache.resolve()))
+            bundle = new_cache / "vllm-docker-external"
+            bundle.mkdir()
+            (bundle / "kernel.bin").write_bytes(b"x" * 10)
+            entries = app._refresh_cache_entries(force=True)
+            self.assertEqual([entry.path for entry in entries], [bundle])
+
+            # Profile and template directories persist as console overrides.
+            new_profiles = tmp_path / "external-disk" / "profiles"
+            new_templates = tmp_path / "external-disk" / "templates"
+            for key, target in (("PROFILE_DIR", new_profiles), ("TEMPLATE_DIR", new_templates)):
+                target.mkdir(parents=True)
+                app.handle_action(("system_field", by_key[key]))
+                self.assertEqual(app.page, "models")
+                self.assertEqual(app.models_mode, f"dir:{key}")
+                app.handle_text("m")
+                app.handle_key(ui.KeyEvent("ctrl-u"))
+                app.handle_text(str(target))
+                app.handle_key(ui.KeyEvent("enter"))
+                self.assertEqual(app.page, "system")
+                self.assertEqual(app.ui_state.path_overrides[key], str(target.resolve()))
+            self.assertEqual(app.config.profile_dir, new_profiles.resolve())
+            self.assertEqual(app.instances.profile_dir, new_profiles.resolve())
+            self.assertEqual(app.config.template_dir, new_templates.resolve())
+            self.assertEqual(app.instances.template_dir, new_templates.resolve())
+            _args, env = app.config.build_launch_command()
+            self.assertEqual(env["PROFILE_DIR"], str(new_profiles.resolve()))
+            self.assertEqual(env["TEMPLATE_DIR"], str(new_templates.resolve()))
+            app.close()
+
+            # New console sessions restore the stored overrides.
+            app2 = self.make_app(tmp_path, page="system")
+            self.assertEqual(app2.base_log_dir, new_logs)
+            self.assertEqual(app2.log_dir, new_logs)
+            self.assertEqual(app2.state_file, new_state)
+            self.assertEqual(app2.jit_cache.override_dir, new_cache.resolve())
+            self.assertEqual(app2.profile_dir, new_profiles.resolve())
+            self.assertEqual(app2.template_dir, new_templates.resolve())
+            self.assertEqual(app2.config.profile_dir, new_profiles.resolve())
+            self.assertEqual(app2.config.template_dir, new_templates.resolve())
+            self.assertEqual([entry.path for entry in app2._refresh_cache_entries(force=True)], [bundle])
+            app2.close()
 
     def test_monitor_and_chat_fullscreen_toggle_and_escape(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
