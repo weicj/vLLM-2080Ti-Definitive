@@ -266,7 +266,7 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 
 ### 启动
 
-Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 Profile 选择镜像、KV 路线、投机解码和必要的兼容参数，同时负责 GPU/TP/PP、网络范围、健康检查、smoke 测试和服务停止。既可以交互式启动，也可以用命令行非交互式启动。
+Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 Profile 选择镜像、KV 路线、投机解码和必要的兼容参数，同时负责 GPU/DP/TP/PP、网络范围、健康检查、smoke 测试和服务停止。既可以交互式启动，也可以用命令行非交互式启动。
 
 ```bash
 ./launcher.sh
