@@ -2438,6 +2438,120 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.page, "settings")
             app.close()
 
+    def test_escape_goes_up_one_level_and_chat_keeps_arrow_editing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="settings")
+            app.focus_pane = "content"
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertEqual(app.focus_pane, "category")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertEqual(app.focus_pane, "nav")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertEqual(app.focus_pane, "nav")
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.focus_pane, "category")
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.focus_pane, "content")
+
+            # Navigating to Chat through the sidebar keeps the page focused on
+            # navigation until Right/Enter enters the chat input.
+            app.focus_pane = "nav"
+            app.switch_page("chat", preserve_focus=True)
+            self.assertEqual(app.page, "chat")
+            self.assertFalse(app.chat_editing)
+            app.handle_text("x")
+            self.assertEqual(app.chat_buffers[app.chat_focus].text, "")
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.focus_pane, "content")
+            self.assertTrue(app.chat_editing)
+            app.handle_text("ab")
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.chat_buffers[app.chat_focus].cursor, 1)
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.chat_buffers[app.chat_focus].cursor, 2)
+            self.assertEqual(app.chat_focus, 0)
+            # Editing Esc leaves the input; another Esc returns to the sidebar.
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertFalse(app.chat_editing)
+            self.assertEqual(app.focus_pane, "content")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertFalse(app.chat_editing)
+            self.assertEqual(app.focus_pane, "nav")
+            app.handle_key(ui.KeyEvent("right"))
+            self.assertEqual(app.focus_pane, "content")
+            self.assertTrue(app.chat_editing)
+            app.handle_key(ui.KeyEvent("esc"))
+            app.close()
+
+    def test_instance_resource_card_scoped_to_active_instance(self) -> None:
+        spec = (
+            "0:RTX 2080 Ti:11264:1024:15,1:RTX 2080 Ti:11264:2048:25,"
+            "2:RTX 2080 Ti:11264:3072:35,3:RTX 2080 Ti:11264:4096:45"
+        )
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": spec}
+        ):
+            tmp_path = Path(tmp)
+            model = tmp_path / "ScopedModel"
+            write_model(model)
+            app = self.make_app(tmp_path, page="home")
+            app.config.set_model(str(model))
+            app.config.values.update(
+                {"GPU_DEVICES": "0,1", "PORT": "8000", "TP_SIZE": "2", "PP_SIZE": "1", "DP_SIZE": "1"}
+            )
+            app.config.save_state()
+            app.selected_gpus = [0, 1]
+            active = app.instances.active()
+            active.log_dir.mkdir(parents=True, exist_ok=True)
+            pid_file = active.log_dir / "vllm-scoped-main.pid"
+            pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+            app._instance_cache_at = 0.0
+            app.switch_page("instances")
+            with mock.patch.object(data, "process_usage", return_value=(25.5, 4096.0)):
+                lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Instance resource usage", lines)
+            self.assertIn("GPU0 1024/11264M 15%", lines)
+            self.assertIn("GPU1 2048/11264M 25%", lines)
+            self.assertNotIn("GPU2", lines)
+            self.assertNotIn("GPU3", lines)
+            self.assertNotIn("Host RAM", lines)
+            self.assertIn("CPU: 25.5%", lines)
+            self.assertIn("Memory (RSS): 4096 MiB", lines)
+
+            # Creating a second instance scopes the resource card to its GPUs.
+            app.create_instance_from_current("muse")
+            second = app.instances.active()
+            second.log_dir.mkdir(parents=True, exist_ok=True)
+            second_pid = second.log_dir / "vllm-scoped-muse.pid"
+            second_pid.write_text(f"{os.getpid()}\n", encoding="utf-8")
+            app._instance_cache_at = 0.0
+            with mock.patch.object(data, "process_usage", return_value=(41.0, 2048.0)):
+                lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertEqual(app.page, "instances")
+            self.assertIn("GPU2 3072/11264M 35%", lines)
+            self.assertIn("GPU3 4096/11264M 45%", lines)
+            self.assertNotIn("GPU0", lines)
+            self.assertNotIn("GPU1", lines)
+            self.assertIn("CPU: 41.0%", lines)
+            self.assertIn("Memory (RSS): 2048 MiB", lines)
+            app.close()
+
+    def test_process_usage_reports_cpu_delta_and_rss(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "service.pid"
+            pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+            data._PROC_USAGE_CACHE.pop(str(pid_file), None)
+            with mock.patch.object(data, "process_tree_stats", side_effect=[(100.0, 1000), (120.0, 1050)]), mock.patch.object(
+                data.time, "monotonic", side_effect=[10.0, 11.0]
+            ), mock.patch.object(data.os, "cpu_count", return_value=4):
+                cpu1, rss1 = data.process_usage(pid_file)
+                cpu2, rss2 = data.process_usage(pid_file)
+            self.assertEqual((cpu1, rss1), (0.0, 100.0))
+            self.assertEqual(rss2, 120.0)
+            self.assertGreater(cpu2, 0.0)
+            self.assertLessEqual(cpu2, 100.0)
+            data._PROC_USAGE_CACHE.pop(str(pid_file), None)
+
     def test_pty_interactive_console_mouse_language_and_clean_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

@@ -273,8 +273,11 @@ class ConsoleApp(RenderMixin):
             self.focus_pane = "content"
         if page == "chat":
             self.ensure_chat_slots()
-            self.chat_editing = True
-            self._focus_chat_input(self.chat_focus)
+            if self.focus_pane == "content":
+                self.chat_editing = True
+                self._focus_chat_input(self.chat_focus)
+            else:
+                self.chat_editing = False
         elif page == "models":
             self._init_browser(self.models_mode)
         elif page == "profiles":
@@ -468,6 +471,10 @@ class ConsoleApp(RenderMixin):
             served_name = state.get("SERVED_NAME", "") or (Path(model).name if model else "model")
             api_local = state.get("LAST_API_LOCAL", "") or f"http://127.0.0.1:{port}/v1"
             api_lan = state.get("LAST_API_LAN", "")
+            if running or launching:
+                cpu_pct, rss_mib = data.process_usage(pid_file)
+            else:
+                cpu_pct, rss_mib = 0.0, 0.0
             infos.append(
                 {
                     "record": record,
@@ -490,7 +497,8 @@ class ConsoleApp(RenderMixin):
                     "api_local": api_local,
                     "api_lan": api_lan,
                     "log_file": state.get("LAST_LOG_FILE", ""),
-                    "rss_mib": data.process_memory_mib(pid_file) if (running or launching) else 0.0,
+                    "rss_mib": rss_mib,
+                    "cpu_pct": cpu_pct,
                 }
             )
         self._instance_cache = infos
@@ -1348,6 +1356,8 @@ class ConsoleApp(RenderMixin):
                 self.switch_page(target_page)
             else:
                 self.models_return_page = None
+                if not state.mode.startswith("dir:"):
+                    self.focus_pane = "nav"
             return True
         return False
 
@@ -3487,17 +3497,19 @@ class ConsoleApp(RenderMixin):
             if text.strip() in {"?", "q"}:
                 self.help_open = False
             return
-        if self.page == "chat" and self.chat_editing:
+        if self.page == "chat" and self.chat_editing and self.focus_pane == "content":
             self._chat_text(text)
             return
-        if self.page == "models" and self.browser().filter_focus:
+        if self.page == "models" and self.browser().filter_focus and self.focus_pane == "content":
             self._browser_text(text)
             return
-        if self.page == "profiles" and self.profile_filter_focus:
+        if self.page == "profiles" and self.profile_filter_focus and self.focus_pane == "content":
             self._profiles_text(text)
             return
         for ch in text:
             if self._handle_shortcut_char(ch):
+                continue
+            if self.focus_pane != "content":
                 continue
             if self.page == "home":
                 routed = self._handle_home_char(ch)
@@ -3854,15 +3866,21 @@ class ConsoleApp(RenderMixin):
                 return
             if key in {"right", "enter"}:
                 self.focus_pane = "category" if self.page in {"settings", "system"} else "content"
+                if self.page == "chat" and self.focus_pane == "content":
+                    self.chat_editing = True
+                    self._focus_chat_input(self.chat_focus)
                 return
             if key == "left":
                 return
             if key == "esc":
-                self.focus_pane = "content"
                 return
             return
         if self.page == "chat":
             if self._chat_key(event):
+                return
+            if key == "esc":
+                self.chat_editing = False
+                self.focus_pane = "nav"
                 return
             if not self.chat_editing:
                 return
@@ -3912,6 +3930,7 @@ class ConsoleApp(RenderMixin):
                     self.focus_pane = "nav"
                     return
                 if key == "esc":
+                    self.focus_pane = "nav"
                     return
                 return
             if key == "up":
@@ -3933,6 +3952,7 @@ class ConsoleApp(RenderMixin):
                 self.activate_setting(self.settings_field)
                 return
             if key == "esc":
+                self.focus_pane = "category"
                 return
         if self.page == "system":
             category = self.current_system_category()
@@ -3952,6 +3972,9 @@ class ConsoleApp(RenderMixin):
                 if key == "left":
                     self.focus_pane = "nav"
                     return
+                if key == "esc":
+                    self.focus_pane = "nav"
+                    return
                 return
             if category == "update":
                 if key in {"up", "down", "pgup", "pgdn"}:
@@ -3959,6 +3982,9 @@ class ConsoleApp(RenderMixin):
                     self.update_scroll = max(0, self.update_scroll + delta)
                     return
                 if key == "left":
+                    self.focus_pane = "category"
+                    return
+                if key == "esc":
                     self.focus_pane = "category"
                     return
                 return
@@ -3970,6 +3996,9 @@ class ConsoleApp(RenderMixin):
                     self.reuse_selected_cache()
                     return
                 if key == "left":
+                    self.focus_pane = "category"
+                    return
+                if key == "esc":
                     self.focus_pane = "category"
                     return
                 return
@@ -3998,7 +4027,7 @@ class ConsoleApp(RenderMixin):
                     self.monitor_scroll = min(max(0, len(route.recent) - 1), self.monitor_scroll + step)
                 return
             if key == "esc":
-                self.help_open = False
+                self.focus_pane = "nav"
                 return
         if self.page == "instances":
             if key == "enter":
@@ -4011,8 +4040,12 @@ class ConsoleApp(RenderMixin):
                 state = self.browser()
                 if state.filter_focus:
                     state.filter_focus = False
+                    return
             elif self.page == "profiles":
-                self.profile_filter_focus = False
+                if self.profile_filter_focus:
+                    self.profile_filter_focus = False
+                    return
+            self.focus_pane = "nav"
             return
         if key == "home" and self.page in {"models", "profiles"}:
             return

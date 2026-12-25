@@ -3435,40 +3435,44 @@ class RenderMixin:
             bar_color = theme.danger if fraction >= 0.92 else theme.warn if fraction >= 0.75 else theme.accent2
             self._meter(cv, rx + rw - bar_w, row_y, bar_w, fraction, bg=theme.panel, start=bar_color, end=theme.accent)
 
-        owners: dict[int, list[str]] = {}
-        for item in infos:
-            for gpu_index in item.get("gpus", []):
-                marker = "*" if item["record"].id == active_id else ""
-                owners.setdefault(gpu_index, []).append(f"{item['name']}{marker}")
         state = active.get("state", {})
-        gpus_all = self.gpus
+        known_gpus = {gpu.index: gpu for gpu in self.gpus}
         usage_rows: list[tuple[str, float | None, str, bool]] = []
-        max_gpu_rows = max(1, rh - 3)
-        shown_gpus = gpus_all[:max_gpu_rows]
-        for gpu in shown_gpus:
+        assigned_gpus = [int(idx) for idx in active.get("gpus", [])]
+        # Only show the GPUs assigned to this instance; reserve rows for
+        # CPU, memory, GPU budget, KV cache and disk staging.
+        max_gpu_rows = max(1, rh - 5)
+        shown_count = len(assigned_gpus)
+        if shown_count > max_gpu_rows:
+            shown_count = max(1, max_gpu_rows - 1)
+        for gpu_index in assigned_gpus[:shown_count]:
+            gpu = known_gpus.get(gpu_index)
+            if gpu is None or gpu.memory_total <= 0:
+                usage_rows.append((f"GPU{gpu_index} -", None, theme.muted, False))
+                continue
             total = max(0, int(gpu.memory_total))
             used = max(0, int(gpu.memory_used))
             frac = (used / total) if total else None
-            owner = ",".join(owners.get(gpu.index, [])) or "-"
-            label = f"GPU{gpu.index} {used}/{total}M {gpu.utilization}% [{owner}]"
+            label = f"GPU{gpu.index} {used}/{total}M {gpu.utilization}%"
             usage_rows.append((label, frac, theme.ink_soft, False))
-        if len(gpus_all) > len(shown_gpus):
-            extra = len(gpus_all) - len(shown_gpus)
-            usage_rows.append((f"  +{extra} GPU", None, theme.muted, False))
-        host_used, host_total = data.host_memory_info()
-        if host_total > 0:
-            ram_frac = host_used / host_total
-            ram_text = (
-                f"{t('instances_ram')}: {host_used:.0f}/{host_total:.0f} MiB"
-                if host_total >= 1024
-                else t("instances_host_mem", used=f"{host_used:.0f}", total=f"{host_total:.0f}")
-            )
-            usage_rows.append((ram_text, ram_frac, theme.ink_soft, False))
+        if len(assigned_gpus) > shown_count:
+            usage_rows.append((f"  +{len(assigned_gpus) - shown_count} GPU", None, theme.muted, False))
+        if not assigned_gpus:
+            usage_rows.append((f"{t('instances_gpus')}: -", None, theme.muted, False))
+        running = bool(active.get("running") or active.get("launching"))
+        if running:
+            cpu_pct = float(active.get("cpu_pct") or 0.0)
+            cpu_text = f"{t('instances_cpu')}: {cpu_pct:.1f}%"
+            usage_rows.append((cpu_text, min(1.0, max(0.0, cpu_pct / 100.0)), theme.ink_soft, False))
+            rss_mib = float(active.get("rss_mib") or 0.0)
+            _host_used, host_total = data.host_memory_info()
+            ram_frac = (rss_mib / host_total) if host_total > 0 else None
+            usage_rows.append((f"{t('instances_rss')}: {rss_mib:.0f} MiB", ram_frac, theme.ink_soft, False))
         else:
-            usage_rows.append((f"{t('instances_ram')}: -", None, theme.muted, False))
+            usage_rows.append((f"{t('instances_cpu')}: -", None, theme.muted, False))
+            usage_rows.append((f"{t('instances_rss')}: -", None, theme.muted, False))
         selected_gpu_total = 0
-        known_gpus = {gpu.index: gpu for gpu in self.gpus}
-        for gpu_index in active.get("gpus", []):
+        for gpu_index in assigned_gpus:
             gpu = known_gpus.get(gpu_index)
             if gpu is not None:
                 selected_gpu_total += max(0, int(gpu.memory_total))
@@ -3484,11 +3488,6 @@ class RenderMixin:
         kv_mib = state.get("KV_CACHE_MIB", "")
         kv_text = f"{kv_mib} MiB" if str(kv_mib).strip() else "auto"
         usage_rows.append((f"{t('instances_kv')}: {kv_text}", None, theme.accent_text, False))
-        if active.get("running") or active.get("launching"):
-            rss_text = f"{float(active.get('rss_mib') or 0.0):.0f} MiB"
-        else:
-            rss_text = "-"
-        usage_rows.append((f"{t('instances_rss')}: {rss_text}", None, theme.ink_soft, False))
         disk_raw = state.get("KV_DISK_CPU_BYTES", "")
         try:
             disk_bytes = int(float(disk_raw)) if str(disk_raw).strip() else 0

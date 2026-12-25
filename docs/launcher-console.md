@@ -53,13 +53,15 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   color themes (`T` does the same outside the Instances page, where `T`/`P`
   restarts the active instance); `F3`/`F4` switch the active instance from any
   page (as do the sidebar instance rows); `?` or `F1` opens help; `Ctrl+C`
-  exits immediately; `Esc` leaves text input or closes a dialog. `q` quits when
+  exits immediately; `Esc` always returns to the parent menu level
+  (input → content → category → sidebar) or closes a dialog. Inside the chat
+  input, `←`/`→` keep moving the text cursor while editing. `q` quits when
   no text field is active. List rows, tabs and chips use arrows/`PgUp`/`PgDn`/
   `Enter`, filters use `/`, buttons use their letter shortcut (shown in the
   footer/help), and dialogs use arrows/`Tab`/`Enter`/`Esc` or digit shortcuts.
   Only one pane shows a selection highlight at a time. In Settings and System,
-  `←` moves one level up (`content → category → sidebar navigation`) and `→`
-  moves one level down (`sidebar → category → content`); `↑↓` moves inside the
+  `←` and `Esc` move one level up (`content → category → sidebar navigation`)
+  and `→` moves one level down (`sidebar → category → content`); `↑↓` moves inside the
   focused pane, and `Enter`/`Space` opens the focused item.
 - **Editing**: `Enter` confirms/sends; `Esc` cancels/leaves input; `Ctrl+U`
   clears a field; `Ctrl+J` inserts a newline in chat; bracketed paste and UTF-8
@@ -363,9 +365,10 @@ the details page for the active instance.
   `start-manager.state` and cannot be deleted.
 - The compact details page shows only the active instance: a gateway/API card
   (served model name, port, scope, local/LAN OpenAI endpoints, health, PID,
-  GPUs and a ready `curl` example) and a VRAM/memory breakdown (per-GPU
-  used/total/utilization and owner instances, host RAM, GPU memory budget,
-  configured KV, process RSS and disk KV CPU staging).
+  GPUs and a ready `curl` example) and an instance-scoped resource card: only
+  the GPUs assigned to this instance (used/total/utilization), this instance's
+  CPU share and RSS memory, GPU memory budget, configured KV and disk KV CPU
+  staging. Other instances' GPUs and whole-host memory are not listed here.
 - Keyboard: `N` new (clones the current configuration, auto-assigns a free port
   and free GPUs), `R` rename, `D` delete (confirm), `S` start, `X` stop, `T`/`P`
   restart, `F` refresh, `C` chat, `M` monitor; `F3`/`F4` switch instances.

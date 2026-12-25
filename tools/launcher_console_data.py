@@ -347,13 +347,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_collapse": "Collapse",
         "help_title": "Launcher console help",
         "help_keys": "Keyboard & mouse",
-        "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-0/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Double-click a model to use it, a folder to open it, or a profile to apply it.",
-        "help_key_tabs": "1-7 or click sidebar: switch page · 8/0: Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
+        "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-8/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Esc always goes up one menu level (input → content → category → sidebar), so ←/→ stay available for text editing inside inputs. Double-click a model to use it, a folder to open it, or a profile to apply it.",
+        "help_key_tabs": "1-8 or click sidebar: switch page · 8: System · 0: System → Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
         "help_key_lang": "L: switch Chinese / English · T (or F2): cycle color theme · ?: open / close help",
-        "help_key_quit": "Ctrl+C: quit anytime · Esc: leave text input / close dialog · q: quit when not typing",
+        "help_key_quit": "Ctrl+C: quit anytime · Esc: go up one menu level (leave input / close dialog) · q: quit when not typing",
         "help_key_launch": "Home: S start, X stop, C chat, M monitor, V live metrics · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
         "help_key_lists": "Lists: arrows/PgUp/PgDn move, Enter opens/applies, / focuses filter, M toggles matching profiles, [ ] scrolls profile preview · Chat: X stops generation, C clears",
-        "help_key_chat": "Chat: Enter edit/send · Ctrl+J newline · Tab/←→ switch slot · PgUp/PgDn/↑↓ scroll · Esc leave input · X stop · C clear",
+        "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
         "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · A / Z expand / collapse all · C clears the focused slot",
         "help_sources": "Data & behaviour",
         "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Services launched by the console enable DISABLE_LOG_STATS=0 by default.",
@@ -370,7 +370,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "footer_list": "↑↓ move · Enter open/use · / filter · U use folder · B parent · Esc blur",
         "footer_profiles": "↑↓ move · Enter apply · / filter · M matching · S save · C clear · R refresh · [ ] preview",
         "footer_topology": "[ ] GPU · G toggle GPU · D DP · P TP/PP · O recommend · R refresh · M manual · click chips too",
-        "footer_settings": "↑↓ move · ← parent · → child · Enter edit · -/+ step numeric · A override",
+        "footer_settings": "↑↓ move · ←/Esc parent · → child · Enter edit · -/+ step · A override",
         "footer_monitor": "←→ route · ↑↓/PgUp/PgDn scroll · Space freeze · C chat · R refresh · mouse chips/buttons",
         "footer_help": "Esc / ? close help · mouse clicks also work",
         "toast_launch_hidden": "Launch continues in background",
@@ -720,13 +720,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_collapse": "收起",
         "help_title": "启动器控制台帮助",
         "help_keys": "键盘与鼠标",
-        "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-0/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。双击模型直接使用、双击目录进入、双击配置应用。",
-        "help_key_tabs": "1-7 或点击侧边栏：切换页面 · 8/0：更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
+        "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-8/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。Esc 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏），输入框内的 ←/→ 始终留给文本编辑。双击模型直接使用、双击目录进入、双击配置应用。",
+        "help_key_tabs": "1-8 或点击侧边栏：切换页面 · 8：系统 · 0：系统 → 更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
         "help_key_lang": "L：中英文切换 · T（或 F2）：切换配色主题 · ?：打开 / 关闭帮助",
-        "help_key_quit": "Ctrl+C：随时退出 · Esc：退出输入框 / 关闭弹窗 · q：非输入状态退出",
+        "help_key_quit": "Ctrl+C：随时退出 · Esc：返回上一级菜单（退出输入框 / 关闭弹窗） · q：非输入状态退出",
         "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控、V 实时指标 · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
         "help_key_lists": "列表：方向键/PgUp/PgDn 移动、Enter 打开/应用、/ 聚焦筛选、M 仅看匹配配置、[ ] 滚动配置预览 · 对话：X 停止生成、C 清空",
-        "help_key_chat": "对话：Enter 编辑/发送 · Ctrl+J 换行 · Tab/←→ 切换窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入 · X 停止 · C 清空",
+        "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
         "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
         "help_sources": "数据与行为",
         "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；由控制台启动的服务默认开启 DISABLE_LOG_STATS=0。",
@@ -743,7 +743,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "footer_list": "↑↓ 移动 · Enter 打开/使用 · / 筛选 · U 使用目录 · B 上一级 · Esc 退出筛选",
         "footer_profiles": "↑↓ 移动 · Enter 应用 · / 筛选 · M 仅匹配 · S 保存 · C 清除 · R 刷新 · [ ] 预览滚动",
         "footer_topology": "[ ] 选择 GPU · G 切换 GPU · D DP · P TP/PP · O 推荐 · R 刷新 · M 手动 · 支持点击芯片",
-        "footer_settings": "↑↓ 移动 · ← 上级 · → 下级 · Enter 编辑 · -/+ 调数值 · A 自定义覆写",
+        "footer_settings": "↑↓ 移动 · ←/Esc 上级 · → 下级 · Enter 编辑 · -/+ 调数值 · A 覆写",
         "footer_monitor": "←→ 路线 · ↑↓/PgUp/PgDn 滚动 · Space 冻结 · C 对话 · R 刷新 · 支持点击",
         "footer_help": "Esc / ? 关闭帮助 · 也支持鼠标点击",
         "toast_launch_hidden": "启动在后台继续",
@@ -818,7 +818,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "instances_curl_hint": "curl {url}/chat/completions -H 'Content-Type: application/json' -d '{{\"model\":\"{model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}'",
         "instances_vram": "GPU memory budget",
         "instances_ram": "Host RAM",
-        "instances_rss": "Process RSS",
+        "instances_rss": "Memory (RSS)",
+        "instances_cpu": "CPU",
         "instances_kv": "KV cache",
         "instances_disk_kv": "Disk KV staging",
         "instances_owner": "Owner",
@@ -859,7 +860,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "instances_cannot_delete_main": "The main instance cannot be deleted; edit or reset it instead.",
         "instances_copy_hint": "Clones the current model/profile/settings and auto-assigns a free port and GPUs.",
         "instances_switch_hint": "Click an instance to select it; monitor and chat follow the active instance.",
-        "instances_resource_breakdown": "VRAM & memory layout",
+        "instances_resource_breakdown": "Instance resource usage",
         "instances_ram_used": "Host RAM used",
         "instances_ram_rss": "Instance RSS",
         "instances_ram_kv": "Configured KV",
@@ -1010,8 +1011,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "footer_cache": "↑↓ select · Enter reuse · B bind · D delete · C clear all · R refresh",
         "footer_update": "C check · U update · B update+build · R rebuild · N notes · A auto-check · PgUp/PgDn log",
         "footer_nav_menu": "↑↓ page · → enter · 1-8 jump · 0 update · ? help",
-        "footer_settings_cat": "↑↓ category · → content · ← nav",
-        "footer_system_cat": "↑↓ panel · → content · ← nav",
+        "footer_settings_cat": "↑↓ category · → content · ←/Esc nav",
+        "footer_system_cat": "↑↓ panel · → content · ←/Esc nav",
         "update_yes": "yes",
         "update_no": "no",
         "chat_no_blocks": "No foldable blocks in this chat slot",
@@ -1051,7 +1052,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "instances_curl_hint": "curl {url}/chat/completions -H 'Content-Type: application/json' -d '{{\"model\":\"{model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}'",
         "instances_vram": "显存预算",
         "instances_ram": "主机内存",
-        "instances_rss": "进程 RSS",
+        "instances_rss": "内存（RSS）",
+        "instances_cpu": "CPU",
         "instances_kv": "KV 缓存",
         "instances_disk_kv": "磁盘 KV 暂存",
         "instances_owner": "归属",
@@ -1092,7 +1094,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "instances_cannot_delete_main": "主实例不能删除；如需更换请直接编辑或重置。",
         "instances_copy_hint": "复制当前模型/配置/设置，并自动分配空闲端口和 GPU。",
         "instances_switch_hint": "点击实例即可选择；监控和对话都会跟随当前实例。",
-        "instances_resource_breakdown": "显存与内存分布",
+        "instances_resource_breakdown": "实例资源占用",
         "instances_ram_used": "主机内存已用",
         "instances_ram_rss": "实例 RSS",
         "instances_ram_kv": "配置的 KV",
@@ -1243,8 +1245,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "footer_cache": "↑↓ 选择 · Enter 复用 · B 绑定 · D 删除 · C 清空全部 · R 刷新",
         "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · PgUp/PgDn 日志",
         "footer_nav_menu": "↑↓ 页面 · → 进入 · 1-8 跳转 · 0 更新 · ? 帮助",
-        "footer_settings_cat": "↑↓ 分类 · → 内容 · ← 导航",
-        "footer_system_cat": "↑↓ 面板 · → 内容 · ← 导航",
+        "footer_settings_cat": "↑↓ 分类 · → 内容 · ←/Esc 导航",
+        "footer_system_cat": "↑↓ 面板 · → 内容 · ←/Esc 导航",
         "update_yes": "是",
         "update_no": "否",
         "chat_no_blocks": "当前对话窗口没有可折叠的块",
@@ -1896,10 +1898,10 @@ def _read_pid_file(pid_file: Path | None) -> int:
         return 0
 
 
-def process_tree_rss_mib(root_pid: int) -> float:
-    """Sum resident memory of a process and its descendants from /proc."""
+def process_tree_stats(root_pid: int) -> tuple[float, int]:
+    """Return (RSS MiB, cumulative CPU ticks) for a process and descendants."""
     if root_pid <= 0 or not Path("/proc").is_dir():
-        return 0.0
+        return 0.0, 0
     page_size = 4096
     try:
         page_size = int(os.sysconf("SC_PAGE_SIZE"))
@@ -1907,6 +1909,7 @@ def process_tree_rss_mib(root_pid: int) -> float:
         pass
     children: dict[int, list[int]] = {}
     rss_pages: dict[int, int] = {}
+    cpu_ticks: dict[int, int] = {}
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
@@ -1923,12 +1926,16 @@ def process_tree_rss_mib(root_pid: int) -> float:
             continue
         try:
             ppid = int(fields[1])
+            utime = int(fields[11])
+            stime = int(fields[12])
             rss = int(fields[21])
         except ValueError:
             continue
         children.setdefault(ppid, []).append(pid)
         rss_pages[pid] = rss
-    total = 0
+        cpu_ticks[pid] = utime + stime
+    total_pages = 0
+    total_ticks = 0
     stack = [root_pid]
     seen: set[int] = set()
     while stack:
@@ -1936,19 +1943,25 @@ def process_tree_rss_mib(root_pid: int) -> float:
         if pid in seen:
             continue
         seen.add(pid)
-        total += rss_pages.get(pid, 0)
+        total_pages += rss_pages.get(pid, 0)
+        total_ticks += cpu_ticks.get(pid, 0)
         stack.extend(children.get(pid, ()))
-    return total * page_size / (1024 * 1024)
+    return total_pages * page_size / (1024 * 1024), total_ticks
 
 
-def process_memory_mib(pid_file: Path | None) -> float:
-    """Best-effort host memory for a managed service (container or host pid)."""
+def process_tree_rss_mib(root_pid: int) -> float:
+    """Sum resident memory of a process and its descendants from /proc."""
+    rss_mib, _ticks = process_tree_stats(root_pid)
+    return rss_mib
+
+
+def _service_root_pids(pid_file: Path | None) -> list[int]:
     if pid_file is None:
-        return 0.0
-    best = 0.0
+        return []
+    pids: list[int] = []
     host_pid = _read_pid_file(pid_file)
     if pid_is_running(host_pid):
-        best = process_tree_rss_mib(host_pid)
+        pids.append(host_pid)
     container_file = Path(f"{pid_file}.container")
     if container_file.is_file():
         try:
@@ -1964,11 +1977,52 @@ def process_memory_mib(pid_file: Path | None) -> float:
                 )
                 if result.returncode == 0:
                     container_pid = int(result.stdout.strip() or "0")
-                    if pid_is_running(container_pid):
-                        best = max(best, process_tree_rss_mib(container_pid))
+                    if pid_is_running(container_pid) and container_pid not in pids:
+                        pids.append(container_pid)
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
-    return best
+    return pids
+
+
+def process_memory_mib(pid_file: Path | None) -> float:
+    """Best-effort host memory for a managed service (container or host pid)."""
+    if pid_file is None:
+        return 0.0
+    return max((process_tree_rss_mib(pid) for pid in _service_root_pids(pid_file)), default=0.0)
+
+
+_PROC_USAGE_CACHE: dict[str, tuple[float, int, int]] = {}
+
+
+def process_usage(pid_file: Path | None) -> tuple[float, float]:
+    """Return (CPU percent of host capacity, RSS MiB) for a managed service."""
+    if pid_file is None:
+        return 0.0, 0.0
+    samples: list[tuple[float, int, int]] = []
+    for pid in _service_root_pids(pid_file):
+        rss_mib, ticks = process_tree_stats(pid)
+        samples.append((rss_mib, ticks, pid))
+    key = str(pid_file)
+    if not samples:
+        _PROC_USAGE_CACHE.pop(key, None)
+        return 0.0, 0.0
+    rss_mib, ticks, root_pid = max(samples, key=lambda item: (item[0], item[1]))
+    now = time.monotonic()
+    prev = _PROC_USAGE_CACHE.get(key)
+    cpu_percent = 0.0
+    if prev is not None and prev[2] == root_pid and now > prev[0]:
+        elapsed = now - prev[0]
+        delta = max(0, ticks - prev[1])
+        tick_hz = 100.0
+        try:
+            tick_hz = float(os.sysconf("SC_CLK_TCK")) or 100.0
+        except (ValueError, OSError, AttributeError):
+            pass
+        cores = max(1, os.cpu_count() or 1)
+        cpu_percent = 100.0 * (delta / tick_hz) / elapsed / cores
+        cpu_percent = max(0.0, min(100.0, cpu_percent))
+    _PROC_USAGE_CACHE[key] = (now, ticks, root_pid)
+    return cpu_percent, rss_mib
 
 
 def host_memory_info() -> tuple[float, float]:
