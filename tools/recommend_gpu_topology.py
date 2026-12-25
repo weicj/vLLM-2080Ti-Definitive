@@ -45,7 +45,8 @@ def link_score(value):
     return LINK_SCORE[value]
 
 
-def order_pipeline_stages(groups, topology, p2p):
+def order_pipeline_stages(groups, topology, p2p, pp_size=None):
+    pp_size = len(groups) if pp_size is None else pp_size
     orientations = [tuple(permutations(group)) for group in groups]
     all_stages = (1 << len(groups)) - 1
 
@@ -70,7 +71,9 @@ def order_pipeline_stages(groups, topology, p2p):
                 continue
             for stage in stage_orientations:
                 tail_score, tail = best_tail(used | (1 << index), stage)
-                candidate = stage_link_score(previous, stage) + tail_score
+                candidate = tail_score
+                if used.bit_count() % pp_size:
+                    candidate += stage_link_score(previous, stage)
                 if best is None or candidate > best[0]:
                     best = candidate, (stage, *tail)
         return best
@@ -139,8 +142,8 @@ def recommend(devices, tp_size, topology, p2p=None, pp_size=None, dp_size=None):
         if not groups:
             raise ValueError("no fully P2P-valid TP grouping found")
 
-    if len(groups) > 1:
-        groups = order_pipeline_stages(groups, topology, p2p)
+    if expected_pp > 1:
+        groups = order_pipeline_stages(groups, topology, p2p, expected_pp)
 
     ordered = [name[3:] for group in groups for name in group]
     if dp_size > 1:

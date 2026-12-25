@@ -466,6 +466,24 @@ save_manager_state
         with self.assertRaisesRegex(ValueError, "DP size times TP size times PP size"):
             topology.recommend(["0", "1", "2", "3"], 2, links, p2p, 2, 2)
 
+    def test_pipeline_links_are_scored_only_within_replicas(self):
+        names = [f"GPU{index}" for index in range(4)]
+        links = {
+            left: {right: "X" if left == right else "SYS" for right in names}
+            for left in names
+        }
+        for left, right, link in ((0, 1, "NV8"), (0, 2, "NV7"), (1, 3, "NV7")):
+            links[names[left]][names[right]] = link
+            links[names[right]][names[left]] = link
+        result = topology.recommend(
+            ["0", "1", "2", "3"], 1, links, pp_size=2, dp_size=2
+        )
+        devices = result["ordered_devices"].split(",")
+        self.assertEqual(
+            {frozenset(devices[:2]), frozenset(devices[2:])},
+            {frozenset(("0", "2")), frozenset(("1", "3"))},
+        )
+
     def test_pipeline_stages_align_corresponding_tp_ranks(self):
         names = [f"GPU{index}" for index in range(4)]
         links = {

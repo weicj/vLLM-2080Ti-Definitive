@@ -662,8 +662,10 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
     "$(list_tp_pp_layout_options 4 1)" "DP1 TP/PP layout options for 4 GPUs"
   assert_eq $'TP1 x PP2\nTP2 x PP1' \
     "$(list_tp_pp_layout_options 4 2)" "DP2 TP/PP layout options for 4 GPUs"
-  assert_eq "" "$(list_tp_pp_layout_options 4 3 || true)" \
-    "DP size must divide the selected GPU count"
+  if list_tp_pp_layout_options 4 3; then
+    echo "DP size must divide the selected GPU count" >&2
+    exit 1
+  fi
 
   validate_parallel_layout "0,1,2,3" 1 4 1
   validate_parallel_layout "0,1,2,3" 1 2 2
