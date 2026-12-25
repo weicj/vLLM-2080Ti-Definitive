@@ -240,6 +240,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_choose": "Choose {label}",
         "field_edit": "Edit {label}",
         "field_invalid_int": "Invalid integer value",
+        "field_positive_int": "Enter a positive whole number.",
         "field_invalid_float": "Invalid decimal value",
         "field_required": "Value cannot be empty",
         "field_profile_dir": "Profile directory",
@@ -595,6 +596,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_choose": "选择 {label}",
         "field_edit": "编辑 {label}",
         "field_invalid_int": "请输入整数",
+        "field_positive_int": "请输入正整数。",
         "field_invalid_float": "请输入小数",
         "field_required": "不能为空",
         "field_profile_dir": "配置目录",
@@ -766,6 +768,9 @@ def translate(lang: str, key: str, **kwargs: Any) -> str:
 # ---------------------------------------------------------------------------
 # Model / profile metadata
 # ---------------------------------------------------------------------------
+
+DEFAULT_KV_DISK_CPU_BYTES = "4294967296"
+
 
 PROFILE_KEYS: tuple[str, ...] = (
     "MODE",
@@ -1467,6 +1472,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("PROFILE_DIR", "field_profile_dir", "service", "dir"),
     FieldSpec("TEMPLATE_DIR", "field_template_dir", "service", "dir"),
     FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "service", "dir"),
+    FieldSpec("KV_DISK_CPU_BYTES", "field_disk_kv_cpu_bytes", "service", "int"),
 )
 
 FIELD_BY_KEY = {spec.key: spec for spec in FIELD_SPECS}
@@ -1499,6 +1505,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_no_async": "Disable async scheduling",
         "field_allow_long": "Allow long max model len",
         "field_disk_kv_dir": "Disk KV cache directory",
+        "field_disk_kv_cpu_bytes": "Disk KV CPU staging bytes",
     },
     "zh": {
         "field_mode": "启动模式",
@@ -1527,6 +1534,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_no_async": "禁用异步调度",
         "field_allow_long": "允许超长上下文",
         "field_disk_kv_dir": "磁盘 KV 缓存目录",
+        "field_disk_kv_cpu_bytes": "磁盘 KV CPU 暂存字节数",
     },
 }
 
@@ -1742,6 +1750,12 @@ class LauncherConfig:
         self.values[key] = value
         if explicit:
             self.explicit.add(key)
+        if key == "KV_DISK_CACHE_DIR":
+            if value and not self.get("KV_DISK_CPU_BYTES", "").strip():
+                self.values["KV_DISK_CPU_BYTES"] = DEFAULT_KV_DISK_CPU_BYTES
+            elif not value:
+                self.values.pop("KV_DISK_CPU_BYTES", None)
+                self.explicit.discard("KV_DISK_CPU_BYTES")
         if key == "DISABLE_LOG_STATS":
             self.ui_state.live_metrics = value != "1"
         if key == "PROFILE_DIR":
@@ -2015,6 +2029,14 @@ class LauncherConfig:
             if not re.match(r"^[A-Z][A-Z0-9_]*$", key):
                 continue
             pass_keys.add(key)
+        if values.get("KV_DISK_CACHE_DIR", "").strip():
+            try:
+                valid_bytes = int(values.get("KV_DISK_CPU_BYTES", "") or "0") > 0
+            except ValueError:
+                valid_bytes = False
+            if not valid_bytes:
+                values["KV_DISK_CPU_BYTES"] = DEFAULT_KV_DISK_CPU_BYTES
+            pass_keys.add("KV_DISK_CPU_BYTES")
         pass_keys.add("DISABLE_LOG_STATS")
         values["DISABLE_LOG_STATS"] = self.ui_effective("DISABLE_LOG_STATS")
         # Always pass the model family/quant detected by the browser when no profile

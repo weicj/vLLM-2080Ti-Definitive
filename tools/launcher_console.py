@@ -1337,6 +1337,8 @@ class ConsoleApp(RenderMixin):
                     return False, self.tr("field_invalid_int")
                 if key == "__ui_thought_lines__":
                     number = max(1, min(12, number))
+                if key == "KV_DISK_CPU_BYTES" and number <= 0:
+                    return False, self.tr("field_positive_int")
                 return True, str(number)
             validator = _val_int
         elif spec.kind == "float":

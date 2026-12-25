@@ -425,6 +425,12 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertIn("--set", args)
             self.assertIn("MAX_NUM_SEQS=2", args)
             self.assertIn("DISABLE_LOG_STATS=0", args)
+            config2.set("KV_DISK_CACHE_DIR", "/tmp/kv-cache")
+            args_disk, _ = config2.build_launch_command()
+            self.assertIn("KV_DISK_CACHE_DIR=/tmp/kv-cache", args_disk)
+            self.assertIn(f"KV_DISK_CPU_BYTES={data.DEFAULT_KV_DISK_CPU_BYTES}", args_disk)
+            config2.set("KV_DISK_CACHE_DIR", "")
+            self.assertEqual(config2.get("KV_DISK_CPU_BYTES", ""), "")
             self.assertEqual(env["LOG_DIR"], str(log_dir))
             self.assertEqual(env["PROFILE_DIR"], str(pdir))
             self.assertNotIn("MODEL_DIR", env)
@@ -470,6 +476,10 @@ class ConsoleDataTests(unittest.TestCase):
         self.assertIn("thought:m1:thought:0", block_keys)
         self.assertIn("code:" + blocks[4].key, block_keys)
         self.assertIn("html:" + blocks[5].key, block_keys)
+        long_msg = data.ChatMessage(role="assistant", created_at=1000.0)
+        long_msg.text = "<html>" + ("<div>long single-line document</div>" * 8) + "</html>"
+        long_blocks = data.parse_message_blocks(long_msg, 2)
+        self.assertEqual([b.kind for b in long_blocks], ["html"])
         self.assertTrue({"m1:thought:0", blocks[4].key, blocks[5].key} <= actions)
         expanded = data.render_message(
             msg, 1, 50, theme, lang="en", expanded={b.key for b in blocks}, thought_preview_lines=2, now=1001.0
