@@ -33,7 +33,7 @@
              raise ValueError(f"Unexpected DFlash2 layer boundaries: {layers}")
 --- a/vllm/model_executor/models/config.py
 +++ b/vllm/model_executor/models/config.py
-@@ -1426,10 +1426,23 @@
+@@ -1426,11 +1426,24 @@
                  and draft.architectures == ["DFlash2DraftModel"]
                  and spec_config.num_speculative_tokens <= 7
              )
@@ -59,3 +59,4 @@
                  )
  
  
+ class Qwen4ExpForCausalLMConfig(Qwen4ExpForConditionalGenerationConfig):
