@@ -103,6 +103,7 @@ RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
     install -m 0644 /kv_spill.py "$site/vllm/v1/worker/gguf_kv_spill.py"; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo/host-only.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo/humming-stream-k-order.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo/humming-indexed-stream-k.patch; \
     tar -xOf /nemo-sources/vllm.tar.gz "$src/LICENSE" > /usr/share/doc/vllm-sm75/nemo-upstream-LICENSE; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /nemo-sources/*.whl; \
     python3 -m compileall -q "$site/vllm/models/mistral/mistral_large5" "$site/vllm/v1/worker/nemo_kv_spill.py"
