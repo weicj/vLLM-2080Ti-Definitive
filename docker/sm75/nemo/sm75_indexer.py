@@ -555,6 +555,12 @@ def sm75_indexer(q, k, weights, cache, metadata, output):
         ops.top_k_per_row_decode(
             scores, 1, graph_ends, output, rows, scores.stride(0), 1, topk
         )
+        # The decode selector may return the same keys in a different order.
+        # Feed sparse attention a consistent reduction order, with padding last.
+        selected = output[:rows]
+        invalid = torch.iinfo(selected.dtype).max
+        ordered = selected.masked_fill(selected < 0, invalid).sort(dim=-1).values
+        selected.copy_(ordered.masked_fill(ordered == invalid, -1))
         return output
     if width > (1 << 20):
         return output
