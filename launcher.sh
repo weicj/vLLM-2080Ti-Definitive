@@ -5183,6 +5183,33 @@ PY_QUANT
 guess_precision_scheme() {
   local dir=${1:-${MODEL_DIR:-}}
   local quantization=${2:-${QUANTIZATION:-$(guess_quantization "$dir")}}
+  if [[ "$quantization" == compressed-tensors && -r "$dir/config.json" ]] &&
+     python3 - "$dir/config.json" <<'PY_PRECISION'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        config = json.load(stream)
+except (OSError, ValueError):
+    raise SystemExit(1)
+
+text_config = config.get("text_config") or {}
+quant = config.get("quantization_config") or text_config.get("quantization_config") or {}
+groups = (quant.get("config_groups") or {}).values()
+
+def is_int8(spec):
+    return bool(spec and spec.get("num_bits") == 8 and spec.get("type") == "int")
+
+raise SystemExit(not (quant.get("format") == "int-quantized" and groups and all(
+    is_int8(group.get("weights")) and is_int8(group.get("input_activations"))
+    for group in groups
+)))
+PY_PRECISION
+  then
+    echo W8A8
+    return 0
+  fi
   dir=${dir,,}
 
   if [[ "$dir" == *w8a8* || "$quantization" == "quark" ]]; then
