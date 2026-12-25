@@ -226,7 +226,7 @@ These profiles test how much context and throughput fit on SM75 GPUs when servin
 
 ### Activation steering
 
-Per-request control vectors via `vllm_xargs` for Muse-Glimmer, Qwen4Exp, and NemoChonk, with GGUF/NPY/PT vector loading, CUDA-graph-safe buffers, and prefix-cache isolation. [Activation steering guide](docs/activation-steering.md) · [Issue #335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335)
+Per-request control vectors via `vllm_xargs` for Muse-Glimmer, Qwen4Exp, and NemoChonk, with GGUF/NPY/PT vector loading, CUDA-graph-safe buffers, prefix-cache isolation, and refusal-direction fitting/capture tooling. [Activation steering guide](docs/activation-steering.md) · [Issue #335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335)
 
 ### Qwen4-35B-A3B Experimental Features
 

@@ -222,7 +222,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### 激活引导
 
-通过 `vllm_xargs` 为 Muse-Glimmer、Qwen4Exp 和 NemoChonk 按请求选择控制向量，支持 GGUF/NPY/PT 向量加载、CUDA Graph 安全缓冲区以及前缀缓存隔离。 [激活引导指南](docs/activation-steering.zh-CN.md) · [Issue #335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335)
+通过 `vllm_xargs` 为 Muse-Glimmer、Qwen4Exp 和 NemoChonk 按请求选择控制向量，支持 GGUF/NPY/PT 向量加载、CUDA Graph 安全缓冲区、前缀缓存隔离，以及拒绝方向采集与拟合工具。 [激活引导指南](docs/activation-steering.zh-CN.md) · [Issue #335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335)
 
 ### Qwen4-35B-A3B 实验性功能
 

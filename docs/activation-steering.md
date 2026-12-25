@@ -121,6 +121,49 @@ writes, matching the single-stream formula per stream. The direction is part
 of the global 40-block layer numbering, so PP4 ranks steer their own blocks.
 The MTP draft model is separate and remains unsteered.
 
+## Fitting a refusal direction
+
+`tools/fit_activation_steering.py` implements the standard refusal-direction
+fit: compare harmful prompts against harmless prompts, take the difference of
+their mean residual at each layer's last prompt token, and rank layers on
+held-out prompts. It needs only Python and NumPy.
+
+1. Build prompt sets (`harmful_train`, `harmless_train`, `harmful_test`,
+   `harmless_test`). By default it downloads pinned AdvBench and Alpaca
+   sources; local files can be supplied with `--harmful-csv` and
+   `--harmless-txt`.
+2. Start the model with a dummy vector in
+   `VLLM_ACTIVATION_STEERING_VECTORS` and
+   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture` exported. Steering requests
+   then skip projection and append a binary residual record per layer to
+   `/path/capture.pp<pp_rank>` (only TP rank 0 writes), using the last active
+   prompt token in the batch. Qwen4Exp capture automatically forces the
+   non-sequence-parallel prefill path so TP rank 0 sees the whole prompt.
+   NemoChonk capture runs in Python during eager prefill; if the profile enables
+   prefill CUDA graphs, pass `ENFORCE_EAGER=1` to the launcher while capturing
+   because graph replay does not execute the capture hook. Capture mode skips
+   projection, so captured requests are for fitting only, not evaluation.
+3. Collect residuals with one `max_tokens=1` request per prompt, fit the
+   per-layer directions, and write a runtime `.npy` vector:
+
+```bash
+python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
+VLLM_ACTIVATION_STEERING_CAPTURE=/tmp/capture \
+  ./launcher.sh ... --set VLLM_ACTIVATION_STEERING_VECTORS=/tmp/probe.json
+python3 tools/fit_activation_steering.py collect \
+  --url http://127.0.0.1:8000 --model YOUR_MODEL \
+  --sets /tmp/prompts --run /tmp/fit-run --capture /tmp/capture
+python3 tools/fit_activation_steering.py fit \
+  --run /tmp/fit-run --out /tmp/refusal.npy --mode per-layer
+```
+
+`--mode per-layer` writes `[num_layers, hidden]` with each layer's own fitted
+direction; `--mode broadcast` writes the best held-out layer's unit direction
+as `[hidden]` to apply at every layer. Check the result with the evaluation
+workflow (refusal rate on held-out harmful prompts, harmless prompts, and
+coherence checks); a vector fitted on one model/quantization should not be
+assumed to transfer.
+
 ## CUDA graphs and prefix cache
 
 - **CUDA graphs**: the model runner writes per-token scale and vector ids into

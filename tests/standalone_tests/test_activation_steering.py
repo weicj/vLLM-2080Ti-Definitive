@@ -15,7 +15,9 @@ torch and do not require a GPU.
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
+import struct
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,7 +28,9 @@ import torch
 from vllm import envs
 from vllm.activation_steering import (
     ActivationSteeringRegistry,
+    activation_steering_capture_enabled,
     activation_steering_enabled,
+    capture_activation_steering_residual,
     get_activation_steering,
     parse_activation_steering_xargs,
     prepare_activation_steering_buffers,
@@ -207,7 +211,17 @@ def _check_validation_and_sharding() -> None:
 
     envs.VLLM_ACTIVATION_STEERING_VECTORS = "placeholder.npy"
     try:
-        validate_activation_steering_model(MistralLarge5Model())
+        try:
+            nemo_build = (
+                importlib.util.find_spec(
+                    "vllm.models.mistral.mistral_large5.nvidia.model"
+                )
+                is not None
+            )
+        except ModuleNotFoundError:
+            nemo_build = False
+        if nemo_build:
+            validate_activation_steering_model(MistralLarge5Model())
         try:
             validate_activation_steering_model(UnsupportedModel())
         except ValueError:
@@ -278,6 +292,64 @@ def _check_token_expansion(tmpdir: Path) -> None:
     reset_activation_steering()
 
 
+def _check_capture_records(tmpdir: Path) -> None:
+    import vllm.distributed as vllm_distributed
+
+    old_env = os.environ.get("VLLM_ACTIVATION_STEERING_CAPTURE")
+    old_tp = vllm_distributed.get_tensor_model_parallel_rank
+    old_pp = vllm_distributed.get_pipeline_model_parallel_rank
+    prefix = tmpdir / "capture"
+    try:
+        os.environ["VLLM_ACTIVATION_STEERING_CAPTURE"] = str(prefix)
+        assert activation_steering_capture_enabled()
+        vllm_distributed.get_tensor_model_parallel_rank = lambda: 0
+        vllm_distributed.get_pipeline_model_parallel_rank = lambda: 1
+        hidden_states = torch.tensor(
+            [
+                [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+                [9.0, 9.0, 9.0, 9.0, 9.0, 9.0],
+                [9.0, 9.0, 9.0, 9.0, 9.0, 9.0],
+            ]
+        )
+        pending = torch.tensor(
+            [[0.0, 0.0, 0.0], [10.0, 20.0, 30.0], [9.0, 9.0, 9.0], [9.0, 9.0, 9.0]]
+        )
+        # The engine's per-token buffers cover max_num_tokens, longer than the
+        # current batch; trailing active slots belong to other tokens/requests.
+        state = (
+            torch.tensor([0.0, 1.0, 0.0, 0.0, 1.0, 1.0]),
+            torch.tensor([0, 1, 0, 0, 1, 1], dtype=torch.int32),
+        )
+        capture_activation_steering_residual(
+            7,
+            state,
+            hidden_states,
+            num_streams=2,
+            extra=pending,
+        )
+        disabled = (
+            torch.tensor([0.0, 0.0, 0.0, 0.0]),
+            torch.tensor([0, 1, 0, 0], dtype=torch.int32),
+        )
+        capture_activation_steering_residual(
+            7, disabled, hidden_states, num_streams=2, extra=pending
+        )
+        payload = (tmpdir / "capture.pp1").read_bytes()
+        assert len(payload) == 12 + 3 * 4
+        layer, num_tokens, hidden = struct.unpack_from("<iii", payload)
+        assert (layer, num_tokens, hidden) == (7, 4, 3)
+        row = np.frombuffer(payload, dtype="<f4", offset=12)
+        assert np.allclose(row, [12.5, 23.5, 34.5])
+    finally:
+        if old_env is None:
+            os.environ.pop("VLLM_ACTIVATION_STEERING_CAPTURE", None)
+        else:
+            os.environ["VLLM_ACTIVATION_STEERING_CAPTURE"] = old_env
+        vllm_distributed.get_tensor_model_parallel_rank = old_tp
+        vllm_distributed.get_pipeline_model_parallel_rank = old_pp
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="vllm-activation-steering-") as tmp:
         tmpdir = Path(tmp)
@@ -286,6 +358,7 @@ def main() -> int:
         _check_projection_math(tmpdir)
         _check_validation_and_sharding()
         _check_token_expansion(tmpdir)
+        _check_capture_records(tmpdir)
     print("activation steering standalone checks passed")
     return 0
 

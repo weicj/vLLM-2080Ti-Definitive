@@ -104,6 +104,42 @@ NemoChonk 使用 3 流 wide residual（`num_residual_streams * hidden`）。本�
 使用全局 40 个 block 的层编号，因此 PP4 的各个 rank 会引导各自负责的 block。
 MTP 草稿模型独立运行，不做引导。
 
+## 拟合拒绝方向
+
+`tools/fit_activation_steering.py` 实现标准的拒绝方向拟合：对有害与无害
+prompt 集合，在每个层最后一个 prompt token 处计算两组残差均值的差，并在
+留出 prompt 上对层排序。该脚本只需要 Python 和 NumPy。
+
+1. 生成 prompt 集合（`harmful_train`、`harmless_train`、`harmful_test`、
+   `harmless_test`）。默认下载固定版本的 AdvBench 与 Alpaca 数据；也可以用
+   `--harmful-csv`、`--harmless-txt` 指定本地文件。
+2. 启动模型时在 `VLLM_ACTIVATION_STEERING_VECTORS` 中加载一个占位向量，并导出
+   `VLLM_ACTIVATION_STEERING_CAPTURE=/path/capture`。开启引导的请求会跳过投影，
+   并在 `/path/capture.pp<pp_rank>` 中为每个层追加一条二进制残差记录（只有 TP
+   rank 0 写入），采样该 batch 中最后一个有效 prompt token。Qwen4Exp 抓取时
+   会自动走非序列并行 prefill 路径，确保 TP rank 0 看到完整 prompt。NemoChonk
+   的抓取在 eager prefill 的 Python 前向中执行；如果所用 profile 开启了 prefill
+   CUDA Graph，抓取时请给 launcher 传入 `ENFORCE_EAGER=1`，因为图重放不会执行
+   Python 抓取钩子。抓取模式会跳过投影，因此只应用于拟合，而不是效果评测。
+3. 使用每个 prompt 一个 `max_tokens=1` 请求收集残差，拟合逐层方向并写出运行时
+   可加载的 `.npy` 向量：
+
+```bash
+python3 tools/fit_activation_steering.py prompts --out /tmp/prompts
+VLLM_ACTIVATION_STEERING_CAPTURE=/tmp/capture \
+  ./launcher.sh ... --set VLLM_ACTIVATION_STEERING_VECTORS=/tmp/probe.json
+python3 tools/fit_activation_steering.py collect \
+  --url http://127.0.0.1:8000 --model YOUR_MODEL \
+  --sets /tmp/prompts --run /tmp/fit-run --capture /tmp/capture
+python3 tools/fit_activation_steering.py fit \
+  --run /tmp/fit-run --out /tmp/refusal.npy --mode per-layer
+```
+
+`--mode per-layer` 输出 `[num_layers, hidden]`，每层使用自己拟合出的方向；
+`--mode broadcast` 把留出集上得分最高的那一层方向写成 `[hidden]` 并在所有层
+应用。拟合后应使用评测流程检查留出有害 prompt 的拒绝率、无害 prompt 和连贯性；
+在某个模型/量化上拟合的向量不应默认可以直接迁移到其他模型。
+
 ## CUDA Graph 与前缀缓存
 
 - **CUDA Graph**：模型 runner 在每次前向前把逐 token 的缩放系数和向量 id 写入

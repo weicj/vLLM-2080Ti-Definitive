@@ -1,9 +1,9 @@
 diff --git a/vllm/activation_steering.py b/vllm/activation_steering.py
 new file mode 100644
-index 0000000..e7462cf
+index 0000000..8211a6d
 --- /dev/null
 +++ b/vllm/activation_steering.py
-@@ -0,0 +1,674 @@
+@@ -0,0 +1,758 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 +"""Per-request activation steering with layer-wise control vectors.
@@ -48,6 +48,7 @@ index 0000000..e7462cf
 +import math
 +import os
 +import re
++import struct
 +from dataclasses import dataclass
 +from pathlib import Path
 +from typing import TYPE_CHECKING, Any
@@ -576,6 +577,89 @@ index 0000000..e7462cf
 +    return scale, vector_ids
 +
 +
++def activation_steering_capture_enabled() -> bool:
++    """Whether the optional residual capture mode is enabled."""
++    return bool(os.environ.get("VLLM_ACTIVATION_STEERING_CAPTURE", "").strip())
++
++
++def capture_activation_steering_residual(
++    layer_idx: int,
++    state: tuple[torch.Tensor, torch.Tensor],
++    hidden_states: torch.Tensor,
++    *,
++    num_streams: int = 1,
++    extra: torch.Tensor | None = None,
++) -> None:
++    """Append a prompt's last-token residual summary for direction fitting.
++
++    Capture mode is a fitting aid: with
++    ``VLLM_ACTIVATION_STEERING_CAPTURE=<path>`` set, steering requests skip
++    projection and append one binary record per decoder layer instead::
++
++        int32 layer_idx, int32 num_tokens, int32 hidden_size,
++        float32[hidden_size] residual
++
++    Multi-stream models contribute the mean over streams. Qwen4Exp's pending
++    block output, when present, is added to that summary. Only TP rank 0
++    writes, to ``<path>.pp<pipeline_rank>``, so tensor-parallel replicas do
++    not duplicate records and pipeline ranks each record their local layers.
++    """
++    path_base = os.environ.get("VLLM_ACTIVATION_STEERING_CAPTURE", "").strip()
++    if not path_base or hidden_states.shape[0] == 0:
++        return
++
++    import torch
++
++    if torch.cuda.is_available() and torch.cuda.is_current_stream_capturing():
++        return
++
++    scale, vector_ids = state
++    num_tokens = int(hidden_states.shape[0])
++    active_tokens = min(num_tokens, int(scale.numel()), int(vector_ids.numel()))
++    if active_tokens <= 0:
++        return
++    active = (scale[:active_tokens] != 0) & (vector_ids[:active_tokens] != 0)
++    active_indices = active.nonzero()
++    if active_indices.numel() == 0:
++        return
++    token_index = int(active_indices[-1, 0].item())
++    try:
++        from vllm.distributed import (
++            get_pipeline_model_parallel_rank,
++            get_tensor_model_parallel_rank,
++        )
++
++        if get_tensor_model_parallel_rank() != 0:
++            return
++        pp_rank = int(get_pipeline_model_parallel_rank())
++    except Exception:
++        return
++
++    row = hidden_states[token_index].detach().to(dtype=torch.float32)
++    if row.numel() % num_streams != 0:
++        raise ValueError(
++            f"Expected hidden width divisible by {num_streams} streams, "
++            f"got {row.numel()}."
++        )
++    hidden_size = row.numel() // num_streams
++    if num_streams > 1:
++        row = row.reshape(num_streams, hidden_size).mean(dim=0)
++    if extra is not None:
++        if extra.shape[-1] != hidden_size:
++            raise ValueError(
++                f"Expected pending residual width {hidden_size}, "
++                f"got {extra.shape[-1]}."
++            )
++        row = row + extra[token_index].detach().to(dtype=torch.float32)
++
++    values = row.cpu().numpy().astype("<f4", copy=False)
++    header = struct.pack("<iii", int(layer_idx), num_tokens, hidden_size)
++    path = f"{path_base}.pp{pp_rank}"
++    with open(path, "ab") as handle:
++        handle.write(header)
++        handle.write(values.tobytes())
++
++
 +def apply_activation_steering(
 +    hidden_states: torch.Tensor,
 +    layer_idx: int,
@@ -703,18 +787,19 @@ index 20ef237..717223b 100644
          original_code_object = self.original_code_object()
          logger.debug("Start compiling function %s", original_code_object)
 diff --git a/vllm/envs.py b/vllm/envs.py
-index fa75f9a..db6a1c5 100644
+index fa75f9a..dc3eab8 100644
 --- a/vllm/envs.py
 +++ b/vllm/envs.py
-@@ -198,6 +198,7 @@ if TYPE_CHECKING:
+@@ -198,6 +198,8 @@ if TYPE_CHECKING:
      VLLM_HUMMING_INPUT_QUANT_CONFIG: dict[str, Any] | None = None
      VLLM_SM75_PREFER_HUMMING: bool = False
      VLLM_MUSE_NVFP4_FLASHINFER: bool = False
 +    VLLM_ACTIVATION_STEERING_VECTORS: str = ""
++    VLLM_ACTIVATION_STEERING_CAPTURE: str = ""
      VLLM_HUMMING_USE_F16_ACCUM: bool = False
      VLLM_HUMMING_MOE_GEMM_TYPE: Literal["indexed", "grouped", "auto"] | None = None
      VLLM_B12X_MOE_FP4_FORCE_A16: bool = False
-@@ -1656,6 +1657,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
+@@ -1656,6 +1658,16 @@ environment_variables: dict[str, Callable[[], Any]] = {
      "VLLM_MUSE_NVFP4_FLASHINFER": lambda: maybe_convert_bool(
          os.environ.get("VLLM_MUSE_NVFP4_FLASHINFER", "0")
      ),
@@ -723,6 +808,10 @@ index fa75f9a..db6a1c5 100644
 +    # JSON file, or a single vector file path (registered as "default").
 +    "VLLM_ACTIVATION_STEERING_VECTORS": lambda: os.environ.get(
 +        "VLLM_ACTIVATION_STEERING_VECTORS", ""
++    ),
++    # Optional path prefix for fitting-mode residual capture records.
++    "VLLM_ACTIVATION_STEERING_CAPTURE": lambda: os.environ.get(
++        "VLLM_ACTIVATION_STEERING_CAPTURE", ""
 +    ),
      # Whether to use fp16 accumulator mma
      "VLLM_HUMMING_USE_F16_ACCUM": lambda: maybe_convert_bool(
@@ -780,21 +869,23 @@ index 5cb2ad6..5dda8b8 100644
  
      try:
 diff --git a/vllm/model_executor/models/muse_glimmer.py b/vllm/model_executor/models/muse_glimmer.py
-index 4a8b02c..31753ae 100644
+index 4a8b02c..cca296a 100644
 --- a/vllm/model_executor/models/muse_glimmer.py
 +++ b/vllm/model_executor/models/muse_glimmer.py
-@@ -43,6 +43,10 @@ import vllm_sm75_muse as sm75_muse
+@@ -43,6 +43,12 @@ import vllm_sm75_muse as sm75_muse
  from torch import nn
  from transformers import BatchFeature, MuseGlimmerConfig, MuseGlimmerProcessor
  
 +from vllm.activation_steering import (
++    activation_steering_capture_enabled,
 +    apply_activation_steering_projection,
 +    build_activation_steering_tables,
++    capture_activation_steering_residual,
 +)
  from vllm.compilation.decorators import support_torch_compile
  from vllm.config import CacheConfig, VllmConfig
  from vllm.config.multimodal import MultiModalDummyOptions
-@@ -51,6 +55,10 @@ from vllm.distributed import (
+@@ -51,6 +57,10 @@ from vllm.distributed import (
      get_pp_group,
      get_tensor_model_parallel_world_size,
  )
@@ -805,7 +896,7 @@ index 4a8b02c..31753ae 100644
  from vllm.inputs import MultiModalDataDict
  from vllm.logger import init_logger
  from vllm.model_executor.layers.activation import SiluAndMul
-@@ -1078,6 +1086,9 @@ class MuseGlimmerModel(nn.Module, EagleModelMixin):
+@@ -1078,6 +1088,9 @@ class MuseGlimmerModel(nn.Module, EagleModelMixin):
          quant_config = vllm_config.quant_config
          self.config = config
          self.quant_config = quant_config
@@ -815,7 +906,7 @@ index 4a8b02c..31753ae 100644
  
          embed_method = None
          if sm75_muse.use_fast_kernels(quant_config):
-@@ -1139,6 +1150,15 @@ class MuseGlimmerModel(nn.Module, EagleModelMixin):
+@@ -1139,6 +1152,15 @@ class MuseGlimmerModel(nn.Module, EagleModelMixin):
              residual = intermediate_tensors["residual"]
          remote_aux = self.collect_remote_aux_hidden_states(intermediate_tensors)
          aux_hidden_states: list[torch.Tensor] = []
@@ -831,7 +922,7 @@ index 4a8b02c..31753ae 100644
          if get_pp_group().is_first_rank:
              self._maybe_add_hidden_state(
                  aux_hidden_states, self.start_layer, hidden_states, None
-@@ -1148,6 +1168,16 @@ class MuseGlimmerModel(nn.Module, EagleModelMixin):
+@@ -1148,6 +1170,23 @@ class MuseGlimmerModel(nn.Module, EagleModelMixin):
              start=self.start_layer,
          ):
              hidden_states, residual = layer(positions, hidden_states, residual)
@@ -840,25 +931,34 @@ index 4a8b02c..31753ae 100644
 +                and steering_ids is not None
 +                and self._activation_steering_tables is not None
 +            ):
-+                table = self._activation_steering_tables[layer_idx]
-+                if table is not None:
-+                    hidden_states = apply_activation_steering_projection(
-+                        hidden_states, table, steering_scale, steering_ids
++                if activation_steering_capture_enabled():
++                    capture_activation_steering_residual(
++                        layer_idx,
++                        (steering_scale, steering_ids),
++                        hidden_states,
 +                    )
++                else:
++                    table = self._activation_steering_tables[layer_idx]
++                    if table is not None:
++                        hidden_states = apply_activation_steering_projection(
++                            hidden_states, table, steering_scale, steering_ids
++                        )
              self._maybe_add_hidden_state(
                  aux_hidden_states, layer_idx + 1, hidden_states, None
              )
 diff --git a/vllm/models/qwen4_exp/nvidia/model.py b/vllm/models/qwen4_exp/nvidia/model.py
-index a02aa6e..7c97e6c 100644
+index a02aa6e..20430c1 100644
 --- a/vllm/models/qwen4_exp/nvidia/model.py
 +++ b/vllm/models/qwen4_exp/nvidia/model.py
-@@ -11,10 +11,21 @@ from torch import nn
+@@ -11,10 +11,23 @@ from torch import nn
  from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
  
  from vllm import envs
 +from vllm.activation_steering import (
++    activation_steering_capture_enabled,
 +    apply_activation_steering_projection,
 +    build_activation_steering_tables,
++    capture_activation_steering_residual,
 +    shard_activation_steering_state,
 +)
  from vllm.logger import init_logger
@@ -875,7 +975,7 @@ index a02aa6e..7c97e6c 100644
  from vllm.model_executor.layers.linear import UnquantizedLinearMethod
  from vllm.forward_context import get_forward_context, is_forward_context_available
  from vllm.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
-@@ -561,6 +572,9 @@ class Qwen4ExpModel(nn.Module):
+@@ -561,6 +574,9 @@ class Qwen4ExpModel(nn.Module):
          super().__init__()
          config: Qwen4ExpTextConfig = vllm_config.model_config.hf_text_config
          self.config = config
@@ -885,10 +985,12 @@ index a02aa6e..7c97e6c 100644
          self.num_redundant_experts = (
              vllm_config.parallel_config.eplb_config.num_redundant_experts
          )
-@@ -689,6 +703,20 @@ class Qwen4ExpModel(nn.Module):
+@@ -689,8 +705,27 @@ class Qwen4ExpModel(nn.Module):
          ngram_context: torch.Tensor | None = None,
          deepstack_input_embeds: IntermediateTensors | None = None,
      ) -> torch.Tensor | IntermediateTensors:
+-        hc_sequence_parallel = self.use_hc_sequence_parallel and (
+-            not (os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1") or positions.shape[-1] > 128
 +        steering_state = None
 +        if (
 +            self._activation_steering_tables is not None
@@ -903,10 +1005,17 @@ index a02aa6e..7c97e6c 100644
 +                    forward_context.activation_steering_scale,
 +                    forward_context.activation_steering_vector_ids,
 +                )
-         hc_sequence_parallel = self.use_hc_sequence_parallel and (
-             not (os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1") or positions.shape[-1] > 128
++        hc_sequence_parallel = (
++            self.use_hc_sequence_parallel
++            and not activation_steering_capture_enabled()
++            and (
++                not (os.environ.get("VLLM_QWEN4_SM75_TUNING") == "1")
++                or positions.shape[-1] > 128
++            )
          )
-@@ -709,6 +737,13 @@ class Qwen4ExpModel(nn.Module):
+         if get_pp_group().is_first_rank:
+             if inputs_embeds is not None:
+@@ -709,6 +744,13 @@ class Qwen4ExpModel(nn.Module):
                      forward_context.is_padding = sp_padding_mask(
                          forward_context.is_padding, hidden_states
                      )
@@ -920,7 +1029,7 @@ index a02aa6e..7c97e6c 100644
                  hidden_states = sp_shard(hidden_states)
              # Expand only the local token rows when SP is enabled.
              hidden_states = hidden_states.repeat(1, self.config.hc_count)
-@@ -716,6 +751,13 @@ class Qwen4ExpModel(nn.Module):
+@@ -716,6 +758,13 @@ class Qwen4ExpModel(nn.Module):
              if intermediate_tensors is None:
                  raise ValueError("pipeline stage requires intermediate tensors")
              hidden_states = intermediate_tensors["hidden_states"]
@@ -934,7 +1043,7 @@ index a02aa6e..7c97e6c 100644
  
          full_num_tokens = positions.shape[-1]
          dflash_boundaries = getattr(self, "_dflash_aux_boundaries", ())
-@@ -759,6 +801,26 @@ class Qwen4ExpModel(nn.Module):
+@@ -759,6 +808,36 @@ class Qwen4ExpModel(nn.Module):
                      else None
                  ),
              )
@@ -942,22 +1051,32 @@ index a02aa6e..7c97e6c 100644
 +                steering_state is not None
 +                and self._activation_steering_tables is not None
 +            ):
-+                table = self._activation_steering_tables[layer_idx]
-+                if table is not None:
-+                    hidden_states = apply_activation_steering_projection(
-+                        hidden_states,
-+                        table,
-+                        steering_state[0],
-+                        steering_state[1],
-+                        num_streams=self.config.hc_count,
-+                    )
-+                    if block_output is not None:
-+                        block_output = apply_activation_steering_projection(
-+                            block_output,
++                if activation_steering_capture_enabled():
++                    if not hc_sequence_parallel:
++                        capture_activation_steering_residual(
++                            layer_idx,
++                            steering_state,
++                            hidden_states,
++                            num_streams=self.config.hc_count,
++                            extra=block_output,
++                        )
++                else:
++                    table = self._activation_steering_tables[layer_idx]
++                    if table is not None:
++                        hidden_states = apply_activation_steering_projection(
++                            hidden_states,
 +                            table,
 +                            steering_state[0],
 +                            steering_state[1],
++                            num_streams=self.config.hc_count,
 +                        )
++                        if block_output is not None:
++                            block_output = apply_activation_steering_projection(
++                                block_output,
++                                table,
++                                steering_state[0],
++                                steering_state[1],
++                            )
              if deepstack_input_embeds is not None and layer_idx < len(
                  deepstack_input_embeds
              ):
