@@ -122,17 +122,27 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
 | 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup>（TP2 × PP2，MTP3 + FP8 草稿） | **3 x 1M** | 3 | 4597 / 303 | 5708 / 298 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup>（TP2 × PP2，MTP3 + FP8 草稿） | **4 x 800K** | 4 | 5137 / 375 | 6010 / 367 |
+| 4 x T10 16G | _NVFP4_<sup>&#42;</sup>（TP2 × PP2，MTP3 + FP8 草稿） | **8 x 400K** | 8 | 6212 / 613 | 6535 / 217 |
 | 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
+| 4 x T10 16G | FP8（TP2 × PP2，MTP3） | **1 x 1M** | 1 | 4762 / 138 | 6682 / 135 |
+| 4 x T10 16G | FP8（TP2 × PP2，MTP3） | **2 x 560K** | 2 | 6174 / 210 | 4871 / 206 |
+| 4 x T10 16G | FP8（TP2 × PP2，MTP3） | **4 x 280K** | 4 | 4962 / 380 | 4782 / 368 |
+| 4 x T10 16G | FP8（TP2 × PP2，DFlash2 增量档） | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
+| 4 x T10 16G | FP8（TP2 × PP2，DFlash2 增量档） | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
 
-· **测试版本** · T10 使用 v0.3.5-post4。双 2080 Ti 社区实测使用 v0.3.5-post4。
+· **测试版本** · T10 的 DCP2 档使用 v0.3.5-post4；TP2 × PP2 档使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`，fast 模式启用 SM75 QSA/GDN/PCIe tuning 但不启用运行时限定为 PP1 的 HC sequence parallelism；FP8 DFlash2 增量档还叠加了 `docker/sm75/qwen4/dflash2-pp2.patch`。双 2080 Ti 社区实测使用 v0.3.5-post4。
 
-· **KV 与输入** · \* 标记的档位使用 NVFP4 KV，其余使用 FP8 KV。各档均开启图文，测速请求为纯文本。
+· **KV 与输入** · \* 标记 NVFP4 权重搭配 NVFP4 KV 的档位；NVFP4 TP2 × PP2 档的 MTP 草稿从旁边的 FP8 检查点加载，目标 KV 仍为 NVFP4。FP8 TP2 × PP2 档使用 FP8 权重和 FP8 KV；MTP 使用检查点自带的 MTP 权重，DFlash2 增量档使用 DFlash2 n=7 与 FP16 草稿 KV。其余档使用 FP8 KV，包括 NVFP4 权重的 DCP2 档。各档均开启图文，TP2 × PP2 档图像处理器限制为 50,176 像素；测速请求为纯文本。
 
-· **投机解码** · 开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写。真实任务的解码速度取决于草稿接受率。
+· **投机解码** · DCP2 档开启 DFlash2 投机解码（`n=7`），采用草稿高接受率的合成续写；TP2 × PP2 的 MTP 档采用三个草稿 token：FP8 档使用检查点自带的 MTP 权重与 21/19 划分；NVFP4 权重 + NVFP4 KV 档使用 FP8 检查点的 MTP 草稿与 22/18 划分。NVFP4 MTP 档覆盖 3 × 1M、4 × 800K、8 × 400K（八路档显存利用率 0.95 以容纳 3.2M KV tokens）；FP8 MTP 档覆盖 1 × 1M、2 × 560K、4 × 280K（四路档采用 1,024 token 分块使 tuned 峰值差保持在 3% 内）。FP8 + FP8 KV 的 DFlash2 增量档覆盖 1 × 1M、2 × 560K，并需要 PP2 运行时补丁；4 × 280K DFlash2 因 KV 准入不足未发布，NVFP4 + NVFP4 KV DFlash2 候选因 3 × 1M 容量不足及 2 × 1M 四卡显存差超过 3% 而未发布。MTP 提升了自回归解码吞吐，tuned 内核也大幅提升了预填充吞吐；分块预算为 4,096 token 时，单个 4K prompt 没有跨阶段重叠。预算为 2,048 或 1,024 token 时，同一 prompt 分为两块或四块，PP0 与 PP1 可同时处理不同的排队分块。真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。T10 每路按表头的输入和输出 token 数测试，单路采用引擎延迟。并发 prefill 统计首个请求发出到所有请求收到首 token 期间的总吞吐，decode 统计共同解码窗口内的总吞吐。
+
+· **显存均衡** · TP2 × PP2 档采用均衡的 21/19 或 22/18 解码层划分，四卡启动与峰值显存最大差均在 3% 以内（精确读数与 KV 容量见 Qwen4 profile README）。
 
 **模型卡** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 草稿](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
 
@@ -256,7 +266,7 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 
 ### 启动
 
-Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 Profile 选择镜像、KV 路线、投机解码和必要的兼容参数，同时负责 GPU/TP/PP、网络范围、健康检查、smoke 测试和服务停止。既可以交互式启动，也可以用命令行非交互式启动。
+Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 Profile 选择镜像、KV 路线、投机解码和必要的兼容参数，同时负责 GPU/DP/TP/PP、网络范围、健康检查、smoke 测试和服务停止。既可以交互式启动，也可以用命令行非交互式启动。
 
 ```bash
 ./launcher.sh
