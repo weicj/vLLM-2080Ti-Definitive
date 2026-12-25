@@ -286,7 +286,7 @@ docker_server_options() {
         "${CUSTOM_ALL_REDUCE_MODE:-}" != off &&
         "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ]] &&
      is_docker_tp4_t10_qwen_profile && ! docker_t10_220k_prefix_cache &&
-     recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" >/dev/null 2>&1; then
+     recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
   fi
   IFS=, read -r -a indices <<<"$GPU_DEVICES"
@@ -346,30 +346,31 @@ docker_server_options() {
 }
 
 docker_check_gpu_peers() {
-  local tp=${TP_SIZE:-1} pp=${PP_SIZE:-1} log_file=$1
+  local tp=${TP_SIZE:-1} pp=${PP_SIZE:-1} dp=${DP_SIZE:-1} log_file=$1
   ((tp * pp > 1)) || return 0
 
   if [[ "${NCCL_P2P_DISABLE:-0}" != 1 ]]; then
-    echo "Checking GPU peer access for TP${tp} x PP${pp}..."
+    echo "Checking GPU peer access for DP${dp} x TP${tp} x PP${pp}..."
     if timeout 180 "$VLLM_DOCKER_COMMAND" run --rm -i "${DOCKER_RUNTIME_OPTIONS[@]}" \
-        --entrypoint python3 "$VLLM_DOCKER_IMAGE" - "$tp" "$pp" >>"$log_file" 2>&1 <<'PY'
+        --entrypoint python3 "$VLLM_DOCKER_IMAGE" - "$tp" "$pp" "$dp" >>"$log_file" 2>&1 <<'PY'
 import itertools
 import sys
 
 import torch
 from vllm.distributed.device_communicators.all_reduce_utils import gpu_p2p_access_check
 
-tp, pp = map(int, sys.argv[1:])
-if torch.cuda.device_count() != tp * pp:
-    raise RuntimeError("CUDA device count does not match the TP/PP layout")
+tp, pp, dp = map(int, sys.argv[1:])
+if torch.cuda.device_count() != tp * pp * dp:
+    raise RuntimeError("CUDA device count does not match the DP/TP/PP layout")
 
 pairs = []
-for stage in range(pp):
-    first = stage * tp
-    pairs.extend(itertools.permutations(range(first, first + tp), 2))
-    if stage + 1 < pp:
-        for rank in range(first, first + tp):
-            pairs.extend(((rank, rank + tp), (rank + tp, rank)))
+for replica in range(dp):
+    for stage in range(pp):
+        first = (replica * pp + stage) * tp
+        pairs.extend(itertools.permutations(range(first, first + tp), 2))
+        if stage + 1 < pp:
+            for rank in range(first, first + tp):
+                pairs.extend(((rank, rank + tp), (rank + tp, rank)))
 
 # Reject unsupported links before vLLM fills its CUDA IPC cache for all GPUs.
 for check in (torch.cuda.can_device_access_peer, gpu_p2p_access_check):
