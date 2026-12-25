@@ -220,6 +220,10 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 在 SM75 显卡上用 vLLM 运行 Qwen3.8 Flash Next 和 DeepSeek V4.1 Flash 1017 Coder 的低比特 GGUF 权重，评估有限显存下的可用上下文和吞吐。 [Qwen3.8 Flash Next 指南](profiles/experimental/qwen38-flash-next-gguf/README.zh-CN.md) · [DeepSeek V4.1 Flash 1017 Coder 指南](profiles/experimental/deepseek-v41-flash-1017/README.zh-CN.md)
 
+### 激活引导
+
+通过 `vllm_xargs` 为 Muse-Glimmer、Qwen4Exp 和 NemoChonk 按请求选择控制向量，支持 GGUF/NPY/PT 向量加载、CUDA Graph 安全缓冲区、前缀缓存隔离，以及拒绝方向采集与拟合工具。 [激活引导指南](docs/activation-steering.zh-CN.md) · [Issue #335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335)
+
 ### Qwen4-35B-A3B 实验性功能
 
 - **MoE Top-K 与 Token Alpha**。可在 Launcher 中调整路由专家数，测试不同专家数和 Token Alpha 校准的效果。 [配置、吞吐与质量实测](docs/qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md#实验性路由专家数量)

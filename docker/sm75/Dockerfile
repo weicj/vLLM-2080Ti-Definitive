@@ -237,3 +237,26 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast'
 
 FROM muse-runtime AS default-runtime
+
+# General per-request activation steering for Muse-Glimmer and Qwen4Exp.
+# Applied after the model patches so the hunks see the final runtime sources.
+RUN --mount=type=bind,source=docker/sm75/steering,target=/steering \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /steering/activation-steering.patch; \
+    python3 -m compileall -q \
+        "$site/vllm/activation_steering.py" \
+        "$site/vllm/envs.py" \
+        "$site/vllm/forward_context.py" \
+        "$site/vllm/compilation/decorators.py" \
+        "$site/vllm/v1/core/kv_cache_utils.py" \
+        "$site/vllm/v1/engine/input_processor.py" \
+        "$site/vllm/v1/request.py" \
+        "$site/vllm/v1/worker/gpu/cudagraph_utils.py" \
+        "$site/vllm/v1/worker/gpu/input_batch.py" \
+        "$site/vllm/v1/worker/gpu/model_runner.py" \
+        "$site/vllm/v1/worker/gpu/states.py" \
+        "$site/vllm/model_executor/models/muse_glimmer.py" \
+        "$site/vllm/models/qwen4_exp/nvidia/model.py"; \
+    python3 -c 'from vllm.activation_steering import ActivationSteeringRegistry, parse_activation_steering_xargs'
