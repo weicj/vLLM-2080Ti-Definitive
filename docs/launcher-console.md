@@ -331,14 +331,14 @@ immediately in the Progress & results card.
    decode uses the shared decode
    window, with the chart bar showing the average per stream and the small
    annotation showing the aggregate.
-3. **Real tasks**: chat completions for **Code**, **Scientific computing**,
-   **Sci-Fi** and **Prose** (Chinese prose). Prompts are built from
+3. **Real tasks**: chat completions for **Scientific computing**, **Code**,
+   **English Sci-Fi** and **Chinese Novel** (Chinese prose). Prompts are built from
    realistic task context up to ~2K input tokens, output is capped at 16K
    tokens and may stop early on EOS. Requests use the selected temperature and
    ask for reasoning output (`include_reasoning=true`). Prompts require a clean
-   task-native body: raw Python source code only for the code task, LaTeX math
-   only for scientific computing, English prose only for the Sci-Fi scene, and
-   Chinese prose only for the Prose scene. The tasks are concrete and
+   task-native body: LaTeX math only for scientific computing, raw Python source
+   code only for the code task, English prose only for the English Sci-Fi scene,
+   and Chinese prose only for the Chinese Novel scene. The tasks are concrete and
    predictable for speculative decoding: an LRU cache module, an
    integration-by-parts calculation, a simple lunar maintenance robot scene, and
    a short spring-park encounter with a clear sequence of events. Each request

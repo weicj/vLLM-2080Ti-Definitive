@@ -1650,7 +1650,7 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 rows = {row["key"]: row for row in snapshot["rows"]}
                 self.assertEqual(
                     data.BENCHMARK_REAL_TASKS,
-                    ("real_code", "real_sci", "real_scifi", "real_wuxia"),
+                    ("real_sci", "real_code", "real_scifi", "real_wuxia"),
                 )
                 self.assertEqual(
                     data.BENCHMARK_ROW_KEYS,
@@ -1658,8 +1658,8 @@ class BenchmarkRunnerTests(unittest.TestCase):
                         "std_4k",
                         "std_32k",
                         "concurrent_4k",
-                        "real_code",
                         "real_sci",
+                        "real_code",
                         "real_scifi",
                         "real_wuxia",
                     ),
@@ -1669,19 +1669,19 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     list(data.BENCHMARK_ROW_KEYS),
                 )
                 self.assertIn(
-                    "code, scientific computing",
+                    "scientific computing, code",
                     data.BENCHMARK_I18N["en"]["benchmark_group_real_desc"],
                 )
                 self.assertIn(
-                    "代码、科学计算",
+                    "科学计算、代码",
                     data.BENCHMARK_I18N["zh"]["benchmark_group_real_desc"],
                 )
                 self.assertIn(
-                    "code {code}, scientific {sci}",
+                    "scientific computing {sci}, code {code}",
                     data.BENCHMARK_I18N["en"]["benchmark_report_summary_real"],
                 )
                 self.assertIn(
-                    "代码 {code}、科学计算 {sci}",
+                    "科学计算 {sci}、代码 {code}",
                     data.BENCHMARK_I18N["zh"]["benchmark_report_summary_real"],
                 )
                 for key in data.BENCHMARK_ROW_KEYS:
@@ -1770,7 +1770,9 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     "from response headers to the first token",
                 ):
                     self.assertIn(needle, report)
-                self.assertLess(report.index("Code"), report.index("Scientific computing"))
+                self.assertLess(
+                    report.index("Scientific computing"), report.index("Code")
+                )
         finally:
             server.stop()
 
@@ -5356,8 +5358,8 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("思考: 关闭", zh_text)
                 self.assertIn("温度: 0", zh_text)
                 self.assertIn("并发数: 2", zh_text)
-                self.assertIn("Sci-Fi", zh_text)
-                self.assertIn("Prose", zh_text)
+                self.assertIn("英文科幻小说", zh_text)
+                self.assertIn("中文武侠小说", zh_text)
                 app.lang = "en"
 
                 app.adjust_benchmark_concurrency(1)
@@ -5403,8 +5405,8 @@ class ConsoleAppTests(unittest.TestCase):
                     "4Kpp/4Ktg × 2 concurrent",
                     "Scientific computing",
                     "Code",
-                    "Sci-Fi",
-                    "Prose",
+                    "English Sci-Fi",
+                    "Chinese Novel",
                     "prefill",
                     "thinking",
                     "engine",
@@ -5413,8 +5415,8 @@ class ConsoleAppTests(unittest.TestCase):
                 ):
                     self.assertIn(needle, chart_text)
                 self.assertLess(
-                    chart_text.index("Code"),
                     chart_text.index("Scientific computing"),
+                    chart_text.index("Code"),
                 )
                 snapshot = app.benchmark_snapshot()
                 self.assertIsNotNone(snapshot)
@@ -5440,7 +5442,7 @@ class ConsoleAppTests(unittest.TestCase):
                     self.assertIn("mean len 4.50", real_row["note"])
                 report = data.build_benchmark_report(snapshot)
                 self.assertIn("Real-task speculative draft acceptance", report)
-                self.assertIn("code 62.5%, scientific 62.5%", report)
+                self.assertIn("scientific computing 62.5%, code 62.5%", report)
                 self.assertIn("engine ", report)
                 self.assertIn("ms/step", report)
                 completions = [
