@@ -284,8 +284,9 @@ menu below, or `./launcher.sh --console` to force the console from scripts.
 
 Press `M` in the classic menu, or run `./launcher.sh --monitor`, to open the
 read-only CLI monitor. It shows each running route's live prefill/decode
-throughput, recent speed samples, 60-second sparkline, KV/prefix cache and
-latency telemetry. Start the service with `DISABLE_LOG_STATS=0` (or
+throughput, recent completed requests reconstructed from `/metrics` counter
+deltas, 60-second sparkline, KV/prefix cache and latency telemetry. Start the
+service with `DISABLE_LOG_STATS=0` (or
 `--set DISABLE_LOG_STATS=0`) to expose live metrics.
 
 To launch Muse NVFP4 on two T10s without the interactive menu, pass the checkpoint, profile and GPU topology in one command.

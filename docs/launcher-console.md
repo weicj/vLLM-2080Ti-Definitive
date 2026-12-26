@@ -46,7 +46,7 @@ terminals. It needs at least a `72 × 18` terminal cell area.
 
 - **Mouse**: click sidebar pages, instance rows, cards, buttons, chips, list
   rows, filters and chat panes. The wheel scrolls lists, previews, monitor
-  samples, help, update logs and chat message panes. Double-click a model folder
+  request tables, help, update logs and chat message panes. Double-click a model folder
   to use it, a normal folder to enter it, or a route profile to apply it.
 - **Keyboard-only workflow**: every mouse interaction also has a keyboard route.
   `1`–`8` open the workspace pages (`Home`, `Models`, `Profiles`, `GPU`,
@@ -339,12 +339,25 @@ It has three panels with the same category-focus navigation as Settings:
 The console monitor reads `MonitorController` (the same `/metrics` and log
 fallback used by the standalone monitor) and adds mouse interaction:
 
-- Route chips, large decode/prefill numbers, status pulse, request/KV/prefix/
-  latency telemetry, 60-second prefill/decode sparklines, KV/prefix bars,
-  newest-first recent samples, and engine/log details.
+- Route chips and a large animated decode tok/s numeral, with prefill, TTFT,
+  ITL, req/s, running/waiting, KV-cache and prefix-hit telemetry beside it,
+  then session totals (requests, prompt/cached/output tokens, start time) and
+  a compact line with model, layout, mode, profile, API and PID.
+- **Recent requests**: newest-first completed requests with time, finish
+  status, prompt/cached tokens, prefill tok/s, output tokens, decode tok/s,
+  TTFT and total duration, plus a footer totals line (requests and weighted
+  prefill/decode speeds since metrics start). vLLM's Prometheus endpoint only
+  exposes aggregate counters/histograms, not per-request traces, so rows are
+  reconstructed from counter deltas between polls; requests finishing in the
+  same poll are grouped with an `xN` count and averaged values. When `/metrics`
+  is unavailable the table explains that per-request stats need that endpoint.
+- **GPU activity**: per-GPU utilization and VRAM bars, power/limit,
+  temperature, SM clock, fan/PCIe when reported, and short utilization/power
+  sparklines sampled from `nvidia-smi` while the monitor is visible.
 - `←`/`→` switch routes, `Space`/`F` freezes/resumes, `R` refreshes, mouse
-  clicks and wheel work. `↑↓`/`PgUp`/`PgDn` scroll recent samples and `C` opens
-  Chat. Freeze keeps the last sample on screen while polling pauses.
+  clicks and wheel work. `↑↓`/`PgUp`/`PgDn`, wheel and the draggable scrollbar
+  scroll recent requests; `C` opens Chat. Freeze keeps the last snapshot on
+  screen while polling and GPU sampling pause.
 - The top-right `Fullscreen` button (or `Ctrl+F`) expands Monitor to the whole
   terminal without the sidebar/header/footer; `Exit full`, `Ctrl+F`, or `Esc`
   returns to the normal workspace. Switching pages also leaves fullscreen.

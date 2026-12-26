@@ -1733,7 +1733,8 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("demo-model", monitor_lines)
                 self.assertIn("tok/s", monitor_lines)
                 self.assertIn("Prefix hit", monitor_lines)
-                self.assertIn("Recent samples", monitor_lines)
+                self.assertIn("Recent requests", monitor_lines)
+                self.assertIn("GPU activity", monitor_lines)
                 self.assertEqual(len(app.chat_slots), 2)
                 # Send concurrently in both chat windows
                 app.switch_page("chat")
@@ -1797,6 +1798,100 @@ class ConsoleAppTests(unittest.TestCase):
             if proc is not None:
                 proc.terminate()
                 proc.wait()
+
+    def test_monitor_request_panel_gpu_activity_and_scrollbar(self) -> None:
+        spec = (
+            "0:RTX 2080 Ti:11264:512:42:142:250:61:1815:1911:45:4:4,"
+            "1:RTX 2080 Ti:11264:256:88:220:250:68:1900:1911:70:4:4"
+        )
+        server = FakeVllmServer().start()
+        proc = None
+        try:
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+                os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": spec}
+            ):
+                tmp_path = Path(tmp)
+                log_dir = tmp_path / "logs"
+                log_dir.mkdir()
+                state_file = log_dir / "start-manager.state"
+                proc, _pid_file = server.install_route(log_dir, state_file, max_seqs=2)
+                app = lc.ConsoleApp(
+                    root=ROOT,
+                    log_dir=log_dir,
+                    state_file=state_file,
+                    profile_dir=tmp_path / "profiles",
+                    template_dir=tmp_path / "profiles" / "templates",
+                    ui_state_path=tmp_path / "ui.json",
+                    lang="en",
+                    snapshot=True,
+                    page="monitor",
+                )
+                app.controller.stop()
+                app.refresh_gpu_activity(force=True)
+                server.counters.update(prompt=1000.0, gen=2000.0, req=10.0)
+                app.controller.poll_once(now_mono=100.0, now_wall=time.time() - 2.0)
+                for step in range(1, 32):
+                    server.counters.update(
+                        prompt=1000.0 + step * 120.0,
+                        gen=2000.0 + step * 40.0,
+                        req=10.0 + step,
+                    )
+                    app.controller.poll_once(
+                        now_mono=100.0 + step,
+                        now_wall=time.time() - 2.0 + step * 0.1,
+                    )
+                app.refresh_views_snapshot()
+                app.tick(0.03)
+                route = app.active_route()
+                self.assertIsNotNone(route)
+                self.assertEqual(len(route.requests), 31)
+                self.assertIsNotNone(route.request_totals)
+                self.assertEqual(route.request_totals.requests, 41)
+                text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("Recent requests", text)
+                self.assertIn("Done", text)
+                self.assertIn("CACHED", text)
+                self.assertIn("GPU activity", text)
+                self.assertIn("G0 RTX 2080 Ti", text)
+                self.assertIn("42%", text)
+                self.assertIn("142/250W", text)
+                self.assertIn("61°C", text)
+                self.assertIn("88%", text)
+                # The request table scrolls by keys, wheel, and draggable scrollbar.
+                app.monitor_scroll = 0
+                app.handle_key(ui.KeyEvent("pgdn"))
+                self.assertGreater(app.monitor_scroll, 0)
+                app.monitor_scroll = 0
+                cv = app.build_canvas(118, 34)
+                wheel = next(h for h in cv.hits if h.action == ("monitor_scroll",))
+                app.last_canvas = cv
+                app.handle_mouse(ui.MouseEvent("wheel_down", wheel.x + 1, wheel.y + 1))
+                self.assertGreater(app.monitor_scroll, 0)
+                before = app.monitor_scroll
+                app.handle_mouse(ui.MouseEvent("wheel_up", wheel.x + 1, wheel.y + 1))
+                self.assertLess(app.monitor_scroll, before)
+                app.monitor_scroll = 0
+                cv = app.build_canvas(118, 34)
+                drag = next(
+                    h
+                    for h in cv.hits
+                    if isinstance(h.action, tuple)
+                    and h.action
+                    and h.action[0] == "scrollbar_drag"
+                    and h.action[1] == "monitor"
+                )
+                app.last_canvas = cv
+                app.handle_mouse(ui.MouseEvent("press", drag.x, drag.y + drag.h - 1, 0))
+                self.assertGreater(app.monitor_scroll, 0)
+                self.assertIsNotNone(app.scroll_drag)
+                app.handle_mouse(ui.MouseEvent("release", drag.x, drag.y, 0))
+                self.assertIsNone(app.scroll_drag)
+                app.close()
+        finally:
+            if proc is not None:
+                proc.terminate()
+                proc.wait()
+            server.stop()
 
     def test_fake_launch_flow_success_failure_and_stop_modal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

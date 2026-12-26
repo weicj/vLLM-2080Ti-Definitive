@@ -275,8 +275,8 @@ Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP �
 ![0.2.x launcher.sh 经典交互式主菜单](docs/assets/launcher-main-menu.png)
 
 在经典菜单按 `M`，或运行 `./launcher.sh --monitor`，可打开只读 CLI 监控台。
-它显示每条运行中路线实时的 prefill/decode 吞吐、最近几条速度、60 秒
-sparkline、KV/Prefix Cache 与延迟指标。启动服务时使用
+它显示每条运行中路线实时的 prefill/decode 吞吐、根据 `/metrics` 计数器差值
+重建的最近已完成请求、60 秒 sparkline、KV/Prefix Cache 与延迟指标。启动服务时使用
 `DISABLE_LOG_STATS=0`（或 `--set DISABLE_LOG_STATS=0`）即可暴露实时指标。
 
 启动双卡 Muse NVFP4 时，可在一条命令中传入模型路径、Profile 和 GPU 拓扑，直接非交互启动。

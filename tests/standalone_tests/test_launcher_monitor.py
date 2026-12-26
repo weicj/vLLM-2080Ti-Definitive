@@ -89,6 +89,45 @@ def synthetic_route(**overrides: object) -> lm.RouteView:
             lm.SpeedSample(now - 2, 1180.2, 118.0, 3.0, 2, 1, 41.0, 70.0),
             lm.SpeedSample(now - 3, 1100.0, 112.0, 2.8, 1, 0, 39.5, 69.0),
         ],
+        requests=[
+            lm.RequestRecord(
+                now - 0.5,
+                time.strftime("%H:%M:%S", time.localtime(now - 0.5)),
+                "stop",
+                1,
+                866,
+                128,
+                324.1,
+                3859,
+                176.4,
+                549.0,
+                22.4,
+            ),
+            lm.RequestRecord(
+                now - 1.5,
+                time.strftime("%H:%M:%S", time.localtime(now - 1.5)),
+                "length",
+                2,
+                512,
+                0,
+                410.0,
+                1024,
+                120.5,
+                300.0,
+                8.2,
+            ),
+        ],
+        request_totals=lm.RequestTotals(
+            now - 3600,
+            1042,
+            866,
+            128,
+            19296,
+            324.1,
+            176.4,
+            549.0,
+            22.4,
+        ),
     )
     for key, value in overrides.items():
         setattr(route, key, value)
@@ -283,6 +322,108 @@ class RouteStateTests(unittest.TestCase):
         self.assertAlmostEqual(view.decode, 50.0)
         self.assertTrue(view.recent)
 
+    def test_request_deltas_reconstruct_request_rows_and_totals(self):
+        route = self.make_route()
+        first_text = f"""# TYPE vllm:prompt_tokens_total counter
+vllm:prompt_tokens_total{{engine="0"}} 1000
+# TYPE vllm:generation_tokens_total counter
+vllm:generation_tokens_total{{engine="0"}} 500
+# TYPE vllm:request_success_total counter
+vllm:request_success_total{{engine="0",finished_reason="stop"}} 1
+# TYPE vllm:request_success_created gauge
+vllm:request_success_created{{engine="0",finished_reason="stop"}} 1700000000
+# TYPE vllm:prompt_tokens_cached_total counter
+vllm:prompt_tokens_cached_total{{engine="0"}} 200
+# TYPE vllm:request_prompt_tokens histogram
+vllm:request_prompt_tokens_count{{engine="0"}} 1
+vllm:request_prompt_tokens_sum{{engine="0"}} 1000
+# TYPE vllm:request_generation_tokens histogram
+vllm:request_generation_tokens_count{{engine="0"}} 1
+vllm:request_generation_tokens_sum{{engine="0"}} 500
+# TYPE vllm:request_prefill_kv_computed_tokens histogram
+vllm:request_prefill_kv_computed_tokens_count{{engine="0"}} 1
+vllm:request_prefill_kv_computed_tokens_sum{{engine="0"}} 800
+# TYPE vllm:request_prefill_time_seconds histogram
+vllm:request_prefill_time_seconds_count{{engine="0"}} 1
+vllm:request_prefill_time_seconds_sum{{engine="0"}} 0.2
+# TYPE vllm:request_decode_time_seconds histogram
+vllm:request_decode_time_seconds_count{{engine="0"}} 1
+vllm:request_decode_time_seconds_sum{{engine="0"}} 2.0
+# TYPE vllm:e2e_request_latency_seconds histogram
+vllm:e2e_request_latency_seconds_count{{engine="0"}} 1
+vllm:e2e_request_latency_seconds_sum{{engine="0"}} 2.2
+# TYPE vllm:time_to_first_token_seconds histogram
+vllm:time_to_first_token_seconds_count{{engine="0"}} 1
+vllm:time_to_first_token_seconds_sum{{engine="0"}} 0.2
+"""
+        route.apply_metrics(lm.parse_prometheus(first_text), 100.0, 1000.0)
+        view = route.view()
+        self.assertEqual(view.requests, [])
+        totals = view.request_totals
+        self.assertIsNotNone(totals)
+        self.assertEqual(totals.requests, 1)
+        self.assertEqual(totals.prompt_tokens, 1000)
+        self.assertEqual(totals.reused_tokens, 200)
+        self.assertEqual(totals.output_tokens, 500)
+        self.assertAlmostEqual(totals.prefill_tok_s, 4000.0)
+        self.assertAlmostEqual(totals.decode_tok_s, 250.0)
+
+        second_text = f"""# TYPE vllm:prompt_tokens_total counter
+vllm:prompt_tokens_total{{engine="0"}} 1300
+# TYPE vllm:generation_tokens_total counter
+vllm:generation_tokens_total{{engine="0"}} 800
+# TYPE vllm:request_success_total counter
+vllm:request_success_total{{engine="0",finished_reason="stop"}} 2
+# TYPE vllm:request_success_created gauge
+vllm:request_success_created{{engine="0",finished_reason="stop"}} 1700000000
+# TYPE vllm:prompt_tokens_cached_total counter
+vllm:prompt_tokens_cached_total{{engine="0"}} 300
+# TYPE vllm:request_prompt_tokens histogram
+vllm:request_prompt_tokens_count{{engine="0"}} 2
+vllm:request_prompt_tokens_sum{{engine="0"}} 1300
+# TYPE vllm:request_generation_tokens histogram
+vllm:request_generation_tokens_count{{engine="0"}} 2
+vllm:request_generation_tokens_sum{{engine="0"}} 800
+# TYPE vllm:request_prefill_kv_computed_tokens histogram
+vllm:request_prefill_kv_computed_tokens_count{{engine="0"}} 2
+vllm:request_prefill_kv_computed_tokens_sum{{engine="0"}} 1100
+# TYPE vllm:request_prefill_time_seconds histogram
+vllm:request_prefill_time_seconds_count{{engine="0"}} 2
+vllm:request_prefill_time_seconds_sum{{engine="0"}} 0.5
+# TYPE vllm:request_decode_time_seconds histogram
+vllm:request_decode_time_seconds_count{{engine="0"}} 2
+vllm:request_decode_time_seconds_sum{{engine="0"}} 4.0
+# TYPE vllm:e2e_request_latency_seconds histogram
+vllm:e2e_request_latency_seconds_count{{engine="0"}} 2
+vllm:e2e_request_latency_seconds_sum{{engine="0"}} 4.5
+# TYPE vllm:time_to_first_token_seconds histogram
+vllm:time_to_first_token_seconds_count{{engine="0"}} 2
+vllm:time_to_first_token_seconds_sum{{engine="0"}} 0.5
+"""
+        route.apply_metrics(lm.parse_prometheus(second_text), 101.0, 1001.0)
+        view = route.view()
+        self.assertEqual(len(view.requests), 1)
+        record = view.requests[0]
+        self.assertEqual(record.finish, "stop")
+        self.assertEqual(record.count, 1)
+        self.assertEqual(record.prompt_tokens, 300)
+        self.assertEqual(record.reused_tokens, 100)
+        self.assertEqual(record.output_tokens, 300)
+        self.assertAlmostEqual(record.prefill_tok_s, 200 / 0.3)
+        self.assertAlmostEqual(record.decode_tok_s, 150.0)
+        self.assertAlmostEqual(record.ttft_ms, 300.0)
+        self.assertAlmostEqual(record.took_s, 2.3)
+        totals = view.request_totals
+        self.assertEqual(totals.requests, 2)
+        self.assertEqual(totals.prompt_tokens, 1300)
+        self.assertEqual(totals.reused_tokens, 300)
+        self.assertEqual(totals.output_tokens, 800)
+        self.assertAlmostEqual(totals.prefill_tok_s, 1000 / 0.5)
+        self.assertAlmostEqual(totals.decode_tok_s, 200.0)
+        self.assertEqual(totals.since, 1700000000)
+        self.assertEqual(totals.ttft_ms, 250.0)
+        self.assertAlmostEqual(totals.took_s, 2.25)
+
 
 class RenderTests(unittest.TestCase):
     def render(self, routes, width=104, height=30, **kwargs):
@@ -323,13 +464,17 @@ class RenderTests(unittest.TestCase):
             "VLLM 2080 Ti",
             "LIVE MONITOR",
             "THROUGHPUT",
-            "RECENT SPEEDS",
+            "RECENT REQUESTS",
             "Qwen3.8-27B-FP8",
             "123.4",
             "1,234.5",
-            "42%",
-            "71%",
+            "42.3%",
+            "71.2%",
             "TP2xPP1",
+            "Done",
+            "Max tok x2",
+            "22.4s",
+            "SINCE",
         ):
             self.assertIn(expected, text)
         self.assertIn("LAST 60s", text)
@@ -526,7 +671,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn("Fake-Model", output)
             self.assertIn("LIVE", output)
             self.assertIn("THROUGHPUT", output)
-            self.assertIn("RECENT SPEEDS", output)
+            self.assertIn("RECENT REQUESTS", output)
             self.assertRegex(output, r"prefill [1-9][0-9,.]* tok/s")
             self.assertGreaterEqual(server.requests, 2)
 

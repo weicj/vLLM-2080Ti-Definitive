@@ -12,6 +12,58 @@ from typing import Any, Sequence
 
 import launcher_ui as ui
 import launcher_console_data as data
+from launcher_monitor import big_digits as monitor_big_digits, fmt_big_rate
+
+
+def _monitor_fit(text: str, width: int, align: str = "left") -> str:
+    if width <= 0:
+        return ""
+    clipped = ui.clip_text(text, width, ellipsis="")
+    pad = max(0, width - ui.display_width(clipped))
+    if align == "right":
+        return " " * pad + clipped
+    if align == "center":
+        left = pad // 2
+        return " " * left + clipped + " " * (pad - left)
+    return clipped + " " * pad
+
+
+def _monitor_rate(value: float | None) -> str:
+    if value is None:
+        return "-"
+    value = max(0.0, float(value))
+    if value >= 10000:
+        return f"{value / 1000:.0f}k"
+    if value >= 1000:
+        return f"{value / 1000:.1f}k"
+    if value >= 100:
+        return f"{value:.0f}"
+    return f"{value:.1f}"
+
+
+def _monitor_ttft(ms: float | None) -> str:
+    if ms is None:
+        return "-"
+    if ms >= 1000:
+        return f"{ms / 1000:.2f}s"
+    if ms >= 100:
+        return f"{ms:.0f}ms"
+    return f"{ms:.1f}ms"
+
+
+def _monitor_took(seconds: float | None) -> str:
+    if seconds is None:
+        return "-"
+    if seconds < 10:
+        return f"{seconds:.2f}s"
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    return f"{int(seconds // 60)}m{int(seconds % 60):02d}s"
+
+
+def _short_gpu_name(name: str) -> str:
+    short = name.replace("NVIDIA ", "").replace("GeForce ", "").replace("Tesla ", "")
+    return short.strip() or "GPU"
 
 
 class RenderMixin:
@@ -2407,7 +2459,7 @@ class RenderMixin:
         t = self.tr
         views = self.views()
         route = self.active_route()
-        top_h = 6 if h >= 22 else 5
+        top_h = 9 if h >= 22 else 7
         self._card(cv, x, y, w, top_h, title=t("monitor_title"), subtitle=t("monitor_subtitle"), bg=theme.panel, border=theme.edge, accent_top=True)
         ix, iy, iw, ih = cv.content_rect(x, y, w, top_h)
         if iw < 8 or ih < 1:
@@ -2459,73 +2511,12 @@ class RenderMixin:
                 cx += chip_w + 1
         else:
             cv.put_text(ix, iy, t("monitor_no_route"), fg=theme.muted, bg=theme.panel, max_width=max(4, bx - ix - 1))
-        # Row 1: large throughput numbers
-        row_y = iy + 1
         if route is not None:
-            decode = max(0.0, float(route.decode or 0.0))
-            prefill = max(0.0, float(route.prefill or 0.0))
-            xcur = ix
-            label_dec = t("decode").upper()
-            cv.put_text(xcur, row_y, f"{label_dec} ↓ ", fg=theme.muted, bg=theme.panel, bold=True)
-            xcur += ui.display_width(f"{label_dec} ↓ ")
-            xcur += cv.gradient_text(xcur, row_y, f"{decode:5.1f}", start=theme.accent, end=theme.accent2, bg=theme.panel, bold=True, t=self.t)
-            cv.put_text(xcur, row_y, " tok/s", fg=theme.muted, bg=theme.panel)
-            xcur += ui.display_width(" tok/s   ")
-            label_pre = t("prefill").upper()
-            if xcur + 18 < ix + iw:
-                cv.put_text(xcur, row_y, f"{label_pre} ↑ ", fg=theme.muted, bg=theme.panel, bold=True)
-                xcur += ui.display_width(f"{label_pre} ↑ ")
-                xcur += cv.gradient_text(xcur, row_y, f"{prefill:5.1f}", start=theme.accent2, end=theme.info, bg=theme.panel, bold=True, t=self.t)
-                cv.put_text(xcur, row_y, " tok/s", fg=theme.muted, bg=theme.panel)
-                xcur += ui.display_width(" tok/s")
-            # right status
-            status_text = t("paused") if self.monitor_frozen else t("live")
-            status_color = theme.warn if self.monitor_frozen else theme.ok
-            pulse = "●" if not self.glyphs.unicode else ("●" if int(self.t * 2.5) % 2 == 0 or self.monitor_frozen else "○")
-            right = f"{pulse} {status_text}"
-            rw = ui.display_width(right)
-            if xcur + rw + 2 < ix + iw:
-                cv.put_text(ix + iw - rw, row_y, right, fg=status_color, bg=theme.panel, bold=True, max_width=rw)
-                if len(views) > 1:
-                    extra = f"{len(views)} routes"
-                    ew = ui.display_width(extra)
-                    if ix + iw - rw - ew - 2 > xcur:
-                        cv.put_text(ix + iw - rw - ew - 1, row_y, extra, fg=theme.muted, bg=theme.panel, max_width=ew)
-            # Row 2: stats
-            row_y = iy + 2
-            stats = f"{t('req_s')} {route.req_rate:.2f}  ·  {t('running')} {route.running:.0f}  ·  {t('waiting')} {route.waiting:.0f}  ·  {t('kv_cache')} {route.kv:.0f}%  ·  {t('prefix_hit')} {route.prefix:.0f}%"
-            if route.ttft_ms is not None:
-                stats += f"  ·  {t('ttft')} {route.ttft_ms:.0f}ms"
-            if route.itl_ms is not None:
-                stats += f"  ·  {t('itl')} {route.itl_ms:.1f}ms"
-            cv.put_text(ix, row_y, ui.clip_text(stats, iw, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel, max_width=iw)
-            if ih >= 4:
-                row_y = iy + 3
-                if route.error:
-                    msg = t("monitor_metrics_error", error=route.error)
-                    color = theme.warn
-                elif route.stats_disabled:
-                    msg = t("monitor_stats_off")
-                    color = theme.warn
-                elif route.log_only:
-                    msg = t("monitor_log_fallback")
-                    color = theme.info
-                else:
-                    bits = []
-                    if route.model:
-                        bits.append(Path(route.model).name)
-                    if route.layout:
-                        bits.append(route.layout)
-                    if route.mode:
-                        bits.append(str(route.mode))
-                    if route.profile:
-                        bits.append(route.profile)
-                    msg = "  ·  ".join(bits) or t("service_ready")
-                    color = theme.muted
-                cv.put_text(ix, row_y, ui.clip_text(msg, iw, ellipsis=self.glyphs.ellipsis), fg=color, bg=theme.panel, max_width=iw)
+            self._draw_monitor_summary(cv, ix, iy + 1, iw, max(0, ih - 1), route)
         else:
             cv.put_text(ix, iy + 1, f"{self.glyphs.hollow if self.glyphs.unicode else 'o'} {t('monitor_no_route')}", fg=theme.muted, bg=theme.panel, max_width=iw)
-            cv.put_text(ix, iy + 2, ui.clip_text(t("monitor_no_route_hint"), iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=iw)
+            if ih >= 3:
+                cv.put_text(ix, iy + 2, ui.clip_text(t("monitor_no_route_hint"), iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=iw)
         body_y = y + top_h + 1
         body_h = h - top_h - 1
         if body_h < 4:
@@ -2540,174 +2531,401 @@ class RenderMixin:
                 cv.put_text(cx + 1, cy + max(1, (ch - 2) // 2) + 1, ui.clip_text(hint, cw - 2, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=cw - 2)
                 self._button(cv, cx + max(0, (cw - 14) // 2), cy + ch - 1, t("home"), ("nav", "home"), primary=True, max_width=14, bg_override=theme.panel)
             return
-        spark_h = 10 if body_h >= 20 else 8
-        self._card(cv, x, body_y, w, spark_h, title=t("monitor_history"), subtitle=t("monitor_last_60s"), bg=theme.panel, border=theme.edge)
-        sx, sy, sw, sh = cv.content_rect(x, body_y, w, spark_h)
-        history = list(route.history)
-        prefill_values = [float(point.prefill or 0.0) for point in history]
-        decode_values = [float(point.decode or 0.0) for point in history]
-        if sw >= 12 and sh >= 3:
-            label_w = min(15, max(10, sw // 5))
-            spark_w = max(4, sw - label_w)
-            label_pre = f"{t('prefill').upper()} ↑ {route.prefill:.1f}"
-            label_dec = f"{t('decode').upper()} ↓ {route.decode:.1f}"
-            if sh >= 8:
-                cv.put_text(sx, sy, ui.clip_text(label_pre, sw, ellipsis=self.glyphs.ellipsis), fg=theme.info, bg=theme.panel, bold=True, max_width=sw)
-                cv.sparkline(sx + label_w, sy + 1, prefill_values, spark_w, bg=theme.panel, glyphs=self.glyphs, start=theme.accent2, end=theme.info, t=self.t, height=2, peak=route.peak_prefill or None)
-                cv.put_text(sx, sy + 3, ui.clip_text(label_dec, sw, ellipsis=self.glyphs.ellipsis), fg=theme.accent_text, bg=theme.panel, bold=True, max_width=sw)
-                cv.sparkline(sx + label_w, sy + 4, decode_values, spark_w, bg=theme.panel, glyphs=self.glyphs, start=theme.accent, end=theme.accent2, t=self.t, height=2, peak=route.peak_decode or None)
-                kv_y = sy + 6
-                prefix_y = sy + 7
+        if w >= 84:
+            gpu_w = max(28, min(40, (w * 30) // 100))
+            req_w = w - gpu_w - 1
+            if req_w < 48:
+                self._draw_monitor_requests(cv, x, body_y, w, body_h, route)
             else:
-                cv.put_text(sx, sy, ui.clip_text(label_pre, sw, ellipsis=self.glyphs.ellipsis), fg=theme.info, bg=theme.panel, bold=True, max_width=sw)
-                cv.sparkline(sx + label_w, sy, prefill_values, spark_w, bg=theme.panel, glyphs=self.glyphs, start=theme.accent2, end=theme.info, t=self.t, height=1, peak=route.peak_prefill or None)
-                cv.put_text(sx, sy + 1, ui.clip_text(label_dec, sw, ellipsis=self.glyphs.ellipsis), fg=theme.accent_text, bg=theme.panel, bold=True, max_width=sw)
-                cv.sparkline(sx + label_w, sy + 1, decode_values, spark_w, bg=theme.panel, glyphs=self.glyphs, start=theme.accent, end=theme.accent2, t=self.t, height=1, peak=route.peak_decode or None)
-                kv_y = sy + 3
-                prefix_y = sy + 4 if sh >= 6 else sy + 3
-            if kv_y < sy + sh:
-                bar_w = max(4, min(18, sw - label_w - 8))
-                kv_label = t("kv_cache")
-                cv.put_text(sx, kv_y, ui.clip_text(kv_label, label_w, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=label_w)
-                cv.bar(sx + label_w, kv_y, bar_w, max(0.0, min(1.0, route.kv / 100.0)), bg=theme.panel, glyphs=self.glyphs, start=theme.accent, end=theme.accent2, t=self.t)
-                pct = f" {route.kv:3.0f}%"
-                cv.put_text(sx + label_w + bar_w, kv_y, pct, fg=theme.ink_soft, bg=theme.panel)
-                if prefix_y < sy + sh and prefix_y != kv_y:
-                    prefix_label = t("prefix_hit")
-                    cv.put_text(sx, prefix_y, ui.clip_text(prefix_label, label_w, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=label_w)
-                    cv.bar(sx + label_w, prefix_y, bar_w, max(0.0, min(1.0, route.prefix / 100.0)), bg=theme.panel, glyphs=self.glyphs, start=theme.info, end=theme.ok, t=self.t)
-                    cv.put_text(sx + label_w + bar_w, prefix_y, f" {route.prefix:3.0f}%", fg=theme.ink_soft, bg=theme.panel)
-                elif prefix_y < sy + sh:
-                    extra = f"  ·  {t('prefix_hit')} {route.prefix:.0f}%"
-                    ew = ui.display_width(extra)
-                    if label_w + bar_w + 6 + ew < sw:
-                        cv.put_text(sx + label_w + bar_w + 6, kv_y, extra, fg=theme.info, bg=theme.panel, max_width=ew)
-            if not history:
-                hint_y = sy + max(1, sh - 1)
-                if route.stats_disabled:
-                    msg = t("monitor_stats_off_hint")
-                elif route.error:
-                    msg = t("monitor_metrics_error", error=route.error)
-                else:
-                    msg = t("monitor_recent_empty")
-                cv.put_text(sx + label_w, hint_y, ui.clip_text(msg, spark_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=spark_w)
-        rest_y = body_y + spark_h + 1
-        rest_h = h - (rest_y - y)
-        if rest_h < 4:
-            return
-        if w >= 68:
-            recent_w = int((w * 58) // 100)
-            engine_w = w - recent_w - 1
+                self._draw_monitor_requests(cv, x, body_y, req_w, body_h, route)
+                self._draw_monitor_gpu(cv, x + req_w + 1, body_y, gpu_w, body_h, route)
+        elif w >= 64 and body_h >= 13:
+            gpu_h = min(10, max(6, body_h // 3))
+            req_h = body_h - gpu_h - 1
+            self._draw_monitor_requests(cv, x, body_y, w, req_h, route)
+            self._draw_monitor_gpu(cv, x, body_y + req_h + 1, w, gpu_h, route)
         else:
-            recent_w = w
-            engine_w = 0
-        self._draw_monitor_recent(cv, x, rest_y, recent_w, rest_h, route)
-        if engine_w >= 20:
-            self._draw_monitor_engine(cv, x + recent_w + 1, rest_y, engine_w, rest_h, route)
+            self._draw_monitor_requests(cv, x, body_y, w, body_h, route)
 
-    def _draw_monitor_recent(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any) -> None:
+    def _draw_monitor_summary(self, cv: ui.Canvas, ix: int, iy: int, iw: int, ih: int, route: Any) -> None:
         theme = self.theme
         t = self.tr
-        recent = list(route.recent)
-        self._card(cv, x, y, w, h, title=t("monitor_samples"), subtitle=f"{len(recent)}", bg=theme.panel, border=theme.edge)
-        ix, iy, iw, ih = cv.content_rect(x, y, w, h)
-        if iw < 8 or ih < 2:
+        if iw < 8 or ih < 1:
             return
-        compact = iw < 48
-        cols = [
-            ("time", 8, t("monitor_sample_time")),
-            ("pre", 6, t("monitor_sample_pre")[:5]),
-            ("dec", 6, t("monitor_sample_dec")[:5]),
-            ("tot", 6, t("monitor_sample_tot")[:5]),
-            ("req", 4, "req"),
-            ("rw", 4, "r/w"),
-            ("kv", 4, "kv"),
-            ("prefix", 4, "pfx"),
-        ]
-        if compact:
-            cols = cols[:5] + cols[5:6]
-        widths = [c[1] for c in cols]
-        total_w = sum(widths) + (len(widths) - 1)
-        if total_w > iw:
-            cols = cols[:5]
-            widths = [c[1] for c in cols]
-        header = " ".join(c[2].rjust(c[1])[: c[1]] for c in cols)
-        cv.put_text(ix, iy, ui.clip_text(header, iw), fg=theme.muted, bg=theme.panel, bold=True, max_width=iw)
-        visible_rows = max(1, ih - 1)
-        max_offset = max(0, len(recent) - visible_rows)
-        self.monitor_scroll = max(0, min(max_offset, self.monitor_scroll))
-        rows = recent[self.monitor_scroll : self.monitor_scroll + visible_rows]
-        if not rows:
-            cv.put_text(ix, iy + 1, ui.clip_text(t("monitor_recent_empty"), iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, italic=True, max_width=iw)
-        data_rows: list[list[tuple[str, str]]] = []
-        for sample in rows:
-            values: list[tuple[str, str]] = []
-            stamp = sample.label or time.strftime("%H:%M:%S", time.localtime(sample.when))
-            for key, width, _label in cols:
-                if key == "time":
-                    text, color = stamp[-width:], theme.muted
-                elif key == "pre":
-                    text, color = (f"{sample.prefill:.0f}" if sample.prefill is not None else "-"), theme.info
-                elif key == "dec":
-                    text, color = (f"{sample.decode:.1f}" if sample.decode is not None else "-"), theme.accent_text
-                elif key == "tot":
-                    total = sample.total
-                    text, color = (f"{total:.0f}" if total is not None else "-"), theme.ink_soft
-                elif key == "req":
-                    text, color = (f"{sample.req:.1f}" if sample.req is not None else "-"), theme.muted
-                elif key == "rw":
-                    text, color = f"{sample.running}/{sample.waiting}", theme.muted
-                elif key == "kv":
-                    text, color = (f"{sample.kv:.0f}" if sample.kv is not None else "-"), theme.accent_text
-                elif key == "prefix":
-                    text, color = (f"{sample.prefix:.0f}" if sample.prefix is not None else "-"), theme.info
-                else:
-                    text, color = "-", theme.muted
-                values.append((text[:width].rjust(width), color))
-            data_rows.append(values)
-        for row_idx, values in enumerate(data_rows):
+        decode = max(0.0, float(route.decode or 0.0))
+        prefill = max(0.0, float(route.prefill or 0.0))
+        big_text = fmt_big_rate(decode) if self.glyphs.unicode else None
+        big_rows = monitor_big_digits(big_text) if big_text else []
+        use_big = bool(big_rows) and ih >= 6 and iw >= 58
+        if use_big:
+            digit_w = max(ui.display_width(row) for row in big_rows)
+            for index, row in enumerate(big_rows[:4]):
+                cv.gradient_text(ix, iy + index, row, start=theme.accent, end=theme.accent2, bg=theme.panel, bold=True, t=self.t, max_width=digit_w)
+            label_x = ix + digit_w + 2
+            label_w = max(4, ix + iw - label_x)
+            cv.put_text(label_x, iy, t("decode").upper(), fg=theme.muted, bg=theme.panel, bold=True, max_width=label_w)
+            cv.put_text(label_x, iy + 1, "tok/s", fg=theme.ink_soft, bg=theme.panel, max_width=label_w)
+            cv.put_text(label_x, iy + 2, ui.clip_text(f"peak {_monitor_rate(route.peak_decode)}", label_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=label_w)
+            stats_x = ix + max(digit_w + 16, int(iw * 0.44))
+            stats_w = ix + iw - stats_x
+            if stats_w >= 22:
+                self._draw_monitor_summary_stats(cv, stats_x, iy, stats_w, 4, route)
+            summary_bottom = iy + 4
+        else:
+            line = f"{t('decode').upper()} ↓ "
             xcur = ix
-            yrow = iy + 1 + row_idx
+            cv.put_text(xcur, iy, line, fg=theme.muted, bg=theme.panel, bold=True)
+            xcur += ui.display_width(line)
+            xcur += cv.gradient_text(xcur, iy, f"{decode:.1f}", start=theme.accent, end=theme.accent2, bg=theme.panel, bold=True, t=self.t)
+            cv.put_text(xcur, iy, " tok/s", fg=theme.muted, bg=theme.panel)
+            xcur += ui.display_width(" tok/s  ")
+            if xcur + 20 < ix + iw:
+                pref_label = f"{t('prefill').upper()} ↑ "
+                cv.put_text(xcur, iy, pref_label, fg=theme.muted, bg=theme.panel, bold=True)
+                xcur += ui.display_width(pref_label)
+                xcur += cv.gradient_text(xcur, iy, f"{prefill:.1f}", start=theme.accent2, end=theme.info, bg=theme.panel, bold=True, t=self.t)
+                cv.put_text(xcur, iy, " tok/s", fg=theme.muted, bg=theme.panel)
+            if ih >= 2:
+                self._draw_monitor_summary_stats(cv, ix, iy + 1, iw, 1, route, compact=True)
+            summary_bottom = iy + min(2, ih)
+        if summary_bottom < iy + ih:
+            session_text = self._monitor_session_text(route)
+            cv.put_text(ix, summary_bottom, ui.clip_text(session_text, iw, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel, max_width=iw)
+            summary_bottom += 1
+        if summary_bottom < iy + ih:
+            meta_text, meta_color = self._monitor_meta_text(route)
+            cv.put_text(ix, summary_bottom, ui.clip_text(meta_text, iw, ellipsis=self.glyphs.ellipsis), fg=meta_color, bg=theme.panel, max_width=iw)
+
+    def _draw_monitor_summary_stats(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any, *, compact: bool = False) -> None:
+        if w < 8 or h < 1:
+            return
+        theme = self.theme
+        t = self.tr
+        status_text = t("paused") if self.monitor_frozen else t("live")
+        status_color = theme.warn if self.monitor_frozen else theme.ok
+        pulse = "●" if not self.glyphs.unicode or int(self.t * 2.5) % 2 == 0 or self.monitor_frozen else "○"
+        ttft = _monitor_ttft(route.ttft_ms)
+        itl = _monitor_ttft(route.itl_ms)
+        if compact:
+            text = (
+                f"{pulse} {status_text}  ·  {t('prefill').upper()} {route.prefill:.1f} tok/s"
+                f"  ·  {t('ttft')} {ttft}  ·  {t('itl')} {itl}"
+                f"  ·  {t('req_s')} {route.req_rate:.2f}  ·  {t('running')} {route.running:.0f}  ·  {t('waiting')} {route.waiting:.0f}"
+                f"  ·  {t('kv_cache')} {route.kv:.0f}%  ·  {t('prefix_hit')} {route.prefix:.0f}%"
+            )
+            cv.put_text(x, y, ui.clip_text(text, w, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel, max_width=w)
+            return
+        lines = [
+            (
+                f"{pulse} {status_text}  ·  {t('prefill').upper()} ↑ {route.prefill:.1f} tok/s",
+                status_color if self.monitor_frozen else theme.ink_soft,
+            ),
+            (
+                f"{t('ttft')} {ttft}  ·  {t('itl')} {itl}  ·  {t('req_s')} {route.req_rate:.2f}",
+                theme.ink_soft,
+            ),
+            (
+                f"{t('running')} {route.running:.0f}  ·  {t('waiting')} {route.waiting:.0f}  ·  {t('kv_cache')} {route.kv:.0f}%",
+                theme.muted,
+            ),
+            (
+                f"{t('prefix_hit')} {route.prefix:.0f}%  ·  peak prefill {_monitor_rate(route.peak_prefill)} tok/s",
+                theme.faint,
+            ),
+        ]
+        for index, (text, color) in enumerate(lines[:h]):
+            cv.put_text(x, y + index, ui.clip_text(text, w, ellipsis=self.glyphs.ellipsis), fg=color, bg=theme.panel, max_width=w)
+
+    def _monitor_session_text(self, route: Any) -> str:
+        t = self.tr
+        totals = getattr(route, "request_totals", None)
+        if totals is None:
+            return t("monitor_session_requests", count=f"{int(round(route.completed or 0)):,}")
+        parts = [
+            t("monitor_session_requests", count=f"{totals.requests:,}"),
+        ]
+        if totals.since is not None:
+            parts.append(t("monitor_session_since", since=time.strftime("%H:%M", time.localtime(totals.since))))
+        if totals.ttft_ms is not None:
+            parts.append(t("monitor_session_avg_ttft", value=_monitor_ttft(totals.ttft_ms)))
+        if totals.took_s is not None:
+            parts.append(t("monitor_session_avg_took", value=_monitor_took(totals.took_s)))
+        return "  ·  ".join(parts)
+
+    def _monitor_meta_text(self, route: Any) -> tuple[str, str]:
+        theme = self.theme
+        t = self.tr
+        if route.error:
+            return t("monitor_metrics_error", error=route.error), theme.warn
+        if route.stats_disabled:
+            return t("monitor_stats_off"), theme.warn
+        if route.log_only:
+            return t("monitor_log_fallback"), theme.info
+        bits: list[str] = []
+        if route.model:
+            bits.append(Path(route.model).name)
+        if route.layout:
+            bits.append(route.layout)
+        if route.mode:
+            bits.append(str(route.mode))
+        if route.profile:
+            bits.append(route.profile)
+        if route.api_root:
+            bits.append(route.api_root)
+        if route.pid:
+            bits.append(f"PID {route.pid}")
+        return "  ·  ".join(bits) or t("service_ready"), theme.muted
+
+    def _monitor_finish(self, reason: str) -> tuple[str, str]:
+        theme = self.theme
+        t = self.tr
+        normalized = (reason or "").strip().lower()
+        key = {
+            "stop": "stop",
+            "length": "length",
+            "abort": "abort",
+            "error": "error",
+            "repetition": "repetition",
+            "repeat": "repetition",
+        }.get(normalized)
+        if key:
+            label = t(f"monitor_finish_{key}")
+        else:
+            label = reason.title() if reason else t("monitor_finish_stop")
+        color = {
+            "stop": theme.ok,
+            "length": theme.ok,
+            "abort": theme.warn,
+            "error": theme.danger,
+            "repetition": theme.warn,
+            "repeat": theme.warn,
+        }.get(normalized, theme.ink_soft)
+        return label, color
+
+    def _draw_monitor_requests(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any) -> None:
+        theme = self.theme
+        t = self.tr
+        requests = list(getattr(route, "requests", []) or [])
+        totals = getattr(route, "request_totals", None)
+        count = totals.requests if totals is not None else len(requests)
+        self._card(cv, x, y, w, h, title=t("monitor_requests"), subtitle=f"{count} req", bg=theme.panel, border=theme.edge)
+        ix, iy, iw, ih = cv.content_rect(x, y, w, h)
+        if iw < 8 or ih < 1:
+            return
+        totals_row = totals is not None and ih >= 3
+        totals_text = ""
+        if totals is not None:
+            since = time.strftime("%H:%M", time.localtime(totals.since)) if totals.since is not None else "--:--"
+            totals_text = t(
+                "monitor_requests_totals",
+                since=since,
+                requests=f"{totals.requests:,}",
+                prompt=f"{totals.prompt_tokens:,}",
+                prefill=_monitor_rate(totals.prefill_tok_s),
+                reused=f"{totals.reused_tokens:,}",
+                output=f"{totals.output_tokens:,}",
+                decode=_monitor_rate(totals.decode_tok_s),
+            )
+
+        def wrap_totals(text: str, width: int) -> list[str]:
+            segments = text.split(" · ")
+            wrapped: list[str] = []
+            current = ""
+            for segment in segments:
+                candidate = segment if not current else f"{current} · {segment}"
+                if not current or ui.display_width(candidate) <= width:
+                    current = candidate
+                else:
+                    wrapped.append(current)
+                    current = segment
+            if current:
+                wrapped.append(current)
+            return wrapped
+
+        totals_rows = 0
+        if totals is not None and ih >= 3:
+            provisional = wrap_totals(totals_text, max(8, iw - 1))
+            if ih >= 5 and len(provisional) > 1:
+                totals_rows = 2
+            else:
+                totals_rows = 1
+            totals_rows = min(totals_rows, max(0, ih - 2))
+            totals_row = totals_rows > 0
+        visible_rows = max(1, ih - 1 - totals_rows)
+        needs_scroll = len(requests) > visible_rows
+        max_w = max(4, iw - (1 if needs_scroll else 0))
+        all_columns = [
+            ("time", t("monitor_req_time"), 8, "left", False),
+            ("status", t("monitor_req_status"), 9, "left", False),
+            ("prompt", t("monitor_req_prompt"), 6, "right", False),
+            ("reused", t("monitor_req_reused"), 6, "right", True),
+            ("prefill", t("monitor_req_prefill"), 7, "right", True),
+            ("output", t("monitor_req_output"), 6, "right", False),
+            ("decode", t("monitor_req_decode"), 6, "right", False),
+            ("ttft", t("monitor_req_ttft"), 6, "right", True),
+            ("took", t("monitor_req_took"), 5, "right", False),
+        ]
+        defs = {key: (key, label, width, align, optional) for key, label, width, align, optional in all_columns}
+        order = {key: index for index, (key, *_rest) in enumerate(all_columns)}
+        selected = [key for key, *_rest in all_columns if not _rest[-1]]
+        def width_of(keys: list[str]) -> int:
+            return sum(defs[key][2] for key in keys) + max(0, len(keys) - 1)
+        while len(selected) > 1 and width_of(selected) > max_w:
+            dropped = False
+            for candidate in ("status", "prompt", "took", "output", "decode", "time"):
+                if candidate in selected and len(selected) > 1:
+                    selected.remove(candidate)
+                    dropped = True
+                    break
+            if not dropped:
+                break
+        for key, *_rest in all_columns:
+            if _rest[-1] and width_of(selected + [key]) <= max_w:
+                selected.append(key)
+        selected.sort(key=lambda key: order[key])
+        columns = [defs[key] for key in selected]
+        header_parts = []
+        for _key, label, width, align, _optional in columns:
+            header_parts.append(_monitor_fit(ui.clip_text(label, width, ellipsis=""), width, align))
+        cv.put_text(ix, iy, ui.clip_text(" ".join(header_parts), max_w, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, bold=True, max_width=max_w)
+        max_offset = max(0, len(requests) - visible_rows)
+        scroll = max(0, min(max_offset, self.monitor_scroll))
+        self.monitor_scroll = scroll
+        rows = requests[scroll : scroll + visible_rows]
+        if not rows:
+            empty_key = "monitor_requests_empty_log" if (route.log_only or route.stats_disabled) else "monitor_requests_empty"
+            hint = t(empty_key)
+            cv.put_text(ix, iy + 1, ui.clip_text(hint, max_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, italic=True, max_width=max_w)
+        for row_index, record in enumerate(rows):
+            yrow = iy + 1 + row_index
             if yrow >= iy + ih:
                 break
-            for col_idx, (text, color) in enumerate(values):
-                cv.put_text(xcur, yrow, text, fg=color, bg=theme.panel, max_width=widths[col_idx])
-                xcur += widths[col_idx] + 1
+            is_newest = row_index == 0 and scroll == 0
+            row_bg = theme.panel_alt if is_newest and not self.monitor_frozen else theme.panel
+            if row_bg != theme.panel:
+                cv.fill(ix, yrow, max_w, 1, bg=row_bg)
+            finish_label, finish_color = self._monitor_finish(record.finish)
+            if record.count > 1:
+                finish_label = f"{finish_label}x{record.count}"
+            values = {
+                "time": (record.label or time.strftime("%H:%M:%S", time.localtime(record.when)), theme.accent_text if is_newest else theme.muted, is_newest),
+                "status": (finish_label, finish_color, True),
+                "prompt": (f"{record.prompt_tokens:,}", theme.ink_soft, False),
+                "reused": (f"{record.reused_tokens:,}", theme.ok_text if record.reused_tokens > 0 else theme.faint, record.reused_tokens > 0),
+                "prefill": (_monitor_rate(record.prefill_tok_s), theme.info, is_newest),
+                "output": (f"{record.output_tokens:,}", theme.ink_soft, False),
+                "decode": (_monitor_rate(record.decode_tok_s), theme.accent_text, is_newest),
+                "ttft": (_monitor_ttft(record.ttft_ms), theme.ink_soft, False),
+                "took": (_monitor_took(record.took_s), theme.ink_soft, False),
+            }
+            xcur = ix
+            for key, _label, width, align, _optional in columns:
+                text, color, bold = values.get(key, ("-", theme.muted, False))
+                cell = _monitor_fit(ui.clip_text(text, width, ellipsis=""), width, align)
+                cv.put_text(xcur, yrow, cell, fg=color, bg=row_bg, bold=bold, max_width=width)
+                xcur += width + 1
+        if totals_row and totals is not None:
+            totals_lines = wrap_totals(totals_text, max(8, max_w))
+            if len(totals_lines) > totals_rows:
+                totals_lines = totals_lines[:totals_rows]
+            totals_start = iy + ih - len(totals_lines)
+            for line_index, line in enumerate(totals_lines):
+                line_y = totals_start + line_index
+                cv.fill(ix, line_y, max_w, 1, bg=theme.panel_alt)
+                cv.put_text(ix, line_y, ui.clip_text(line, max_w, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel_alt, max_width=max_w)
         cv.add_hit(ix, iy, iw, ih, ("monitor_scroll",), wheel=True)
+        if needs_scroll:
+            self._scrollbar(cv, ix + iw - 1, iy + 1, visible_rows, total=len(requests), visible=visible_rows, top=self.monitor_scroll, bg=theme.panel, target="monitor")
 
-    def _draw_monitor_engine(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any) -> None:
+    def _draw_monitor_gpu(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any) -> None:
         theme = self.theme
         t = self.tr
-        self._card(cv, x, y, w, h, title=t("monitor_engine"), bg=theme.panel, border=theme.edge)
+        gpus = list(self.gpus)
+        subtitle = t("monitor_gpu_devices", count=len(gpus)) if gpus else ""
+        powers = [gpu.power_watts for gpu in gpus if gpu.power_watts is not None]
+        if powers:
+            subtitle += f" · {sum(powers):.0f}W"
+        self._card(cv, x, y, w, h, title=t("monitor_gpu"), subtitle=subtitle, bg=theme.panel, border=theme.edge)
         ix, iy, iw, ih = cv.content_rect(x, y, w, h)
         if iw < 6 or ih < 1:
             return
-        lines: list[tuple[str, ui.Style]] = []
-        muted = ui.Style(fg=theme.muted, bg=theme.panel)
-        normal = ui.Style(fg=theme.ink_soft, bg=theme.panel)
-        if route.model:
-            for line in ui.wrap_text(f"{t('home_target')}: {Path(route.model).name}", max(6, iw - 1))[:2]:
-                lines.append((line, normal))
-        label, color = self._route_status(route)
-        lines.append((f"{t('service_api')}: {route.api_root or '-'}", normal))
-        lines.append((f"{t('service_pid')}: {route.pid}  ·  {t('service_port')}: {route.port or '-'}", muted))
-        if route.profile:
-            lines.append((f"{t('home_profile')}: {route.profile}", muted))
-        bits = []
-        if route.mode:
-            bits.append(f"{t('label_mode')} {route.mode}")
-        if route.layout:
-            bits.append(route.layout)
-        if route.max_model_len:
-            bits.append(f"{t('label_ctx')} {route.max_model_len}")
-        if bits:
-            for line in ui.wrap_text("  ·  ".join(bits), max(6, iw - 1))[:2]:
-                lines.append((line, muted))
-        if route.log_tail:
-            for line in ui.wrap_text(f"{t('service_log_tail')}: {route.log_tail}", max(6, iw - 1))[: max(1, ih - len(lines))]:
-                lines.append((line, ui.Style(fg=theme.faint, bg=theme.panel)))
-        for idx, (text, style) in enumerate(lines[:ih]):
-            cv.put_text(ix, iy + idx, ui.clip_text(text, iw, ellipsis=self.glyphs.ellipsis), fg=style.fg, bg=theme.panel, max_width=iw)
+        if not gpus:
+            cv.put_text(ix, iy, ui.clip_text(t("monitor_gpu_empty"), iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, italic=True, max_width=iw)
+            return
+        count = len(gpus)
+        per = max(1, ih // count)
+        for index, gpu in enumerate(gpus):
+            gy = iy + index * per
+            if gy >= iy + ih:
+                break
+            has_separator = index < count - 1 and per >= 5
+            line_count = per - (1 if has_separator else 0)
+            if line_count < 1:
+                continue
+            util = max(0, min(100, int(gpu.utilization or 0)))
+            util_text = f"{util:3d}%"
+            util_color = theme.ok if util >= 85 else (theme.accent_text if util >= 40 else theme.info)
+            name = f"G{gpu.index} {_short_gpu_name(gpu.name)}"
+            name_w = max(4, iw - ui.display_width(util_text) - 5)
+            name_text = _monitor_fit(ui.clip_text(name, name_w, ellipsis=self.glyphs.ellipsis), name_w, "left")
+            cv.put_text(ix, gy, name_text, fg=theme.ink, bg=theme.panel, bold=True, max_width=name_w)
+            bar_x = ix + name_w + 1
+            bar_w = max(3, ix + iw - ui.display_width(util_text) - bar_x - 1)
+            if bar_w >= 3:
+                cv.bar(bar_x, gy, bar_w, util / 100.0, bg=theme.panel, glyphs=self.glyphs, start=theme.accent, end=theme.ok, t=self.t)
+            cv.put_text(ix + iw - ui.display_width(util_text), gy, util_text, fg=util_color, bg=theme.panel, bold=True, max_width=ui.display_width(util_text))
+            if line_count >= 2:
+                used_gb = float(gpu.memory_used or 0) / 1024.0
+                total_gb = float(gpu.memory_total or 0) / 1024.0
+                frac = max(0.0, min(1.0, used_gb / total_gb)) if total_gb > 0 else 0.0
+                pct_text = f"{frac * 100:.0f}%"
+                left = f"{t('monitor_gpu_vram')} {used_gb:.1f}/{total_gb:.1f}G"
+                left_w = min(ui.display_width(left), max(4, iw - ui.display_width(pct_text) - 4))
+                cv.put_text(ix, gy + 1, _monitor_fit(ui.clip_text(left, left_w, ellipsis=self.glyphs.ellipsis), left_w, "left"), fg=theme.ink_soft, bg=theme.panel, max_width=left_w)
+                bar_x = ix + left_w + 1
+                bar_w = max(3, ix + iw - ui.display_width(pct_text) - bar_x - 1)
+                if bar_w >= 3:
+                    cv.bar(bar_x, gy + 1, bar_w, frac, bg=theme.panel, glyphs=self.glyphs, start=theme.info, end=theme.accent2, t=self.t)
+                cv.put_text(ix + iw - ui.display_width(pct_text), gy + 1, pct_text, fg=theme.ink_soft, bg=theme.panel, max_width=ui.display_width(pct_text))
+            if line_count >= 3:
+                bits: list[str] = []
+                if gpu.power_watts is not None:
+                    if gpu.power_limit:
+                        bits.append(f"{gpu.power_watts:.0f}/{gpu.power_limit:.0f}W")
+                    else:
+                        bits.append(f"{gpu.power_watts:.0f}W")
+                if gpu.temperature is not None:
+                    bits.append(f"{gpu.temperature:.0f}°C")
+                if gpu.clock_sm:
+                    if gpu.clock_sm >= 1000:
+                        bits.append(f"{gpu.clock_sm / 1000:.1f}GHz")
+                    else:
+                        bits.append(f"{gpu.clock_sm}MHz")
+                if gpu.fan is not None and iw >= 36:
+                    bits.append(f"{t('monitor_gpu_fan')} {gpu.fan:.0f}%")
+                if gpu.pcie_gen and iw >= 42:
+                    bits.append(f"x{gpu.pcie_width or '?'}g{gpu.pcie_gen}")
+                if not bits:
+                    bits.append(f"{t('monitor_gpu_power')} -")
+                cv.put_text(ix, gy + 2, ui.clip_text(" · ".join(bits), iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=iw)
+            history = self.gpu_history.get(gpu.index, {})
+            util_hist = list(history.get("util", [])) or [float(util)]
+            power_hist = list(history.get("power", [])) or [float(gpu.power_watts or 0.0)]
+            spark_row = 3
+            if spark_row < line_count:
+                label_w = 4
+                cv.put_text(ix, gy + spark_row, "util", fg=theme.faint, bg=theme.panel, max_width=label_w)
+                cv.sparkline(ix + label_w + 1, gy + spark_row, util_hist, max(1, iw - label_w - 1), bg=theme.panel, glyphs=self.glyphs, start=theme.accent, end=theme.ok, t=self.t, height=1, peak=100.0)
+                spark_row += 1
+            if spark_row < line_count:
+                label_w = 4
+                cv.put_text(ix, gy + spark_row, "pwr", fg=theme.faint, bg=theme.panel, max_width=label_w)
+                peak_power = gpu.power_limit or max([*power_hist, 1.0])
+                cv.sparkline(ix + label_w + 1, gy + spark_row, power_hist, max(1, iw - label_w - 1), bg=theme.panel, glyphs=self.glyphs, start=theme.info, end=theme.warn, t=self.t, height=1, peak=peak_power)
+            if has_separator:
+                sep_y = gy + per - 1
+                if sep_y < iy + ih:
+                    cv.put_text(ix, sep_y, self.glyphs.h * iw, fg=theme.line, bg=theme.panel, max_width=iw)
 
     # ------------------------------------------------------------------
     # Chat

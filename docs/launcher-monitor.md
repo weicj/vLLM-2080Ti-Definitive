@@ -30,17 +30,12 @@ Schematic layout; sample values are illustrative only:
  │ LAST 60s  ▅▆▆▆▆▇▇███▅▆▆▆▇▇▇██▅▆▆▆▇▇▇██▅▆▆▆▆▇▇███▅▆ │ │ Avg req  prompt 1,000  gen 256          │
  ╰────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────╯
 
- ╭─ RECENT SPEEDS ───────────────────────────────────────────────────── newest first · 6 samples ─╮
- │   TIME         PREFILL      DECODE       TOTAL   RUN/WAIT     KV%    REQ/S   PREFIX            │
- │ ────────────────────────────────────────────────────────────────────────────────────────────── │
- │ ▸ 06:58:08     1,234.5       123.4     1,357.9        2/1     42%     3.21      71%            │
- │   06:58:07     1,180.2       118.0     1,298.2        2/1     41%     3.00      70%            │
- │   06:58:06     1,100.0       112.0     1,212.0        1/0     40%     2.80      69%            │
- │   06:58:05       980.0       105.0     1,085.0        1/0     38%     2.50      68%            │
- │   06:58:04       860.0        99.0       959.0        1/0     36%     2.20      67%            │
- │   06:58:03       720.0        90.0       810.0        1/0     34%     1.80      66%            │
+ ╭─ RECENT REQUESTS ────────────────────────────────────────────────────── newest first · 2 reqs ─╮
+ │   TIME      STATUS      PROMPT  CACHED  PREFILL  OUTPUT   DECODE    TTFT    TOOK               │
+ │ ▸ 06:58:08  Done           866     128      324   3,859      176   549ms   22.4s               │
+ │   06:58:06  Max tok x2     512       0      410   1,024      120   300ms   8.20s               │
  │                                                                                                │
- │                                                                                                │
+ │ SINCE 06:57  read 866 prompt @ 324 tok/s (128 cached)  ·  wrote 19,296 out @ 176 tok/s         │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
   q quit  ·  ↑↓/tab route  ·  space freeze  ·  r refresh  ·  ? help         read-only  ·  0.5s poll
 ```
@@ -56,8 +51,14 @@ Schematic layout; sample values are illustrative only:
 - **Engine panel**: running/waiting requests, KV-cache usage, prefix-cache hit
   rate, requests/s, completed requests, TTFT, ITL, average prompt/generation
   tokens, parallel layout, mode and log file.
-- **Recent speeds**: newest-first samples with time, prefill, decode, total,
-  run/wait, KV%, req/s and prefix hit. The newest row is highlighted and fades.
+- **Recent requests**: newest-first completed requests (or counter-delta
+  activity windows) with time, finish status, prompt/cached tokens, prefill
+  tok/s, output tokens, decode tok/s, TTFT and total duration, plus a footer
+  totals line with weighted prefill/decode speeds since metrics start.
+  vLLM's Prometheus endpoint only exposes aggregate counters/histograms, not
+  per-request traces, so rows are reconstructed from counter deltas between
+  polls; requests finishing in the same poll are grouped with an `xN` count
+  and averaged values. The log-stream fallback has no per-request rows.
 - **Service states**: connecting, live, log-stream fallback, metrics disabled,
   unreachable metrics, and an empty state when no service is running.
 

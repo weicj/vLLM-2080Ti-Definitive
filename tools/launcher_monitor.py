@@ -5,7 +5,8 @@
 The monitor discovers Launcher-managed services from their PID/state files,
 reads vLLM Prometheus counters from ``/metrics`` and tails the service logs.
 It renders a full-screen terminal dashboard with per-route prefill/decode
-throughput, recent speed samples, sparklines and engine health telemetry.
+throughput, recent completed requests reconstructed from counter deltas,
+sparklines and engine health telemetry.
 
 Only the Python standard library is used so the monitor works with either the
 project virtual environment or the system Python.
@@ -247,6 +248,7 @@ def canonical_metric(name: str) -> str:
 class MetricsData:
     counters: dict[str, float] = field(default_factory=dict)
     gauges: dict[str, float] = field(default_factory=dict)
+    request_finished: dict[str, float] = field(default_factory=dict)
     has_vllm: bool = False
 
     def counter(self, name: str) -> float | None:
@@ -295,7 +297,7 @@ def parse_prometheus(text: str) -> MetricsData:
         match = METRIC_LINE_RE.match(line)
         if not match:
             continue
-        name, _labels, value_text = match.groups()
+        name, labels, value_text = match.groups()
         try:
             value = float(value_text)
         except ValueError:
@@ -313,10 +315,18 @@ def parse_prometheus(text: str) -> MetricsData:
             if base in MAX_GAUGES:
                 previous = data.gauges.get(base)
                 data.gauges[base] = value if previous is None else max(previous, value)
+            elif base.endswith("_created"):
+                previous = data.gauges.get(base)
+                data.gauges[base] = value if previous is None else min(previous, value)
             else:
                 data.gauges[base] = data.gauges.get(base, 0.0) + value
         else:
             data.counters[base] = data.counters.get(base, 0.0) + value
+        if base == "vllm:request_success" and labels:
+            reason = re.search(r'finished_reason="([^"]*)"', labels)
+            if reason:
+                key = reason.group(1)
+                data.request_finished[key] = data.request_finished.get(key, 0.0) + value
     return data
 
 
@@ -437,6 +447,36 @@ class HistoryPoint:
     prefill: float
     decode: float
     total: float
+
+
+@dataclass(frozen=True, slots=True)
+class RequestRecord:
+    """One completed request (or a counter-delta activity window)."""
+
+    when: float
+    label: str
+    finish: str
+    count: int
+    prompt_tokens: int
+    reused_tokens: int
+    prefill_tok_s: float | None
+    output_tokens: int
+    decode_tok_s: float | None
+    ttft_ms: float | None
+    took_s: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class RequestTotals:
+    since: float | None
+    requests: int
+    prompt_tokens: int
+    reused_tokens: int
+    output_tokens: int
+    prefill_tok_s: float | None
+    decode_tok_s: float | None
+    ttft_ms: float | None
+    took_s: float | None
 
 
 def parse_log_stats_line(line: str, now_wall: float) -> SpeedSample | None:
@@ -653,6 +693,8 @@ class RouteView:
     peak_prefill: float = 0.0
     peak_decode: float = 0.0
     recent: list[SpeedSample] = field(default_factory=list)
+    requests: list[RequestRecord] = field(default_factory=list)
+    request_totals: RequestTotals | None = None
     history: list[HistoryPoint] = field(default_factory=list)
     log_only: bool = False
 
@@ -687,6 +729,11 @@ class RouteState:
         self.rate_tracker = RateTracker(window=1.0)
         self.history: deque[HistoryPoint] = deque(maxlen=90)
         self.recent: deque[SpeedSample] = deque(maxlen=48)
+        self.requests: deque[RequestRecord] = deque(maxlen=240)
+        self.request_totals: RequestTotals | None = None
+        self._prev_counters: dict[str, float] | None = None
+        self._prev_request_finished: dict[str, float] = {}
+        self._first_metrics_wall: float | None = None
         self.last_history_mono = 0.0
         self.last_recent_mono = 0.0
         self.last_log_stat_mono = 0.0
@@ -956,6 +1003,17 @@ class RouteState:
         self.avg_gen = data.hist_avg("vllm:request_generation_tokens")
         self.completed = data.counter("vllm:request_success")
 
+        prev_counters = self._prev_counters
+        if prev_counters is None:
+            self._first_metrics_wall = now_wall
+        else:
+            self._ingest_request_deltas(
+                prev_counters, self._prev_request_finished, data, now_wall
+            )
+        self._prev_counters = dict(data.counters)
+        self._prev_request_finished = dict(data.request_finished)
+        self.request_totals = self._build_request_totals(data, now_wall)
+
         if not rates:
             return
         prefill = rates.get("vllm:prompt_tokens")
@@ -978,6 +1036,335 @@ class RouteState:
             waiting,
             self.targets["kv"],
             prefix,
+        )
+
+    @staticmethod
+    def _delta_value(
+        data: MetricsData, prev: dict[str, float], key: str
+    ) -> float | None:
+        current = data.counters.get(key)
+        before = prev.get(key)
+        if current is None or before is None:
+            return None
+        delta = current - before
+        if delta < 0:
+            return None
+        return delta
+
+    @classmethod
+    def _delta_or(
+        cls,
+        data: MetricsData,
+        prev: dict[str, float],
+        *keys: str,
+    ) -> float | None:
+        fallback: float | None = None
+        for key in keys:
+            value = cls._delta_value(data, prev, key)
+            if value is None:
+                continue
+            if value > 0:
+                return value
+            if fallback is None:
+                fallback = value
+        return fallback
+
+    @staticmethod
+    def _normalize_finish_counts(
+        counts: dict[str, int], total: int
+    ) -> dict[str, int]:
+        if not counts:
+            return {"stop": max(1, total)}
+        cleaned = {key: max(1, int(value)) for key, value in counts.items() if value > 0}
+        if not cleaned:
+            return {"stop": max(1, total)}
+        current = sum(cleaned.values())
+        if current == total:
+            return cleaned
+        if current < total:
+            cleaned["stop"] = cleaned.get("stop", 0) + (total - current)
+            return cleaned
+        scaled = {
+            key: max(1, int(round(value * total / current)))
+            for key, value in cleaned.items()
+        }
+        diff = total - sum(scaled.values())
+        largest = max(scaled, key=lambda key: scaled[key])
+        while diff != 0:
+            if diff > 0:
+                scaled[largest] += diff
+                diff = 0
+            else:
+                if scaled[largest] > 1:
+                    scaled[largest] -= 1
+                    diff += 1
+                else:
+                    other = next(
+                        (key for key, value in scaled.items() if value > 1), None
+                    )
+                    if other is None:
+                        break
+                    scaled[other] -= 1
+                    diff += 1
+        return scaled
+
+    def _ingest_request_deltas(
+        self,
+        prev: dict[str, float],
+        prev_finished: dict[str, float],
+        data: MetricsData,
+        now_wall: float,
+    ) -> None:
+        success_now = data.counters.get("vllm:request_success")
+        success_prev = prev.get("vllm:request_success")
+        if success_now is not None and success_prev is not None:
+            delta = success_now - success_prev
+            if delta <= 0:
+                return
+            count = max(1, int(round(delta)))
+        else:
+            fallback = self._delta_or(
+                data,
+                prev,
+                "vllm:e2e_request_latency_seconds_count",
+                "vllm:request_prompt_tokens_count",
+                "vllm:request_generation_tokens_count",
+            )
+            if fallback is None or fallback <= 0:
+                return
+            count = max(1, int(round(fallback)))
+
+        prompt_total = (
+            self._delta_or(
+                data,
+                prev,
+                "vllm:request_prompt_tokens_sum",
+                "vllm:prompt_tokens",
+            )
+            or 0.0
+        )
+        output_total = (
+            self._delta_or(
+                data,
+                prev,
+                "vllm:request_generation_tokens_sum",
+                "vllm:generation_tokens",
+            )
+            or 0.0
+        )
+        reused_total = 0.0
+        for key in ("vllm:prompt_tokens_cached", "vllm:prefix_cache_hits"):
+            value = self._delta_value(data, prev, key)
+            if value is not None and value > reused_total:
+                reused_total = value
+        if reused_total <= 0 and prompt_total > 0:
+            computed = self._delta_value(
+                data, prev, "vllm:request_prefill_kv_computed_tokens_sum"
+            )
+            if computed is not None:
+                reused_total = max(0.0, prompt_total - computed)
+
+        ttft_total = self._delta_value(
+            data, prev, "vllm:time_to_first_token_seconds_sum"
+        )
+        prefill_time_total = self._delta_or(
+            data,
+            prev,
+            "vllm:request_prefill_time_seconds_sum",
+            "vllm:time_to_first_token_seconds_sum",
+        )
+        decode_time_total = self._delta_or(
+            data,
+            prev,
+            "vllm:request_decode_time_seconds_sum",
+            "vllm:inter_token_latency_seconds_sum",
+        )
+        duration_total = self._delta_or(
+            data,
+            prev,
+            "vllm:e2e_request_latency_seconds_sum",
+            "vllm:request_inference_time_seconds_sum",
+        )
+        if duration_total is not None:
+            queue_total = self._delta_value(
+                data, prev, "vllm:request_queue_time_seconds_sum"
+            )
+            if queue_total:
+                duration_total += queue_total
+        if not prompt_total:
+            avg_prompt = data.hist_avg("vllm:request_prompt_tokens")
+            if avg_prompt is not None:
+                prompt_total = avg_prompt * count
+        if not output_total:
+            avg_output = data.hist_avg("vllm:request_generation_tokens")
+            if avg_output is not None:
+                output_total = avg_output * count
+        if not ttft_total:
+            avg_ttft = data.hist_avg("vllm:time_to_first_token_seconds")
+            if avg_ttft is not None:
+                ttft_total = avg_ttft * count
+        if not prefill_time_total:
+            avg_prefill = data.hist_avg("vllm:request_prefill_time_seconds")
+            if avg_prefill is not None:
+                prefill_time_total = avg_prefill * count
+        if not decode_time_total:
+            avg_decode = data.hist_avg("vllm:request_decode_time_seconds")
+            if avg_decode is not None:
+                decode_time_total = avg_decode * count
+        if not duration_total:
+            avg_e2e = data.hist_avg("vllm:e2e_request_latency_seconds")
+            if avg_e2e is not None:
+                duration_total = avg_e2e * count
+
+        finish_counts: dict[str, int] = {}
+        if data.request_finished:
+            for reason, value in data.request_finished.items():
+                delta = value - prev_finished.get(reason, 0.0)
+                if delta >= 0.5:
+                    finish_counts[reason] = max(1, int(round(delta)))
+        finish_counts = self._normalize_finish_counts(finish_counts, count)
+
+        prompt_avg = prompt_total / count
+        reused_avg = min(prompt_avg, reused_total / count)
+        output_avg = output_total / count
+        read_avg = max(0.0, prompt_avg - reused_avg)
+        prefill_rate: float | None = None
+        if read_avg > 0 and prefill_time_total and prefill_time_total > 0:
+            prefill_rate = read_avg * count / prefill_time_total
+        elif prompt_avg > 0 and ttft_total and ttft_total > 0:
+            prefill_rate = prompt_avg * count / ttft_total
+        decode_rate: float | None = None
+        if output_avg > 0 and decode_time_total and decode_time_total > 0:
+            decode_rate = output_avg * count / decode_time_total
+        elif (
+            output_avg > 0
+            and duration_total
+            and duration_total > 0
+            and ttft_total is not None
+            and duration_total > ttft_total
+        ):
+            decode_rate = output_avg * count / (duration_total - ttft_total)
+        ttft_ms = ttft_total / count * 1000.0 if ttft_total is not None else None
+        took_s = duration_total / count if duration_total is not None else None
+        label = datetime.fromtimestamp(now_wall).strftime("%H:%M:%S")
+        for reason, reason_count in finish_counts.items():
+            self.requests.append(
+                RequestRecord(
+                    when=now_wall,
+                    label=label,
+                    finish=reason,
+                    count=reason_count,
+                    prompt_tokens=max(0, int(round(prompt_avg))),
+                    reused_tokens=max(0, int(round(reused_avg))),
+                    prefill_tok_s=prefill_rate,
+                    output_tokens=max(0, int(round(output_avg))),
+                    decode_tok_s=decode_rate,
+                    ttft_ms=ttft_ms,
+                    took_s=took_s,
+                )
+            )
+
+    @staticmethod
+    def _counter_or(
+        data: MetricsData, *keys: str
+    ) -> float | None:
+        for key in keys:
+            value = data.counters.get(key)
+            if value is not None:
+                return value
+        return None
+
+    def _build_request_totals(
+        self, data: MetricsData, now_wall: float
+    ) -> RequestTotals:
+        completed = data.counter("vllm:request_success")
+        if completed is not None:
+            requests = max(0, int(round(completed)))
+        else:
+            requests = sum(item.count for item in self.requests)
+        created = data.gauge("vllm:request_success_created")
+        if created is not None and created > 1_000_000_000:
+            since = created
+        else:
+            since = self._first_metrics_wall or now_wall
+        prompt_total = (
+            self._counter_or(
+                data, "vllm:request_prompt_tokens_sum", "vllm:prompt_tokens"
+            )
+            or 0.0
+        )
+        output_total = (
+            self._counter_or(
+                data,
+                "vllm:request_generation_tokens_sum",
+                "vllm:generation_tokens",
+            )
+            or 0.0
+        )
+        reused_total = 0.0
+        for key in ("vllm:prompt_tokens_cached", "vllm:prefix_cache_hits"):
+            value = self._counter_or(data, key)
+            if value is not None and value > reused_total:
+                reused_total = value
+        if reused_total <= 0 and prompt_total > 0:
+            computed = self._counter_or(
+                data, "vllm:request_prefill_kv_computed_tokens_sum"
+            )
+            if computed is not None:
+                reused_total = max(0.0, prompt_total - computed)
+        prefill_time = self._counter_or(
+            data,
+            "vllm:request_prefill_time_seconds_sum",
+            "vllm:time_to_first_token_seconds_sum",
+        )
+        decode_time = self._counter_or(
+            data,
+            "vllm:request_decode_time_seconds_sum",
+            "vllm:inter_token_latency_seconds_sum",
+        )
+        e2e_total = self._counter_or(
+            data,
+            "vllm:e2e_request_latency_seconds_sum",
+            "vllm:request_inference_time_seconds_sum",
+        )
+        ttft_total = self._counter_or(
+            data, "vllm:time_to_first_token_seconds_sum"
+        )
+        read_total = max(0.0, prompt_total - min(prompt_total, reused_total))
+        prefill_rate: float | None = None
+        if read_total > 0 and prefill_time and prefill_time > 0:
+            prefill_rate = read_total / prefill_time
+        elif prompt_total > 0 and ttft_total and ttft_total > 0:
+            prefill_rate = prompt_total / ttft_total
+        decode_rate: float | None = None
+        if output_total > 0 and decode_time and decode_time > 0:
+            decode_rate = output_total / decode_time
+        elif (
+            output_total > 0
+            and e2e_total
+            and e2e_total > 0
+            and ttft_total is not None
+            and e2e_total > ttft_total
+        ):
+            decode_rate = output_total / (e2e_total - ttft_total)
+        ttft_ms = (
+            ttft_total / requests * 1000.0
+            if ttft_total is not None and requests > 0
+            else None
+        )
+        took_s = (
+            e2e_total / requests if e2e_total is not None and requests > 0 else None
+        )
+        return RequestTotals(
+            since=since,
+            requests=requests,
+            prompt_tokens=max(0, int(round(prompt_total))),
+            reused_tokens=max(0, int(round(reused_total))),
+            output_tokens=max(0, int(round(output_total))),
+            prefill_tok_s=prefill_rate,
+            decode_tok_s=decode_rate,
+            ttft_ms=ttft_ms,
+            took_s=took_s,
         )
 
     def _record_live(
@@ -1031,6 +1418,7 @@ class RouteState:
     def view(self) -> RouteView:
         disp = self.disp
         recent = list(reversed(self.recent))
+        requests = list(reversed(self.requests))
         return RouteView(
             name=self.name,
             display_name=self.display_name,
@@ -1066,6 +1454,8 @@ class RouteState:
             peak_prefill=max(disp.get("peak_prefill", 0.0), 1e-9),
             peak_decode=max(disp.get("peak_decode", 0.0), 1e-9),
             recent=recent,
+            requests=requests,
+            request_totals=self.request_totals,
             history=list(self.history),
             log_only=self.status == "log",
         )
@@ -2379,23 +2769,24 @@ def render_engine_panel(
 
 
 def _table_columns() -> list[tuple[str, str, int, bool, bool]]:
-    """(key, label, width, right_align, optional)"""
+    """(key, label, width, right_align, optional) for completed requests."""
     return [
         ("time", "TIME", 8, False, False),
-        ("prefill", "PREFILL", 10, True, False),
-        ("decode", "DECODE", 10, True, False),
-        ("total", "TOTAL", 10, True, False),
-        ("runwait", "RUN/WAIT", 9, True, True),
-        ("kv", "KV%", 6, True, True),
-        ("req", "REQ/S", 7, True, True),
-        ("prefix", "PREFIX", 7, True, True),
+        ("status", "STATUS", 10, False, False),
+        ("prompt", "PROMPT", 6, True, False),
+        ("reused", "CACHED", 6, True, True),
+        ("prefill", "PREFILL", 7, True, True),
+        ("output", "OUTPUT", 6, True, False),
+        ("decode", "DECODE", 7, True, False),
+        ("ttft", "TTFT", 6, True, True),
+        ("took", "TOOK", 6, True, False),
     ]
 
 
 def _select_columns(inner_width: int) -> list[tuple[str, str, int, bool, bool]]:
     columns = _table_columns()
-    required = columns[:4]
-    optional = columns[4:]
+    required = [column for column in columns if not column[4]]
+    optional = [column for column in columns if column[4]]
     chosen = list(required)
     used = 2 + sum(width for _k, _l, width, _r, _o in chosen) + 2 * (len(chosen) - 1)
     for column in optional:
@@ -2403,6 +2794,7 @@ def _select_columns(inner_width: int) -> list[tuple[str, str, int, bool, bool]]:
         if used + needed <= inner_width:
             chosen.append(column)
             used += needed
+    chosen.sort(key=columns.index)
     return chosen
 
 
@@ -2425,6 +2817,106 @@ def _format_cells(
     return out
 
 
+def finish_marker(reason: str) -> tuple[str, str]:
+    normalized = reason.strip().lower()
+    if normalized == "stop":
+        return "Done", OK_TEXT
+    if normalized == "length":
+        return "Max tok", OK_TEXT
+    if normalized == "abort":
+        return "Stopped", WARN
+    if normalized == "error":
+        return "Error", DANGER
+    if normalized in {"repetition", "repeat"}:
+        return "Repeat", WARN
+    return reason.title() or "Done", INK_SOFT
+
+
+def _fmt_took(seconds: float | None) -> str:
+    if seconds is None:
+        return "—"
+    if seconds < 10:
+        return f"{seconds:.2f}s"
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    minutes = int(seconds // 60)
+    return f"{minutes}m{int(seconds % 60):02d}s"
+
+
+def _fmt_ttft(ms: float | None) -> str:
+    if ms is None:
+        return "—"
+    if ms >= 1000:
+        return f"{ms / 1000:.2f}s"
+    if ms >= 100:
+        return f"{ms:.0f}ms"
+    return f"{ms:.1f}ms"
+
+
+def render_request_totals_line(totals: RequestTotals) -> Line:
+    since = (
+        datetime.fromtimestamp(totals.since).strftime("%H:%M")
+        if totals.since is not None
+        else "--:--"
+    )
+    return cat(
+        (f"SINCE {since}  ", Style(FAINT, bold=True)),
+        ("read ", Style(MUTED)),
+        (fmt_int(totals.prompt_tokens), Style(INK, bold=True)),
+        (" prompt @ ", Style(MUTED)),
+        (fmt_rate_compact(totals.prefill_tok_s), Style(PREFILL_COLOR, bold=True)),
+        (" tok/s (", Style(MUTED)),
+        (fmt_int(totals.reused_tokens), Style(OK_TEXT, bold=True)),
+        (" cached)", Style(MUTED)),
+        ("  ·  wrote ", Style(MUTED)),
+        (fmt_int(totals.output_tokens), Style(INK, bold=True)),
+        (" out @ ", Style(MUTED)),
+        (fmt_rate_compact(totals.decode_tok_s), Style(DECODE_COLOR, bold=True)),
+        (" tok/s", Style(MUTED)),
+    )
+
+
+def _request_row_cells(
+    record: RequestRecord,
+    columns: list[tuple[str, str, int, bool, bool]],
+    *,
+    is_newest: bool,
+    glyphs: Glyphs,
+) -> list[tuple[str, str | None, bool]]:
+    status_label, status_color = finish_marker(record.finish)
+    if record.count > 1:
+        status_label = f"{status_label} x{record.count}"
+    cells: list[tuple[str, str | None, bool]] = []
+    for key, _label, _width, _align, _opt in columns:
+        if key == "time":
+            cells.append((record.label or "--:--:--", INK if is_newest else INK_SOFT, is_newest))
+        elif key == "status":
+            cells.append((status_label, status_color, True))
+        elif key == "prompt":
+            cells.append((fmt_int(record.prompt_tokens), INK_SOFT, False))
+        elif key == "reused":
+            cells.append(
+                (
+                    fmt_int(record.reused_tokens),
+                    OK_TEXT if record.reused_tokens > 0 else FAINT,
+                    record.reused_tokens > 0,
+                )
+            )
+        elif key == "prefill":
+            cells.append((fmt_rate_compact(record.prefill_tok_s), PREFILL_COLOR, is_newest))
+        elif key == "output":
+            cells.append((fmt_int(record.output_tokens), INK_SOFT, False))
+        elif key == "decode":
+            cells.append((fmt_rate_compact(record.decode_tok_s), DECODE_COLOR, is_newest))
+        elif key == "ttft":
+            cells.append((_fmt_ttft(record.ttft_ms), INK_SOFT, False))
+        elif key == "took":
+            cells.append((_fmt_took(record.took_s), INK_SOFT, False))
+        else:
+            cells.append((glyphs.dash, INK_SOFT, False))
+    return cells
+
+
 def render_recent_panel(
     width: int,
     height: int,
@@ -2438,9 +2930,11 @@ def render_recent_panel(
     inner_width = max(0, width - 4)
     inner_height = max(0, height - 2)
     columns = _select_columns(inner_width)
-    if route.status not in ("live", "log") and not route.recent:
+    requests = list(route.requests)
+    totals = route.request_totals
+    if route.status not in ("live", "log") and not requests:
         if route.status == "stats-off":
-            message = "Stats logging is disabled; no speed samples are available."
+            message = "Stats logging is disabled; per-request stats are unavailable."
         elif route.status == "unreachable":
             message = "Waiting for the metrics endpoint to recover"
         else:
@@ -2450,23 +2944,10 @@ def render_recent_panel(
         return panel(
             width,
             height,
-            "RECENT SPEEDS",
+            "RECENT REQUESTS",
             content,
             glyphs,
-            subtitle="0 samples",
-            t=t,
-        )
-    if not route.recent:
-        message = "No speed samples yet — send a request to see live speeds"
-        dots = "." * (int(t * 2.5) % 4)
-        content = [centered(txt(clip_text(message, max(8, inner_width - 4), glyphs.ellipsis) + dots, MUTED), inner_width, glyphs)]
-        return panel(
-            width,
-            height,
-            "RECENT SPEEDS",
-            content,
-            glyphs,
-            subtitle="0 samples",
+            subtitle="0 requests",
             t=t,
         )
     header_cells = [
@@ -2477,14 +2958,26 @@ def render_recent_panel(
         _format_cells(header_cells, columns, None, dim=False),
     )
     content: list[Line] = [pad_line(header, inner_width, None)]
-    if inner_height >= 4:
-        content.append([(glyphs.h * inner_width, Style(LINE))])
-        data_rows = max(1, inner_height - 2)
-    else:
-        data_rows = max(1, inner_height - 1)
-    for row_index, sample in enumerate(route.recent[:data_rows]):
+    totals_line = (
+        render_request_totals_line(totals)
+        if totals is not None and inner_height >= 3
+        else None
+    )
+    data_rows = max(0, inner_height - 1 - (1 if totals_line is not None else 0))
+    if not requests:
+        if route.log_only:
+            message = "Per-request stats need the /metrics endpoint"
+        else:
+            message = "No completed requests yet — send a request to see per-request stats"
+        hint = centered(
+            txt(clip_text(message, max(8, inner_width - 4), glyphs.ellipsis), MUTED),
+            inner_width,
+            glyphs,
+        )
+        content.append(pad_line(hint, inner_width, None))
+    for row_index, record in enumerate(requests[:data_rows]):
         is_newest = row_index == 0
-        age = max(0.0, wall_now - sample.when)
+        age = max(0.0, wall_now - record.when)
         if is_newest:
             if paused:
                 strength = 0.7
@@ -2497,24 +2990,9 @@ def render_recent_panel(
             marker_color = FAINT
         row_dim = row_index >= 6
         marker = glyphs.marker if is_newest else " "
-        cells: list[tuple[str, str | None, bool]] = []
-        for key, _label, _width, _align, _opt in columns:
-            if key == "time":
-                cells.append((sample.label or "--:--:--", INK if is_newest else INK_SOFT, is_newest))
-            elif key == "prefill":
-                cells.append((fmt_num(sample.prefill), PREFILL_COLOR, is_newest))
-            elif key == "decode":
-                cells.append((fmt_num(sample.decode), DECODE_COLOR, is_newest))
-            elif key == "total":
-                cells.append((fmt_num(sample.total), INK if is_newest else INK_SOFT, True))
-            elif key == "runwait":
-                cells.append((f"{sample.running}/{sample.waiting}", INK_SOFT, False))
-            elif key == "kv":
-                cells.append((f"{sample.kv:.0f}%" if sample.kv is not None else glyphs.dash, INK_SOFT, False))
-            elif key == "req":
-                cells.append((f"{sample.req:.2f}" if sample.req is not None else glyphs.dash, OK_TEXT, False))
-            elif key == "prefix":
-                cells.append((f"{sample.prefix:.0f}%" if sample.prefix is not None else glyphs.dash, INK_SOFT, False))
+        cells = _request_row_cells(
+            record, columns, is_newest=is_newest, glyphs=glyphs
+        )
         row = cat(
             (marker + " ", Style(marker_color, row_bg, True)),
             _format_cells(cells, columns, row_bg, dim=row_dim and not is_newest),
@@ -2524,12 +3002,16 @@ def render_recent_panel(
         else:
             row = pad_line(row, inner_width, None)
         content.append(row)
-    count = len(route.recent)
-    subtitle = f"newest first · {count} sample" + ("" if count == 1 else "s")
+    if totals_line is not None:
+        while len(content) < inner_height - 1:
+            content.append(pad_line([], inner_width, None))
+        content.append(pad_line(totals_line, inner_width, None))
+    count = len(requests)
+    subtitle = f"newest first · {count} req" + ("" if count == 1 else "s")
     return panel(
         width,
         height,
-        "RECENT SPEEDS",
+        "RECENT REQUESTS",
         content[:inner_height],
         glyphs,
         subtitle=subtitle,
@@ -2610,7 +3092,7 @@ def render_help(width: int, height: int, glyphs: Glyphs) -> list[Line]:
         key_row("q / Esc", "quit to Launcher (service keeps running)"),
         [],
         txt("DATA SOURCES", MUTED, bold=True),
-        source_row("/metrics", "vLLM Prometheus counters (live prefill, decode, KV, prefix, TTFT, ITL)"),
+        source_row("/metrics", "vLLM Prometheus counters (prefill/decode, recent requests, KV, prefix, TTFT, ITL)"),
         source_row("log", "Launcher metadata, recent speed fallback and last startup line"),
         [],
         txt("NOTES", MUTED, bold=True),
@@ -3023,7 +3505,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="launcher_monitor.py",
         description=(
             "Read-only CLI monitor for Launcher-managed vLLM services: "
-            "per-route throughput, recent speed samples and engine telemetry."
+            "per-route throughput, recent completed requests and engine telemetry."
         ),
     )
     parser.add_argument(

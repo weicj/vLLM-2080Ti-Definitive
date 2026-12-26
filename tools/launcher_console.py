@@ -262,6 +262,9 @@ class ConsoleApp(RenderMixin):
             self.system_cat = self.system_categories().index(open_alias)
         self.gpus: list[data.GpuInfo] = []
         self.selected_gpus: list[int] = []
+        self.gpu_history: dict[int, dict[str, deque[float]]] = {}
+        self.gpu_sample_error = ""
+        self._gpu_sample_at = 0.0
         self.topo_message = ""
         self.topo_recommend_summary = ""
         self.topo_gpu_focus = 0
@@ -343,6 +346,7 @@ class ConsoleApp(RenderMixin):
                 self._clamp_system()
         elif page == "monitor":
             self.monitor_scroll = 0
+            self._gpu_sample_at = 0.0
         elif page == "instances":
             self.instances_scroll = 0
             self._instance_cache_at = 0.0
@@ -744,6 +748,33 @@ class ConsoleApp(RenderMixin):
             self.selected_gpus = selected
             self.reconcile_topology(save=save)
             self.toast(self.tr("toast_gpus", count=len(self.selected_gpus)), "info")
+
+    def refresh_gpu_activity(self, *, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._gpu_sample_at < 0.8:
+            return
+        self._gpu_sample_at = now
+        try:
+            found = data.query_gpus()
+        except Exception as exc:  # noqa: BLE001 - keep monitor UI alive
+            self.gpu_sample_error = str(exc)[:120]
+            return
+        if not found:
+            self.gpu_sample_error = "nvidia-smi returned no GPUs"
+            return
+        self.gpu_sample_error = ""
+        self.gpus = found
+        present = {gpu.index for gpu in found}
+        for index in list(self.gpu_history):
+            if index not in present:
+                self.gpu_history.pop(index, None)
+        for gpu in found:
+            history = self.gpu_history.setdefault(
+                gpu.index,
+                {"util": deque(maxlen=60), "power": deque(maxlen=60)},
+            )
+            history["util"].append(float(gpu.utilization))
+            history["power"].append(float(gpu.power_watts or 0.0))
 
     def _topology_changed(self) -> None:
         self.config.save_state()
@@ -4572,7 +4603,7 @@ class ConsoleApp(RenderMixin):
                 route = self.active_route()
                 if route is not None:
                     step = 3 if key == "down" else 8
-                    self.monitor_scroll = min(max(0, len(route.recent) - 1), self.monitor_scroll + step)
+                    self.monitor_scroll = min(max(0, len(route.requests) - 1), self.monitor_scroll + step)
                 return
             if key == "esc":
                 self.focus_pane = "nav"
@@ -4725,12 +4756,10 @@ class ConsoleApp(RenderMixin):
             self.focus_pane = "content"
             self._system_move(direction * 3)
         elif name == "monitor_scroll":
-            routes = self.views()
-            length = len(routes[0].recent) if len(routes) == 1 else 0
             route = self.active_route()
             if route is not None:
-                max_offset = max(0, len(route.recent) - 3)
-                self.monitor_scroll = max(0, min(max_offset, self.monitor_scroll - direction * 3))
+                max_offset = max(0, len(route.requests) - 3)
+                self.monitor_scroll = max(0, min(max_offset, self.monitor_scroll + direction * 3))
         elif name == "help_scroll":
             self.help_scroll = max(0, self.help_scroll + direction * 3)
         elif name == "cache_list_scroll":
@@ -4800,6 +4829,8 @@ class ConsoleApp(RenderMixin):
                 slot = self.chat_slots[slot_idx]
                 slot.scroll_top = top
                 slot.auto_scroll = top >= max_top
+        elif target == "monitor":
+            self.monitor_scroll = top
 
     def _start_scrollbar_drag(self, action: tuple[Any, ...], event_y: int) -> None:
         try:
@@ -5372,6 +5403,8 @@ class ConsoleApp(RenderMixin):
             slot.ease(dt)
         self.ensure_chat_slots()
         self.refresh_views_snapshot()
+        if self.page == "monitor" and not self.monitor_frozen:
+            self.refresh_gpu_activity()
         if self.selected_route_name is None and self._frame_views:
             self.refresh_views_snapshot()
         now = time.monotonic()

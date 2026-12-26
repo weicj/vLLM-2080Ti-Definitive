@@ -54,8 +54,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "draft_short": "Draft",
         "folders_count": "{count} folders",
         "profile_active": "active",
-        "monitor_history": "Throughput history",
-        "monitor_samples": "Recent samples",
+        "monitor_history": "Throughput",
+        "monitor_samples": "Recent requests",
         "nav_profiles": "Profiles",
         "nav_topology": "GPU",
         "nav_system": "System",
@@ -265,16 +265,47 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_draft": "Draft model path",
         "field_browse": "Browse…",
         "monitor_title": "Live monitor",
-        "monitor_subtitle": "Throughput, samples and engine health",
+        "monitor_subtitle": "Decode, requests and GPU activity",
         "monitor_no_route": "No managed service is running under this log directory",
         "monitor_no_route_hint": "Start a service from Home, or press 1 to open the launch page.",
         "monitor_recent": "Recent speeds",
         "monitor_engine": "Engine",
+        "monitor_requests": "Recent requests",
+        "monitor_requests_empty": "No completed requests yet — send a request to see per-request stats.",
+        "monitor_requests_empty_log": "Per-request stats need the /metrics endpoint.",
+        "monitor_requests_totals": "Since {since} · {requests} req · {prompt} prompt @ {prefill} tok/s ({reused} cached) · {output} output @ {decode} tok/s",
+        "monitor_session_requests": "Requests {count}",
+        "monitor_session_since": "Since {since}",
+        "monitor_session_avg_ttft": "Avg TTFT {value}",
+        "monitor_session_avg_took": "Avg took {value}",
+        "monitor_req_time": "TIME",
+        "monitor_req_status": "STATUS",
+        "monitor_req_prompt": "PROMPT",
+        "monitor_req_reused": "CACHED",
+        "monitor_req_prefill": "PREFILL",
+        "monitor_req_output": "OUTPUT",
+        "monitor_req_decode": "DECODE",
+        "monitor_req_ttft": "TTFT",
+        "monitor_req_took": "TOOK",
+        "monitor_finish_stop": "Done",
+        "monitor_finish_length": "Max tok",
+        "monitor_finish_abort": "Stop",
+        "monitor_finish_error": "Error",
+        "monitor_finish_repetition": "Repeat",
+        "monitor_gpu": "GPU activity",
+        "monitor_gpu_empty": "No GPU telemetry available (nvidia-smi returned nothing).",
+        "monitor_gpu_devices": "{count} devices",
+        "monitor_gpu_vram": "VRAM",
+        "monitor_gpu_power": "PWR",
+        "monitor_gpu_temp": "TEMP",
+        "monitor_gpu_clock": "CLK",
+        "monitor_gpu_fan": "FAN",
+        "monitor_gpu_util": "UTIL",
         "monitor_route": "Route",
         "monitor_help": "Help",
         "monitor_freeze": "Freeze",
         "monitor_resume": "Resume",
-        "monitor_recent_empty": "No speed samples yet — send a request to see live throughput.",
+        "monitor_recent_empty": "No completed requests yet — send a request to see per-request stats.",
         "monitor_stats_off": "This service was started with --disable-log-stats.",
         "monitor_stats_off_hint": "Restart it with DISABLE_LOG_STATS=0 to stream live throughput.",
         "monitor_metrics_error": "Metrics endpoint unavailable: {error}",
@@ -431,8 +462,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "draft_short": "草稿",
         "folders_count": "{count} 个目录",
         "profile_active": "当前",
-        "monitor_history": "吞吐历史",
-        "monitor_samples": "最近样本",
+        "monitor_history": "吞吐",
+        "monitor_samples": "最近请求",
         "nav_profiles": "配置",
         "nav_topology": "GPU",
         "nav_system": "系统",
@@ -642,16 +673,47 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_draft": "草稿模型路径",
         "field_browse": "浏览…",
         "monitor_title": "实时监控",
-        "monitor_subtitle": "实时吞吐、样本与引擎健康状态",
+        "monitor_subtitle": "解码速度、请求统计与显卡活动",
         "monitor_no_route": "该日志目录下没有运行中的托管服务",
         "monitor_no_route_hint": "请从首页启动服务，或按 1 打开启动页。",
         "monitor_recent": "最近速度",
         "monitor_engine": "引擎",
+        "monitor_requests": "最近请求",
+        "monitor_requests_empty": "还没有已完成请求 —— 发送请求后即可看到逐请求统计。",
+        "monitor_requests_empty_log": "逐请求统计需要 /metrics 端点。",
+        "monitor_requests_totals": "自 {since} 起 · {requests} 个请求 · 输入 {prompt} @ {prefill} tok/s（复用 {reused}）· 输出 {output} @ {decode} tok/s",
+        "monitor_session_requests": "请求 {count}",
+        "monitor_session_since": "自 {since} 起",
+        "monitor_session_avg_ttft": "平均 TTFT {value}",
+        "monitor_session_avg_took": "平均耗时 {value}",
+        "monitor_req_time": "时间",
+        "monitor_req_status": "状态",
+        "monitor_req_prompt": "输入",
+        "monitor_req_reused": "复用",
+        "monitor_req_prefill": "预填",
+        "monitor_req_output": "输出",
+        "monitor_req_decode": "解码",
+        "monitor_req_ttft": "TTFT",
+        "monitor_req_took": "耗时",
+        "monitor_finish_stop": "完成",
+        "monitor_finish_length": "长度",
+        "monitor_finish_abort": "中止",
+        "monitor_finish_error": "错误",
+        "monitor_finish_repetition": "重复",
+        "monitor_gpu": "显卡活动",
+        "monitor_gpu_empty": "没有显卡遥测数据（nvidia-smi 无返回）。",
+        "monitor_gpu_devices": "{count} 块显卡",
+        "monitor_gpu_vram": "显存",
+        "monitor_gpu_power": "功耗",
+        "monitor_gpu_temp": "温度",
+        "monitor_gpu_clock": "频率",
+        "monitor_gpu_fan": "风扇",
+        "monitor_gpu_util": "利用率",
         "monitor_route": "路线",
         "monitor_help": "帮助",
         "monitor_freeze": "冻结",
         "monitor_resume": "继续",
-        "monitor_recent_empty": "还没有速度样本，发送请求后即可看到实时吞吐。",
+        "monitor_recent_empty": "还没有已完成请求 —— 发送请求后即可看到逐请求统计。",
         "monitor_stats_off": "该服务以 --disable-log-stats 启动。",
         "monitor_stats_off_hint": "请用 DISABLE_LOG_STATS=0 重新启动以获取实时吞吐。",
         "monitor_metrics_error": "指标端点不可用：{error}",
@@ -1936,6 +1998,15 @@ class GpuInfo:
     memory_used: int = 0
     memory_free: int = 0
     utilization: int = 0
+    utilization_mem: int = 0
+    power_watts: float | None = None
+    power_limit: float | None = None
+    temperature: float | None = None
+    clock_sm: int | None = None
+    clock_max: int | None = None
+    fan: float | None = None
+    pcie_gen: int | None = None
+    pcie_width: int | None = None
 
 
 def query_gpus() -> list[GpuInfo]:
@@ -1967,13 +2038,40 @@ def query_gpus() -> list[GpuInfo]:
                     utilization = int(parts[4])
                 except ValueError:
                     pass
-            gpus.append(GpuInfo(index, name, total, used, max(0, total - used), utilization))
+            extras: list[float | None] = [None] * 8
+            for offset in range(8):
+                if len(parts) > 5 + offset:
+                    try:
+                        extras[offset] = float(parts[5 + offset])
+                    except ValueError:
+                        extras[offset] = None
+            gpus.append(
+                GpuInfo(
+                    index,
+                    name,
+                    total,
+                    used,
+                    max(0, total - used),
+                    utilization,
+                    power_watts=extras[0],
+                    power_limit=extras[1],
+                    temperature=extras[2],
+                    clock_sm=int(extras[3]) if extras[3] is not None else None,
+                    clock_max=int(extras[4]) if extras[4] is not None else None,
+                    fan=extras[5],
+                    pcie_gen=int(extras[6]) if extras[6] is not None else None,
+                    pcie_width=int(extras[7]) if extras[7] is not None else None,
+                )
+            )
         return gpus
     try:
         result = subprocess.run(
             [
                 "nvidia-smi",
-                "--query-gpu=index,name,memory.total,memory.used,memory.free,utilization.gpu",
+                "--query-gpu=index,name,memory.total,memory.used,memory.free,"
+                "utilization.gpu,utilization.memory,power.draw,power.limit,"
+                "temperature.gpu,clocks.sm,clocks.max.sm,fan.speed,"
+                "pcie.link.gen.current,pcie.link.width.current",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -2008,7 +2106,48 @@ def query_gpus() -> list[GpuInfo]:
                 utilization = int(float(parts[5]))
             except ValueError:
                 pass
-        gpus.append(GpuInfo(index, parts[1], total, used, free, utilization))
+        utilization_mem = 0
+        if len(parts) >= 7:
+            try:
+                utilization_mem = int(float(parts[6]))
+            except ValueError:
+                pass
+
+        def optional_float(position: int) -> float | None:
+            if len(parts) <= position:
+                return None
+            try:
+                return float(parts[position])
+            except ValueError:
+                return None
+
+        power_watts = optional_float(7)
+        power_limit = optional_float(8)
+        temperature = optional_float(9)
+        clock_sm = optional_float(10)
+        clock_max = optional_float(11)
+        fan = optional_float(12)
+        pcie_gen = optional_float(13)
+        pcie_width = optional_float(14)
+        gpus.append(
+            GpuInfo(
+                index,
+                parts[1],
+                total,
+                used,
+                free,
+                utilization,
+                utilization_mem=utilization_mem,
+                power_watts=power_watts,
+                power_limit=power_limit,
+                temperature=temperature,
+                clock_sm=int(clock_sm) if clock_sm is not None else None,
+                clock_max=int(clock_max) if clock_max is not None else None,
+                fan=fan,
+                pcie_gen=int(pcie_gen) if pcie_gen is not None else None,
+                pcie_width=int(pcie_width) if pcie_width is not None else None,
+            )
+        )
     return gpus
 
 
