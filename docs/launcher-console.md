@@ -121,6 +121,10 @@ configuration summary (target/draft model, profile, topology, runtime).
   monitor and chat speed indicators have data. Toggle it off in Home or
   Settings → Service when you need the published benchmark route unchanged
   (`DISABLE_LOG_STATS=1`).
+- Once a service is running, the Home hero and **Service** card show the
+  allocated KV-cache token total parsed from the startup log or live metrics.
+  When available they also include the maximum concurrency at the configured
+  context, block count × block size, KV dtype and prefix-cache state.
 
 ### Models
 

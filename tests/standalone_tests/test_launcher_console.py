@@ -3466,6 +3466,66 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(slot2.chunks, 1)
             app.close()
 
+    def test_home_service_card_shows_kv_cache_allocation(self) -> None:
+        server = FakeVllmServer().start()
+        proc = None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                app = self.make_app(Path(tmp), page="home")
+                proc, _pid_file = server.install_route(
+                    app.log_dir,
+                    app.state_file,
+                    max_seqs=2,
+                )
+                app.controller.poll_once(now_mono=100.0, now_wall=time.time())
+                app.refresh_views_snapshot()
+                route = app.active_route()
+                self.assertIsNotNone(route)
+                self.assertEqual(route.kv_total, 4096)
+                text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                for needle in (
+                    "KV cache: 4,096 tokens",
+                    "KV 4,096 tok",
+                    "max 2.5x @ 16K",
+                    "591 blk × 832",
+                    "float16",
+                    "prefix on",
+                ):
+                    self.assertIn(needle, text)
+                app.lang = "zh"
+                zh_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                for needle in (
+                    "KV cache 总量：4,096 tokens",
+                    "KV 4,096 tokens",
+                    "最大并发 2.5x @ 16K",
+                    "591 块 × 832",
+                    "前缀 开",
+                ):
+                    self.assertIn(needle, zh_text)
+                for width, height in (
+                    (80, 24),
+                    (100, 30),
+                    (118, 34),
+                    (140, 40),
+                ):
+                    for lang in ("en", "zh"):
+                        app.lang = lang
+                        lines = app.snapshot_lines(width, height, "none")
+                        self.assertEqual(len(lines), height)
+                        self.assertTrue(
+                            all(
+                                ui.display_width(line) <= width
+                                for line in lines
+                            ),
+                            (width, height, lang),
+                        )
+                app.close()
+        finally:
+            if proc is not None:
+                proc.terminate()
+                proc.wait()
+            server.stop()
+
     def test_monitor_request_panel_and_scrollbar(self) -> None:
         server = FakeVllmServer().start()
         proc = None

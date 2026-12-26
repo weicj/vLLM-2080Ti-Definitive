@@ -854,7 +854,21 @@ class RenderMixin:
             cv.put_text(ix, row_y, base, fg=color, bg=theme.panel, bold=True, max_width=max(4, iw - 1))
             base_w = ui.display_width(base)
             if base_w + 4 < iw:
-                cv.put_text(ix + base_w + 3, row_y, speed, fg=theme.accent_text, bg=theme.panel, max_width=iw - base_w - 3)
+                avail = max(4, iw - base_w - 3)
+                speed_text = speed
+                kv_total = self._home_kv_total(route)
+                if kv_total > 0:
+                    candidate = f"{speed}  ·  {t('home_kv_short', tokens=_monitor_count(kv_total))}"
+                    if ui.display_width(candidate) <= avail:
+                        speed_text = candidate
+                cv.put_text(
+                    ix + base_w + 3,
+                    row_y,
+                    ui.clip_text(speed_text, avail, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text,
+                    bg=theme.panel,
+                    max_width=avail,
+                )
             cv.add_hit(ix, row_y, iw, 1, ("home_service",))
         else:
             glyph = self.glyphs.hollow if self.glyphs.unicode else "o"
@@ -1119,12 +1133,40 @@ class RenderMixin:
             if row < iy + ih:
                 cv.put_text(ix, row, ui.clip_text(f"↓ {route.decode:.1f}  ↑ {route.prefill:.1f} tok/s", iw, ellipsis=self.glyphs.ellipsis), fg=theme.accent_text, bg=theme.panel, max_width=iw)
                 row += 1
+            kv_total = self._home_kv_total(route)
+            if row < iy + ih and kv_total > 0:
+                cv.put_text(
+                    ix,
+                    row,
+                    ui.clip_text(
+                        t("home_kv_total", tokens=_monitor_count(kv_total)),
+                        iw,
+                        ellipsis=self.glyphs.ellipsis,
+                    ),
+                    fg=theme.info,
+                    bg=theme.panel,
+                    bold=True,
+                    max_width=iw,
+                )
+                row += 1
+            for detail in self._home_kv_detail_lines(route, iw - 1):
+                if row >= iy + ih:
+                    break
+                cv.put_text(
+                    ix,
+                    row,
+                    ui.clip_text(detail, iw, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.ink_soft,
+                    bg=theme.panel,
+                    max_width=iw,
+                )
+                row += 1
             if row < iy + ih and route.model:
                 cv.put_text(ix, row, ui.clip_text(route.model, iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=iw)
                 row += 1
             if row < iy + ih and route.log_tail:
                 wrapped = ui.wrap_text(route.log_tail, max(6, iw - 1))
-                for line in wrapped[: max(0, iy + ih - row)]:
+                for line in wrapped[: max(0, iy + ih - row - 1)]:
                     cv.put_text(ix, row, line, fg=theme.faint, bg=theme.panel, max_width=iw)
                     row += 1
             cv.add_hit(x + 1, iy, w - 2, max(1, row - iy), ("nav", "monitor"))
@@ -1139,6 +1181,60 @@ class RenderMixin:
             color = theme.ok if on else theme.warn
             cv.put_text(ix, toggle_y, f"{glyph} {t('home_live_metrics')}", fg=color, bg=theme.panel, max_width=iw)
             cv.add_hit(x + 1, toggle_y, w - 2, 1, ("toggle_live_metrics",))
+
+    def _home_kv_total(self, route: Any) -> int:
+        total = int(getattr(route, "kv_total", 0) or 0)
+        if total <= 0:
+            blocks = int(getattr(route, "cache_blocks", 0) or 0)
+            block_size = int(getattr(route, "cache_block_size", 0) or 0)
+            if blocks > 0 and block_size > 0:
+                total = blocks * block_size
+        return max(0, total)
+
+    def _home_kv_detail_lines(self, route: Any, width: int) -> list[str]:
+        t = self.tr
+        parts: list[str] = []
+        try:
+            concurrency = float(
+                getattr(route, "kv_cache_max_concurrency", 0.0) or 0.0
+            )
+        except (TypeError, ValueError):
+            concurrency = 0.0
+        if concurrency > 0:
+            text = t("home_kv_concurrency", value=f"{concurrency:g}")
+            context = int(getattr(route, "max_model_len", 0) or 0)
+            if context > 0:
+                text += f" @ {data.format_benchmark_token_count(context)}"
+            parts.append(text)
+        blocks = int(getattr(route, "cache_blocks", 0) or 0)
+        block_size = int(getattr(route, "cache_block_size", 0) or 0)
+        if blocks > 0 and block_size > 0:
+            parts.append(t("home_kv_blocks", blocks=blocks, size=block_size))
+        dtype = str(getattr(route, "cache_dtype", "") or "").strip()
+        if dtype:
+            parts.append(dtype)
+        if blocks > 0 or block_size > 0 or dtype:
+            state = t(
+                "monitor_cache_on"
+                if getattr(route, "prefix_caching", True)
+                else "monitor_cache_off"
+            )
+            parts.append(t("home_kv_prefix", state=state))
+        if not parts:
+            return []
+        lines: list[str] = []
+        current = ""
+        limit = max(8, width)
+        for part in parts:
+            candidate = part if not current else f"{current} · {part}"
+            if current and ui.display_width(candidate) > limit:
+                lines.append(current)
+                current = part
+            else:
+                current = candidate
+        if current:
+            lines.append(current)
+        return lines[:2]
 
     # ------------------------------------------------------------------
     # Models
