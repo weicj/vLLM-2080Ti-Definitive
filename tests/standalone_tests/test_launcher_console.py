@@ -819,6 +819,83 @@ class ConsoleDataTests(unittest.TestCase):
             args3, _ = config3.build_launch_command()
             self.assertNotIn("--dp-size", args3)
 
+    def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "launcher.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            pdir = root / "profiles"
+            (pdir / "qwen").mkdir(parents=True)
+            (pdir / "muse").mkdir(parents=True)
+            qwen_profile = pdir / "qwen" / "route.env"
+            qwen_profile.write_text(
+                "MODEL_FAMILY=qwen35\nMODEL_VARIANT=nvfp4\nQUANTIZATION=fp8\n"
+                "KV_CACHE_DTYPE=fp8\nMAX_MODEL_LEN=262144\nGPU_UTIL=0.96\n"
+                "MAX_NUM_SEQS=2\nMESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\n",
+                encoding="utf-8",
+            )
+            muse_profile = pdir / "muse" / "route.env"
+            muse_profile.write_text(
+                "MODEL_FAMILY=muse_glimmer\nMODEL_VARIANT=nvfp4\nQUANTIZATION=modelopt_mixed\n"
+                "KV_CACHE_DTYPE=fp8\nMAX_MODEL_LEN=320000\nGPU_UTIL=0.94\n"
+                "MAX_NUM_SEQS=1\nMESSAGE_TYPE=text+image\n"
+                "SPECULATIVE_METHOD=dflash\nSPECULATIVE_TOKENS=7\n",
+                encoding="utf-8",
+            )
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                "PROFILE=qwen/route.env\n"
+                "MODEL_FAMILY=qwen35\n"
+                "REASONING_PARSER=qwen3\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            qwen_args, _ = config.build_launch_command()
+            self.assertIn("REASONING_PARSER=qwen3", qwen_args)
+            info = next(p for p in config.profiles if p.relative == "muse/route.env")
+            config.apply_profile(info)
+            for mapping in (config.values, config.state_raw):
+                self.assertNotIn("REASONING_PARSER", mapping)
+            self.assertNotIn("REASONING_PARSER", config.explicit)
+            args, _ = config.build_launch_command()
+            self.assertFalse(any(arg.startswith("REASONING_PARSER=") for arg in args))
+            saved = data.parse_shell_state(state_file.read_text())
+            self.assertNotIn("REASONING_PARSER", saved)
+
+            # A state file already pointing at Muse with the old Qwen parser
+            # written by a previous launcher run is cleaned on load too.
+            state_file.write_text(
+                "launcher_state_version=2\nPROFILE=muse/route.env\n"
+                "MODEL_FAMILY=muse_glimmer\nREASONING_PARSER=qwen3\n",
+                encoding="utf-8",
+            )
+            reloaded = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertNotIn("REASONING_PARSER", reloaded.values)
+            self.assertNotIn("REASONING_PARSER", reloaded.explicit)
+            reloaded_args, _ = reloaded.build_launch_command()
+            self.assertFalse(any(arg.startswith("REASONING_PARSER=") for arg in reloaded_args))
+            self.assertTrue(data.reasoning_parser_is_stale_for_family("qwen3", "muse_glimmer"))
+            self.assertFalse(data.reasoning_parser_is_stale_for_family("muse_glimmer", "muse_glimmer"))
+            self.assertFalse(data.reasoning_parser_is_stale_for_family("off", "muse_glimmer"))
+            self.assertFalse(data.reasoning_parser_is_stale_for_family("custom_parser", "muse_glimmer"))
+
     def test_newer_launcher_options_exposed_and_forwarded(self) -> None:
         required = {
             "QWEN4_PARALLEL",
@@ -923,6 +1000,21 @@ class ConsoleDataTests(unittest.TestCase):
         long_msg.text = "<html>" + ("<div>long single-line document</div>" * 8) + "</html>"
         long_blocks = data.parse_message_blocks(long_msg, 2)
         self.assertEqual([b.kind for b in long_blocks], ["html"])
+        muse_msg = data.ChatMessage(
+            role="assistant",
+            created_at=1000.0,
+            text="to=self<|message|>muse thought<|eom|>to=user<|message|>final answer<|eot|>",
+        )
+        muse_blocks = data.parse_message_blocks(muse_msg, 3)
+        self.assertEqual([b.kind for b in muse_blocks], ["thought", "text"])
+        self.assertEqual(muse_blocks[0].content.strip(), "muse thought")
+        self.assertEqual(muse_blocks[1].content.strip(), "final answer")
+        partial_muse = data.ChatMessage(
+            role="assistant",
+            created_at=1000.0,
+            text="to=self<|message|>still thinking",
+        )
+        self.assertEqual([b.kind for b in data.parse_message_blocks(partial_muse, 4)], ["thought"])
         self.assertTrue({"m1:thought:0", blocks[4].key, blocks[5].key} <= actions)
         expanded = data.render_message(
             msg, 1, 50, theme, lang="en", expanded={b.key for b in blocks}, thought_preview_lines=2, now=1001.0
@@ -971,6 +1063,7 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(payload["model"], "demo")
             self.assertTrue(payload["stream"])
             self.assertEqual(payload["stream_options"], {"include_usage": True})
+            self.assertTrue(payload["include_reasoning"])
             self.assertTrue(payload["return_token_ids"])
             self.assertEqual(payload["messages"], [{"role": "user", "content": "hi"}])
             token_events = [e for e in events if isinstance(e.get("token_count"), int)]

@@ -3317,6 +3317,17 @@ MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
 MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
     "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
 }
+REASONING_PARSER_FAMILY_DEFAULTS: dict[str, str] = {
+    "qwen4_moe": "qwen4",
+    "qwen4": "qwen3",
+    "qwen35": "qwen3",
+    "qwen35moe": "qwen3",
+    "muse_glimmer": "muse_glimmer",
+    "nemochonk": "mistral",
+    "deepseek_v41": "deepseek_v41",
+    "inkling2": "inkling",
+}
+KNOWN_REASONING_PARSERS = frozenset(REASONING_PARSER_FAMILY_DEFAULTS.values())
 MODEL_FAMILY_LABELS: dict[str, str] = {
     "qwen4_moe": "Qwen4",
     "qwen4": "Qwen4 / Flash Next",
@@ -3354,6 +3365,25 @@ def field_supported_for_family(key: str, family: str) -> bool:
         if key.startswith(prefix):
             return family in families
     return True
+
+
+def reasoning_parser_is_stale_for_family(value: str, family: str) -> bool:
+    """Return whether a saved reasoning parser belongs to another model family.
+
+    The Launcher saves the resolved default parser (for example ``qwen3``)
+    into start-manager.state. Without this check, switching a profile to a
+    different family would keep forwarding that old parser explicitly and
+    override the new family's default (``muse_glimmer`` for Muse), leaving
+    reasoning text mixed into chat content.
+    """
+    value = (value or "").strip()
+    family = (family or "").strip().lower()
+    if not value or not family:
+        return False
+    expected = REASONING_PARSER_FAMILY_DEFAULTS.get(family)
+    if not expected:
+        return False
+    return value != expected and value in KNOWN_REASONING_PARSERS
 
 
 def unsupported_model_keys(keys: Iterable[str], family: str) -> list[str]:
@@ -3752,6 +3782,21 @@ class LauncherConfig:
             self.explicit.discard(key)
             self.base.pop(key, None)
             self.state_raw.pop(key, None)
+        self._drop_stale_reasoning_parser(family)
+
+    def _drop_stale_reasoning_parser(self, family: str) -> None:
+        # Profiles are the source of truth when they define a parser. Otherwise
+        # discard parsers resolved for another family so launcher.sh can pick
+        # the correct family default.
+        if "REASONING_PARSER" in self.base:
+            return
+        if not reasoning_parser_is_stale_for_family(
+            self.values.get("REASONING_PARSER", ""), family
+        ):
+            return
+        self.values.pop("REASONING_PARSER", None)
+        self.explicit.discard("REASONING_PARSER")
+        self.state_raw.pop("REASONING_PARSER", None)
 
     def set(self, key: str, value: str, *, explicit: bool = True) -> None:
         self.values[key] = value
@@ -3890,6 +3935,7 @@ class LauncherConfig:
             self.profile_file = ""
             self.base = {}
             self.explicit.difference_update(set(PROFILE_KEYS))
+            self._drop_stale_reasoning_parser(family)
         self.save_state()
         if self.ui_state.auto_match_profile:
             gpu_count = len(normalize_device_list(self.get("GPU_DEVICES", "")))
@@ -4076,6 +4122,12 @@ class LauncherConfig:
             if family and is_model_specific_key(key) and not field_supported_for_family(key, family):
                 continue
             value = values.get(key, "")
+            if (
+                key == "REASONING_PARSER"
+                and "REASONING_PARSER" not in self.base
+                and reasoning_parser_is_stale_for_family(value, family)
+            ):
+                continue
             if key == "DISABLE_LOG_STATS":
                 value = self.ui_effective(key)
             if value == "":
@@ -5057,6 +5109,15 @@ def stop_service_sync(
 # ---------------------------------------------------------------------------
 
 THINK_RE = re.compile(r"<think>(.*?)(?:</think>|$)", re.IGNORECASE | re.DOTALL)
+MUSE_REASONING_RE = re.compile(
+    r"to=self<\|message\|>(.*?)(?:<\|eom\|>|(?=to=[^\s<]+\<\|message\|>)|$)",
+    re.DOTALL,
+)
+MUSE_CONTENT_RE = re.compile(
+    r"to=user<\|message\|>(.*?)(?:<\|eot\|>|<\|eom\|>|(?=to=[^\s<]+\<\|message\|>)|$)",
+    re.DOTALL,
+)
+MUSE_FRAMING_RE = re.compile(r"<\|(?:start|end|message|eom|eot)\|>")
 HTML_DOC_RE = re.compile(r"^\s*<(?P<tag>!doctype|html|head|body)\b", re.IGNORECASE)
 HTML_LINE_RE = re.compile(
     r"^\s*</?(?P<tag>!doctype|html|head|body|div|span|p|a|img|br|hr|script|style|"
@@ -5218,11 +5279,37 @@ def _parse_body_pieces(body: str, msg_index: int, blocks: list[ContentBlock]) ->
     flush_text()
 
 
+def split_muse_channels(text: str) -> tuple[str, str]:
+    """Split raw MuseGlimmer ATEM channels when a server leaves them in content."""
+    if "to=self<|message|>" not in text and "to=user<|message|>" not in text:
+        return "", text
+    reasoning_parts = [
+        match.group(1).strip()
+        for match in MUSE_REASONING_RE.finditer(text)
+        if match.group(1).strip()
+    ]
+    content_parts = [
+        match.group(1).strip()
+        for match in MUSE_CONTENT_RE.finditer(text)
+        if match.group(1).strip()
+    ]
+    reasoning = "\n".join(reasoning_parts)
+    if content_parts:
+        return reasoning, "\n".join(content_parts)
+    cleaned = MUSE_REASONING_RE.sub("", text)
+    cleaned = MUSE_CONTENT_RE.sub("", cleaned)
+    cleaned = MUSE_FRAMING_RE.sub("", cleaned).strip()
+    return reasoning, cleaned
+
+
 def parse_message_blocks(message: ChatMessage, msg_index: int) -> list[ContentBlock]:
     blocks: list[ContentBlock] = []
+    body = message.text
+    muse_reasoning, body = split_muse_channels(body)
     if message.reasoning.strip():
         _add_block(blocks, msg_index, "thought", message.reasoning)
-    body = message.text
+    if muse_reasoning.strip():
+        _add_block(blocks, msg_index, "thought", muse_reasoning)
     pos = 0
     for match in THINK_RE.finditer(body):
         before = body[pos : match.start()]
@@ -5654,6 +5741,7 @@ def start_chat_stream(
         "stream": True,
         "temperature": temperature,
         "stream_options": {"include_usage": True},
+        "include_reasoning": True,
         # vLLM extension: each streamed choice carries token_ids for the
         # tokens in that delta, so speculative multi-token chunks are counted
         # accurately in the per-window decode speed instead of as one token.
