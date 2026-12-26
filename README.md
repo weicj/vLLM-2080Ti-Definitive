@@ -229,6 +229,7 @@ These profiles test how much context and throughput fit on SM75 GPUs when servin
 - **MoE Top-K and Token Alpha**. The Launcher lets you test different routed expert counts and optional Token Alpha calibration. [Profiles, throughput and quality results](docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-routed-expert-count)
 - **Loop mode** runs the same Qwen4 weights for three passes. The experiment measures whether this improves output quality and what it costs in throughput and KV memory. [Loop profiles and results](profiles/experimental/qwen4-35b-a3b-loop/README.md)
 - **DCP1** disables decode context sharding on four T10s to measure the trade-off between decode speed and context capacity compared with DCP2. [DCP1 profiles and results](profiles/experimental/qwen4-35b-a3b-dcp1/README.md)
+- **DSpine2** adds Tencent's Qwen4-35B-A3B-DSpine2-b8 draft model to the four-T10 FP8 route. On the same benchmark it accepted more Python and Chinese prose tokens per step than DFlash2, but its decode throughput remained below DFlash2; it is experimental. [DSpine2 profiles and comparison](profiles/experimental/qwen4-35b-a3b-dspine2/README.md)
 
 ## 🚀 Build And Launch
 

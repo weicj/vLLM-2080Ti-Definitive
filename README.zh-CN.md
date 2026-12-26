@@ -225,6 +225,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 - **MoE Top-K 与 Token Alpha**。可在 Launcher 中调整路由专家数，测试不同专家数和 Token Alpha 校准的效果。 [配置、吞吐与质量实测](docs/qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md#实验性路由专家数量)
 - **循环模式**用同一套 Qwen4 权重执行三轮前向，评估输出质量是否改善，以及对吞吐和 KV 显存占用的影响。 [循环配置与实测](profiles/experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
 - **DCP1** 在四张 T10 上停用解码上下文分片，对照 DCP2，评估解码速度与上下文容量的取舍。 [DCP1 配置与实测](profiles/experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
+- **DSpine2** 为四张 T10 的 FP8 路线加入 Tencent Qwen4-35B-A3B-DSpine2-b8 草稿模型。同一基准下，Python 与中文散文的每步接受长度高于 DFlash2，但 decode 吞吐仍低于 DFlash2，属于实验性支持。 [DSpine2 配置与对比](profiles/experimental/qwen4-35b-a3b-dspine2/README.zh-CN.md)
 
 ## 🚀 构建与启动
 

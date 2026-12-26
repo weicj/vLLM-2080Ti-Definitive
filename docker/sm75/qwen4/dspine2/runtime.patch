@@ -1,0 +1,62 @@
+--- a/vllm/transformers_utils/configs/eagle.py
++++ b/vllm/transformers_utils/configs/eagle.py
+@@ -70,7 +70,7 @@
+                 arch
+                 if arch.startswith("DFlash")
+                 or arch.endswith("DFlash")
+-                or arch == "LiLiCorrDraftModel"
++                or arch in ("LiLiCorrDraftModel", "Qwen4DSpine2DraftModel")
+                 else f"DFlash{arch}"
+                 for arch in self.model.architectures
+             ]
+--- a/vllm/model_executor/models/registry.py
++++ b/vllm/model_executor/models/registry.py
+@@ -697,6 +697,7 @@
+     "EagleMiniCPMForCausalLM": ("minicpm_eagle", "EagleMiniCPMForCausalLM"),
+     "DFlashDraftModel": ("qwen3_dflash", "DFlashQwen3ForCausalLM"),
+     "LiLiCorrDraftModel": ("lilicorr", "LiLiCorrForCausalLM"),
++    "Qwen4DSpine2DraftModel": ("qwen4_dspine2", "Qwen4DSpine2DraftModel"),
+     "DFlash2DraftModel": ("qwen3_dflash2", "DFlash2Qwen3ForCausalLM"),
+     "DFlash2BeamDraftModel": ("vllm.models.beam", "DFlash2BeamForCausalLM"),
+     "DFlash2RicursiveDraftModel": (
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -1172,4 +1172,9 @@
+         # vLLM has already converted the checkpoint ids to those layer indices.
+         expected_layers = (20, 24, 28, 32, 36) if next_mix else (6, 16, 26, 36, 46)
++        if next_mix:
++            from .dspine2.config import AUX_LAYERS
++
++            if layers == AUX_LAYERS:
++                expected_layers = AUX_LAYERS
+         if layers != expected_layers:
+             raise ValueError(f"Unexpected DFlash2 layer boundaries: {layers}")
+--- a/vllm/model_executor/models/config.py
++++ b/vllm/model_executor/models/config.py
+@@ -1426,11 +1426,24 @@
+                 and draft.architectures == ["DFlash2DraftModel"]
+                 and spec_config.num_speculative_tokens <= 7
+             )
+-            if not (supports_flash_next_dflash2 or supports_qwen4_dflash2):
++            supports_qwen4_dspine2 = (
++                current_platform.is_cuda()
++                and current_platform.get_device_capability() == (7, 5)
++                and model_config.architecture == "Qwen4MoeForConditionalGeneration"
++                and model_config.quantization == "fp8"
++                and spec_config.method == "dflash"
++                and draft is not None
++                and draft.architectures == ["Qwen4DSpine2DraftModel"]
++            )
++            if not (
++                supports_flash_next_dflash2
++                or supports_qwen4_dflash2
++                or supports_qwen4_dspine2
++            ):
+                 raise NotImplementedError(
+                     "Qwen4Exp speculative decoding requires native MTP, a linear "
+-                    "n-gram proposer, or a supported DFlash2 route"
++                    "n-gram proposer, or a supported DFlash2 or DSpine2 route"
+                 )
+ 
+ 
+ class Qwen4ExpForCausalLMConfig(Qwen4ExpForConditionalGenerationConfig):

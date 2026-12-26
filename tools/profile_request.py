@@ -155,16 +155,18 @@ def stream_request(
                 if obj.get("usage"):
                     usage = obj.get("usage")
                 choice = (obj.get("choices") or [{}])[0]
+                token_ids = choice.get("token_ids")
+                if isinstance(token_ids, list) and token_ids:
+                    received = time.perf_counter()
+                    if first_token_batch_size == 0:
+                        first_token_batch_size = len(token_ids)
+                    if first is None:
+                        first = received
+                    completion_token_ids.extend(token_ids)
+                    last_token = received
+                    if record_token_events:
+                        events.append((received, len(token_ids)))
                 if endpoint == "completions":
-                    token_ids = choice.get("token_ids")
-                    if isinstance(token_ids, list):
-                        if token_ids and first_token_batch_size == 0:
-                            first_token_batch_size = len(token_ids)
-                        completion_token_ids.extend(token_ids)
-                        if token_ids:
-                            last_token = time.perf_counter()
-                            if record_token_events:
-                                events.append((last_token, len(token_ids)))
                     text = choice.get("text")
                 else:
                     delta = choice.get("delta") or {}

@@ -15,3 +15,4 @@
 - [Qwen4 35B-A3B DCP1](../experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
 - [Qwen4 35B-A3B 循环](../experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
 - [Qwen3.8 Flash Next GGUF](../experimental/qwen38-flash-next-gguf/README.zh-CN.md)
+- [Qwen4 35B-A3B DSpine2](../experimental/qwen4-35b-a3b-dspine2/README.zh-CN.md)

@@ -9,6 +9,7 @@ Language: English | [简体中文](README.zh-CN.md)
 - [MoE Top-4 and Top-16 with Token Alpha on 2 × T10](../../docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-routed-expert-count)
 - [Loop mode](qwen4-35b-a3b-loop/README.md)
 - [DCP1](qwen4-35b-a3b-dcp1/README.md)
+- [DSpine2](qwen4-35b-a3b-dspine2/README.md)
 
 ## GGUF
 
