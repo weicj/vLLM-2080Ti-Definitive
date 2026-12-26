@@ -1,0 +1,103 @@
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -262,6 +262,9 @@
+         # update_from_output.
+         self.grammar_compile_error_reqs: dict[str, RequestError] = {}
+         self.encoder_cache_mismatch_reqs: set[str] = set()
++        # Multimodal input indices whose payload was stripped from the
++        # worker-bound NewRequestData by strip_covered_mm_data.
++        self._worker_stripped_mm_inputs: dict[str, set[int]] = {}
+ 
+         # Encoder-related.
+         # Calculate encoder cache size if applicable
+@@ -1712,15 +1715,27 @@
+         )
+ 
+         # Construct the scheduler output.
+-        new_reqs_data = [
+-            NewRequestData.from_request(
++        new_reqs_data: list[NewRequestData] = []
++        for req in scheduled_new_reqs:
++            req_data = NewRequestData.from_request(
+                 req,
+                 req_to_new_blocks[req.request_id].get_block_ids(),
+                 req.prefill_token_ids,
+                 uses_mrope=self.model_uses_mrope,
+             )
+-            for req in scheduled_new_reqs
+-        ]
++            new_reqs_data.append(req_data)
++            if req.mm_features:
++                stripped_indices = {
++                    idx
++                    for idx, (orig, sent) in enumerate(
++                        zip(req.mm_features, req_data.mm_features)
++                    )
++                    if sent is not orig
++                }
++                if stripped_indices:
++                    self._worker_stripped_mm_inputs[req.request_id] = stripped_indices
++                else:
++                    self._worker_stripped_mm_inputs.pop(req.request_id, None)
+ 
+         with record_function_or_nullcontext("schedule: make_cached_request_data"):
+             cached_reqs_data = self._make_cached_request_data(
+@@ -1871,6 +1886,7 @@
+         self._free_request_blocks(request)
+         self.encoder_cache_manager.free(request)
+         self._pending_encoder_input_ids.pop(request.request_id, None)
++        self._worker_stripped_mm_inputs.pop(request.request_id, None)
+         self._inflight_prefills.discard(request)
+         request.status = RequestStatus.PREEMPTED
+         request.num_computed_tokens = 0
+@@ -2047,6 +2063,32 @@
+         self.encoder_cache_mismatch_reqs.add(request.request_id)
+         return True
+ 
++    def _reject_on_missing_encoder_input(self, request: Request, input_id: int) -> bool:
++        """Fail a request whose item would be encoded here with no input.
++
++        The payload may have been stripped from the worker-bound
++        NewRequestData via strip_covered_mm_data when the request was admitted
++        behind a prefix-cache or KV-transfer hit. If a later step schedules a
++        local encode for that input (for example after a rollback or
++        preemption) and neither the local encoder cache nor the EC connector
++        covers it, the worker has no payload. Fail only the offending request
++        instead of scheduling an encode that would kill EngineCore.
++        """
++        if input_id not in self._worker_stripped_mm_inputs.get(request.request_id, ()):
++            return False
++        feature = request.mm_features[input_id]
++        logger.warning(
++            "Request %s input %d (identifier %r) had its multimodal payload "
++            "stripped when sent to workers and neither the local encoder "
++            "cache nor the EC connector covers it; failing the request "
++            "instead of scheduling a local encode with no payload.",
++            request.request_id,
++            input_id,
++            feature.identifier,
++        )
++        self.encoder_cache_mismatch_reqs.add(request.request_id)
++        return True
++
+     def _allocate_encoder_inputs(
+         self,
+         request: Request,
+@@ -2244,6 +2286,9 @@
+                 num_embeds_to_schedule += num_encoder_embeds
+                 continue
+ 
++            if self._reject_on_missing_encoder_input(request, i):
++                return [], 0, encoder_compute_budget, [], []
++
+             num_embeds_to_schedule += num_encoder_embeds
+             encoder_compute_budget -= num_encoder_embeds
+             mm_hashes_to_schedule[item_identifier] = num_encoder_embeds
+@@ -3190,6 +3235,7 @@
+ 
+         self.encoder_cache_manager.free(request)
+         self._pending_encoder_input_ids.pop(request.request_id, None)
++        self._worker_stripped_mm_inputs.pop(request.request_id, None)
+         request_id = request.request_id
+         self.finished_req_ids.add(request_id)
+         if self.finished_req_ids_dict is not None:

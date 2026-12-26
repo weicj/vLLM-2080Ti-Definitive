@@ -237,6 +237,7 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
         "$site/vllm/v1/attention/ops/triton_unified_attention.py" \
         "$site/vllm/v1/attention/backends/triton_attn.py" \
         "$site/vllm/v1/core/kv_cache_planning.py" \
+        "$site/vllm/v1/core/sched/scheduler.py" \
         "$site/vllm/model_executor/models/qwen3_dflash.py" \
         "$site/vllm/model_executor/models/qwen3_dflash2.py" \
         "$site/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py"; \
