@@ -10,14 +10,14 @@
 
 INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NVFP4 权重使用 Humming W4A16 和 W4A4。INT4 档的全局层保留 group32 KV；符合条件的 prefill 批次通过 FP16 临时页交给 FlashInfer，固定的 2,048/1,792 MiB 预算保证这条路径可用。长上下文和解码继续使用 Triton。滑窗层使用 FP16 KV。
 
-| Profile | 权重 | 主模型 KV | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路 128/8096 prefill / 共同 decode |
+| Profile | 权重 | 主模型 KV | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-1x1M-text-only.env](nvfp4/dflash2-fp8kv-1x1M-text-only.env) | NVFP4 | FP8 | text-only | 1 × 1,048,576 | 1,501,186 | 1,141.27 / 189.69 | 1,128.43 / 196.60 | — |
-| [dflash2-nvfp4kv-2x1M-text-only.env](nvfp4/dflash2-nvfp4kv-2x1M-text-only.env) | NVFP4 | NVFP4 | text-only | 2 × 1,048,576 | 2,411,480 | 1,130.17 / 189.91 | 1,110.86 / 194.65 | 414.92 / 369.97 |
-| [dflash2-nvfp4kv-4x512K-text-only.env](nvfp4/dflash2-nvfp4kv-4x512K-text-only.env) | NVFP4 | NVFP4 | text-only | 4 × 512,000 | 2,281,597 | 1,134.12 / 189.54 | 1,098.23 / 194.92 | 729.58 / 586.91 |
-| [dflash2-nvfp4kv-8x256K-text-only.env](nvfp4/dflash2-nvfp4kv-8x256K-text-only.env) | NVFP4 | NVFP4 | text-only | 8 × 256,000 | 2,162,067 | 1,063.12 / 194.82 | 1,082.62 / 195.97 | 834.83 / 800.38 |
+| [dflash2-nvfp4kv-2x1M-text-only.env](nvfp4/dflash2-nvfp4kv-2x1M-text-only.env) | NVFP4 | NVFP4 | text-only | 2 × 1,048,576 | 2,411,480 | 1,130.17 / 189.91 | 1,110.86 / 194.65 | 369.97 |
+| [dflash2-nvfp4kv-4x512K-text-only.env](nvfp4/dflash2-nvfp4kv-4x512K-text-only.env) | NVFP4 | NVFP4 | text-only | 4 × 512,000 | 2,281,597 | 1,134.12 / 189.54 | 1,098.23 / 194.92 | 586.91 |
+| [dflash2-nvfp4kv-8x256K-text-only.env](nvfp4/dflash2-nvfp4kv-8x256K-text-only.env) | NVFP4 | NVFP4 | text-only | 8 × 256,000 | 2,162,067 | 1,063.12 / 194.82 | 1,082.62 / 195.97 | 800.38 |
 | [dflash2-int4kv-1x900K-text-image.env](int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) | INT4 group32 | text+image | 1 × 900,000 | 965,414 | 1,256.97 / 174.38 | 1,250.90 / 176.19 | — |
-| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | text+image | 2 × 360,000 | 769,909 | 1,183.24 / 171.66 | 1,261.23 / 177.12 | 537.62 / 336.10 |
+| [dflash2-int4kv-2x360K-text-image.env](int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) | INT4 group32 | text+image | 2 × 360,000 | 769,909 | 1,183.24 / 171.66 | 1,261.23 / 177.12 | 336.10 |
 
 ## 启动
 
@@ -35,6 +35,6 @@ INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NV
 
 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）：`OffloadingConnector` 的 `kv_both` 角色会放大编码器预算并导致启动 OOM。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
 
-表中 v0.3.8 数据使用 `vllm-2080ti:0.3.8-vllm0.34.0` 镜像，在 Superserver 的 Tesla T10 上以 Launcher fast 模式、关闭前缀缓存、合成续写运行：三次顺序 4K/128（取中位数）、一次 32K/512，以及按 profile 并发数执行一次满并发 128/8096。4K/128 与 32K/512 列为单路结果；最后一列为合计 prefill / 共同 decode。所有档均为 512-token prefill 分块、每步调度一次。8 × 256K 档使用 `GPU_UTIL=0.92` 为 CUDA Graph 留出余量，其余档使用 `0.94`。INT4 档保留 2,048/1,792 MiB KV 预算和图文输入；早期 W4A8 对照见[测速参考](../../../docs/muse-glimmer-benchmarks.zh-CN.md#2xt10--int4)。启动 KV 容量来自引擎分配和并发准入检查。
+表中 v0.3.8 数据使用 `vllm-2080ti:0.3.8-vllm0.34.0` 镜像，在 Superserver 的 Tesla T10 上以 Launcher fast 模式、关闭前缀缓存、合成续写运行：三次顺序 4K/128（取中位数）、一次 32K/512，以及按 profile 并发数执行一次满并发 128/8096。4K/128 与 32K/512 列为单路结果；最后一列为 N 路并发解码。所有档均为 512-token prefill 分块、每步调度一次。8 × 256K 档使用 `GPU_UTIL=0.92` 为 CUDA Graph 留出余量，其余档使用 `0.94`。INT4 档保留 2,048/1,792 MiB KV 预算和图文输入；早期 W4A8 对照见[测速参考](../../../docs/muse-glimmer-benchmarks.zh-CN.md#2xt10--int4)。启动 KV 容量来自引擎分配和并发准入检查。
 
 [测试方法与历史数据](../../../docs/muse-glimmer-benchmarks.zh-CN.md)

@@ -61,22 +61,22 @@ per GPU and the number of cards.
 <details>
 <summary>View benchmark results</summary>
 
-| Hardware | Weights | Target KV | Input | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| Hardware | Weights | Target KV | Input | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | NVFP4 | FP8 | text-only | **1 × 1,048,576** | 1 | 1,141 / 190 | 1,128 / 197 | — |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **2 × 1,048,576** | 2 | 1,130 / 190 | 1,111 / 195 | 415 / 370 |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **4 × 512,000** | 4 | 1,134 / 190 | 1,098 / 195 | 730 / 587 |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **8 × 256,000** | 8 | 1,063 / 195 | 1,083 / 196 | 835 / 800 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **2 × 1,048,576** | 2 | 1,130 / 190 | 1,111 / 195 | 370 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **4 × 512,000** | 4 | 1,134 / 190 | 1,098 / 195 | 587 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **8 × 256,000** | 8 | 1,063 / 195 | 1,083 / 196 | 800 |
 | 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 900,000** | 1 | 1,257 / 174 | 1,251 / 176 | — |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,183 / 172 | 1,261 / 177 | 538 / 336 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,183 / 172 | 1,261 / 177 | 336 |
 | 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,216 / 111 | 1,693 / 111 | — |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,343 / 111 | 1,694 / 110 | 205 / 203 |
+| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,343 / 111 | 1,694 / 110 | 203 |
 | 4 × T10 · TP4 | FP8 (W8A16) | FP8 | text-only | **1 × 1,048,576** | 1 | 1,099 / 154 | 1,231 / 156 | — |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,271 / 196 | 1,353 / 201 | 266 / 353 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,238 / 195 | 1,365 / 203 | 479 / 575 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,283 / 195 | 1,365 / 202 | 724 / 825 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,493 / 163 | 1,715 / 166 | 397 / 505 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,462 / 166 | 1,783 / 165 | 706 / 724 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,271 / 196 | 1,353 / 201 | 353 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,238 / 195 | 1,365 / 203 | 575 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,283 / 195 | 1,365 / 202 | 825 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,493 / 163 | 1,715 / 166 | 505 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,462 / 166 | 1,783 / 165 | 724 |
 
 · **Runtime** · Benchmarks use Launcher fast mode and decode CUDA Graphs on `vllm-2080ti:0.3.8-vllm0.34.0`. NVFP4 uses Humming W4A16/W4A4, FP8 weights use Marlin W8A16 on SM75, and INT4 uses Humming W4A8 and fused RMSNorm. [Benchmark releases, scheduler settings and provenance](docs/muse-glimmer-benchmarks.md)
 
@@ -84,7 +84,7 @@ per GPU and the number of cards.
 
 · **Speculative decoding** · Every row uses its matching DFlash2 assistant with up to seven draft tokens and FP16 draft KV.
 
-· **Throughput** · Values are prefill / decode in tok/s. 4K/128 is the median of three sequential runs; 32K/512 is one run; both are single-stream. The N-way column reports aggregate prefill / shared decode for 128 input and 8,096 output tokens per request at the profile concurrency. Tests use synthetic continuation and disabled prefix caching; scheduler settings and full methods are in the [benchmark reference](docs/muse-glimmer-benchmarks.md). [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
+· **Throughput** · Values are prefill / decode in tok/s. 4K/128 is the median of three sequential runs; 32K/512 is one run; both are single-stream. The last column reports concurrent decode for 128 input and 8,096 output tokens per request at the profile concurrency. Tests use synthetic continuation and disabled prefix caching; scheduler settings and full methods are in the [benchmark reference](docs/muse-glimmer-benchmarks.md). [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
 
 **Model cards** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8)
 

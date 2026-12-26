@@ -57,22 +57,22 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 <details>
 <summary>展开测速数据</summary>
 
-| Hardware | Weights | Target KV | Input | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| Hardware | Weights | Target KV | Input | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | NVFP4 | FP8 | text-only | **1 × 1,048,576** | 1 | 1,141 / 190 | 1,128 / 197 | — |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **2 × 1,048,576** | 2 | 1,130 / 190 | 1,111 / 195 | 415 / 370 |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **4 × 512,000** | 4 | 1,134 / 190 | 1,098 / 195 | 730 / 587 |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **8 × 256,000** | 8 | 1,063 / 195 | 1,083 / 196 | 835 / 800 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **2 × 1,048,576** | 2 | 1,130 / 190 | 1,111 / 195 | 370 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **4 × 512,000** | 4 | 1,134 / 190 | 1,098 / 195 | 587 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **8 × 256,000** | 8 | 1,063 / 195 | 1,083 / 196 | 800 |
 | 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 900,000** | 1 | 1,257 / 174 | 1,251 / 176 | — |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,183 / 172 | 1,261 / 177 | 538 / 336 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,183 / 172 | 1,261 / 177 | 336 |
 | 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,216 / 111 | 1,693 / 111 | — |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,343 / 111 | 1,694 / 110 | 205 / 203 |
+| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,343 / 111 | 1,694 / 110 | 203 |
 | 4 × T10 · TP4 | FP8 (W8A16) | FP8 | text-only | **1 × 1,048,576** | 1 | 1,099 / 154 | 1,231 / 156 | — |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,271 / 196 | 1,353 / 201 | 266 / 353 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,238 / 195 | 1,365 / 203 | 479 / 575 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,283 / 195 | 1,365 / 202 | 724 / 825 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,493 / 163 | 1,715 / 166 | 397 / 505 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,462 / 166 | 1,783 / 165 | 706 / 724 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,271 / 196 | 1,353 / 201 | 353 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,238 / 195 | 1,365 / 203 | 575 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,283 / 195 | 1,365 / 202 | 825 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,493 / 163 | 1,715 / 166 | 505 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,462 / 166 | 1,783 / 165 | 724 |
 
 · **运行时** · 测速使用 Launcher fast 模式和解码 CUDA Graph，版本为 `vllm-2080ti:0.3.8-vllm0.34.0`。NVFP4 使用 Humming W4A16/W4A4，FP8 权重在 SM75 上使用 Marlin W8A16，INT4 使用 Humming W4A8 和融合 RMSNorm。各档的实测版本、调度参数和数据来源见 [Muse 测速记录](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
@@ -80,7 +80,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 · **投机解码** · 每个档位使用配套的 DFlash2 草稿模型，每步最多 7 个草稿 token，草稿 KV 为 FP16。
 
-· **吞吐统计** · 表中数值为 prefill / decode tok/s。4K/128 取三次顺序测试的中位数，32K/512 为单次测试，两者都是单路；最后一列为按 profile 并发数发送 128 输入 / 8,096 输出请求时的合计 prefill / 共同 decode。测试使用合成续写并关闭前缀缓存；各档调度参数和完整口径见 [Muse 测速参考](docs/muse-glimmer-benchmarks.zh-CN.md)。 [双卡 Profile](profiles/2xT10/muse15-30b/README.zh-CN.md) · [四卡 Profile](profiles/4xT10/muse15-30b/README.zh-CN.md)
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。4K/128 取三次顺序测试的中位数，32K/512 为单次测试，两者都是单路；最后一列为按 profile 并发数发送 128 输入 / 8,096 输出请求时的 N 路并发解码。测试使用合成续写并关闭前缀缓存；各档调度参数和完整口径见 [Muse 测速参考](docs/muse-glimmer-benchmarks.zh-CN.md)。 [双卡 Profile](profiles/2xT10/muse15-30b/README.zh-CN.md) · [四卡 Profile](profiles/4xT10/muse15-30b/README.zh-CN.md)
 
 **模型卡** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8)
 

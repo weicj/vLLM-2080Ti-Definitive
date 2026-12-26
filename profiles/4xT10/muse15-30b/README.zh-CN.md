@@ -44,13 +44,13 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
 
 FP8 使用 Firworks W8A16 权重和 Meta 官方 BF16 DFlash2 草稿。v0.3.8 档移除了固定 FP8 KV 预算；TP2 × PP2 支持图文，TP4 1 × 1M 为纯文本。
 
-| Profile | 并行 | 权重 | 主模型 KV | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路 128/8096 prefill / 共同 decode |
+| Profile | 并行 | 权重 | 主模型 KV | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-1x1M-text-image.env](fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | 1 × 1,048,576 | 1,208,337 | 1,215.95 / 111.15 | 1,693.35 / 111.44 | — |
-| [dflash2-fp8kv-2x560K-text-image.env](fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | 2 × 560,000 | 1,143,775 | 1,343.14 / 110.57 | 1,694.04 / 109.89 | 205.35 / 202.54 |
+| [dflash2-fp8kv-2x560K-text-image.env](fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | 2 × 560,000 | 1,143,775 | 1,343.14 / 110.57 | 1,694.04 / 109.89 | 202.54 |
 | [dflash2-fp8kv-1x1M-text-only.env](fp8/tp4/dflash2-fp8kv-1x1M-text-only.env) | TP4 | FP8 (W8A16) | FP8 | text-only | 1 × 1,048,576 | 1,320,870 | 1,099.44 / 154.07 | 1,231.46 / 155.54 | — |
 
-v0.3.8 的 FP8 实测使用 Superserver 的 6–9 号 T10（TP2 × PP2）和 10–13 号 T10（TP4）、Launcher fast 模式、DFlash2/7 和 FP16 草稿 KV、`FULL_DECODE_ONLY` 解码 CUDA Graph、关闭前缀缓存，并使用 token prefill 上限 512、每步调度一次（TP2 × PP2 的 8 × 512K 档使用 128-token 上限、每 4 步调度一次）。4K/128 与 32K/512 为单路结果；2 × 560K 行给出两路 128/8096 的合计 prefill / 共同 decode。TP2 × PP2 两档支持图文；4 × 1M 使用 `GPU_UTIL=0.92`，8 × 512K 使用 `0.90`，为流水线 KV 和 CUDA Graph 留出余量。TP4 1 × 1M 为纯文本并使用 `GPU_UTIL=0.92`：激活视觉塔的自动 profiling 在加载 12.68 GiB/卡后于 `profile_run` 阶段 Triton CUDA OOM，纯文本加载 9.52 GiB 并通过启动 KV 准入。启动容量来自引擎分配和准入检查。固定预算时期的历史数据保留在[测速参考](../../../docs/muse-glimmer-benchmarks.zh-CN.md)。
+v0.3.8 的 FP8 实测使用 Superserver 的 6–9 号 T10（TP2 × PP2）和 10–13 号 T10（TP4）、Launcher fast 模式、DFlash2/7 和 FP16 草稿 KV、`FULL_DECODE_ONLY` 解码 CUDA Graph、关闭前缀缓存，并使用 token prefill 上限 512、每步调度一次（TP2 × PP2 的 8 × 512K 档使用 128-token 上限、每 4 步调度一次）。4K/128 与 32K/512 为单路结果；2 × 560K 行给两路 128/8096 的 N 路并发解码。TP2 × PP2 两档支持图文；4 × 1M 使用 `GPU_UTIL=0.92`，8 × 512K 使用 `0.90`，为流水线 KV 和 CUDA Graph 留出余量。TP4 1 × 1M 为纯文本并使用 `GPU_UTIL=0.92`：激活视觉塔的自动 profiling 在加载 12.68 GiB/卡后于 `profile_run` 阶段 Triton CUDA OOM，纯文本加载 9.52 GiB 并通过启动 KV 准入。启动容量来自引擎分配和准入检查。固定预算时期的历史数据保留在[测速参考](../../../docs/muse-glimmer-benchmarks.zh-CN.md)。
 
 ## NVFP4
 
@@ -58,20 +58,20 @@ NVFP4 使用 Meta 官方 NVFP4 权重和配套 DFlash2 草稿。v0.3.8 档移除
 
 ### TP2 × PP2
 
-| Profile | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 调度（token / 步） | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路 128/8096 prefill / 共同 decode |
+| Profile | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 调度（token / 步） | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-nvfp4kv-4x1M-text-image.env](nvfp4/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,493.15 / 162.94 | 1,714.73 / 166.12 | 397.34 / 504.66 |
-| [dflash2-nvfp4kv-8x512K-text-image.env](nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,461.51 / 165.74 | 1,783.38 / 164.86 | 705.65 / 724.01 |
+| [dflash2-nvfp4kv-4x1M-text-image.env](nvfp4/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,493.15 / 162.94 | 1,714.73 / 166.12 | 504.66 |
+| [dflash2-nvfp4kv-8x512K-text-image.env](nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,461.51 / 165.74 | 1,783.38 / 164.86 | 724.01 |
 
 4 × 1M 使用 32/20 分层，并发 prefill 上限 256 token、每步调度一次。8 × 512K 使用 31/21 分层、Launcher 默认的 128-token 上限和每 4 步间隔。两档均为图文输入；4 × 1M 使用 `GPU_UTIL=0.92`，8 × 512K 使用 `0.90`，为流水线 KV 和 CUDA Graph 留出余量。固定预算时期的早期数据见[测速参考](../../../docs/muse-glimmer-benchmarks.zh-CN.md)。
 
 ### TP4
 
-| Profile | 并行 | 权重 | 主模型 KV | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路 128/8096 prefill / 共同 decode |
+| Profile | 并行 | 权重 | 主模型 KV | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-nvfp4kv-2x1M-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 2 × 1,048,576 | 2,877,717 | 1,271.00 / 196.08 | 1,353.49 / 201.24 | 265.60 / 352.79 |
-| [dflash2-nvfp4kv-4x512K-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 4 × 512,000 | 2,715,595 | 1,238.34 / 195.01 | 1,365.32 / 202.87 | 478.54 / 574.78 |
-| [dflash2-nvfp4kv-8x256K-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 8 × 256,000 | 2,298,854 | 1,282.89 / 195.45 | 1,365.25 / 201.79 | 724.21 / 825.07 |
+| [dflash2-nvfp4kv-2x1M-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 2 × 1,048,576 | 2,877,717 | 1,271.00 / 196.08 | 1,353.49 / 201.24 | 352.79 |
+| [dflash2-nvfp4kv-4x512K-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 4 × 512,000 | 2,715,595 | 1,238.34 / 195.01 | 1,365.32 / 202.87 | 574.78 |
+| [dflash2-nvfp4kv-8x256K-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 8 × 256,000 | 2,298,854 | 1,282.89 / 195.45 | 1,365.25 / 201.79 | 825.07 |
 
 v0.3.8 的 TP4 NVFP4 实测使用 10–13 号 T10、DFlash2/7 和 FP16 草稿 KV、`FULL_DECODE_ONLY` 解码 CUDA Graph、关闭前缀缓存、图文输入，并使用 512-token prefill 上限、每步调度一次。8 × 256K 档使用 `GPU_UTIL=0.92` 为 CUDA Graph 留出余量，2 × 1M 和 4 × 512K 使用 `0.94`。启动容量来自引擎分配和准入检查。
 
@@ -123,6 +123,6 @@ TP4 NVFP4 对照。
 
 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）：`OffloadingConnector` 的 `kv_both` 角色会放大编码器预算并导致启动 OOM。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
 
-表中 v0.3.8 FP8 与 NVFP4 数据使用 `vllm-2080ti:0.3.8-vllm0.34.0`，在 Superserver T10 上以 Launcher fast 模式、关闭前缀缓存、合成续写运行：三次顺序 4K/128（取中位数）、一次 32K/512，以及按 profile 并发数执行一次满并发 128/8096。4K/128 与 32K/512 为单路结果；最后一列为合计 prefill / 共同 decode。TP2 × PP2 4 × 1M 使用 `256 / 1`，8 × 512K 使用 `128 / 4`，其余 FP8/NVFP4 档使用 `512 / 1`。除 FP8 TP4 1 × 1M 为纯文本外，其余档均为图文输入。INT8 Coder393 档沿用 v0.3.7-post3。
+表中 v0.3.8 FP8 与 NVFP4 数据使用 `vllm-2080ti:0.3.8-vllm0.34.0`，在 Superserver T10 上以 Launcher fast 模式、关闭前缀缓存、合成续写运行：三次顺序 4K/128（取中位数）、一次 32K/512，以及按 profile 并发数执行一次满并发 128/8096。4K/128 与 32K/512 为单路结果；最后一列为 N 路并发解码。TP2 × PP2 4 × 1M 使用 `256 / 1`，8 × 512K 使用 `128 / 4`，其余 FP8/NVFP4 档使用 `512 / 1`。除 FP8 TP4 1 × 1M 为纯文本外，其余档均为图文输入。INT8 Coder393 档沿用 v0.3.7-post3。
 
 [测试方法与历史数据](../../../docs/muse-glimmer-benchmarks.zh-CN.md)
