@@ -112,8 +112,8 @@ configuration summary (target/draft model, profile, topology, runtime).
 - Starting requires a valid target model directory and GPU/DP/TP/PP topology.
   Missing pieces open a short dialog with a shortcut to the right page.
 - **Live metrics** (`DISABLE_LOG_STATS=0`): on by default in the console so
-  monitor and chat speed indicators have data. Toggle it off in Home, Settings,
-  or System → Appearance & UI when you need the published benchmark route unchanged
+  monitor and chat speed indicators have data. Toggle it off in Home or
+  Settings → Service when you need the published benchmark route unchanged
   (`DISABLE_LOG_STATS=1`).
 
 ### Models
@@ -212,15 +212,14 @@ right pane already names the selected model family):
 
 - **Runtime**: launch mode, vLLM optimization level (`-O0`..`-O3`, plus
   default), attention backend, model variant, quantization, PLE placement,
-  Mamba cache mode, message type (`text-only`/`text+image`) and multimodal
-  processor kwargs.
+  Mamba cache mode.
 - **Endpoint**: API port, served model name, service scope (`local`/`lan`) and
   allowed API origins.
-- **Context & batching**: context tokens (`MAX_MODEL_LEN`), GPU memory
-  utilization, max concurrent sequences, max batched tokens, long-prefill
-  threshold, prefill schedule interval and YaRN context scaling.
-- **Activation steering**: steering toggle, vectors file/JSON and capture
-  prefix.
+- **Context & batching**: context tokens (`MAX_MODEL_LEN`), YaRN context
+  scaling, GPU memory utilization, max concurrent sequences, max batched
+  tokens, long-prefill threshold and prefill schedule interval. `MAX_MODEL_LEN`
+  and YaRN sit next to each other; the two prefill controls sit together at the
+  end.
 - **KV**: KV precision (including `nvfp4`, `fp8_ds_mla`, `nvfp4_ds_mla`,
   TurboQuant and int4/int8 variants), KV MiB/layout, decode context parallel
   (`DECODE_CONTEXT_PARALLEL_SIZE`, shown only for families that support it),
@@ -240,11 +239,16 @@ right pane already names the selected model family):
   `CUSTOM_ALL_REDUCE_MODE=off` instead of being exposed as a conflicting
   second toggle.
 - **Chat**: chat template preset/file, reasoning mode/parser, auto tool choice,
-  tool call parser/plugin, strict tool calling, prompt token details, default
-  template kwargs and multimodal image limit.
-- **Service**: startup timeout, smoke test skip, eager/no-async/NVML/CUDA
-  toggles, long-context allowance, compilation and additional config JSON,
-  multimodal limit JSON and CUDA device order.
+  tool call parser/plugin, strict tool calling and prompt token details.
+- **Multimodal**: message type (`text-only`/`text+image`), max images per
+  request (`MM_IMAGE_LIMIT`), max image tokens per image (the
+  `images_kwargs.max_image_tokens` value inside `MM_PROCESSOR_KWARGS`, shown for
+  Muse-family models), processor kwargs JSON and limits JSON.
+- **Service**: live metrics (`DISABLE_LOG_STATS`), eager/no-async toggles,
+  long-context allowance, compilation and additional config JSON. Live metrics
+  is a runtime service toggle, so it lives in Settings instead of System.
+- **Activation steering**: steering toggle, vectors file/JSON and capture
+  prefix.
 - **Advanced (all keys)**: every current state/profile key compatible with the
   selected model family, with booleans toggled directly and other values
   edited as text. Model-specific keys belonging to other architectures are
@@ -357,11 +361,11 @@ thinking decode speeds (and individual 4K/128 samples), and an overall
 assessment with protocol notes; `[ Close ]` (or `n`/`Esc`) closes without
 writing a file.
 
-### System (Runtime & paths, Appearance & UI, Update, JIT cache, Help, About)
+### System (Runtime & paths, Startup & runtime, Appearance & UI, Update, JIT cache, Help, About)
 
 Environment and maintenance tasks live in their own **System** workspace
 (`9`, or `0` to jump straight to Update), separate from model-service Settings.
-It has six panels with the same category-focus navigation as Settings:
+It has seven panels with the same category-focus navigation as Settings:
 
 - **Runtime & paths**: console/launcher runtime paths and tool directories.
   - **Profile directory**, **Template directory**, **Log directory** and **JIT
@@ -380,12 +384,15 @@ It has six panels with the same category-focus navigation as Settings:
     **JIT metadata file**, **Console UI state** and **Instance registry** are
     shown read-only because they are managed by the runtime; activating a
     read-only row shows an explanatory toast.
+- **Startup & runtime**: launcher/container options that do not change the model
+  serving path — startup timeout (`START_TIMEOUT`), skip startup smoke test
+  (`SKIP_STARTUP_SMOKE`) and CUDA device order (`CUDA_DEVICE_ORDER`).
 - **Appearance & UI**: console-only preferences — language, color theme, thought
-  preview lines, auto-apply matching profile, open chat after launch, and live
-  metrics (`DISABLE_LOG_STATS`). These are stored in the console UI state file
-  (`launcher-console.json`), not in service profiles or `start-manager.state`, so
-  they never affect model-serving parameters. Theme/language shortcuts (`L`,
-  `T`, `F2`) still work from any page.
+  preview lines, auto-apply matching profile and open chat after launch. These
+  are stored in the console UI state file (`launcher-console.json`), not in
+  service profiles or `start-manager.state`, so they never affect model-serving
+  parameters. Theme/language shortcuts (`L`, `T`, `F2`) still work from any
+  page.
 - **Update (runtime update)**: runs `./update.sh` without leaving the TUI.
   - On startup the console automatically checks once for updates by default
     (`update_auto_check` in the UI state; toggle with `A` or the

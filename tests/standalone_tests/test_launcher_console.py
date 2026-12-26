@@ -220,11 +220,13 @@ class FakeBenchmarkServer:
         chat_header_delay: float = 0.0,
         chat_metrics: dict | None = None,
         chat_return_prompt_ids: bool = False,
+        chat_muse_raw: bool = False,
     ) -> None:
         self.requests: list[dict] = []
         self.chat_header_delay = chat_header_delay
         self.chat_metrics = chat_metrics
         self.chat_return_prompt_ids = chat_return_prompt_ids
+        self.chat_muse_raw = chat_muse_raw
         outer = self
 
         def token_count(text: str) -> int:
@@ -330,6 +332,16 @@ class FakeBenchmarkServer:
                             if kind == "reasoning"
                             else {"content": "x"}
                         )
+                        if outer.chat_muse_raw and thinking_on and completion_tokens >= 8:
+                            if index == 0:
+                                raw_text = " to"
+                            elif index == 1:
+                                raw_text = "=selfmuse thought"
+                            elif index == 2:
+                                raw_text = "assistant to=user"
+                            else:
+                                raw_text = "raw answer"
+                            delta = {"reasoning_content": raw_text}
                         self._write_sse(
                             {
                                 "choices": [
@@ -1069,6 +1081,34 @@ class ConsoleDataTests(unittest.TestCase):
             text="to=self<|message|>still thinking",
         )
         self.assertEqual([b.kind for b in data.parse_message_blocks(partial_muse, 4)], ["thought"])
+        # Servers using another reasoning parser may leave Muse channels in
+        # reasoning_content with framing tokens stripped.
+        raw_muse = data.ChatMessage(
+            role="assistant",
+            created_at=1000.0,
+            reasoning=" to=selfmuse raw thoughtassistant to=userfinal raw answer",
+        )
+        raw_blocks = data.parse_message_blocks(raw_muse, 5)
+        self.assertEqual([b.kind for b in raw_blocks], ["thought", "text"])
+        self.assertEqual(raw_blocks[0].content.strip(), "muse raw thought")
+        self.assertEqual(raw_blocks[1].content.strip(), "final raw answer")
+        partial_raw = data.ChatMessage(
+            role="assistant",
+            created_at=1000.0,
+            reasoning=" to=selfstill raw thinking",
+        )
+        self.assertEqual([b.kind for b in data.parse_message_blocks(partial_raw, 6)], ["thought"])
+        raw_slot = data.ChatSlot(
+            index=0,
+            messages=[
+                data.ChatMessage(role="user", text="question"),
+                raw_muse,
+            ],
+        )
+        self.assertEqual(
+            raw_slot.message_payload()[-1],
+            {"role": "assistant", "content": "final raw answer"},
+        )
         self.assertTrue({"m1:thought:0", blocks[4].key, blocks[5].key} <= actions)
         expanded = data.render_message(
             msg, 1, 50, theme, lang="en", expanded={b.key for b in blocks}, thought_preview_lines=2, now=1001.0
@@ -1634,6 +1674,44 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertIn("Thinking tok/s", report)
                 self.assertIn("Real-task thinking-chain decode", report)
                 self.assertIn("thinking 32 tokens · body 64 tokens", report)
+        finally:
+            server.stop()
+
+    def test_benchmark_runner_muse_splits_raw_channel_reasoning(self) -> None:
+        server = FakeBenchmarkServer(chat_muse_raw=True).start()
+        gpu_patch, command_patch = self._fake_environment()
+        try:
+            with gpu_patch, command_patch, tempfile.TemporaryDirectory() as tmp:
+                runner = data.BenchmarkRunner(
+                    root=ROOT,
+                    log_dir=Path(tmp),
+                    api_root=f"http://127.0.0.1:{server.port}",
+                    model="Muse-Glimmer-1.5-30B",
+                    model_family="muse_glimmer",
+                    config_snapshot={
+                        "values": {"MODEL_DIR": "/tmp/Muse-Glimmer-1.5-30B"},
+                        "model_family": "muse_glimmer",
+                    },
+                    thinking="low",
+                    concurrency=2,
+                    lang="en",
+                )
+                self.assertTrue(runner.start("real"))
+                self.assertTrue(runner.wait(15))
+                snapshot = runner.snapshot()
+                self.assertEqual(snapshot["error"], "")
+                rows = {row["key"]: row for row in snapshot["rows"]}
+                for key in data.BENCHMARK_REAL_TASKS:
+                    row = rows[key]
+                    self.assertEqual(row["status"], "ok", key)
+                    self.assertEqual(row["reasoning_tokens"], 32)
+                    self.assertEqual(row["content_tokens"], 64)
+                    self.assertGreater(row["thinking_tok_s"], 0)
+                    self.assertGreater(row["decode_tok_s"], 0)
+                    self.assertNotIn("no body", row["note"])
+                report = data.build_benchmark_report(snapshot)
+                self.assertIn("thinking 32 tokens · body 64 tokens", report)
+                self.assertIn("Thinking tok/s", report)
         finally:
             server.stop()
 
@@ -2338,15 +2416,18 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_action(("modal_choice", values.index("normal")))
             self.assertEqual(app.config.get("MODE"), "normal")
             self.assertNotIn("appearance", app.settings_categories())
+            app.select_setting_category(app.settings_categories().index("service"))
+            fields = app.settings_fields()
+            live_index = [f.key for f in fields].index("DISABLE_LOG_STATS")
+            app.activate_setting(live_index)
+            self.assertFalse(app.ui_state.live_metrics)
+            self.assertEqual(app.config.get("DISABLE_LOG_STATS"), "1")
+            app.activate_setting(live_index)
+            self.assertTrue(app.ui_state.live_metrics)
             app.switch_page("system")
             app.select_system_category(app.system_categories().index("appearance"))
             fields = app.system_fields()
-            live_index = [f.key for f in fields].index("DISABLE_LOG_STATS")
-            app.activate_system_setting(live_index)
-            self.assertFalse(app.ui_state.live_metrics)
-            self.assertEqual(app.config.get("DISABLE_LOG_STATS"), "1")
-            app.activate_system_setting(live_index)
-            self.assertTrue(app.ui_state.live_metrics)
+            self.assertNotIn("DISABLE_LOG_STATS", [f.key for f in fields])
             thought_index = [f.key for f in fields].index("__ui_thought_lines__")
             app.activate_system_setting(thought_index)
             app.handle_key(ui.KeyEvent("ctrl-u"))
@@ -2380,12 +2461,13 @@ class ConsoleAppTests(unittest.TestCase):
                     "runtime",
                     "endpoint",
                     "context",
-                    "steering",
                     "kv",
                     "speculative",
                     "parallel",
                     "chat",
+                    "multimodal",
                     "service",
+                    "steering",
                     "advanced",
                     "model",
                 ],
@@ -2469,11 +2551,15 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("dspark", choices)
             app.handle_action(("modal_choice", choices.index("dspark")))
             self.assertEqual(app.config.get("SPECULATIVE_METHOD"), "dspark")
-            app.select_setting_category(app.settings_categories().index("runtime"))
-            runtime_fields = app.settings_fields()
-            runtime_by_key = {spec.key: idx for idx, spec in enumerate(runtime_fields)}
-            self.assertIn("MESSAGE_TYPE", runtime_by_key)
-            app.activate_setting(runtime_by_key["MESSAGE_TYPE"])
+            app.select_setting_category(app.settings_categories().index("multimodal"))
+            multimodal_fields = app.settings_fields()
+            multimodal_by_key = {spec.key: idx for idx, spec in enumerate(multimodal_fields)}
+            self.assertIn("MESSAGE_TYPE", multimodal_by_key)
+            self.assertIn("MM_IMAGE_LIMIT", multimodal_by_key)
+            self.assertIn("MM_PROCESSOR_KWARGS", multimodal_by_key)
+            self.assertIn("MM_LIMIT_JSON", multimodal_by_key)
+            self.assertNotIn(data.MM_MAX_IMAGE_TOKENS_KEY, multimodal_by_key)
+            app.activate_setting(multimodal_by_key["MESSAGE_TYPE"])
             message_choices = [item[0] for item in app.modal["items"]]
             self.assertIn("text+image", message_choices)
             app.handle_action(("modal_choice", message_choices.index("text+image")))
@@ -4010,6 +4096,8 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.focus_pane, "category")
             self.assertEqual(app.current_system_category(), "paths")
             app.handle_key(ui.KeyEvent("down"))
+            self.assertEqual(app.current_system_category(), "environment")
+            app.handle_key(ui.KeyEvent("down"))
             self.assertEqual(app.current_system_category(), "appearance")
             app.handle_key(ui.KeyEvent("down"))
             self.assertEqual(app.current_system_category(), "update")
@@ -4518,7 +4606,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.current_system_category(), "paths")
             self.assertEqual(
                 app.system_categories(),
-                ["paths", "appearance", "update", "cache", "help", "about"],
+                ["paths", "environment", "appearance", "update", "cache", "help", "about"],
             )
             app.select_system_category(app.system_categories().index("paths"))
             fields = app.system_fields()
@@ -4543,7 +4631,10 @@ class ConsoleAppTests(unittest.TestCase):
             service_keys = [spec.key for spec in app.settings_fields()]
             self.assertNotIn("PROFILE_DIR", service_keys)
             self.assertNotIn("TEMPLATE_DIR", service_keys)
-            self.assertNotIn("DISABLE_LOG_STATS", service_keys)
+            self.assertIn("DISABLE_LOG_STATS", service_keys)
+            self.assertNotIn("START_TIMEOUT", service_keys)
+            self.assertNotIn("SKIP_STARTUP_SMOKE", service_keys)
+            self.assertNotIn("CUDA_DEVICE_ORDER", service_keys)
             # Language, theme and other console preferences live in System.
             self.assertNotIn("appearance", app.settings_categories())
             app.switch_page("system")
@@ -4557,7 +4648,6 @@ class ConsoleAppTests(unittest.TestCase):
                     "__ui_thought_lines__",
                     "__ui_auto_match__",
                     "__ui_auto_chat__",
-                    "DISABLE_LOG_STATS",
                 ],
             )
             app.focus_pane = "content"
@@ -4566,6 +4656,25 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("Language", appearance_lines)
             self.assertIn("Color theme", appearance_lines)
             self.assertIn("Thought preview lines", appearance_lines)
+            # Launcher/container environment options live in System, not in
+            # model-serving Settings.
+            app.select_system_category(app.system_categories().index("environment"))
+            env_fields = app.system_fields()
+            self.assertEqual(
+                [spec.key for spec in env_fields],
+                ["START_TIMEOUT", "SKIP_STARTUP_SMOKE", "CUDA_DEVICE_ORDER"],
+            )
+            app.focus_pane = "content"
+            env_lines = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn("Startup & runtime", env_lines)
+            self.assertIn("Startup timeout (s)", env_lines)
+            self.assertIn("Skip startup smoke test", env_lines)
+            self.assertIn("CUDA device order", env_lines)
+            env_by_key = {spec.key: idx for idx, spec in enumerate(env_fields)}
+            app.activate_system_setting(env_by_key["SKIP_STARTUP_SMOKE"])
+            self.assertEqual(app.config.get("SKIP_STARTUP_SMOKE"), "1")
+            app.activate_system_setting(env_by_key["SKIP_STARTUP_SMOKE"])
+            self.assertEqual(app.config.get("SKIP_STARTUP_SMOKE"), "0")
             app.switch_page("system")
             app.select_system_category(app.system_categories().index("paths"))
             app.focus_pane = "content"
@@ -5134,6 +5243,135 @@ class ConsoleAppTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     proc.kill()
             server.stop()
+
+    def test_settings_grouping_ordering_and_multimodal_image_tokens(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="settings")
+            app.config.values["MODEL_FAMILY"] = "muse_glimmer"
+            app.config.values["MODEL_DIR"] = "/tmp/Muse-Glimmer-1.5-30B"
+            app.config.values["MM_PROCESSOR_KWARGS"] = (
+                '{"images_kwargs":{"max_image_tokens":512,"foo":1}}'
+            )
+            categories = app.settings_categories()
+            self.assertEqual(
+                categories,
+                [
+                    "runtime",
+                    "endpoint",
+                    "context",
+                    "kv",
+                    "speculative",
+                    "parallel",
+                    "chat",
+                    "multimodal",
+                    "service",
+                    "steering",
+                    "advanced",
+                    "model",
+                ],
+            )
+            app.select_setting_category(categories.index("runtime"))
+            self.assertEqual(
+                [spec.key for spec in app.settings_fields()],
+                [
+                    "MODE",
+                    "OPTIMIZATION_LEVEL",
+                    "ATTENTION_BACKEND",
+                    "QUANTIZATION",
+                    "MODEL_VARIANT",
+                    "MAMBA_CACHE_MODE",
+                    "PLE_PLACEMENT",
+                ],
+            )
+            app.select_setting_category(categories.index("context"))
+            self.assertEqual(
+                [spec.key for spec in app.settings_fields()],
+                [
+                    "MAX_MODEL_LEN",
+                    "ENABLE_YARN",
+                    "GPU_UTIL",
+                    "MAX_NUM_SEQS",
+                    "MAX_BATCHED_TOKENS",
+                    "LONG_PREFILL_TOKEN_THRESHOLD",
+                    "PREFILL_SCHEDULE_INTERVAL",
+                ],
+            )
+            app.select_setting_category(categories.index("speculative"))
+            self.assertEqual(
+                [spec.key for spec in app.settings_fields()][-1],
+                "PER_REQUEST_SPEC_DECODE_METRICS",
+            )
+            app.select_setting_category(categories.index("service"))
+            self.assertEqual(
+                [spec.key for spec in app.settings_fields()],
+                [
+                    "DISABLE_LOG_STATS",
+                    "ENFORCE_EAGER",
+                    "NO_ASYNC_SCHEDULING",
+                    "VLLM_ALLOW_LONG_MAX_MODEL_LEN",
+                    "COMPILATION_CONFIG_JSON",
+                    "ADDITIONAL_CONFIG_JSON",
+                ],
+            )
+            app.select_setting_category(categories.index("multimodal"))
+            multimodal = app.settings_fields()
+            keys = [spec.key for spec in multimodal]
+            self.assertEqual(
+                keys,
+                [
+                    "MESSAGE_TYPE",
+                    "MM_IMAGE_LIMIT",
+                    data.MM_MAX_IMAGE_TOKENS_KEY,
+                    "MM_PROCESSOR_KWARGS",
+                    "MM_LIMIT_JSON",
+                ],
+            )
+            by_key = {spec.key: spec for spec in multimodal}
+            self.assertEqual(data.field_label("en", by_key["MM_IMAGE_LIMIT"]), "Max images per request")
+            self.assertEqual(
+                data.field_label("en", by_key[data.MM_MAX_IMAGE_TOKENS_KEY]),
+                "Max image tokens per image",
+            )
+            self.assertEqual(
+                data.field_label("zh", by_key[data.MM_MAX_IMAGE_TOKENS_KEY]),
+                "单图最大图像 token 数",
+            )
+            image_tokens_idx = keys.index(data.MM_MAX_IMAGE_TOKENS_KEY)
+            self.assertEqual(
+                app.field_display_value(by_key[data.MM_MAX_IMAGE_TOKENS_KEY])[0],
+                "512",
+            )
+            app.activate_setting(image_tokens_idx)
+            self.assertEqual(app.modal["kind"], "input")
+            self.assertEqual(app.modal["buffer"].text, "512")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text("1024")
+            app.handle_key(ui.KeyEvent("enter"))
+            updated = json.loads(app.config.get("MM_PROCESSOR_KWARGS"))
+            self.assertEqual(updated["images_kwargs"]["max_image_tokens"], 1024)
+            self.assertEqual(updated["images_kwargs"]["foo"], 1)
+            self.assertEqual(
+                app.field_display_value(by_key[data.MM_MAX_IMAGE_TOKENS_KEY])[0],
+                "1024",
+            )
+            app.settings_field = image_tokens_idx
+            app.handle_text("+")
+            self.assertEqual(
+                data.mm_max_image_tokens(app.config.get("MM_PROCESSOR_KWARGS")),
+                "1536",
+            )
+            app.config.save_state()
+            saved = data.parse_shell_state(app.state_file.read_text(encoding="utf-8"))
+            self.assertEqual(
+                json.loads(saved["MM_PROCESSOR_KWARGS"])["images_kwargs"]["max_image_tokens"],
+                1536,
+            )
+            app.config.values["MODEL_FAMILY"] = "qwen4_moe"
+            self.assertNotIn(
+                data.MM_MAX_IMAGE_TOKENS_KEY,
+                [spec.key for spec in app.settings_fields()],
+            )
+            app.close()
 
     def test_benchmark_controls_follow_model_thinking_capability(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

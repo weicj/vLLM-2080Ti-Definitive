@@ -457,6 +457,8 @@ class RenderMixin:
                 hint = self.tr("footer_cache")
             elif category == "paths":
                 hint = self.tr("footer_system_paths")
+            elif category == "environment":
+                hint = self.tr("footer_system_environment")
             elif category == "appearance":
                 hint = self.tr("footer_system_appearance")
             elif category == "help":
@@ -2373,6 +2375,8 @@ class RenderMixin:
         category = self.current_system_category()
         if category == "cache":
             self.draw_cache(cv, field_x, y, field_w, h)
+        elif category == "environment":
+            self.draw_system_environment(cv, field_x, y, field_w, h)
         elif category == "appearance":
             self.draw_system_appearance(cv, field_x, y, field_w, h)
         elif category == "help":
@@ -2385,6 +2389,25 @@ class RenderMixin:
             self.draw_update(cv, field_x, y, field_w, h)
 
     def draw_system_appearance(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        self._draw_system_editable_fields(
+            cv, x, y, w, h, "settings_cat_appearance", "system_appearance_hint"
+        )
+
+    def draw_system_environment(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        self._draw_system_editable_fields(
+            cv, x, y, w, h, "settings_cat_environment", "system_environment_hint"
+        )
+
+    def _draw_system_editable_fields(
+        self,
+        cv: ui.Canvas,
+        x: int,
+        y: int,
+        w: int,
+        h: int,
+        title_key: str,
+        subtitle_key: str,
+    ) -> None:
         theme = self.theme
         t = self.tr
         self._clamp_system_fields()
@@ -2395,8 +2418,8 @@ class RenderMixin:
             y,
             w,
             h,
-            title=t("settings_cat_appearance"),
-            subtitle=t("system_appearance_hint"),
+            title=t(title_key),
+            subtitle=t(subtitle_key),
             bg=theme.panel,
             border=theme.accent if self.focus_pane == "content" else theme.edge,
             accent_top=True,

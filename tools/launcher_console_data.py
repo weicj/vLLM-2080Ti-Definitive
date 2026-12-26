@@ -248,6 +248,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "settings_cat_runtime": "Runtime",
         "settings_cat_parallel": "KV & speculative",
         "settings_cat_chat": "Chat & tools",
+        "settings_cat_multimodal": "Multimodal",
         "settings_cat_service": "Service",
         "settings_cat_appearance": "Appearance & UI",
         "settings_cat_advanced": "All keys",
@@ -345,7 +346,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_slot_sum": "Slot decode sum",
         "chat_live_on": "live metrics on",
         "chat_live_off": "live metrics off",
-        "chat_live_off_hint": "Enable Live metrics in System → Appearance & UI to see metrics-backed speeds.",
+        "chat_live_off_hint": "Enable Live metrics in Settings → Service to see metrics-backed speeds.",
         "fullscreen_enter": "Fullscreen",
         "fullscreen_exit": "Exit full",
         "fullscreen_entered": "Fullscreen enabled",
@@ -668,6 +669,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "settings_cat_runtime": "运行",
         "settings_cat_parallel": "KV 与投机解码",
         "settings_cat_chat": "对话与工具",
+        "settings_cat_multimodal": "多模态",
         "settings_cat_service": "服务",
         "settings_cat_appearance": "外观与界面",
         "settings_cat_advanced": "全部参数",
@@ -765,7 +767,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_slot_sum": "窗口解码合计",
         "chat_live_on": "实时指标已开启",
         "chat_live_off": "实时指标已关闭",
-        "chat_live_off_hint": "在 系统 → 外观与界面 中开启实时指标后即可看到指标速度。",
+        "chat_live_off_hint": "在 设置 → 服务 中开启实时指标后即可看到指标速度。",
         "fullscreen_enter": "全屏",
         "fullscreen_exit": "退出全屏",
         "fullscreen_entered": "已进入全屏",
@@ -1065,7 +1067,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_compilation_config": "Compilation config JSON",
         "field_additional_config": "Additional config JSON",
         "field_api_origins": "Allowed API origins",
-        "field_mm_image_limit": "Multimodal image limit",
+        "field_mm_image_limit": "Max images per request",
+        "field_mm_max_image_tokens": "Max image tokens per image",
         "field_mm_limit_json": "Multimodal limits JSON",
         "field_gguf_qsa_cpu": "GGUF QSA CPU GiB",
         "field_gguf_qsa_gpu": "GGUF QSA GPU MiB",
@@ -1089,6 +1092,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "settings_cat_cache": "JIT Cache",
         "settings_cat_update": "Update",
         "settings_cat_paths": "Runtime & paths",
+        "settings_cat_environment": "Startup & runtime",
         "sys_path_runtime_root": "Runtime root",
         "sys_path_tools": "Tools directory",
         "sys_path_log_dir": "Log directory",
@@ -1102,6 +1106,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "system_paths_readonly_badge": "Read-only",
         "system_path_readonly": "This path is managed by the runtime and is read-only here.",
         "footer_system_paths": "↑↓ path · Enter edit directory · ←/Esc panel · ? help",
+        "system_environment_hint": "Launcher and container startup options · service state",
+        "footer_system_environment": "↑↓ field · Enter edit · ←/Esc panel · ? help",
         "system_appearance_hint": "Console UI preferences · UI state file",
         "footer_system_appearance": "↑↓ field · Enter edit · ←/Esc panel · ? help",
         "settings_model_hint": "Select a model to unlock model-specific options. Model-only settings stay in their functional groups (KV, parallel, …) and are highlighted there.",
@@ -1132,7 +1138,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "chat_no_blocks": "No foldable blocks in this chat slot",
         "chat_block_focus": "Block {index}/{total}: {block}",
         "field_ctx_size_hint": "Qwen4 only supports DCP2 with TP4 × PP1, FP8 KV, BLNHC and DFlash2/looped AR.",
-        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. System holds runtime paths (Profile/Template dirs editable via directory browser; runtime root/tools/log/state/JIT/UI paths shown read-only), appearance/language preferences, Help (full operations guide), About (project, author and runtime info), JIT cache and Update (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check).",
+        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. System holds runtime paths (Profile/Template dirs editable via directory browser; runtime root/tools/log/state/JIT/UI paths shown read-only), startup & runtime options (startup timeout, smoke-test skip, CUDA device order), appearance/language preferences, Help (full operations guide), About (project, author and runtime info), JIT cache and Update (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check).",
         "help_source_update": "System → Update calls ./update.sh, auto-checks once at startup (A toggles), shows release notes before asking to update, and streams the log.",
         "help_source_cache": "System → JIT Cache lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
         "profiles_show_all": "Show all",
@@ -1337,7 +1343,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_compilation_config": "编译配置 JSON",
         "field_additional_config": "附加配置 JSON",
         "field_api_origins": "允许的 API Origin",
-        "field_mm_image_limit": "多模态图片上限",
+        "field_mm_image_limit": "每条请求最多图片数",
+        "field_mm_max_image_tokens": "单图最大图像 token 数",
         "field_mm_limit_json": "多模态限制 JSON",
         "field_gguf_qsa_cpu": "GGUF QSA CPU GiB",
         "field_gguf_qsa_gpu": "GGUF QSA GPU MiB",
@@ -1361,6 +1368,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "settings_cat_cache": "JIT 缓存",
         "settings_cat_update": "更新",
         "settings_cat_paths": "运行时与目录",
+        "settings_cat_environment": "启动与运行环境",
         "sys_path_runtime_root": "运行时根目录",
         "sys_path_tools": "工具目录",
         "sys_path_log_dir": "日志目录",
@@ -1374,6 +1382,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "system_paths_readonly_badge": "只读",
         "system_path_readonly": "该路径由运行时管理，此处只读。",
         "footer_system_paths": "↑↓ 路径 · Enter 设置目录 · ←/Esc 分类 · ? 帮助",
+        "system_environment_hint": "启动器与容器启动选项 · 服务状态",
+        "footer_system_environment": "↑↓ 字段 · Enter 编辑 · ←/Esc 分类 · ? 帮助",
         "system_appearance_hint": "控制台界面偏好 · UI 状态文件",
         "footer_system_appearance": "↑↓ 字段 · Enter 编辑 · ←/Esc 分类 · ? 帮助",
         "settings_model_hint": "选择模型后会显示该架构专属选项；属于 KV、并行等功能域的模型专属设置仍留在对应分类中，并用专属颜色高亮。",
@@ -1404,7 +1414,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "chat_no_blocks": "当前对话窗口没有可折叠的块",
         "chat_block_focus": "块 {index}/{total}：{block}",
         "field_ctx_size_hint": "Qwen4 仅在 TP4 × PP1、FP8 KV、BLNHC 与 DFlash2/循环 AR 下支持 DCP2。",
-        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。系统页包含运行时与目录（配置/模板目录可用目录浏览器修改；运行时根目录/工具目录/日志/状态/JIT/UI 路径只读展示）、外观与界面偏好、帮助（完整操作指南）、关于（项目、作者与运行时信息）、JIT 缓存与更新（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查）。",
+        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。系统页包含运行时与目录（配置/模板目录可用目录浏览器修改；运行时根目录/工具目录/日志/状态/JIT/UI 路径只读展示）、启动与运行环境（启动超时、跳过 smoke 测试、CUDA 设备顺序）、外观与界面偏好、帮助（完整操作指南）、关于（项目、作者与运行时信息）、JIT 缓存与更新（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查）。",
         "help_source_update": "系统 → 更新调用仓库里的 ./update.sh；启动时自动检查一次（A 可关闭），发现新版本先展示更新说明再询问是否更新，日志实时滚动。",
         "help_source_cache": "系统 → JIT 缓存列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
         "profiles_show_all": "显示全部",
@@ -1893,7 +1903,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "The number of independent windows follows MAX_NUM_SEQS (clamped to 1-12). Each window keeps its own history, stream, folding state, scroll position and speed statistics.",
                 "Enter sends, Ctrl+J inserts a newline, Tab/Shift-Tab or ←/→ switch windows while editing, X or Stop cancels the active stream, and C or Clear clears the active window.",
                 "A expands and Z collapses foldable reasoning/code/HTML blocks; click a block header to toggle it. Decode speed counts actual token_ids when vLLM returns them so multi-token chunks are not under-counted.",
-                "If live metrics are off for the service, Chat explains how to enable them in System → Appearance & UI.",
+                "If live metrics are off for the service, Chat explains how to enable them in Settings → Service.",
             ),
         ),
         (
@@ -1911,7 +1921,8 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "9. System workspace",
             (
                 "Runtime & paths: edit Profile, Template, Log and JIT cache directories through the directory browser; runtime root, tools, state file, JIT metadata, UI state file and instance registry are read-only because the runtime manages them.",
-                "Appearance & UI: language, theme, thought preview lines, auto-apply matching profile, open chat after launch and live metrics (DISABLE_LOG_STATS). These preferences live in the console UI state file, not in service profiles.",
+                "Startup & runtime: startup timeout, skip startup smoke test and CUDA device order are launcher/container environment options that do not change the model serving path.",
+                "Settings → Service: Live metrics (DISABLE_LOG_STATS) is a runtime service flag; enable it before restarting the service. Appearance & UI: language, theme, thought preview lines, auto-apply matching profile and open chat after launch live in the console UI state file.",
                 "Update: C checks, U updates, B updates and rebuilds, R rebuilds, N reopens release notes, A toggles startup auto-check; release notes appear before confirming. JIT Cache: R rescans, B binds the current config, U/Enter reuses a bound config, D/X deletes one bundle and C clears all; successful launches automatically bind their configuration.",
                 "Help (this page) is the full operations guide; About shows project, author, version, runtime, license and state paths.",
             ),
@@ -1992,7 +2003,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "独立窗口数跟随 MAX_NUM_SEQS（限制 1–12）；每个窗口保留独立历史、流式生成、折叠状态、滚动位置与速度统计。",
                 "Enter 发送，Ctrl+J 换行，编辑时 Tab/Shift-Tab 或 ←/→ 切换窗口，X 或“停止”取消当前流，C 或“清空”清空当前窗口。",
                 "A 展开、Z 折叠思考链/代码/HTML 块，点击块标题可切换；vLLM 返回 token_ids 时按实际 token 数计算 decode 速度，避免多 token chunk 少算。",
-                "服务未开启实时指标时，对话页会提示到“系统 → 外观与界面”开启实时指标。",
+                "服务未开启实时指标时，对话页会提示到“设置 → 服务”开启实时指标。",
             ),
         ),
         (
@@ -2010,7 +2021,8 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "9. 系统工作区",
             (
                 "运行时与目录：配置、模板、日志、JIT 缓存目录通过目录浏览器编辑；运行时根目录、工具目录、状态文件、JIT 元数据、UI 状态文件、实例注册表由运行时管理，只读展示。",
-                "外观与界面：语言、主题、思考链预览行数、自动应用匹配配置、启动后自动打开对话、实时指标（DISABLE_LOG_STATS）；这些偏好保存在控制台 UI 状态文件，不写入服务 Profile。",
+                "启动与运行环境：启动超时、跳过启动 smoke 测试与 CUDA 设备顺序属于启动器/容器环境参数，不改变模型服务本身的运行轨迹。",
+                "设置 → 服务：实时指标（DISABLE_LOG_STATS）属于运行时服务参数，修改后需重启服务生效；外观与界面：语言、主题、思考链预览行数、自动应用匹配配置、启动后自动打开对话保存在控制台 UI 状态文件。",
                 "更新：C 检查、U 更新、B 更新并构建、R 重建、N 重看更新说明、A 切换启动自动检查；发现新版本先展示更新说明。JIT 缓存：R 重扫、B 绑定当前配置、U/Enter 复用、D/X 删除、C 清空；成功启动后自动绑定配置。",
                 "帮助（本页）是完整操作指南；关于页展示项目、作者、版本、运行时、许可证和状态路径。",
             ),
@@ -3036,6 +3048,8 @@ _LONG_PREFILL_LADDER: tuple[int, ...] = _chunk_ladder(3, 14)
 _MAX_NUM_SEQS_LADDER: tuple[int, ...] = (1, 2) + _chunk_ladder(0, 10)
 _PREFILL_INTERVAL_LADDER: tuple[int, ...] = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256)
 _MM_IMAGE_LADDER: tuple[int, ...] = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024)
+MM_MAX_IMAGE_TOKENS_KEY = "__mm_max_image_tokens__"
+_MM_IMAGE_TOKENS_LADDER: tuple[int, ...] = (64, 128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 8192)
 _KV_MIB_LADDER: tuple[int, ...] = (512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536)
 _DISK_KV_BYTES_LADDER: tuple[int, ...] = tuple(
     value * (1024 * 1024)
@@ -3077,6 +3091,7 @@ NUMERIC_STEP_LADDERS: dict[str, tuple[int, ...]] = {
     "MAX_NUM_SEQS": _MAX_NUM_SEQS_LADDER,
     "PREFILL_SCHEDULE_INTERVAL": _PREFILL_INTERVAL_LADDER,
     "MM_IMAGE_LIMIT": _MM_IMAGE_LADDER,
+    MM_MAX_IMAGE_TOKENS_KEY: _MM_IMAGE_TOKENS_LADDER,
     "KV_CACHE_MIB": _KV_MIB_LADDER,
     "NEMO_KV_GPU_MIB": _KV_MIB_LADDER,
     "KV_DISK_CPU_BYTES": _DISK_KV_BYTES_LADDER,
@@ -3097,6 +3112,7 @@ NUMERIC_EMPTY_DEFAULTS: dict[str, str] = {
     "MAX_NUM_SEQS": "32",
     "PREFILL_SCHEDULE_INTERVAL": "4",
     "MM_IMAGE_LIMIT": "4",
+    MM_MAX_IMAGE_TOKENS_KEY: "512",
     "KV_CACHE_MIB": "1024",
     "NEMO_KV_GPU_MIB": "1024",
     "KV_DISK_CPU_BYTES": str(4096 * 1024 * 1024),
@@ -3112,6 +3128,51 @@ NUMERIC_ZERO_DEFAULT_KEYS = {
     "GGUF_EXPERT_CPU_GIB",
     "GGUF_EXPERT_CACHE_SLOTS",
 }
+
+
+def mm_max_image_tokens(processor_kwargs: str) -> str:
+    """Return images_kwargs.max_image_tokens from processor kwargs JSON."""
+    text = str(processor_kwargs or "").strip()
+    if not text:
+        return ""
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    images_kwargs = payload.get("images_kwargs")
+    if not isinstance(images_kwargs, dict):
+        return ""
+    value = images_kwargs.get("max_image_tokens")
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, (int, float)) and int(value) > 0:
+        return str(int(value))
+    return ""
+
+
+def set_mm_max_image_tokens(processor_kwargs: str, value: str) -> str:
+    """Update images_kwargs.max_image_tokens while preserving other kwargs."""
+    text = str(processor_kwargs or "").strip()
+    try:
+        payload = json.loads(text) if text else {}
+    except (TypeError, ValueError):
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    images_kwargs = payload.get("images_kwargs")
+    if not isinstance(images_kwargs, dict):
+        images_kwargs = {}
+    if value:
+        images_kwargs["max_image_tokens"] = int(value)
+    else:
+        images_kwargs.pop("max_image_tokens", None)
+    if images_kwargs:
+        payload["images_kwargs"] = images_kwargs
+    else:
+        payload.pop("images_kwargs", None)
+    return json.dumps(payload, separators=(",", ":")) if payload else ""
 
 
 def step_numeric_value(
@@ -3265,31 +3326,23 @@ class FieldSpec:
 
 FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("MODE", "field_mode", "runtime", "choice", ("safe", "normal", "fast", "aggressive")),
+    FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
+    FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
+    FieldSpec("QUANTIZATION", "field_quantization", "runtime", "text"),
+    FieldSpec("MODEL_VARIANT", "field_model_variant", "runtime", "text"),
+    FieldSpec("MAMBA_CACHE_MODE", "field_mamba_cache_mode", "runtime", "choice", ("", "align")),
+    FieldSpec("PLE_PLACEMENT", "field_ple_placement", "runtime", "choice", ("", "auto", "ram", "ssd")),
     FieldSpec("PORT", "field_port", "endpoint", "int"),
     FieldSpec("SERVED_NAME", "field_served_name", "endpoint", "text"),
     FieldSpec("SERVICE_SCOPE", "field_scope", "endpoint", "choice", ("local", "lan")),
-    FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
-    FieldSpec("PREFILL_SCHEDULE_INTERVAL", "field_prefill_interval", "context", "int"),
-    FieldSpec("PER_REQUEST_SPEC_DECODE_METRICS", "field_spec_metrics", "speculative", "choice", ("none", "summary", "detailed")),
-    FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
-    FieldSpec("MODEL_VARIANT", "field_model_variant", "runtime", "text"),
-    FieldSpec("QUANTIZATION", "field_quantization", "runtime", "text"),
+    FieldSpec("API_ALLOWED_ORIGINS", "field_api_origins", "endpoint", "text"),
     FieldSpec("MAX_MODEL_LEN", "field_max_model_len", "context", "int"),
+    FieldSpec("ENABLE_YARN", "field_yarn", "context", "toggle"),
     FieldSpec("GPU_UTIL", "field_gpu_util", "context", "float"),
     FieldSpec("MAX_NUM_SEQS", "field_max_num_seqs", "context", "int"),
     FieldSpec("MAX_BATCHED_TOKENS", "field_max_batched_tokens", "context", "int"),
     FieldSpec("LONG_PREFILL_TOKEN_THRESHOLD", "field_long_prefill", "context", "int"),
-    FieldSpec("PLE_PLACEMENT", "field_ple_placement", "runtime", "choice", ("", "auto", "ram", "ssd")),
-    FieldSpec("MAMBA_CACHE_MODE", "field_mamba_cache_mode", "runtime", "choice", ("", "align")),
-    FieldSpec("ACTIVATION_STEERING", "field_activation_steering", "steering", "toggle"),
-    FieldSpec("ACTIVATION_STEERING_VECTORS", "field_activation_vectors", "steering", "text"),
-    FieldSpec("ACTIVATION_STEERING_CAPTURE", "field_activation_capture", "steering", "text"),
-    FieldSpec("GGUF_QSA_CPU_GIB", "field_gguf_qsa_cpu", "model", "int"),
-    FieldSpec("GGUF_QSA_GPU_MIB", "field_gguf_qsa_gpu", "model", "int"),
-    FieldSpec("GGUF_EXPERT_CPU_GIB", "field_gguf_expert_cpu", "model", "int"),
-    FieldSpec("GGUF_EXPERT_CACHE_SLOTS", "field_gguf_expert_slots", "model", "int"),
-    FieldSpec("GGUF_FILE", "field_gguf_file", "model", "file"),
-    FieldSpec("GGUF_MM_PROJ", "field_gguf_mm_proj", "model", "file"),
+    FieldSpec("PREFILL_SCHEDULE_INTERVAL", "field_prefill_interval", "context", "int"),
     FieldSpec("KV_CACHE_DTYPE", "field_kv_dtype", "kv", "choice", (
         "auto", "fp16", "float16", "fp8", "nvfp4", "int4", "int8", "int8_per_token_head",
         "quark", "turboquant_4bit_nc", "turboquant_k8v4", "int4_group32_swa_fp16",
@@ -3297,21 +3350,10 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     )),
     FieldSpec("KV_CACHE_MIB", "field_kv_mib", "kv", "int"),
     FieldSpec("VLLM_KV_CACHE_LAYOUT", "field_kv_layout", "kv", "text"),
-    FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "choice", ("", "2")),
     FieldSpec("ENABLE_PREFIX_CACHING", "field_prefix_cache", "kv", "toggle"),
     FieldSpec("DISABLE_HYBRID_KV_CACHE_MANAGER", "field_disable_hybrid_kv", "kv", "toggle"),
-    FieldSpec("MESSAGE_TYPE", "field_message_type", "runtime", "choice", ("text-only", "text+image")),
-    FieldSpec("ENABLE_YARN", "field_yarn", "context", "toggle"),
-    FieldSpec("QWEN4_PARALLEL", "field_qwen4_parallel", "parallel", "choice", ("", "tp2pp2")),
-    FieldSpec("QWEN4_PP_LAYER_PARTITION", "field_qwen4_pp_layers", "parallel", "text"),
-    FieldSpec("QWEN4_LOOP", "field_qwen4_loop", "model", "toggle"),
-    FieldSpec("QWEN4_LOOP_ADAPTER", "field_qwen4_loop_adapter", "model", "file"),
-    FieldSpec("QWEN4_MOE_TOP_K", "field_qwen4_moe_top_k", "model", "int"),
-    FieldSpec("QWEN4_MOE_NORM_CALIBRATION", "field_qwen4_moe_calibration", "model", "choice", ("none", "token_alpha")),
-    FieldSpec("MUSE_PARALLEL", "field_muse_parallel", "parallel", "choice", ("", "tp2pp2")),
-    FieldSpec("MUSE_PP_LAYER_PARTITION", "field_muse_pp_layers", "parallel", "text"),
-    FieldSpec("NEMO_PARALLEL", "field_nemo_parallel", "parallel", "choice", ("", "pp4")),
-    FieldSpec("NEMO_PP_LAYER_PARTITION", "field_nemo_pp_layers", "parallel", "text"),
+    FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "kv", "dir"),
+    FieldSpec("KV_DISK_CPU_BYTES", "field_disk_kv_cpu_bytes", "kv", "int"),
     FieldSpec("NEMO_KV_GPU_MIB", "field_nemo_kv_gpu_mib", "kv", "int"),
     FieldSpec("SPECULATIVE_METHOD", "field_spec_method", "speculative", "choice", ("none", "mtp", "dflash", "dflash2", "dspark")),
     FieldSpec("SPECULATIVE_TOKENS", "field_spec_tokens", "speculative", "int"),
@@ -3321,10 +3363,18 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("SPECULATIVE_KV_CACHE_DTYPE", "field_spec_kv_dtype", "speculative", "choice", ("", "auto", "float16", "fp8", "nvfp4")),
     FieldSpec("SPECULATIVE_DRAFT_TP_SIZE", "field_spec_draft_tp", "speculative", "int"),
     FieldSpec("SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION", "field_spec_local_argmax", "speculative", "toggle"),
+    FieldSpec("PER_REQUEST_SPEC_DECODE_METRICS", "field_spec_metrics", "speculative", "choice", ("none", "summary", "detailed")),
+    FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "choice", ("", "2")),
+    FieldSpec("QWEN4_PARALLEL", "field_qwen4_parallel", "parallel", "choice", ("", "tp2pp2")),
+    FieldSpec("QWEN4_PP_LAYER_PARTITION", "field_qwen4_pp_layers", "parallel", "text"),
+    FieldSpec("MUSE_PARALLEL", "field_muse_parallel", "parallel", "choice", ("", "tp2pp2")),
+    FieldSpec("MUSE_PP_LAYER_PARTITION", "field_muse_pp_layers", "parallel", "text"),
+    FieldSpec("NEMO_PARALLEL", "field_nemo_parallel", "parallel", "choice", ("", "pp4")),
+    FieldSpec("NEMO_PP_LAYER_PARTITION", "field_nemo_pp_layers", "parallel", "text"),
     FieldSpec("CUSTOM_ALL_REDUCE_MODE", "field_custom_all_reduce", "parallel", "choice", ("", "auto", "off")),
-    FieldSpec("MM_PROCESSOR_KWARGS", "field_mm_processor_kwargs", "runtime", "text"),
     FieldSpec("CHAT_TEMPLATE_PRESET", "field_chat_template", "chat", "text"),
     FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "file"),
+    FieldSpec("DEFAULT_CHAT_TEMPLATE_KWARGS", "field_default_template_kwargs", "chat", "text"),
     FieldSpec("REASONING_MODE", "field_reasoning_mode", "chat", "choice", ("template default", "on", "off", "custom")),
     FieldSpec("REASONING_PARSER", "field_reasoning_parser", "chat", "text"),
     FieldSpec("ENABLE_AUTO_TOOL_CHOICE", "field_auto_tool", "chat", "toggle"),
@@ -3332,23 +3382,35 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("TOOL_PARSER_PLUGIN", "field_tool_parser_plugin", "chat", "file"),
     FieldSpec("VLLM_ENFORCE_STRICT_TOOL_CALLING", "field_strict_tool", "chat", "toggle"),
     FieldSpec("ENABLE_PROMPT_TOKENS_DETAILS", "field_prompt_details", "chat", "toggle"),
-    FieldSpec("DEFAULT_CHAT_TEMPLATE_KWARGS", "field_default_template_kwargs", "chat", "text"),
-    FieldSpec("MM_IMAGE_LIMIT", "field_mm_image_limit", "chat", "int"),
-    FieldSpec("START_TIMEOUT", "field_start_timeout", "service", "int"),
-    FieldSpec("SKIP_STARTUP_SMOKE", "field_skip_smoke", "service", "toggle"),
+    FieldSpec("MESSAGE_TYPE", "field_message_type", "multimodal", "choice", ("text-only", "text+image")),
+    FieldSpec("MM_IMAGE_LIMIT", "field_mm_image_limit", "multimodal", "int"),
+    FieldSpec("__mm_max_image_tokens__", "field_mm_max_image_tokens", "multimodal", "int"),
+    FieldSpec("MM_PROCESSOR_KWARGS", "field_mm_processor_kwargs", "multimodal", "text"),
+    FieldSpec("MM_LIMIT_JSON", "field_mm_limit_json", "multimodal", "text"),
+    FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "service", "toggle"),
     FieldSpec("ENFORCE_EAGER", "field_eager", "service", "toggle"),
     FieldSpec("NO_ASYNC_SCHEDULING", "field_no_async", "service", "toggle"),
     FieldSpec("VLLM_ALLOW_LONG_MAX_MODEL_LEN", "field_allow_long", "service", "toggle"),
-    FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "service", "toggle"),
-    FieldSpec("API_ALLOWED_ORIGINS", "field_api_origins", "endpoint", "text"),
     FieldSpec("COMPILATION_CONFIG_JSON", "field_compilation_config", "service", "text"),
     FieldSpec("ADDITIONAL_CONFIG_JSON", "field_additional_config", "service", "text"),
-    FieldSpec("MM_LIMIT_JSON", "field_mm_limit_json", "service", "text"),
-    FieldSpec("CUDA_DEVICE_ORDER", "field_cuda_order", "service", "text"),
+    FieldSpec("ACTIVATION_STEERING", "field_activation_steering", "steering", "toggle"),
+    FieldSpec("ACTIVATION_STEERING_VECTORS", "field_activation_vectors", "steering", "text"),
+    FieldSpec("ACTIVATION_STEERING_CAPTURE", "field_activation_capture", "steering", "text"),
+    FieldSpec("GGUF_QSA_CPU_GIB", "field_gguf_qsa_cpu", "model", "int"),
+    FieldSpec("GGUF_QSA_GPU_MIB", "field_gguf_qsa_gpu", "model", "int"),
+    FieldSpec("GGUF_EXPERT_CPU_GIB", "field_gguf_expert_cpu", "model", "int"),
+    FieldSpec("GGUF_EXPERT_CACHE_SLOTS", "field_gguf_expert_slots", "model", "int"),
+    FieldSpec("GGUF_FILE", "field_gguf_file", "model", "file"),
+    FieldSpec("GGUF_MM_PROJ", "field_gguf_mm_proj", "model", "file"),
+    FieldSpec("QWEN4_LOOP", "field_qwen4_loop", "model", "toggle"),
+    FieldSpec("QWEN4_LOOP_ADAPTER", "field_qwen4_loop_adapter", "model", "file"),
+    FieldSpec("QWEN4_MOE_TOP_K", "field_qwen4_moe_top_k", "model", "int"),
+    FieldSpec("QWEN4_MOE_NORM_CALIBRATION", "field_qwen4_moe_calibration", "model", "choice", ("none", "token_alpha")),
+    FieldSpec("START_TIMEOUT", "field_start_timeout", "environment", "int"),
+    FieldSpec("SKIP_STARTUP_SMOKE", "field_skip_smoke", "environment", "toggle"),
+    FieldSpec("CUDA_DEVICE_ORDER", "field_cuda_order", "environment", "text"),
     FieldSpec("PROFILE_DIR", "field_profile_dir", "system", "dir"),
     FieldSpec("TEMPLATE_DIR", "field_template_dir", "system", "dir"),
-    FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "kv", "dir"),
-    FieldSpec("KV_DISK_CPU_BYTES", "field_disk_kv_cpu_bytes", "kv", "int"),
 )
 FIELD_BY_KEY = {spec.key: spec for spec in FIELD_SPECS}
 
@@ -3400,6 +3462,8 @@ def is_model_specific_key(key: str) -> bool:
 def field_supported_for_family(key: str, family: str) -> bool:
     """Return whether a settings field applies to the selected model family."""
     family = (family or "").strip().lower()
+    if key == MM_MAX_IMAGE_TOKENS_KEY:
+        return family == "muse_glimmer"
     model_specific = is_model_specific_key(key)
     if not family:
         return not model_specific
@@ -5163,6 +5227,8 @@ MUSE_CONTENT_RE = re.compile(
     re.DOTALL,
 )
 MUSE_FRAMING_RE = re.compile(r"<\|(?:start|end|message|eom|eot)\|>")
+MUSE_RAW_SELF_RE = re.compile(r"^(?:\s*)(?:assistant\s+)?to=self")
+MUSE_RAW_USER_RE = re.compile(r"(?:assistant\s+)?to=user")
 HTML_DOC_RE = re.compile(r"^\s*<(?P<tag>!doctype|html|head|body)\b", re.IGNORECASE)
 HTML_LINE_RE = re.compile(
     r"^\s*</?(?P<tag>!doctype|html|head|body|div|span|p|a|img|br|hr|script|style|"
@@ -5324,9 +5390,37 @@ def _parse_body_pieces(body: str, msg_index: int, blocks: list[ContentBlock]) ->
     flush_text()
 
 
+def muse_channels_present(text: str) -> bool:
+    """Return whether text carries MuseGlimmer ATEM reasoning/answer markers."""
+    if not text:
+        return False
+    if "to=self<|message|>" in text or "to=user<|message|>" in text:
+        return True
+    return bool(MUSE_RAW_SELF_RE.match(text) or MUSE_RAW_USER_RE.search(text))
+
+
 def split_muse_channels(text: str) -> tuple[str, str]:
-    """Split raw MuseGlimmer ATEM channels when a server leaves them in content."""
+    """Split raw MuseGlimmer ATEM channels into (reasoning, content).
+
+    Handles both complete framing tokens and the stripped framing produced by
+    servers using another reasoning parser (for example the old ``qwen3``
+    parser), where the stream looks like `` to=self...assistant to=user...``.
+    """
     if "to=self<|message|>" not in text and "to=user<|message|>" not in text:
+        if not text:
+            return "", ""
+        self_match = MUSE_RAW_SELF_RE.match(text)
+        if self_match:
+            rest = text[self_match.end() :]
+            user_match = MUSE_RAW_USER_RE.search(rest)
+            if user_match:
+                reasoning = MUSE_FRAMING_RE.sub("", rest[: user_match.start()]).strip()
+                content = MUSE_FRAMING_RE.sub("", rest[user_match.end() :]).strip()
+                return reasoning, content
+            return MUSE_FRAMING_RE.sub("", rest).strip(), ""
+        user_match = MUSE_RAW_USER_RE.search(text)
+        if user_match:
+            return "", MUSE_FRAMING_RE.sub("", text[user_match.end() :]).strip()
         return "", text
     reasoning_parts = [
         match.group(1).strip()
@@ -5350,9 +5444,16 @@ def split_muse_channels(text: str) -> tuple[str, str]:
 def parse_message_blocks(message: ChatMessage, msg_index: int) -> list[ContentBlock]:
     blocks: list[ContentBlock] = []
     body = message.text
-    muse_reasoning, body = split_muse_channels(body)
     if message.reasoning.strip():
-        _add_block(blocks, msg_index, "thought", message.reasoning)
+        if muse_channels_present(message.reasoning):
+            muse_reasoning, muse_body = split_muse_channels(message.reasoning)
+            if muse_reasoning.strip():
+                _add_block(blocks, msg_index, "thought", muse_reasoning)
+            if muse_body.strip():
+                body = f"{muse_body}\n{body}" if body.strip() else muse_body
+        else:
+            _add_block(blocks, msg_index, "thought", message.reasoning)
+    muse_reasoning, body = split_muse_channels(body)
     if muse_reasoning.strip():
         _add_block(blocks, msg_index, "thought", muse_reasoning)
     pos = 0
@@ -5667,8 +5768,14 @@ class ChatSlot:
         for message in self.messages:
             if message.role == "user":
                 payload.append({"role": "user", "content": message.text})
-            elif message.role == "assistant" and message.text and not message.error and not message.cancelled:
-                payload.append({"role": "assistant", "content": message.text})
+            elif message.role == "assistant" and not message.error and not message.cancelled:
+                body = message.text
+                if not body.strip() and message.reasoning.strip() and muse_channels_present(message.reasoning):
+                    _, extracted = split_muse_channels(message.reasoning)
+                    if extracted.strip():
+                        body = extracted
+                if body.strip():
+                    payload.append({"role": "assistant", "content": body})
         return payload
 
     def reset_stats(self) -> None:
@@ -6837,6 +6944,18 @@ class BenchmarkRunner:
                     pass
                 raise BenchmarkError(f"HTTP {response.status}: {str(detail)[:600]}")
             is_chat = path.endswith("/chat/completions")
+            muse_chat_raw = is_chat and (
+                str(self.model_family or "").strip().lower() == "muse_glimmer"
+                or "muse" in self.model.lower()
+                or "muse"
+                in str(
+                    (self.config_snapshot.get("values") or {}).get("MODEL_DIR", "")
+                ).lower()
+            )
+            muse_raw_active = False
+            muse_raw_channel = "reasoning"
+            muse_raw_head = ""
+            muse_raw_tail = ""
             while True:
                 if cancel.is_set():
                     raise BenchmarkCancelled()
@@ -6891,6 +7010,25 @@ class BenchmarkRunner:
                         delta = {}
                     content = delta.get("content") or ""
                     reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    if muse_chat_raw and reasoning and not content:
+                        if not muse_raw_active:
+                            if len(muse_raw_head) < 64:
+                                muse_raw_head += str(reasoning)
+                            if MUSE_RAW_SELF_RE.match(muse_raw_head):
+                                muse_raw_active = True
+                                muse_raw_channel = "reasoning"
+                                muse_raw_tail = muse_raw_head[-48:]
+                        if muse_raw_active:
+                            window = muse_raw_tail + str(reasoning)
+                            if (
+                                muse_raw_channel != "content"
+                                and MUSE_RAW_USER_RE.search(window)
+                            ):
+                                muse_raw_channel = "content"
+                            muse_raw_tail = window[-48:]
+                            if muse_raw_channel == "content":
+                                content = reasoning
+                                reasoning = ""
                     text = ""
                     token_ids = choice.get("token_ids")
                     if not isinstance(token_ids, list):

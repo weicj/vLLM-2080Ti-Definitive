@@ -282,7 +282,7 @@ chart with a detailed text report, update and JIT cache management
 startup update auto-checks with release
 notes, eleven color themes (default `dark`, plus an ANSI-only `tty` palette), and complete keyboard-only
 navigation. The console launches services with live metrics enabled
-(`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in System → Appearance & UI for
+(`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in Settings → Service for
 benchmark-matched runs. Use `./launcher.sh --classic` for the numbered classic
 menu below, or `./launcher.sh --console` to force the console from scripts.
 

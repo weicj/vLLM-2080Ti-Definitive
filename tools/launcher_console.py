@@ -54,7 +54,6 @@ UI_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
     data.FieldSpec("__ui_thought_lines__", "field_thought_lines", "appearance", "int"),
     data.FieldSpec("__ui_auto_match__", "field_auto_match", "appearance", "toggle"),
     data.FieldSpec("__ui_auto_chat__", "field_auto_chat", "appearance", "toggle"),
-    data.FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "appearance", "toggle"),
 )
 
 SYSTEM_PATH_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
@@ -1919,12 +1918,13 @@ class ConsoleApp(RenderMixin):
             "runtime",
             "endpoint",
             "context",
-            "steering",
             "kv",
             "speculative",
             "parallel",
             "chat",
+            "multimodal",
             "service",
+            "steering",
             "advanced",
             "model",
         ]
@@ -1975,7 +1975,6 @@ class ConsoleApp(RenderMixin):
             spec
             for spec in data.FIELD_SPECS
             if spec.category == category
-            and spec.key != "DISABLE_LOG_STATS"
             and data.field_supported_for_family(spec.key, family)
         ]
         # Keep model-specific settings at the head of their functional group
@@ -2000,7 +1999,7 @@ class ConsoleApp(RenderMixin):
             self.settings_scroll = 0
 
     def system_categories(self) -> list[str]:
-        return ["paths", "appearance", "update", "cache", "help", "about"]
+        return ["paths", "environment", "appearance", "update", "cache", "help", "about"]
 
     def current_system_category(self) -> str:
         categories = self.system_categories()
@@ -2032,6 +2031,12 @@ class ConsoleApp(RenderMixin):
 
     def system_fields(self) -> list[data.FieldSpec]:
         category = self.current_system_category()
+        if category == "environment":
+            return [
+                spec
+                for spec in data.FIELD_SPECS
+                if spec.category == "environment"
+            ]
         if category == "appearance":
             return list(UI_FIELD_SPECS)
         if category != "paths":
@@ -2095,7 +2100,7 @@ class ConsoleApp(RenderMixin):
             return
         self.system_field = idx
         spec = fields[idx]
-        if category == "appearance":
+        if category in {"environment", "appearance"}:
             self._activate_field_spec(spec)
             return
         if spec.kind == "dir":
@@ -2157,6 +2162,11 @@ class ConsoleApp(RenderMixin):
         if key == "DISABLE_LOG_STATS":
             on = self.ui_state.live_metrics
             return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
+        if key == data.MM_MAX_IMAGE_TOKENS_KEY:
+            value = data.mm_max_image_tokens(self.config.get("MM_PROCESSOR_KWARGS", ""))
+            if not value:
+                return self.tr("settings_empty_hint"), "empty"
+            return value, "normal"
         value = self.config.get(key, "")
         if spec.kind == "toggle":
             on = self.config.is_on(key, key == "ENABLE_PREFIX_CACHING")
@@ -2279,6 +2289,9 @@ class ConsoleApp(RenderMixin):
             new_value = max(1, min(12, current + direction))
             return str(new_value) if new_value != current else None
         key = spec.key
+        if key == data.MM_MAX_IMAGE_TOKENS_KEY:
+            current = data.mm_max_image_tokens(self.config.get("MM_PROCESSOR_KWARGS", ""))
+            return data.step_numeric_value(key, current, direction, kind="int")
         current = self.config.get(key, "")
         if spec.category == "advanced" and spec.kind not in {"int", "float"}:
             current_clean = current.strip()
@@ -2296,6 +2309,8 @@ class ConsoleApp(RenderMixin):
                 current = int(self.ui_state.thought_lines)
             new_value = max(1, min(12, current + direction))
             return str(new_value) if new_value != current else None
+        if spec.key == data.MM_MAX_IMAGE_TOKENS_KEY:
+            return data.step_numeric_value(spec.key, str(text or ""), direction, kind="int")
         if spec.category == "advanced" and spec.kind not in {"int", "float"}:
             clean = str(text or "").strip()
             kind = "float" if ("." in clean or "e" in clean.lower()) else "int"
@@ -2438,6 +2453,8 @@ class ConsoleApp(RenderMixin):
         if initial is None:
             _, display_kind = self.field_display_value(spec)
             initial = self.config.get(key, "") if spec.category != "advanced" else self.config.get(key, "")
+            if key == data.MM_MAX_IMAGE_TOKENS_KEY:
+                initial = data.mm_max_image_tokens(self.config.get("MM_PROCESSOR_KWARGS", ""))
             if spec.kind == "float":
                 initial = self.config.get(key, "")
             if spec.kind == "int" and key == "__ui_thought_lines__":
@@ -2457,6 +2474,7 @@ class ConsoleApp(RenderMixin):
             "GGUF_EXPERT_CACHE_SLOTS",
             "SPECULATIVE_DRAFT_TP_SIZE",
             "MM_IMAGE_LIMIT",
+            data.MM_MAX_IMAGE_TOKENS_KEY,
         }
         partition_rules = {
             "QWEN4_PP_LAYER_PARTITION": (2, 40, "field_invalid_qwen4_partition"),
@@ -2489,6 +2507,7 @@ class ConsoleApp(RenderMixin):
                     "GGUF_EXPERT_CPU_GIB",
                     "GGUF_EXPERT_CACHE_SLOTS",
                     "MM_IMAGE_LIMIT",
+                    data.MM_MAX_IMAGE_TOKENS_KEY,
                 } and number < 0:
                     return False, self.tr("field_positive_int")
                 return True, str(number)
@@ -2551,6 +2570,15 @@ class ConsoleApp(RenderMixin):
         )
 
     def apply_config_value(self, key: str, value: str, *, explicit: bool = True) -> None:
+        if key == data.MM_MAX_IMAGE_TOKENS_KEY:
+            updated = data.set_mm_max_image_tokens(
+                self.config.get("MM_PROCESSOR_KWARGS", ""), value
+            )
+            self.config.set("MM_PROCESSOR_KWARGS", updated, explicit=True)
+            self.config.save_state()
+            self.ui_state.save()
+            self._after_config_changed()
+            return
         if key == "ENABLE_PREFIX_CACHING":
             # Keep a single canonical prefix-cache toggle in the UI/state.
             self.config.values.pop("DISABLE_PREFIX_CACHING", None)
@@ -4314,7 +4342,7 @@ class ConsoleApp(RenderMixin):
             self.switch_page("update")
             return True
         if ch in {"v", "V"}:
-            spec = next(spec for spec in UI_FIELD_SPECS if spec.key == "DISABLE_LOG_STATS")
+            spec = data.FIELD_BY_KEY["DISABLE_LOG_STATS"]
             self.toggle_setting(spec)
             return True
         if ch == " ":
@@ -5210,9 +5238,7 @@ class ConsoleApp(RenderMixin):
             self.switch_page("monitor")
             return
         if name == "toggle_live_metrics":
-            self.toggle_setting(
-                next(spec for spec in UI_FIELD_SPECS if spec.key == "DISABLE_LOG_STATS")
-            )
+            self.toggle_setting(data.FIELD_BY_KEY["DISABLE_LOG_STATS"])
             return
         if name == "home_resume_launch":
             self.open_launch_modal()
