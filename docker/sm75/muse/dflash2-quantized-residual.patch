@@ -1,0 +1,109 @@
+diff --git a/vllm/model_executor/models/qwen3_dflash2.py b/vllm/model_executor/models/qwen3_dflash2.py
+index 6f0ec43..21259f5 100644
+--- a/vllm/model_executor/models/qwen3_dflash2.py
++++ b/vllm/model_executor/models/qwen3_dflash2.py
+@@ -25,6 +25,9 @@ from vllm.v1.worker.gpu.spec_decode.dflash2.config import DFlash2SpeculatorConfi
+ from .dflash2_sm75 import (
+     Sm75DFlash2MLP,
+     Sm75DFlash2ResidualNorm,
++    _block_size,
++    _num_warps,
++    _sm75_residual_norm,
+     dflash2_sm75_residual_gain,
+     should_enable_dflash2_sm75,
+ )
+@@ -38,6 +41,41 @@ from .utils import maybe_prefix
+ logger = init_logger(__name__)
+
+
++class WideResidualNorm(Sm75DFlash2ResidualNorm):
++    """RMSNorm over an FP32 residual, for quantized BF16-trained drafts in FP16.
++
++    The SM75 transport needs an unquantized down projection, so quantized drafts
++    kept an FP16 residual. The last MLP convolution of the Muse-Glimmer 1.5 NVFP4
++    draft exceeds 65504, which turned the draft logits into NaN.
++    """
++
++    def forward(
++        self, x: torch.Tensor, residual: torch.Tensor | None = None
++    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
++        source = x.contiguous()
++        state = residual.contiguous() if residual is not None else source
++        output = torch.empty_like(source, dtype=self.weight.dtype)
++        next_state = (
++            torch.empty_like(source, dtype=torch.float32)
++            if residual is not None
++            else output
++        )
++        _sm75_residual_norm[(source.numel() // self.hidden_size,)](
++            output,
++            next_state,
++            source,
++            state,
++            self.weight,
++            hidden_size=self.hidden_size,
++            epsilon=self.variance_epsilon,
++            residual_gain=1.0,
++            WRITES_STATE=residual is not None,
++            BLOCK=_block_size(self.hidden_size),
++            num_warps=_num_warps(self.hidden_size),
++        )
++        return output if residual is None else (output, next_state)
++
++
+ @triton.jit
+ def _dflash2_grouped_conv_kernel(
+     x_ptr,
+@@ -307,6 +345,13 @@ class DFlash2Qwen3DecoderLayer(DFlashQwen3DecoderLayer):
+                 config.hidden_size, config.rms_norm_eps, runtime_dtype
+             )
+             self.mlp = Sm75DFlash2MLP(self.mlp)
++        self.use_wide_residual = quant_config is not None and should_enable_dflash2_sm75(
++            config, vllm_config.model_config.dtype
++        )
++        if self.use_wide_residual:
++            norm_args = (config.hidden_size, config.rms_norm_eps, vllm_config.model_config.dtype)
++            self.input_layernorm = WideResidualNorm(*norm_args)
++            self.post_attention_layernorm = WideResidualNorm(*norm_args)
+         draft_config = config.dflash_config
+         speculative_config = vllm_config.speculative_config
+         assert speculative_config is not None
+@@ -340,7 +385,8 @@ class DFlash2Qwen3DecoderLayer(DFlashQwen3DecoderLayer):
+
+         hidden_states, coefficients = self.attention_conv.prepare(hidden_states)
+         hidden_states = self.self_attn(positions=positions, hidden_states=hidden_states)
+-        residual_dtype = torch.float32 if self.use_sm75_transport else None
++        wide = self.use_sm75_transport or self.use_wide_residual
++        residual_dtype = torch.float32 if wide else None
+         hidden_states = self.attention_conv.finish(
+             hidden_states, coefficients, residual_dtype
+         )
+@@ -650,6 +696,13 @@ class DFlash2Qwen3Model(DFlashQwen3Model):
+                 self.config.hidden_size, self.config.rms_norm_eps, runtime_dtype
+             )
+             logger.info("Enabled native DFlash2 BF16 transport for SM75.")
++        elif self.layers and self.layers[0].use_wide_residual:
++            self.norm = WideResidualNorm(
++                self.config.hidden_size,
++                self.config.rms_norm_eps,
++                vllm_config.model_config.dtype,
++            )
++            logger.info("DFlash2 draft keeps its residual in FP32.")
+         draft_config = self.config.dflash_config
+         self.target_embed_norm: nn.Module | None = None
+         self.input_embedding_scale = float(
+diff --git a/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py b/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py
+index 403a03c..839a0b6 100644
+--- a/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py
+@@ -260,6 +260,10 @@ class DFlash2Speculator(DFlashSpeculator):
+         )
+         unary_logits = unary_logits.view_as(candidate_ids)
+         scores = self._score_candidates(candidate_ids, unary_logits, hidden_states)
++        # NaN scores must never reach the walk: block verification accepts a draft
++        # with a NaN probability, because min(NaN, 0) is 0 in the cumulative ratio.
++        # Any finite scores make a valid proposal that verification can reject.
++        scores = torch.nan_to_num(scores.float(), nan=0.0, posinf=1e4, neginf=-1e4)
+         self.candidate_sampler.sample(
+             candidate_ids,
+             scores,
