@@ -484,9 +484,38 @@ def mix_hex(a: str, b: str, t: float) -> str:
     )
 
 
+def _build_xterm256_palette() -> list[tuple[int, int, int]]:
+    levels = (0, 95, 135, 175, 215, 255)
+    palette = [
+        (levels[index // 36], levels[(index // 6) % 6], levels[index % 6])
+        for index in range(216)
+    ]
+    palette.extend((8 + 10 * index,) * 3 for index in range(24))
+    return palette
+
+
+_XTERM256_PALETTE = _build_xterm256_palette()
+
+
 def _xterm256(rgb: tuple[int, int, int]) -> int:
-    r, g, b = (round(c / 255 * 5) for c in rgb)
-    return 16 + 36 * r + 6 * g + b
+    """Map RGB to the nearest xterm-256 cube or grayscale-ramp color.
+
+    Rounding each channel into the 6x6x6 cube turns every dark custom theme
+    background into flat medium gray (#5f5f5f, index 59) because the cube has
+    no dark steps.  Searching the full palette including the 24-step grayscale
+    ramp keeps dark themes dark in 256-color terminals.
+    """
+    r, g, b = rgb
+    best_index = 16
+    best_distance = 3 * 255 * 255 + 1
+    for offset, (pr, pg, pb) in enumerate(_XTERM256_PALETTE):
+        distance = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
+        if distance < best_distance:
+            best_distance = distance
+            best_index = 16 + offset
+            if distance == 0:
+                break
+    return best_index
 
 
 class StyleRenderer:
@@ -1379,6 +1408,81 @@ class Canvas:
                 ch = "░"
                 color = empty or self.theme.faint
             self.put_text(x + col, y, ch, fg=color, bg=bg, max_width=1)
+
+    def waveform(
+        self,
+        x: int,
+        y: int,
+        values: Sequence[float],
+        width: int,
+        height: int,
+        *,
+        bg: str,
+        glyphs: Glyphs,
+        start: str,
+        end: str,
+        peak: float | None = None,
+        max_samples: int = 60,
+    ) -> None:
+        """Draw a filled, multi-row waveform using stacked block glyphs."""
+        if width <= 0 or height <= 0:
+            return
+        ramp = glyphs.blocks.strip() or "#"
+        levels = len(ramp)
+        track_char = ramp[0]
+        track_color = self.theme.faint
+        trimmed = [
+            max(0.0, float(value))
+            for value in list(values)[-max(1, max_samples) :]
+        ]
+        if not trimmed:
+            self.put_text(
+                x,
+                y + height - 1,
+                track_char * width,
+                fg=track_color,
+                bg=bg,
+                max_width=width,
+            )
+            return
+        if len(trimmed) > width:
+            step = len(trimmed) / width
+            resampled: list[float] = []
+            for index in range(width):
+                lo = int(index * step)
+                hi = max(lo + 1, int((index + 1) * step))
+                resampled.append(max(trimmed[lo:hi]))
+            trimmed = resampled
+        high = max([peak or 0.0, *trimmed, 1e-9])
+        pad = width - len(trimmed)
+        for col in range(width):
+            if col < pad:
+                continue
+            frac = max(0.0, min(1.0, trimmed[col - pad] / high))
+            if frac <= 0.0:
+                self.put_text(
+                    x + col,
+                    y + height - 1,
+                    track_char,
+                    fg=track_color,
+                    bg=bg,
+                    max_width=1,
+                )
+                continue
+            total = max(1, int(round(frac * height * levels)))
+            color = mix_hex(start, end, 0.18 + 0.82 * frac)
+            for row in range(height):
+                from_bottom = height - 1 - row
+                filled = total - from_bottom * levels
+                if filled > 0:
+                    ch = ramp[min(levels - 1, filled - 1)]
+                    fg = color
+                elif from_bottom == 0:
+                    ch = track_char
+                    fg = track_color
+                else:
+                    continue
+                self.put_text(x + col, y + row, ch, fg=fg, bg=bg, max_width=1)
 
     def scrollbar(
         self,

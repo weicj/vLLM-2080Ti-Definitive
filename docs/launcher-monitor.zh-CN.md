@@ -23,15 +23,24 @@
  │  █   ▄▛  ▄▛  ▟▘█                 ● LIVE · decoding │ │ Running  2     Waiting  1               │
  │  █  ▟▘▄ ▄ █ ▄▀▀█▘            prefill 1,234.5 tok/s │ │ KV cache    ████████▌░░░░░░░░░░░  42.3% │
  │ ▀▀▀ ▀▀▀ ▝▀▘ ▀ ▝▀▘              total 1,357.9 tok/s │ │ Prefix hit  ████████████▉░░░░░  71.2%   │
- │ PREFILL  ██████████▊░░░    1,234.5 tok/s           │ │ Req/s  3.21    Completed  1,042         │
- │ DECODE   ██████████▊░░░      123.4 tok/s           │ │ TTFT  123.4 ms    ITL  12.3 ms          │
- │ LAST 60s  ▅▆▆▆▆▇▇███▅▆▆▆▇▇▇██▅▆▆▆▇▇▇██▅▆▆▆▆▇▇███▅▆ │ │ Avg req  prompt 1,000  gen 256          │
+ │ DECODE ↓ 123.4 tok/s              peak 160.0 tok/s │ │ Cache  cached 640 · hits 710/1.0k       │
+ │                                                    │ │ Req/s  3.21    Completed  1,042         │
+ │                    ▁▁▁▁▁▂▂▂▂▃▃▃▃▄▄▄▄▅▅▅▅▆▆▆▆▇▇▇▇▇█ │ │ TTFT  123 ms    ITL  12.3 ms            │
+ │ ▄▄▄▅▅▅▅▆▆▆▆▇▇▇▇███████████████████████████████████ │ │ Avg req  prompt 1,000  gen 256          │
+ │ ██████████████████████████████████████████████████ │ │ TP2xPP1 · fast · vllm-example-route-…   │
+ │ PREFILL ↑ 1,234.5 tok/s         peak 1,600.0 tok/s │ │ Slots 2/4   591 blk · 832 tok · float16 │
+ │                                                    │ │ S1 ▋░░░░░░░░░░░   5% 866/16k P617 D61.7 │
+ │ ▁▁▁▁▁▁▂▂▂▂▂▂▂▂▂▂▂▂▃▃▃▃▃▃▃▃▃▃▃▄▄▄▄▄▄▄▄▄▄▅▅▅▅▅▅▅▅▅▅▅ │ │ S2 ▋░░░░░░░░░░░   5% 866/16k P617 D61.7 │
+ │ ██████████████████████████████████████████████████ │ │                                         │
  ╰────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────╯
 
  ╭─ RECENT REQUESTS ────────────────────────────────────────────────────── newest first · 2 reqs ─╮
  │   TIME      STATUS      PROMPT  CACHED  PREFILL  OUTPUT   DECODE    TTFT    TOOK               │
  │ ▸ 06:58:08  Done           866     128      324   3,859      176   549ms   22.4s               │
  │   06:58:06  Max tok x2     512       0      410   1,024      120   300ms   8.20s               │
+ │                                                                                                │
+ │                                                                                                │
+ │                                                                                                │
  │                                                                                                │
  │ SINCE 06:57  read 866 prompt @ 324 tok/s (128 cached)  ·  wrote 19,296 out @ 176 tok/s         │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -43,11 +52,13 @@
 - **路线栏**：通过 `run-logs/*.pid` 和 `start-manager.state` 发现的全部运行中
   Launcher 路线。每个标签显示实时 decode（`↓`）与 prefill（`↑`）吞吐；多条路线
   还会显示合计值，当前选中的路线高亮显示。
-- **吞吐面板**：带动效的 decode tok/s、按近期峰值缩放的 prefill/decode 条形图，
-  以及 60 秒合计吞吐 sparkline。
-- **引擎面板**：Running/Waiting、KV cache 使用率、Prefix cache 命中率、
-  requests/s、已完成请求数、TTFT、ITL、平均 prompt/generation token 数、
-  并行布局、启动模式和日志文件。
+- **吞吐面板**：带动效的 decode tok/s，以及最近 60 个采样点的填充式多行 decode（`↓`）
+  与 prefill（`↑`）波形，各自标注当前值和峰值 tok/s（窄布局回退为紧凑 sparkline）。
+- **引擎面板**：Running/Waiting、KV cache 使用率、Prefix cache 命中率、复用 token 与
+  前缀命中/查询计数、缓存几何（块数、块大小、dtype、前缀缓存开关）、requests/s、
+  已完成请求数、TTFT、ITL、平均 prompt/generation token 数、并行布局、启动模式和
+  日志文件。高度允许时还显示 **Slots**（`S1`、`S2`…）及各槽位上下文进度条和
+  prefill/decode 速度；槽位容量跟随 `MAX_NUM_SEQS`，活跃槽位跟随服务 running 请求数。
 - **最近请求**：按最新在前显示已完成请求（或计数器差值活动窗口），包括时间、
   结束状态、输入/复用 token 数、prefill tok/s、输出 token 数、decode tok/s、
   TTFT 和总耗时，并在底部显示自指标起点以来的累计行（加权 prefill/decode
@@ -59,7 +70,8 @@
 
 监控台默认每 0.5 秒拉取一次 `/metrics`，以 12 FPS 刷新画面。终端尺寸变化会自动
 重排：宽终端使用双栏布局，窄终端改为纵向堆叠。遵守 `NO_COLOR`，颜色从
-truecolor 回退到 256 色；非 UTF-8 终端自动切换为 ASCII 字符集。
+truecolor 回退到 256 色时会在 xterm-256 色立方与灰阶渐变中取最接近的颜色（避免深色
+主题变成灰色底）；非 UTF-8 终端自动切换为 ASCII 字符集。
 
 ## 启用实时统计
 

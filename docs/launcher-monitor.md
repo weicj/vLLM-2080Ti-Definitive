@@ -25,15 +25,24 @@ Schematic layout; sample values are illustrative only:
  │  █   ▄▛  ▄▛  ▟▘█                 ● LIVE · decoding │ │ Running  2     Waiting  1               │
  │  █  ▟▘▄ ▄ █ ▄▀▀█▘            prefill 1,234.5 tok/s │ │ KV cache    ████████▌░░░░░░░░░░░  42.3% │
  │ ▀▀▀ ▀▀▀ ▝▀▘ ▀ ▝▀▘              total 1,357.9 tok/s │ │ Prefix hit  ████████████▉░░░░░  71.2%   │
- │ PREFILL  ██████████▊░░░    1,234.5 tok/s           │ │ Req/s  3.21    Completed  1,042         │
- │ DECODE   ██████████▊░░░      123.4 tok/s           │ │ TTFT  123.4 ms    ITL  12.3 ms          │
- │ LAST 60s  ▅▆▆▆▆▇▇███▅▆▆▆▇▇▇██▅▆▆▆▇▇▇██▅▆▆▆▆▇▇███▅▆ │ │ Avg req  prompt 1,000  gen 256          │
+ │ DECODE ↓ 123.4 tok/s              peak 160.0 tok/s │ │ Cache  cached 640 · hits 710/1.0k       │
+ │                                                    │ │ Req/s  3.21    Completed  1,042         │
+ │                    ▁▁▁▁▁▂▂▂▂▃▃▃▃▄▄▄▄▅▅▅▅▆▆▆▆▇▇▇▇▇█ │ │ TTFT  123 ms    ITL  12.3 ms            │
+ │ ▄▄▄▅▅▅▅▆▆▆▆▇▇▇▇███████████████████████████████████ │ │ Avg req  prompt 1,000  gen 256          │
+ │ ██████████████████████████████████████████████████ │ │ TP2xPP1 · fast · vllm-example-route-…   │
+ │ PREFILL ↑ 1,234.5 tok/s         peak 1,600.0 tok/s │ │ Slots 2/4   591 blk · 832 tok · float16 │
+ │                                                    │ │ S1 ▋░░░░░░░░░░░   5% 866/16k P617 D61.7 │
+ │ ▁▁▁▁▁▁▂▂▂▂▂▂▂▂▂▂▂▂▃▃▃▃▃▃▃▃▃▃▃▄▄▄▄▄▄▄▄▄▄▅▅▅▅▅▅▅▅▅▅▅ │ │ S2 ▋░░░░░░░░░░░   5% 866/16k P617 D61.7 │
+ │ ██████████████████████████████████████████████████ │ │                                         │
  ╰────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────╯
 
  ╭─ RECENT REQUESTS ────────────────────────────────────────────────────── newest first · 2 reqs ─╮
  │   TIME      STATUS      PROMPT  CACHED  PREFILL  OUTPUT   DECODE    TTFT    TOOK               │
  │ ▸ 06:58:08  Done           866     128      324   3,859      176   549ms   22.4s               │
  │   06:58:06  Max tok x2     512       0      410   1,024      120   300ms   8.20s               │
+ │                                                                                                │
+ │                                                                                                │
+ │                                                                                                │
  │                                                                                                │
  │ SINCE 06:57  read 866 prompt @ 324 tok/s (128 cached)  ·  wrote 19,296 out @ 176 tok/s         │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -46,11 +55,16 @@ Schematic layout; sample values are illustrative only:
   `run-logs/*.pid` and `start-manager.state`. Each chip shows live decode
   (`↓`) and prefill (`↑`) throughput; multiple routes also show a combined
   total. The selected route is highlighted.
-- **Throughput panel**: animated decode tok/s, prefill and decode bars relative
-  to their recent peaks, and a 60-second combined sparkline.
+- **Throughput panel**: animated decode tok/s plus filled multi-row decode
+  (`↓`) and prefill (`↑`) waveforms over the last 60 samples, each labelled with
+  its current and peak tok/s (narrow layouts fall back to a compact sparkline).
 - **Engine panel**: running/waiting requests, KV-cache usage, prefix-cache hit
-  rate, requests/s, completed requests, TTFT, ITL, average prompt/generation
-  tokens, parallel layout, mode and log file.
+  rate, cached-token and prefix-hit/query counters, cache geometry (blocks,
+  block size, dtype, prefix-cache state), requests/s, completed requests, TTFT,
+  ITL, average prompt/generation tokens, parallel layout, mode and log file.
+  When height permits it also shows **Slots** (`S1`, `S2`, …) with per-slot
+  context-size progress bars and prefill/decode tok/s; slot capacity follows
+  `MAX_NUM_SEQS` and active slots follow the server's running request count.
 - **Recent requests**: newest-first completed requests (or counter-delta
   activity windows) with time, finish status, prompt/cached tokens, prefill
   tok/s, output tokens, decode tok/s, TTFT and total duration, plus a footer
@@ -65,8 +79,9 @@ Schematic layout; sample values are illustrative only:
 The dashboard polls `/metrics` every 0.5 s by default and repaints at 12 FPS.
 Terminal size changes are handled automatically; it uses a two-column layout on
 wide terminals and stacks panels on narrow ones. `NO_COLOR` is respected, and
-color depth falls back from truecolor to 256 colors; non-UTF-8 terminals get an
-ASCII glyph set.
+color depth falls back from truecolor to 256 colors using the nearest xterm-256
+cube/grayscale-ramp color (so dark custom themes stay dark); non-UTF-8 terminals
+get an ASCII glyph set.
 
 ## Enabling live metrics
 

@@ -270,11 +270,12 @@ Interactive TTY runs now open the mouse-aware bilingual **Launcher console** by
 default: model and hierarchical route-profile browsers (with a Show all toggle), GPU selection with a DP/TP/PP
 layout picker, live monitor, concurrent chat windows, multi-instance switching
 and details from the sidebar with per-instance gateways and scoped resource usage, a
-System workspace for editable runtime/log/cache paths, update and JIT cache management
-(delete/clear/bind/reuse by SHA), startup update auto-checks with release
+System workspace for editable runtime/log/cache paths, appearance/language UI
+preferences, update and JIT cache management (delete/clear/bind/reuse by SHA),
+startup update auto-checks with release
 notes, nine color themes, and complete keyboard-only
 navigation. The console launches services with live metrics enabled
-(`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in Appearance for
+(`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in System → Appearance & UI for
 benchmark-matched runs. Use `./launcher.sh --classic` for the numbered classic
 menu below, or `./launcher.sh --console` to force the console from scripts.
 
@@ -285,7 +286,8 @@ menu below, or `./launcher.sh --console` to force the console from scripts.
 Press `M` in the classic menu, or run `./launcher.sh --monitor`, to open the
 read-only CLI monitor. It shows each running route's live prefill/decode
 throughput, recent completed requests reconstructed from `/metrics` counter
-deltas, 60-second sparkline, KV/prefix cache and latency telemetry. Start the
+deltas, filled multi-row decode/prefill waveforms, per-slot context progress
+bars with p/d speeds, KV/prefix cache statistics and latency telemetry. Start the
 service with `DISABLE_LOG_STATS=0` (or
 `--set DISABLE_LOG_STATS=0`) to expose live metrics.
 

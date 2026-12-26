@@ -96,13 +96,18 @@ configuration summary (target/draft model, profile, topology, runtime).
   the old service and launches the new one in the background.
 - Launch runs `launcher.sh --non-interactive` in a background thread. A live log
   dialog streams launcher output. `Esc` hides the dialog while launch continues;
-  the Home hero button reopens it. On success the console discovers the service
+  the Home hero button reopens it. While startup is still running, the dialog
+  offers **Cancel launch** (and the `X` shortcut): the console terminates the
+  launcher process group, stops any PID/container files created by that launch
+  through the Launcher stop helper, keeps the log visible, and marks the launch
+  as cancelled (`rc 130`, or `131` if cleanup could not stop everything). On
+  success the console discovers the service
   through the existing monitor bridge and can switch straight to Chat.
 - Starting requires a valid target model directory and GPU/DP/TP/PP topology.
   Missing pieces open a short dialog with a shortcut to the right page.
 - **Live metrics** (`DISABLE_LOG_STATS=0`): on by default in the console so
-  monitor and chat speed indicators have data. Toggle it off in Home, Settings
-  or Appearance when you need the published benchmark route unchanged
+  monitor and chat speed indicators have data. Toggle it off in Home, Settings,
+  or System → Appearance & UI when you need the published benchmark route unchanged
   (`DISABLE_LOG_STATS=1`).
 
 ### Models
@@ -234,8 +239,6 @@ right pane already names the selected model family):
 - **Service**: startup timeout, smoke test skip, eager/no-async/NVML/CUDA
   toggles, long-context allowance, compilation and additional config JSON,
   multimodal limit JSON and CUDA device order.
-- **Appearance**: language, theme, thought preview lines, auto-match profiles,
-  auto-open chat after launch, live metrics (`DISABLE_LOG_STATS`).
 - **Advanced (all keys)**: every current state/profile key compatible with the
   selected model family, with booleans toggled directly and other values
   edited as text. Model-specific keys belonging to other architectures are
@@ -276,11 +279,11 @@ speculative and timeout settings; `Enter` still opens exact input.
   `QWEN4_*` when present in the state/profile) are passed via `--set` to the
   non-interactive start path.
 
-### System (Runtime & paths, Update, JIT cache)
+### System (Runtime & paths, Appearance & UI, Update, JIT cache)
 
 Environment and maintenance tasks live in their own **System** workspace
 (`8`, or `0` to jump straight to Update), separate from model-service Settings.
-It has three panels with the same category-focus navigation as Settings:
+It has four panels with the same category-focus navigation as Settings:
 
 - **Runtime & paths**: console/launcher runtime paths and tool directories.
   - **Profile directory**, **Template directory**, **Log directory** and **JIT
@@ -299,6 +302,12 @@ It has three panels with the same category-focus navigation as Settings:
     **JIT metadata file**, **Console UI state** and **Instance registry** are
     shown read-only because they are managed by the runtime; activating a
     read-only row shows an explanatory toast.
+- **Appearance & UI**: console-only preferences — language, color theme, thought
+  preview lines, auto-apply matching profile, open chat after launch, and live
+  metrics (`DISABLE_LOG_STATS`). These are stored in the console UI state file
+  (`launcher-console.json`), not in service profiles or `start-manager.state`, so
+  they never affect model-serving parameters. Theme/language shortcuts (`L`,
+  `T`, `F2`) still work from any page.
 - **Update (runtime update)**: runs `./update.sh` without leaving the TUI.
   - On startup the console automatically checks once for updates by default
     (`update_auto_check` in the UI state; toggle with `A` or the
@@ -343,6 +352,16 @@ fallback used by the standalone monitor) and adds mouse interaction:
   ITL, req/s, running/waiting, KV-cache and prefix-hit telemetry beside it,
   then session totals (requests, prompt/cached/output tokens, start time) and
   a compact line with model, layout, mode, profile, API and PID.
+- **Throughput waveforms**: filled multi-row decode (`↓`) and prefill (`↑`)
+  waveforms over the last 60 samples, each with its current and peak tok/s
+  (llm-visuals-style block fill; narrow layouts fall back to a compact
+  sparkline when space is insufficient).
+- **Slots & cache**: KV-cache and prefix-hit progress bars with token counts,
+  cached-token/hit/query counters, cache geometry (`block`, dtype, prefix cache
+  on/off), and per-slot context-size progress bars (`S1`, `S2`, …) with each
+  slot's prefill/decode speed. Concurrent chat windows on the active route feed
+  their per-slot context and p/d speeds; otherwise active slots follow the
+  server's running request count and capacity follows `MAX_NUM_SEQS`.
 - **Recent requests**: newest-first completed requests with time, finish
   status, prompt/cached tokens, prefill tok/s, output tokens, decode tok/s,
   TTFT and total duration, plus a footer totals line (requests and weighted
@@ -391,7 +410,7 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   `E` toggles the focused block; the focused block is tinted and marked `▸`.
 - **Thought chains**: `reasoning_content` / `reasoning` deltas and inline
   `<think>…</think>` blocks render in a muted block. By default only the first N
-  lines are shown (`Appearance → Thought preview lines`, default 4) with a
+  lines are shown (`System → Appearance & UI → Thought preview lines`, default 4) with a
   `… K more` hint; click the header or preview to expand/collapse all lines.
 - **Code and HTML**: fenced code blocks (```lang) and raw multi-line HTML
   (`<html>`, `<div>`, `<script>`, …) collapse into a compact window showing the
@@ -453,6 +472,9 @@ the details page for the active instance.
   the scrollable launch dialog (wheel, keyboard and draggable scrollbar), and
   calls the Launcher stop helper (`stop_pid_file`) for the selected route. It
   does not invent Docker commands or bypass startup smoke/health checks.
+  Cancelling an in-flight launch kills the launch process group and stops only
+  PID/container files created after that launch started; pre-existing services
+  and the launch log are preserved.
 - Paths (`MODEL_DIR`, `PROFILE_DIR`, `TEMPLATE_DIR`, `LOG_DIR`, `STATE_FILE`,
   `RUNTIME_ROOT`) are passed via command-line flags/environment rather than
   `--set`; the editable System paths (`PROFILE_DIR`, `TEMPLATE_DIR`, `LOG_DIR`,
@@ -488,11 +510,13 @@ dialogs, single-focus nav/category/content keyboard navigation, the shared
 directory and file browser for path/file settings, hierarchical Profiles view
 with Show all, cross-family profile switching that clears stale model-specific
 keys, scrollable launch logs with keyboard/wheel and draggable scrollbar
-support, editable System paths with restart persistence, single prefix-cache
+support, launch cancellation with process-group cleanup, editable System paths
+with restart persistence, System → Appearance & UI preferences, single prefix-cache
 toggle migration,
 keyboard-only flows (including block folding, message dialog navigation and
 instance switching), live monitor + concurrent chat
-against a fake vLLM endpoint, background launch success/failure, and a PTY test
+against a fake vLLM endpoint, monitor waveforms/slots/cache and 256-color theme
+mapping, background launch success/failure/cancel, and a PTY test
 for mouse navigation, language switching, help and clean Ctrl+C exit.
 
 ## Related docs

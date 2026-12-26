@@ -113,10 +113,36 @@ def mix_hex(a: str, b: str, t: float) -> str:
     return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(pa, pb))
 
 
+def _build_xterm256_palette() -> list[tuple[int, int, int]]:
+    levels = (0, 95, 135, 175, 215, 255)
+    palette = [
+        (levels[index // 36], levels[(index // 6) % 6], levels[index % 6])
+        for index in range(216)
+    ]
+    palette.extend((8 + 10 * index,) * 3 for index in range(24))
+    return palette
+
+
+_XTERM256_PALETTE = _build_xterm256_palette()
+
+
 def _xterm256(color: str) -> int:
+    """Map a hex color to the nearest xterm-256 palette index.
+
+    Including the grayscale ramp avoids mapping dark theme backgrounds to
+    medium gray (index 59) in 256-color terminals.
+    """
     r, g, b = parse_hex(color)
-    r6, g6, b6 = (round(c / 255 * 5) for c in (r, g, b))
-    return 16 + 36 * r6 + 6 * g6 + b6
+    best_index = 16
+    best_distance = 3 * 255 * 255 + 1
+    for offset, (pr, pg, pb) in enumerate(_XTERM256_PALETTE):
+        distance = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
+        if distance < best_distance:
+            best_distance = distance
+            best_index = 16 + offset
+            if distance == 0:
+                break
+    return best_index
 
 
 def clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
@@ -249,6 +275,7 @@ class MetricsData:
     counters: dict[str, float] = field(default_factory=dict)
     gauges: dict[str, float] = field(default_factory=dict)
     request_finished: dict[str, float] = field(default_factory=dict)
+    cache_info: dict[str, str] = field(default_factory=dict)
     has_vllm: bool = False
 
     def counter(self, name: str) -> float | None:
@@ -308,6 +335,11 @@ def parse_prometheus(text: str) -> MetricsData:
         if not base.startswith("vllm:"):
             continue
         data.has_vllm = True
+        if base == "vllm:cache_config_info" and labels:
+            for label_key, label_value in re.findall(
+                r'([A-Za-z0-9_]+)="([^"]*)"', labels
+            ):
+                data.cache_info.setdefault(label_key, label_value)
         metric_type = types.get(name) or types.get(base)
         if metric_type == "histogram" or name.endswith(("_bucket", "_sum", "_count")):
             data.counters[base] = data.counters.get(base, 0.0) + value
@@ -399,7 +431,9 @@ HEADER_META_PATTERNS = {
     "command": re.compile(r"^\s*Command:\s*(.+?)\s*$"),
 }
 KV_SIZE_RE = re.compile(r"GPU KV cache size:\s*([\d,]+)\s*tokens")
+KV_CONCURRENCY_RE = re.compile(r"Maximum concurrency:\s*([0-9.]+)x")
 MAX_MODEL_LEN_RE = re.compile(r"--max-model-len\s+(\d+)")
+MAX_NUM_SEQS_RE = re.compile(r"--max-num-seqs\s+(\d+)")
 CMD_PORT_RE = re.compile(r"--port\s+(\d+)")
 CMD_SERVED_RE = re.compile(r"--served-model-name\s+([^\s'\"\\]+)")
 CMD_MODEL_RE = re.compile(r"--model\s+([^\s'\"\\]+)")
@@ -658,6 +692,16 @@ TARGET_KEYS = (
 
 
 @dataclass
+class SlotView:
+    index: int
+    active: bool
+    context_tokens: float = 0.0
+    max_context_tokens: int = 0
+    prefill_tok_s: float = 0.0
+    decode_tok_s: float = 0.0
+
+
+@dataclass
 class RouteView:
     name: str
     display_name: str
@@ -675,6 +719,18 @@ class RouteView:
     stats_disabled: bool = False
     kv_total: int | None = None
     max_model_len: int | None = None
+    max_num_seqs: int | None = None
+    cache_blocks: int | None = None
+    cache_block_size: int | None = None
+    cache_dtype: str | None = None
+    prefix_caching: bool = True
+    kv_cache_max_concurrency: float | None = None
+    prefix_hits: float = 0.0
+    prefix_queries: float = 0.0
+    cached_tokens: float = 0.0
+    kv_used_tokens: float = 0.0
+    context_total_tokens: float = 0.0
+    slots: list[SlotView] = field(default_factory=list)
     prefill: float = 0.0
     decode: float = 0.0
     total: float = 0.0
@@ -719,6 +775,15 @@ class RouteState:
         self.stats_disabled = False
         self.kv_total: int | None = None
         self.max_model_len: int | None = None
+        self.max_num_seqs: int | None = None
+        self.cache_blocks: int | None = None
+        self.cache_block_size: int | None = None
+        self.cache_dtype: str | None = None
+        self.prefix_caching = True
+        self.kv_cache_max_concurrency: float | None = None
+        self.prefix_hits = 0.0
+        self.prefix_queries = 0.0
+        self.cached_tokens = 0.0
         self.targets: dict[str, float] = {key: 0.0 for key in TARGET_KEYS}
         self.disp: dict[str, float] = {key: 0.0 for key in TARGET_KEYS}
         self.ttft_ms: float | None = None
@@ -762,6 +827,12 @@ class RouteState:
         served = state.get("SERVED_NAME", "")
         if served:
             self.display_name = served
+        max_seqs = state.get("MAX_NUM_SEQS", "").strip()
+        if max_seqs.isdigit() and int(max_seqs) > 0:
+            self.max_num_seqs = int(max_seqs)
+        max_len = state.get("MAX_MODEL_LEN", "").strip()
+        if max_len.isdigit() and int(max_len) > 0:
+            self.max_model_len = int(max_len)
 
     def _set_port(self, port: int) -> None:
         if port <= 0:
@@ -784,6 +855,9 @@ class RouteState:
         match = MAX_MODEL_LEN_RE.search(command)
         if match:
             self.max_model_len = int(match.group(1))
+        match = MAX_NUM_SEQS_RE.search(command)
+        if match:
+            self.max_num_seqs = int(match.group(1))
 
     def _apply_meta_line(self, line: str, now_wall: float) -> None:
         if not line.strip():
@@ -824,6 +898,13 @@ class RouteState:
                 self.kv_total = int(kv_match.group(1).replace(",", ""))
             except ValueError:
                 pass
+        if self.kv_cache_max_concurrency is None:
+            conc_match = KV_CONCURRENCY_RE.search(line)
+            if conc_match:
+                try:
+                    self.kv_cache_max_concurrency = float(conc_match.group(1))
+                except ValueError:
+                    pass
         if self.max_model_len is None:
             max_len = MAX_MODEL_LEN_RE.search(line)
             if max_len:
@@ -981,6 +1062,43 @@ class RouteState:
         if kv_raw is not None:
             kv_percent = kv_raw * 100.0 if kv_raw <= 1.0 else kv_raw
             self.targets["kv"] = clamp(kv_percent, 0.0, 100.0)
+        if data.cache_info:
+            info = data.cache_info
+            for key, attr in (
+                ("kv_cache_size_tokens", "kv_total"),
+                ("num_gpu_blocks", "cache_blocks"),
+                ("block_size", "cache_block_size"),
+            ):
+                raw_value = info.get(key, "")
+                try:
+                    parsed = int(float(raw_value))
+                except ValueError:
+                    continue
+                if parsed > 0:
+                    setattr(self, attr, parsed)
+            dtype = info.get("cache_dtype", "").strip()
+            if dtype:
+                self.cache_dtype = dtype
+            enabled = info.get("enable_prefix_caching", "").strip().lower()
+            if enabled in {"true", "false"}:
+                self.prefix_caching = enabled == "true"
+            concurrency = info.get("kv_cache_max_concurrency", "")
+            try:
+                parsed_concurrency = float(concurrency)
+            except ValueError:
+                pass
+            else:
+                if parsed_concurrency > 0:
+                    self.kv_cache_max_concurrency = parsed_concurrency
+        hits = data.counter("vllm:prefix_cache_hits")
+        queries = data.counter("vllm:prefix_cache_queries")
+        if hits is not None:
+            self.prefix_hits = max(0.0, hits)
+        if queries is not None:
+            self.prefix_queries = max(0.0, queries)
+        cached = data.counter("vllm:prompt_tokens_cached")
+        if cached is not None:
+            self.cached_tokens = max(0.0, cached)
 
         prefix = None
         hits_rate = rates.get("vllm:prefix_cache_hits")
@@ -1419,6 +1537,38 @@ class RouteState:
         disp = self.disp
         recent = list(reversed(self.recent))
         requests = list(reversed(self.requests))
+        kv = clamp(disp.get("kv", 0.0), 0.0, 100.0)
+        running = max(0.0, disp.get("running", 0.0))
+        active_slots = max(0, int(round(running)))
+        max_context = self.max_model_len or 0
+        kv_used_tokens = (
+            (kv / 100.0) * self.kv_total if self.kv_total and kv > 0 else 0.0
+        )
+        if active_slots > 0:
+            if kv_used_tokens > 0:
+                context_total = kv_used_tokens
+            else:
+                avg_context = (self.avg_prompt or 0.0) + (self.avg_gen or 0.0)
+                context_total = avg_context * active_slots
+        else:
+            context_total = 0.0
+        context_per_slot = context_total / active_slots if active_slots else 0.0
+        prefill = max(0.0, disp.get("prefill", 0.0))
+        decode = max(0.0, disp.get("decode", 0.0))
+        slot_count = min(8, max(active_slots, 1))
+        prefill_per_slot = prefill / active_slots if active_slots else 0.0
+        decode_per_slot = decode / active_slots if active_slots else 0.0
+        slots = [
+            SlotView(
+                index=index + 1,
+                active=index < active_slots,
+                context_tokens=context_per_slot if index < active_slots else 0.0,
+                max_context_tokens=max_context,
+                prefill_tok_s=prefill_per_slot if index < active_slots else 0.0,
+                decode_tok_s=decode_per_slot if index < active_slots else 0.0,
+            )
+            for index in range(slot_count)
+        ]
         return RouteView(
             name=self.name,
             display_name=self.display_name,
@@ -1436,13 +1586,25 @@ class RouteState:
             stats_disabled=self.stats_disabled,
             kv_total=self.kv_total,
             max_model_len=self.max_model_len,
+            max_num_seqs=self.max_num_seqs,
+            cache_blocks=self.cache_blocks,
+            cache_block_size=self.cache_block_size,
+            cache_dtype=self.cache_dtype,
+            prefix_caching=self.prefix_caching,
+            kv_cache_max_concurrency=self.kv_cache_max_concurrency,
+            prefix_hits=self.prefix_hits,
+            prefix_queries=self.prefix_queries,
+            cached_tokens=self.cached_tokens,
+            kv_used_tokens=kv_used_tokens,
+            context_total_tokens=context_total,
+            slots=slots,
             prefill=max(0.0, disp.get("prefill", 0.0)),
             decode=max(0.0, disp.get("decode", 0.0)),
             total=max(0.0, disp.get("total", 0.0)),
             req_rate=max(0.0, disp.get("req", 0.0)),
-            running=max(0.0, disp.get("running", 0.0)),
+            running=running,
             waiting=max(0.0, disp.get("waiting", 0.0)),
-            kv=clamp(disp.get("kv", 0.0), 0.0, 100.0),
+            kv=kv,
             prefix=clamp(disp.get("prefix", 0.0), 0.0, 100.0),
             ttft_ms=self.ttft_ms,
             itl_ms=self.itl_ms,
@@ -1909,6 +2071,183 @@ def sparkline(
             color = mix_hex(color, "#ffffff", 0.18 + 0.22 * pulse)
         out.append((blocks[level], Style(color, bold=True)))
     return out
+
+
+def waveform(
+    values: list[float],
+    width: int,
+    rows: int,
+    *,
+    glyphs: Glyphs,
+    start: str,
+    end: str,
+    peak: float | None = None,
+    max_samples: int = 60,
+) -> list[Line]:
+    """Render a filled multi-row waveform as one Line per terminal row."""
+    rows = max(1, rows)
+    if width <= 0:
+        return [[] for _ in range(rows)]
+    ramp = glyphs.blocks.strip() or "#"
+    levels = len(ramp)
+    track_char = ramp[0]
+    trimmed = [
+        max(0.0, float(value))
+        for value in list(values)[-max(1, max_samples) :]
+    ]
+    if not trimmed:
+        line: Line = [(track_char * width, Style(FAINT))]
+        return [line] + [[(" " * width, Style())] for _ in range(rows - 1)]
+    if len(trimmed) > width:
+        step = len(trimmed) / width
+        resampled: list[float] = []
+        for index in range(width):
+            lo = int(index * step)
+            hi = max(lo + 1, int((index + 1) * step))
+            resampled.append(max(trimmed[lo:hi]))
+        trimmed = resampled
+    high = max([peak or 0.0, *trimmed, 1e-9])
+    pad = width - len(trimmed)
+    out: list[Line] = [[] for _ in range(rows)]
+    for col in range(width):
+        if col < pad:
+            for row in range(rows):
+                out[row].append((" ", Style()))
+            continue
+        frac = max(0.0, min(1.0, trimmed[col - pad] / high))
+        if frac <= 0.0:
+            for row in range(rows):
+                if row == rows - 1:
+                    out[row].append((track_char, Style(FAINT)))
+                else:
+                    out[row].append((" ", Style()))
+            continue
+        total = max(1, int(round(frac * rows * levels)))
+        color = mix_hex(start, end, 0.18 + 0.82 * frac)
+        for row in range(rows):
+            from_bottom = rows - 1 - row
+            filled = total - from_bottom * levels
+            if filled > 0:
+                out[row].append((ramp[min(levels - 1, filled - 1)], Style(color, bold=True)))
+            elif from_bottom == 0:
+                out[row].append((track_char, Style(FAINT)))
+            else:
+                out[row].append((" ", Style()))
+    return out
+
+
+def _wave_header_line(
+    label: str,
+    current: float,
+    peak: float,
+    width: int,
+    color: str,
+    glyphs: Glyphs,
+) -> Line:
+    arrow = "↓" if "DECODE" in label else "↑"
+    if not glyphs.unicode:
+        arrow = "v" if arrow == "↓" else "^"
+    left_text = f"{label} {arrow} {fmt_num(current)} tok/s"
+    peak_text = f"peak {fmt_num(peak)} tok/s"
+    if len(left_text) + len(peak_text) + 2 <= width:
+        gap = width - len(left_text) - len(peak_text)
+        return cat(
+            (left_text, Style(color, bold=True)),
+            (" " * gap, Style()),
+            (peak_text, Style(FAINT)),
+        )
+    return [(clip_text(left_text, max(4, width), glyphs.ellipsis), Style(color, bold=True))]
+
+
+def _append_route_waveforms(
+    content: list[Line],
+    route: RouteView,
+    width: int,
+    available: int,
+    *,
+    glyphs: Glyphs,
+) -> bool:
+    if width < 12 or available < 2:
+        return False
+    decode_vals = [max(0.0, float(point.decode or 0.0)) for point in route.history]
+    prefill_vals = [max(0.0, float(point.prefill or 0.0)) for point in route.history]
+    decode_peak = max(
+        10.0,
+        float(route.peak_decode or 0.0),
+        max(decode_vals[-60:], default=0.0),
+    )
+    prefill_peak = max(
+        100.0,
+        float(route.peak_prefill or 0.0),
+        max(prefill_vals[-60:], default=0.0),
+    )
+    if available >= 4:
+        wave_rows = available - 2
+        decode_rows = max(1, int(round(wave_rows * 0.62)))
+        prefill_rows = max(1, wave_rows - decode_rows)
+        if decode_rows + prefill_rows > wave_rows:
+            decode_rows = max(1, wave_rows - 1)
+            prefill_rows = max(1, wave_rows - decode_rows)
+        content.append(
+            _wave_header_line(
+                "DECODE", route.decode, decode_peak, width, DECODE_COLOR, glyphs
+            )
+        )
+        content.extend(
+            waveform(
+                decode_vals,
+                width,
+                decode_rows,
+                glyphs=glyphs,
+                start=DECODE_COLOR,
+                end=ACCENT,
+                peak=decode_peak,
+            )
+        )
+        content.append(
+            _wave_header_line(
+                "PREFILL", route.prefill, prefill_peak, width, PREFILL_COLOR, glyphs
+            )
+        )
+        content.extend(
+            waveform(
+                prefill_vals,
+                width,
+                prefill_rows,
+                glyphs=glyphs,
+                start=PREFILL_COLOR,
+                end=ACCENT2,
+                peak=prefill_peak,
+            )
+        )
+        return True
+    label_w = min(9, max(4, width // 8))
+    wave_w = max(1, width - label_w)
+    decode_line = waveform(
+        decode_vals,
+        wave_w,
+        1,
+        glyphs=glyphs,
+        start=DECODE_COLOR,
+        end=ACCENT,
+        peak=decode_peak,
+    )[0]
+    prefill_line = waveform(
+        prefill_vals,
+        wave_w,
+        1,
+        glyphs=glyphs,
+        start=PREFILL_COLOR,
+        end=ACCENT2,
+        peak=prefill_peak,
+    )[0]
+    content.append(
+        cat(("DECODE ".ljust(label_w), Style(DECODE_COLOR, bold=True)), decode_line)
+    )
+    content.append(
+        cat(("PREFILL".ljust(label_w), Style(PREFILL_COLOR, bold=True)), prefill_line)
+    )
+    return True
 
 
 def smooth_bar(
@@ -2468,37 +2807,8 @@ def render_throughput_panel(
             side_line = side[right_index] if right_index < len(side) else []
             gap = max(2, inner_width - digit_line_width - line_width(side_line))
             content.append(pad_line(cat(left_part, [(" " * gap, Style())], side_line), inner_width, None))
-        if inner_height >= 8:
-            content.append([])
-        bar_width = max(8, inner_width - 36)
-        content.append(
-            format_bar_row(
-                "PREFILL",
-                route.prefill,
-                max(route.peak_prefill, route.prefill),
-                bar_width,
-                PREFILL_COLOR,
-                ACCENT2,
-                glyphs=glyphs,
-                t=t,
-            )
-        )
-        content.append(
-            format_bar_row(
-                "DECODE ",
-                route.decode,
-                max(route.peak_decode, route.decode),
-                bar_width,
-                DECODE_COLOR,
-                ACCENT,
-                glyphs=glyphs,
-                t=t,
-            )
-        )
-        history = [point.total for point in route.history]
-        spark = sparkline(history, max(1, inner_width - 10), glyphs=glyphs, t=t)
-        content.append(
-            pad_line(cat(("LAST 60s  ", Style(FAINT)), spark), inner_width, None)
+        _append_route_waveforms(
+            content, route, inner_width, inner_height - len(content), glyphs=glyphs
         )
     else:
         status_char, status_color = route_status(route, t, glyphs)
@@ -2526,38 +2836,16 @@ def render_throughput_panel(
                 (" /s", Style(MUTED)),
             ),
         ]
-        bar_width = max(8, min(30, inner_width - 32))
-        lines.append(
-            format_bar_row(
-                "PREFILL",
-                route.prefill,
-                max(route.peak_prefill, route.prefill),
-                bar_width,
-                PREFILL_COLOR,
-                ACCENT2,
-                glyphs=glyphs,
-                t=t,
-            )
-        )
-        lines.append(
-            format_bar_row(
-                "DECODE ",
-                route.decode,
-                max(route.peak_decode, route.decode),
-                bar_width,
-                DECODE_COLOR,
-                ACCENT,
-                glyphs=glyphs,
-                t=t,
-            )
-        )
-        history = [point.total for point in route.history]
-        if inner_height >= len(lines) + 1:
-            lines.append(
-                pad_line(cat(("LAST 60s  ", Style(FAINT)), sparkline(history, max(1, inner_width - 10), glyphs=glyphs, t=t)), inner_width, None)
-            )
-        else:
-            lines.append(pad_line(sparkline(history, inner_width, glyphs=glyphs, t=t), inner_width, None))
+        if not _append_route_waveforms(
+            lines, route, inner_width, inner_height - len(lines), glyphs=glyphs
+        ):
+            history = [point.total for point in route.history]
+            if inner_height >= len(lines) + 1:
+                lines.append(
+                    pad_line(cat(("LAST 60s  ", Style(FAINT)), sparkline(history, max(1, inner_width - 10), glyphs=glyphs, t=t)), inner_width, None)
+                )
+            else:
+                lines.append(pad_line(sparkline(history, inner_width, glyphs=glyphs, t=t), inner_width, None))
         if inner_height >= len(lines) + 1:
             lines.append(
                 cat(
@@ -2668,6 +2956,27 @@ def render_engine_panel(
                 t=t,
             )
         )
+        cache_parts: list[str] = []
+        if route.cached_tokens > 0:
+            cache_parts.append(f"cached {fmt_rate_compact(route.cached_tokens)}")
+        if route.prefix_hits > 0 or route.prefix_queries > 0:
+            cache_parts.append(
+                f"hits {fmt_rate_compact(route.prefix_hits)}/{fmt_rate_compact(route.prefix_queries)}"
+            )
+        if cache_parts:
+            lines.append(
+                cat(
+                    ("Cache  ", Style(MUTED)),
+                    (
+                        clip_text(
+                            " · ".join(cache_parts),
+                            max(8, inner_width - 7),
+                            glyphs.ellipsis,
+                        ),
+                        Style(INK_SOFT),
+                    ),
+                )
+            )
         compact = inner_width < 38
         if compact:
             lines.append(
@@ -2735,6 +3044,113 @@ def render_engine_panel(
                     MUTED,
                 )
             )
+        slots_all = list(route.slots)
+        if not slots_all and route.status == "live":
+            slots_all = [
+                SlotView(
+                    index=1,
+                    active=False,
+                    max_context_tokens=route.max_model_len or 0,
+                )
+            ]
+        if slots_all:
+            active_slots = [slot for slot in slots_all if slot.active]
+            idle_slots = [slot for slot in slots_all if not slot.active]
+            active_count = len(active_slots)
+            capacity = route.max_num_seqs or max(active_count, 1)
+            header_line = cat(
+                ("Slots ", Style(MUTED, bold=True)),
+                (f"{active_count}/{capacity}", Style(INK, bold=True)),
+            )
+            cache_config: list[str] = []
+            if route.cache_blocks:
+                cache_config.append(f"{fmt_int(route.cache_blocks)} blk")
+            if route.cache_block_size:
+                cache_config.append(f"{fmt_int(route.cache_block_size)} tok")
+            if route.cache_dtype:
+                cache_config.append(route.cache_dtype)
+            if not route.prefix_caching:
+                cache_config.append("prefix off")
+            config_text = " · ".join(cache_config)
+            room = inner_width - line_width(header_line)
+            if config_text and room >= len(config_text) + 2:
+                header_line = cat(
+                    header_line,
+                    (" " * (room - len(config_text)), Style()),
+                    (config_text, Style(FAINT)),
+                )
+            lines.append(pad_line(header_line, inner_width, None))
+            for slot in active_slots + idle_slots:
+                max_context = int(slot.max_context_tokens or route.max_model_len or 0)
+                context = max(0.0, float(slot.context_tokens or 0.0))
+                fraction = (
+                    clamp(context / max_context, 0.0, 1.0)
+                    if max_context > 0
+                    else 0.0
+                )
+                label = f"S{slot.index}"
+                pct_text = f"{fraction * 100:3.0f}%"
+                tokens_text = (
+                    f"{fmt_rate_compact(context)}/{fmt_rate_compact(max_context)}"
+                    if max_context > 0
+                    else fmt_rate_compact(context)
+                )
+                if slot.active:
+                    p_text = f"P{fmt_rate_compact(slot.prefill_tok_s)}"
+                    d_text = f"D{fmt_rate_compact(slot.decode_tok_s)}"
+                    speed_w = len(p_text) + 1 + len(d_text)
+                else:
+                    p_text = d_text = ""
+                    speed_w = len("idle")
+                label_w = len(label)
+                pct_w = len(pct_text)
+                base_fixed = label_w + 1 + 1 + pct_w + 1 + speed_w
+                include_tokens = (
+                    base_fixed + 1 + len(tokens_text) + 3 <= inner_width
+                )
+                tokens_w = len(tokens_text) if include_tokens else 0
+                fixed = base_fixed + (1 + tokens_w if include_tokens else 0)
+                bar_w = max(1, inner_width - fixed)
+                row: Line = [
+                    (label, Style(ACCENT_TEXT if slot.active else FAINT, bold=slot.active)),
+                    (" ", Style()),
+                ]
+                row.extend(
+                    smooth_bar(
+                        fraction,
+                        bar_w,
+                        glyphs=glyphs,
+                        start=ACCENT,
+                        end=ACCENT2,
+                        t=t,
+                        shimmer=False,
+                    )
+                )
+                row.extend(
+                    [
+                        (" ", Style()),
+                        (pct_text, Style(INK if slot.active else MUTED, bold=slot.active)),
+                    ]
+                )
+                if include_tokens:
+                    row.extend(
+                        [
+                            (" ", Style()),
+                            (tokens_text, Style(INK_SOFT)),
+                        ]
+                    )
+                row.append((" ", Style()))
+                if slot.active:
+                    row.extend(
+                        [
+                            (p_text, Style(PREFILL_COLOR, bold=True)),
+                            (" ", Style()),
+                            (d_text, Style(DECODE_COLOR, bold=True)),
+                        ]
+                    )
+                else:
+                    row.append(("idle", Style(FAINT)))
+                lines.append(pad_line(row, inner_width, None))
         if route.status == "log":
             lines.append(txt("metrics endpoint unavailable; streaming log stats", WARN))
     elif route.status == "stats-off":
@@ -3168,9 +3584,12 @@ def render_dashboard(
             if right_width < 30:
                 two_column = False
         if two_column:
-            top_height = 10 if usable >= 24 else 9
-            if usable < 17:
-                top_height = max(6, usable - 6)
+            if usable >= 25:
+                top_height = 15
+            elif usable >= 22:
+                top_height = 12
+            else:
+                top_height = max(8, min(10, usable - 6))
             recent_height = usable - top_height
             if recent_height < 4:
                 recent_height = 0
@@ -3204,17 +3623,19 @@ def render_dashboard(
                     )
                 )
         else:
-            if usable >= 24:
-                top_height = 9
+            if usable >= 28:
+                top_height = 14
                 engine_height = 8
-                recent_height = usable - top_height - engine_height
+            elif usable >= 22:
+                top_height = 12
+                engine_height = 8
             else:
                 top_height = min(10, max(6, usable - 6))
                 engine_height = 0
-                recent_height = usable - top_height
-                if recent_height < 4:
-                    recent_height = 0
-                    top_height = usable
+            recent_height = usable - top_height - engine_height
+            if recent_height < 4:
+                recent_height = 0
+                top_height = usable - engine_height
             body.extend(
                 render_throughput_panel(inner_width, top_height, selected_route, t, glyphs)
             )

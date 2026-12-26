@@ -16,10 +16,12 @@ import termios
 import threading
 import time
 import unittest
+from contextlib import suppress
 from fcntl import ioctl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from struct import pack
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -88,6 +90,10 @@ class FakeVllmServer:
                     "vllm:kv_cache_usage_perc 42.5\n"
                     "vllm:prefix_cache_hits_total 71\n"
                     "vllm:prefix_cache_queries_total 100\n"
+                    "vllm:prompt_tokens_cached_total 64\n"
+                    "vllm:cache_config_info{block_size=\"832\",cache_dtype=\"float16\","
+                    "enable_prefix_caching=\"True\",num_gpu_blocks=\"591\","
+                    "kv_cache_size_tokens=\"4096\",kv_cache_max_concurrency=\"2.5\"} 1\n"
                     "# TYPE vllm:time_to_first_token_seconds histogram\n"
                     "vllm:time_to_first_token_seconds_sum 0.42\n"
                     "vllm:time_to_first_token_seconds_count 1\n"
@@ -198,6 +204,7 @@ class FakeVllmServer:
             f"LAST_API_LAN=http://127.0.0.1:{self.port}\n"
             "SERVED_NAME=demo-model\n"
             f"MODE=fast\nPORT={self.port}\nMAX_NUM_SEQS={max_seqs}\n"
+            "MAX_MODEL_LEN=16384\n"
             "DISABLE_LOG_STATS=0\n",
             encoding="utf-8",
         )
@@ -232,6 +239,42 @@ class UIPrimitiveTests(unittest.TestCase):
         # Wide cells occupy two columns; continue cells contain an empty marker.
         self.assertTrue(cv.grid[0][0].wide)
         self.assertTrue(cv.grid[0][1].cont)
+
+    def test_canvas_waveform_is_filled_and_resampled(self) -> None:
+        theme = ui.get_theme("aurora")
+        cv = ui.Canvas(12, 4, theme)
+        cv.waveform(
+            0,
+            0,
+            [0.0, 12.5, 37.5, 62.5, 87.5, 100.0] * 2,
+            12,
+            4,
+            bg=theme.panel,
+            glyphs=ui.Glyphs(),
+            start=theme.accent,
+            end=theme.accent2,
+            peak=100.0,
+        )
+        lines = ui.render_plain_lines(cv)
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(len(lines[0]), 12)
+        self.assertEqual(lines[0][-1], "█")
+        joined = "".join(lines)
+        self.assertTrue(any(ch in joined for ch in "▂▃▄▅▆▇"))
+        empty = ui.Canvas(6, 2, theme)
+        empty.waveform(
+            0,
+            0,
+            [],
+            6,
+            2,
+            bg=theme.panel,
+            glyphs=ui.Glyphs(),
+            start=theme.accent,
+            end=theme.accent2,
+        )
+        empty_lines = ui.render_plain_lines(empty)
+        self.assertEqual(empty_lines[1], "▁▁▁▁▁▁")
 
     def test_input_parser_keys_mouse_wheel_and_paste(self) -> None:
         parser = ui.InputParser()
@@ -278,6 +321,15 @@ class UIPrimitiveTests(unittest.TestCase):
         code = renderer.code(ui.Style(fg="#ff0000", bg="#000000", bold=True), "#000000")
         self.assertIn("38;2;255;0;0", code)
         self.assertIn("1", code)
+        # 256-color fallback keeps dark custom themes dark instead of mapping
+        # grey-blue/gruvbox backgrounds onto flat medium gray cube index 59.
+        self.assertEqual(ui._xterm256((0x2E, 0x34, 0x40)), 237)
+        self.assertEqual(ui._xterm256((0x1A, 0x1B, 0x26)), 234)
+        self.assertEqual(ui._xterm256((0x1D, 0x20, 0x21)), 234)
+        for name in ("nord", "tokyo", "gruvbox"):
+            theme = ui.get_theme(name)
+            self.assertLess(ui._xterm256(ui.parse_hex(theme.bg)), 240)
+            self.assertNotIn(ui._xterm256(ui.parse_hex(theme.bg)), {59, 60})
         self.assertFalse(ui.choose_glyphs("ascii").unicode)
         self.assertTrue(ui.choose_glyphs("utf-8").unicode)
 
@@ -795,6 +847,14 @@ class ConsoleDataTests(unittest.TestCase):
             state = data.parse_shell_state(state_file.read_text())
             self.assertEqual(state["LAST_PID_FILE"], "")
             self.assertEqual(state["LAST_API_LOCAL"], "")
+            # A launch cancelled between container creation and PID-file write
+            # can still be stopped when only the .container marker exists.
+            container_pid_file = log_dir / "vllm-container.pid"
+            (log_dir / "vllm-container.pid.container").write_text("cid\n", encoding="utf-8")
+            ok, output = data.stop_service_sync(
+                root, log_dir, state_file, container_pid_file, timeout=5
+            )
+            self.assertTrue(ok, output)
 
     def test_update_sh_check_json_text_and_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1397,20 +1457,23 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("__custom__", values)
             app.handle_action(("modal_choice", values.index("normal")))
             self.assertEqual(app.config.get("MODE"), "normal")
-            app.select_setting_category(app.settings_categories().index("appearance"))
-            fields = app.settings_fields()
+            self.assertNotIn("appearance", app.settings_categories())
+            app.switch_page("system")
+            app.select_system_category(app.system_categories().index("appearance"))
+            fields = app.system_fields()
             live_index = [f.key for f in fields].index("DISABLE_LOG_STATS")
-            app.activate_setting(live_index)
+            app.activate_system_setting(live_index)
             self.assertFalse(app.ui_state.live_metrics)
             self.assertEqual(app.config.get("DISABLE_LOG_STATS"), "1")
-            app.activate_setting(live_index)
+            app.activate_system_setting(live_index)
             self.assertTrue(app.ui_state.live_metrics)
             thought_index = [f.key for f in fields].index("__ui_thought_lines__")
-            app.activate_setting(thought_index)
+            app.activate_system_setting(thought_index)
             app.handle_key(ui.KeyEvent("ctrl-u"))
             app.handle_text("99")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.ui_state.thought_lines, 12)
+            app.switch_page("settings")
             app.select_setting_category(app.settings_categories().index("endpoint"))
             endpoint_by_key = {spec.key: idx for idx, spec in enumerate(app.settings_fields())}
             app.activate_setting(endpoint_by_key["PORT"])
@@ -1443,7 +1506,6 @@ class ConsoleAppTests(unittest.TestCase):
                     "parallel",
                     "chat",
                     "service",
-                    "appearance",
                     "advanced",
                     "model",
                 ],
@@ -1881,11 +1943,24 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIsNotNone(route.request_totals)
                 self.assertEqual(route.request_totals.requests, 41)
                 text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("Throughput", text)
+                self.assertIn("DECODE ↓", text)
+                self.assertIn("PREFILL ↑", text)
+                self.assertIn("peak ", text)
+                self.assertTrue(any(ch in text for ch in "▂▃▄▅▆▇"))
                 self.assertIn("Recent requests", text)
                 self.assertIn("Done", text)
                 self.assertIn("CACHED", text)
                 self.assertNotIn("GPU activity", text)
                 self.assertIn("Since", text)
+                self.assertIn("Slots & cache", text)
+                self.assertIn("Slots 1/2", text)
+                self.assertIn("S1", text)
+                self.assertIn("P120 D40.0", text)
+                self.assertIn("KV cache", text)
+                self.assertIn("Prefix", text)
+                self.assertIn("cached 64 · hit 71/100", text)
+                self.assertIn("blk 832 · float16 · pfx on", text)
                 # The request table scrolls by keys, wheel, and draggable scrollbar.
                 app.monitor_scroll = 0
                 app.handle_key(ui.KeyEvent("pgdn"))
@@ -1921,6 +1996,74 @@ class ConsoleAppTests(unittest.TestCase):
                 proc.terminate()
                 proc.wait()
             server.stop()
+
+    def test_monitor_slot_rows_track_concurrent_chat_streams(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="monitor")
+            route = SimpleNamespace(
+                name="demo",
+                max_model_len=16384,
+                max_num_seqs=4,
+                running=2,
+                waiting=0,
+                avg_prompt=1000,
+                context_total_tokens=3000.0,
+                prefill=120.0,
+                decode=40.0,
+                slots=[],
+                kv=50.0,
+                prefix=25.0,
+                kv_total=4096,
+                kv_used_tokens=2048.0,
+                prefix_hits=10.0,
+                prefix_queries=40.0,
+                cached_tokens=100.0,
+                cache_block_size=832,
+                cache_dtype="float16",
+                prefix_caching=True,
+            )
+            app.chat_route = lambda: route
+            app.chat_slots = [
+                SimpleNamespace(
+                    streaming=True,
+                    prompt_tokens=2000,
+                    completion_tokens=500,
+                    chunks=500,
+                    first_token_at=1.0,
+                    prefill_rate=80.0,
+                    display_decode=30.0,
+                    decode_rate=30.0,
+                ),
+                SimpleNamespace(
+                    streaming=True,
+                    prompt_tokens=1000,
+                    completion_tokens=250,
+                    chunks=250,
+                    first_token_at=None,
+                    prefill_rate=40.0,
+                    display_decode=10.0,
+                    decode_rate=10.0,
+                ),
+            ]
+            slots = app._monitor_slot_views(route)
+            self.assertEqual([slot.index for slot in slots], [1, 2])
+            self.assertAlmostEqual(slots[0].context_tokens, 2500.0)
+            self.assertAlmostEqual(slots[1].context_tokens, 1250.0)
+            self.assertAlmostEqual(slots[0].prefill_tok_s, 80.0)
+            self.assertAlmostEqual(slots[1].prefill_tok_s, 120.0)
+            self.assertAlmostEqual(slots[0].decode_tok_s, 30.0)
+            self.assertAlmostEqual(slots[1].decode_tok_s, 10.0)
+            cv = ui.Canvas(44, 10, app.theme)
+            app._draw_monitor_context(cv, 0, 0, 44, 10, route)
+            text = "\n".join(ui.render_plain_lines(cv))
+            self.assertIn("Slots 2/4", text)
+            self.assertIn("S1", text)
+            self.assertIn("S2", text)
+            self.assertIn("P80.0 D30.0", text)
+            self.assertIn("P120 D10.0", text)
+            self.assertIn("2.5k/16.4k", text)
+            self.assertIn("1.2k/16.4k", text)
+            app.close()
 
     def test_fake_launch_flow_success_failure_and_stop_modal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2011,6 +2154,183 @@ class ConsoleAppTests(unittest.TestCase):
             app3.close()
             app.close()
             app2.close()
+
+    def test_fake_launch_cancel_stops_process_and_cleans_new_pid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            launcher = root / "launcher.sh"
+            launcher.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo $$ > \"$LOG_DIR/launcher.alive\"\n"
+                "echo \"fake service starting\"\n"
+                "echo $$ > \"$LOG_DIR/vllm-fake.pid\"\n"
+                "echo fake-container > \"$LOG_DIR/vllm-fake.pid.container\"\n"
+                "sleep 60\n"
+                "echo should-not-print\n",
+                encoding="utf-8",
+            )
+            launcher.chmod(0o755)
+            log_dir = tmp_path / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            profile_dir = tmp_path / "profiles"
+            (profile_dir / "templates").mkdir(parents=True)
+            model = tmp_path / "model"
+            write_model(model, model_type="qwen3_5")
+            state_file.write_text(
+                f"MODEL_DIR={model}\nMODE=fast\nPORT=8000\nMAX_NUM_SEQS=2\n",
+                encoding="utf-8",
+            )
+            old_pid_file = log_dir / "vllm-old.pid"
+            old_pid_file.write_text("999999\n", encoding="utf-8")
+            app = lc.ConsoleApp(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=profile_dir,
+                template_dir=profile_dir / "templates",
+                ui_state_path=tmp_path / "ui.json",
+                lang="en",
+                snapshot=True,
+                page="home",
+            )
+            app.controller.stop()
+            app.config.save_state()
+            stop_mock = mock.Mock(return_value=(True, "stopped fake service"))
+            with mock.patch.object(data, "stop_service_sync", stop_mock):
+                app.run_home_action("start")
+                self.assertTrue(app.launch_snapshot()["running"])
+                modal_lines = "\n".join(app.snapshot_lines(112, 32, "none"))
+                self.assertIn("Cancel launch", modal_lines)
+                self.assertIn("X cancels startup", modal_lines)
+                alive = log_dir / "launcher.alive"
+                fake_pid_file = log_dir / "vllm-fake.pid"
+                deadline = time.time() + 5
+                while time.time() < deadline and not (alive.exists() and fake_pid_file.exists()):
+                    time.sleep(0.02)
+                self.assertTrue(alive.exists())
+                launcher_pid = int(alive.read_text(encoding="utf-8").strip())
+                app.handle_key(ui.KeyEvent("x"))
+                deadline = time.time() + 8
+                while time.time() < deadline and app.launch_snapshot()["running"]:
+                    app.tick(0.02)
+                    time.sleep(0.02)
+                snapshot = app.launch_snapshot()
+                self.assertFalse(snapshot["running"])
+                self.assertTrue(snapshot["done"])
+                self.assertTrue(snapshot["cancelled"])
+                self.assertFalse(snapshot["cancelling"])
+                self.assertEqual(snapshot["rc"], 130)
+                deadline = time.time() + 2
+                while time.time() < deadline:
+                    try:
+                        os.kill(launcher_pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("launcher process group was not terminated")
+                stop_mock.assert_called_once()
+                self.assertEqual(Path(stop_mock.call_args.args[3]), fake_pid_file)
+                app.tick(0.02)
+                after = "\n".join(app.snapshot_lines(112, 32, "none"))
+                self.assertIn("Launch cancelled", after)
+                self.assertIn("stopped fake service", after)
+                self.assertIn("launch cancelled", after)
+                self.assertTrue(any("Launch cancelled" in item["text"] for item in app.toasts))
+                self.assertFalse(any("started successfully" in item["text"] for item in app.toasts))
+
+                # A second run cancels from the modal button action.
+                for leftover in (alive, fake_pid_file, log_dir / "vllm-fake.pid.container"):
+                    with suppress(FileNotFoundError):
+                        leftover.unlink()
+                stop_mock.reset_mock()
+                app.run_home_action("start")
+                deadline = time.time() + 5
+                while time.time() < deadline and not alive.exists():
+                    time.sleep(0.02)
+                self.assertTrue(alive.exists())
+                cv = app.build_canvas(112, 32)
+                cancel_hit = next(h for h in cv.hits if h.action == ("launch_cancel",))
+                app.last_canvas = cv
+                app.handle_mouse(ui.MouseEvent("press", cancel_hit.x + 1, cancel_hit.y, 0))
+                deadline = time.time() + 8
+                while time.time() < deadline and app.launch_snapshot()["running"]:
+                    app.tick(0.02)
+                    time.sleep(0.02)
+                snapshot = app.launch_snapshot()
+                self.assertTrue(snapshot["cancelled"])
+                self.assertEqual(snapshot["rc"], 130)
+                stop_mock.assert_called_once()
+            app.close()
+
+    def test_fake_launch_cancel_cleanup_failure_reports_131(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            launcher = root / "launcher.sh"
+            launcher.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo $$ > \"$LOG_DIR/launcher.alive\"\n"
+                "echo $$ > \"$LOG_DIR/vllm-fake.pid\"\n"
+                "sleep 60\n",
+                encoding="utf-8",
+            )
+            launcher.chmod(0o755)
+            log_dir = tmp_path / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            profile_dir = tmp_path / "profiles"
+            (profile_dir / "templates").mkdir(parents=True)
+            model = tmp_path / "model"
+            write_model(model, model_type="qwen3_5")
+            state_file.write_text(
+                f"MODEL_DIR={model}\nMODE=fast\nPORT=8000\nMAX_NUM_SEQS=2\n",
+                encoding="utf-8",
+            )
+            app = lc.ConsoleApp(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=profile_dir,
+                template_dir=profile_dir / "templates",
+                ui_state_path=tmp_path / "ui.json",
+                lang="en",
+                snapshot=True,
+                page="home",
+            )
+            app.controller.stop()
+            app.config.save_state()
+            app.cancel_launch()  # no-op when idle
+            with mock.patch.object(
+                data, "stop_service_sync", return_value=(False, "cleanup boom")
+            ):
+                app.run_home_action("start")
+                alive = log_dir / "launcher.alive"
+                deadline = time.time() + 5
+                while time.time() < deadline and not alive.exists():
+                    time.sleep(0.02)
+                self.assertTrue(alive.exists())
+                app.cancel_launch()
+                deadline = time.time() + 8
+                while time.time() < deadline and app.launch_snapshot()["running"]:
+                    app.tick(0.02)
+                    time.sleep(0.02)
+                snapshot = app.launch_snapshot()
+                self.assertTrue(snapshot["cancelled"])
+                self.assertEqual(snapshot["rc"], 131)
+                app.tick(0.02)
+                after = "\n".join(app.snapshot_lines(112, 32, "none"))
+                self.assertIn("cleanup boom", after)
+                self.assertIn("failed to clean up vllm-fake.pid", after)
+                self.assertIn("could not be stopped", after)
+                self.assertTrue(
+                    any("some processes may still be running" in item["text"] for item in app.toasts)
+                )
+            app.close()
 
     def test_profile_switch_clears_incompatible_model_settings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2292,11 +2612,11 @@ class ConsoleAppTests(unittest.TestCase):
     def test_themes_extended_and_keyboard_cycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="home")
-            app.switch_page("settings")
-            app.select_setting_category(app.settings_categories().index("appearance"))
-            fields = app.settings_fields()
+            app.switch_page("system")
+            app.select_system_category(app.system_categories().index("appearance"))
+            fields = app.system_fields()
             theme_idx = [spec.key for spec in fields].index("__ui_theme__")
-            app.activate_setting(theme_idx)
+            app.activate_system_setting(theme_idx)
             self.assertEqual(app.modal["kind"], "choice")
             choices = [item[0] for item in app.modal["items"]]
             self.assertTrue(set(ui.THEME_ORDER) <= set(choices))
@@ -2797,6 +3117,8 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.focus_pane, "category")
             self.assertEqual(app.current_system_category(), "paths")
             app.handle_key(ui.KeyEvent("down"))
+            self.assertEqual(app.current_system_category(), "appearance")
+            app.handle_key(ui.KeyEvent("down"))
             self.assertEqual(app.current_system_category(), "update")
             app.handle_key(ui.KeyEvent("down"))
             self.assertEqual(app.current_system_category(), "cache")
@@ -3186,7 +3508,7 @@ class ConsoleAppTests(unittest.TestCase):
             tmp_path = Path(tmp)
             app = self.make_app(tmp_path, page="system")
             self.assertEqual(app.current_system_category(), "paths")
-            self.assertEqual(app.system_categories(), ["paths", "update", "cache"])
+            self.assertEqual(app.system_categories(), ["paths", "appearance", "update", "cache"])
             app.select_system_category(app.system_categories().index("paths"))
             fields = app.system_fields()
             keys = [spec.key for spec in fields]
@@ -3210,6 +3532,29 @@ class ConsoleAppTests(unittest.TestCase):
             service_keys = [spec.key for spec in app.settings_fields()]
             self.assertNotIn("PROFILE_DIR", service_keys)
             self.assertNotIn("TEMPLATE_DIR", service_keys)
+            self.assertNotIn("DISABLE_LOG_STATS", service_keys)
+            # Language, theme and other console preferences live in System.
+            self.assertNotIn("appearance", app.settings_categories())
+            app.switch_page("system")
+            app.select_system_category(app.system_categories().index("appearance"))
+            appearance_keys = [spec.key for spec in app.system_fields()]
+            self.assertEqual(
+                appearance_keys,
+                [
+                    "__ui_language__",
+                    "__ui_theme__",
+                    "__ui_thought_lines__",
+                    "__ui_auto_match__",
+                    "__ui_auto_chat__",
+                    "DISABLE_LOG_STATS",
+                ],
+            )
+            app.focus_pane = "content"
+            appearance_lines = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn("Appearance & UI", appearance_lines)
+            self.assertIn("Language", appearance_lines)
+            self.assertIn("Color theme", appearance_lines)
+            self.assertIn("Thought preview lines", appearance_lines)
             app.switch_page("system")
             app.select_system_category(app.system_categories().index("paths"))
             app.focus_pane = "content"

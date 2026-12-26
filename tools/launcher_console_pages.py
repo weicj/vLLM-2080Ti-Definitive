@@ -12,7 +12,7 @@ from typing import Any, Sequence
 
 import launcher_ui as ui
 import launcher_console_data as data
-from launcher_monitor import big_digits as monitor_big_digits, fmt_big_rate
+from launcher_monitor import SlotView, big_digits as monitor_big_digits, fmt_big_rate
 
 
 def _monitor_fit(text: str, width: int, align: str = "left") -> str:
@@ -39,6 +39,17 @@ def _monitor_rate(value: float | None) -> str:
     if value >= 100:
         return f"{value:.0f}"
     return f"{value:.1f}"
+
+
+def _monitor_tokens(value: float | None) -> str:
+    if value is None:
+        return "-"
+    value = max(0.0, float(value))
+    if value >= 100000:
+        return f"{value / 1000:.0f}k"
+    if value >= 1000:
+        return f"{value / 1000:.1f}k"
+    return f"{value:.0f}"
 
 
 def _monitor_ttft(ms: float | None) -> str:
@@ -444,6 +455,8 @@ class RenderMixin:
                 hint = self.tr("footer_cache")
             elif category == "paths":
                 hint = self.tr("footer_system_paths")
+            elif category == "appearance":
+                hint = self.tr("footer_system_appearance")
             else:
                 hint = self.tr("footer_update")
         else:
@@ -2308,7 +2321,7 @@ class RenderMixin:
         if w < 60:
             cat_w = 0
         else:
-            cat_w = 18 if w >= 80 else 16
+            cat_w = 20 if w >= 80 else 17
         field_x = x + cat_w + (1 if cat_w else 0)
         field_w = w - cat_w - (1 if cat_w else 0)
         if cat_w:
@@ -2349,10 +2362,103 @@ class RenderMixin:
         category = self.current_system_category()
         if category == "cache":
             self.draw_cache(cv, field_x, y, field_w, h)
+        elif category == "appearance":
+            self.draw_system_appearance(cv, field_x, y, field_w, h)
         elif category == "paths":
             self.draw_system_paths(cv, field_x, y, field_w, h)
         else:
             self.draw_update(cv, field_x, y, field_w, h)
+
+    def draw_system_appearance(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        theme = self.theme
+        t = self.tr
+        self._clamp_system_fields()
+        fields = self.system_fields()
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            title=t("settings_cat_appearance"),
+            subtitle=t("system_appearance_hint"),
+            bg=theme.panel,
+            border=theme.accent if self.focus_pane == "content" else theme.edge,
+            accent_top=True,
+        )
+        fx, fy, fw, fh = cv.content_rect(x, y, w, h)
+        if fw < 8 or fh < 2 or not fields:
+            return
+        row_h = 2
+        visible = max(1, fh // row_h)
+        if self.system_field < self.system_scroll:
+            self.system_scroll = self.system_field
+        elif self.system_field >= self.system_scroll + visible:
+            self.system_scroll = self.system_field - visible + 1
+        max_scroll = max(0, len(fields) - visible)
+        self.system_scroll = max(0, min(max_scroll, self.system_scroll))
+        scrollbar_w = 1 if len(fields) > visible else 0
+        content_w = max(4, fw - scrollbar_w)
+        for row in range(visible):
+            idx = self.system_scroll + row
+            if idx >= len(fields):
+                break
+            spec = fields[idx]
+            yrow = fy + row * row_h
+            selected = idx == self.system_field and self.focus_pane == "content"
+            bg = theme.accent_tint if selected else theme.panel
+            cv.fill(fx, yrow, content_w, row_h, bg=bg)
+            if selected:
+                cv.put_text(fx, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+            label = self.field_label(spec)
+            cv.put_text(
+                fx + 2,
+                yrow,
+                ui.clip_text(label, max(3, content_w - 3), ellipsis=self.glyphs.ellipsis),
+                fg=theme.accent_text if selected else theme.ink,
+                bg=bg,
+                bold=selected,
+                max_width=max(3, content_w - 3),
+            )
+            value_text, kind = self.field_display_value(spec)
+            if kind == "on":
+                value_fg = theme.ok
+            elif kind == "off":
+                value_fg = theme.muted
+            elif kind == "empty":
+                value_fg = theme.faint
+            else:
+                value_fg = theme.ink_soft
+            display = value_text
+            if spec.kind == "choice":
+                display = f"{value_text} ▾" if self.glyphs.unicode else f"{value_text} v"
+            elif kind in {"on", "off"}:
+                glyph = self.glyphs.bullet if kind == "on" and self.glyphs.unicode else ("○" if self.glyphs.unicode else "o")
+                display = f"{glyph} {value_text}"
+            elif kind == "empty":
+                display = f"({value_text})"
+            cv.put_text(
+                fx + 2,
+                yrow + 1,
+                ui.clip_text(display, max(4, content_w - 3), ellipsis=self.glyphs.ellipsis),
+                fg=value_fg,
+                bg=bg,
+                max_width=max(4, content_w - 3),
+            )
+            cv.add_hit(fx, yrow, content_w, row_h, ("system_field", idx))
+        cv.add_hit(fx, fy, fw, fh, ("system_paths_scroll",), wheel=True)
+        if scrollbar_w:
+            self._scrollbar(
+                cv,
+                fx + fw - 1,
+                fy,
+                fh,
+                total=len(fields),
+                visible=visible,
+                top=self.system_scroll,
+                bg=theme.panel,
+                target="system",
+            )
 
     def draw_system_paths(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
         theme = self.theme
@@ -2526,7 +2632,390 @@ class RenderMixin:
                 cv.put_text(cx + 1, cy + max(1, (ch - 2) // 2) + 1, ui.clip_text(hint, cw - 2, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=cw - 2)
                 self._button(cv, cx + max(0, (cw - 14) // 2), cy + ch - 1, t("home"), ("nav", "home"), primary=True, max_width=14, bg_override=theme.panel)
             return
+        if body_h >= 15 and w >= 76:
+            wave_h = max(8, int(round(body_h * 0.42)))
+            wave_h = min(11, min(wave_h, max(7, body_h - 10)))
+            lower_h = body_h - wave_h - 1
+            if wave_h >= 7 and lower_h >= 6:
+                left_w = max(30, min(44, int(w * 0.36)))
+                if w - left_w - 1 < 44:
+                    left_w = max(26, w - 45)
+                right_w = w - left_w - 1
+                if right_w >= 34:
+                    lower_y = body_y + wave_h + 1
+                    self._draw_monitor_waveforms(cv, x, body_y, w, wave_h, route)
+                    self._draw_monitor_context(cv, x, lower_y, left_w, lower_h, route)
+                    self._draw_monitor_requests(cv, x + left_w + 1, lower_y, right_w, lower_h, route)
+                    return
+        if body_h >= 11:
+            wave_h = max(8, int(round(body_h * 0.42)))
+            wave_h = min(12, min(wave_h, max(6, body_h - 8)))
+            req_h = body_h - wave_h - 1
+            if wave_h >= 6 and req_h >= 4:
+                self._draw_monitor_waveforms(cv, x, body_y, w, wave_h, route)
+                self._draw_monitor_requests(cv, x, body_y + wave_h + 1, w, req_h, route)
+                return
         self._draw_monitor_requests(cv, x, body_y, w, body_h, route)
+
+    def _monitor_slot_views(self, route: Any) -> list[SlotView]:
+        base = list(getattr(route, "slots", []) or [])
+        try:
+            chat_route = self.chat_route()
+            streams = [
+                slot
+                for slot in getattr(self, "chat_slots", [])
+                if getattr(slot, "streaming", False)
+            ]
+        except Exception:  # noqa: BLE001 - monitor rendering must stay resilient
+            return base
+        if (
+            not streams
+            or chat_route is None
+            or getattr(chat_route, "name", None) != getattr(route, "name", None)
+        ):
+            return base
+        max_context = int(getattr(route, "max_model_len", 0) or 0)
+        avg_prompt = int(getattr(route, "avg_prompt", 0) or 0)
+        total_context = float(getattr(route, "context_total_tokens", 0) or 0)
+        fallback_ctx = total_context / max(1, len(streams))
+        total_prefill = float(getattr(route, "prefill", 0) or 0)
+        total_decode = float(getattr(route, "decode", 0) or 0)
+        slots: list[SlotView] = []
+        for index, stream in enumerate(streams[:8]):
+            prompt = int(stream.prompt_tokens) if stream.prompt_tokens else avg_prompt
+            generated = (
+                int(stream.completion_tokens)
+                if stream.completion_tokens is not None
+                else int(stream.chunks or 0)
+            )
+            context = float(max(0, prompt) + max(0, generated))
+            if context <= 0:
+                context = fallback_ctx
+            prefilling = stream.first_token_at is None
+            prefill = total_prefill if prefilling else float(stream.prefill_rate or 0.0)
+            decode = float(stream.display_decode or stream.decode_rate or 0.0)
+            if decode <= 0 and not prefilling:
+                decode = total_decode / max(1, len(streams))
+            slots.append(
+                SlotView(
+                    index=index + 1,
+                    active=True,
+                    context_tokens=context,
+                    max_context_tokens=max_context,
+                    prefill_tok_s=prefill,
+                    decode_tok_s=decode,
+                )
+            )
+        active = max(0, int(round(float(getattr(route, "running", 0) or 0))))
+        if active > len(slots):
+            extra = active - len(slots)
+            extra_context = total_context / active if active else 0.0
+            extra_prefill = total_prefill / active if active else 0.0
+            extra_decode = total_decode / active if active else 0.0
+            for _ in range(extra):
+                slots.append(
+                    SlotView(
+                        index=len(slots) + 1,
+                        active=True,
+                        context_tokens=extra_context,
+                        max_context_tokens=max_context,
+                        prefill_tok_s=extra_prefill,
+                        decode_tok_s=extra_decode,
+                    )
+                )
+        return slots
+
+    def _draw_monitor_context(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any) -> None:
+        theme = self.theme
+        t = self.tr
+        slots = self._monitor_slot_views(route)
+        active_count = sum(1 for slot in slots if slot.active)
+        if active_count == 0:
+            active_count = max(0, int(round(float(getattr(route, "running", 0) or 0))))
+        capacity = int(getattr(route, "max_num_seqs", 0) or 0) or max(active_count, 1)
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            title=t("monitor_slots_cache"),
+            subtitle=t("monitor_slots", active=active_count, capacity=capacity),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        ix, iy, iw, ih = cv.content_rect(x, y, w, h)
+        if iw < 8 or ih < 1:
+            return
+        row_y = iy
+
+        def cache_row(label: str, percent: float, right: str, start: str, end: str) -> None:
+            nonlocal row_y
+            if row_y >= iy + ih:
+                return
+            label_w = min(max(ui.display_width(label), 6), max(6, iw // 3))
+            right_text = ui.clip_text(right, max(4, iw - label_w - 4), ellipsis=self.glyphs.ellipsis)
+            right_w = ui.display_width(right_text)
+            bar_w = max(2, iw - label_w - right_w - 3)
+            label_text = _monitor_fit(ui.clip_text(label, label_w, ellipsis=self.glyphs.ellipsis), label_w)
+            cv.put_text(ix, row_y, label_text, fg=theme.muted, bg=theme.panel, bold=True, max_width=label_w)
+            cv.bar(
+                ix + label_w + 1,
+                row_y,
+                bar_w,
+                max(0.0, min(1.0, percent / 100.0)),
+                bg=theme.panel,
+                glyphs=self.glyphs,
+                start=start,
+                end=end,
+                t=self.t,
+            )
+            cv.put_text(ix + iw - right_w, row_y, right_text, fg=theme.ink_soft, bg=theme.panel, max_width=right_w)
+            row_y += 1
+
+        kv_total = int(getattr(route, "kv_total", 0) or 0)
+        kv_used = float(getattr(route, "kv_used_tokens", 0) or 0)
+        kv_right = f"{route.kv:3.0f}%"
+        if kv_total > 0:
+            kv_right += f" {_monitor_tokens(kv_used)}/{_monitor_tokens(kv_total)}"
+        cache_row(t("kv_cache"), route.kv, kv_right, theme.accent, theme.accent2)
+        hits = float(getattr(route, "prefix_hits", 0) or 0)
+        queries = float(getattr(route, "prefix_queries", 0) or 0)
+        prefix_right = f"{route.prefix:3.0f}%"
+        if queries > 0:
+            prefix_right += f" {_monitor_tokens(hits)}/{_monitor_tokens(queries)}"
+        cache_row(t("monitor_cache_prefix"), route.prefix, prefix_right, theme.info, theme.ok)
+        if row_y < iy + ih:
+            detail = t(
+                "monitor_cache_detail",
+                cached=_monitor_tokens(route.cached_tokens),
+                hits=_monitor_tokens(hits),
+                queries=_monitor_tokens(queries),
+            )
+            cv.put_text(ix, row_y, ui.clip_text(detail, iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=iw)
+            row_y += 1
+        if row_y < iy + ih:
+            config = t(
+                "monitor_cache_config",
+                block=str(route.cache_block_size) if getattr(route, "cache_block_size", None) else "-",
+                dtype=getattr(route, "cache_dtype", None) or "-",
+                state=t("monitor_cache_on" if getattr(route, "prefix_caching", True) else "monitor_cache_off"),
+            )
+            cv.put_text(ix, row_y, ui.clip_text(config, iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=iw)
+            row_y += 1
+        if row_y >= iy + ih:
+            return
+        header = t("monitor_slots", active=active_count, capacity=capacity)
+        cv.put_text(ix, row_y, ui.clip_text(header, iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, bold=True, max_width=iw)
+        row_y += 1
+        available = iy + ih - row_y
+        if available <= 0:
+            return
+        if not slots:
+            slots = [
+                SlotView(
+                    index=1,
+                    active=False,
+                    max_context_tokens=int(getattr(route, "max_model_len", 0) or 0),
+                )
+            ]
+        ordered = [slot for slot in slots if slot.active] + [slot for slot in slots if not slot.active]
+        more = len(ordered) > available
+        show = ordered[: max(1, available - (1 if more else 0))] if more else ordered
+        for slot in show:
+            if row_y >= iy + ih:
+                break
+            self._draw_monitor_slot_row(cv, ix, row_y, iw, slot, route)
+            row_y += 1
+        if more and row_y < iy + ih:
+            remaining = len(ordered) - len(show)
+            cv.put_text(
+                ix,
+                row_y,
+                ui.clip_text(t("monitor_slots_more", count=remaining), iw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.faint,
+                bg=theme.panel,
+                italic=True,
+                max_width=iw,
+            )
+
+    def _draw_monitor_slot_row(self, cv: ui.Canvas, x: int, y: int, w: int, slot: SlotView, route: Any) -> None:
+        theme = self.theme
+        t = self.tr
+        max_context = int(slot.max_context_tokens or getattr(route, "max_model_len", 0) or 0)
+        context = max(0.0, float(slot.context_tokens or 0.0))
+        fraction = max(0.0, min(1.0, context / max_context)) if max_context > 0 else 0.0
+        label = f"S{slot.index}"
+        label_w = max(3, ui.display_width(label))
+        pct_text = f"{fraction * 100:3.0f}%"
+        tokens_text = (
+            f"{_monitor_tokens(context)}/{_monitor_tokens(max_context)}"
+            if max_context > 0
+            else _monitor_tokens(context)
+        )
+        active = bool(slot.active)
+        p_text = f"P{_monitor_rate(slot.prefill_tok_s)}" if active else ""
+        d_text = f"D{_monitor_rate(slot.decode_tok_s)}" if active else ""
+        right_text = f"{p_text} {d_text}".strip() if active else t("monitor_slot_idle")
+        pct_w = ui.display_width(pct_text)
+
+        def required(include_tokens: bool, bar_min: int) -> int:
+            tokens_w = ui.display_width(tokens_text) if include_tokens else 0
+            total = label_w + 1 + bar_min + 1 + pct_w + 1 + ui.display_width(right_text)
+            if include_tokens:
+                total += tokens_w + 1
+            return total
+
+        include_tokens = required(True, 3) <= w
+        if not include_tokens and required(False, 1) > w:
+            right_text = ui.clip_text(right_text, max(1, w - label_w - pct_w - 4), ellipsis=self.glyphs.ellipsis)
+        tokens_w = ui.display_width(tokens_text) if include_tokens else 0
+        bar_w = max(1, w - required(include_tokens, 0))
+        xcur = x
+        cv.put_text(xcur, y, label, fg=theme.accent_text if active else theme.faint, bg=theme.panel, bold=active, max_width=label_w)
+        xcur += label_w + 1
+        if include_tokens:
+            cv.put_text(xcur, y, tokens_text, fg=theme.ink_soft, bg=theme.panel, max_width=tokens_w)
+            xcur += tokens_w + 1
+        if active:
+            start, end = (theme.warn, theme.danger) if fraction >= 0.85 else (theme.info, theme.accent2)
+        else:
+            start, end = theme.faint, theme.faint
+        cv.bar(xcur, y, bar_w, fraction if active else 0.0, bg=theme.panel, glyphs=self.glyphs, start=start, end=end, t=self.t)
+        xcur += bar_w + 1
+        cv.put_text(xcur, y, pct_text, fg=theme.ink_soft, bg=theme.panel, max_width=pct_w)
+        xcur += pct_w + 1
+        if active:
+            p_w = ui.display_width(p_text)
+            cv.put_text(xcur, y, p_text, fg=theme.info, bg=theme.panel, bold=True, max_width=p_w)
+            xcur += p_w + 1
+            if xcur < x + w:
+                remaining_w = max(1, x + w - xcur)
+                cv.put_text(xcur, y, ui.clip_text(d_text, remaining_w, ellipsis=""), fg=theme.accent_text, bg=theme.panel, bold=True, max_width=remaining_w)
+        else:
+            remaining_w = max(1, x + w - xcur)
+            cv.put_text(xcur, y, ui.clip_text(right_text, remaining_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, italic=True, max_width=remaining_w)
+
+    def _draw_monitor_waveforms(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any) -> None:
+        theme = self.theme
+        t = self.tr
+        history = list(getattr(route, "history", []) or [])
+        decode_vals = [float(point.decode or 0.0) for point in history]
+        prefill_vals = [float(point.prefill or 0.0) for point in history]
+        self._card(cv, x, y, w, h, title=t("monitor_history"), subtitle=t("monitor_last_60s"), bg=theme.panel, border=theme.edge)
+        ix, iy, iw, ih = cv.content_rect(x, y, w, h)
+        if iw < 12 or ih < 4:
+            return
+        wave_rows = ih - 2
+        decode_rows = max(1, int(round(wave_rows * 0.62)))
+        prefill_rows = max(1, wave_rows - decode_rows)
+        if decode_rows + prefill_rows > wave_rows:
+            decode_rows = max(1, wave_rows - 1)
+            prefill_rows = max(1, wave_rows - decode_rows)
+        decode_peak = max(
+            10.0,
+            float(getattr(route, "peak_decode", 0.0) or 0.0),
+            max(decode_vals[-60:], default=0.0),
+        )
+        prefill_peak = max(
+            100.0,
+            float(getattr(route, "peak_prefill", 0.0) or 0.0),
+            max(prefill_vals[-60:], default=0.0),
+        )
+        row_y = iy
+        self._draw_monitor_wave_header(
+            cv,
+            ix,
+            row_y,
+            iw,
+            f"{t('decode').upper()} ↓",
+            float(route.decode or 0.0),
+            decode_peak,
+            theme.accent_text,
+        )
+        row_y += 1
+        cv.waveform(
+            ix,
+            row_y,
+            decode_vals,
+            iw,
+            decode_rows,
+            bg=theme.panel,
+            glyphs=self.glyphs,
+            start=theme.accent,
+            end=theme.accent2,
+            peak=decode_peak,
+        )
+        if not history:
+            cv.put_text(
+                ix + 2,
+                row_y + decode_rows - 1,
+                ui.clip_text(t("monitor_wave_empty"), max(4, iw - 4), ellipsis=self.glyphs.ellipsis),
+                fg=theme.faint,
+                bg=theme.panel,
+                italic=True,
+                max_width=max(4, iw - 4),
+            )
+        row_y += decode_rows
+        self._draw_monitor_wave_header(
+            cv,
+            ix,
+            row_y,
+            iw,
+            f"{t('prefill').upper()} ↑",
+            float(route.prefill or 0.0),
+            prefill_peak,
+            theme.info,
+        )
+        row_y += 1
+        cv.waveform(
+            ix,
+            row_y,
+            prefill_vals,
+            iw,
+            prefill_rows,
+            bg=theme.panel,
+            glyphs=self.glyphs,
+            start=theme.info,
+            end=theme.accent2,
+            peak=prefill_peak,
+        )
+
+    def _draw_monitor_wave_header(
+        self,
+        cv: ui.Canvas,
+        x: int,
+        y: int,
+        w: int,
+        label: str,
+        current: float,
+        peak: float,
+        color: str,
+    ) -> None:
+        theme = self.theme
+        peak_text = self.tr("monitor_wave_peak", rate=_monitor_rate(peak))
+        peak_w = ui.display_width(peak_text)
+        show_peak = w >= 34
+        text_w = w - (peak_w + 2 if show_peak else 0)
+        text = f"{label} {_monitor_rate(current)} tok/s"
+        cv.put_text(
+            x,
+            y,
+            ui.clip_text(text, max(4, text_w), ellipsis=self.glyphs.ellipsis),
+            fg=color,
+            bg=theme.panel,
+            bold=True,
+            max_width=max(4, text_w),
+        )
+        if show_peak:
+            cv.put_text(
+                x + w - peak_w,
+                y,
+                peak_text,
+                fg=theme.faint,
+                bg=theme.panel,
+                max_width=peak_w,
+            )
 
     def _draw_monitor_summary(self, cv: ui.Canvas, ix: int, iy: int, iw: int, ih: int, route: Any) -> None:
         theme = self.theme
@@ -3648,10 +4137,15 @@ class RenderMixin:
         snapshot = self.launch_snapshot()
         running = bool(snapshot.get("running"))
         done = bool(snapshot.get("done"))
+        cancelling = bool(snapshot.get("cancelling"))
+        cancelled = bool(snapshot.get("cancelled"))
         rc = snapshot.get("rc")
         if running:
-            title = t("launch_modal_title")
-            border = theme.accent
+            title = t("launch_cancelling") if cancelling else t("launch_modal_title")
+            border = theme.warn if cancelling else theme.accent
+        elif cancelled:
+            title = t("launch_cancelled")
+            border = theme.warn
         elif rc == 0:
             title = t("launch_modal_done")
             border = theme.ok
@@ -3667,9 +4161,17 @@ class RenderMixin:
         elapsed = max(0.0, time.time() - float(snapshot.get("started") or time.time()))
         row_y = iy
         if running:
-            status = f"{self.spinner} {t('launch_modal_running')}  {elapsed:.0f}s"
+            status = (
+                f"{self.spinner} {t('launch_cancelling')}  {elapsed:.0f}s"
+                if cancelling
+                else f"{self.spinner} {t('launch_modal_running')}  {elapsed:.0f}s"
+            )
             status_color = theme.warn
-            hint = t("starting_hint")
+            hint = t("launch_cancelling_status") if cancelling else t("starting_hint_cancel")
+        elif cancelled:
+            status = f"{'!' if self.glyphs.unicode else 'x'} {t('launch_cancelled')}"
+            status_color = theme.warn
+            hint = t("launch_cancelled_hint") if rc != 131 else t("launch_cancel_failed_hint")
         elif rc == 0:
             status = f"{'✓' if self.glyphs.unicode else '+'} {t('service_started')}"
             status_color = theme.ok
@@ -3735,20 +4237,41 @@ class RenderMixin:
                 target="launch_log",
             )
         buttons_y = iy + ih - 1
-        specs: list[tuple[str, object, bool]] = []
+        specs: list[tuple[str, object, bool, bool]] = []
         if running:
-            specs = [(t("hide"), ("modal_close",), False)]
+            if cancelling:
+                specs = [(t("hide"), ("modal_close",), False, False)]
+            else:
+                specs = [
+                    (t("launch_cancel"), ("launch_cancel",), True, True),
+                    (t("hide"), ("modal_close",), False, False),
+                ]
+        elif cancelled:
+            specs = [(t("close"), ("modal_close",), False, False)]
         elif rc == 0:
-            specs = [(t("open_chat"), ("modal_launch_chat",), True), (t("close"), ("modal_close",), False)]
+            specs = [
+                (t("open_chat"), ("modal_launch_chat",), True, False),
+                (t("close"), ("modal_close",), False, False),
+            ]
         else:
-            specs = [(t("close"), ("modal_close",), False)]
+            specs = [(t("close"), ("modal_close",), False, False)]
         bx = ix + iw
-        for label, action, primary in reversed(specs):
+        for label, action, primary, danger in reversed(specs):
             bw = ui.display_width(f"[ {label} ]")
             if bx - bw < ix:
                 break
             bx -= bw
-            self._button(cv, bx, buttons_y, label, action, primary=primary, bg_override=theme.panel_alt, max_width=bw)
+            self._button(
+                cv,
+                bx,
+                buttons_y,
+                label,
+                action,
+                primary=primary,
+                danger=danger,
+                bg_override=theme.panel_alt,
+                max_width=bw,
+            )
             bx -= 1
 
     # ------------------------------------------------------------------

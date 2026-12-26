@@ -43,6 +43,10 @@ vllm:kv_cache_usage_perc{{engine="0",model_name="Fake"}} 0.42
 vllm:prefix_cache_queries_total{{engine="0",model_name="Fake"}} 1000
 # TYPE vllm:prefix_cache_hits_total counter
 vllm:prefix_cache_hits_total{{engine="0",model_name="Fake"}} 710
+# TYPE vllm:prompt_tokens_cached_total counter
+vllm:prompt_tokens_cached_total{{engine="0",model_name="Fake"}} 640
+# TYPE vllm:cache_config_info gauge
+vllm:cache_config_info{{block_size="832",cache_dtype="float16",enable_prefix_caching="True",num_gpu_blocks="591",kv_cache_size_tokens="4096",kv_cache_max_concurrency="2.5",engine="0",model_name="Fake"}} 1
 # TYPE vllm:time_to_first_token_seconds histogram
 vllm:time_to_first_token_seconds_count{{engine="0",model_name="Fake"}} 2
 vllm:time_to_first_token_seconds_sum{{engine="0",model_name="Fake"}} 0.25
@@ -73,6 +77,23 @@ def synthetic_route(**overrides: object) -> lm.RouteView:
         waiting=1,
         kv=42.3,
         prefix=71.2,
+        kv_total=4096,
+        max_model_len=16384,
+        max_num_seqs=4,
+        cache_blocks=591,
+        cache_block_size=832,
+        cache_dtype="float16",
+        prefix_caching=True,
+        kv_cache_max_concurrency=2.5,
+        prefix_hits=710,
+        prefix_queries=1000,
+        cached_tokens=640,
+        kv_used_tokens=1732.6,
+        context_total_tokens=1732.6,
+        slots=[
+            lm.SlotView(1, True, 866.3, 16384, 617.2, 61.7),
+            lm.SlotView(2, True, 866.3, 16384, 617.2, 61.7),
+        ],
         ttft_ms=123.4,
         itl_ms=12.3,
         avg_prompt=1000.0,
@@ -301,6 +322,43 @@ class RouteStateTests(unittest.TestCase):
         self.assertAlmostEqual(view.decode, 20.0)
         self.assertEqual(view.recent[0].prefill, 100.0)
 
+    def test_cache_metadata_and_per_slot_context_are_exposed(self):
+        route = lm.RouteState(
+            lm.ServiceRef(
+                name="Fake",
+                pid=os.getpid(),
+                pid_file=Path("/tmp/vllm-Fake.pid"),
+                log_file=None,
+            ),
+            {
+                "LAST_PID_FILE": "/tmp/vllm-Fake.pid",
+                "MAX_MODEL_LEN": "16384",
+                "MAX_NUM_SEQS": "4",
+            },
+        )
+        route.apply_metrics(lm.parse_prometheus(metric_text(1000, 200, 10)), 100.0, 1000.0)
+        route.apply_metrics(lm.parse_prometheus(metric_text(1100, 220, 12)), 101.0, 1001.0)
+        route.snap_display()
+        view = route.view()
+        self.assertEqual(view.cache_blocks, 591)
+        self.assertEqual(view.cache_block_size, 832)
+        self.assertEqual(view.cache_dtype, "float16")
+        self.assertTrue(view.prefix_caching)
+        self.assertEqual(view.kv_total, 4096)
+        self.assertEqual(view.max_model_len, 16384)
+        self.assertEqual(view.max_num_seqs, 4)
+        self.assertAlmostEqual(view.kv_cache_max_concurrency, 2.5)
+        self.assertEqual(view.prefix_hits, 710)
+        self.assertEqual(view.prefix_queries, 1000)
+        self.assertEqual(view.cached_tokens, 640)
+        self.assertAlmostEqual(view.kv_used_tokens, 4096 * 0.42)
+        self.assertEqual(len(view.slots), 2)
+        self.assertTrue(all(slot.active for slot in view.slots))
+        self.assertAlmostEqual(sum(slot.context_tokens for slot in view.slots), 4096 * 0.42)
+        self.assertAlmostEqual(sum(slot.prefill_tok_s for slot in view.slots), 100.0)
+        self.assertAlmostEqual(sum(slot.decode_tok_s for slot in view.slots), 20.0)
+        self.assertEqual(view.slots[0].max_context_tokens, 16384)
+
     def test_log_stream_fallback_updates_targets(self):
         route = self.make_route()
         route.status = "log"
@@ -477,7 +535,34 @@ class RenderTests(unittest.TestCase):
             "SINCE",
         ):
             self.assertIn(expected, text)
-        self.assertIn("LAST 60s", text)
+        self.assertIn("DECODE ↓", text)
+        self.assertIn("PREFILL ↑", text)
+        self.assertIn("peak ", text)
+        self.assertTrue(any(ch in text for ch in "▂▃▄▅▆▇"))
+        self.assertIn("Cache  cached 640 · hits 710/1.0k", text)
+        self.assertIn("Slots 2/4", text)
+        self.assertIn("591 blk · 832 tok · float16", text)
+        self.assertIn("S1", text)
+        self.assertIn("S2", text)
+        self.assertIn("P617 D61.7", text)
+
+    def test_waveform_helper_fills_rows_and_pads_left(self):
+        rows = lm.waveform(
+            [0.0, 50.0, 100.0],
+            8,
+            3,
+            glyphs=lm.Glyphs(),
+            start=lm.DECODE_COLOR,
+            end=lm.ACCENT,
+            peak=100.0,
+        )
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(lm.line_width(row) == 8 for row in rows))
+        plain = [
+            lm.StyleRenderer("none", lm.BG).render_line(row) for row in rows
+        ]
+        self.assertEqual(plain[0][-1], "█")
+        self.assertTrue(any(ch in "".join(plain) for ch in "▂▃▄▅▆▇"))
 
     def test_multi_route_strip_shows_each_route_speed(self):
         first = synthetic_route()
@@ -554,6 +639,12 @@ class RenderTests(unittest.TestCase):
         lines = self.render([route], 100, 26)
         colored = lm.StyleRenderer("truecolor", lm.BG).render_line(lines[0])
         self.assertIn("\x1b[", colored)
+        self.assertEqual(lm._xterm256("#2e3440"), 237)
+        self.assertEqual(lm._xterm256("#1a1b26"), 234)
+        fallback = lm.StyleRenderer("256", lm.BG).render_line(
+            [("theme-background", lm.Style(bg="#2e3440"))]
+        )
+        self.assertIn("48;5;237", fallback)
         ascii_lines = self.render([route], 80, 24, glyphs=lm.Glyphs.ascii())
         ascii_text = "\n".join(
             lm.StyleRenderer("none", lm.BG).render_line(line) for line in ascii_lines

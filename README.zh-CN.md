@@ -264,10 +264,10 @@ Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 
 
 交互式 TTY 启动现在默认进入支持鼠标的中英双语 **Launcher 控制台**：模型与分层路线
 Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP 并行布局、实时监控、多并发对话窗口、侧栏多实例切换与实例详情
-（实例网关与仅属于该实例的 GPU/CPU/内存占用）、独立“系统”工作区中可设置的运行时/日志/缓存目录、更新与 JIT 缓存管理（按 SHA 删除/清空/绑定/复用配置）、
+（实例网关与仅属于该实例的 GPU/CPU/内存占用）、独立“系统”工作区中可设置的运行时/日志/缓存目录与外观/语言偏好、更新与 JIT 缓存管理（按 SHA 删除/清空/绑定/复用配置）、
 启动时自动检查更新并优先展示更新说明、9 套配色主题，以及完整的纯键盘操作流程。控制台默认以实时指标
 （`DISABLE_LOG_STATS=0`）启动服务，保证速度显示可用；如需与已验证基准路线保持
-一致，可在“外观”中关闭。数字经典菜单使用 `./launcher.sh --classic`，脚本中强制
+一致，可在“系统 → 外观与界面”中关闭。数字经典菜单使用 `./launcher.sh --classic`，脚本中强制
 进入控制台可用 `./launcher.sh --console`。
 
 [Launcher 控制台](docs/launcher-console.zh-CN.md) · [经典交互式说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md) · [CLI 监控台](docs/launcher-monitor.zh-CN.md)
@@ -275,8 +275,9 @@ Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP �
 ![0.2.x launcher.sh 经典交互式主菜单](docs/assets/launcher-main-menu.png)
 
 在经典菜单按 `M`，或运行 `./launcher.sh --monitor`，可打开只读 CLI 监控台。
-它显示每条运行中路线实时的 prefill/decode 吞吐、根据 `/metrics` 计数器差值
-重建的最近已完成请求、60 秒 sparkline、KV/Prefix Cache 与延迟指标。启动服务时使用
+它显示每条运行中路线实时的 prefill/decode 吞吐、填充式多行波形、根据 `/metrics`
+计数器差值重建的最近已完成请求、按槽位的上下文进度与 p/d 速度、KV/Prefix Cache
+统计与延迟指标。启动服务时使用
 `DISABLE_LOG_STATS=0`（或 `--set DISABLE_LOG_STATS=0`）即可暴露实时指标。
 
 启动双卡 Muse NVFP4 时，可在一条命令中传入模型路径、Profile 和 GPU 拓扑，直接非交互启动。

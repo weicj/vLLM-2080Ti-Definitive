@@ -14,6 +14,7 @@ import argparse
 import os
 import queue
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -218,6 +219,9 @@ class ConsoleApp(RenderMixin):
         self._brief_cache: dict[str, tuple[float, tuple[bool, str, str, int]]] = {}
         self._launch_lock = threading.Lock()
         self._launch_handled = True
+        self._launch_proc: subprocess.Popen[str] | None = None
+        self._launch_cancel_event: threading.Event | None = None
+        self._launch_file_baseline: dict[Path, int] = {}
         self._stop_lock = threading.Lock()
         self._stop_handled = True
         self.launch_info: dict[str, Any] = {
@@ -227,6 +231,8 @@ class ConsoleApp(RenderMixin):
             "lines": deque(maxlen=600),
             "started": 0.0,
             "hidden": False,
+            "cancelling": False,
+            "cancelled": False,
         }
         self.launch_log_top: int | None = None
         self.stop_info: dict[str, Any] = {
@@ -1896,7 +1902,6 @@ class ConsoleApp(RenderMixin):
             "parallel",
             "chat",
             "service",
-            "appearance",
             "advanced",
             "model",
         ]
@@ -1913,8 +1918,6 @@ class ConsoleApp(RenderMixin):
             self.settings_cat = 0
         category = categories[self.settings_cat]
         family = self.config.effective_family()
-        if category == "appearance":
-            return list(UI_FIELD_SPECS)
         if category == "advanced":
             keys = set(self.config.known_keys()) | set(self.config.values) | set(self.config.base)
             excluded = set(data.META_KEYS) | {"LOG_DIR", "STATE_FILE", "RUNTIME_ROOT", "launcher_state_version"}
@@ -1974,7 +1977,7 @@ class ConsoleApp(RenderMixin):
             self.settings_scroll = 0
 
     def system_categories(self) -> list[str]:
-        return ["paths", "update", "cache"]
+        return ["paths", "appearance", "update", "cache"]
 
     def current_system_category(self) -> str:
         categories = self.system_categories()
@@ -2001,7 +2004,10 @@ class ConsoleApp(RenderMixin):
                 self._refresh_cache_entries(force=False)
 
     def system_fields(self) -> list[data.FieldSpec]:
-        if self.current_system_category() != "paths":
+        category = self.current_system_category()
+        if category == "appearance":
+            return list(UI_FIELD_SPECS)
+        if category != "paths":
             return []
         return [
             data.FIELD_BY_KEY["PROFILE_DIR"],
@@ -2049,11 +2055,15 @@ class ConsoleApp(RenderMixin):
         self.system_field = max(0, min(len(fields) - 1, self.system_field + delta))
 
     def activate_system_setting(self, idx: int) -> None:
+        category = self.current_system_category()
         fields = self.system_fields()
         if not (0 <= idx < len(fields)):
             return
         self.system_field = idx
         spec = fields[idx]
+        if category == "appearance":
+            self._activate_field_spec(spec)
+            return
         if spec.kind == "dir":
             self.open_dir_browser_for_spec(spec)
             return
@@ -2289,7 +2299,9 @@ class ConsoleApp(RenderMixin):
         if not (0 <= idx < len(fields)):
             return
         self.settings_field = idx
-        spec = fields[idx]
+        self._activate_field_spec(fields[idx])
+
+    def _activate_field_spec(self, spec: data.FieldSpec) -> None:
         if spec.key == "__custom_override__":
             self.open_custom_override_modal()
             return
@@ -3399,6 +3411,7 @@ class ConsoleApp(RenderMixin):
         launch_instance_id = self.active_instance_id
         launch_log_dir = self.log_dir
         launch_state_file = self.state_file
+        baseline = self._launch_file_snapshot(launch_log_dir)
         with self._launch_lock:
             self.launch_info = {
                 "running": True,
@@ -3407,12 +3420,17 @@ class ConsoleApp(RenderMixin):
                 "lines": deque(maxlen=600),
                 "started": time.time(),
                 "hidden": False,
+                "cancelling": False,
+                "cancelled": False,
             }
             self.launch_log_top = None
             self._launch_handled = False
             self._launch_cmd = args
             self._launch_env = env
             self._launch_replace = replace
+            self._launch_proc = None
+            self._launch_cancel_event = threading.Event()
+            self._launch_file_baseline = baseline
         self._launch_instance_id = launch_instance_id
         self._launch_log_dir = launch_log_dir
         self._launch_state_file = launch_state_file
@@ -3429,14 +3447,126 @@ class ConsoleApp(RenderMixin):
         with self._launch_lock:
             self.launch_info["lines"].append(line[-1200:])
 
+    @staticmethod
+    def _launch_file_snapshot(log_dir: Path) -> dict[Path, int]:
+        baseline: dict[Path, int] = {}
+        for pattern in ("*.pid", "*.pid.container", "*.pid.token"):
+            try:
+                paths = list(log_dir.glob(pattern))
+            except OSError:
+                continue
+            for path in paths:
+                try:
+                    baseline[path] = path.stat().st_mtime_ns
+                except OSError:
+                    continue
+        return baseline
+
+    def _launch_cleanup_candidates(self, log_dir: Path) -> list[Path]:
+        baseline = getattr(self, "_launch_file_baseline", {}) or {}
+        candidates: dict[Path, int] = {}
+        for pattern in ("*.pid", "*.pid.container", "*.pid.token"):
+            try:
+                paths = list(log_dir.glob(pattern))
+            except OSError:
+                continue
+            for path in paths:
+                try:
+                    mtime = path.stat().st_mtime_ns
+                except OSError:
+                    continue
+                if baseline.get(path) == mtime:
+                    continue
+                if path.name.endswith(".container"):
+                    pid_path = path.with_name(path.name[: -len(".container")])
+                elif path.name.endswith(".token"):
+                    pid_path = path.with_name(path.name[: -len(".token")])
+                else:
+                    pid_path = path
+                if not pid_path.name.endswith(".pid"):
+                    continue
+                candidates[pid_path] = max(candidates.get(pid_path, 0), mtime)
+        return [
+            path
+            for path, _mtime in sorted(
+                candidates.items(), key=lambda item: item[1], reverse=True
+            )
+        ]
+
+    def _cleanup_cancelled_launch(self, log_dir: Path, state_file: Path) -> bool:
+        cleanup_ok = True
+        for pid_file in self._launch_cleanup_candidates(log_dir):
+            container_file = pid_file.with_name(pid_file.name + ".container")
+            if not pid_file.exists() and not container_file.exists():
+                continue
+            self._launch_log(f"$ cleaning up {pid_file.name}")
+            try:
+                ok, output = data.stop_service_sync(
+                    self.root,
+                    log_dir,
+                    state_file,
+                    pid_file,
+                    timeout=30.0,
+                )
+            except Exception as exc:  # noqa: BLE001 - keep cancellation best effort
+                ok, output = False, str(exc)
+            for line in output.splitlines():
+                self._launch_log(line)
+            if not ok:
+                cleanup_ok = False
+                self._launch_log(f"ERROR: failed to clean up {pid_file.name}")
+        return cleanup_ok
+
+    @staticmethod
+    def _signal_launch_group(proc: subprocess.Popen[str], sig: int) -> None:
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.send_signal(sig)
+            except OSError:
+                pass
+
+    def _terminate_launch_proc(self, proc: subprocess.Popen[str]) -> None:
+        self._signal_launch_group(proc, signal.SIGTERM)
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                return
+            time.sleep(0.05)
+        if proc.poll() is None:
+            self._signal_launch_group(proc, signal.SIGKILL)
+
+    def cancel_launch(self) -> None:
+        with self._launch_lock:
+            if not self.launch_info.get("running") or self.launch_info.get("done"):
+                return
+            if self.launch_info.get("cancelling"):
+                return
+            self.launch_info["cancelling"] = True
+            event = self._launch_cancel_event
+            proc = self._launch_proc
+        if event is not None:
+            event.set()
+        self._launch_log(self.tr("launch_cancel_log"))
+        if proc is not None and proc.poll() is None:
+            threading.Thread(
+                target=self._terminate_launch_proc,
+                args=(proc,),
+                name="launcher-console-launch-cancel",
+                daemon=True,
+            ).start()
+
     def _launch_worker(self) -> None:
         rc = 1
+        proc: subprocess.Popen[str] | None = None
+        launch_log_dir = getattr(self, "_launch_log_dir", self.log_dir)
+        launch_state_file = getattr(self, "_launch_state_file", self.state_file)
+        cancel_event = self._launch_cancel_event or threading.Event()
         try:
             replace = bool(getattr(self, "_launch_replace", False))
             if replace:
                 route = self.active_route()
-                launch_log_dir = getattr(self, "_launch_log_dir", self.log_dir)
-                launch_state_file = getattr(self, "_launch_state_file", self.state_file)
                 launch_record = self.instances.get(getattr(self, "_launch_instance_id", self.active_instance_id))
                 pid_file = data.find_pid_file(
                     launch_log_dir,
@@ -3460,31 +3590,55 @@ class ConsoleApp(RenderMixin):
                         return
             cmd = list(getattr(self, "_launch_cmd", []))
             env = dict(getattr(self, "_launch_env", {}))
+            with self._launch_lock:
+                if cancel_event.is_set() or bool(self.launch_info.get("cancelling")):
+                    rc = 130
+                    return
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(self.root),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    start_new_session=True,
+                )
+                self._launch_proc = proc
             self._launch_log("$ " + " ".join(cmd))
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(self.root),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                start_new_session=True,
-            )
             if proc.stdout is not None:
                 for line in proc.stdout:
                     self._launch_log(line)
                 proc.stdout.close()
             rc = proc.wait()
+            if cancel_event.is_set() or bool(self.launch_info.get("cancelling")):
+                rc = 130
         except Exception as exc:  # noqa: BLE001 - surface on the modal
             self._launch_log(f"ERROR: {exc}")
-            rc = 1
+            rc = 130 if cancel_event.is_set() else 1
         finally:
+            with self._launch_lock:
+                cancelled = bool(
+                    cancel_event.is_set()
+                    or self.launch_info.get("cancelling")
+                    or self.launch_info.get("cancelled")
+                )
+            if proc is not None and proc.poll() is None:
+                self._signal_launch_group(proc, signal.SIGKILL)
+            if cancelled:
+                rc = 130
+                self._launch_log(self.tr("launch_cancelled_log"))
+                if not self._cleanup_cancelled_launch(launch_log_dir, launch_state_file):
+                    rc = 131
             with self._launch_lock:
                 self.launch_info["running"] = False
                 self.launch_info["done"] = True
                 self.launch_info["rc"] = rc
+                if cancelled:
+                    self.launch_info["cancelling"] = False
+                    self.launch_info["cancelled"] = True
+                self._launch_proc = None
 
     def launch_snapshot(self) -> dict[str, Any]:
         with self._launch_lock:
@@ -3495,6 +3649,8 @@ class ConsoleApp(RenderMixin):
                 "lines": list(self.launch_info.get("lines", [])),
                 "started": float(self.launch_info.get("started", 0.0)),
                 "hidden": bool(self.launch_info.get("hidden", False)),
+                "cancelling": bool(self.launch_info.get("cancelling", False)),
+                "cancelled": bool(self.launch_info.get("cancelled", False)),
             }
 
     def _handle_launch_done(self) -> None:
@@ -3522,7 +3678,13 @@ class ConsoleApp(RenderMixin):
                     self.cache_selected_sha = bound.sha
             except Exception:  # noqa: BLE001 - cache metadata is best effort
                 pass
-        if rc == 0:
+        if snapshot.get("cancelled"):
+            if rc == 131:
+                self.toast(self.tr("launch_cancel_failed"), "danger", ttl=5.0)
+            else:
+                self.toast(self.tr("launch_cancelled"), "info", ttl=4.0)
+            self.modal = {"kind": "launch"}
+        elif rc == 0:
             self.toast(self.tr("service_started"), "ok", ttl=4.5)
             if self.ui_state.auto_open_chat and launch_id == self.active_instance_id:
                 self.modal = None
@@ -3938,6 +4100,8 @@ class ConsoleApp(RenderMixin):
         if kind == "launch":
             if key == "esc":
                 self.close_modal()
+            elif key in {"x", "X"}:
+                self.cancel_launch()
             elif key == "enter":
                 snapshot = self.launch_snapshot()
                 if snapshot.get("done"):
@@ -4515,7 +4679,7 @@ class ConsoleApp(RenderMixin):
                     self.focus_pane = "nav"
                     return
                 return
-            if category == "paths":
+            if category in {"paths", "appearance"}:
                 if key in {"up", "down", "pgup", "pgdn"}:
                     delta = {"pgup": -3, "pgdn": 3, "up": -1, "down": 1}[key]
                     self._system_move(delta)
@@ -4913,6 +5077,9 @@ class ConsoleApp(RenderMixin):
             if snapshot.get("rc") == 0:
                 self.modal = None
                 self.switch_page("chat")
+            return
+        if name == "launch_cancel":
+            self.cancel_launch()
             return
         if name == "nav":
             if arguments:
