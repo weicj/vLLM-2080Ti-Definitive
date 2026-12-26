@@ -914,7 +914,10 @@ ROUTE_PROFILE_KEYS=(
   KV_CACHE_MIB
   MUSE_PARALLEL
   MUSE_PP_LAYER_PARTITION
+  MUSE_INT4_FLASHINFER_STAGING_MIB
   NEMO_KV_GPU_MIB
+  NEMO_FLASHINFER_STAGING_MIB
+  NEMO_INDEXER_PREFILL_MAX_TOKENS
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
@@ -945,7 +948,10 @@ PROFILE_RESET_KEYS=(
   KV_CACHE_MIB
   MUSE_PARALLEL
   MUSE_PP_LAYER_PARTITION
+  MUSE_INT4_FLASHINFER_STAGING_MIB
   NEMO_KV_GPU_MIB
+  NEMO_FLASHINFER_STAGING_MIB
+  NEMO_INDEXER_PREFILL_MAX_TOKENS
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
@@ -1297,6 +1303,7 @@ reset_route_profile_fields() {
 profile_key_is_allowed() {
   case "$1" in
 MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
+MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -1616,7 +1623,8 @@ load_manager_state() {
   [[ -f "$STATE_FILE" ]] || return 0
   local key launcher_state_version=1
   local -A prefill_overrides=()
-  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL; do
+  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL \
+    MUSE_INT4_FLASHINFER_STAGING_MIB NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS; do
     config_key_has_override "$key" || continue
     prefill_overrides["$key"]=${!key-}
   done
@@ -1662,7 +1670,10 @@ save_manager_state() {
     printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
     printf 'MUSE_PARALLEL=%q\n' "${MUSE_PARALLEL:-}"
     printf 'MUSE_PP_LAYER_PARTITION=%q\n' "${MUSE_PP_LAYER_PARTITION:-}"
+    printf 'MUSE_INT4_FLASHINFER_STAGING_MIB=%q\n' "${MUSE_INT4_FLASHINFER_STAGING_MIB:-}"
     printf 'NEMO_KV_GPU_MIB=%q\n' "${NEMO_KV_GPU_MIB:-}"
+    printf 'NEMO_FLASHINFER_STAGING_MIB=%q\n' "${NEMO_FLASHINFER_STAGING_MIB:-}"
+    printf 'NEMO_INDEXER_PREFILL_MAX_TOKENS=%q\n' "${NEMO_INDEXER_PREFILL_MAX_TOKENS:-}"
     printf 'NEMO_PARALLEL=%q\n' "${NEMO_PARALLEL:-}"
     printf 'NEMO_PP_LAYER_PARTITION=%q\n' "${NEMO_PP_LAYER_PARTITION:-}"
     printf 'KV_CACHE_DTYPE=%q\n' "${KV_CACHE_DTYPE:-}"
@@ -2555,6 +2566,9 @@ profile_summary() {
     KV_CACHE_MIB
     MUSE_PARALLEL
     MUSE_PP_LAYER_PARTITION
+    MUSE_INT4_FLASHINFER_STAGING_MIB
+    NEMO_FLASHINFER_STAGING_MIB
+    NEMO_INDEXER_PREFILL_MAX_TOKENS
     NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
     DECODE_CONTEXT_PARALLEL_SIZE
@@ -3599,8 +3613,13 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" KV_CACHE_MIB "${KV_CACHE_MIB:-}"
   write_profile_entry "$target_file.tmp" MUSE_PARALLEL "${MUSE_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" MUSE_PP_LAYER_PARTITION "${MUSE_PP_LAYER_PARTITION:-}"
+  if muse_int4_kv_selected; then
+    write_profile_entry "$target_file.tmp" MUSE_INT4_FLASHINFER_STAGING_MIB "${MUSE_INT4_FLASHINFER_STAGING_MIB:-}"
+  fi
   write_profile_entry "$target_file.tmp" NEMO_PARALLEL "${NEMO_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" NEMO_PP_LAYER_PARTITION "${NEMO_PP_LAYER_PARTITION:-}"
+  write_profile_entry "$target_file.tmp" NEMO_FLASHINFER_STAGING_MIB "${NEMO_FLASHINFER_STAGING_MIB:-}"
+  write_profile_entry "$target_file.tmp" NEMO_INDEXER_PREFILL_MAX_TOKENS "${NEMO_INDEXER_PREFILL_MAX_TOKENS:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
   write_profile_entry "$target_file.tmp" VLLM_KV_CACHE_LAYOUT "${VLLM_KV_CACHE_LAYOUT:-}"
   write_profile_entry "$target_file.tmp" DECODE_CONTEXT_PARALLEL_SIZE "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
@@ -5833,8 +5852,13 @@ server_command_summary() {
   if ((${#MUSE_RUNTIME_OPTIONS[@]})); then
     printf '%q ' "${MUSE_RUNTIME_OPTIONS[@]}"
   fi
-  if [[ "$MODEL_FAMILY" == nemochonk && -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
-    printf '%q ' --env "VLLM_PP_LAYER_PARTITION=$NEMO_PP_LAYER_PARTITION"
+  if [[ "$MODEL_FAMILY" == nemochonk ]]; then
+    printf '%q ' \
+      --env "VLLM_NEMO_FLASHINFER_STAGING_MIB=$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" \
+      --env "VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS=$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS"
+    if [[ -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
+      printf '%q ' --env "VLLM_PP_LAYER_PARTITION=$NEMO_PP_LAYER_PARTITION"
+    fi
   fi
   printf '%q ' "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE"
   printf '%q ' "${SERVER_COMMAND[@]}" "${VLLM_ARGS[@]}"
@@ -6875,6 +6899,18 @@ prepare_nemochonk_profile() {
     echo "ERROR: NemoChonk NVFP4 KV requires PP4 and GPU-resident KV." >&2
     return 1
   fi
+  local default_staging_mib=32
+  [[ "$KV_CACHE_DTYPE" != nvfp4 ]] || default_staging_mib=64
+  RESOLVED_NEMO_FLASHINFER_STAGING_MIB=${NEMO_FLASHINFER_STAGING_MIB:-$default_staging_mib}
+  RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS=${NEMO_INDEXER_PREFILL_MAX_TOKENS:-32768}
+  if [[ ! "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: NEMO_FLASHINFER_STAGING_MIB must be a positive integer." >&2
+    return 1
+  fi
+  if [[ ! "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: NEMO_INDEXER_PREFILL_MAX_TOKENS must be a positive integer." >&2
+    return 1
+  fi
   if [[ -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
     local count total=0
     local -a layer_counts
@@ -6996,6 +7032,13 @@ prepare_runtime_defaults() {
         ! "$KV_CACHE_MIB" =~ ^[1-9][0-9]{0,6}$ ]]; then
     echo "ERROR: KV_CACHE_MIB must be a positive integer." >&2
     return 1
+  fi
+  if muse_int4_kv_selected; then
+    RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=${MUSE_INT4_FLASHINFER_STAGING_MIB:-32}
+    if [[ ! "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" =~ ^[1-9][0-9]*$ ]]; then
+      echo "ERROR: MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer." >&2
+      return 1
+    fi
   fi
   MAX_MODEL_LEN=${MAX_MODEL_LEN:-$(default_context_tokens)}
   GPU_UTIL=${GPU_UTIL:-$(default_gpu_util)}
@@ -7249,6 +7292,13 @@ EOF
   echo
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     printf '  Qwen4 routed experts: %s\n\n' "$(current_qwen4_moe_label)"
+  fi
+  if muse_int4_kv_selected; then
+    printf '  FlashInfer INT4 prefill staging budget: %s MiB/GPU\n\n' "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB"
+  fi
+  if [[ "$MODEL_FAMILY" == nemochonk ]]; then
+    printf '  FlashInfer prefill staging budget: %s MiB/GPU\n' "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB"
+    printf '  SM75 indexer fast prefill limit:   %s tokens\n\n' "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS"
   fi
 }
 

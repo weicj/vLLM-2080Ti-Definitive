@@ -330,6 +330,68 @@ SPECULATIVE_METHOD=dflash
 )
 
 (
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  touch "$MODEL_DIR/params.json"
+  GPU_DEVICES=0,1,2,3
+  TP_SIZE=1
+  PP_SIZE=4
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  nvidia-smi() { printf 'GPU-test\n'; }
+
+  nemo_profile="$PROFILE_DIR/4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env"
+  apply_profile_overrides "$nemo_profile"
+  prepare_nemochonk_profile
+  assert_eq 64 "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" "NemoChonk profile staging budget"
+  assert_eq 32768 "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS" "NemoChonk profile indexer limit"
+
+  parse_launcher_args --nemo-flashinfer-staging-mib 128 --set NEMO_INDEXER_PREFILL_MAX_TOKENS=131072
+  apply_profile_overrides "$nemo_profile"
+  prepare_nemochonk_profile
+  docker_server_options
+  args=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_NEMO_FLASHINFER_STAGING_MIB=128' <<< "$args"
+  grep -Fxq 'VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS=131072' <<< "$args"
+  assert_eq 368000 "$MAX_MODEL_LEN" "NemoChonk context length with prefill overrides"
+
+  LOG_DIR=$model_dir
+  STATE_FILE="$LOG_DIR/nemo.state"
+  save_manager_state
+  unset NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS
+  CONFIG_OVERRIDE_SOURCE=()
+  load_manager_state
+  assert_eq 128 "$NEMO_FLASHINFER_STAGING_MIB" "Saved NemoChonk staging budget"
+  assert_eq 131072 "$NEMO_INDEXER_PREFILL_MAX_TOKENS" "Saved NemoChonk indexer limit"
+
+  parse_launcher_args --set NEMO_FLASHINFER_STAGING_MIB= --set NEMO_INDEXER_PREFILL_MAX_TOKENS=
+  load_manager_state
+  apply_profile_overrides "$nemo_profile"
+  prepare_nemochonk_profile
+  assert_eq 64 "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" "NemoChonk NVFP4 staging default"
+  assert_eq 32768 "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS" "NemoChonk indexer default"
+  KV_CACHE_DTYPE=fp8_ds_mla
+  prepare_nemochonk_profile
+  assert_eq 32 "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" "NemoChonk FP8 staging default"
+
+  NEMO_INDEXER_PREFILL_MAX_TOKENS=0
+  if prepare_nemochonk_profile 2>/dev/null; then
+    echo "invalid NemoChonk indexer limit unexpectedly accepted" >&2
+    exit 1
+  fi
+  unset NEMO_INDEXER_PREFILL_MAX_TOKENS
+  NEMO_FLASHINFER_STAGING_MIB=1.5
+  if prepare_nemochonk_profile 2>/dev/null; then
+    echo "invalid NemoChonk staging budget unexpectedly accepted" >&2
+    exit 1
+  fi
+  CONFIG_OVERRIDE_SOURCE=()
+  apply_profile_overrides "$profile_without_mode"
+  assert_eq "" "${NEMO_FLASHINFER_STAGING_MIB:-}" "NemoChonk staging budget cleared on profile switch"
+)
+
+(
   unset VLLM_QWEN4_SM75_GDN_WARPS
   MODEL_FAMILY=qwen4_moe
   QWEN4_SM75_TUNING=1
@@ -391,7 +453,34 @@ grep -Fxq -- 'auto' <<<"$args"
 )
 
 (
-  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env"
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  muse_profile="$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env"
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 profile staging budget"
+
+  parse_launcher_args --set MUSE_INT4_FLASHINFER_STAGING_MIB=64
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  muse_runtime_options
+  opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=64' <<< "$opts"
+  assert_eq 1792 "$KV_CACHE_MIB" "Muse INT4 persistent KV budget with staging override"
+
+  MUSE_INT4_FLASHINFER_STAGING_MIB=0
+  if prepare_runtime_defaults 2>/dev/null; then
+    echo "invalid Muse INT4 staging budget unexpectedly accepted" >&2
+    exit 1
+  fi
+  MUSE_INT4_FLASHINFER_STAGING_MIB=
+  prepare_runtime_defaults
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 default staging budget"
+
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'

@@ -30,6 +30,10 @@ INT4 语言投影使用 Humming W4A8，激活按 token 动态量化为 INT8。NV
   --gpu-devices 0,1 --tp-size 2 --mode fast
 ```
 
+INT4 配置设置了 `MUSE_INT4_FLASHINFER_STAGING_MIB=32`。在 TP2 下，单卡预算最多覆盖整批 65,536 个暂存 token，按每路请求向上取整到完整页。超出预算的 prefill 会走 Triton。该预算覆盖 FP16 K/V 暂存张量，FlashInfer 工作区和持久 KV 缓存各自分配。
+
+显存余量更大的机器可以通过 `--set MUSE_INT4_FLASHINFER_STAGING_MIB=64` 试验，用 `--print-config` 确认实际值。应用了补丁的原生 vLLM 可在启动前设置 `VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB`。默认值为 32 MiB。
+
 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）：`OffloadingConnector` 的 `kv_both` 角色会放大编码器预算并导致启动 OOM。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
 
 NVFP4 数据来自 v0.3.7-post1，INT4 数据来自 v0.3.7-post2，使用 W4A8 和融合 RMSNorm。双路测速沿用 512-token prefill 分块和 1 步间隔。两者均以表中并发发送纯文本合成续写，关闭前缀缓存。4K/128 和 32K/512 分别表示每路输入和输出 token 数，吞吐为合计 tok/s。启动 KV 容量来自引擎分配和并发准入检查。

@@ -19,6 +19,14 @@
 | [FP8 · 图文 · MTP/3 · 主存 KV（实验）](mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env) | 2 × 500,000 | 4,096 MiB | 1,257,206 | 1 | 2,076 / 47.0 | 4,664 / 34.1 |
 | [FP8 · 图文 · MTP/3 · 主存 KV（实验）](mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env) | 2 × 500,000 | 4,096 MiB | 1,257,206 | 2 | 2,991 / 83.8 | 4,609 / 62.6 |
 
+## 快速 Prefill 设置
+
+4×T10 配置为 FlashInfer 整段 KV 暂存设置了单卡预算，FP8 为 32 MiB，NVFP4 为 64 MiB。NemoChonk 的这块 FP16 临时缓冲区每个上下文 token 占 1 KiB。GPU 驻留的 SM75 indexer 另有 32,768 token 的快速 prefill 阈值。超过各自阈值时，分别走现有回退路径。
+
+显存余量更大的机器可以调高参数来测试长提示词的 prefill 性能。暂存预算覆盖 FP16 K/V 张量，CUDA Graph 捕获和其他工作区也需要显存余量。这两项独立于模型上下文上限、持久 KV 分配和并发 prefill 调度。
+
+在 Launcher 启动参数中加入 `--set NEMO_FLASHINFER_STAGING_MIB=128 --set NEMO_INDEXER_PREFILL_MAX_TOKENS=131072` 即可覆盖 Profile。用 `--print-config` 查看实际值。Profile 和启动参数均未指定时，默认 FP16/FP8 为 32 MiB、NVFP4 为 64 MiB，indexer 为 32,768 token。应用了这些补丁的原生 vLLM 可以在启动前设置 `VLLM_NEMO_FLASHINFER_STAGING_MIB` 和 `VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS`。
+
 ## 测试口径
 
 - Launcher 默认启用 Mistral reasoning parser。聊天 API 将答复放在 `content`，将解析后的思考放在 `reasoning`。请求中传入 `include_reasoning: false` 可只返回答复。

@@ -43,11 +43,10 @@
                  f"{kv_cache_dtype!r}"
              )
          if head_size != _HEAD_SIZE:
-@@ -501,6 +506,15 @@
-             raise NotImplementedError(
+@@ -502,6 +507,27 @@
                  f"SPARSE_MQA supports at most {_MAX_NUM_HEADS} heads per rank "
                  "times the DCP size"
-+            )
+             )
 +        self.is_nvfp4 = kv_cache_dtype == "nvfp4"
 +        if self.is_nvfp4 and (
 +            not current_platform.is_device_capability(75)
@@ -56,10 +55,23 @@
 +        ):
 +            raise NotImplementedError(
 +                "Mistral NVFP4 MQA requires SM75 GPU KV without DCP"
-             )
++            )
++        if current_platform.is_device_capability(75):
++            staging_mib = int(
++                os.getenv(
++                    "VLLM_NEMO_FLASHINFER_STAGING_MIB",
++                    "64" if self.is_nvfp4 else "32",
++                )
++            )
++            if staging_mib < 1:
++                raise ValueError(
++                    "VLLM_NEMO_FLASHINFER_STAGING_MIB must be a positive integer"
++                )
++            self.sm75_prefill_staging_bytes = staging_mib << 20
          self.is_fp8 = kv_cache_dtype == "fp8_ds_mla"
          sm100_kernels = (
-@@ -571,6 +585,9 @@
+             _sm100_sparse_mqa_kernels()
+@@ -571,6 +597,9 @@
          kv_cache: torch.Tensor,
          slot_mapping: torch.Tensor,
      ) -> None:
@@ -69,26 +81,23 @@
          if self.is_fp8:
              write_fp8_rows(
                  key,
-@@ -627,15 +644,13 @@
-             )
-             return output
-         lengths = attn_metadata.sm75_prefill_lens
-+        prefill_context_limit = 65536 if self.is_nvfp4 else 32768
-         if (
+@@ -631,11 +660,12 @@
              lengths is not None
              and query.dtype == torch.float16
              and rows.dtype in (torch.uint8, torch.float16)
--            and (
++            and (len(lengths) == 1 or os.getenv("VLLM_NEMO_KV_GPU_MIB") == "0")
+             and (
 -                (len(lengths) == 1 and lengths[0][-1] <= 32768)
 -                or os.getenv("VLLM_NEMO_KV_GPU_MIB") == "0"
--            )
++                max(extent[-1] for extent in lengths)
++                * (2 * query.shape[-1] * query.element_size())
++                <= self.sm75_prefill_staging_bytes
+             )
 -            and all(request_lengths[-1] <= 32768 for request_lengths in lengths)
-+            and (len(lengths) == 1 or os.getenv("VLLM_NEMO_KV_GPU_MIB") == "0")
-+            and all(extent[-1] <= prefill_context_limit for extent in lengths)
              # At short contexts, keep the existing batched prefill path.
              and (
                  len(lengths) == 1
-@@ -686,7 +701,8 @@
+@@ -686,7 +716,8 @@
              # The kernel pads small head counts itself and splits the top-k of
              # small batches across CTAs.
              if (

@@ -19,6 +19,14 @@ All profiles use the official MXFP8/MXFP4 checkpoint on 4 × 16 GiB Tesla T10 in
 | [FP8 · text and image · MTP/3 · host KV (experimental)](mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env) | 2 × 500,000 | 4,096 MiB | 1,257,206 | 1 | 2,076 / 47.0 | 4,664 / 34.1 |
 | [FP8 · text and image · MTP/3 · host KV (experimental)](mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env) | 2 × 500,000 | 4,096 MiB | 1,257,206 | 2 | 2,991 / 83.8 | 4,609 / 62.6 |
 
+## Fast prefill settings
+
+The 4×T10 profiles set a per-GPU FlashInfer full-context KV staging budget of 32 MiB for FP8 and 64 MiB for NVFP4. This temporary FP16 buffer uses 1 KiB per context token for NemoChonk. The GPU-resident SM75 indexer has a separate fast prefill limit of 32,768 context tokens. Longer contexts use the existing fallback for each path.
+
+Higher values can improve long-prompt prefill on GPUs with more headroom. The staging budget covers the FP16 K/V tensor, and CUDA Graph capture and other workspaces also need spare VRAM. Both settings are independent of the model context limit, persistent KV allocation, and concurrent prefill scheduling.
+
+To experiment in Launcher, add `--set NEMO_FLASHINFER_STAGING_MIB=128 --set NEMO_INDEXER_PREFILL_MAX_TOKENS=131072` to your launch arguments. These overrides take precedence over the profile. Use `--print-config` to see the effective values. Without a profile value or override, the runtime defaults are 32 MiB for FP16/FP8, 64 MiB for NVFP4, and 32,768 tokens for the indexer. Native builds with these patches can set `VLLM_NEMO_FLASHINFER_STAGING_MIB` and `VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS` before starting vLLM.
+
 ## Test notes
 
 - Launcher defaults to the Mistral reasoning parser. The chat API returns the answer in `content` and the parsed thinking in `reasoning`. Send `include_reasoning: false` to return only the answer.

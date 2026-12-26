@@ -58,7 +58,7 @@
 
          # Check if CUDA Graphs are enabled for decode
          self.decode_cudagraph_enabled = (
-@@ -296,6 +324,27 @@
+@@ -296,6 +324,23 @@
              persistent_prefix_lens.copy_(rswa_prefix_lens[:num_reqs])
              attn_metadata.rswa_prefix_lens = persistent_prefix_lens
              attn_metadata.rswa_window = self.rswa_window
@@ -70,23 +70,19 @@
 +            and attn_metadata.mm_prefix_range_tensor is None
 +            and attn_metadata.rswa_prefix_lens is None
 +        ):
-+            from vllm.v1.attention.ops.int4_fi_prefill import (
-+                MAX_STAGE_TOKENS,
-+                Int4FlashInferPrefill,
-+            )
++            from vllm.v1.attention.ops.int4_fi_prefill import Int4FlashInferPrefill
 +
-+            if max_seq_len <= MAX_STAGE_TOKENS:
-+                if self.staged_int4_prefill is None:
-+                    self.staged_int4_prefill = Int4FlashInferPrefill(
-+                        self.device, self.block_size, self.num_heads_q,
-+                        self.num_heads_kv, self.headdim, self.headdim**-0.5,
-+                    )
-+                if self.staged_int4_prefill.plan(common_attn_metadata):
-+                    attn_metadata.staged_int4_prefill = self.staged_int4_prefill
++            if self.staged_int4_prefill is None:
++                self.staged_int4_prefill = Int4FlashInferPrefill(
++                    self.device, self.block_size, self.num_heads_q,
++                    self.num_heads_kv, self.headdim, self.headdim**-0.5,
++                )
++            if self.staged_int4_prefill.plan(common_attn_metadata):
++                attn_metadata.staged_int4_prefill = self.staged_int4_prefill
 
          return attn_metadata
 
-@@ -731,6 +780,26 @@
+@@ -731,6 +776,26 @@
 
          mm_prefix_range_tensor = attn_metadata.mm_prefix_range_tensor
 
