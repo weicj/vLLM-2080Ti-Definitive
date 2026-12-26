@@ -60,10 +60,12 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   color themes (`T` does the same outside the Instances page, where `T`/`P`
   restarts the active instance); `F3`/`F4` switch the active instance from any
   page (as do the sidebar instance rows); `?` or `F1` opens help; `Ctrl+C`
-  exits immediately; `Esc` always returns to the parent menu level
+  or `q` (when no text field is active) opens a quit confirmation: `Enter`/`y`
+  exits and `Esc`/`n` cancels while leaving a running service untouched.
+  `Esc` always returns to the parent menu level
   (input → content → category → sidebar) or closes a dialog. Inside the chat
-  input, `←`/`→` keep moving the text cursor while editing. `q` quits when
-  no text field is active. List rows, tabs and chips use arrows/`PgUp`/`PgDn`/
+  input, `←`/`→` keep moving the text cursor while editing. List rows, tabs
+  and chips use arrows/`PgUp`/`PgDn`/
   `Enter`, filters use `/`, buttons use their letter shortcut (shown in the
   footer/help), and dialogs use arrows/`Tab`/`Enter`/`Esc` or digit shortcuts.
   Only one pane shows a selection highlight at a time. In Settings and System,
@@ -95,8 +97,12 @@ preferences, recent model folders and auto-launch preferences are stored in
 Overview of readiness, running service and launch actions, plus a clickable
 configuration summary (target/draft model, profile, topology, runtime).
 
-- `S` starts the service, `X` stops it, `C` opens Chat, `M` opens Monitor,
-  `V` toggles live metrics, and `R` refreshes GPUs.
+- `Q` opens the quit confirmation, `C` opens Chat, `M` opens Monitor, `V`
+  toggles live metrics, and `R` refreshes GPUs. The footer lists these
+  shortcuts including `Q quit` on the same row.
+- Starting, stopping and restarting the service deliberately have no
+  single-key shortcuts: use the on-screen action buttons (or focus one with
+  the arrow keys and press `Enter`/`Space`).
 - Arrow keys move the focused action; `Enter` or `Space` activates it.
 - Starting while a service is already running asks for confirmation, then stops
   the old service and launches the new one in the background.
@@ -325,11 +331,20 @@ immediately in the Progress & results card.
    decode uses the shared decode
    window, with the chart bar showing the average per stream and the small
    annotation showing the aggregate.
-3. **Real tasks**: chat completions for code, scientific computing, English
-   science-fiction novel and Chinese wuxia novel. Prompts are built from
+3. **Real tasks**: chat completions for **Code**, **Scientific computing**,
+   **Sci-Fi** and **Prose** (Chinese prose). Prompts are built from
    realistic task context up to ~2K input tokens, output is capped at 16K
    tokens and may stop early on EOS. Requests use the selected temperature and
-   ask for reasoning output (`include_reasoning=true`). When thinking is
+   ask for reasoning output (`include_reasoning=true`). Prompts require a clean
+   task-native body: raw Python source code only for the code task, LaTeX math
+   only for scientific computing, English prose only for the Sci-Fi scene, and
+   Chinese prose only for the Prose scene. The tasks are concrete and
+   predictable for speculative decoding: an LRU cache module, an
+   integration-by-parts calculation, a simple lunar maintenance robot scene, and
+   a short spring-park encounter with a clear sequence of events. Each request
+   uses a unique
+   `cache_salt` for cache isolation, so no visible run tag is injected into
+   the prompt. When thinking is
    enabled, reasoning/content deltas are timed separately: the chart bar
    reports body decode speed and the small annotation reports the
    thinking-chain speed; reasoning-token counts come from streaming
@@ -342,7 +357,18 @@ immediately in the Progress & results card.
    (`metrics.time_to_first_token_ms`) is used instead, and response-header
    timing is the fallback when replay is unavailable. This keeps real-task
    prefill speed comparable with the repeat tests. The probe records actual
-   prompt/completion tokens from the stream usage.
+   prompt/completion tokens from the stream usage. When the service reports
+   speculative-decoding metrics, each real-task row records the draft
+   acceptance rate and mean acceptance length: the chart annotates `accept
+   N%` next to the real-task prefill value, and the report lists all four rates
+   plus the mean acceptance length per row.
+
+For the two repeat groups and concurrent decode, one engine step time (the
+mean interval between consecutive streamed decode chunks, calibrated by
+`metrics.speculative_decoding.num_spec_steps` when available) is recorded for
+each row. The chart shows it immediately to the right of prefill as `engine
+N ms`, and the report includes it in the summary, result notes and per-run
+4K/128 details.
 
 Keys and buttons: `R` or `Enter` runs all tests, `S` runs standard, `C` runs
 concurrent, `W` runs real tasks, `+`/`-` adjust the concurrent stream count,
@@ -351,8 +377,10 @@ run and `V` reopens the last chart. `Esc`/`←` returns to sidebar navigation. A
 failed row is recorded with its error and does not stop the remaining groups.
 
 When the run completes, the bar-chart dialog appears top-to-bottom: each bar
-represents body/content decode speed (`tok/s`), with prefill and, when thinking
-is enabled, thinking-chain speed annotated in dim text below the bar. The
+represents body/content decode speed (`tok/s`), with prefill, repeat
+engine-step time (`engine N ms`), real-task acceptance (`accept N%`) and, when
+thinking is enabled, thinking-chain speed annotated in dim text below the bar.
+The
 dialog asks whether to save an overall text report:
 `[ Save text report ]` (or `y`) writes
 `<log-dir>/benchmark-report-YYYYMMDD-HHMMSS.md` containing CPU, memory, GPU
@@ -360,7 +388,8 @@ devices, PCIe generation/width and theoretical one-way bandwidth, the
 `nvidia-smi topo -m` interconnect matrix and NVLink status, project/runtime
 versions, model/profile/runtime parameters, temperature and thinking mode,
 start/finish time and duration, the full result table including body and
-thinking decode speeds (and individual 4K/128 samples), and an overall
+thinking decode speeds, engine-step times, speculative draft acceptance and
+mean acceptance length (and individual 4K/128 samples), and an overall
 assessment with protocol notes; `[ Close ]` (or `n`/`Esc`) closes without
 writing a file.
 
@@ -450,15 +479,19 @@ It has seven panels with the same category-focus navigation as Settings:
 The console monitor reads `MonitorController` (the same `/metrics` and log
 fallback used by the standalone monitor) and adds mouse interaction:
 
-- Route chips and a large animated decode tok/s numeral, with prefill, TTFT,
-  ITL, req/s and running/waiting telemetry beside it, then session totals
+- Route chips and, at wide widths, a large animated decode tok/s numeral with
+  prefill, TTFT, ITL, req/s and running/waiting telemetry beside it; narrower
+  widths use a compact two-line summary that selects the telemetry that fits
+  instead of clipping it. Below are session totals
   (requests, prompt/cached/output tokens, start time) and a compact line with
   model, layout, mode, profile, API and PID. Engine KV-cache/prefix details
   live in the Slots & cache card below instead of being repeated here.
 - **Throughput waveforms**: filled multi-row decode (`↓`) and prefill (`↑`)
   waveforms over the last 60 samples, each with its current and peak tok/s
-  (llm-visuals-style block fill; narrow layouts fall back to a compact
-  sparkline when space is insufficient).
+  (llm-visuals-style block fill). Samples are resampled/stretched to the full
+  inner width of the card, so the chart adapts when the terminal is resized
+  instead of staying right-aligned in a fixed-width block; narrow layouts fall
+  back to a compact sparkline when space is insufficient.
 - **Slots & cache**: expanded per-slot rows (`S1`, `S2`, …) with context tokens
   and a progress bar (`context / MAX_MODEL_LEN`), prefixed prefill/decode
   speeds, each slot's share of the engine KV-cache pool, and prefix reuse from
@@ -471,7 +504,10 @@ fallback used by the standalone monitor) and adds mouse interaction:
 - **Recent requests**: newest-first completed requests with time, finish
   status, prompt/cached tokens, prefill tok/s, output tokens, decode tok/s,
   TTFT and total duration, plus a footer totals line (requests and weighted
-  prefill/decode speeds since metrics start). vLLM's Prometheus endpoint only
+  prefill/decode speeds since metrics start). Optional columns are dropped
+  according to the available width, remaining columns expand so headers and
+  values stay aligned, totals wrap across up to three lines, and a gap is
+  reserved before the scrollbar. vLLM's Prometheus endpoint only
   exposes aggregate counters/histograms, not per-request traces, so rows are
   reconstructed from counter deltas between polls; requests finishing in the
   same poll are grouped with an `xN` count and averaged values. When `/metrics`
@@ -563,8 +599,9 @@ the details page for the active instance.
   CPU share and RSS memory, GPU memory budget, configured KV and disk KV CPU
   staging. Other instances' GPUs and whole-host memory are not listed here.
 - Keyboard: `N` new (clones the current configuration, auto-assigns a free port
-  and free GPUs), `R` rename, `D` delete (confirm), `S` start, `X` stop, `T`/`P`
-  restart, `F` refresh, `C` chat, `M` monitor; `F3`/`F4` switch instances.
+  and free GPUs), `R` rename, `D` delete (confirm), `T`/`P` restart, `F`
+  refresh, `C` chat, `M` monitor, `Q` quit (confirm); start and stop use the
+  on-screen buttons. `F3`/`F4` switch instances.
 - New instances clone the active model/profile/settings; launching checks port
   and GPU conflicts against running/launching instances before starting. The
   existing JIT cache binding runs automatically after a successful launch.
@@ -630,7 +667,8 @@ keyboard-only flows (including block folding, message dialog navigation and
 instance switching), live monitor + concurrent chat
 against a fake vLLM endpoint, monitor waveforms/slots/cache and 256-color theme
 mapping, background launch success/failure/cancel, and a PTY test
-for mouse navigation, language switching, help and clean Ctrl+C exit.
+for mouse navigation, language switching, help and clean Ctrl+C confirmation
+exit, plus responsive monitor layout checks across terminal sizes.
 
 ## Related docs
 

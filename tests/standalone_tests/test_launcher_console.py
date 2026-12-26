@@ -2087,6 +2087,14 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     if req["path"].endswith("/chat/completions")
                 ]
                 self.assertEqual(len(chats), 4)
+                chat_salts = set()
+                for req in chats:
+                    payload = req["payload"]
+                    self.assertTrue(payload.get("cache_salt"))
+                    chat_salts.add(payload["cache_salt"])
+                    prompt_text = payload["messages"][-1]["content"]
+                    self.assertNotIn("[benchmark run", prompt_text)
+                self.assertEqual(len(chat_salts), 4)
                 replays = [
                     req
                     for req in server.requests
@@ -2116,6 +2124,35 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertIn("cache_salt", report)
         finally:
             server.stop()
+
+    def test_benchmark_real_task_prompts_define_clean_output_formats(self) -> None:
+        sci = data._benchmark_task_prompt_paragraphs("real_sci")
+        self.assertIn("only LaTeX math equations", sci["instruction"])
+        self.assertIn("Do not output Python or NumPy code", sci["instruction"])
+        self.assertIn("verification plans, prose", sci["instruction"])
+        self.assertIn("Markdown headings, or tables", sci["instruction"])
+        sci_context = " ".join(sci["context"]).lower()
+        self.assertNotIn("numpy implementation outline", sci_context)
+        self.assertNotIn("include a short", sci_context)
+
+        code = data._benchmark_task_prompt_paragraphs("real_code")
+        self.assertIn("only raw Python source code", code["instruction"])
+        self.assertIn("no Markdown code fences", code["instruction"])
+        self.assertIn("no separate test suite", code["instruction"])
+        self.assertIn("no design review", code["instruction"])
+        code_context = " ".join(code["context"]).lower()
+        self.assertNotIn("unit-test plan", code_context)
+
+        scifi = data._benchmark_task_prompt_paragraphs("real_scifi")
+        self.assertIn("only the English prose", scifi["instruction"])
+        self.assertIn("do not repeat, copy, summarize", scifi["instruction"].lower())
+        self.assertIn("additional numbered maintenance-log entries", scifi["instruction"])
+
+        wuxia = data._benchmark_task_prompt_paragraphs("real_wuxia")
+        self.assertIn("只输出中文散文正文", wuxia["instruction"])
+        self.assertIn("不要写标题", wuxia["instruction"])
+        self.assertIn("不要使用 Markdown 或代码块", wuxia["instruction"])
+        self.assertIn("或英文内容", wuxia["instruction"])
 
     def test_benchmark_runner_skips_concurrent_when_max_seqs_is_one(self) -> None:
         server = FakeBenchmarkServer().start()
@@ -2285,6 +2322,45 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertEqual(app.home_focus, len(app.home_action_ids()) - 1)
                 app.handle_key(ui.KeyEvent("right"))
                 self.assertEqual(app.home_focus, 0)
+
+    def test_quit_requires_confirmation_and_service_shortcuts_are_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="home")
+            home_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Q quit", home_text)
+            self.assertNotIn("S start", home_text)
+            self.assertNotIn("X stop", home_text)
+            app.start_launch = mock.Mock()
+            app.open_stop_confirm = mock.Mock()
+            app.handle_text("s")
+            app.handle_text("x")
+            app.start_launch.assert_not_called()
+            app.open_stop_confirm.assert_not_called()
+            self.assertFalse(app.should_quit)
+            app.handle_text("q")
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertIn("running service", app.modal["body"].lower())
+            self.assertFalse(app.should_quit)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertIsNone(app.modal)
+            self.assertFalse(app.should_quit)
+            app.handle_key(ui.KeyEvent("ctrl-c"))
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertFalse(app.should_quit)
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertTrue(app.should_quit)
+            app.should_quit = False
+            app.switch_page("instances")
+            app.focus_pane = "content"
+            app.start_launch = mock.Mock()
+            app.open_stop_confirm = mock.Mock()
+            app.handle_text("s")
+            app.handle_text("x")
+            app.start_launch.assert_not_called()
+            app.open_stop_confirm.assert_not_called()
+            self.assertIsNone(app.modal)
+            app.close()
 
     def test_model_browser_manual_double_click_draft_and_auto_profile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3082,6 +3158,36 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertNotIn("KV cache", text)
                 self.assertIn("cached 64 · hit 71/100", text)
                 self.assertIn("blk 832 · float16 · pfx on", text)
+                # The monitor layout resizes without overflowing at common
+                # terminal sizes in both languages.
+                for width, height in (
+                    (80, 24),
+                    (100, 30),
+                    (140, 40),
+                    (160, 44),
+                ):
+                    for lang in ("en", "zh"):
+                        app.lang = lang
+                        lines = app.snapshot_lines(width, height, "none")
+                        self.assertEqual(len(lines), height)
+                        self.assertTrue(
+                            all(ui.display_width(line) <= width for line in lines),
+                            (width, height, lang),
+                        )
+                        joined = "\n".join(lines)
+                        self.assertIn("Throughput" if lang == "en" else "吞吐", joined)
+                        if width >= 100:
+                            self.assertIn(
+                                "Slots & cache" if lang == "en" else "槽位与缓存",
+                                joined,
+                            )
+                            self.assertIn(
+                                "Recent requests" if lang == "en" else "最近请求",
+                                joined,
+                            )
+                        if width >= 140:
+                            self.assertIn("Prefix" if lang == "en" else "前缀", joined)
+                app.lang = "en"
                 # The request table scrolls by keys, wheel, and draggable scrollbar.
                 app.monitor_scroll = 0
                 app.handle_key(ui.KeyEvent("pgdn"))
@@ -3194,6 +3300,14 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("pfx 60%", text)
             self.assertIn("pfx —", text)
             self.assertIn("KV 50% 2.0k/4.1k · Prefix 25% 10/40", text)
+            stretched = app._monitor_wave_values([1.0, 2.0, 3.0], 12)
+            self.assertEqual(len(stretched), 12)
+            self.assertEqual(stretched[0], 1.0)
+            self.assertEqual(stretched[-1], 3.0)
+            long_values = [float(index) for index in range(90)]
+            resampled = app._monitor_wave_values(long_values, 24)
+            self.assertEqual(len(resampled), 24)
+            self.assertEqual(max(resampled), 89.0)
             app.close()
 
     def test_fake_launch_flow_success_failure_and_stop_modal(self) -> None:
@@ -3875,7 +3989,8 @@ class ConsoleAppTests(unittest.TestCase):
             app.stop_launch = mock.Mock()
             app.restart_service = mock.Mock()
             app.handle_text("s")
-            app.start_launch.assert_called_once()
+            app.start_launch.assert_not_called()
+            self.assertIsNone(app.modal)
             app.handle_text("x")
             app.stop_launch.assert_not_called()
             if app.modal is not None:
@@ -4309,7 +4424,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("Launcher operations guide", joined)
             self.assertIn("1. Overview", joined)
             self.assertIn("2. Navigation & global keys", joined)
-            self.assertIn("S starts", joined)
+            self.assertIn("Q asks to quit", joined)
             self.assertGreater(app._system_info_total, app._system_info_visible)
             self.assertEqual(app.system_info_scroll, 0)
 
@@ -5116,7 +5231,13 @@ class ConsoleAppTests(unittest.TestCase):
                 buf = b""
                 os.write(master, b"?")
                 self.assertTrue(read_until("启动器控制台帮助".encode()), buf[-500:])
-                os.write(master, b"\x1b\x03")
+                os.write(master, b"\x1b")
+                time.sleep(0.15)
+                buf = b""
+                os.write(master, b"\x03")
+                self.assertTrue(read_until("退出启动器控制台".encode()))
+                buf = b""
+                os.write(master, b"\r")
                 deadline = time.time() + 4
                 status = None
                 while time.time() < deadline:
@@ -5139,7 +5260,15 @@ class ConsoleAppTests(unittest.TestCase):
 
 
     def test_benchmark_workspace_runs_all_and_results_modal(self) -> None:
-        server = FakeBenchmarkServer().start()
+        server = FakeBenchmarkServer(
+            chat_metrics={
+                "speculative_decoding": {
+                    "draft_acceptance_rate": 0.625,
+                    "mean_acceptance_length": 4.5,
+                    "num_spec_steps": 14,
+                }
+            }
+        ).start()
         proc = None
         try:
             with tempfile.TemporaryDirectory() as tmp:
@@ -5227,7 +5356,8 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("思考: 关闭", zh_text)
                 self.assertIn("温度: 0", zh_text)
                 self.assertIn("并发数: 2", zh_text)
-                self.assertIn("中文武侠", zh_text)
+                self.assertIn("Sci-Fi", zh_text)
+                self.assertIn("Prose", zh_text)
                 app.lang = "en"
 
                 app.adjust_benchmark_concurrency(1)
@@ -5273,10 +5403,12 @@ class ConsoleAppTests(unittest.TestCase):
                     "4Kpp/4Ktg × 2 concurrent",
                     "Scientific computing",
                     "Code",
-                    "English sci-fi novel",
-                    "Chinese wuxia novel",
+                    "Sci-Fi",
+                    "Prose",
                     "prefill",
                     "thinking",
+                    "engine",
+                    "accept 62.5%",
                     "Save an overall text report",
                 ):
                     self.assertIn(needle, chart_text)
@@ -5294,12 +5426,23 @@ class ConsoleAppTests(unittest.TestCase):
                 for row in snapshot["rows"]:
                     self.assertIsNotNone(row["decode_tok_s"])
                     self.assertIsNotNone(row["prefill_tok_s"])
+                    if row["key"] in {"std_4k", "std_32k", "concurrent_4k"}:
+                        self.assertGreater(row["engine_step_ms"], 0)
                 for key in data.BENCHMARK_REAL_TASKS:
                     real_row = next(row for row in snapshot["rows"] if row["key"] == key)
                     self.assertEqual(real_row["thinking"], "on")
                     self.assertEqual(real_row["reasoning_tokens"], 32)
                     self.assertEqual(real_row["content_tokens"], 64)
                     self.assertGreater(real_row["thinking_tok_s"], 0)
+                    self.assertAlmostEqual(real_row["acceptance_rate"], 0.625)
+                    self.assertAlmostEqual(real_row["acceptance_length"], 4.5)
+                    self.assertIn("spec accept 62.5%", real_row["note"])
+                    self.assertIn("mean len 4.50", real_row["note"])
+                report = data.build_benchmark_report(snapshot)
+                self.assertIn("Real-task speculative draft acceptance", report)
+                self.assertIn("code 62.5%, scientific 62.5%", report)
+                self.assertIn("engine ", report)
+                self.assertIn("ms/step", report)
                 completions = [
                     req for req in server.requests
                     if req["path"].endswith("/completions")

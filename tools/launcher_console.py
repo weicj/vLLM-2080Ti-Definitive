@@ -3781,6 +3781,21 @@ class ConsoleApp(RenderMixin):
             danger=True,
         )
 
+    def open_quit_confirm(self) -> None:
+        modal = self.modal
+        if modal and modal.get("kind") == "confirm" and modal.get("confirm_key") == "quit":
+            return
+        self.open_confirm_modal(
+            self.tr("quit_confirm_title"),
+            self.tr("quit_confirm_body"),
+            self.request_quit,
+            confirm_key="quit",
+        )
+
+    def request_quit(self) -> None:
+        self.modal = None
+        self.should_quit = True
+
     def request_stop(self, route: Any | None = None, callback: Callable[[], None] | None = None) -> None:
         route = route or self.active_route()
         if route is None:
@@ -3933,6 +3948,7 @@ class ConsoleApp(RenderMixin):
             "title": title,
             "body": body,
             "on_confirm": on_confirm,
+            "confirm_key": confirm_key,
             "confirm_label": self.tr(confirm_key),
             "cancel_label": self.tr(cancel_key),
             "danger": danger,
@@ -4262,7 +4278,7 @@ class ConsoleApp(RenderMixin):
             self.cycle_theme()
             return True
         if ch in {"q", "Q"}:
-            self.should_quit = True
+            self.open_quit_confirm()
             return True
         return False
 
@@ -4326,12 +4342,6 @@ class ConsoleApp(RenderMixin):
                 continue
 
     def _handle_home_char(self, ch: str) -> bool:
-        if ch in {"s", "S"}:
-            self.run_home_action("start")
-            return True
-        if ch in {"x", "X"}:
-            self.run_home_action("stop")
-            return True
         if ch in {"c", "C"}:
             self.switch_page("chat")
             return True
@@ -4535,12 +4545,6 @@ class ConsoleApp(RenderMixin):
         if ch in {"d", "D"}:
             self.open_delete_instance_confirm()
             return True
-        if ch in {"s", "S"}:
-            self.start_launch()
-            return True
-        if ch in {"x", "X"}:
-            self.open_stop_confirm()
-            return True
         if ch in {"t", "T", "p", "P"}:
             self.restart_service()
             return True
@@ -4604,7 +4608,7 @@ class ConsoleApp(RenderMixin):
     def handle_key(self, event: ui.KeyEvent) -> None:
         key = event.key
         if key == "ctrl-c":
-            self.should_quit = True
+            self.open_quit_confirm()
             return
         if self.modal:
             self._modal_key(event)

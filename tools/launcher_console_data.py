@@ -202,6 +202,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "replace_running_body": "A running service will be replaced. Continue?",
         "stop_confirm_title": "Stop service",
         "stop_confirm_body": "Stop the running service now?",
+        "quit": "Quit",
+        "quit_confirm_title": "Quit launcher console",
+        "quit_confirm_body": "Quit the launcher console? A running service will not be stopped.",
         "models_title": "Target model browser",
         "models_subtitle": "Browse local checkpoints like a file manager",
         "dir_browser_title": "Select directory — {label}",
@@ -407,8 +410,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-9/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Esc always goes up one menu level (input → content → category → sidebar), so ←/→ stay available for text editing inside inputs. Monitor and Chat have a top-right fullscreen toggle (also Ctrl+F; Esc exits fullscreen). Double-click a model to use it, a folder to open it, or a profile to apply it.",
         "help_key_tabs": "1-9 or click sidebar: switch page · 8: Benchmark · 9: System · 0: System → Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
         "help_key_lang": "L: switch Chinese / English · T (or F2): cycle color theme · ?: open / close help",
-        "help_key_quit": "Ctrl+C: quit anytime · Esc: go up one menu level (leave input / close dialog) · q: quit when not typing",
-        "help_key_launch": "Home: S start, X stop, C chat, M monitor, V live metrics · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
+        "help_key_quit": "Ctrl+C or Q: quit (asks for confirmation) · Esc: go up one menu level (leave input / close dialog) · Q works whenever not typing",
+        "help_key_launch": "Home: Q quit, C chat, M monitor, V live metrics (use buttons/Enter for start, stop, restart) · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
         "help_key_lists": "Lists: arrows/PgUp/PgDn move, Enter opens/applies, / focuses filter, M toggles matching profiles, [ ] scrolls profile preview · Chat: X stops generation, C clears",
         "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
         "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · A / Z expand / collapse all · C clears the focused slot",
@@ -423,12 +426,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "footer_chat": "Enter send · Ctrl+J newline · Tab slot · PgUp/PgDn scroll · Esc leave (then X stop) · C clear",
         "footer_chat_idle": "←→/Tab slot · Enter input · PgUp/PgDn scroll · A/Z fold all · [ ] block · Space/E fold · X stop · C clear",
         "footer_models": "U/Enter use · D target/draft · / filter · B parent · H home · G root · R recent · M path · C clear draft",
-        "footer_home": "S start · X stop · C chat · M monitor · V metrics · R GPUs · L lang · ? help",
+        "footer_home": "Q quit · C chat · M monitor · V metrics · R GPUs · L lang · ? help",
         "footer_list": "↑↓ move · Enter open/use · / filter · U use folder · B parent · Esc blur",
         "footer_profiles": "↑↓ move · Enter apply · / filter · M matching · S save · C clear · R refresh · [ ] preview",
         "footer_topology": "[ ] GPU · G toggle GPU · D DP · P TP/PP · O recommend · R refresh · M manual · click chips too",
         "footer_settings": "↑↓ move · ←/Esc parent · → child · Enter edit · -/+ step · A override",
-        "footer_monitor": "←→ route · ↑↓/PgUp/PgDn scroll · Space freeze · C chat · R refresh · mouse chips/buttons",
+        "footer_monitor": "←→ route · ↑↓ scroll · Space freeze · C chat · R refresh · mouse",
         "footer_help": "Esc / ? close help · mouse clicks also work",
         "toast_launch_hidden": "Launch continues in background",
         "toast_gpus": "GPUs: {count}",
@@ -628,6 +631,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "replace_running_body": "继续启动将替换当前运行中的服务，确定吗？",
         "stop_confirm_title": "停止服务",
         "stop_confirm_body": "确定要停止当前运行中的服务吗？",
+        "quit": "退出",
+        "quit_confirm_title": "退出启动器控制台",
+        "quit_confirm_body": "确定要退出启动器控制台吗？正在运行的服务不会被停止。",
         "models_title": "目标模型浏览器",
         "models_subtitle": "像文件管理器一样浏览本地模型",
         "dir_browser_title": "选择目录 — {label}",
@@ -833,8 +839,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-9/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。Esc 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏），输入框内的 ←/→ 始终留给文本编辑。监控页与对话页右上角都有全屏切换（也可按 Ctrl+F，Esc 退出全屏）。双击模型直接使用、双击目录进入、双击配置应用。",
         "help_key_tabs": "1-9 或点击侧边栏：切换页面 · 8：性能测试 · 9：系统 · 0：系统 → 更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
         "help_key_lang": "L：中英文切换 · T（或 F2）：切换配色主题 · ?：打开 / 关闭帮助",
-        "help_key_quit": "Ctrl+C：随时退出 · Esc：返回上一级菜单（退出输入框 / 关闭弹窗） · q：非输入状态退出",
-        "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控、V 实时指标 · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
+        "help_key_quit": "Ctrl+C 或 Q：退出（会弹出确认） · Esc：返回上一级菜单（退出输入框 / 关闭弹窗） · 非输入状态按 Q 即可退出",
+        "help_key_launch": "首页：Q 退出、C 对话、M 监控、V 实时指标（启动、停止、重启用按钮或 Enter） · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
         "help_key_lists": "列表：方向键/PgUp/PgDn 移动、Enter 打开/应用、/ 聚焦筛选、M 仅看匹配配置、[ ] 滚动配置预览 · 对话：X 停止生成、C 清空",
         "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
         "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
@@ -849,12 +855,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "footer_chat": "Enter 发送 · Ctrl+J 换行 · Tab 切窗口 · PgUp/PgDn 滚动 · Esc 退出（再按 X 停止） · C 清空",
         "footer_chat_idle": "←→/Tab 切窗口 · Enter 输入 · PgUp/PgDn 滚动 · A/Z 全部折叠 · [ ] 块焦点 · Space/E 折叠 · X 停止 · C 清空",
         "footer_models": "U/Enter 使用 · D 目标/草稿 · / 筛选 · B 上级 · H 主目录 · G 根目录 · R 最近 · M 路径 · C 清除草稿",
-        "footer_home": "S 启动 · X 停止 · C 对话 · M 监控 · V 指标 · R 刷新 GPU · L 语言 · ? 帮助",
+        "footer_home": "Q 退出 · C 对话 · M 监控 · V 指标 · R 刷新 GPU · L 语言 · ? 帮助",
         "footer_list": "↑↓ 移动 · Enter 打开/使用 · / 筛选 · U 使用目录 · B 上一级 · Esc 退出筛选",
         "footer_profiles": "↑↓ 移动 · Enter 应用 · / 筛选 · M 仅匹配 · S 保存 · C 清除 · R 刷新 · [ ] 预览滚动",
         "footer_topology": "[ ] 选择 GPU · G 切换 GPU · D DP · P TP/PP · O 推荐 · R 刷新 · M 手动 · 支持点击芯片",
         "footer_settings": "↑↓ 移动 · ←/Esc 上级 · → 下级 · Enter 编辑 · -/+ 调数值 · A 覆写",
-        "footer_monitor": "←→ 路线 · ↑↓/PgUp/PgDn 滚动 · Space 冻结 · C 对话 · R 刷新 · 支持点击",
+        "footer_monitor": "←→ 路线 · ↑↓ 滚动 · Space 冻结 · C 对话 · R 刷新 · 鼠标",
         "footer_help": "Esc / ? 关闭帮助 · 也支持鼠标点击",
         "toast_launch_hidden": "启动在后台继续",
         "toast_gpus": "GPU：{count} 张",
@@ -1137,7 +1143,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "help_key_numbers": "Settings numbers: -/+ or [ ] or < > on the focused numeric field steps to the next proportional/binary ladder value (e.g. 1M→512K, 4096→3072→2048); Enter still opens exact input",
         "help_key_overrides": "Settings overrides: A (or the first row under Advanced) opens the custom KEY=VALUE override editor; keys are passed with --set, and VLLM_* overrides are forwarded to the runtime container",
         "modal_step_hint": "Click < > or press [ ] / < > to step the value · Enter confirms",
-        "footer_instances": "N new · R rename · D delete · S start · X stop · T/P restart · F refresh · F3/F4 switch · C chat · M monitor",
+        "footer_instances": "N new · R rename · D delete · T/P restart · F refresh · F3/F4 switch · C chat · M monitor · Q quit",
         "footer_cache": "↑↓ select · Enter reuse · B bind · D delete · C clear all · R refresh",
         "footer_update": "C check · U update · B update+build · R rebuild · N notes · A auto-check · PgUp/PgDn log",
         "footer_nav_menu": "↑↓ page · → enter · 1-9 jump · 0 update · ? help",
@@ -1413,7 +1419,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "help_key_numbers": "设置数字项：聚焦后按 -/+、[ ] 或 < >，按比例阶梯快速调整（如 1M→512K、4096→3072→2048）；Enter 仍可精确输入",
         "help_key_overrides": "设置覆写：按 A（或进入“高级”分类顶部）打开自定义 KEY=VALUE 覆写编辑器；参数通过 --set 传入，VLLM_* 覆写会转发进运行时容器",
         "modal_step_hint": "点击 < > 或按 [ ] / < > 阶梯调整数值 · Enter 确认",
-        "footer_instances": "N 新建 · R 重命名 · D 删除 · S 启动 · X 停止 · T/P 重启 · F 刷新 · F3/F4 切换 · C 对话 · M 监控",
+        "footer_instances": "N 新建 · R 重命名 · D 删除 · T/P 重启 · F 刷新 · F3/F4 切换 · C 对话 · M 监控 · Q 退出",
         "footer_cache": "↑↓ 选择 · Enter 复用 · B 绑定 · D 删除 · C 清空全部 · R 刷新",
         "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · PgUp/PgDn 日志",
         "footer_nav_menu": "↑↓ 页面 · → 进入 · 1-9 跳转 · 0 更新 · ? 帮助",
@@ -1536,7 +1542,7 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_group_concurrent_desc": "Completions · 4Kpp/4Ktg per stream · prefill total, decode average per stream",
         "benchmark_group_concurrent_desc_disabled": "Completions · skipped: MAX_NUM_SEQS={max_seqs} allows only 1 concurrent stream",
         "benchmark_group_real": "3 · Real tasks (≤2K input / 16K output, may end early)",
-        "benchmark_group_real_desc": "Chat · code, scientific computing, English sci-fi novel, Chinese wuxia novel",
+        "benchmark_group_real_desc": "Chat · code, scientific computing, Sci-Fi, Prose",
         "benchmark_run_all": "Run all",
         "benchmark_run_standard": "Standard",
         "benchmark_run_concurrent": "Concurrent",
@@ -1565,8 +1571,8 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_concurrent_row": "4Kpp/4Ktg × {count} concurrent (avg/stream)",
         "benchmark_real_sci": "Scientific computing",
         "benchmark_real_code": "Code",
-        "benchmark_real_scifi": "English sci-fi novel",
-        "benchmark_real_wuxia": "Chinese wuxia novel",
+        "benchmark_real_scifi": "Sci-Fi",
+        "benchmark_real_wuxia": "Prose",
         "benchmark_row_pending": "pending",
         "benchmark_row_ok": "ok",
         "benchmark_row_failed": "failed",
@@ -1586,6 +1592,9 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_note_real_cap": "reached the {limit}-token output cap",
         "benchmark_note_prefill_engine": "prefill from engine TTFT",
         "benchmark_note_prefill_replay": "prefill from uncached one-token replay",
+        "benchmark_note_engine_step": "engine {value} ms/step",
+        "benchmark_note_acceptance": "spec accept {rate}% · mean len {length}",
+        "benchmark_note_acceptance_rate": "spec accept {rate}%",
         "benchmark_note_verified": "continuation verified",
         "benchmark_note_unverified": "continuation differs from the repeated pattern",
         "benchmark_note_fallback_tokens": "token_ids unavailable; chunk-count fallback",
@@ -1594,10 +1603,12 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_error_toast": "Benchmark failed: {error}",
         "benchmark_busy": "A benchmark is already running",
         "benchmark_results_title": "Throughput benchmark results",
-        "benchmark_results_subtitle": "Body decode bars top to bottom · prefill and thinking annotated · temp {temperature} · {thinking}",
+        "benchmark_results_subtitle": "Body decode bars top to bottom · prefill, engine step, acceptance and thinking annotated · temp {temperature} · {thinking}",
         "benchmark_results_summary": "{ok}/{total} rows completed · max decode {max_decode} tok/s",
         "benchmark_chart_prefill": "prefill {value} tok/s",
         "benchmark_chart_prefill_missing": "prefill —",
+        "benchmark_chart_engine": "engine {value} ms",
+        "benchmark_chart_acceptance": "accept {value}%",
         "benchmark_chart_aggregate": "aggregate {value} tok/s",
         "benchmark_chart_thinking": "thinking {value} tok/s",
         "benchmark_chart_thinking_missing": "thinking —",
@@ -1663,12 +1674,15 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_report_note_standard": "4K/128 reports the median of three measured runs after a 4K/128 warm-up; 32K/512 reports one run after warm-up. Raw completions use temperature {temperature}, ignore EOS, unique prefixes, and the repeated 1 2 3 4 sequence; the chat thinking selector does not change these raw completion requests. Prefill is timed from response headers to the first token so request upload/setup is excluded; engine per-request TTFT is used when the service exposes it.",
         "benchmark_report_note_concurrent": "Concurrent 4Kpp/4Ktg uses the same raw completion repeat sequence at temperature {temperature}. Prefill is total input throughput from response headers until the last stream receives its first token; decode reports the average per stream and the aggregate over the shared decode window. This group runs only when the service allows at least 2 concurrent sequences (MAX_NUM_SEQS ≥ 2).",
         "benchmark_report_note_real": "Real tasks use chat completions at temperature {temperature} with a 2K input / 16K output cap and may finish early on EOS. Thinking mode: {thinking}. Requests explicitly ask for reasoning output; when thinking is enabled, body decode speed and thinking-chain speed are measured separately. Prefill is measured on the exact rendered chat prompt tokens with a one-token uncached /v1/completions replay (unique cache_salt), excluding chat-template, tokenization and parser setup; engine per-request TTFT is used when the service exposes it, with response-header-to-first-token timing as fallback.",
+        "benchmark_report_note_engine": "Engine step time is the mean interval between consecutive streamed decode events, i.e. one engine iteration per step including speculative-decoding steps, measured from the same stream timestamps.",
+        "benchmark_report_note_acceptance": "Real-task speculative acceptance is the engine draft-token acceptance rate and mean acceptance length reported in the final stream metrics; it is shown only when the service returns speculative-decoding metrics.",
         "benchmark_report_summary_completed": "Completed {ok}/{total} benchmark rows in {duration} ({failed} failed/not run).",
-        "benchmark_report_summary_standard": "Standard single-session decode: 4K/128 = {decode4} tok/s (prefill {prefill4} tok/s), 32K/512 = {decode32} tok/s (prefill {prefill32} tok/s).",
-        "benchmark_report_summary_concurrent": "Concurrent {count}-stream 4Kpp/4Ktg: {aggregate} tok/s aggregate decode and {per_stream} tok/s average per stream (prefill {prefill} tok/s total).",
+        "benchmark_report_summary_standard": "Standard single-session decode: 4K/128 = {decode4} tok/s (prefill {prefill4} tok/s, engine {engine4} ms/step), 32K/512 = {decode32} tok/s (prefill {prefill32} tok/s, engine {engine32} ms/step).",
+        "benchmark_report_summary_concurrent": "Concurrent {count}-stream 4Kpp/4Ktg: {aggregate} tok/s aggregate decode and {per_stream} tok/s average per stream (prefill {prefill} tok/s total, engine {engine} ms/step).",
         "benchmark_report_summary_concurrent_ratio": "Relative to single-stream 4K/128: {agg_ratio}× aggregate decode and {stream_ratio}× average per-stream decode.",
-        "benchmark_report_summary_real": "Real-task body decode ({thinking}): code {code}, scientific {sci}, English sci-fi {scifi}, Chinese wuxia {wuxia} tok/s. Fastest: {fastest}; slowest: {slowest}.",
-        "benchmark_report_summary_real_thinking": "Real-task thinking-chain decode ({thinking}): code {code}, scientific {sci}, English sci-fi {scifi}, Chinese wuxia {wuxia} tok/s.",
+        "benchmark_report_summary_real": "Real-task body decode ({thinking}): code {code}, scientific {sci}, Sci-Fi {scifi}, Prose {wuxia} tok/s. Fastest: {fastest}; slowest: {slowest}.",
+        "benchmark_report_summary_real_thinking": "Real-task thinking-chain decode ({thinking}): code {code}, scientific {sci}, Sci-Fi {scifi}, Prose {wuxia} tok/s.",
+        "benchmark_report_summary_acceptance": "Real-task speculative draft acceptance: code {code}, scientific {sci}, Sci-Fi {scifi}, Prose {wuxia}.",
         "benchmark_report_summary_failures": "Rows needing attention: {items}.",
         "benchmark_report_summary_unavailable": "Unavailable or failed measurements are listed in the results table and are not included in the highlights above.",
         "benchmark_report_summary_environment": "All numbers depend on the recorded GPU, runtime, model, profile and caching settings; do not compare runs with different environment metadata.",
@@ -1710,7 +1724,7 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_group_concurrent_desc": "Completions · 每路 4Kpp/4Ktg · prefill 合计，decode 取每路平均",
         "benchmark_group_concurrent_desc_disabled": "Completions · 已跳过：MAX_NUM_SEQS={max_seqs} 仅允许 1 路并发",
         "benchmark_group_real": "3 · 真实任务（≤2K 输入 / 16K 输出，可提前结束）",
-        "benchmark_group_real_desc": "Chat · 代码、科学计算、英文科幻小说、中文武侠小说",
+        "benchmark_group_real_desc": "Chat · 代码、科学计算、Sci-Fi、Prose",
         "benchmark_run_all": "全部测试",
         "benchmark_run_standard": "标准",
         "benchmark_run_concurrent": "并发",
@@ -1739,8 +1753,8 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_concurrent_row": "4Kpp/4Ktg × {count} 并发（每路平均）",
         "benchmark_real_sci": "科学计算",
         "benchmark_real_code": "代码",
-        "benchmark_real_scifi": "英文科幻小说",
-        "benchmark_real_wuxia": "中文武侠小说",
+        "benchmark_real_scifi": "Sci-Fi",
+        "benchmark_real_wuxia": "Prose",
         "benchmark_row_pending": "等待中",
         "benchmark_row_ok": "完成",
         "benchmark_row_failed": "失败",
@@ -1759,6 +1773,9 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_note_real_cap": "达到 {limit} tokens 输出上限",
         "benchmark_note_prefill_engine": "prefill 采用引擎 TTFT",
         "benchmark_note_prefill_replay": "prefill 采用无缓存单 token 复测",
+        "benchmark_note_engine_step": "引擎 {value} ms/步",
+        "benchmark_note_acceptance": "投机接受率 {rate}% · 平均接受长度 {length}",
+        "benchmark_note_acceptance_rate": "投机接受率 {rate}%",
         "benchmark_note_verified": "续写序列校验通过",
         "benchmark_note_unverified": "续写序列与复读模式不一致",
         "benchmark_note_fallback_tokens": "未返回 token_ids，按 chunk 数估算",
@@ -1767,10 +1784,12 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_error_toast": "性能测试失败：{error}",
         "benchmark_busy": "已有性能测试正在运行",
         "benchmark_results_title": "吞吐性能测试结果",
-        "benchmark_results_subtitle": "正文解码速度柱状图从上到下 · 小字标注 prefill 与思考链 · 温度 {temperature} · {thinking}",
+        "benchmark_results_subtitle": "正文解码速度柱状图从上到下 · 小字标注 prefill、引擎单步、接受率与思考链 · 温度 {temperature} · {thinking}",
         "benchmark_results_summary": "已完成 {ok}/{total} 项 · 最高解码 {max_decode} tok/s",
         "benchmark_chart_prefill": "prefill {value} tok/s",
         "benchmark_chart_prefill_missing": "prefill —",
+        "benchmark_chart_engine": "引擎 {value} ms",
+        "benchmark_chart_acceptance": "接受 {value}%",
         "benchmark_chart_aggregate": "合计 {value} tok/s",
         "benchmark_chart_thinking": "思考 {value} tok/s",
         "benchmark_chart_thinking_missing": "思考 —",
@@ -1836,12 +1855,15 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_report_note_standard": "4K/128 在 4K/128 预热后测三轮取中位数；32K/512 预热后测一轮。原始 Completions 接口使用温度 {temperature}、忽略 EOS、使用唯一前缀并复读序列 1 2 3 4；对话思考设置不影响这些原始补全请求。Prefill 从收到响应头计时到首个 token，排除请求上传与建立开销；服务端返回逐请求计时指标时优先采用引擎 TTFT。",
         "benchmark_report_note_concurrent": "并发 4Kpp/4Ktg 使用相同的原始补全复读序列与温度 {temperature}。Prefill 统计从收到响应头到最后一个请求收到首 token 的输入合计吞吐；decode 同时给出每路平均与共同解码窗口内的合计吞吐。仅当服务允许至少 2 路并发（MAX_NUM_SEQS ≥ 2）时才运行该组测试。",
         "benchmark_report_note_real": "真实任务使用 Chat completions、温度 {temperature}、2K 输入 / 16K 输出上限，遇到 EOS 可提前结束。思考模式：{thinking}。请求显式打开思考输出；开启思考时，正文解码速度与思考链速度分开统计。Prefill 用 Chat 实际渲染后的 prompt token IDs 发起一次带唯一 cache_salt 的单 token 无缓存 /v1/completions 复测，排除 Chat 模板、分词与 parser 初始化开销；服务端返回逐请求计时指标时优先采用引擎 TTFT，否则回退到响应头到首个 token 的计时。",
+        "benchmark_report_note_engine": "引擎单步时间取同一流式响应中相邻解码事件的平均间隔，即每次引擎迭代一步（含投机解码步），由同一组流时间戳计算。",
+        "benchmark_report_note_acceptance": "真实任务的投机接受率取服务端最终流式指标中的草稿 token 接受率与平均接受长度；仅当服务返回投机解码指标时显示。",
         "benchmark_report_summary_completed": "共完成 {ok}/{total} 项测试，用时 {duration}（{failed} 项失败或未运行）。",
-        "benchmark_report_summary_standard": "标准单会话 decode：4K/128 = {decode4} tok/s（prefill {prefill4} tok/s），32K/512 = {decode32} tok/s（prefill {prefill32} tok/s）。",
-        "benchmark_report_summary_concurrent": "并发 {count} 路 4Kpp/4Ktg：合计 decode {aggregate} tok/s，每路平均 {per_stream} tok/s（prefill 合计 {prefill} tok/s）。",
+        "benchmark_report_summary_standard": "标准单会话 decode：4K/128 = {decode4} tok/s（prefill {prefill4} tok/s，引擎 {engine4} ms/步），32K/512 = {decode32} tok/s（prefill {prefill32} tok/s，引擎 {engine32} ms/步）。",
+        "benchmark_report_summary_concurrent": "并发 {count} 路 4Kpp/4Ktg：合计 decode {aggregate} tok/s，每路平均 {per_stream} tok/s（prefill 合计 {prefill} tok/s，引擎 {engine} ms/步）。",
         "benchmark_report_summary_concurrent_ratio": "相对单路 4K/128：合计 decode 为 {agg_ratio}×，每路平均 decode 为 {stream_ratio}×。",
-        "benchmark_report_summary_real": "真实任务正文 decode（{thinking}）：代码 {code}、科学计算 {sci}、英文科幻 {scifi}、中文武侠 {wuxia} tok/s。最快：{fastest}；最慢：{slowest}。",
-        "benchmark_report_summary_real_thinking": "真实任务思考链 decode（{thinking}）：代码 {code}、科学计算 {sci}、英文科幻 {scifi}、中文武侠 {wuxia} tok/s。",
+        "benchmark_report_summary_real": "真实任务正文 decode（{thinking}）：代码 {code}、科学计算 {sci}、Sci-Fi {scifi}、Prose {wuxia} tok/s。最快：{fastest}；最慢：{slowest}。",
+        "benchmark_report_summary_real_thinking": "真实任务思考链 decode（{thinking}）：代码 {code}、科学计算 {sci}、Sci-Fi {scifi}、Prose {wuxia} tok/s。",
+        "benchmark_report_summary_acceptance": "真实任务投机草稿接受率：代码 {code}、科学计算 {sci}、Sci-Fi {scifi}、Prose {wuxia}。",
         "benchmark_report_summary_failures": "需要关注的测试项：{items}。",
         "benchmark_report_summary_unavailable": "不可用或失败的测量记录在结果表中，不计入以上摘要。",
         "benchmark_report_summary_environment": "所有数据均受上述 GPU、运行时、模型、配置与缓存设置影响；环境元数据不同的测试不可直接对比。",
@@ -1881,13 +1903,13 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "1-9 open Home, Models, Profiles, GPU, Settings, Monitor, Chat, Benchmark and System; 0 opens System → Update; Tab / Shift-Tab cycle pages.",
                 "In lists and cards use arrows, PgUp/PgDn and Enter/Space; dialogs use arrows/Tab/Enter/Esc or number shortcuts; Esc always backs out one level.",
                 "In Settings and System: ←/Esc moves content → category → sidebar, → drills back in. Click cards, chips, rows and buttons; the wheel scrolls; visible scrollbars can be dragged.",
-                "L switches English / 中文; T or F2 cycles all 11 themes (dark is the default; tty uses only basic 16-color ANSI codes); F1 or ? opens quick help; Ctrl+C quits.",
+                "L switches English / 中文; T or F2 cycles all 11 themes (dark is the default; tty uses only basic 16-color ANSI codes); F1 or ? opens quick help; Ctrl+C or Q quits after confirmation.",
             ),
         ),
         (
             "3. Home & service lifecycle",
             (
-                "S starts the service, X stops it, C opens Chat, M opens Monitor, V toggles live metrics and R refreshes GPUs.",
+                "C opens Chat, M opens Monitor, V toggles live metrics, R refreshes GPUs and Q asks to quit. Start, stop and restart use the on-screen buttons (or Space/Enter), never a single-key service shortcut.",
                 "Starting while a service is already running asks to replace it: the old service is stopped, then launcher.sh --non-interactive runs in the background and streams into the launch log dialog.",
                 "While launching, Esc hides the dialog and startup continues in the background. Click Cancel launch or press X in the dialog to cancel startup: the console terminates the launch process group and cleans up PID/container files created by that launch.",
                 "On success the new service is discovered through the monitor bridge; enable Open chat after launch in System → Appearance & UI to switch straight to Chat.",
@@ -1934,9 +1956,9 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "Benchmark sits between Chat and System (key 8). R runs all three groups, S runs the standard single-session repeat, C runs the concurrent common-repeat test, W runs the four real tasks, +/- changes the concurrent stream count, [ / ] or the Thinking buttons cycle allowed thinking modes, ,/. or the Temp buttons set temperature (0-2, step 0.1), X cancels and V reopens the results chart. All tests call the active service's OpenAI-compatible endpoint.",
                 "Standard: /v1/completions with the repeated 1 2 3 4 sequence and unique prefixes at the selected temperature, matching the repository profile protocol: 4K/128 does a warm-up plus three measured runs (median), and 32K/512 does one run after warm-up. Raw completions are not changed by the thinking selector.",
                 "Concurrent: 4Kpp/4Ktg per stream with the same repeated sequence. This group is disabled and skipped when the service sets MAX_NUM_SEQS=1; otherwise the stream count is clamped to MAX_NUM_SEQS (2-16). Prefill is total input throughput until the last stream gets its first token; decode shows the average per stream in the chart and the aggregate in the small annotation.",
-                "Real tasks: chat completions for code, scientific computing, English science-fiction and Chinese wuxia, capped at 2K input / 16K output and allowed to finish early on EOS. The thinking selector follows model capabilities: models that can disable thinking offer off/on via chat_template_kwargs.enable_thinking; Muse models cannot disable thinking and expose reasoning_effort levels with low as the minimum. When thinking is enabled, the chart bar shows body decode speed and the small annotation shows the thinking-chain speed separately.",
+                "Real tasks: chat completions for code, scientific computing, Sci-Fi and Prose, capped at 2K input / 16K output and allowed to finish early on EOS. Prompts enforce clean task-native bodies: raw Python source code only, LaTeX math only, Sci-Fi prose only, or Chinese prose only; a unique cache_salt isolates runs without injecting a visible tag into the prompt. The thinking selector follows model capabilities: models that can disable thinking offer off/on via chat_template_kwargs.enable_thinking; Muse models cannot disable thinking and expose reasoning_effort levels with low as the minimum. When thinking is enabled, the chart bar shows body decode speed and the small annotation shows the thinking-chain speed separately; speculative services also show draft-token acceptance rate in the chart and report.",
                 "Prefill in every group is timed from response headers to the first streamed token, so chat-template, tokenization and parser setup before the stream opens are not counted; when the service returns per-request timing metrics, engine TTFT is used instead. Real-task prefill replays the exact rendered chat prompt token IDs through a one-token uncached /v1/completions request (unique cache_salt), falling back to response-header timing if replay is unavailable.",
-                "When the run finishes a top-to-bottom body-decode bar chart opens with prefill and thinking annotations; choose Save text report to write a Markdown report with CPU/memory/PCIe/topology, runtime and model parameters, temperature/thinking mode, test time and overall results under the log directory.",
+                "When the run finishes a top-to-bottom body-decode bar chart opens with prefill, engine-step and thinking annotations; real-task rows also show speculative draft acceptance rate, and speculative services show the mean acceptance length in the report; choose Save text report to write a Markdown report with CPU/memory/PCIe/topology, runtime and model parameters, temperature/thinking mode, test time and overall results under the log directory.",
             ),
         ),
         (
@@ -1953,7 +1975,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "10. Instances & command line",
             (
                 "F3/F4 cycle instances from any page, or click a row in the sidebar instance list. Click the header instance chip or INSTANCES header for details (gateway URLs, health, PID, GPU, CPU/RSS and memory budget).",
-                "Instance details keys: N new (clones current config and assigns a free port/GPU set), R rename, D delete (main cannot be deleted), S start, X stop, T/P restart, F refresh, C Chat and M Monitor. Each instance stores state/logs under <log-dir>/instances/<id>/; launcher-instances.json restores the active instance.",
+                "Instance details keys: N new (clones current config and assigns a free port/GPU set), R rename, D delete (main cannot be deleted), T/P restart, F refresh, C Chat and M Monitor; start and stop use the on-screen buttons. Each instance stores state/logs under <log-dir>/instances/<id>/; launcher-instances.json restores the active instance.",
                 "CLI: ./launcher.sh --console (or --tui) opens this console; --classic opens the numbered menu; --monitor or --monitor-once opens the read-only dashboard; --print-config prints the effective configuration; --set KEY=VALUE overrides parameters.",
             ),
         ),
@@ -1981,13 +2003,13 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "1-9 打开首页、模型、Profile、GPU、设置、监控、对话、性能测试、系统；0 打开“系统 → 更新”；Tab / Shift-Tab 切换页面。",
                 "列表和卡片使用方向键、PgUp/PgDn、Enter/Space；弹窗使用方向键/Tab/Enter/Esc 或数字快捷键；Esc 始终返回上一级。",
                 "设置与系统页中：←/Esc 按 内容 → 分类 → 侧栏 返回，→ 逐级进入；可点击卡片、标签、行和按钮，滚轮滚动，可见滚动条可拖动。",
-                "L 切换 English / 中文；T 或 F2 循环全部 11 套主题（默认 dark；tty 只使用基础 16 色 ANSI 码）；F1 或 ? 打开快速帮助；Ctrl+C 退出。",
+                "L 切换 English / 中文；T 或 F2 循环全部 11 套主题（默认 dark；tty 只使用基础 16 色 ANSI 码）；F1 或 ? 打开快速帮助；Ctrl+C 或 Q 会先确认再退出。",
             ),
         ),
         (
             "3. 首页与服务生命周期",
             (
-                "S 启动服务，X 停止服务，C 打开对话，M 打开监控，V 切换实时指标，R 刷新 GPU。",
+                "C 打开对话，M 打开监控，V 切换实时指标，R 刷新 GPU，Q 弹出退出确认。启动、停止与重启用界面按钮（或 Space/Enter），不设单键服务快捷键。",
                 "服务已运行时再次启动会先确认替换：停止旧服务后，在后台执行 launcher.sh --non-interactive，并把输出流到启动日志弹窗。",
                 "启动过程中按 Esc 只收起弹窗、后台继续启动；点击弹窗里的“取消启动”或按 X 可中止启动：控制台会终止启动进程组，并清理本次启动新产生的 PID/容器文件。",
                 "启动成功后通过监控桥发现新服务；在“系统 → 外观与界面”开启“启动后自动打开对话”后可自动切到对话页。",
@@ -2034,9 +2056,9 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "性能测试位于对话与系统之间（数字键 8）。R 一键运行三组测试，S 只跑标准单会话复读，C 只跑并发共同复读，W 只跑四个真实任务，+/- 调整并发路数，[ / ] 或“思考”按钮循环允许的思考模式，,/. 或“温度”按钮调整温度（0–2，步进 0.1），X 取消，V 重新打开结果图表。所有测试都会调用当前服务的 OpenAI 兼容端点。",
                 "标准单会话：使用 /v1/completions、复读序列 1 2 3 4 和唯一前缀，按所选温度执行，对齐仓库 Profile 口径；4K/128 预热后测三轮取中位数，32K/512 预热后测一轮。原始补全接口不受对话思考设置影响。",
                 "并发共同复读：每路 4Kpp/4Ktg，采用相同复读序列；服务 MAX_NUM_SEQS=1 时该组禁用并跳过，否则并发路数限制在 MAX_NUM_SEQS 以内（2–16）。图表中的 prefill 为所有请求输入总量到最后一个请求收到首 token 的合计吞吐，decode 柱为每路平均，小字同时标注合计吞吐。",
-                "真实任务：使用 Chat completions 测试代码、科学计算、英文科幻小说、中文武侠小说，2K 输入 / 16K 输出为上限，遇到 EOS 可提前结束。思考模式按模型能力提供：可关闭思考的模型通过 chat_template_kwargs.enable_thinking 切换关闭/开启；Muse 模型无法关闭思考，提供 reasoning_effort 等级并以最低档 low 为默认。开启思考时，柱状图柱为正文解码速度，小字单独标注思考链速度。",
+                "真实任务：使用 Chat completions 测试代码、科学计算、Sci-Fi 与 Prose，2K 输入 / 16K 输出为上限，遇到 EOS 可提前结束。提示词要求干净的题型正文：只输出纯 Python 源码、纯 LaTeX 公式推导、纯英文 Sci-Fi 正文或纯中文 Prose 正文；每次请求通过唯一 cache_salt 隔离缓存，不在提示词中插入可见运行标签。思考模式按模型能力提供：可关闭思考的模型通过 chat_template_kwargs.enable_thinking 切换关闭/开启；Muse 模型无法关闭思考，提供 reasoning_effort 等级并以最低档 low 为默认。开启思考时，柱状图柱为正文解码速度，小字单独标注思考链速度；投机解码服务还会在图表与报告中显示草稿接受率。",
                 "各组 prefill 均从收到响应头计时到首个流式 token，不计入流开始前的 Chat 模板、分词与 parser 初始化开销；服务端返回逐请求计时指标时优先采用引擎 TTFT。真实任务另用 Chat 实际渲染后的 prompt token IDs 发起一次带唯一 cache_salt 的单 token 无缓存 /v1/completions 复测来衡量 prefill，复测不可用时回退到响应头计时。",
-                "测试完成后弹出从上到下的正文 decode 柱状图并小字标注 prefill 与思考链；可选择“生成文本报告”，把 CPU、内存、PCIe、卡间拓扑、运行时与模型参数、温度与思考模式、测试时间及整体结果写入日志目录下的 Markdown 报告。",
+                "测试完成后弹出从上到下的正文 decode 柱状图并小字标注 prefill、引擎单步时间与思考链；真实任务行同时标注投机草稿接受率，报告还会记录平均接受长度；可选择“生成文本报告”，把 CPU、内存、PCIe、卡间拓扑、运行时与模型参数、温度与思考模式、测试时间及整体结果写入日志目录下的 Markdown 报告。",
             ),
         ),
         (
@@ -2053,7 +2075,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "10. 实例与命令行",
             (
                 "任意页面按 F3/F4 循环切换实例，或点击侧栏实例列表；点击顶部实例标签或 INSTANCES 标题进入详情（网关地址、健康状态、PID、GPU、CPU/RSS 与内存预算）。",
-                "实例详情按键：N 新建（克隆当前配置并分配空闲端口/GPU）、R 重命名、D 删除（main 不可删）、S 启动、X 停止、T/P 重启、F 刷新、C 对话、M 监控。每个实例的状态/日志在 <log-dir>/instances/<id>/；launcher-instances.json 恢复当前实例。",
+                "实例详情按键：N 新建（克隆当前配置并分配空闲端口/GPU）、R 重命名、D 删除（main 不可删）、T/P 重启、F 刷新、C 对话、M 监控；启动与停止使用界面按钮。每个实例的状态/日志在 <log-dir>/instances/<id>/；launcher-instances.json 恢复当前实例。",
                 "命令行：./launcher.sh --console（或 --tui）打开本控制台；--classic 打开数字菜单；--monitor / --monitor-once 打开只读监控台；--print-config 打印生效配置；--set KEY=VALUE 覆盖参数。",
             ),
         ),
@@ -6228,237 +6250,262 @@ def _benchmark_task_prompt_paragraphs(task: str) -> dict[str, Any]:
     server tokenizer, keeping the final instruction intact.
     """
     if task == "real_sci":
-        methods = (
-            "Crank-Nicolson time stepping with a five-point Laplacian",
-            "fourth-order compact finite differences on a stretched grid",
-            "Chebyshev collocation in the vertical direction",
-            "IMEX Runge-Kutta for the advection-diffusion splitting",
-            "spectral-element refinement with hanging-node constraints",
-        )
-        diagnostics = (
-            "discrete L2 and L-infinity error norms",
-            "CFL and Péclet numbers for every refinement level",
-            "energy balance closure and boundary flux accounting",
-            "condition-number estimates and iterative-solver residuals",
-            "observed convergence order for h and dt",
-        )
-        context: list[str] = []
-        for index in range(1, 31):
-            method = methods[index % len(methods)]
-            diag = diagnostics[(index * 2) % len(diagnostics)]
-            nx = 64 + 8 * (index % 9)
-            ny = 48 + 6 * (index % 7)
-            kappa = 0.0125 * (1 + (index % 5) * 0.25)
-            velocity = 0.8 + (index % 6) * 0.15
-            dt = 0.001 * (1 + index % 4)
-            context.append(
-                f"Reference note {index}: Benchmark case {index} uses {method} on a "
-                f"{nx} by {ny} grid with diffusivity {kappa:.5f}, advection speed "
-                f"{velocity:.2f}, and time step {dt:.4f}. The domain is the unit square "
-                f"with a smooth manufactured solution and time-dependent Dirichlet data. "
-                f"Record {diag}, report the maximum absolute defect, and explain how the "
-                f"stopping tolerance 10^-{4 + index % 4} is reached. Include a short "
-                "NumPy implementation outline and list the failure modes that would "
-                "invalidate the convergence study. Keep units and sign conventions explicit."
-            )
-        context.append(
-            "Problem statement: Design and validate a reproducible numerical solver for "
-            "the unsteady advection-diffusion-reaction equation on the unit square with "
-            "mixed Dirichlet and homogeneous Neumann boundary conditions. Compare two "
-            "discretizations, derive the stability restriction, quantify discretization "
-            "and iteration errors, and produce a compact convergence table for three "
-            "mesh levels. Use the reference notes as the case parameters."
-        )
+        context: list[str] = [
+            "Reference note 01: The integral family is I_n = ∫_0^1 x^n e^x dx for nonnegative integers n.",
+            "Reference note 02: For integration by parts choose u = x^n and dv = e^x dx, so du = n x^(n-1) dx and v = e^x.",
+            "Reference note 03: The integration-by-parts identity is ∫ x^n e^x dx = x^n e^x - n ∫ x^(n-1) e^x dx for n >= 1.",
+            "Reference note 04: Applying the boundaries gives I_n = [x^n e^x]_0^1 - n I_(n-1); for n >= 1 the lower boundary term vanishes because 0^n = 0.",
+            "Reference note 05: The upper boundary term is 1^n * e^1 = e, so the recurrence simplifies to I_n = e - n I_(n-1).",
+            "Reference note 06: The base case is I_0 = ∫_0^1 e^x dx = [e^x]_0^1 = e - 1.",
+            "Reference note 07: Every step reduces the exponent by exactly one, so I_5 is reached in five applications of the recurrence.",
+            "Reference note 08: Keep the sign in front of the lower boundary term explicit even when it vanishes.",
+            "Reference note 09: Write e as the mathematical constant, not as a decimal, in the exact closed form.",
+            "Reference note 10: Intermediate exact values may contain integer coefficients multiplied by e and plain integers.",
+            "Reference note 11: Check the first reduction I_1 = e - 1*(e - 1) = 1 as a consistency check on the recurrence.",
+            "Reference note 12: Check the next reduction I_2 = e - 2*I_1 = e - 2.",
+            "Reference note 13: A valid derivation lists I_0, I_1, I_2, I_3, I_4, and I_5 in order.",
+            "Reference note 14: Expand each bracket carefully; do not drop a factor of n when multiplying I_(n-1).",
+            "Reference note 15: The exact final form should be written as an integer plus an integer multiple of e.",
+            "Reference note 16: For a numerical check use e = 2.718281828459045 and keep at least seven decimal digits during evaluation.",
+            "Reference note 17: Round the numerical approximation only at the final step; round to six digits after the decimal point.",
+            "Reference note 18: A useful sanity bound is 0 < I_5 < 1 because 0 <= x^5 e^x <= e on the interval [0, 1].",
+            "Reference note 19: Differentiate the claimed antiderivative to verify that it returns x^5 e^x exactly.",
+            "Reference note 20: At x = 0 the polynomial antiderivative equals -120; use the boundary difference F(1) - F(0) to check the sign of the exact result.",
+            "Reference note 21: Use display LaTeX equations for every reduction step; keep inline text inside equations short and functional.",
+            "Reference note 22: Present the recurrence, each substitution, and the boundary evaluation as separate aligned equations or consecutive display lines.",
+            "Reference note 23: Avoid introducing decimal approximations before the exact closed form is stated.",
+            "Reference note 24: The final line should state I_5 = exact expression ≈ decimal value.",
+            "Reference note 25: Do not change the integration limits during the recurrence; they remain 0 and 1 at every step.",
+            "Reference note 26: Do not confuse the Euler number e with a variable; use \\mathrm{e} or a clearly typeset e.",
+            "Reference note 27: The product rule check is d/dx (x^5 e^x) = (x^5 + 5 x^4) e^x, which is consistent with the recurrence.",
+            "Reference note 28: For a second independent check, integrate by parts in the opposite order only if you keep the boundary terms consistent.",
+            "Reference note 29: Show the algebra for the subtraction e - 5 I_4 explicitly rather than stating the answer without intermediate terms.",
+            "Reference note 30: Report the result in the order: governing integral, integration-by-parts setup, recurrence applications I_1 through I_5, exact closed form, numerical approximation.",
+            "Reference note 31: The recurrence I_n = e - n I_(n-1) is linear in I_(n-1), so each step only requires multiplying the previous exact value by n and subtracting from e.",
+            "Reference note 32: Keep parentheses around negative coefficients when multiplying by n; for example, n*(a - b e) expands to n a - n b e.",
+            "Reference note 33: The exact coefficient of e alternates in sign as the recurrence is applied, while the constant term accumulates.",
+            "Reference note 34: A valid final answer contains no integral signs, no limits, and no unevaluated recurrence.",
+            "Reference note 35: When writing the final approximation, include the leading zero before the decimal point and exactly six digits after it.",
+            "Reference note 36: Use display math delimiters consistently throughout the derivation and avoid mixing inline and display forms unpredictably.",
+            "Reference note 37: Check the arithmetic of I_4 before substituting it into I_5; recompute e - 4 I_3 independently on a second line if useful.",
+            "Reference note 38: Do not factor out e prematurely if doing so makes the constant terms harder to track; simplify only after substituting I_4.",
+            "Reference note 39: The boundary evaluation is F(1) - F(0) where F(x) is the antiderivative; state both boundary values explicitly.",
+            "Reference note 40: If you write a verification line, keep it inside the same LaTeX math output and make it brief; do not add a prose paragraph.",
+            "Reference note 41: The numerical check should satisfy 0.39 < I_5 < 0.40, which is a quick guard against sign errors.",
+            "Reference note 42: Use the multiplication dot or adjacency consistently in products such as 120 - 44e; do not change symbols midway.",
+            "Reference note 43: The label for the setup can be \\text{Integration by parts}, and the label for the recurrence can be \\text{Recurrence}.",
+            "Reference note 44: The label for the final result can be \\text{Final result}; keep labels short and inside display math.",
+            "Reference note 45: End immediately after the numerical approximation; do not append an explanation of the method or a code block.",
+            "Problem statement: Evaluate the definite integral I_5 = ∫_0^1 x^5 e^x dx exactly using integration by parts. Derive the antiderivative recurrence, apply it through all five reductions, substitute the boundaries, simplify the exact closed form, and give a numerical approximation rounded to six decimal places.",
+        ]
         instruction = (
-            "Using the reference notes and problem statement above, solve the numerical "
-            "analysis task. Provide the governing semi-discrete system, stability and "
-            "consistency reasoning, a complete Python/NumPy implementation sketch, a "
-            "verification plan, and a final table of expected error orders and costs. "
-            "Show all derivations and assumptions explicitly; do not skip intermediate "
-            "algebra."
+            "Using the reference notes and problem statement above, derive the exact "
+            "value of I_5 in mathematical form. Output only LaTeX math equations and "
+            "brief equation labels: the integration-by-parts setup, each recurrence "
+            "step I_1 through I_5, the boundary substitution, the exact closed form, "
+            "and the numerical approximation. Do not output Python or NumPy code, "
+            "implementation outlines, verification plans, prose commentary, Markdown "
+            "headings, or tables."
         )
         return {"context": context, "instruction": instruction}
 
     if task == "real_code":
         features = (
-            "accept a configurable token rate, burst capacity and monotonic clock source",
-            "support both synchronous acquire() and awaitable acquire_async()",
-            "never sleep while holding an internal mutex",
-            "return deterministic wait-time estimates from reserve()",
-            "expose a snapshot() method with available tokens and queued waiters",
-            "cancel queued waiters cleanly without leaking futures or locks",
-            "validate configuration values and raise descriptive exceptions",
-            "preserve FIFO fairness among waiters with equal priority",
-            "support weighted requests with configurable priority classes",
-            "reject a request when its cost exceeds the total bucket capacity",
-            "refill lazily on every operation and also expose a background ticker",
-            "handle clock jumps and monotonic time wraparound defensively",
-            "provide an async context manager that guarantees token release on errors",
-            "include structured debug logging hooks disabled by default",
-            "offer both strict and best-effort acquisition modes",
-            "support dynamic rate updates without dropping queued requests",
-            "expose metrics counters for granted, queued, cancelled and timed-out calls",
-            "be thread-safe under concurrent threads and asyncio tasks",
-            "include type hints compatible with Python 3.10 and later",
-            "avoid third-party runtime dependencies",
+            "accept a positive integer capacity and raise ValueError for zero, negative, or non-integer values",
+            "implement get(key, default=None) in O(1) average time",
+            "mark a key as most recently used on every successful get",
+            "return default without raising when get is called for a missing key",
+            "implement put(key, value) in O(1) average time",
+            "update the value and recency order when put receives an existing key",
+            "evict the least recently used key when put inserts into a full cache",
+            "return the evicted (key, value) pair from put, or None when nothing is evicted",
+            "implement delete(key) returning True when an entry was removed and False otherwise",
+            "implement clear() to remove all entries and reset the size to zero",
+            "implement __len__ and __contains__ in O(1) average time",
+            "provide a capacity attribute that cannot be changed to an invalid value",
+            "preserve exact recency order when entries are read, updated, or inserted",
+            "provide keys() and items() iterators from most recently used to least recently used",
+            "provide peek(key, default=None) without changing recency order",
+            "support string and integer keys without relying on key ordering",
+            "use only the Python standard library and avoid rebuilding the whole cache on every operation",
+            "include clear type hints compatible with Python 3.10 and later",
+            "keep the implementation deterministic and directly runnable",
         )
         context: list[str] = []
         for index in range(1, 25):
             feature = features[(index - 1) % len(features)]
             context.append(
-                f"Requirement {index:02d}: The module must {feature}. Acceptance test "
-                f"{index:02d} runs 25 concurrent callers with a mix of unit costs and "
-                f"weighted costs, asserts that the total granted work never exceeds the "
-                f"configured budget plus burst, checks that no waiter waits longer than "
-                f"one refill interval beyond its reservation, and verifies that the "
-                f"public counter totals equal the number of completed calls. Edge case "
-                f"{index:02d} injects cancellation halfway through a queue drain, then "
-                f"re-submits work and checks fairness ordering and error propagation. "
-                "Document the public API, invariants and complexity in docstrings."
+                f"Requirement {index:02d}: The module must {feature}. Acceptance check "
+                f"{index:02d} creates a cache with capacity 3, inserts and reads a small "
+                "set of string keys, verifies the resulting most-recent ordering, and "
+                "asserts that every public operation completes in constant time on the "
+                "average. Edge case check tests a missing key, a duplicate update, and "
+                "eviction from a full cache without raising unexpected exceptions. "
+                "Keep the behavior deterministic."
             )
         context.append(
             "Project brief: Implement a small production-quality Python package named "
-            "token_bucket with a clean public API, unit-test plan, and enough comments "
-            "for a reviewer to verify lock ordering and cancellation semantics. The "
-            "package must be easy to embed in an existing asyncio service and in a "
-            "threaded worker pool. Do not use external libraries."
+            "lru_cache with a clean public API and concise, readable code. Keep the "
+            "module easy to embed in an existing service and use no external libraries. "
+            "Do not include a command-line interface, test suite, or design review document."
         )
         instruction = (
             "Based on the requirements and project brief above, write the complete "
-            "implementation in one Python module, followed by a focused unittest suite "
-            "and a short design review covering concurrency proofs, cancellation, and "
-            "possible future extensions. Make the code directly runnable and keep the "
-            "algorithm deterministic for tests."
+            "implementation in one Python module. Output only raw Python source code: "
+            "no Markdown code fences, no headings, no prose explanation, no separate "
+            "test suite, and no design review. Make the code directly runnable and "
+            "keep the algorithm deterministic for tests. Keep the module concise: "
+            "the implementation itself is the deliverable."
         )
         return {"context": context, "instruction": instruction}
 
     if task == "real_scifi":
         context = [
-            "The observatory ship Halcyon Drift had been falling toward the ice moon "
-            "Thessaly for eleven days, and Captain Mara Voss had stopped trusting the "
-            "blue numerals on the main display. They were too calm. The ship's reactor "
-            "was stable, the cryo bays were quiet, and yet every twenty-three minutes "
-            "the corridor lights dimmed in the same unhurried pattern, as if something "
-            "down in the cargo spine were counting breaths. Mara stood at the observation "
-            "rail with her tether clipped to the cold steel and watched the moon's polar "
-            "storm turn beneath them like a slow white eye. Behind her, the ship's "
-            "synthetic gardener, a quiet model named Tallow, was pruning a basil plant "
-            "that had no business thriving in low gravity.",
-            "They had found the derelict relay on the third orbit: a black needle older "
-            "than any chart in the archive, wrapped in a lattice of superconducting "
-            "threads. When the salvage team opened its inner shell, they discovered a "
-            "single handwritten ledger sealed in amber resin. Every page contained a "
-            "column of star coordinates and a sentence in a language that predated the "
-            "colony by three centuries. Mara had ordered the ledger locked in the "
-            "medical vault, but Tallow kept quoting fragments of it at breakfast, "
-            "always the same line: 'The door remembers the hand that waits.'",
-            "Now the moon's storm was showing a geometric shadow, a perfect hexagon "
-            "spinning at its center. Navigation insisted it was a sensor artifact. "
-            "Engineering insisted the reactor output was nominal. Mara knew both "
-            "departments were afraid of the same thing: the ship had begun to answer "
-            "the relay's signal, first in small telemetry fluctuations, then in the "
-            "hum of the ventilation shafts, and finally in the dreams of the crew. "
-            "Tonight, the hexagon had begun to open.",
+            "The lunar station Selene-4 had been quiet for nine days, and Unit M-7 had "
+            "polished the same corridor handrail forty times. The maintenance robot did "
+            "not mind the repetition. Its task list was simple: check the oxygen lines, "
+            "inspect the solar panels, and keep the floors clean. On the tenth morning, "
+            "a soft blue light appeared under the hatch marked STORAGE B. M-7 had no "
+            "instruction for that light. It rolled closer, and the light blinked once, "
+            "like a signal.",
+            "M-7 had served the station for six years. It knew every pipe, every cable, "
+            "and every quiet corner of the base. The crew were still asleep in the "
+            "habitat ring. Only the robot and the slow hum of the air scrubbers were "
+            "awake. Then a small panel beside the hatch slid open. A thin strip of paper "
+            "fell onto the floor. M-7 picked it up and read the single line: CHECK THE "
+            "NORTH OXYGEN LINE FIRST.",
+            "That line made no sense. M-7 had checked the north oxygen line at midnight "
+            "and found no fault. Still, the robot followed its programming. It would "
+            "check the line again, record the result, and then return to the hatch. The "
+            "blue light blinked twice as it rolled away. Behind the wall, something "
+            "tapped back from inside STORAGE B, slow and steady, like a hand asking to "
+            "be let out.",
         ]
-        locations = (
-            "Cargo Spine C", "Hydroponics Ring", "Relay Bay Two", "Cryo Gallery",
-            "Observation Rail", "Reactor Walkway", "Archive Vault", "Docking Collar",
-        )
-        phenomena = (
-            "the frost on the viewport rearranged itself into coordinate marks",
-            "a repeating pulse traveled down the deck plating toward the stern",
-            "the emergency lights flickered in a four-beat rhythm",
-            "a faint voice recited the ledger's refrain through the intercom",
-            "the maintenance drones turned as one toward the outer hull",
-            "the air pressure fell for exactly three seconds and then returned",
-            "the black needle outside the hull rotated a fraction of a degree",
-            "a warm amber glow seeped from beneath a sealed access panel",
-        )
-        responses = (
-            "Mara sealed the hatch and logged the time in her private journal",
-            "Tallow paused its pruning and tilted its head toward the noise",
-            "the chief engineer cut power to the auxiliary grid and waited",
-            "the bridge crew watched the sensor trace flatten into a straight line",
-            "a junior navigator whispered that the coordinates matched the moon",
-            "the ship's clock lost seven seconds and no one could explain it",
+        checks = (
+            ("north oxygen line", "pressure", "101.2 kPa", "The result was normal."),
+            ("solar panel array A", "surface", "clean and dry", "Power output rose slightly."),
+            ("solar panel array B", "cable", "securely connected", "The reading stayed steady."),
+            ("water recovery unit", "filter", "clear and clean", "The flow rate matched the log."),
+            ("air scrubber one", "fan", "turning smoothly", "The air speed was normal."),
+            ("air scrubber two", "seal", "tight and undamaged", "No leak was found."),
+            ("corridor lights", "lamp", "bright and steady", "All lights worked."),
+            ("storage door", "lock", "closed and locked", "The door did not move."),
+            ("floor cleaner", "brush", "free of dust", "The floor was clean."),
+            ("oxygen tank one", "valve", "closed and safe", "The tank was full."),
+            ("oxygen tank two", "valve", "closed and safe", "The tank was full."),
+            ("solar battery one", "charge", "74 percent", "The battery was charging."),
+            ("solar battery two", "charge", "71 percent", "The battery was charging."),
+            ("water tank one", "level", "82 percent", "The level was stable."),
+            ("water tank two", "level", "80 percent", "The level was stable."),
+            ("kitchen vent", "screen", "clean and clear", "The vent worked normally."),
+            ("sleep pod two", "panel", "closed and quiet", "The pod was unused."),
+            ("sleep pod five", "panel", "closed and quiet", "The pod was unused."),
+            ("storage shelf A", "box", "marked and sealed", "Nothing was missing."),
+            ("storage shelf B", "box", "marked and sealed", "Nothing was missing."),
+            ("corridor handrail", "surface", "clean and smooth", "The rail was dry."),
+            ("east airlock", "gasket", "soft and sealed", "No leak was found."),
+            ("west airlock", "gasket", "soft and sealed", "No leak was found."),
+            ("roof antenna", "base", "firm and clear", "The signal was steady."),
+            ("solar panel array A", "frame", "tight and straight", "No damage was found."),
+            ("oxygen line junction", "joint", "dry and tight", "The pressure held."),
+            ("scrubber filter", "mesh", "clean and open", "The airflow was normal."),
+            ("tool rack", "clamp", "locked in place", "All tools were present."),
+            ("corridor floor", "tile", "flat and clean", "No crack was found."),
+            ("storage hatch", "edge", "cool and dry", "The hatch stayed closed."),
         )
         for index in range(1, 31):
-            location = locations[index % len(locations)]
+            location, part, state, result = checks[index - 1]
             context.append(
-                f"Expedition log {index:02d}: At {location}, "
-                f"{phenomena[(index * 3) % len(phenomena)]}. The event lasted about "
-                f"{7 + index % 13} seconds and was followed by a low tone near "
-                f"{90 + index % 50} hertz. Before the next watch, "
-                f"{responses[(index * 2) % len(responses)]}. The only fresh clue was "
-                f"the number {index * 17 % 97} chalked on a bulkhead in handwriting "
-                "nobody on the crew recognized. Tallow recorded the observation without "
-                "offering a theory, while the storm above the moon continued to turn."
+                f"Maintenance log {index:02d}: At {6 + index // 4:02d}:"
+                f"{(index % 4) * 15:02d}, M-7 checked the {location}. The robot "
+                f"inspected the {part} and found it {state}. {result} The robot "
+                "recorded the reading and moved on. The station remained quiet."
             )
         instruction = (
-            "Continue the science-fiction story from the provided opening and expedition "
-            "logs. Maintain the restrained, atmospheric voice, keep the characters and "
-            "ship details consistent, advance the mystery of the hexagonal storm and "
-            "the black relay, and write in English. Focus on concrete sensory detail, "
-            "tension and a clear scene progression; bring the chapter to a natural "
-            "stopping point if the story resolves its immediate beat."
+            "Continue the science-fiction story directly after the opening's final "
+            "sentence (\"...like a hand asking to be let out.\"). Use the maintenance "
+            "logs only as background detail; do not repeat, copy, summarize, or write "
+            "additional numbered maintenance-log entries. Maintain the same simple, "
+            "clear voice, keep the robot, station, and crew details consistent, and write "
+            "in English. Use short, clear sentences and a straightforward scene "
+            "progression: M-7 checks the north oxygen line, returns to the hatch, and "
+            "learns what is behind it. Output only the English prose of the story "
+            "continuation, with no heading, preface, notes, translation, Markdown, code, "
+            "or non-English text. Bring the scene to a natural stopping point."
         )
         return {"context": context, "instruction": instruction}
 
     if task == "real_wuxia":
         context = [
-            "残雪压着青石长街，檐角的铜铃在朔风里响得断断续续。沈砚秋提着一盏旧纸灯，"
-            "从城西的当铺出来时，天还未亮。他腰间的青锋剑只剩半截剑鞘，剑身早在三年前的"
-            "雁门渡一役中断了，可江湖上仍有人记得“断鞘客”的名字。灯影摇到巷口，他看见"
-            "积雪上多了一行极浅的足印，足印只到墙角便断了，像是那人走到此处忽然被风卷走。",
-            "墙后传来一声极轻的咳嗽。沈砚秋没有回头，只把纸灯往左移了半尺，灯下露出"
-            "一枚乌木令牌，牌面刻着一个“雪”字，边缘被摩挲得发亮。他认得这是北境霜河庄"
-            "的信物，而霜河庄在半个月前便已在一场大火里化为灰烬。墙后的人低声道："
-            "“沈公子，若还想知道当年雁门渡是谁泄露了渡口图，今夜子时，去城北卧龙桥下"
-            "寻一盏不灭的河灯。”",
-            "风忽然停了，纸灯的火苗直直向上。沈砚秋伸手接住一片飘落的雪花，雪花落掌"
-            "竟不融化，反而显出一行细小的字迹：归舟已至，旧债当归。他抬眼望向城北，"
-            "夜色里隐约有一点灯火在河面移动，不像渔火，倒像有人提灯走在水中。长街尽头"
-            "更夫的梆子响了三下，他吹灭纸灯，把乌木令牌收入袖中，转身踏进深雪。",
+            "周六清晨，林晓沿着河边的小路走进城南公园。风里还有一点凉意，但阳光已经"
+            "暖了。柳树垂下新绿的枝条，湖面浮着几片刚落的樱花瓣。她把外套搭在长椅上，"
+            "慢慢坐了下来。",
+            "公园里已经有不少人。一位老人提着鸟笼走过石桥，两个孩子在草地上追一只红"
+            "风筝，卖早点的摊子飘来豆浆和油条的香气。林晓从包里拿出一本书，却没有翻开。"
+            "她只是看着湖对岸的桃花，想起去年春天母亲也在这里坐过。",
+            "这时，一位穿灰色外套的年轻人在长椅另一头坐下。他手里拿着一杯热茶，杯口"
+            "冒着白气。两人之间隔着半张长椅，谁也没有说话。过了一会儿，他忽然低头看了"
+            "一眼湖面，轻声说：“今年的春天，好像比往年来得早一些。”林晓转过头，看见他"
+            "脚边放着一只旧帆布包，包口露出半截画笔。",
         ]
-        places = (
-            "城北卧龙桥", "城西旧当铺", "霜河庄废园", "雁门渡古碑",
-            "青石长街", "落雁茶楼", "寒山寺后门", "听雪楼顶层",
+        notes = (
+            "湖边的柳树已经发了新芽，颜色很浅",
+            "石桥上有位老人提着两只鸟笼慢慢走过",
+            "草地上的两个孩子正在放一只红风筝",
+            "早点摊的豆浆冒着热气，香味飘得很远",
+            "湖面很平，只有几片樱花瓣轻轻打转",
+            "长椅旁的迎春花开了，黄色的小花很密",
+            "有人在湖边散步，手里牵着一条小狗",
+            "远处的亭子里传来几句轻轻的戏曲声",
+            "阳光落在书页上，书名却看不太清楚",
+            "林晓想起母亲去年春天也喜欢坐在这里",
+            "年轻人在包里翻找东西，动作很轻",
+            "那杯热茶的白气慢慢散在风里",
+            "湖边有一艘小木船，船桨靠在船边",
+            "一只麻雀落在长椅背上，停了片刻又飞走",
+            "公园门口有人在卖刚摘下的草莓",
+            "桃树下的草地被花瓣染成了浅粉色",
+            "年轻人抬头看了看天，又低下头",
+            "林晓合上手里的书，把它放回包中",
+            "风从湖面吹来，带着一点湿润的凉意",
+            "远处的钟敲了八下，声音很清楚",
+            "老人的鸟笼挂在树枝上，鸟叫了两声",
+            "两个孩子跑累了，坐在草地上喝水",
+            "卖早点的摊子前排着三四个人",
+            "长椅另一头的年轻人轻轻笑了笑",
+            "林晓听见画笔碰到帆布包的声音",
+            "湖水倒映着柳枝，轻轻晃动",
+            "有人把一只纸船放进湖里，慢慢漂远",
+            "亭子里的戏曲声停了，公园安静下来",
+            "年轻人把茶杯放在长椅上，站起身",
+            "他弯腰拿起帆布包，朝林晓点了点头",
+            "林晓把书放回包里，抬头看了看河面",
+            "远处有孩子在放风筝，笑声断断续续传来",
+            "阳光透过柳枝，在小路上落下细碎的光影",
+            "年轻人把画板从帆布包里拿出来，又放回去",
+            "湖边的长椅上又坐下了一对年轻夫妇",
+            "卖早点的摊子开始收摊，豆浆的香味淡了一些",
+            "一只白鹭从湖面掠过，落在对岸的浅滩上",
+            "林晓站起身，拍了拍外套上的花瓣",
+            "年轻人和她并肩沿着湖边慢慢走了一段",
+            "风吹过树梢，几片花瓣落在林晓的肩上",
         )
-        clues = (
-            "桥下的河灯竟是用薄冰雕成，灯芯却燃着幽蓝的火",
-            "废园井沿留着一枚带血的铜扣，正是霜河庄旧部制式",
-            "茶楼说书人临散场时多讲了一段没人听过的旧案",
-            "古碑背面新刻了半句诗，墨迹被雪水冲得发亮",
-            "当铺掌柜从柜底取出一封未拆的雁门渡旧信",
-            "寺后竹林里有人留下三枚梅花镖，镖尾缠着雪色丝线",
-            "楼顶栏杆上系着半截青布，布上绣着归舟二字",
-            "长街石板缝里夹着一片冰晶，遇灯便显出细小字迹",
-        )
-        echoes = (
-            "沈砚秋默记下线索，将半截剑鞘扶正",
-            "暗处有人屏住呼吸，等风声盖过脚步声才悄然退去",
-            "更夫的梆子声远远传来，街巷重新陷入寂静",
-            "雪光映出两道并行的人影，一前一后没入巷陌",
-            "茶博士收拾碗盏时，发现桌底多了一枚乌木小牌",
-            "河面薄雾散开，露出一艘没有船夫的黑篷小舟",
-        )
-        for index in range(1, 35):
-            place = places[index % len(places)]
-            clue = clues[(index * 3) % len(clues)]
-            echo = echoes[(index * 2) % len(echoes)]
+        for index in range(1, 41):
             context.append(
-                f"江湖札记之{index:02d}：是夜，{place}一带风雪渐紧，{clue}。"
-                f"沈砚秋在碑亭后等了半炷香，忽闻远处传来两短一长的叩击声，"
-                f"似是旧日驿卒联络的暗号。他循声而去，只在石阶下拾到一片写有"
-                f"“第{index * 7 % 89}夜”的竹牌，牌角还沾着尚未干透的朱砂。"
-                f"{echo}。归途中，他反复推演雁门渡旧事与霜河庄大火之间的联系，"
-                "越觉当年泄露渡口图之人就在城中，且今夜必会现身。"
+                f"观察札记之{index:02d}：清晨的城南公园里，{notes[index - 1]}。"
+                "公园里的声音不大，来往的人都很从容。林晓坐在湖边的长椅上，"
+                "偶尔看看湖面，偶尔看看身边的人。春日的阳光慢慢升高，"
+                "风吹过树梢，落下一两片花瓣。"
             )
         instruction = (
-            "请根据以上开头与江湖札记续写一段中文武侠小说。保持冷峻克制的笔调，"
-            "延续沈砚秋追查雁门渡旧案与霜河庄大火的主线，合理使用札记中的地点、线索"
-            "和暗号，写出具体的动作、对白与氛围。情节推进到一个自然收束处即可停止，不要"
-            "写成大纲，也不要用现代网络用语。"
+            "请根据以上开头与观察札记续写一段中文散文。只输出中文散文正文，"
+            "不要重复或照抄给出的开头与观察札记，不要写标题、前言、说明、大纲或英文内容，"
+            "不要使用 Markdown 或代码块。接着开头最后一句“包口露出半截画笔。”继续写，"
+            "情节按这个顺序自然推进：两人先谈湖对岸的桃花，年轻人说自己常来这里画春天，"
+            "林晓提到母亲去年也喜欢坐在这里，随后年轻人把画具收进帆布包，起身道别，"
+            "林晓重新翻开书。保持平实自然的现代汉语笔调，尽量使用简短、清晰、朴素的句子，"
+            "多写具体的动作、声音和景物，少用比喻和复杂长句。合理使用观察札记中的细节，"
+            "但不要逐条复述。写到两人自然道别即可停止，不要写成大纲，不要用网络用语。"
         )
         return {"context": context, "instruction": instruction}
 
@@ -7260,11 +7307,10 @@ class BenchmarkRunner:
         data_for_task = _benchmark_task_prompt_paragraphs(task)
         context: list[str] = list(data_for_task.get("context") or [])
         instruction = str(data_for_task.get("instruction") or "")
-        nonce_line = f"[benchmark run {self.nonce} · {task}]"
         target = BENCHMARK_REAL_PROMPT_TARGET
 
         def build(selected: int) -> str:
-            parts = [nonce_line]
+            parts: list[str] = []
             if selected > 0:
                 parts.extend(context[:selected])
             parts.append(instruction)
@@ -7292,7 +7338,7 @@ class BenchmarkRunner:
         self._note_tokenizer_fallback()
         char_limit = 2600 if task == "real_wuxia" else 6800
         selected: list[str] = []
-        used = len(nonce_line) + len(instruction) + 4
+        used = len(instruction) + 4
         for paragraph in context:
             extra = len(paragraph) + 2
             if selected and used + extra > char_limit:
@@ -7335,6 +7381,65 @@ class BenchmarkRunner:
         if isinstance(first_at, (int, float)) and isinstance(start, (int, float)):
             return float(first_at) - float(start), "headers"
         return None, ""
+
+    @staticmethod
+    def _engine_step_ms(stream: dict[str, Any]) -> float | None:
+        """Estimate one engine iteration from stream event spacing."""
+        events = stream.get("events") or []
+        if len(events) < 2:
+            return None
+        span_ms = (float(events[-1][0]) - float(events[0][0])) * 1000.0
+        if not math.isfinite(span_ms) or span_ms <= 0:
+            return None
+        steps: int | None = None
+        metrics = stream.get("server_metrics")
+        spec = (
+            metrics.get("speculative_decoding")
+            if isinstance(metrics, dict)
+            else None
+        )
+        if isinstance(spec, dict):
+            raw_steps = spec.get("num_spec_steps")
+            if (
+                isinstance(raw_steps, (int, float))
+                and math.isfinite(float(raw_steps))
+                and int(raw_steps) > 0
+            ):
+                steps = int(raw_steps)
+        if steps is None:
+            steps = len(events) - 1
+        if steps <= 0:
+            return None
+        return span_ms / steps
+
+    @staticmethod
+    def _spec_acceptance(stream: dict[str, Any]) -> tuple[float | None, float | None]:
+        """Read speculative draft acceptance rate and mean length from stream metrics."""
+        metrics = stream.get("server_metrics")
+        spec = (
+            metrics.get("speculative_decoding")
+            if isinstance(metrics, dict)
+            else None
+        )
+        if not isinstance(spec, dict):
+            return None, None
+        raw_rate = spec.get("draft_acceptance_rate")
+        rate = (
+            float(raw_rate)
+            if isinstance(raw_rate, (int, float))
+            and math.isfinite(float(raw_rate))
+            and 0.0 <= float(raw_rate) <= 1.0
+            else None
+        )
+        raw_length = spec.get("mean_acceptance_length")
+        length = (
+            float(raw_length)
+            if isinstance(raw_length, (int, float))
+            and math.isfinite(float(raw_length))
+            and float(raw_length) > 0
+            else None
+        )
+        return rate, length
 
     def _chat_split_metrics(
         self,
@@ -7418,6 +7523,7 @@ class BenchmarkRunner:
             "decode_tok_s": decode_tok_s,
             "decode_tokens": decode_tokens,
             "decode_s": decode_s,
+            "engine_step_ms": self._engine_step_ms(stream),
             "thinking_tok_s": None,
             "reasoning_tokens": 0,
             "content_tokens": completion_tokens,
@@ -7470,6 +7576,9 @@ class BenchmarkRunner:
     def _row_note(self, metrics: dict[str, Any], extras: Sequence[str] = ()) -> str:
         t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
         parts = [part for part in extras if part]
+        engine_step = metrics.get("engine_step_ms")
+        if isinstance(engine_step, (int, float)) and math.isfinite(float(engine_step)):
+            parts.append(t("benchmark_note_engine_step", value=f"{float(engine_step):.1f}"))
         if metrics.get("prefill_source") == "engine":
             parts.append(t("benchmark_note_prefill_engine"))
         elif metrics.get("prefill_source") == "replay":
@@ -7582,18 +7691,27 @@ class BenchmarkRunner:
         if samples:
             prefill = statistics.median([float(item["prefill_tok_s"]) for item in samples])
             decode = statistics.median([float(item["decode_tok_s"]) for item in samples])
+            engine_values = [
+                float(item["engine_step_ms"])
+                for item in samples
+                if isinstance(item.get("engine_step_ms"), (int, float))
+            ]
+            engine_step = statistics.median(engine_values) if engine_values else None
             extras = [t("benchmark_note_median")]
             if not warmup_ok:
                 extras.append(t("benchmark_note_warmup_failed"))
             if errors:
                 extras.append(t("benchmark_note_partial", failed=len(errors), total=3))
-            note = self._row_note(samples[-1], extras)
+            latest_metrics = dict(samples[-1])
+            latest_metrics["engine_step_ms"] = engine_step
+            note = self._row_note(latest_metrics, extras)
             self._update_row(
                 "std_4k",
                 {
                     "status": "ok",
                     "prefill_tok_s": prefill,
                     "decode_tok_s": decode,
+                    "engine_step_ms": engine_step,
                     "prompt_tokens": int(samples[-1].get("prompt_tokens") or 4096),
                     "completion_tokens": int(samples[-1].get("completion_tokens") or 128),
                     "requested_prompt_tokens": 4096,
@@ -7602,6 +7720,7 @@ class BenchmarkRunner:
                         {
                             "prefill_tok_s": item.get("prefill_tok_s"),
                             "decode_tok_s": item.get("decode_tok_s"),
+                            "engine_step_ms": item.get("engine_step_ms"),
                             "prompt_tokens": item.get("prompt_tokens"),
                             "completion_tokens": item.get("completion_tokens"),
                             "verified": item.get("verified"),
@@ -7638,6 +7757,7 @@ class BenchmarkRunner:
                     "status": "ok",
                     "prefill_tok_s": sample.get("prefill_tok_s"),
                     "decode_tok_s": sample.get("decode_tok_s"),
+                    "engine_step_ms": sample.get("engine_step_ms"),
                     "prompt_tokens": int(sample.get("prompt_tokens") or 32768),
                     "completion_tokens": int(sample.get("completion_tokens") or 512),
                     "requested_prompt_tokens": 32768,
@@ -7814,7 +7934,18 @@ class BenchmarkRunner:
         decode_aggregate = shared_tokens / window_s
         decode_per_stream = decode_aggregate / count
         prefill_tok_s = total_prompt_tokens / prefill_s
+        engine_values = [
+            value
+            for record in records
+            for value in [self._engine_step_ms(record["stream"])]
+            if isinstance(value, (int, float))
+        ]
+        engine_step = statistics.median(engine_values) if engine_values else None
         extras = [t("benchmark_note_concurrent")]
+        if engine_step is not None:
+            extras.append(
+                t("benchmark_note_engine_step", value=f"{float(engine_step):.1f}")
+            )
         if expected_any and not verified:
             extras.append(t("benchmark_note_unverified"))
         if any(bool(record["stream"].get("token_fallback")) for record in records):
@@ -7824,6 +7955,7 @@ class BenchmarkRunner:
             "prefill_tok_s": prefill_tok_s,
             "decode_tok_s": decode_per_stream,
             "decode_aggregate_tok_s": decode_aggregate,
+            "engine_step_ms": engine_step,
             "thinking_tok_s": None,
             "reasoning_tokens": 0,
             "content_tokens": 4096,
@@ -7857,6 +7989,11 @@ class BenchmarkRunner:
                     f"body decode {self._fmt(row.get('decode_tok_s'))} tok/s"
                     f"{thinking_part} · "
                     f"{row.get('completion_tokens', 0)} tokens"
+                    + (
+                        f" · accept {float(row['acceptance_rate']) * 100.0:.1f}%"
+                        if isinstance(row.get("acceptance_rate"), (int, float))
+                        else ""
+                    )
                 )
             except BenchmarkCancelled:
                 raise
@@ -7878,6 +8015,7 @@ class BenchmarkRunner:
             "stream_options": {"include_usage": True},
             "return_token_ids": True,
             "include_reasoning": True,
+            "cache_salt": f"bench-{self.nonce}-{task}",
         }
         if self.thinking_capability.get("uses_effort"):
             payload["reasoning_effort"] = self.thinking
@@ -7924,6 +8062,7 @@ class BenchmarkRunner:
         thinking_tok_s = split.get("thinking_tok_s")
         reasoning_tokens = int(split.get("reasoning_tokens") or 0)
         content_tokens = int(split.get("content_tokens") or 0)
+        acceptance_rate, acceptance_length = self._spec_acceptance(stream)
         if prefill_tok_s is None or (decode_tok_s is None and thinking_tok_s is None):
             raise BenchmarkError("missing throughput timing for real task")
         finish_reason = str(stream.get("finish_reason") or "")
@@ -7944,6 +8083,22 @@ class BenchmarkRunner:
             )
         if stream.get("token_fallback"):
             extras.append(t("benchmark_note_fallback_tokens"))
+        if acceptance_rate is not None:
+            if acceptance_length is not None:
+                extras.append(
+                    t(
+                        "benchmark_note_acceptance",
+                        rate=f"{acceptance_rate * 100.0:.1f}",
+                        length=f"{acceptance_length:.2f}",
+                    )
+                )
+            else:
+                extras.append(
+                    t(
+                        "benchmark_note_acceptance_rate",
+                        rate=f"{acceptance_rate * 100.0:.1f}",
+                    )
+                )
         thinking_active = bool(
             reasoning_tokens > 0
             or self.thinking not in {"off", ""}
@@ -7970,6 +8125,9 @@ class BenchmarkRunner:
             "requested_completion_tokens": BENCHMARK_REAL_OUTPUT_CAP,
             "decode_tokens": decode_tokens,
             "decode_s": decode_s,
+            "engine_step_ms": self._engine_step_ms(stream),
+            "acceptance_rate": acceptance_rate,
+            "acceptance_length": acceptance_length,
             "reasoning_tokens": reasoning_tokens,
             "content_tokens": content_tokens,
             "reasoning_s": split.get("thinking_s"),
@@ -8347,10 +8505,14 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
     if std4.get("runs"):
         lines.extend(["", f"### {t('benchmark_std_4k')}", ""])
         for index, run in enumerate(std4.get("runs") or [], 1):
-            lines.append(
+            run_line = (
                 f"- #{index}: prefill {_fmt_rate(run.get('prefill_tok_s'))} tok/s · "
                 f"decode {_fmt_rate(run.get('decode_tok_s'))} tok/s"
             )
+            run_engine = run.get("engine_step_ms")
+            if isinstance(run_engine, (int, float)) and math.isfinite(float(run_engine)):
+                run_line += f" · engine {float(run_engine):.1f} ms/step"
+            lines.append(run_line)
     lines.extend(["", f"## {t('benchmark_report_overall')}", ""])
     ok_rows = [row for row in rows.values() if row.get("status") == "ok"]
     selected_rows = [row for row in rows.values() if row.get("selected")]
@@ -8370,13 +8532,21 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
         )
     )
     if rows.get("std_4k", {}).get("status") == "ok" or rows.get("std_32k", {}).get("status") == "ok":
+        def step_ms(key: str) -> str:
+            value = (rows.get(key) or {}).get("engine_step_ms")
+            if isinstance(value, (int, float)) and math.isfinite(float(value)):
+                return f"{float(value):.1f}"
+            return "—"
+
         lines.append(
             t(
                 "benchmark_report_summary_standard",
                 decode4=_fmt_rate(rows.get("std_4k", {}).get("decode_tok_s")),
                 prefill4=_fmt_rate(rows.get("std_4k", {}).get("prefill_tok_s")),
+                engine4=step_ms("std_4k"),
                 decode32=_fmt_rate(rows.get("std_32k", {}).get("decode_tok_s")),
                 prefill32=_fmt_rate(rows.get("std_32k", {}).get("prefill_tok_s")),
+                engine32=step_ms("std_32k"),
             )
         )
     concurrent = rows.get("concurrent_4k") or {}
@@ -8388,6 +8558,11 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
                 aggregate=_fmt_rate(concurrent.get("decode_aggregate_tok_s")),
                 per_stream=_fmt_rate(concurrent.get("decode_tok_s")),
                 prefill=_fmt_rate(concurrent.get("prefill_tok_s")),
+                engine=(
+                    f"{float(concurrent['engine_step_ms']):.1f}"
+                    if isinstance(concurrent.get("engine_step_ms"), (int, float))
+                    else "—"
+                ),
             )
         )
         base_decode = rows.get("std_4k", {}).get("decode_tok_s")
@@ -8437,6 +8612,21 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
                     wuxia=real_thinking_rate("real_wuxia"),
                 )
             )
+        if any(isinstance(row.get("acceptance_rate"), (int, float)) for _, row in real_ok):
+            def real_acceptance(key: str) -> str:
+                value = (rows.get(key) or {}).get("acceptance_rate")
+                if isinstance(value, (int, float)) and math.isfinite(float(value)):
+                    return f"{float(value) * 100.0:.1f}%"
+                return "—"
+            lines.append(
+                t(
+                    "benchmark_report_summary_acceptance",
+                    code=real_acceptance("real_code"),
+                    sci=real_acceptance("real_sci"),
+                    scifi=real_acceptance("real_scifi"),
+                    wuxia=real_acceptance("real_wuxia"),
+                )
+            )
     if failed_rows:
         items = ", ".join(
             f"{row.get('label') or row.get('key')} ({t({'failed': 'benchmark_row_failed', 'skipped': 'benchmark_row_not_run', 'cancelled': 'benchmark_row_cancelled', 'pending': 'benchmark_row_pending'}.get(str(row.get('status')), 'benchmark_row_not_run'))})"
@@ -8451,4 +8641,6 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
     lines.append(
         f"- {t('benchmark_report_note_real', temperature=temperature_text, thinking=thinking_label)}"
     )
+    lines.append(f"- {t('benchmark_report_note_engine')}")
+    lines.append(f"- {t('benchmark_report_note_acceptance')}")
     return "\n".join(lines) + "\n"

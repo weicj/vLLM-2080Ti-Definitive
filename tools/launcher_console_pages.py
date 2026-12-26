@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Sequence
@@ -484,8 +485,10 @@ class RenderMixin:
         right = "vLLM 2080Ti Definitive"
         if self.monitor_frozen:
             right = self.tr("paused") + " · " + right
+        if width < 90:
+            right = self.tr("paused") if self.monitor_frozen else ""
         right_w = ui.display_width(right)
-        left_w = max(10, width - right_w - 6)
+        left_w = max(10, width - right_w - (6 if right else 4))
         cv.put_text(2, y, ui.clip_text(hint, left_w, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.bg, max_width=left_w)
         cv.put_text(width - 2 - right_w, y, right, fg=theme.faint, bg=theme.bg, max_width=right_w)
 
@@ -2806,7 +2809,10 @@ class RenderMixin:
         t = self.tr
         views = self.views()
         route = self.active_route()
-        top_h = 9 if h >= 22 else 7
+        # Big-digit summary needs the extra rows and a wide card; at narrower
+        # widths keep the compact header so the charts and panels get space.
+        use_big_summary = bool(self.glyphs.unicode and w >= 90 and h >= 22)
+        top_h = 9 if use_big_summary else 7
         self._card(cv, x, y, w, top_h, title=t("monitor_title"), subtitle=t("monitor_subtitle"), bg=theme.panel, border=theme.edge, accent_top=True)
         ix, iy, iw, ih = cv.content_rect(x, y, w, top_h)
         if iw < 8 or ih < 1:
@@ -2878,14 +2884,14 @@ class RenderMixin:
                 cv.put_text(cx + 1, cy + max(1, (ch - 2) // 2) + 1, ui.clip_text(hint, cw - 2, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=cw - 2)
                 self._button(cv, cx + max(0, (cw - 14) // 2), cy + ch - 1, t("home"), ("nav", "home"), primary=True, max_width=14, bg_override=theme.panel)
             return
-        if body_h >= 15 and w >= 76:
+        if body_h >= 15 and w >= 74:
             wave_h = max(8, int(round(body_h * 0.42)))
             wave_h = min(11, min(wave_h, max(7, body_h - 10)))
             lower_h = body_h - wave_h - 1
             if wave_h >= 7 and lower_h >= 6:
-                left_w = max(32, min(44, int(round(w * 0.38))))
-                if w - left_w - 1 < 44:
-                    left_w = max(28, w - 45)
+                left_w = max(31, min(44, int(round(w * 0.38))))
+                if w - left_w - 1 < 36:
+                    left_w = max(29, w - 37)
                 right_w = w - left_w - 1
                 if right_w >= 34:
                     lower_y = body_y + wave_h + 1
@@ -3053,29 +3059,35 @@ class RenderMixin:
             row_y += 1
         cache_lines: list[tuple[str, str]] = []
         if hits > 0 or queries > 0 or float(getattr(route, "cached_tokens", 0) or 0) > 0:
+            cached_text = t(
+                "monitor_cache_detail",
+                cached=_monitor_tokens(route.cached_tokens),
+                hits=_monitor_tokens(hits),
+                queries=_monitor_tokens(queries),
+            )
+            if ui.display_width(cached_text) > iw:
+                cached_text = cached_text.replace(" · ", "·")
             cache_lines.append(
                 (
-                    t(
-                        "monitor_cache_detail",
-                        cached=_monitor_tokens(route.cached_tokens),
-                        hits=_monitor_tokens(hits),
-                        queries=_monitor_tokens(queries),
-                    ),
+                    cached_text,
                     theme.muted,
                 )
             )
+        config_text = t(
+            "monitor_cache_config",
+            block=str(route.cache_block_size) if getattr(route, "cache_block_size", None) else "-",
+            dtype=getattr(route, "cache_dtype", None) or "-",
+            state=t(
+                "monitor_cache_on"
+                if getattr(route, "prefix_caching", True)
+                else "monitor_cache_off"
+            ),
+        )
+        if ui.display_width(config_text) > iw:
+            config_text = config_text.replace(" · ", "·")
         cache_lines.append(
             (
-                t(
-                    "monitor_cache_config",
-                    block=str(route.cache_block_size) if getattr(route, "cache_block_size", None) else "-",
-                    dtype=getattr(route, "cache_dtype", None) or "-",
-                    state=t(
-                        "monitor_cache_on"
-                        if getattr(route, "prefix_caching", True)
-                        else "monitor_cache_off"
-                    ),
-                ),
+                config_text,
                 theme.faint,
             )
         )
@@ -3218,11 +3230,21 @@ class RenderMixin:
             parts.append(t("monitor_slot_prefix", value=f"{reuse:.0f}%"))
         else:
             parts.append(t("monitor_slot_prefix_unknown"))
-        suffix = " · " + " · ".join(parts)
+        suffix_sep = " · "
+        suffix = suffix_sep + suffix_sep.join(parts)
         line_y = y + 1
         p_width = ui.display_width(p_text)
         d_width = ui.display_width(d_text)
         needed = 1 + p_width + 1 + d_width + ui.display_width(suffix)
+        if needed > w:
+            suffix_sep = "·"
+            compact_suffix = suffix_sep + suffix_sep.join(parts)
+            if (
+                1 + p_width + 1 + d_width + ui.display_width(compact_suffix)
+                <= w
+            ):
+                suffix = compact_suffix
+                needed = 1 + p_width + 1 + d_width + ui.display_width(suffix)
         xcur = x + (1 if needed <= w else 0)
         cv.put_text(
             xcur,
@@ -3317,8 +3339,14 @@ class RenderMixin:
         theme = self.theme
         t = self.tr
         history = list(getattr(route, "history", []) or [])
-        decode_vals = [float(point.decode or 0.0) for point in history]
-        prefill_vals = [float(point.prefill or 0.0) for point in history]
+        decode_vals = self._monitor_wave_values(
+            [float(point.decode or 0.0) for point in history],
+            max(1, w - 4),
+        )
+        prefill_vals = self._monitor_wave_values(
+            [float(point.prefill or 0.0) for point in history],
+            max(1, w - 4),
+        )
         self._card(cv, x, y, w, h, title=t("monitor_history"), subtitle=t("monitor_last_60s"), bg=theme.panel, border=theme.edge)
         ix, iy, iw, ih = cv.content_rect(x, y, w, h)
         if iw < 12 or ih < 4:
@@ -3362,6 +3390,7 @@ class RenderMixin:
             start=theme.accent,
             end=theme.accent2,
             peak=decode_peak,
+            max_samples=max(60, iw),
         )
         if not history:
             cv.put_text(
@@ -3396,7 +3425,30 @@ class RenderMixin:
             start=theme.info,
             end=theme.accent2,
             peak=prefill_peak,
+            max_samples=max(60, iw),
         )
+
+    @staticmethod
+    def _monitor_wave_values(values: Sequence[float], width: int) -> list[float]:
+        """Resize the last 60 samples so the chart always fills its width."""
+        trimmed = [max(0.0, float(value)) for value in list(values)[-60:]]
+        if not trimmed or width <= 0:
+            return trimmed
+        if len(trimmed) > width:
+            step = len(trimmed) / width
+            resampled: list[float] = []
+            for index in range(width):
+                lo = int(index * step)
+                hi = max(lo + 1, int((index + 1) * step))
+                resampled.append(max(trimmed[lo:hi]))
+            return resampled
+        if len(trimmed) < width:
+            count = len(trimmed)
+            return [
+                trimmed[min(count - 1, (col * count) // width)]
+                for col in range(width)
+            ]
+        return trimmed
 
     def _draw_monitor_wave_header(
         self,
@@ -3443,7 +3495,7 @@ class RenderMixin:
         prefill = max(0.0, float(route.prefill or 0.0))
         big_text = fmt_big_rate(decode) if self.glyphs.unicode else None
         big_rows = monitor_big_digits(big_text) if big_text else []
-        use_big = bool(big_rows) and ih >= 6 and iw >= 58
+        use_big = bool(big_rows) and ih >= 6 and iw >= 86
         if use_big:
             digit_w = max(ui.display_width(row) for row in big_rows)
             for index, row in enumerate(big_rows[:4]):
@@ -3453,7 +3505,10 @@ class RenderMixin:
             cv.put_text(label_x, iy, t("decode").upper(), fg=theme.muted, bg=theme.panel, bold=True, max_width=label_w)
             cv.put_text(label_x, iy + 1, "tok/s", fg=theme.ink_soft, bg=theme.panel, max_width=label_w)
             cv.put_text(label_x, iy + 2, ui.clip_text(f"peak {_monitor_rate(route.peak_decode)}", label_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=label_w)
-            stats_x = ix + max(digit_w + 16, int(iw * 0.44))
+            stats_x = ix + max(
+                digit_w + 10,
+                min(int(iw * 0.44), iw - 51),
+            )
             stats_w = ix + iw - stats_x
             if stats_w >= 22:
                 self._draw_monitor_summary_stats(cv, stats_x, iy, stats_w, 4, route)
@@ -3494,26 +3549,64 @@ class RenderMixin:
         ttft = _monitor_ttft(route.ttft_ms)
         itl = _monitor_ttft(route.itl_ms)
         if compact:
-            text = (
-                f"{pulse} {status_text}  ·  {t('prefill').upper()} {route.prefill:.1f} tok/s"
-                f"  ·  {t('ttft')} {ttft}  ·  {t('itl')} {itl}"
-                f"  ·  {t('req_s')} {route.req_rate:.2f}  ·  {t('running')} {route.running:.0f}  ·  {t('waiting')} {route.waiting:.0f}"
+            status = f"{pulse} {status_text}"
+            ttft_seg = f"{t('ttft')} {ttft}"
+            itl_seg = f"{t('itl')} {itl}"
+            req_seg = f"{t('req_s')} {route.req_rate:.2f}"
+            running_seg = f"{t('running')} {route.running:.0f}"
+            waiting_seg = f"{t('waiting')} {route.waiting:.0f}"
+            variants = [
+                "  ·  ".join(
+                    [status, ttft_seg, itl_seg, req_seg, running_seg, waiting_seg]
+                ),
+                "  ·  ".join([status, ttft_seg, itl_seg, running_seg, waiting_seg]),
+                "  ·  ".join([status, ttft_seg, running_seg, waiting_seg]),
+                "  ·  ".join([status, running_seg, waiting_seg]),
+                "  ·  ".join([status, running_seg]),
+                status,
+            ]
+            text = next(
+                (variant for variant in variants if ui.display_width(variant) <= w),
+                status,
             )
             cv.put_text(x, y, ui.clip_text(text, w, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel, max_width=w)
             return
+        peak_text = t("monitor_wave_peak", rate=_monitor_rate(route.peak_prefill))
+        ttft_seg = f"{t('ttft')} {ttft}"
+        itl_seg = f"{t('itl')} {itl}"
+        req_seg = f"{t('req_s')} {route.req_rate:.2f}"
+        running_seg = f"{t('running')} {route.running:.0f}"
+        waiting_seg = f"{t('waiting')} {route.waiting:.0f}"
+        line2_full = "  ·  ".join([ttft_seg, itl_seg, req_seg])
+        line2_short = "  ·  ".join([ttft_seg, itl_seg])
+        if ui.display_width(line2_full) <= w:
+            line2 = line2_full
+            line3 = "  ·  ".join([running_seg, waiting_seg, peak_text])
+        elif ui.display_width(line2_short) <= w:
+            line2 = line2_short
+            line3 = next(
+                (
+                    candidate
+                    for candidate in (
+                        "  ·  ".join([running_seg, waiting_seg, req_seg, peak_text]),
+                        "  ·  ".join([running_seg, waiting_seg, req_seg]),
+                        "  ·  ".join([running_seg, waiting_seg, peak_text]),
+                        "  ·  ".join([running_seg, waiting_seg]),
+                    )
+                    if ui.display_width(candidate) <= w
+                ),
+                "  ·  ".join([running_seg, waiting_seg]),
+            )
+        else:
+            line2 = ttft_seg
+            line3 = "  ·  ".join([running_seg, waiting_seg])
         lines = [
             (
                 f"{pulse} {status_text}  ·  {t('prefill').upper()} ↑ {route.prefill:.1f} tok/s",
                 status_color if self.monitor_frozen else theme.ink_soft,
             ),
-            (
-                f"{t('ttft')} {ttft}  ·  {t('itl')} {itl}  ·  {t('req_s')} {route.req_rate:.2f}",
-                theme.ink_soft,
-            ),
-            (
-                f"{t('running')} {route.running:.0f}  ·  {t('waiting')} {route.waiting:.0f}  ·  peak prefill {_monitor_rate(route.peak_prefill)} tok/s",
-                theme.muted,
-            ),
+            (line2, theme.ink_soft),
+            (line3, theme.muted),
         ]
         for index, (text, color) in enumerate(lines[:h]):
             cv.put_text(x, y + index, ui.clip_text(text, w, ellipsis=self.glyphs.ellipsis), fg=color, bg=theme.panel, max_width=w)
@@ -3610,7 +3703,11 @@ class RenderMixin:
             )
 
         def wrap_totals(text: str, width: int) -> list[str]:
-            segments = text.split(" · ")
+            segments = [
+                segment.strip()
+                for segment in re.split(r"\s*·\s*", text)
+                if segment.strip()
+            ]
             wrapped: list[str] = []
             current = ""
             for segment in segments:
@@ -3626,19 +3723,19 @@ class RenderMixin:
 
         totals_rows = 0
         if totals is not None and ih >= 3:
-            provisional = wrap_totals(totals_text, max(8, iw - 1))
+            provisional = wrap_totals(totals_text, max(8, iw - 2))
             if ih >= 5 and len(provisional) > 1:
-                totals_rows = 2
+                totals_rows = min(3, len(provisional))
             else:
                 totals_rows = 1
             totals_rows = min(totals_rows, max(0, ih - 2))
             totals_row = totals_rows > 0
         visible_rows = max(1, ih - 1 - totals_rows)
         needs_scroll = len(requests) > visible_rows
-        max_w = max(4, iw - (1 if needs_scroll else 0))
+        max_w = max(4, iw - (2 if needs_scroll else 0))
         all_columns = [
             ("time", t("monitor_req_time"), 8, "left", False),
-            ("status", t("monitor_req_status"), 9, "left", False),
+            ("status", t("monitor_req_status"), 8, "left", False),
             ("prompt", t("monitor_req_prompt"), 6, "right", False),
             ("reused", t("monitor_req_reused"), 6, "right", True),
             ("prefill", t("monitor_req_prefill"), 7, "right", True),
@@ -3665,6 +3762,18 @@ class RenderMixin:
             if _rest[-1] and width_of(selected + [key]) <= max_w:
                 selected.append(key)
         selected.sort(key=lambda key: order[key])
+        extra = max_w - width_of(selected)
+        if extra > 0 and selected:
+            share, remainder = divmod(extra, len(selected))
+            for index, key in enumerate(selected):
+                col_key, label, width, align, optional = defs[key]
+                defs[key] = (
+                    col_key,
+                    label,
+                    width + share + (1 if index < remainder else 0),
+                    align,
+                    optional,
+                )
         columns = [defs[key] for key in selected]
         header_parts = []
         for _key, label, width, align, _optional in columns:
@@ -3709,7 +3818,13 @@ class RenderMixin:
         if totals_row and totals is not None:
             totals_lines = wrap_totals(totals_text, max(8, max_w))
             if len(totals_lines) > totals_rows:
-                totals_lines = totals_lines[:totals_rows]
+                truncated = totals_lines[:totals_rows]
+                truncated[-1] = ui.clip_text(
+                    truncated[-1] + " …",
+                    max(8, max_w),
+                    ellipsis=self.glyphs.ellipsis,
+                )
+                totals_lines = truncated
             totals_start = iy + ih - len(totals_lines)
             for line_index, line in enumerate(totals_lines):
                 line_y = totals_start + line_index
@@ -5869,6 +5984,18 @@ class RenderMixin:
                             right += f" · th {float(row['thinking_tok_s']):.1f}"
                         else:
                             right += " · th —"
+                    key = str(row.get("key") or "")
+                    engine_value = row.get("engine_step_ms")
+                    if (
+                        key in {"std_4k", "std_32k", "concurrent_4k"}
+                        and isinstance(engine_value, (int, float))
+                        and math.isfinite(float(engine_value))
+                    ):
+                        right += f" · it {float(engine_value):.1f}ms"
+                    if key.startswith("real_"):
+                        acceptance = row.get("acceptance_rate")
+                        if isinstance(acceptance, (int, float)) and math.isfinite(float(acceptance)):
+                            right += f" · acc {float(acceptance) * 100.0:.1f}%"
                     color = theme.ink_soft
                     status_label = ""
                 else:
@@ -6094,6 +6221,23 @@ class RenderMixin:
                         else "—"
                     )
                     annotation = t("benchmark_chart_prefill", value=prefill_text)
+                    engine_value = row.get("engine_step_ms")
+                    if (
+                        key in {"std_4k", "std_32k", "concurrent_4k"}
+                        and isinstance(engine_value, (int, float))
+                        and math.isfinite(float(engine_value))
+                    ):
+                        annotation += " · " + t(
+                            "benchmark_chart_engine",
+                            value=f"{float(engine_value):.1f}",
+                        )
+                    if key.startswith("real_"):
+                        acceptance = row.get("acceptance_rate")
+                        if isinstance(acceptance, (int, float)) and math.isfinite(float(acceptance)):
+                            annotation += " · " + t(
+                                "benchmark_chart_acceptance",
+                                value=f"{float(acceptance) * 100.0:.1f}",
+                            )
                     if row.get("thinking") and row.get("thinking") not in {"off", ""}:
                         thinking_value = row.get("thinking_tok_s")
                         if isinstance(thinking_value, (int, float)) and math.isfinite(float(thinking_value)):
@@ -6176,6 +6320,17 @@ class RenderMixin:
                         if isinstance(prefill, (int, float)) and math.isfinite(float(prefill))
                         else "pf —"
                     )
+                    engine_value = row.get("engine_step_ms")
+                    if (
+                        key in {"std_4k", "std_32k", "concurrent_4k"}
+                        and isinstance(engine_value, (int, float))
+                        and math.isfinite(float(engine_value))
+                    ):
+                        prefill_text += f" · it {float(engine_value):.1f}ms"
+                    if key.startswith("real_"):
+                        acceptance = row.get("acceptance_rate")
+                        if isinstance(acceptance, (int, float)) and math.isfinite(float(acceptance)):
+                            prefill_text += f" · acc {float(acceptance) * 100.0:.1f}%"
                     if row.get("thinking") and row.get("thinking") not in {"off", ""}:
                         thinking_value = row.get("thinking_tok_s")
                         if isinstance(thinking_value, (int, float)) and math.isfinite(float(thinking_value)):
