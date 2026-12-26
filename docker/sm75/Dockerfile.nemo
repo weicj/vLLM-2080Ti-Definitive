@@ -105,3 +105,27 @@ RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
     tar -xOf /nemo-sources/vllm.tar.gz "$src/LICENSE" > /usr/share/doc/vllm-sm75/nemo-upstream-LICENSE; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /nemo-sources/*.whl; \
     python3 -m compileall -q "$site/vllm/models/mistral/mistral_large5" "$site/vllm/v1/worker/nemo_kv_spill.py"
+
+FROM nemo-runtime AS nemochonk-runtime
+LABEL io.github.weicj.vllm.activation-steering="per-request residual steering"
+
+# General per-request activation steering for NemoChonk wide-residual models.
+RUN --mount=type=bind,source=docker/sm75/steering,target=/steering \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /steering/activation-steering-nemo.patch; \
+    python3 -m compileall -q \
+        "$site/vllm/activation_steering.py" \
+        "$site/vllm/envs.py" \
+        "$site/vllm/forward_context.py" \
+        "$site/vllm/compilation/decorators.py" \
+        "$site/vllm/v1/core/kv_cache_utils.py" \
+        "$site/vllm/v1/engine/input_processor.py" \
+        "$site/vllm/v1/request.py" \
+        "$site/vllm/v1/worker/gpu/cudagraph_utils.py" \
+        "$site/vllm/v1/worker/gpu/input_batch.py" \
+        "$site/vllm/v1/worker/gpu/model_runner.py" \
+        "$site/vllm/v1/worker/gpu/states.py" \
+        "$site/vllm/models/mistral/mistral_large5/nvidia/model.py"; \
+    python3 -c 'from vllm.activation_steering import ActivationSteeringRegistry, parse_activation_steering_xargs'
