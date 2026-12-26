@@ -256,15 +256,29 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 
 ### 启动
 
-Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 Profile 选择镜像、KV 路线、投机解码和必要的兼容参数，同时负责 GPU/TP/PP、网络范围、健康检查、smoke 测试和服务停止。既可以交互式启动，也可以用命令行非交互式启动。
+Launcher 是运行时参数编排器，不只是一个 TUI。它根据模型和 Profile 选择镜像、KV 路线、投机解码和必要的兼容参数，同时负责 GPU/DP/TP/PP、网络范围、健康检查、smoke 测试和服务停止。既可以交互式启动，也可以用命令行非交互式启动。
 
 ```bash
 ./launcher.sh
 ```
 
-[启动器使用说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md)
+交互式 TTY 启动现在默认进入支持鼠标的中英双语 **Launcher 控制台**：模型与分层路线
+Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP 并行布局、自适应终端的实时监控（服务会话整体峰值与实时进行中请求行）、多并发对话窗口、侧栏多实例切换与实例详情
+（实例网关与仅属于该实例的 GPU/CPU/内存占用）、独立“系统”工作区中可设置的运行时/日志/缓存目录与外观/语言偏好、帮助（详细 Launcher 操作指南）与关于（项目/作者/运行时信息）页面、可调思考模式与温度的性能测试工作区（勾选测试集，按模型提供允许的思考档、正文与思考链解码分开统计，标准单会话 4K/128 与 32K/512 复读、服务允许 2 路以上并发时的 4Kpp/4Ktg 共同复读、带警告确认的 16K–1M 长文稳定性 256 token 档位列及满上下文档位，以及代码/科学计算/英文科幻小说/中文武侠小说真实任务（选用高接受率的可预测题型），测试完成显示正文解码柱状图与下方从左到右的 prefill/decode 柱状图并标注引擎单步时间、投机草稿接受率与思考链速度，可生成详细文本报告）、更新与 JIT 缓存管理（按 SHA 删除/清空/绑定/复用配置）、
+启动时自动检查更新并优先展示更新说明、11 套配色主题（默认 `dark`，另有纯 ANSI 16 色 `tty` 主题），以及完整的纯键盘操作流程。控制台默认以实时指标
+（`DISABLE_LOG_STATS=0`）启动服务，保证速度显示可用；如需与已验证基准路线保持
+一致，可在“设置 → 服务”中关闭。数字经典菜单使用 `./launcher.sh --classic`，脚本中强制
+进入控制台可用 `./launcher.sh --console`。
 
-![0.2.x launcher.sh 交互式主菜单](docs/assets/launcher-main-menu.png)
+[Launcher 控制台](docs/launcher-console.zh-CN.md) · [经典交互式说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md) · [CLI 监控台](docs/launcher-monitor.zh-CN.md)
+
+![0.2.x launcher.sh 经典交互式主菜单](docs/assets/launcher-main-menu.png)
+
+在经典菜单按 `M`，或运行 `./launcher.sh --monitor`，可打开只读 CLI 监控台。
+它显示每条运行中路线实时的 prefill/decode 吞吐、填充式多行波形、根据 `/metrics`
+计数器差值重建的最近已完成请求、按槽位的上下文进度与 p/d 速度、KV/Prefix Cache
+统计与延迟指标。启动服务时使用
+`DISABLE_LOG_STATS=0`（或 `--set DISABLE_LOG_STATS=0`）即可暴露实时指标。
 
 启动双卡 Muse NVFP4 时，可在一条命令中传入模型路径、Profile 和 GPU 拓扑，直接非交互启动。
 
@@ -278,7 +292,7 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### 更新
 
-`./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
+`./update.sh` 对 Git 工作树的跟踪分支执行快进更新，归档安装则检查稳定的 0.3.x Release。脚本保留本地缓存、虚拟环境、日志和 `profiles/local`。`./update.sh --check [--json]` 只检查并输出本地/远程版本、Git 状态以及 GitHub Release 的名称/说明/链接；`--yes`、`--build`、`--no-build`、`--help` 支持非交互使用。控制台默认在启动时自动检查一次（在“系统 → 更新”按 `A` 可开关），发现新版本先展示更新说明再询问是否更新，并以流式日志运行同一流程。使用 NemoChonk 时，更新后执行 `./build.sh --with-nemochonk`。使用 GHCR 时，更新后重新拉取对应版本。
 
 ## 🧭 Profile 与推荐路线
 

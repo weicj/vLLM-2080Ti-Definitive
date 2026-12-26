@@ -296,7 +296,7 @@ docker_server_options() {
         "${CUSTOM_ALL_REDUCE_MODE:-}" != off &&
         "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ]] &&
      is_docker_tp4_t10_qwen_profile && ! docker_t10_220k_prefix_cache &&
-     recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" >/dev/null 2>&1; then
+     recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
   fi
   IFS=, read -r -a indices <<<"$GPU_DEVICES"
@@ -312,7 +312,8 @@ docker_server_options() {
     --env "CUDA_VISIBLE_DEVICES=$gpu_uuids"
     --env "HF_ENDPOINT=${HF_ACTIVE_ENDPOINT:-${HF_ENDPOINT:-$HF_OFFICIAL_ENDPOINT}}"
   )
-  cache_dir="$RUNTIME_ROOT/.cache/vllm-docker-${DOCKER_RUNTIME_IDENTITY##*-}-$DOCKER_VLLM_VERSION"
+  local cache_root="${LAUNCHER_JIT_CACHE_DIR:-$RUNTIME_ROOT/.cache}"
+  cache_dir="$cache_root/vllm-docker-${DOCKER_RUNTIME_IDENTITY##*-}-$DOCKER_VLLM_VERSION"
   mkdir -p -- "$cache_dir" || return 1
   docker_runtime_mount "$cache_dir" || return 1
   DOCKER_RUNTIME_OPTIONS+=(--env "XDG_CACHE_HOME=$cache_dir"
