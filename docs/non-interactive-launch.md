@@ -18,10 +18,17 @@ the launcher selection; an explicit profile `MODE=normal` or `MODE=fast` may
 override it. There are no `fast/` or `normal/` profile directories.
 
 Useful options include `--model-dir`, `--speculative-model`, `--profile`,
-`--mode`, `--gpu-devices`, `--tp-size`, `--pp-size`, `--port`,
+`--mode`, `--gpu-devices`, `--dp-size`, `--tp-size`, `--pp-size`, `--port`,
 `--start-timeout`, and `--print-config`. Use `--set KEY=VALUE` for advanced
-launcher/runtime settings. Do not add Prefix Cache, Mamba cache, GPU, port, or
+launcher/runtime settings. Do not add Prefix Cache, Mamba cache, GPU, DP size, port, or
 model-path fields to a profile; the validator rejects them.
+
+`--dp-size` defaults to `1` and is passed to vLLM as `--data-parallel-size`
+when it is greater than `1`. The launcher requires
+`DP_SIZE × TP_SIZE × PP_SIZE` to equal the selected GPU count. For example,
+four GPUs with `--dp-size 2` accept only `--tp-size 2 --pp-size 1` or
+`--tp-size 1 --pp-size 2`. Individual profiles may constrain the layout;
+Muse TP2×PP2 profiles require DP1.
 
 The profile library is a validation matrix, not a promise that every filename
 fits every machine. Capacity and performance are promoted only after the
