@@ -351,11 +351,6 @@ fallback used by the standalone monitor) and adds mouse interaction:
   reconstructed from counter deltas between polls; requests finishing in the
   same poll are grouped with an `xN` count and averaged values. When `/metrics`
   is unavailable the table explains that per-request stats need that endpoint.
-- **GPU activity**: per-GPU utilization and VRAM bars, power/limit,
-  temperature, SM clock, fan/PCIe when reported, and short utilization/power
-  sparklines sampled from `nvidia-smi`. Sampling runs in a background thread
-  about every 1.5 s only while the GPU panel is visible and the monitor is not
-  frozen, so it never blocks input or rendering.
 - `←`/`→` switch routes, `Space`/`F` freezes/resumes, `R` refreshes, mouse
   clicks and wheel work. `↑↓`/`PgUp`/`PgDn`, wheel and the draggable scrollbar
   scroll recent requests; `C` opens Chat. Freeze keeps the last snapshot on
@@ -382,7 +377,11 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   TTFT, token count and a `Send`/`Stop` button (`Clear` in wide panes; the top
   strip also has `Clear`, `Expand all`, `Collapse all`).
 - Requests use the OpenAI-compatible `POST /v1/chat/completions` streaming API
-  (`stream: true`, `stream_options.include_usage=true`). The model field uses
+  (`stream: true`, `stream_options.include_usage=true`, vLLM extension
+  `return_token_ids=true`). Per-window decode speed counts the actual generated
+  tokens in each streamed delta, so speculative decoding chunks that contain
+  multiple tokens are not under-counted; servers that omit `token_ids` fall
+  back to one token per visible delta. The model field uses
   `SERVED_NAME`/route display name. `Enter` sends, `Ctrl+J` inserts a newline,
   `Tab`/`Shift-Tab` or `←`/`→` switches windows (Tab while editing moves to the
   next input; when not editing it switches the focused window), `↑↓`/`PgUp`/

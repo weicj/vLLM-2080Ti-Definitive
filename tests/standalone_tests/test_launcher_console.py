@@ -123,22 +123,26 @@ class FakeVllmServer:
                 self.send_header("Connection", "close")
                 self.end_headers()
                 chunks = [
-                    {"choices": [{"delta": {"reasoning_content": "Let me think. "}}]},
-                    {"choices": [{"delta": {"reasoning_content": "Line two of thought.\nLine three."}}]},
-                    {"choices": [{"delta": {"content": "Hello! Here is a page:\n\n"}}]},
+                    {"choices": [{"delta": {"reasoning_content": "Let me think. "}, "token_ids": [101, 102]}]},
+                    {"choices": [{"delta": {"reasoning_content": "Line two of thought.\nLine three."}, "token_ids": [103, 104, 105, 106]}]},
+                    {"choices": [{"delta": {"content": "Hello! Here is a page:\n\n"}, "token_ids": [107, 108, 109]}]},
                     {
                         "choices": [
                             {
                                 "delta": {
                                     "content": "```html\n<html>\n<body>\n  <h1>Hello</h1>\n  <script>x()</script>\n</body>\n</html>\n```\n\n"
-                                }
+                                },
+                                "token_ids": [110, 111, 112, 113, 114, 115],
                             }
                         ]
                     },
-                    {"choices": [{"delta": {"content": "And **bold** text with `code`.\n"}}]},
+                    {"choices": [{"delta": {"content": "And **bold** text with `code`.\n"}, "token_ids": [116, 117, 118]}]},
                 ]
                 if outer.slow:
-                    chunks = chunks[:2] + [{"choices": [{"delta": {"content": "slow "}}]}] * 30
+                    chunks = chunks[:2] + [
+                        {"choices": [{"delta": {"content": "slow "}, "token_ids": [200 + i, 201 + i]}]}
+                        for i in range(30)
+                    ]
                 try:
                     for obj in chunks:
                         self.wfile.write(("data: " + json.dumps(obj) + "\n\n").encode())
@@ -711,7 +715,11 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(payload["model"], "demo")
             self.assertTrue(payload["stream"])
             self.assertEqual(payload["stream_options"], {"include_usage": True})
+            self.assertTrue(payload["return_token_ids"])
             self.assertEqual(payload["messages"], [{"role": "user", "content": "hi"}])
+            token_events = [e for e in events if isinstance(e.get("token_count"), int)]
+            self.assertTrue(token_events)
+            self.assertGreaterEqual(sum(e["token_count"] for e in token_events), 10)
         finally:
             server.stop()
         # Cancel a slow stream
@@ -1734,7 +1742,6 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("tok/s", monitor_lines)
                 self.assertIn("Prefix hit", monitor_lines)
                 self.assertIn("Recent requests", monitor_lines)
-                self.assertIn("GPU activity", monitor_lines)
                 self.assertEqual(len(app.chat_slots), 2)
                 # Send concurrently in both chat windows
                 app.switch_page("chat")
@@ -1799,17 +1806,44 @@ class ConsoleAppTests(unittest.TestCase):
                 proc.terminate()
                 proc.wait()
 
-    def test_monitor_request_panel_gpu_activity_and_scrollbar(self) -> None:
-        spec = (
-            "0:RTX 2080 Ti:11264:512:42:142:250:61:1815:1911:45:4:4,"
-            "1:RTX 2080 Ti:11264:256:88:220:250:68:1900:1911:70:4:4"
-        )
+    def test_chat_slot_counts_multi_token_delta_chunks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="chat")
+            slot = data.ChatSlot(index=0)
+            slot.messages.append(data.ChatMessage(role="user", text="hi", created_at=time.time()))
+            slot.messages.append(data.ChatMessage(role="assistant", created_at=time.time()))
+            slot.streaming = True
+            slot.started_at = 9.0
+            now = time.time()
+            with mock.patch.object(lc.time, "monotonic", side_effect=[10.0, 10.5]):
+                app._apply_chat_delta(
+                    slot,
+                    {"content": "hello", "reasoning": "", "finish": None, "usage": None, "token_count": 6},
+                    now,
+                )
+                app._apply_chat_delta(
+                    slot,
+                    {"content": " world", "reasoning": "", "finish": None, "usage": None, "token_count": 4},
+                    now + 0.5,
+                )
+            self.assertEqual(slot.chunks, 10)
+            self.assertEqual(slot.messages[-1].chunks, 10)
+            self.assertAlmostEqual(slot.decode_rate, 20.0)
+            self.assertEqual(slot.messages[-1].text, "hello world")
+            # Fallback for servers that do not return per-chunk token_ids.
+            slot2 = data.ChatSlot(index=1)
+            slot2.messages.append(data.ChatMessage(role="user", text="hi", created_at=time.time()))
+            slot2.messages.append(data.ChatMessage(role="assistant", created_at=time.time()))
+            slot2.streaming = True
+            app._apply_chat_delta(slot2, {"reasoning": "think", "token_count": None}, now)
+            self.assertEqual(slot2.chunks, 1)
+            app.close()
+
+    def test_monitor_request_panel_and_scrollbar(self) -> None:
         server = FakeVllmServer().start()
         proc = None
         try:
-            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
-                os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": spec}
-            ):
+            with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
                 log_dir = tmp_path / "logs"
                 log_dir.mkdir()
@@ -1827,7 +1861,6 @@ class ConsoleAppTests(unittest.TestCase):
                     page="monitor",
                 )
                 app.controller.stop()
-                app.refresh_gpu_activity(force=True)
                 server.counters.update(prompt=1000.0, gen=2000.0, req=10.0)
                 app.controller.poll_once(now_mono=100.0, now_wall=time.time() - 2.0)
                 for step in range(1, 32):
@@ -1851,12 +1884,8 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("Recent requests", text)
                 self.assertIn("Done", text)
                 self.assertIn("CACHED", text)
-                self.assertIn("GPU activity", text)
-                self.assertIn("G0 RTX 2080 Ti", text)
-                self.assertIn("42%", text)
-                self.assertIn("142/250W", text)
-                self.assertIn("61°C", text)
-                self.assertIn("88%", text)
+                self.assertNotIn("GPU activity", text)
+                self.assertIn("Since", text)
                 # The request table scrolls by keys, wheel, and draggable scrollbar.
                 app.monitor_scroll = 0
                 app.handle_key(ui.KeyEvent("pgdn"))
@@ -1892,35 +1921,6 @@ class ConsoleAppTests(unittest.TestCase):
                 proc.terminate()
                 proc.wait()
             server.stop()
-
-    def test_gpu_activity_sampling_does_not_block_ui_tick(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            app = self.make_app(tmp_path, page="monitor")
-            calls: list[int] = []
-
-            def slow_query():
-                calls.append(threading.get_ident())
-                time.sleep(0.3)
-                return [data.GpuInfo(0, "Slow GPU", 11264, 1024, 10240, 77)]
-
-            main_ident = threading.get_ident()
-            with mock.patch.object(lc.data, "query_gpus", side_effect=slow_query):
-                started = time.monotonic()
-                app.tick(0.02)
-                elapsed = time.monotonic() - started
-                self.assertLess(elapsed, 0.15)
-                deadline = time.monotonic() + 3.0
-                while time.monotonic() < deadline:
-                    gpus, _histories = app.gpu_snapshot()
-                    if gpus and gpus[0].name == "Slow GPU":
-                        break
-                    time.sleep(0.02)
-                gpus, _histories = app.gpu_snapshot()
-                self.assertEqual(gpus[0].name, "Slow GPU")
-                self.assertTrue(calls)
-                self.assertNotIn(main_ident, calls)
-            app.close()
 
     def test_fake_launch_flow_success_failure_and_stop_modal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

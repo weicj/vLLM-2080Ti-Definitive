@@ -265,7 +265,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_draft": "Draft model path",
         "field_browse": "Browse…",
         "monitor_title": "Live monitor",
-        "monitor_subtitle": "Decode, requests and GPU activity",
+        "monitor_subtitle": "Decode and request statistics",
         "monitor_no_route": "No managed service is running under this log directory",
         "monitor_no_route_hint": "Start a service from Home, or press 1 to open the launch page.",
         "monitor_recent": "Recent speeds",
@@ -292,15 +292,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "monitor_finish_abort": "Stop",
         "monitor_finish_error": "Error",
         "monitor_finish_repetition": "Repeat",
-        "monitor_gpu": "GPU activity",
-        "monitor_gpu_empty": "No GPU telemetry available (nvidia-smi returned nothing).",
-        "monitor_gpu_devices": "{count} devices",
-        "monitor_gpu_vram": "VRAM",
-        "monitor_gpu_power": "PWR",
-        "monitor_gpu_temp": "TEMP",
-        "monitor_gpu_clock": "CLK",
-        "monitor_gpu_fan": "FAN",
-        "monitor_gpu_util": "UTIL",
         "monitor_route": "Route",
         "monitor_help": "Help",
         "monitor_freeze": "Freeze",
@@ -673,7 +664,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_draft": "草稿模型路径",
         "field_browse": "浏览…",
         "monitor_title": "实时监控",
-        "monitor_subtitle": "解码速度、请求统计与显卡活动",
+        "monitor_subtitle": "解码速度与请求统计",
         "monitor_no_route": "该日志目录下没有运行中的托管服务",
         "monitor_no_route_hint": "请从首页启动服务，或按 1 打开启动页。",
         "monitor_recent": "最近速度",
@@ -700,15 +691,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "monitor_finish_abort": "中止",
         "monitor_finish_error": "错误",
         "monitor_finish_repetition": "重复",
-        "monitor_gpu": "显卡活动",
-        "monitor_gpu_empty": "没有显卡遥测数据（nvidia-smi 无返回）。",
-        "monitor_gpu_devices": "{count} 块显卡",
-        "monitor_gpu_vram": "显存",
-        "monitor_gpu_power": "功耗",
-        "monitor_gpu_temp": "温度",
-        "monitor_gpu_clock": "频率",
-        "monitor_gpu_fan": "风扇",
-        "monitor_gpu_util": "利用率",
         "monitor_route": "路线",
         "monitor_help": "帮助",
         "monitor_freeze": "冻结",
@@ -4514,7 +4496,6 @@ class ChatMessage:
     def append_delta(self, content: str = "", reasoning: str = "") -> None:
         if content:
             self.text += content
-            self.chunks += 1
         if reasoning:
             self.reasoning += reasoning
         self.version += 1
@@ -5078,6 +5059,10 @@ def start_chat_stream(
         "stream": True,
         "temperature": temperature,
         "stream_options": {"include_usage": True},
+        # vLLM extension: each streamed choice carries token_ids for the
+        # tokens in that delta, so speculative multi-token chunks are counted
+        # accurately in the per-window decode speed instead of as one token.
+        "return_token_ids": True,
     }
     if max_tokens > 0:
         body["max_tokens"] = max_tokens
@@ -5139,7 +5124,12 @@ def start_chat_stream(
                         or ""
                     )
                     finish = choice.get("finish_reason")
-                    if content or reasoning or finish or usage:
+                    token_ids = choice.get("token_ids")
+                    if isinstance(token_ids, list):
+                        token_count: int | None = len(token_ids)
+                    else:
+                        token_count = None
+                    if content or reasoning or finish or usage or token_count:
                         events.put(
                             {
                                 "type": "delta",
@@ -5147,10 +5137,11 @@ def start_chat_stream(
                                 "reasoning": reasoning,
                                 "finish": finish,
                                 "usage": usage,
+                                "token_count": token_count,
                             }
                         )
                 elif usage:
-                    events.put({"type": "delta", "content": "", "reasoning": "", "finish": None, "usage": usage})
+                    events.put({"type": "delta", "content": "", "reasoning": "", "finish": None, "usage": usage, "token_count": None})
             events.put({"type": "done", "cancelled": slot.cancel_event.is_set()})
         except Exception as exc:  # noqa: BLE001 - network errors must be shown in the UI
             if slot.cancel_event.is_set():

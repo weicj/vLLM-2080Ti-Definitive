@@ -38,8 +38,6 @@ except ImportError:  # pragma: no cover
         pass
 
 
-GPU_SAMPLE_INTERVAL = 1.5
-
 HOME_ACTION_LABELS = {
     "start": "start",
     "replace": "restart",
@@ -264,13 +262,6 @@ class ConsoleApp(RenderMixin):
             self.system_cat = self.system_categories().index(open_alias)
         self.gpus: list[data.GpuInfo] = []
         self.selected_gpus: list[int] = []
-        self.gpu_history: dict[int, dict[str, deque[float]]] = {}
-        self.gpu_sample_error = ""
-        self._gpu_lock = threading.RLock()
-        self._gpu_stop = threading.Event()
-        self._gpu_wake = threading.Event()
-        self._gpu_thread: threading.Thread | None = None
-        self._monitor_gpu_visible = True
         self.topo_message = ""
         self.topo_recommend_summary = ""
         self.topo_gpu_focus = 0
@@ -352,7 +343,6 @@ class ConsoleApp(RenderMixin):
                 self._clamp_system()
         elif page == "monitor":
             self.monitor_scroll = 0
-            self._activate_gpu_sampler()
         elif page == "instances":
             self.instances_scroll = 0
             self._instance_cache_at = 0.0
@@ -754,105 +744,6 @@ class ConsoleApp(RenderMixin):
             self.selected_gpus = selected
             self.reconcile_topology(save=save)
             self.toast(self.tr("toast_gpus", count=len(self.selected_gpus)), "info")
-
-    def refresh_gpu_activity(self, *, force: bool = False) -> None:
-        if force:
-            self._sample_gpu_activity()
-            return
-        self._ensure_gpu_sampler()
-
-    def _ensure_gpu_sampler(self) -> None:
-        with self._gpu_lock:
-            if self._gpu_thread is not None and self._gpu_thread.is_alive():
-                return
-            self._gpu_stop.clear()
-            self._gpu_wake.clear()
-            self._gpu_thread = threading.Thread(
-                target=self._gpu_sampler_loop,
-                name="launcher-gpu-sampler",
-                daemon=True,
-            )
-            self._gpu_thread.start()
-
-    def _activate_gpu_sampler(self) -> None:
-        self._ensure_gpu_sampler()
-        self._gpu_wake.set()
-
-    def _stop_gpu_sampler(self) -> None:
-        self._gpu_stop.set()
-        self._gpu_wake.set()
-        with self._gpu_lock:
-            thread = self._gpu_thread
-            self._gpu_thread = None
-        if (
-            thread is not None
-            and thread.is_alive()
-            and thread is not threading.current_thread()
-        ):
-            thread.join(timeout=0.6)
-
-    def _gpu_sampler_loop(self) -> None:
-        while not self._gpu_stop.is_set():
-            if not self._monitor_gpu_visible:
-                self._gpu_wake.wait(0.25)
-                self._gpu_wake.clear()
-                continue
-            if self.page != "monitor" or self.monitor_frozen:
-                self._gpu_wake.wait(GPU_SAMPLE_INTERVAL)
-                self._gpu_wake.clear()
-                continue
-            self._sample_gpu_activity()
-            if self._gpu_stop.is_set():
-                break
-            self._gpu_wake.wait(GPU_SAMPLE_INTERVAL)
-            self._gpu_wake.clear()
-
-    def _sample_gpu_activity(self) -> None:
-        try:
-            found = data.query_gpus()
-        except Exception as exc:  # noqa: BLE001 - keep monitor UI alive
-            with self._gpu_lock:
-                self.gpu_sample_error = str(exc)[:120]
-            return
-        self._apply_gpu_activity(found)
-
-    def _apply_gpu_activity(self, found: list[data.GpuInfo]) -> None:
-        with self._gpu_lock:
-            if not found:
-                self.gpu_sample_error = "nvidia-smi returned no GPUs"
-                return
-            self.gpu_sample_error = ""
-            self.gpus = found
-            present = {gpu.index for gpu in found}
-            for index in list(self.gpu_history):
-                if index not in present:
-                    self.gpu_history.pop(index, None)
-            for gpu in found:
-                history = self.gpu_history.setdefault(
-                    gpu.index,
-                    {"util": deque(maxlen=60), "power": deque(maxlen=60)},
-                )
-                history["util"].append(float(gpu.utilization))
-                history["power"].append(float(gpu.power_watts or 0.0))
-
-    def gpu_snapshot(self) -> tuple[list[data.GpuInfo], dict[int, dict[str, list[float]]]]:
-        with self._gpu_lock:
-            gpus = list(self.gpus)
-            histories = {
-                index: {
-                    key: list(values)
-                    for key, values in history.items()
-                }
-                for index, history in self.gpu_history.items()
-            }
-        return gpus, histories
-
-    def _set_monitor_gpu_visible(self, visible: bool) -> None:
-        if visible == self._monitor_gpu_visible:
-            return
-        self._monitor_gpu_visible = visible
-        if visible:
-            self._gpu_wake.set()
 
     def _topology_changed(self) -> None:
         self.config.save_state()
@@ -3208,7 +3099,10 @@ class ConsoleApp(RenderMixin):
             return
         content = event.get("content") or ""
         reasoning = event.get("reasoning") or ""
-        if (content or reasoning) and message.first_token_at is None:
+        token_count = event.get("token_count")
+        if not isinstance(token_count, int) or token_count < 0:
+            token_count = None
+        if (content or reasoning or (token_count or 0) > 0) and message.first_token_at is None:
             message.first_token_at = now
             slot.first_token_at = now
             if slot.started_at is not None:
@@ -3218,9 +3112,12 @@ class ConsoleApp(RenderMixin):
             slot.status = "streaming"
         if content or reasoning:
             message.append_delta(content, reasoning)
-            if reasoning and not content:
-                message.chunks += 1
+        if token_count is not None:
+            tokens = token_count
+        else:
             tokens = (1 if content else 0) + (1 if reasoning else 0)
+        if tokens:
+            message.chunks += tokens
             slot.chunks += tokens
             slot.add_tokens(tokens, time.monotonic())
         usage = event.get("usage")
@@ -3240,7 +3137,7 @@ class ConsoleApp(RenderMixin):
             message.finish_reason = str(finish)
             if slot.completion_tokens is None:
                 slot.completion_tokens = message.chunks
-        if not event.get("finish") and content == "" and reasoning == "" and not usage:
+        if not event.get("finish") and content == "" and reasoning == "" and not usage and not tokens:
             return
 
     def _finish_chat_slot(self, slot: data.ChatSlot, *, cancelled: bool = False, error: str | None = None) -> None:
@@ -4734,8 +4631,6 @@ class ConsoleApp(RenderMixin):
     def toggle_monitor_pause(self) -> None:
         self.monitor_frozen = not self.monitor_frozen
         self.controller.set_paused(self.monitor_frozen)
-        if not self.monitor_frozen:
-            self._activate_gpu_sampler()
 
     def handle_event(self, event: object) -> None:
         if isinstance(event, ui.MouseEvent):
@@ -5483,8 +5378,6 @@ class ConsoleApp(RenderMixin):
             slot.ease(dt)
         self.ensure_chat_slots()
         self.refresh_views_snapshot()
-        if self.page == "monitor" and not self.monitor_frozen:
-            self.refresh_gpu_activity()
         if self.selected_route_name is None and self._frame_views:
             self.refresh_views_snapshot()
         now = time.monotonic()
@@ -5603,13 +5496,11 @@ class ConsoleApp(RenderMixin):
         finally:
             self._controller_started = False
             self.controller.stop()
-            self._stop_gpu_sampler()
         return 0
 
     def close(self) -> None:
         self._controller_started = False
         self.controller.stop()
-        self._stop_gpu_sampler()
 
 
 def _safe_entry(state: BrowserState) -> Path | None:

@@ -61,11 +61,6 @@ def _monitor_took(seconds: float | None) -> str:
     return f"{int(seconds // 60)}m{int(seconds % 60):02d}s"
 
 
-def _short_gpu_name(name: str) -> str:
-    short = name.replace("NVIDIA ", "").replace("GeForce ", "").replace("Tesla ", "")
-    return short.strip() or "GPU"
-
-
 class RenderMixin:
     # ------------------------------------------------------------------
     # Shared drawing helpers
@@ -2520,10 +2515,8 @@ class RenderMixin:
         body_y = y + top_h + 1
         body_h = h - top_h - 1
         if body_h < 4:
-            self._set_monitor_gpu_visible(False)
             return
         if route is None:
-            self._set_monitor_gpu_visible(False)
             self._card(cv, x, body_y, w, body_h, title=t("monitor_title"), bg=theme.panel, border=theme.edge)
             cx, cy, cw, ch = cv.content_rect(x, body_y, w, body_h)
             if cw >= 8 and ch >= 2:
@@ -2533,25 +2526,7 @@ class RenderMixin:
                 cv.put_text(cx + 1, cy + max(1, (ch - 2) // 2) + 1, ui.clip_text(hint, cw - 2, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=cw - 2)
                 self._button(cv, cx + max(0, (cw - 14) // 2), cy + ch - 1, t("home"), ("nav", "home"), primary=True, max_width=14, bg_override=theme.panel)
             return
-        if w >= 84:
-            gpu_w = max(28, min(40, (w * 30) // 100))
-            req_w = w - gpu_w - 1
-            if req_w < 48:
-                self._set_monitor_gpu_visible(False)
-                self._draw_monitor_requests(cv, x, body_y, w, body_h, route)
-            else:
-                self._set_monitor_gpu_visible(True)
-                self._draw_monitor_requests(cv, x, body_y, req_w, body_h, route)
-                self._draw_monitor_gpu(cv, x + req_w + 1, body_y, gpu_w, body_h, route)
-        elif w >= 64 and body_h >= 13:
-            self._set_monitor_gpu_visible(True)
-            gpu_h = min(10, max(6, body_h // 3))
-            req_h = body_h - gpu_h - 1
-            self._draw_monitor_requests(cv, x, body_y, w, req_h, route)
-            self._draw_monitor_gpu(cv, x, body_y + req_h + 1, w, gpu_h, route)
-        else:
-            self._set_monitor_gpu_visible(False)
-            self._draw_monitor_requests(cv, x, body_y, w, body_h, route)
+        self._draw_monitor_requests(cv, x, body_y, w, body_h, route)
 
     def _draw_monitor_summary(self, cv: ui.Canvas, ix: int, iy: int, iw: int, ih: int, route: Any) -> None:
         theme = self.theme
@@ -2842,96 +2817,6 @@ class RenderMixin:
         cv.add_hit(ix, iy, iw, ih, ("monitor_scroll",), wheel=True)
         if needs_scroll:
             self._scrollbar(cv, ix + iw - 1, iy + 1, visible_rows, total=len(requests), visible=visible_rows, top=self.monitor_scroll, bg=theme.panel, target="monitor")
-
-    def _draw_monitor_gpu(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any) -> None:
-        theme = self.theme
-        t = self.tr
-        gpus, gpu_histories = self.gpu_snapshot()
-        subtitle = t("monitor_gpu_devices", count=len(gpus)) if gpus else ""
-        powers = [gpu.power_watts for gpu in gpus if gpu.power_watts is not None]
-        if powers:
-            subtitle += f" · {sum(powers):.0f}W"
-        self._card(cv, x, y, w, h, title=t("monitor_gpu"), subtitle=subtitle, bg=theme.panel, border=theme.edge)
-        ix, iy, iw, ih = cv.content_rect(x, y, w, h)
-        if iw < 6 or ih < 1:
-            return
-        if not gpus:
-            cv.put_text(ix, iy, ui.clip_text(t("monitor_gpu_empty"), iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, italic=True, max_width=iw)
-            return
-        count = len(gpus)
-        per = max(1, ih // count)
-        for index, gpu in enumerate(gpus):
-            gy = iy + index * per
-            if gy >= iy + ih:
-                break
-            has_separator = index < count - 1 and per >= 5
-            line_count = per - (1 if has_separator else 0)
-            if line_count < 1:
-                continue
-            util = max(0, min(100, int(gpu.utilization or 0)))
-            util_text = f"{util:3d}%"
-            util_color = theme.ok if util >= 85 else (theme.accent_text if util >= 40 else theme.info)
-            name = f"G{gpu.index} {_short_gpu_name(gpu.name)}"
-            name_w = max(4, iw - ui.display_width(util_text) - 5)
-            name_text = _monitor_fit(ui.clip_text(name, name_w, ellipsis=self.glyphs.ellipsis), name_w, "left")
-            cv.put_text(ix, gy, name_text, fg=theme.ink, bg=theme.panel, bold=True, max_width=name_w)
-            bar_x = ix + name_w + 1
-            bar_w = max(3, ix + iw - ui.display_width(util_text) - bar_x - 1)
-            if bar_w >= 3:
-                cv.bar(bar_x, gy, bar_w, util / 100.0, bg=theme.panel, glyphs=self.glyphs, start=theme.accent, end=theme.ok, t=self.t)
-            cv.put_text(ix + iw - ui.display_width(util_text), gy, util_text, fg=util_color, bg=theme.panel, bold=True, max_width=ui.display_width(util_text))
-            if line_count >= 2:
-                used_gb = float(gpu.memory_used or 0) / 1024.0
-                total_gb = float(gpu.memory_total or 0) / 1024.0
-                frac = max(0.0, min(1.0, used_gb / total_gb)) if total_gb > 0 else 0.0
-                pct_text = f"{frac * 100:.0f}%"
-                left = f"{t('monitor_gpu_vram')} {used_gb:.1f}/{total_gb:.1f}G"
-                left_w = min(ui.display_width(left), max(4, iw - ui.display_width(pct_text) - 4))
-                cv.put_text(ix, gy + 1, _monitor_fit(ui.clip_text(left, left_w, ellipsis=self.glyphs.ellipsis), left_w, "left"), fg=theme.ink_soft, bg=theme.panel, max_width=left_w)
-                bar_x = ix + left_w + 1
-                bar_w = max(3, ix + iw - ui.display_width(pct_text) - bar_x - 1)
-                if bar_w >= 3:
-                    cv.bar(bar_x, gy + 1, bar_w, frac, bg=theme.panel, glyphs=self.glyphs, start=theme.info, end=theme.accent2, t=self.t)
-                cv.put_text(ix + iw - ui.display_width(pct_text), gy + 1, pct_text, fg=theme.ink_soft, bg=theme.panel, max_width=ui.display_width(pct_text))
-            if line_count >= 3:
-                bits: list[str] = []
-                if gpu.power_watts is not None:
-                    if gpu.power_limit:
-                        bits.append(f"{gpu.power_watts:.0f}/{gpu.power_limit:.0f}W")
-                    else:
-                        bits.append(f"{gpu.power_watts:.0f}W")
-                if gpu.temperature is not None:
-                    bits.append(f"{gpu.temperature:.0f}°C")
-                if gpu.clock_sm:
-                    if gpu.clock_sm >= 1000:
-                        bits.append(f"{gpu.clock_sm / 1000:.1f}GHz")
-                    else:
-                        bits.append(f"{gpu.clock_sm}MHz")
-                if gpu.fan is not None and iw >= 36:
-                    bits.append(f"{t('monitor_gpu_fan')} {gpu.fan:.0f}%")
-                if gpu.pcie_gen and iw >= 42:
-                    bits.append(f"x{gpu.pcie_width or '?'}g{gpu.pcie_gen}")
-                if not bits:
-                    bits.append(f"{t('monitor_gpu_power')} -")
-                cv.put_text(ix, gy + 2, ui.clip_text(" · ".join(bits), iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=iw)
-            history = gpu_histories.get(gpu.index, {})
-            util_hist = history.get("util", []) or [float(util)]
-            power_hist = history.get("power", []) or [float(gpu.power_watts or 0.0)]
-            spark_row = 3
-            if spark_row < line_count:
-                label_w = 4
-                cv.put_text(ix, gy + spark_row, "util", fg=theme.faint, bg=theme.panel, max_width=label_w)
-                cv.sparkline(ix + label_w + 1, gy + spark_row, util_hist, max(1, iw - label_w - 1), bg=theme.panel, glyphs=self.glyphs, start=theme.accent, end=theme.ok, t=self.t, height=1, peak=100.0)
-                spark_row += 1
-            if spark_row < line_count:
-                label_w = 4
-                cv.put_text(ix, gy + spark_row, "pwr", fg=theme.faint, bg=theme.panel, max_width=label_w)
-                peak_power = gpu.power_limit or max([*power_hist, 1.0])
-                cv.sparkline(ix + label_w + 1, gy + spark_row, power_hist, max(1, iw - label_w - 1), bg=theme.panel, glyphs=self.glyphs, start=theme.info, end=theme.warn, t=self.t, height=1, peak=peak_power)
-            if has_separator:
-                sep_y = gy + per - 1
-                if sep_y < iy + ih:
-                    cv.put_text(ix, sep_y, self.glyphs.h * iw, fg=theme.line, bg=theme.panel, max_width=iw)
 
     # ------------------------------------------------------------------
     # Chat

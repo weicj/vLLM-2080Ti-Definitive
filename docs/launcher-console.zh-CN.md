@@ -265,10 +265,6 @@ Profile、拓扑、运行参数）。
   因此这些行由两次轮询之间的计数器差值重建；同一轮询内完成的多个请求会合并为
   一行并显示 `xN` 计数与平均值。`/metrics` 不可用时表格会提示逐请求统计需要
   该端点。
-- **显卡活动**：每块 GPU 的利用率与显存进度条、功耗/上限、温度、SM 频率，
-  以及可用时的风扇/PCIe 信息，并绘制短时利用率/功耗 sparkline。采样在后台
-  线程中约每 1.5 秒执行一次，仅在显卡面板可见且监控未冻结时运行，不会阻塞
-  输入或界面渲染。
 - `←`/`→` 切换路线，`Space`/`F` 冻结/继续，`R` 刷新，`↑↓`/`PgUp`/`PgDn`、
   滚轮和可拖动滚动条滚动最近请求，`C` 打开对话；支持点击和滚轮。冻结时保留
   最后画面并暂停轮询与显卡采样。
@@ -290,7 +286,10 @@ Profile、拓扑、运行参数）。
   tok/s、估算预填充 tok/s、TTFT、token 数和 `发送`/`停止` 按钮（宽窗口显示清空；
   顶部条也有清空、全部展开、全部收起）。
 - 请求使用 OpenAI 兼容的 `POST /v1/chat/completions` 流式接口
-  （`stream: true`、`stream_options.include_usage=true`），model 字段使用
+  （`stream: true`、`stream_options.include_usage=true`，以及 vLLM 扩展参数
+  `return_token_ids=true`）。每个窗口的解码速度按流式 delta 中实际生成的
+  token 数统计，因此在投机解码一个 chunk 含多个 token 时不会被低估；如果服务端
+  不返回 `token_ids`，则回退为每个可见 delta 记 1 个 token。model 字段使用
   `SERVED_NAME`/路线显示名。`Enter` 聚焦/发送，`Ctrl+J` 换行，`Tab`/`Shift-Tab`
   或 `←`/`→` 切换窗口（编辑中 Tab 切到下一个输入框，非编辑时切当前窗口），
   `↑↓`/`PgUp/PgDn` 或滚轮滚动，`Esc` 退出输入，`X` 停止生成，`C` 清空当前窗口，
