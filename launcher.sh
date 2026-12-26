@@ -38,6 +38,11 @@ HF_ROUTE_PROBE_MODEL=${HF_ROUTE_PROBE_MODEL:-openai-community/gpt2}
 HF_PREFLIGHT_SAMPLE_TIMEOUT_SECONDS=${HF_PREFLIGHT_SAMPLE_TIMEOUT_SECONDS:-${BUILD_PREFLIGHT_SAMPLE_TIMEOUT_SECONDS:-5}}
 HF_ACTIVE_ENDPOINT=${HF_ACTIVE_ENDPOINT:-}
 HF_ROUTE_MODE_ACTIVE=${HF_ROUTE_MODE_ACTIVE:-}
+MONITOR_MODE=${MONITOR_MODE:-0}
+MONITOR_ONCE=${MONITOR_ONCE:-0}
+CONSOLE_MODE=${CONSOLE_MODE:-0}
+LAUNCHER_CLASSIC=${LAUNCHER_CLASSIC:-0}
+CONSOLE_ARGS=()
 
 banner() {
   cat <<EOF
@@ -1059,6 +1064,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   GGUF_FILE
   GGUF_MM_PROJ
   MODE
+  OPTIMIZATION_LEVEL
   PORT
   SERVICE_SCOPE
   API_ALLOWED_ORIGINS
@@ -1311,6 +1317,22 @@ parse_launcher_args() {
       --print-config)
         PRINT_CONFIG=1
         NON_INTERACTIVE=1
+        ;;
+      --monitor)
+        MONITOR_MODE=1
+        ;;
+      --monitor-once)
+        MONITOR_MODE=1
+        MONITOR_ONCE=1
+        ;;
+      --console|--tui)
+        CONSOLE_MODE=1
+        CONSOLE_ARGS=("$@")
+        break
+        ;;
+      --classic)
+        CONSOLE_MODE=0
+        LAUNCHER_CLASSIC=1
         ;;
       --set)
         (($#)) || die "--set expects KEY=VALUE."
@@ -1764,6 +1786,7 @@ save_manager_state() {
     printf 'MAX_NUM_SEQS=%q\n' "${MAX_NUM_SEQS:-}"
     printf 'LONG_PREFILL_TOKEN_THRESHOLD=%q\n' "${LONG_PREFILL_TOKEN_THRESHOLD:-}"
     printf 'PREFILL_SCHEDULE_INTERVAL=%q\n' "${PREFILL_SCHEDULE_INTERVAL:-}"
+    printf 'OPTIMIZATION_LEVEL=%q\n' "${OPTIMIZATION_LEVEL:-}"
     printf 'MTP_K=%q\n' "${MTP_K:-}"
     printf 'SPECULATIVE_METHOD=%q\n' "${SPECULATIVE_METHOD:-}"
     printf 'SPECULATIVE_MODEL=%q\n' "${SPECULATIVE_MODEL:-}"
@@ -3383,6 +3406,8 @@ Main menu:
   8. Start service: launch vLLM, wait for /health, run a small smoke request,
      then print API URL, served model, PID file, and log file.
   9. Stop service.
+  M. Live monitor: read-only full-screen throughput dashboard for running
+     services (current prefill/decode, recent speed samples, KV/prefix).
   0. Exit.
 
 Profiles are optional. They are presets only; the current menu values are the
@@ -3434,9 +3459,59 @@ Notes:
     fitting. Vector files must be visible inside the container (for example
     under the model directory or HF_HOME).
   - --print-config prints the final launch summary and exits without starting.
+  - --monitor opens the read-only CLI monitor; --monitor-once prints one
+    snapshot. Start services with DISABLE_LOG_STATS=0 to expose /metrics.
+  - --console (or --tui) opens the full-screen mouse-aware bilingual Launcher
+    console: model/profile browsers, topology picker, live monitor and
+    concurrent chat windows. Arguments after --console are passed to the
+    console (for example: --console --page chat --lang zh). Interactive runs
+    open the console by default; use --classic or LAUNCHER_CLASSIC=1 for the
+    numbered classic menu.
 EOF
   echo
   pause_enter
+}
+
+launcher_python_bin() {
+  local override=$1 python_bin=""
+  case "$override" in
+    LAUNCHER_MONITOR_PYTHON) python_bin=${LAUNCHER_MONITOR_PYTHON:-} ;;
+    LAUNCHER_CONSOLE_PYTHON) python_bin=${LAUNCHER_CONSOLE_PYTHON:-} ;;
+  esac
+  if [[ -z "$python_bin" ]]; then
+    if [[ -x "$RUNTIME_ROOT/.venv/bin/python" ]]; then
+      python_bin="$RUNTIME_ROOT/.venv/bin/python"
+    elif command -v python3 >/dev/null 2>&1; then
+      python_bin=python3
+    else
+      echo "ERROR: python3 is required for the Launcher console." >&2
+      return 1
+    fi
+  fi
+  printf '%s\n' "$python_bin"
+}
+
+run_cli_monitor() {
+  local python_bin
+  python_bin=$(launcher_python_bin LAUNCHER_MONITOR_PYTHON) || return 1
+  local -a monitor_args=(--log-dir "$LOG_DIR" --state-file "$STATE_FILE")
+  if [[ "${MONITOR_ONCE:-0}" == "1" ]]; then
+    monitor_args+=(--once)
+  fi
+  "$python_bin" "$MANAGER_ROOT/tools/launcher_monitor.py" "${monitor_args[@]}" "$@"
+}
+
+run_launcher_console() {
+  local python_bin
+  python_bin=$(launcher_python_bin LAUNCHER_CONSOLE_PYTHON) || return 1
+  local -a console_args=(
+    --root "$MANAGER_ROOT"
+    --log-dir "$LOG_DIR"
+    --state-file "$STATE_FILE"
+    --profile-dir "$PROFILE_DIR"
+    --template-dir "$TEMPLATE_DIR"
+  )
+  "$python_bin" "$MANAGER_ROOT/tools/launcher_console.py" "${console_args[@]}" "$@"
 }
 
 show_profiles() {
@@ -5338,8 +5413,9 @@ model_family_from_config() {
   local config_file=${1%/}/config.json
   [[ -f "$config_file" ]] || return 1
 
-  python3 - "$config_file" <<'PY'
+  python3 - "$config_file" "${1%/}" <<'PY'
 import json
+import re
 import sys
 
 try:
@@ -5348,33 +5424,55 @@ try:
 except (OSError, json.JSONDecodeError):
     raise SystemExit(1)
 
-identifiers = [config.get("model_type", "")]
-identifiers.extend(config.get("architectures") or [])
 text_config = config.get("text_config")
-if isinstance(text_config, dict):
-    identifiers.append(text_config.get("model_type", ""))
+if not isinstance(text_config, dict):
+    text_config = {}
+identifiers = [config.get("model_type", ""), text_config.get("model_type", "")]
+identifiers.extend(config.get("architectures") or [])
+identifiers.extend(text_config.get("architectures") or [])
 normalized = " ".join(str(value).lower().replace("-", "_") for value in identifiers)
+compact = re.sub(r"[^a-z0-9]+", "", normalized)
+configs = (config, text_config)
+directory = (sys.argv[2] if len(sys.argv) > 2 else "").lower()
 
-if "deepseek_v41" in normalized or "deepseekv41" in normalized:
-    print("deepseek_v41")
-elif "mistral_large5" in normalized or "mistrallarge5" in normalized:
+if any(isinstance(cfg, dict) and cfg.get("hybrid_layer_pattern") and cfg.get("gdp") for cfg in configs):
     print("nemochonk")
-elif "muse_glimmer" in normalized or "museglimmer" in normalized:
+elif "deepseek_v41" in normalized or "deepseekv41" in compact:
+    print("deepseek_v41")
+elif (
+    "mistral_large5" in normalized
+    or "mistral_large_5" in normalized
+    or "mistrallarge5" in compact
+    or "nemochonk" in compact
+):
+    print("nemochonk")
+elif "muse_glimmer" in normalized or "museglimmer" in compact:
     print("muse_glimmer")
-elif "qwen4_moe" in normalized or "qwen4moe" in normalized:
+elif any(token in directory for token in ("nemochonk", "nemo-chonk", "nemo_chonk")):
+    print("nemochonk")
+elif any(token in directory for token in ("muse-glimmer", "muse_glimmer", "museglimmer")):
+    print("muse_glimmer")
+elif "deepseek" in directory and ("v4.1" in directory or "v41" in directory):
+    print("deepseek_v41")
+elif "qwen4_moe" in normalized or "qwen4moe" in compact:
     print("qwen4_moe")
-elif "qwen4" in normalized:
+elif "qwen4" in compact:
     print("qwen4")
-elif "qwen3_5_moe" in normalized or "qwen3_5moe" in normalized:
+elif "qwen3_5_moe" in normalized or "qwen35moe" in compact:
     print("qwen35moe")
-elif "qwen3_5" in normalized or "qwen3.5" in normalized:
+elif (
+    "qwen3_5" in normalized
+    or "qwen3.5" in normalized
+    or "qwen3_8" in normalized
+    or "qwen3.8" in normalized
+    or "qwen35" in compact
+    or "qwen38" in compact
+):
     print("qwen35")
-elif "gemma4" in normalized:
+elif "gemma4" in compact:
     print("gemma4")
-elif "inkling2" in normalized or "inkling_2" in normalized:
+elif "inkling2" in compact:
     print("inkling2")
-elif "qwen" in normalized:
-    print("qwen")
 else:
     raise SystemExit(1)
 PY
@@ -5392,14 +5490,14 @@ guess_model_family() {
   fi
 
   case "$dir_l" in
-    *qwen4*|*flash-next*|*flash_next*) echo qwen4 ;;
-    *qwen*moe*|*moe*qwen*) echo qwen35moe ;;
-    *qwen3.5*|*qwen3_5*|*qwen35*|*qwen3.6*|*qwen36*) echo qwen35 ;;
-    *gemma*) echo gemma4 ;;
-    *inkling-2*|*inkling2*) echo inkling2 ;;
-    *nemochonk*) echo nemochonk ;;
+    *nemochonk*|*nemo-chonk*|*nemo_chonk*) echo nemochonk ;;
     *muse-glimmer*|*muse_glimmer*|*museglimmer*) echo muse_glimmer ;;
     *deepseek*v4.1*|*deepseek*v41*) echo deepseek_v41 ;;
+    *gemma*) echo gemma4 ;;
+    *inkling-2*|*inkling2*) echo inkling2 ;;
+    *qwen4*|*flash-next*|*flash_next*) echo qwen4 ;;
+    *qwen*moe*|*moe*qwen*) echo qwen35moe ;;
+    *qwen3.5*|*qwen3_5*|*qwen35*|*qwen3.6*|*qwen36*|*qwen3.8*|*qwen3_8*|*qwen38*) echo qwen35 ;;
     *) echo qwen ;;
   esac
 }
@@ -5837,6 +5935,17 @@ validate_mode_kv_policy() {
   esac
 }
 
+validate_optimization_level() {
+  case "${OPTIMIZATION_LEVEL:-}" in
+    ""|0|1|2|3)
+      ;;
+    *)
+      echo "ERROR: OPTIMIZATION_LEVEL must be empty or 0, 1, 2, or 3." >&2
+      return 1
+      ;;
+  esac
+}
+
 set_sm75_runtime_env() {
   HF_ACTIVE_ENDPOINT=""
   HF_ROUTE_MODE_ACTIVE=""
@@ -6154,6 +6263,37 @@ else:
     if [[ -n "$cudagraph_mode" ]]; then
       VLLM_ARGS+=(--compilation-config "{\"cudagraph_mode\":\"$cudagraph_mode\"}")
     fi
+  fi
+
+  if [[ -n "${OPTIMIZATION_LEVEL:-}" ]]; then
+    local arg updated opt_json
+    local idx=0 found=0
+    local -a patched_args=()
+    while (( idx < ${#VLLM_ARGS[@]} )); do
+      arg=${VLLM_ARGS[$idx]}
+      if [[ "$arg" == "--compilation-config" && $((idx + 1)) -lt ${#VLLM_ARGS[@]} ]]; then
+        updated=$(python3 -c '
+import json, sys
+raw, level = sys.argv[1], int(sys.argv[2])
+config = json.loads(raw) if raw.strip() else {}
+if not isinstance(config, dict):
+    raise SystemExit("compilation config must be a JSON object")
+config["mode"] = level
+print(json.dumps(config, separators=(",", ":")))
+' "${VLLM_ARGS[$((idx + 1))]}" "$OPTIMIZATION_LEVEL") || return 1
+        patched_args+=("$arg" "$updated")
+        idx=$((idx + 2))
+        found=1
+      else
+        patched_args+=("$arg")
+        idx=$((idx + 1))
+      fi
+    done
+    if [[ "$found" != 1 ]]; then
+      opt_json=$(printf '{"mode":%d}' "$OPTIMIZATION_LEVEL")
+      patched_args+=(--compilation-config "$opt_json")
+    fi
+    VLLM_ARGS=("${patched_args[@]}")
   fi
 }
 
@@ -7651,6 +7791,7 @@ prepare_runtime_defaults() {
     fi
   fi
   validate_mode_kv_policy
+  validate_optimization_level || return 1
   validate_spec_decode_metrics
   validate_speculative_route || return 1
   validate_dspine2_route || return 1
@@ -7747,6 +7888,7 @@ Launch summary:
   DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-$(detect_default_gpu_devices)}" "$TP_SIZE" "${DP_SIZE:-1}")
   KV precision:         ${KV_CACHE_DTYPE:-fp16}
   KV page layout:       ${kv_layout:-auto}${DECODE_CONTEXT_PARALLEL_SIZE:+ (DCP=${DECODE_CONTEXT_PARALLEL_SIZE})}
+  Optimization level:   $(if [[ -n "${OPTIMIZATION_LEVEL:-}" ]]; then printf -- '-O%s' "$OPTIMIZATION_LEVEL"; else printf 'default'; fi)
   TQ diagnostics:       $(current_tq_diagnostics_label)
   Prefix cache:         $(current_prefix_cache_label)
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}
@@ -7883,6 +8025,7 @@ main_menu_item_text() {
     7) printf '7. Help' ;;
     8) printf '8. Start service' ;;
     9) printf '9. Stop service' ;;
+    10) printf 'M. Live monitor' ;;
     0) printf '0. Exit' ;;
   esac
 }
@@ -7930,7 +8073,7 @@ update_main_menu_selection() {
   render_main_menu_item_at_cursor "$current" "$current" >/dev/tty
 
   offset=$((prompt_line - current_line))
-  printf '\033[%sB\r\033[2KSelect [0-9]: ' "$offset" >/dev/tty
+  printf '\033[%sB\r\033[2KSelect [0-9/m]: ' "$offset" >/dev/tty
 }
 
 render_main_menu() {
@@ -7990,10 +8133,11 @@ render_main_menu() {
   render_main_menu_item 7 "$current" "$(main_menu_item_text 7)"
   render_main_menu_item 8 "$current" "$(main_menu_item_text 8)"
   render_main_menu_item 9 "$current" "$(main_menu_item_text 9)"
+  render_main_menu_item 10 "$current" "$(main_menu_item_text 10)"
   render_main_menu_item 0 "$current" "$(main_menu_item_text 0)"
   echo
   MAIN_MENU_RENDERED_LINES=$((MAIN_MENU_RENDERED_LINES + 1))
-  echo "Use Up/Down, Enter to select. Number keys jump directly. Esc/0 exits."
+  echo "Use Up/Down, Enter to select. Number keys jump directly. M opens live monitor. Esc/0 exits."
   MAIN_MENU_RENDERED_LINES=$((MAIN_MENU_RENDERED_LINES + 1))
   echo "Profile presets are optional. They only fill editable runtime parameters."
   MAIN_MENU_RENDERED_LINES=$((MAIN_MENU_RENDERED_LINES + 1))
@@ -8031,7 +8175,7 @@ read_main_menu_choice() {
     case "$seq" in
       "[A"|"OA")
         if (( current == 0 )); then
-          current=9
+          current=10
         elif (( current > 1 )); then
           current=$((current - 1))
         else
@@ -8043,7 +8187,7 @@ read_main_menu_choice() {
       "[B"|"OB")
         if (( current == 0 )); then
           current=1
-        elif (( current < 9 )); then
+        elif (( current < 10 )); then
           current=$((current + 1))
         else
           current=0
@@ -8059,6 +8203,10 @@ read_main_menu_choice() {
   printf '\n' >/dev/tty
   if [[ "$key" =~ ^[0-9]$ ]]; then
     printf '%s\n' "$key"
+    return 0
+  fi
+  if [[ "$key" =~ ^[mM]$ ]]; then
+    printf '10\n'
     return 0
   fi
 
@@ -8087,7 +8235,7 @@ service_manager() {
   while true; do
     if (( redraw_menu )); then
       render_main_menu "$menu_idx"
-      printf 'Select [0-9]: ' >/dev/tty
+      printf 'Select [0-9/m]: ' >/dev/tty
       redraw_menu=0
     fi
     refresh_timeout=""
@@ -8150,6 +8298,9 @@ service_manager() {
       9)
         stop_service
         ;;
+      10|m|M)
+        run_cli_monitor || pause_enter
+        ;;
       0|q|Q|quit|exit)
         exit 0
         ;;
@@ -8208,12 +8359,24 @@ main() {
   NON_INTERACTIVE=$(normalize_bool "${NON_INTERACTIVE:-0}")
   PRINT_CONFIG=$(normalize_bool "${PRINT_CONFIG:-0}")
 
+  if [[ "${MONITOR_MODE:-0}" == "1" ]]; then
+    run_cli_monitor
+    exit $?
+  fi
+
+  if [[ "${CONSOLE_MODE:-0}" == "1" ]]; then
+    run_launcher_console "${CONSOLE_ARGS[@]}"
+    exit $?
+  fi
+
   mkdir -p "$LOG_DIR"
 
   if [[ "${NON_INTERACTIVE:-0}" == "1" || "${PRINT_CONFIG:-0}" == "1" || ! -t 0 ]]; then
     run_start_flow "$@"
-  else
+  elif [[ "${LAUNCHER_CLASSIC:-0}" == "1" || ! -t 1 ]]; then
     service_manager
+  else
+    run_launcher_console
   fi
 }
 
