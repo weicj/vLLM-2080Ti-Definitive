@@ -261,6 +261,9 @@ class ConsoleApp(RenderMixin):
         self.settings_scroll = 0
         self.system_field = 0
         self.system_scroll = 0
+        self.system_info_scroll = 0
+        self._system_info_total = 0
+        self._system_info_visible = 1
         self.system_cat = self.system_categories().index("paths")
         self.focus_pane = "content"
         self.fullscreen = False
@@ -1977,7 +1980,7 @@ class ConsoleApp(RenderMixin):
             self.settings_scroll = 0
 
     def system_categories(self) -> list[str]:
-        return ["paths", "appearance", "update", "cache"]
+        return ["paths", "appearance", "update", "cache", "help", "about"]
 
     def current_system_category(self) -> str:
         categories = self.system_categories()
@@ -2002,6 +2005,10 @@ class ConsoleApp(RenderMixin):
                 self.update_scroll = 0
             elif categories[idx] == "cache":
                 self._refresh_cache_entries(force=False)
+            elif categories[idx] in {"help", "about"}:
+                self.system_info_scroll = 0
+                self._system_info_total = 0
+                self._system_info_visible = 1
 
     def system_fields(self) -> list[data.FieldSpec]:
         category = self.current_system_category()
@@ -2053,6 +2060,13 @@ class ConsoleApp(RenderMixin):
         if not fields:
             return
         self.system_field = max(0, min(len(fields) - 1, self.system_field + delta))
+
+    def _system_info_scroll_by(self, delta: int) -> None:
+        total = max(0, int(getattr(self, "_system_info_total", 0)))
+        visible = max(1, int(getattr(self, "_system_info_visible", 1)))
+        max_scroll = max(0, total - visible)
+        current = max(0, min(max_scroll, int(getattr(self, "system_info_scroll", 0))))
+        self.system_info_scroll = max(0, min(max_scroll, current + delta))
 
     def activate_system_setting(self, idx: int) -> None:
         category = self.current_system_category()
@@ -4720,6 +4734,21 @@ class ConsoleApp(RenderMixin):
                     self.focus_pane = "category"
                     return
                 return
+            if category in {"help", "about"}:
+                if key in {"up", "down", "pgup", "pgdn", "home", "end"}:
+                    if key == "home":
+                        self._system_info_scroll_by(-10**9)
+                    elif key == "end":
+                        self._system_info_scroll_by(10**9)
+                    else:
+                        visible = max(1, int(getattr(self, "_system_info_visible", 1)))
+                        step = {"up": -1, "down": 1, "pgup": -max(1, visible - 1), "pgdn": max(1, visible - 1)}[key]
+                        self._system_info_scroll_by(step)
+                    return
+                if key in {"left", "esc"}:
+                    self.focus_pane = "category"
+                    return
+                return
         if self.page == "monitor":
             views = self.views()
             if key in {"left", "right"} and views:
@@ -4894,6 +4923,9 @@ class ConsoleApp(RenderMixin):
         elif name == "system_paths_scroll":
             self.focus_pane = "content"
             self._system_move(direction * 3)
+        elif name == "system_info_scroll":
+            self.focus_pane = "content"
+            self._system_info_scroll_by(direction * 3)
         elif name == "monitor_scroll":
             route = self.active_route()
             if route is not None:
@@ -4950,6 +4982,11 @@ class ConsoleApp(RenderMixin):
                 self.system_scroll = top
                 if not (top <= self.system_field < top + visible_i):
                     self.system_field = min(len(fields) - 1, top)
+        elif target == "system_info":
+            self.focus_pane = "content"
+            total_i = max(0, int(getattr(self, "_system_info_total", 0)))
+            visible_info = max(1, int(getattr(self, "_system_info_visible", 1)))
+            self.system_info_scroll = max(0, min(max(0, total_i - visible_info), top))
         elif target == "update_log":
             self.focus_pane = "content"
             self.update_scroll = max(0, max_top - top)

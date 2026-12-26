@@ -3173,6 +3173,116 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.current_system_category(), "update")
             app.close()
 
+    def test_system_help_and_about_pages_render_and_scroll(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="system")
+            self.assertIn("help", app.system_categories())
+            self.assertIn("about", app.system_categories())
+            self.assertNotIn("appearance", app.settings_categories())
+
+            app.select_system_category(app.system_categories().index("help"))
+            app.focus_pane = "content"
+            self.assertEqual(app.current_system_category(), "help")
+            joined = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn("Help", joined)
+            self.assertIn("Launcher operations guide", joined)
+            self.assertIn("1. Overview", joined)
+            self.assertIn("2. Navigation & global keys", joined)
+            self.assertIn("S starts", joined)
+            self.assertGreater(app._system_info_total, app._system_info_visible)
+            self.assertEqual(app.system_info_scroll, 0)
+
+            app.handle_key(ui.KeyEvent("down"))
+            self.assertEqual(app.system_info_scroll, 1)
+            app.handle_key(ui.KeyEvent("pgdn"))
+            self.assertEqual(
+                app.system_info_scroll, max(1, app._system_info_visible - 1) + 1
+            )
+            app.handle_key(ui.KeyEvent("pgup"))
+            self.assertEqual(app.system_info_scroll, 1)
+            app.handle_key(ui.KeyEvent("end"))
+            max_scroll = max(
+                0, app._system_info_total - app._system_info_visible
+            )
+            self.assertEqual(app.system_info_scroll, max_scroll)
+            tail = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn("10. Files, safety & troubleshooting", tail)
+            app.handle_key(ui.KeyEvent("up"))
+            self.assertEqual(app.system_info_scroll, max(0, max_scroll - 1))
+            app.handle_key(ui.KeyEvent("home"))
+            self.assertEqual(app.system_info_scroll, 0)
+            app.handle_key(ui.KeyEvent("up"))
+            self.assertEqual(app.system_info_scroll, 0)
+
+            cv = app.build_canvas(160, 40)
+            info_hit = next(
+                h for h in cv.hits if h.action == ("system_info_scroll",)
+            )
+            app.handle_mouse(
+                ui.MouseEvent("wheel_down", info_hit.x + 1, info_hit.y + 1, 0)
+            )
+            self.assertEqual(app.system_info_scroll, 3)
+            app.handle_mouse(
+                ui.MouseEvent("wheel_up", info_hit.x + 1, info_hit.y + 1, 0)
+            )
+            self.assertEqual(app.system_info_scroll, 0)
+            app._apply_scrollbar_target(
+                "system_info",
+                5,
+                app._system_info_total,
+                app._system_info_visible,
+            )
+            self.assertEqual(app.system_info_scroll, 5)
+            self.assertEqual(app.focus_pane, "content")
+            app.handle_key(ui.KeyEvent("left"))
+            self.assertEqual(app.focus_pane, "category")
+
+            app.select_system_category(app.system_categories().index("about"))
+            app.focus_pane = "content"
+            self.assertEqual(app.current_system_category(), "about")
+            about_text = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn("About", about_text)
+            self.assertIn("vLLM 2080 Ti Definitive Edition", about_text)
+            self.assertIn("github.com/weicj", about_text)
+            self.assertIn("Apache License 2.0", about_text)
+            self.assertIn("https://github.com/weicj/vLLM-2080Ti-Definitive", about_text)
+            self.assertIn(str(app.state_file), about_text)
+            self.assertIn("0.3.7-post3", about_text)
+            self.assertIn("vLLM 0.34.0", about_text)
+            self.assertEqual(
+                app._project_metadata().get("PROJECT_NAME"),
+                "vLLM 2080 Ti Definitive Edition",
+            )
+
+            app.lang = "zh"
+            app.select_system_category(app.system_categories().index("help"))
+            app.focus_pane = "content"
+            zh_help = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn("帮助", zh_help)
+            self.assertIn("Launcher 操作指南", zh_help)
+            self.assertIn("1. 总览", zh_help)
+            self.assertIn("2. 导航与全局按键", zh_help)
+            app.select_system_category(app.system_categories().index("about"))
+            app.focus_pane = "content"
+            zh_about = "\n".join(app.snapshot_lines(160, 40, "none"))
+            self.assertIn("关于", zh_about)
+            self.assertIn("作者", zh_about)
+            self.assertIn("许可证", zh_about)
+            self.assertIn("github.com/weicj", zh_about)
+
+            for width, height in ((80, 20), (100, 28), (118, 34)):
+                for language in ("en", "zh"):
+                    app.lang = language
+                    for category in ("help", "about"):
+                        app.select_system_category(
+                            app.system_categories().index(category)
+                        )
+                        lines = app.snapshot_lines(width, height, "none")
+                        self.assertEqual(len(lines), height)
+                        self.assertTrue(any(line.strip() for line in lines))
+            app.close()
+
     def test_update_auto_check_notes_modal_and_toggle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -3539,7 +3649,10 @@ class ConsoleAppTests(unittest.TestCase):
             tmp_path = Path(tmp)
             app = self.make_app(tmp_path, page="system")
             self.assertEqual(app.current_system_category(), "paths")
-            self.assertEqual(app.system_categories(), ["paths", "appearance", "update", "cache"])
+            self.assertEqual(
+                app.system_categories(),
+                ["paths", "appearance", "update", "cache", "help", "about"],
+            )
             app.select_system_category(app.system_categories().index("paths"))
             fields = app.system_fields()
             keys = [spec.key for spec in fields]

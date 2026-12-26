@@ -271,7 +271,9 @@ default: model and hierarchical route-profile browsers (with a Show all toggle),
 layout picker, live monitor, concurrent chat windows, multi-instance switching
 and details from the sidebar with per-instance gateways and scoped resource usage, a
 System workspace for editable runtime/log/cache paths, appearance/language UI
-preferences, update and JIT cache management (delete/clear/bind/reuse by SHA),
+preferences, built-in Help (detailed launcher operations guide) and About
+(project/author/runtime info) pages, update and JIT cache management
+(delete/clear/bind/reuse by SHA),
 startup update auto-checks with release
 notes, eleven color themes (default `dark`, plus an ANSI-only `tty` palette), and complete keyboard-only
 navigation. The console launches services with live metrics enabled

@@ -1128,7 +1128,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "chat_no_blocks": "No foldable blocks in this chat slot",
         "chat_block_focus": "Block {index}/{total}: {block}",
         "field_ctx_size_hint": "Qwen4 only supports DCP2 with TP4 × PP1, FP8 KV, BLNHC and DFlash2/looped AR.",
-        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. System holds runtime paths (Profile/Template dirs editable via directory browser; runtime root/tools/log/state/JIT/UI paths shown read-only), JIT cache and Update (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check).",
+        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. System holds runtime paths (Profile/Template dirs editable via directory browser; runtime root/tools/log/state/JIT/UI paths shown read-only), appearance/language preferences, Help (full operations guide), About (project, author and runtime info), JIT cache and Update (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check).",
         "help_source_update": "System → Update calls ./update.sh, auto-checks once at startup (A toggles), shows release notes before asking to update, and streams the log.",
         "help_source_cache": "System → JIT Cache lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
         "profiles_show_all": "Show all",
@@ -1400,7 +1400,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "chat_no_blocks": "当前对话窗口没有可折叠的块",
         "chat_block_focus": "块 {index}/{total}：{block}",
         "field_ctx_size_hint": "Qwen4 仅在 TP4 × PP1、FP8 KV、BLNHC 与 DFlash2/循环 AR 下支持 DCP2。",
-        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。系统页包含运行时与目录（配置/模板目录可用目录浏览器修改；运行时根目录/工具目录/日志/状态/JIT/UI 路径只读展示）、JIT 缓存与更新（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查）。",
+        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。系统页包含运行时与目录（配置/模板目录可用目录浏览器修改；运行时根目录/工具目录/日志/状态/JIT/UI 路径只读展示）、外观与界面偏好、帮助（完整操作指南）、关于（项目、作者与运行时信息）、JIT 缓存与更新（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查）。",
         "help_source_update": "系统 → 更新调用仓库里的 ./update.sh；启动时自动检查一次（A 可关闭），发现新版本先展示更新说明再询问是否更新，日志实时滚动。",
         "help_source_cache": "系统 → JIT 缓存列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
         "profiles_show_all": "显示全部",
@@ -1430,6 +1430,51 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
 for _lang in ("en", "zh"):
     STRINGS[_lang].update(EXTRA_I18N[_lang])
 
+SYSTEM_INFO_I18N: dict[str, dict[str, str]] = {
+    "en": {
+        "settings_cat_help": "Help",
+        "settings_cat_about": "About",
+        "system_help_hint": "Launcher operations guide · ↑↓/PgUp/PgDn scroll",
+        "system_about_hint": "Project, author and runtime information",
+        "footer_system_help": "↑↓/PgUp/PgDn scroll · ←/Esc panel · ? quick help",
+        "footer_system_about": "↑↓/PgUp/PgDn scroll · ←/Esc panel · ? quick help",
+        "about_version": "Version",
+        "about_author": "Author",
+        "about_repository": "Repository",
+        "about_license": "License",
+        "about_upstream": "Upstream",
+        "about_runtime": "Runtime image",
+        "about_hardware": "Hardware target",
+        "about_hardware_value": "NVIDIA Turing / SM75 · RTX 2080 Ti 22 GB (NVLink) and T10 profiles",
+        "about_console": "Console components",
+        "about_docs": "Documentation",
+        "about_paths": "State & paths",
+        "about_identity_note": "Based on upstream vLLM and distributed under Apache-2.0. When publishing or redistributing derivatives, keep the project identity, author credit (github.com/weicj), license notices and benchmark provenance.",
+    },
+    "zh": {
+        "settings_cat_help": "帮助",
+        "settings_cat_about": "关于",
+        "system_help_hint": "Launcher 操作指南 · ↑↓/PgUp/PgDn 滚动",
+        "system_about_hint": "项目、作者与运行时信息",
+        "footer_system_help": "↑↓/PgUp/PgDn 滚动 · ←/Esc 分类 · ? 快速帮助",
+        "footer_system_about": "↑↓/PgUp/PgDn 滚动 · ←/Esc 分类 · ? 快速帮助",
+        "about_version": "版本",
+        "about_author": "作者",
+        "about_repository": "代码仓库",
+        "about_license": "许可证",
+        "about_upstream": "上游",
+        "about_runtime": "运行时镜像",
+        "about_hardware": "硬件目标",
+        "about_hardware_value": "NVIDIA Turing / SM75 · RTX 2080 Ti 22 GB（NVLink）与 T10 配置",
+        "about_console": "控制台组件",
+        "about_docs": "文档",
+        "about_paths": "状态与路径",
+        "about_identity_note": "基于上游 vLLM，遵循 Apache-2.0 许可。发布或再分发衍生版本时，请保留项目名称、作者署名（github.com/weicj）、许可证声明与基准数据出处。",
+    },
+}
+for _lang in ("en", "zh"):
+    STRINGS[_lang].update(SYSTEM_INFO_I18N[_lang])
+
 
 def translate(lang: str, key: str, **kwargs: Any) -> str:
     table = STRINGS.get(lang) or STRINGS["en"]
@@ -1442,6 +1487,186 @@ def translate(lang: str, key: str, **kwargs: Any) -> str:
         except (KeyError, ValueError):
             return template
     return template
+
+
+SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+    "en": (
+        (
+            "1. Overview",
+            (
+                "Launcher is a runtime parameter orchestrator: it selects the runtime route, KV precision, speculative decoding, topology and compatibility parameters from the chosen model and route profile.",
+                "The console edits the shared start-manager.state and profile files, launches and stops managed vLLM services through launcher.sh, and provides live metrics plus concurrent chat windows.",
+                "Startup still runs launcher.sh health and smoke checks, and stopping still goes through stop_pid_file. Use ./launcher.sh --classic for the numbered menu or --monitor for the standalone read-only dashboard.",
+            ),
+        ),
+        (
+            "2. Navigation & global keys",
+            (
+                "1-8 open Home, Models, Profiles, GPU, Settings, Monitor, Chat and System; 0 opens System → Update; Tab / Shift-Tab cycle pages.",
+                "In lists and cards use arrows, PgUp/PgDn and Enter/Space; dialogs use arrows/Tab/Enter/Esc or number shortcuts; Esc always backs out one level.",
+                "In Settings and System: ←/Esc moves content → category → sidebar, → drills back in. Click cards, chips, rows and buttons; the wheel scrolls; visible scrollbars can be dragged.",
+                "L switches English / 中文; T or F2 cycles all 11 themes (dark is the default; tty uses only basic 16-color ANSI codes); F1 or ? opens quick help; Ctrl+C quits.",
+            ),
+        ),
+        (
+            "3. Home & service lifecycle",
+            (
+                "S starts the service, X stops it, C opens Chat, M opens Monitor, V toggles live metrics and R refreshes GPUs.",
+                "Starting while a service is already running asks to replace it: the old service is stopped, then launcher.sh --non-interactive runs in the background and streams into the launch log dialog.",
+                "While launching, Esc hides the dialog and startup continues in the background. Click Cancel launch or press X in the dialog to cancel startup: the console terminates the launch process group and cleans up PID/container files created by that launch.",
+                "On success the new service is discovered through the monitor bridge; enable Open chat after launch in System → Appearance & UI to switch straight to Chat.",
+            ),
+        ),
+        (
+            "4. Models, Profiles & GPU",
+            (
+                "Models: browse folders containing config.json or .gguf files. D switches target/draft, U or Enter uses a folder, B/← goes up, H home, G models root, R recent, M manual path, C clears draft, / filters and X clears the filter.",
+                "Profiles: Enter applies the highlighted profile, A toggles folders/Show all, / filters, M shows matching profiles only, S saves the current configuration as a profile, C clears the profile and [ ] scroll the preview. Choosing a target model also updates family/quantization and auto-applies the best profile when Auto-apply matching profile is on.",
+                "GPU: click GPUs or press G to toggle; R refreshes nvidia-smi; select DP and a TP × PP layout satisfying DP × TP × PP = selected GPU count; O applies the recommended order and M edits GPU devices manually.",
+            ),
+        ),
+        (
+            "5. Settings",
+            (
+                "Categories: Runtime, Endpoint, Context & batching, Activation steering, KV, Speculative decoding, Parallel & layout, Chat & tools, Service, All keys (Advanced) and Model-specific.",
+                "Toggles apply immediately; choices open a picker with a Custom… entry; Enter edits exact values; numeric fields also step with -/+ / [ ] / < > along proportional or power-of-two ladders.",
+                "A (or the first row under Advanced) opens the custom KEY=VALUE override editor. Values are saved to the shared state and passed with --set; VLLM_* overrides are forwarded into the runtime container.",
+                "Model-only fields are filtered by the selected model family; switching profile or model cleans stale keys from the previous family.",
+            ),
+        ),
+        (
+            "6. Monitor",
+            (
+                "The header shows route chips, decode/prefill filled multi-row waveforms with current and peak tok/s, latency/request telemetry and session totals.",
+                "Slots & cache shows KV-cache and prefix-hit bars, cached/hit/query counters, cache block geometry and per-slot context bars (S1, S2, …) with prefixed P/D speeds. Active chat windows feed per-slot context and speed for the current route; otherwise active slots follow running requests.",
+                "Recent requests are reconstructed from /metrics counter deltas. ←/→ switch routes, Space/F freeze/resume, R refreshes, ↑↓/PgUp/PgDn/wheel/drag scroll, C opens Chat and Ctrl+F or Fullscreen expands the page; Esc exits fullscreen.",
+                "If /metrics is unavailable the page reports METRICS OFF/UNREACHABLE and falls back to vLLM log statistics when possible.",
+            ),
+        ),
+        (
+            "7. Chat",
+            (
+                "The number of independent windows follows MAX_NUM_SEQS (clamped to 1-12). Each window keeps its own history, stream, folding state, scroll position and speed statistics.",
+                "Enter sends, Ctrl+J inserts a newline, Tab/Shift-Tab or ←/→ switch windows while editing, X or Stop cancels the active stream, and C or Clear clears the active window.",
+                "A expands and Z collapses foldable reasoning/code/HTML blocks; click a block header to toggle it. Decode speed counts actual token_ids when vLLM returns them so multi-token chunks are not under-counted.",
+                "If live metrics are off for the service, Chat explains how to enable them in System → Appearance & UI.",
+            ),
+        ),
+        (
+            "8. System workspace",
+            (
+                "Runtime & paths: edit Profile, Template, Log and JIT cache directories through the directory browser; runtime root, tools, state file, JIT metadata, UI state file and instance registry are read-only because the runtime manages them.",
+                "Appearance & UI: language, theme, thought preview lines, auto-apply matching profile, open chat after launch and live metrics (DISABLE_LOG_STATS). These preferences live in the console UI state file, not in service profiles.",
+                "Update: C checks, U updates, B updates and rebuilds, R rebuilds, N reopens release notes, A toggles startup auto-check; release notes appear before confirming. JIT Cache: R rescans, B binds the current config, U/Enter reuses a bound config, D/X deletes one bundle and C clears all; successful launches automatically bind their configuration.",
+                "Help (this page) is the full operations guide; About shows project, author, version, runtime, license and state paths.",
+            ),
+        ),
+        (
+            "9. Instances & command line",
+            (
+                "F3/F4 cycle instances from any page, or click a row in the sidebar instance list. Click the header instance chip or INSTANCES header for details (gateway URLs, health, PID, GPU, CPU/RSS and memory budget).",
+                "Instance details keys: N new (clones current config and assigns a free port/GPU set), R rename, D delete (main cannot be deleted), S start, X stop, T/P restart, F refresh, C Chat and M Monitor. Each instance stores state/logs under <log-dir>/instances/<id>/; launcher-instances.json restores the active instance.",
+                "CLI: ./launcher.sh --console (or --tui) opens this console; --classic opens the numbered menu; --monitor or --monitor-once opens the read-only dashboard; --print-config prints the effective configuration; --set KEY=VALUE overrides parameters.",
+            ),
+        ),
+        (
+            "10. Files, safety & troubleshooting",
+            (
+                "The shared Launcher state file (launcher_state_version=2) is the source of truth for service parameters; profiles only carry route parameters. Console UI preferences live in launcher-console.json (or under $XDG_CONFIG_HOME).",
+                "If startup fails, read the launch log (↑↓/PgUp/PgDn/Home/End, wheel or scrollbar), check Monitor status/metrics hints, then adjust Settings, Topology, Model or the selected profile.",
+                "More details: README.md, docs/launcher-console.md, docs/launcher-monitor.md, docs/interactive-launch.md and profiles/README.md. Press F1 or ? anywhere for the quick help overlay.",
+            ),
+        ),
+    ),
+    "zh": (
+        (
+            "1. 总览",
+            (
+                "Launcher 是运行时参数编排器：根据所选模型和路线 Profile 选择运行时路线、KV 精度、投机解码、拓扑与兼容参数。",
+                "控制台直接编辑共享的 start-manager.state 和 Profile 文件，通过 launcher.sh 启停受管 vLLM 服务，并提供实时指标与并发对话窗口。",
+                "启动仍会执行 launcher.sh 的健康检查与 smoke 测试，停止仍调用 stop_pid_file。经典数字菜单使用 ./launcher.sh --classic，只读独立监控台使用 --monitor。",
+            ),
+        ),
+        (
+            "2. 导航与全局按键",
+            (
+                "1-8 打开首页、模型、Profile、GPU、设置、监控、对话、系统；0 打开“系统 → 更新”；Tab / Shift-Tab 切换页面。",
+                "列表和卡片使用方向键、PgUp/PgDn、Enter/Space；弹窗使用方向键/Tab/Enter/Esc 或数字快捷键；Esc 始终返回上一级。",
+                "设置与系统页中：←/Esc 按 内容 → 分类 → 侧栏 返回，→ 逐级进入；可点击卡片、标签、行和按钮，滚轮滚动，可见滚动条可拖动。",
+                "L 切换 English / 中文；T 或 F2 循环全部 11 套主题（默认 dark；tty 只使用基础 16 色 ANSI 码）；F1 或 ? 打开快速帮助；Ctrl+C 退出。",
+            ),
+        ),
+        (
+            "3. 首页与服务生命周期",
+            (
+                "S 启动服务，X 停止服务，C 打开对话，M 打开监控，V 切换实时指标，R 刷新 GPU。",
+                "服务已运行时再次启动会先确认替换：停止旧服务后，在后台执行 launcher.sh --non-interactive，并把输出流到启动日志弹窗。",
+                "启动过程中按 Esc 只收起弹窗、后台继续启动；点击弹窗里的“取消启动”或按 X 可中止启动：控制台会终止启动进程组，并清理本次启动新产生的 PID/容器文件。",
+                "启动成功后通过监控桥发现新服务；在“系统 → 外观与界面”开启“启动后自动打开对话”后可自动切到对话页。",
+            ),
+        ),
+        (
+            "4. 模型、Profile 与 GPU",
+            (
+                "模型浏览器列出含 config.json 或 .gguf 的目录：D 切换目标/草稿，U 或 Enter 使用目录，B/← 上一级，H 主目录，G 模型根目录，R 最近目录，M 手动路径，C 清除草稿，/ 筛选，X 清空筛选。",
+                "Profile 浏览器：Enter 应用高亮配置，A 切换目录/显示全部，/ 筛选，M 仅匹配当前模型，S 把当前配置保存为 Profile，C 清除 Profile，[ ] 滚动预览。选中目标模型会同步家族/量化，并在开启自动匹配时应用最佳 Profile。",
+                "GPU：点击显卡或按 G 勾选，R 刷新 nvidia-smi；选择 DP 与满足 DP × TP × PP = 所选 GPU 数的 TP × PP 布局；O 采用推荐顺序，M 手动输入设备编号。",
+            ),
+        ),
+        (
+            "5. 设置",
+            (
+                "分类包括：运行、服务端点、上下文与并发、激活引导、KV、投机解码、并行与布局、对话与工具、服务、全部参数（高级）、模型专属。",
+                "开关立即生效；选项弹出选择器并提供“自定义…”；Enter 精确输入；数值项还可按 -/+、[ ]、< > 按比例或 2 的幂阶梯调整。",
+                "按 A（或进入“全部参数”顶部）打开自定义 KEY=VALUE 覆写编辑器；参数保存到共享状态并通过 --set 传入，VLLM_* 覆写会转发进运行时容器。",
+                "模型专属字段按所选模型家族过滤；切换 Profile/模型时会清理此前家族遗留的键。",
+            ),
+        ),
+        (
+            "6. 监控",
+            (
+                "顶部显示路线标签、填充式多行 decode/prefill 波形（含当前值与峰值 tok/s）、延迟/请求指标与会话累计。",
+                "“槽位与缓存”显示 KV 缓存与前缀命中进度条、复用/命中/查询计数、缓存块几何，以及各槽位上下文进度条（S1、S2…）和对应 P/D 速度。当前路线正在对话时槽位来自活动对话窗口；否则活跃槽位跟随 running 请求数。",
+                "最近请求由 /metrics 计数器差值重建。←/→ 切换路线，Space/F 冻结/继续，R 刷新，↑↓/PgUp/PgDn/滚轮/拖动滚动请求，C 打开对话，Ctrl+F 或“全屏”展开页面，Esc 退出全屏。",
+                "/metrics 不可用时显示 METRICS OFF/UNREACHABLE，并在可能时回退到 vLLM 日志统计。",
+            ),
+        ),
+        (
+            "7. 对话",
+            (
+                "独立窗口数跟随 MAX_NUM_SEQS（限制 1–12）；每个窗口保留独立历史、流式生成、折叠状态、滚动位置与速度统计。",
+                "Enter 发送，Ctrl+J 换行，编辑时 Tab/Shift-Tab 或 ←/→ 切换窗口，X 或“停止”取消当前流，C 或“清空”清空当前窗口。",
+                "A 展开、Z 折叠思考链/代码/HTML 块，点击块标题可切换；vLLM 返回 token_ids 时按实际 token 数计算 decode 速度，避免多 token chunk 少算。",
+                "服务未开启实时指标时，对话页会提示到“系统 → 外观与界面”开启实时指标。",
+            ),
+        ),
+        (
+            "8. 系统工作区",
+            (
+                "运行时与目录：配置、模板、日志、JIT 缓存目录通过目录浏览器编辑；运行时根目录、工具目录、状态文件、JIT 元数据、UI 状态文件、实例注册表由运行时管理，只读展示。",
+                "外观与界面：语言、主题、思考链预览行数、自动应用匹配配置、启动后自动打开对话、实时指标（DISABLE_LOG_STATS）；这些偏好保存在控制台 UI 状态文件，不写入服务 Profile。",
+                "更新：C 检查、U 更新、B 更新并构建、R 重建、N 重看更新说明、A 切换启动自动检查；发现新版本先展示更新说明。JIT 缓存：R 重扫、B 绑定当前配置、U/Enter 复用、D/X 删除、C 清空；成功启动后自动绑定配置。",
+                "帮助（本页）是完整操作指南；关于页展示项目、作者、版本、运行时、许可证和状态路径。",
+            ),
+        ),
+        (
+            "9. 实例与命令行",
+            (
+                "任意页面按 F3/F4 循环切换实例，或点击侧栏实例列表；点击顶部实例标签或 INSTANCES 标题进入详情（网关地址、健康状态、PID、GPU、CPU/RSS 与内存预算）。",
+                "实例详情按键：N 新建（克隆当前配置并分配空闲端口/GPU）、R 重命名、D 删除（main 不可删）、S 启动、X 停止、T/P 重启、F 刷新、C 对话、M 监控。每个实例的状态/日志在 <log-dir>/instances/<id>/；launcher-instances.json 恢复当前实例。",
+                "命令行：./launcher.sh --console（或 --tui）打开本控制台；--classic 打开数字菜单；--monitor / --monitor-once 打开只读监控台；--print-config 打印生效配置；--set KEY=VALUE 覆盖参数。",
+            ),
+        ),
+        (
+            "10. 文件、安全与排错",
+            (
+                "共享 Launcher 状态文件（launcher_state_version=2）是服务参数的唯一来源；Profile 只保存路线参数。控制台 UI 偏好保存在 launcher-console.json（或 $XDG_CONFIG_HOME 下）。",
+                "启动失败时查看启动日志（↑↓/PgUp/PgDn/Home/End、滚轮或拖动滚动条），检查监控页的状态/指标提示，再调整设置、GPU 拓扑、模型或 Profile。",
+                "更多说明：README.md、docs/launcher-console.zh-CN.md、docs/launcher-monitor.zh-CN.md、docs/interactive-launch.zh-CN.md 与 profiles/README.md。任意页面按 F1 或 ? 可打开快速帮助。",
+            ),
+        ),
+    ),
+}
 
 
 # ---------------------------------------------------------------------------

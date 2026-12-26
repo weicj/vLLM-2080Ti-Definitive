@@ -457,6 +457,10 @@ class RenderMixin:
                 hint = self.tr("footer_system_paths")
             elif category == "appearance":
                 hint = self.tr("footer_system_appearance")
+            elif category == "help":
+                hint = self.tr("footer_system_help")
+            elif category == "about":
+                hint = self.tr("footer_system_about")
             else:
                 hint = self.tr("footer_update")
         else:
@@ -2364,6 +2368,10 @@ class RenderMixin:
             self.draw_cache(cv, field_x, y, field_w, h)
         elif category == "appearance":
             self.draw_system_appearance(cv, field_x, y, field_w, h)
+        elif category == "help":
+            self.draw_system_help(cv, field_x, y, field_w, h)
+        elif category == "about":
+            self.draw_system_about(cv, field_x, y, field_w, h)
         elif category == "paths":
             self.draw_system_paths(cv, field_x, y, field_w, h)
         else:
@@ -2459,6 +2467,214 @@ class RenderMixin:
                 bg=theme.panel,
                 target="system",
             )
+
+    def _project_metadata(self) -> dict[str, str]:
+        cached = getattr(self, "_project_metadata_cache", None)
+        if cached is not None:
+            return cached
+        meta: dict[str, str] = {}
+        try:
+            text = (self.root / "PROJECT_RELEASE.env").read_text(
+                encoding="utf-8", errors="replace"
+            )
+        except OSError:
+            text = ""
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            if key:
+                meta[key] = value
+        self._project_metadata_cache = meta
+        return meta
+
+    def _system_help_lines(self, width: int) -> list[tuple[str, ui.Style]]:
+        theme = self.theme
+        heading = ui.Style(fg=theme.accent_text, bg=theme.panel, bold=True)
+        body = ui.Style(fg=theme.ink_soft, bg=theme.panel)
+        lines: list[tuple[str, ui.Style]] = []
+        sections = data.SYSTEM_HELP_SECTIONS.get(
+            self.lang, data.SYSTEM_HELP_SECTIONS["en"]
+        )
+        bullet = "• " if self.glyphs.unicode else "* "
+        for title, items in sections:
+            lines.append((title, heading))
+            for item in items:
+                wrapped = ui.wrap_text(item, max(8, width - 3))
+                for idx, part in enumerate(wrapped):
+                    prefix = bullet if idx == 0 else "  "
+                    lines.append((prefix + part, body))
+            lines.append(("", body))
+        return lines
+
+    def _system_about_lines(self, width: int) -> list[tuple[str, ui.Style]]:
+        theme = self.theme
+        t = self.tr
+        meta = self._project_metadata()
+        heading = ui.Style(fg=theme.accent_text, bg=theme.panel, bold=True)
+        label_style = ui.Style(fg=theme.muted, bg=theme.panel, bold=True)
+        body = ui.Style(fg=theme.ink_soft, bg=theme.panel)
+        note_style = ui.Style(fg=theme.muted, bg=theme.panel, italic=True)
+        name = meta.get("PROJECT_NAME") or "vLLM 2080 Ti Definitive Edition"
+        author = meta.get("PROJECT_AUTHOR") or "github.com/weicj"
+        version = self._version_string() or meta.get("FORK_RELEASE") or "-"
+        fork_release = meta.get("FORK_RELEASE") or version
+        vllm_version = meta.get("DOCKER_VLLM_VERSION") or ""
+        upstream_commit = meta.get("DOCKER_UPSTREAM_COMMIT") or ""
+        upstream = f"vLLM {vllm_version}" if vllm_version else "upstream vLLM"
+        if upstream_commit:
+            upstream += f" · {upstream_commit[:12]}"
+        runtime = f"vllm-2080ti:{fork_release}"
+        runtime_identity = meta.get("DOCKER_RUNTIME_IDENTITY") or ""
+        if runtime_identity:
+            runtime += f" ({runtime_identity})"
+        version_value = (
+            version if version == fork_release else f"{version} · fork {fork_release}"
+        )
+        path_lines = "\n".join(
+            [
+                f"{t('sys_path_runtime_root')}: {self.root}",
+                f"{t('sys_path_state_file')}: {self.state_file}",
+                f"{t('sys_path_ui_state')}: {self.ui_state_path}",
+                f"{t('sys_path_log_dir')}: {self.log_dir}",
+            ]
+        )
+        rows = [
+            (t("about_version"), version_value),
+            (t("about_author"), author),
+            (
+                t("about_repository"),
+                "https://github.com/weicj/vLLM-2080Ti-Definitive",
+            ),
+            (t("about_license"), "Apache License 2.0"),
+            (t("about_upstream"), upstream),
+            (t("about_runtime"), runtime),
+            (t("about_hardware"), t("about_hardware_value")),
+            (
+                t("about_console"),
+                "launcher.sh · tools/launcher_console.py · "
+                "tools/launcher_console_pages.py · tools/launcher_console_data.py · "
+                "tools/launcher_ui.py · tools/launcher_monitor.py · tools/docker_runtime.sh",
+            ),
+            (
+                t("about_docs"),
+                "README.md · docs/launcher-console.md · docs/launcher-monitor.md · "
+                "docs/interactive-launch.md · profiles/README.md",
+            ),
+            (t("about_paths"), path_lines),
+        ]
+        lines: list[tuple[str, ui.Style]] = [(name, heading), ("", body)]
+        for label, value in rows:
+            lines.append((label, label_style))
+            for part in ui.wrap_text(value, max(8, width - 3)):
+                lines.append(("  " + part, body))
+            lines.append(("", body))
+        for part in ui.wrap_text(t("about_identity_note"), max(8, width - 3)):
+            lines.append((part, note_style))
+        return lines
+
+    def _draw_system_info(
+        self,
+        cv: ui.Canvas,
+        x: int,
+        y: int,
+        w: int,
+        h: int,
+        *,
+        category: str,
+        title_key: str,
+        subtitle_key: str,
+    ) -> None:
+        theme = self.theme
+        t = self.tr
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            title=t(title_key),
+            subtitle=t(subtitle_key),
+            bg=theme.panel,
+            border=theme.accent if self.focus_pane == "content" else theme.edge,
+            accent_top=True,
+        )
+        fx, fy, fw, fh = cv.content_rect(x, y, w, h)
+        if fw < 8 or fh < 2:
+            return
+        lines = (
+            self._system_help_lines(max(8, fw - 1))
+            if category == "help"
+            else self._system_about_lines(max(8, fw - 1))
+        )
+        total = len(lines)
+        visible = max(1, fh)
+        max_scroll = max(0, total - visible)
+        self.system_info_scroll = max(
+            0, min(max_scroll, getattr(self, "system_info_scroll", 0))
+        )
+        self._system_info_total = total
+        self._system_info_visible = visible
+        self._system_info_category = category
+        scrollable = total > visible
+        text_w = max(4, fw - (1 if scrollable else 0))
+        for row in range(visible):
+            idx = self.system_info_scroll + row
+            if idx >= total:
+                break
+            text, style = lines[idx]
+            cv.put_text(
+                fx,
+                fy + row,
+                ui.clip_text(text, text_w, ellipsis=self.glyphs.ellipsis),
+                fg=style.fg,
+                bg=theme.panel,
+                bold=style.bold,
+                italic=style.italic,
+                max_width=text_w,
+            )
+        if scrollable:
+            self._scrollbar(
+                cv,
+                fx + fw - 1,
+                fy,
+                visible,
+                total=total,
+                visible=visible,
+                top=self.system_info_scroll,
+                bg=theme.panel,
+                target="system_info",
+            )
+        cv.add_hit(fx, fy, fw, fh, ("system_info_scroll",), wheel=True)
+
+    def draw_system_help(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        self._draw_system_info(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            category="help",
+            title_key="settings_cat_help",
+            subtitle_key="system_help_hint",
+        )
+
+    def draw_system_about(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        self._draw_system_info(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            category="about",
+            title_key="settings_cat_about",
+            subtitle_key="system_about_hint",
+        )
 
     def draw_system_paths(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
         theme = self.theme

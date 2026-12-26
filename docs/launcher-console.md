@@ -282,11 +282,11 @@ speculative and timeout settings; `Enter` still opens exact input.
   `QWEN4_*` when present in the state/profile) are passed via `--set` to the
   non-interactive start path.
 
-### System (Runtime & paths, Appearance & UI, Update, JIT cache)
+### System (Runtime & paths, Appearance & UI, Update, JIT cache, Help, About)
 
 Environment and maintenance tasks live in their own **System** workspace
 (`8`, or `0` to jump straight to Update), separate from model-service Settings.
-It has four panels with the same category-focus navigation as Settings:
+It has six panels with the same category-focus navigation as Settings:
 
 - **Runtime & paths**: console/launcher runtime paths and tool directories.
   - **Profile directory**, **Template directory**, **Log directory** and **JIT
@@ -345,6 +345,19 @@ It has four panels with the same category-focus navigation as Settings:
   rescans. Empty directories are ignored as bundles; deletion is restricted to
   managed cache roots. Successful launches bind the launched configuration
   automatically (see “Cache bound to last launched configuration”).
+- **Help**: the complete in-console launcher operations guide, organized into
+  ten sections covering the overview, navigation and global keys, service
+  lifecycle, models/profiles/GPU, Settings, Monitor, Chat, the System
+  workspace, instances/CLI, and files/safety/troubleshooting. Scroll with
+  `↑↓`, `PgUp`/`PgDn`, `Home`/`End`, the mouse wheel or the draggable
+  scrollbar; `←`/`Esc` returns to the category list. `?` or `F1` still opens
+  the compact quick-help overlay from any page.
+- **About**: project identity and runtime metadata read from
+  `PROJECT_RELEASE.env` and `VERSION`: project name, version/fork release,
+  author (`github.com/weicj`), repository URL, Apache License 2.0, upstream
+  vLLM version and commit, runtime image and identity, hardware target,
+  console components, documentation list, state/runtime paths, and the
+  attribution note for derivatives. Uses the same scrolling keys as Help.
 
 ### Monitor
 
@@ -515,7 +528,8 @@ directory and file browser for path/file settings, hierarchical Profiles view
 with Show all, cross-family profile switching that clears stale model-specific
 keys, scrollable launch logs with keyboard/wheel and draggable scrollbar
 support, launch cancellation with process-group cleanup, editable System paths
-with restart persistence, System → Appearance & UI preferences, single prefix-cache
+with restart persistence, System → Appearance & UI preferences, System → Help and
+About pages with scrolling, single prefix-cache
 toggle migration,
 keyboard-only flows (including block folding, message dialog navigation and
 instance switching), live monitor + concurrent chat
