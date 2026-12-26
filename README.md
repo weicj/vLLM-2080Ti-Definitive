@@ -273,7 +273,7 @@ and details from the sidebar with per-instance gateways and scoped resource usag
 System workspace for editable runtime/log/cache paths, appearance/language UI
 preferences, update and JIT cache management (delete/clear/bind/reuse by SHA),
 startup update auto-checks with release
-notes, nine color themes, and complete keyboard-only
+notes, eleven color themes (default `dark`, plus an ANSI-only `tty` palette), and complete keyboard-only
 navigation. The console launches services with live metrics enabled
 (`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in System → Appearance & UI for
 benchmark-matched runs. Use `./launcher.sh --classic` for the numbered classic

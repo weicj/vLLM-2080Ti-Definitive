@@ -25,11 +25,14 @@ Arguments after `--console` are forwarded to the console:
 `--snapshot` renders one deterministic frame and exits; it needs no TTY and is
 handy for screenshots, smoke checks and documentation. Other CLI options:
 `--root`, `--log-dir`, `--state-file`, `--profile-dir`, `--template-dir`,
-`--ui-state`, `--color auto|always|never`, `--theme` (any of `aurora`, `mint`,
-`ember`, `nord`, `tokyo`, `gruvbox`, `rose`, `ocean`, `amber`), and `--page
+`--ui-state`, `--color auto|always|never`, `--theme` (any of `dark`, `aurora`,
+`mint`, `ember`, `nord`, `tokyo`, `gruvbox`, `rose`, `ocean`, `amber`, `tty`),
+and `--page
 home|models|profiles|topology|settings|monitor|chat|system`. The legacy
 `instances`, `cache` and `update` values are still accepted as deep links
 (`cache` opens System → JIT Cache; `update` opens System → Update).
+`dark` is the default theme; `tty` uses the basic 16-color ANSI palette with
+plain SGR codes (no truecolor or 256-color escapes) for minimal terminals.
 Environment overrides: `LAUNCHER_UI_LANG=en|zh`,
 `LAUNCHER_UI_STATE=<json>`, `LAUNCHER_CONSOLE_PYTHON=<python>`,
 `LAUNCHER_CLASSIC=1`, `LAUNCHER_INSTANCE_FILE=<json>`,
@@ -52,7 +55,7 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   `1`–`8` open the workspace pages (`Home`, `Models`, `Profiles`, `GPU`,
   `Settings`, `Monitor`, `Chat`, `System`), `8` opens System, and `0` opens
   System → Update; `Tab` /
-  `Shift-Tab` switch pages; `L` switches Chinese/English; `F2` cycles all nine
+  `Shift-Tab` switch pages; `L` switches Chinese/English; `F2` cycles all eleven
   color themes (`T` does the same outside the Instances page, where `T`/`P`
   restarts the active instance); `F3`/`F4` switch the active instance from any
   page (as do the sidebar instance rows); `?` or `F1` opens help; `Ctrl+C`
@@ -498,7 +501,8 @@ bash tools/validate_profiles.sh
 ```
 
 The console test suite covers UI primitives (wide characters, parser,
-mouse/wheel/paste, text editing, colors), nine complete color themes,
+mouse/wheel/paste, text editing, colors), eleven complete color themes (including
+the default `dark` theme and the ANSI-only `tty` palette),
 state/profile/model/topology helpers, chat SSE parsing plus
 cancellation/error handling, foldable thought/code/HTML rendering, bilingual
 page snapshots, model/profile/settings/topology mouse and modal flows,

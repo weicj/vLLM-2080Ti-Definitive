@@ -29,6 +29,14 @@ from typing import Callable, Iterable, Sequence
 # ---------------------------------------------------------------------------
 
 
+ANSI16_PALETTE: tuple[str, ...] = (
+    "#000000", "#800000", "#008000", "#808000",
+    "#000080", "#800080", "#008080", "#c0c0c0",
+    "#808080", "#ff0000", "#00ff00", "#ffff00",
+    "#0000ff", "#ff00ff", "#00ffff", "#ffffff",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class Theme:
     name: str
@@ -55,9 +63,36 @@ class Theme:
     assistant_bubble: str
     thought: str
     code: str
+    ansi: bool = False
 
 
 THEMES: dict[str, Theme] = {
+    "dark": Theme(
+        name="dark",
+        bg="#0b0d10",
+        panel="#12161c",
+        panel_alt="#1a2028",
+        panel_high="#222a35",
+        edge="#334155",
+        line="#28323f",
+        ink="#f1f5f9",
+        ink_soft="#cbd5e1",
+        muted="#94a3b8",
+        faint="#64748b",
+        accent="#38bdf8",
+        accent2="#818cf8",
+        accent_text="#7dd3fc",
+        info="#67e8f9",
+        ok="#34d399",
+        ok_text="#6ee7b7",
+        warn="#fbbf24",
+        danger="#fb7185",
+        accent_tint="#172f3d",
+        user_bubble="#162a36",
+        assistant_bubble="#111820",
+        thought="#c084fc",
+        code="#7dd3fc",
+    ),
     "aurora": Theme(
         name="aurora",
         bg="#080a12",
@@ -292,13 +327,53 @@ THEMES: dict[str, Theme] = {
         thought="#fbbf24",
         code="#fcd34d",
     ),
+    "tty": Theme(
+        name="tty",
+        bg="#000000",
+        panel="#000000",
+        panel_alt="#000000",
+        panel_high="#000080",
+        edge="#00ffff",
+        line="#008080",
+        ink="#ffffff",
+        ink_soft="#c0c0c0",
+        muted="#808080",
+        faint="#808080",
+        accent="#00ffff",
+        accent2="#0000ff",
+        accent_text="#00ffff",
+        info="#00ffff",
+        ok="#00ff00",
+        ok_text="#00ff00",
+        warn="#ffff00",
+        danger="#ff0000",
+        accent_tint="#000080",
+        user_bubble="#000080",
+        assistant_bubble="#000000",
+        thought="#ff00ff",
+        code="#00ffff",
+        ansi=True,
+    ),
 }
 
-THEME_ORDER = ["aurora", "mint", "ember", "nord", "tokyo", "gruvbox", "rose", "ocean", "amber"]
+DEFAULT_THEME = "dark"
+THEME_ORDER = [
+    "dark",
+    "aurora",
+    "mint",
+    "ember",
+    "nord",
+    "tokyo",
+    "gruvbox",
+    "rose",
+    "ocean",
+    "amber",
+    "tty",
+]
 
 
 def get_theme(name: str | None) -> Theme:
-    return THEMES.get(name or "", THEMES["aurora"])
+    return THEMES.get(name or "", THEMES[DEFAULT_THEME])
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +593,17 @@ def _xterm256(rgb: tuple[int, int, int]) -> int:
     return best_index
 
 
+def _nearest_ansi16(rgb: tuple[int, int, int]) -> int:
+    r, g, b = rgb
+    return min(
+        range(len(ANSI16_PALETTE)),
+        key=lambda index: sum(
+            (channel - target) ** 2
+            for channel, target in zip((r, g, b), parse_hex(ANSI16_PALETTE[index]))
+        ),
+    )
+
+
 class StyleRenderer:
     """Convert styles to ANSI SGR sequences (truecolor / 256 / none)."""
 
@@ -525,14 +611,22 @@ class StyleRenderer:
         self,
         color_mode: str = "truecolor",
         default_bg: str | None = None,
+        *,
+        ansi: bool = False,
     ):
         self.color_mode = color_mode
         self.default_bg = default_bg
+        self.ansi = ansi
         self._cache: dict[tuple[Style, str | None], str] = {}
 
     def _color(self, color: str | None, fg: bool) -> list[str]:
         if not color or self.color_mode == "none":
             return []
+        if self.ansi:
+            index = _nearest_ansi16(parse_hex(color))
+            if index < 8:
+                return [str((30 if fg else 40) + index)]
+            return [str((90 if fg else 100) + index - 8)]
         prefix = "38" if fg else "48"
         if self.color_mode == "truecolor":
             r, g, b = parse_hex(color)

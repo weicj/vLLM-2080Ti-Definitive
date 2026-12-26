@@ -23,11 +23,13 @@ Launcher 控制台是全屏、支持鼠标的交互式 Launcher。它与经典�
 
 `--snapshot` 渲染一帧后退出，不需要 TTY，适合截图、冒烟测试和文档。其它参数包括
 `--root`、`--log-dir`、`--state-file`、`--profile-dir`、`--template-dir`、
-`--ui-state`、`--color auto|always|never`、`--theme`（`aurora`、`mint`、`ember`、
-`nord`、`tokyo`、`gruvbox`、`rose`、`ocean`、`amber`）和
+`--ui-state`、`--color auto|always|never`、`--theme`（`dark`、`aurora`、`mint`、`ember`、
+`nord`、`tokyo`、`gruvbox`、`rose`、`ocean`、`amber`、`tty`）和
 `--page home|models|profiles|topology|settings|monitor|chat|system`。旧的
 `instances`、`cache` 和 `update` 仍可作为深链使用（`cache` 打开“系统 → JIT 缓存”，
 `update` 打开“系统 → 更新”）。
+默认主题为 `dark`；`tty` 使用基础 16 色 ANSI 调色板，仅输出普通 SGR 色码（不使用
+truecolor 或 256 色转义），适合最小终端/串口控制台。
 环境变量覆盖：`LAUNCHER_UI_LANG=en|zh`、`LAUNCHER_UI_STATE=<json>`、
 `LAUNCHER_CONSOLE_PYTHON=<python>`、`LAUNCHER_CLASSIC=1`、
 `LAUNCHER_INSTANCE_FILE=<json>`、`LAUNCHER_JIT_CACHE_DIR=<dir>`、
@@ -45,7 +47,7 @@ Launcher 控制台是全屏、支持鼠标的交互式 Launcher。它与经典�
   双击普通目录进入、双击 Profile 直接应用。
 - **纯键盘流程**：鼠标能做的每个操作都有纯键盘路径。`1`–`8` 打开工作区页面（首页、模型、
   Profile、GPU、设置、监控、对话、系统），`8` 打开系统页，`0` 直接打开“系统 → 更新”；`Tab` /
-  `Shift-Tab` 切页；`L` 中英文切换；`F2` 在全部 9 套配色主题间循环（非实例页也可按
+  `Shift-Tab` 切页；`L` 中英文切换；`F2` 在全部 11 套配色主题间循环（非实例页也可按
   `T`；实例页 `T`/`P` 为重启）；`F3`/`F4` 或点击侧栏实例行在任意页面切换当前实例；`?` 或 `F1`
   打开帮助；`Ctrl+C` 随时退出；`Esc` 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏）
   或关闭弹窗；非输入状态下 `q` 退出。在对话输入框编辑时，`←`/`→` 始终用于移动文本光标。
@@ -376,7 +378,8 @@ bash tools/validate_profiles.sh
 ```
 
 控制台测试覆盖：UI 基础能力（宽字符、输入解析、鼠标/滚轮/粘贴、文本编辑、颜色）、
-9 套完整配色主题、状态/Profile/模型/拓扑辅助函数、对话 SSE 解析与取消/错误处理、
+11 套完整配色主题（含默认 `dark` 与纯 ANSI 16 色 `tty` 主题）、状态/Profile/模型/
+拓扑辅助函数、对话 SSE 解析与取消/错误处理、
 思考链/代码/HTML 折叠渲染、中英文页面快照、模型/Profile/设置/拓扑的鼠标与弹窗流程、
 模型底座识别（NemoChonk、Muse/Qwen DFlash 草稿）、模型专属设置过滤与着色、多实例创建/
 端口/切换/生命周期、JIT 缓存绑定/复用/删除/清空、

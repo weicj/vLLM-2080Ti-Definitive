@@ -330,11 +330,24 @@ class UIPrimitiveTests(unittest.TestCase):
             theme = ui.get_theme(name)
             self.assertLess(ui._xterm256(ui.parse_hex(theme.bg)), 240)
             self.assertNotIn(ui._xterm256(ui.parse_hex(theme.bg)), {59, 60})
+        # "dark" is the default theme and "tty" emits basic 16-color SGR codes.
+        self.assertEqual(ui.DEFAULT_THEME, "dark")
+        self.assertEqual(ui.THEME_ORDER[0], "dark")
+        self.assertEqual(ui.get_theme(None).name, "dark")
+        self.assertEqual(data.UiState().theme, "dark")
+        tty = ui.get_theme("tty")
+        self.assertTrue(tty.ansi)
+        ansi = ui.StyleRenderer("truecolor", tty.bg, ansi=True)
+        tty_code = ansi.code(ui.Style(fg=tty.ink, bg=tty.bg), tty.bg)
+        self.assertIn("97", tty_code)
+        self.assertIn("40", tty_code)
+        self.assertNotIn("38;", tty_code)
+        self.assertNotIn("48;", tty_code)
         self.assertFalse(ui.choose_glyphs("ascii").unicode)
         self.assertTrue(ui.choose_glyphs("utf-8").unicode)
 
     def test_extended_theme_palettes_are_complete_and_distinct(self) -> None:
-        self.assertGreaterEqual(len(ui.THEME_ORDER), 8)
+        self.assertGreaterEqual(len(ui.THEME_ORDER), 11)
         self.assertEqual(len(ui.THEME_ORDER), len(set(ui.THEME_ORDER)))
         color_fields = (
             "bg", "panel", "panel_alt", "panel_high", "edge", "line", "ink", "ink_soft",
@@ -348,12 +361,18 @@ class UIPrimitiveTests(unittest.TestCase):
             self.assertEqual(theme.name, name)
             for field in color_fields:
                 self.assertRegex(getattr(theme, field), r"^#[0-9a-fA-F]{6}$", f"{name}.{field}")
-            self.assertNotEqual(theme.bg, theme.panel)
-            self.assertNotEqual(theme.panel, theme.panel_alt)
+                if theme.ansi:
+                    self.assertIn(getattr(theme, field).lower(), ui.ANSI16_PALETTE)
+            if name == "tty":
+                self.assertTrue(theme.ansi)
+            else:
+                self.assertFalse(theme.ansi)
+                self.assertNotEqual(theme.bg, theme.panel)
+                self.assertNotEqual(theme.panel, theme.panel_alt)
             self.assertNotEqual(theme.accent, theme.accent2)
             backgrounds.add(theme.bg.lower())
         self.assertEqual(len(backgrounds), len(ui.THEME_ORDER))
-        self.assertEqual(ui.get_theme("missing").name, "aurora")
+        self.assertEqual(ui.get_theme("missing").name, "dark")
         for name in ui.THEME_ORDER:
             self.assertEqual(ui.get_theme(name).name, name)
 
@@ -1115,7 +1134,7 @@ class ConsoleAppTests(unittest.TestCase):
             template_dir=template_dir,
             ui_state_path=tmp / "ui.json",
             lang=kwargs.pop("lang", "en"),
-            theme=kwargs.pop("theme", "aurora"),
+            theme=kwargs.pop("theme", "dark"),
             color_mode="never",
             page=kwargs.pop("page", "home"),
             snapshot=True,
@@ -2612,6 +2631,7 @@ class ConsoleAppTests(unittest.TestCase):
     def test_themes_extended_and_keyboard_cycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="home")
+            self.assertEqual(app.theme_name, "dark")
             app.switch_page("system")
             app.select_system_category(app.system_categories().index("appearance"))
             fields = app.system_fields()
@@ -2625,7 +2645,10 @@ class ConsoleAppTests(unittest.TestCase):
             app.theme_name = "aurora"
             app.theme = ui.get_theme("aurora")
             app.handle_key(ui.KeyEvent("f2"))
-            self.assertEqual(app.theme_name, ui.THEME_ORDER[1])
+            self.assertEqual(
+                app.theme_name,
+                ui.THEME_ORDER[(ui.THEME_ORDER.index("aurora") + 1) % len(ui.THEME_ORDER)],
+            )
             seen = set()
             for _ in range(len(ui.THEME_ORDER) + 1):
                 seen.add(app.theme_name)
@@ -2638,6 +2661,14 @@ class ConsoleAppTests(unittest.TestCase):
                     app.page = page
                     lines = app.snapshot_lines(100, 28, "none")
                     self.assertEqual(len(lines), 28)
+            app.theme_name = "tty"
+            app.theme = ui.get_theme("tty")
+            tty_lines = "\n".join(app.snapshot_lines(100, 28, "truecolor"))
+            self.assertIn("\x1b[", tty_lines)
+            self.assertNotIn("38;2;", tty_lines)
+            self.assertNotIn("48;2;", tty_lines)
+            self.assertNotIn("38;5;", tty_lines)
+            self.assertNotIn("48;5;", tty_lines)
             # On the Instances page T restarts the active instance; F2 still
             # cycles the theme everywhere.
             app.switch_page("instances")

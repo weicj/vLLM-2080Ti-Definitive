@@ -120,7 +120,7 @@ class ConsoleApp(RenderMixin):
         if theme:
             self.ui_state.theme = theme
         self.lang = "zh" if self.ui_state.lang.startswith("zh") else "en"
-        self.theme_name = self.ui_state.theme if self.ui_state.theme in ui.THEMES else "aurora"
+        self.theme_name = self.ui_state.theme if self.ui_state.theme in ui.THEMES else ui.DEFAULT_THEME
         self.theme = ui.get_theme(self.theme_name)
         self.glyphs = ui.choose_glyphs()
 
@@ -2389,7 +2389,7 @@ class ConsoleApp(RenderMixin):
                 self.ui_state.save()
                 self.toast(self.tr("language_switched"), "ok")
             elif key == "__ui_theme__":
-                self.theme_name = value if value in ui.THEMES else "aurora"
+                self.theme_name = value if value in ui.THEMES else ui.DEFAULT_THEME
                 self.theme = ui.get_theme(self.theme_name)
                 self.ui_state.theme = self.theme_name
                 self.ui_state.save()
@@ -5616,7 +5616,7 @@ class ConsoleApp(RenderMixin):
         self.controller.snap_displays()
         self.refresh_views_snapshot()
         canvas = self.build_canvas(width, height)
-        renderer = ui.StyleRenderer(color_mode, self.theme.bg)
+        renderer = ui.StyleRenderer(color_mode, self.theme.bg, ansi=self.theme.ansi)
         lines = canvas.render(renderer, self.theme.bg)
         return lines
 
@@ -5629,7 +5629,11 @@ class ConsoleApp(RenderMixin):
             self.auto_check_update()
         self._controller_started = True
         self.controller.start()
-        renderer = ui.StyleRenderer(ui.resolve_color_mode(self.color_mode, sys.stdout), self.theme.bg)
+        renderer = ui.StyleRenderer(
+            ui.resolve_color_mode(self.color_mode, sys.stdout),
+            self.theme.bg,
+            ansi=self.theme.ansi,
+        )
         parser = ui.InputParser()
         try:
             with ui.TerminalSession() as terminal:

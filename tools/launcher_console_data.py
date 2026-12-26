@@ -2953,7 +2953,7 @@ def field_label(lang: str, spec: FieldSpec) -> str:
 @dataclass
 class UiState:
     lang: str = "en"
-    theme: str = "aurora"
+    theme: str = "dark"
     thought_lines: int = 4
     auto_match_profile: bool = True
     auto_open_chat: bool = True
@@ -2978,7 +2978,7 @@ class UiState:
         if not isinstance(data, dict):
             return state
         state.lang = "zh" if str(data.get("lang", "en")).startswith("zh") else "en"
-        state.theme = str(data.get("theme", "aurora"))
+        state.theme = str(data.get("theme", "dark"))
         try:
             state.thought_lines = max(1, min(12, int(data.get("thought_lines", 4))))
         except (TypeError, ValueError):
