@@ -3795,6 +3795,40 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("No requests yet", text)
             app.close()
 
+    def test_console_refreshes_gpu_memory_stats_for_topology_and_instances(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="topology")
+            app.snapshot = False
+            app.gpus = [
+                data.GpuInfo(12, "Tesla T10", 16384, 15700),
+                data.GpuInfo(13, "Tesla T10", 16384, 15700),
+            ]
+            app.selected_gpus = [12, 13]
+            app._gpu_stats_checked_at = 0.0
+            fresh = [
+                data.GpuInfo(12, "Tesla T10", 16384, 11649),
+                data.GpuInfo(13, "Tesla T10", 16384, 11649),
+            ]
+            with mock.patch.object(lc.data, "query_gpus", return_value=fresh) as query:
+                app.tick(0.02)
+                deadline = time.time() + 2.0
+                while time.time() < deadline and app.gpus[0].memory_used != 11649:
+                    time.sleep(0.01)
+                    app.tick(0.02)
+                self.assertGreaterEqual(query.call_count, 1)
+                self.assertEqual(app.gpus[0].memory_used, 11649)
+                self.assertEqual(app.gpus[1].memory_used, 11649)
+
+                # Other pages do not spawn redundant nvidia-smi probes.
+                app.page = "home"
+                app._gpu_stats_checked_at = 0.0
+                before = query.call_count
+                app.tick(0.02)
+                time.sleep(0.03)
+                app.tick(0.02)
+                self.assertEqual(query.call_count, before)
+            app.close()
+
     def test_monitor_slot_rows_track_concurrent_chat_streams(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="monitor")

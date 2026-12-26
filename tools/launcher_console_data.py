@@ -1966,7 +1966,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             (
                 "Models: browse folders containing config.json or .gguf files. D switches target/draft, U or Enter uses a folder, B/← goes up, H home, G models root, R recent, M manual path, C clears draft, / filters and X clears the filter.",
                 "Profiles: Enter applies the highlighted profile, A toggles folders/Show all, / filters, M shows matching profiles only, S saves the current configuration as a profile, C clears the profile and [ ] scroll the preview. Choosing a target model also updates family/quantization and auto-applies the best profile when Auto-apply matching profile is on.",
-                "GPU: click GPUs or press G to toggle; R refreshes nvidia-smi; select DP and a TP × PP layout satisfying DP × TP × PP = selected GPU count; O applies the recommended order and M edits GPU devices manually.",
+                "GPU: click GPUs or press G to toggle; the GPU workspace and Instances page refresh live nvidia-smi memory/utilisation in the background, and R forces an immediate refresh; select DP and a TP × PP layout satisfying DP × TP × PP = selected GPU count; O applies the recommended order and M edits GPU devices manually.",
             ),
         ),
         (
@@ -2067,7 +2067,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             (
                 "模型浏览器列出含 config.json 或 .gguf 的目录：D 切换目标/草稿，U 或 Enter 使用目录，B/← 上一级，H 主目录，G 模型根目录，R 最近目录，M 手动路径，C 清除草稿，/ 筛选，X 清空筛选。",
                 "Profile 浏览器：Enter 应用高亮配置，A 切换目录/显示全部，/ 筛选，M 仅匹配当前模型，S 把当前配置保存为 Profile，C 清除 Profile，[ ] 滚动预览。选中目标模型会同步家族/量化，并在开启自动匹配时应用最佳 Profile。",
-                "GPU：点击显卡或按 G 勾选，R 刷新 nvidia-smi；选择 DP 与满足 DP × TP × PP = 所选 GPU 数的 TP × PP 布局；O 采用推荐顺序，M 手动输入设备编号。",
+                "GPU：点击显卡或按 G 勾选；GPU 页面与实例页会在后台自动刷新 nvidia-smi 显存/利用率，按 R 可立即刷新；选择 DP 与满足 DP × TP × PP = 所选 GPU 数的 TP × PP 布局；O 采用推荐顺序，M 手动输入设备编号。",
             ),
         ),
         (

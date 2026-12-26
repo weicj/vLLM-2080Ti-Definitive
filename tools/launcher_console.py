@@ -294,6 +294,10 @@ class ConsoleApp(RenderMixin):
             self.system_cat = self.system_categories().index(open_alias)
         self.gpus: list[data.GpuInfo] = []
         self.selected_gpus: list[int] = []
+        self._gpu_stats_lock = threading.Lock()
+        self._gpu_stats_thread: threading.Thread | None = None
+        self._gpu_stats_result: list[data.GpuInfo] | None = None
+        self._gpu_stats_checked_at = 0.0
         self.topo_message = ""
         self.topo_recommend_summary = ""
         self.topo_gpu_focus = 0
@@ -972,6 +976,7 @@ class ConsoleApp(RenderMixin):
     def refresh_gpus(self, *, save: bool = True, initial: bool = False) -> None:
         existing = data.normalize_device_list(self.config.get("GPU_DEVICES", ""))
         found = data.query_gpus()
+        self._gpu_stats_checked_at = time.monotonic()
         if found:
             self.gpus = found
             valid_indices = {gpu.index for gpu in found}
@@ -1011,6 +1016,57 @@ class ConsoleApp(RenderMixin):
             self.selected_gpus = selected
             self.reconcile_topology(save=save)
             self.toast(self.tr("toast_gpus", count=len(self.selected_gpus)), "info")
+
+    def _apply_gpu_stats(self, found: list[data.GpuInfo]) -> None:
+        if not found:
+            return
+        fresh = {gpu.index: gpu for gpu in found}
+        merged: list[data.GpuInfo] = []
+        seen: set[int] = set()
+        for gpu in self.gpus:
+            seen.add(gpu.index)
+            merged.append(fresh.get(gpu.index, gpu))
+        for gpu in found:
+            if gpu.index not in seen:
+                merged.append(gpu)
+        merged.sort(key=lambda gpu: gpu.index)
+        self.gpus = merged
+
+    def _collect_gpu_stats(self) -> None:
+        try:
+            found = data.query_gpus()
+        except Exception:  # noqa: BLE001 - keep the console alive
+            found = []
+        with self._gpu_stats_lock:
+            self._gpu_stats_result = found
+
+    def _poll_gpu_stats(self) -> None:
+        now = time.monotonic()
+        with self._gpu_stats_lock:
+            result = self._gpu_stats_result
+            self._gpu_stats_result = None
+            worker = self._gpu_stats_thread
+            if worker is not None and not worker.is_alive():
+                self._gpu_stats_thread = None
+        if result:
+            self._apply_gpu_stats(result)
+        if self.snapshot or self.page not in {"topology", "instances"}:
+            return
+        if worker is not None and worker.is_alive():
+            return
+        if now - self._gpu_stats_checked_at < 1.5:
+            return
+        self._gpu_stats_checked_at = now
+        worker = threading.Thread(
+            target=self._collect_gpu_stats,
+            name="launcher-console-gpu-stats",
+            daemon=True,
+        )
+        with self._gpu_stats_lock:
+            if self._gpu_stats_thread is not None and self._gpu_stats_thread.is_alive():
+                return
+            self._gpu_stats_thread = worker
+        worker.start()
 
     def _topology_changed(self) -> None:
         self.config.save_state()
@@ -6428,6 +6484,7 @@ class ConsoleApp(RenderMixin):
         if self.page == "system" and self.current_system_category() == "cache" and self.t > getattr(self, "_cache_next_scan", 0.0):
             self._cache_next_scan = self.t + 2.0
             self._refresh_cache_entries(force=True)
+        self._poll_gpu_stats()
         if self.page == "instances":
             self._instance_cache_at = 0.0
         update_checking = self.update_manager.checking

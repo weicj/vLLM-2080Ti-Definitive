@@ -194,9 +194,11 @@ The **GPU** workspace selects compute GPUs and their parallel layout (DP × TP �
 PP) using the DP support merged from the DP layout work.
 
 - Toggle GPUs in the Compute GPUs list with the mouse, focus a GPU row with
-  `[` / `]` and toggle it with `G`, or edit `GPU_DEVICES` manually (`M`). `R`
-  refreshes from `nvidia-smi`. The focused GPU row is highlighted separately
-  from selected GPUs.
+  `[` / `]` and toggle it with `G`, or edit `GPU_DEVICES` manually (`M`).
+  While this workspace or the Instances page is visible, live GPU memory and
+  utilisation from `nvidia-smi` refresh in the background without blocking
+  input; `R` forces an immediate refresh. The focused GPU row is highlighted
+  separately from selected GPUs.
 - Select `DP` (valid divisors of the selected GPU count) and a matching
   `TP × PP` layout; the invariant `DP × TP × PP = selected GPUs` is enforced.
   `D` cycles DP, `P` cycles TP/PP, arrow keys cycle DP/layout too.

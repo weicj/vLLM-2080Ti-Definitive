@@ -152,8 +152,9 @@ Profile、拓扑、运行参数）。
 沿用合并进来的 DP 布局能力。
 
 - 在 Compute GPUs 列表中用鼠标勾选 GPU；键盘用 `[` / `]` 移动 GPU 焦点、`G` 切换
-  当前 GPU；或用 `M` 手动编辑 `GPU_DEVICES`；`R` 从 `nvidia-smi` 刷新。焦点行与已选
-  GPU 使用不同高亮。
+  当前 GPU；或用 `M` 手动编辑 `GPU_DEVICES`。停留在 GPU 工作区或实例页时，后台会
+  自动刷新 `nvidia-smi` 的显存与利用率且不阻塞输入；`R` 可立即强制刷新。焦点行与
+  已选 GPU 使用不同高亮。
 - 选择 `DP`（所选 GPU 数的合法因数）以及匹配的 `TP × PP` 布局，始终强制
   `DP × TP × PP = 所选 GPU 数`。`D` 切换 DP，`P` 切换 TP/PP，方向键也可切换。
 - Rank 布局卡片输出与 `launcher.sh` 的 `format_tp_rank_groups` 相同的从 0 开始的
