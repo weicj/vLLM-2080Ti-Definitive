@@ -15,7 +15,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 欢迎在 [Discord 交流群](https://discord.gg/VFqVVySdMS) 分享使用体验、提出功能请求，
 以及交流部署和运行问题。
 
-当前版本为 **v0.3.7-post3**。默认镜像基于官方 vLLM 0.34.0 镜像，使用 CUDA 13.0。[镜像版本与 digest](PROJECT_RELEASE.env)
+当前版本为 **v0.3.8**。默认镜像基于官方 vLLM 0.34.0 镜像，使用 CUDA 13.0。[镜像版本与 digest](PROJECT_RELEASE.env)
 
 0.3.x 分支起，使用 Docker 部署。需要宿主机原生构建的用户可使用 [0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
 
@@ -47,35 +47,40 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.7-post3 · 2026-12-23 · 4 × T10 · 图文**
+**v0.3.8 · 2026-12-26 · 2 × / 4 × T10 · 自动 KV**
 
-- **FP8 权重 + FP8 KV** · TP2 × PP2 支持单路 1,048,576 token 和双路 525K，TP4 提供单路 180K 档。
-- **NVFP4 权重 + NVFP4 KV** · TP2 × PP2 新增四路 1,048,576 token 和八路 500K。八路以每路 128 输入 / 8,096 输出测速，共同解码达到 **710.11 tok/s**。
+- **2 × T10 NVFP4** · 纯文本档移除 `KV_CACHE_MIB` 并使用自动 KV 分配：NVFP4 KV 支持 2 × 1M、4 × 512K 和 8 × 256K，FP8 KV 支持 1 × 1M。
+- **4 × T10 NVFP4** · 图文自动 KV 档：TP2 × PP2 支持 4 × 1M 和 8 × 512K；TP4 支持 2 × 1M、4 × 512K 和 8 × 256K。
+- **4 × T10 FP8** · TP2 × PP2 支持 1 × 1M 和 2 × 560K（图文）；TP4 支持 1 × 1M（纯文本）。自动 KV 取代原先固定的 FP8 KV 预算。
+- **INT4 与 INT8** · INT4 保留每卡 2,048/1,792 MiB KV 预算以支持 FlashInfer 暂存 prefill；INT8 Coder393 档沿用 v0.3.7-post3 的验证结果。
 
 <details>
 <summary>展开测速数据</summary>
 
-| 硬件 | 权重 | 目标 KV | 上下文 | 并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,219 / 188 | 1,145 / 191 |
-| 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 1,201 / 178 | 1,113 / 187 |
-| 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 1,185 / 359 | 1,073 / 340 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **1 × 900K** | 1 | 1,349 / 158 | 1,267 / 98 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **2 × 360K** | 2 | 1,163 / 267 | 1,101 / 148 |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | **1 × 1,048K** | 1 | 1,514 / 110 | 1,703 / 111 |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | **2 × 525K** | 2 | 1,655 / 205 | 1,709 / 195 |
-| 4 × T10 · TP4 | FP8 (W8A16) | FP8 | **1 × 180K** | 1 | 1,321 / 152 | 1,266 / 154 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | **4 × 1,048K** | 4 | 1,704 / 474 | 1,710 / 480 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | **2 × 1,048K** | 2 | 1,394 / 349 | 1,313 / 338 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | **4 × 500K** | 4 | 1,465 / 570 | 1,388 / 550 |
+| Hardware | Weights | Target KV | Input | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | NVFP4 | FP8 | text-only | **1 × 1,048,576** | 1 | 1,141 / 190 | 1,128 / 197 | — |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **2 × 1,048,576** | 2 | 1,130 / 190 | 1,111 / 195 | 415 / 370 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **4 × 512,000** | 4 | 1,134 / 190 | 1,098 / 195 | 730 / 587 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **8 × 256,000** | 8 | 1,063 / 195 | 1,083 / 196 | 835 / 800 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 900,000** | 1 | 1,257 / 174 | 1,251 / 176 | — |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,183 / 172 | 1,261 / 177 | 538 / 336 |
+| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,216 / 111 | 1,693 / 111 | — |
+| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,343 / 111 | 1,694 / 110 | 205 / 203 |
+| 4 × T10 · TP4 | FP8 (W8A16) | FP8 | text-only | **1 × 1,048,576** | 1 | 1,099 / 154 | 1,231 / 156 | — |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,271 / 196 | 1,353 / 201 | 266 / 353 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,238 / 195 | 1,365 / 203 | 479 / 575 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,283 / 195 | 1,365 / 202 | 724 / 825 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,493 / 163 | 1,715 / 166 | 397 / 505 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,462 / 166 | 1,783 / 165 | 706 / 724 |
 
-· **运行时** · 测速使用 Launcher fast 模式和解码 CUDA Graph。NVFP4 使用 Humming，FP8 权重在 SM75 上使用 Marlin W8A16，INT4 使用 Humming W4A8 和融合 RMSNorm。各档的实测版本、调度参数和数据来源见 [Muse 测速记录](docs/muse-glimmer-benchmarks.zh-CN.md)。
+· **运行时** · 测速使用 Launcher fast 模式和解码 CUDA Graph，版本为 `vllm-2080ti:0.3.8-vllm0.34.0`。NVFP4 使用 Humming W4A16/W4A4，FP8 权重在 SM75 上使用 Marlin W8A16，INT4 使用 Humming W4A8 和融合 RMSNorm。各档的实测版本、调度参数和数据来源见 [Muse 测速记录](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
-· **KV 与输入** · 所有 Muse Profile 支持图文，表格中的测速请求为纯文本。NVFP4 和 FP8 权重档使用表中标注的目标 KV。INT4 档的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
+· **KV 与输入** · 2 × T10 NVFP4/FP8 KV 档与 4 × T10 FP8 TP4 1 × 1M 为纯文本：激活视觉塔时自动 profiling 在 2 × T10 只留下 0.73 GiB KV，在 FP8 TP4 的 `profile_run` 阶段 OOM。4 × T10 NVFP4 与 FP8 TP2 × PP2 档支持图文输入。INT4 的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
 
 · **投机解码** · 每个档位使用配套的 DFlash2 草稿模型，每步最多 7 个草稿 token，草稿 KV 为 FP16。
 
-· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试按表中并发执行，完成预热后使用合成续写并关闭前缀缓存。并发档报告合计吞吐。 [双卡 Profile](profiles/2xT10/muse15-30b/README.zh-CN.md) · [四卡 Profile](profiles/4xT10/muse15-30b/README.zh-CN.md)
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。4K/128 取三次顺序测试的中位数，32K/512 为单次测试，两者都是单路；最后一列为按 profile 并发数发送 128 输入 / 8,096 输出请求时的合计 prefill / 共同 decode。测试使用合成续写并关闭前缀缓存；各档调度参数和完整口径见 [Muse 测速参考](docs/muse-glimmer-benchmarks.zh-CN.md)。 [双卡 Profile](profiles/2xT10/muse15-30b/README.zh-CN.md) · [四卡 Profile](profiles/4xT10/muse15-30b/README.zh-CN.md)
 
 **模型卡** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8)
 
@@ -300,7 +305,7 @@ Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP �
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
+PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
 NON_INTERACTIVE=1 ./launcher.sh
 ```

@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 [NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [NVFP4 DFlash2](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant) · [FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 DFlash2](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
 
-These profiles use 4 × 16 GiB T10, with text and image inputs, DFlash2/7, FP16 draft KV, and decode CUDA Graphs.
+These profiles use 4 × 16 GiB T10, DFlash2/7, FP16 draft KV, and decode CUDA Graphs. v0.3.8 removes fixed `KV_CACHE_MIB` budgets from the NVFP4 and FP8 weight profiles and uses automatic KV sizing. The NVFP4 routes and the FP8 TP2 × PP2 routes accept text and images; the FP8 TP4 1 × 1M profile is text-only because text-and-image automatic profiling OOMs in `profile_run` after loading 12.68 GiB per GPU, while text-only loads 9.52 GiB and exposes 4.18 GiB of KV cache at `GPU_UTIL=0.92`. INT8 Coder393 profiles were not changed in v0.3.8 and retain their v0.3.7-post3 KV budgets and measurements.
 
 ## INT8 W8A8
 
@@ -42,38 +42,38 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
 
 ## FP8
 
-FP8 uses Firworks W8A16 weights and Meta's BF16 DFlash2 assistant. The table lists TP2 × PP2 first, followed by TP4.
+FP8 uses Firworks W8A16 weights and Meta's BF16 DFlash2 assistant. The v0.3.8 profiles remove the fixed FP8 KV budgets; TP2 × PP2 accepts text and images, while TP4 1 × 1M is text-only.
 
-| Profile | Parallelism | Weights | Target KV | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-1x1048K-text-image.env](fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env) | TP2 × PP2 | FP8 (W8A16) | FP8 | 1 × 1,048,576 | 1,182,049 | 1,514.40 / 109.63 | 1,703.42 / 110.77 |
-| [dflash2-fp8kv-2x525K-text-image.env](fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env) | TP2 × PP2 | FP8 (W8A16) | FP8 | 2 × 525,000 | 1,077,993 | 1,654.80 / 204.71 | 1,708.87 / 194.79 |
-| [dflash2-fp8kv-1x180K-text-image.env](fp8/tp4/dflash2-fp8kv-1x180K-text-image.env) | TP4 | FP8 (W8A16) | FP8 | 1 × 180,000 | 216,826 | 1,321.38 / 152.25 | 1,266.10 / 154.33 |
+| Profile | Parallelism | Weights | Target KV | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | 1 × 1,048,576 | 1,208,337 | 1,215.95 / 111.15 | 1,693.35 / 111.44 | — |
+| [dflash2-fp8kv-2x560K-text-image.env](fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | 2 × 560,000 | 1,143,775 | 1,343.14 / 110.57 | 1,694.04 / 109.89 | 205.35 / 202.54 |
+| [dflash2-fp8kv-1x1M-text-only.env](fp8/tp4/dflash2-fp8kv-1x1M-text-only.env) | TP4 | FP8 (W8A16) | FP8 | text-only | 1 × 1,048,576 | 1,320,870 | 1,099.44 / 154.07 | 1,231.46 / 155.54 | — |
+
+The FP8 v0.3.8 runs used Superserver T10s 6–9 for TP2 × PP2 and 10–13 for TP4, Launcher fast mode, DFlash2/7 with FP16 draft KV, `FULL_DECODE_ONLY` decode CUDA Graphs, prefix caching disabled, and a 512-token prefill cap every scheduler step (the TP2 × PP2 8 × 512K route uses a 128-token cap every four steps). The 4K/128 and 32K/512 columns are single-stream; the 2 × 560K row reports aggregate prefill / shared decode for its two-stream 128/8096 lane. Both TP2 × PP2 profiles accept text and images; 4 × 1M uses `GPU_UTIL=0.92` and 8 × 512K uses `0.90` for pipeline KV and CUDA-graph headroom. The TP4 1 × 1M profile is text-only and uses `GPU_UTIL=0.92`: with the vision tower active, automatic profiling failed in `profile_run` with a Triton CUDA OOM at 12.68 GiB per GPU; text-only loads 9.52 GiB and passes startup KV admission. Startup capacities come from the engine allocation and admission check. Historical fixed-budget measurements remain in the [benchmark reference](../../../docs/muse-glimmer-benchmarks.md).
 
 ## NVFP4
 
-NVFP4 uses Meta's NVFP4 weights and matching DFlash2 assistant.
+NVFP4 uses Meta's NVFP4 weights and matching DFlash2 assistant. The v0.3.8 profiles remove `KV_CACHE_MIB` and retain text-and-image inputs.
 
 ### TP2 × PP2
 
-| Profile | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
-| --- | ---: | ---: | ---: | ---: |
-| [dflash2-nvfp4kv-4x1048K-text-image.env](nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) | 4 × 1,048,576 | 4,412,983 | 1,703.57 / 473.59 | 1,710.20 / 480.44 |
+| Profile | Input | Concurrency × context per request | Startup KV tokens | Scheduler (tokens / step) | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-nvfp4kv-4x1M-text-image.env](nvfp4/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,493.15 / 162.94 | 1,714.73 / 166.12 | 397.34 / 504.66 |
+| [dflash2-nvfp4kv-8x512K-text-image.env](nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,461.51 / 165.74 | 1,783.38 / 164.86 | 705.65 / 724.01 |
 
-The four-stream profile uses a 32/20 layer split. Its benchmark used a 256-token concurrent prefill cap every scheduler step, and all four image checks passed.
-
-| Profile | Concurrency × context per request | Startup KV tokens | 128/8,096 prefill / shared decode |
-| --- | ---: | ---: | ---: |
-| [dflash2-nvfp4kv-8x500K-text-image.env](nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) | 8 × 500,000 | 4,039,238 | ≈610 / 710.11 |
-
-The eight-stream test uses 128 input and 8,096 output tokens per request and the launcher defaults of a 128-token concurrent prefill cap every four scheduler steps. All eight image checks passed. The benchmark observed eight running requests, an empty wait queue and zero KV preemptions.
+The 4 × 1M profile uses a 32/20 layer split with a 256-token concurrent prefill cap every scheduler step. The 8 × 512K profile uses a 31/21 split and the launcher defaults of a 128-token cap every four steps. Both use text-and-image inputs; the 4 × 1M profile uses `GPU_UTIL=0.92` and the 8 × 512K profile uses `0.90` for pipeline KV and CUDA-graph headroom. The [benchmark reference](../../../docs/muse-glimmer-benchmarks.md) records the earlier fixed-budget runs.
 
 ### TP4
 
-| Profile | Parallelism | Weights | Target KV | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| [dflash2-nvfp4kv-2x1048K-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env) | TP4 | NVFP4 | NVFP4 | 2 × 1,048,576 | 2,327,459 | 1,393.65 / 349.44 | 1,312.84 / 338.14 |
-| [dflash2-nvfp4kv-4x500K-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env) | TP4 | NVFP4 | NVFP4 | 4 × 500,000 | 2,217,312 | 1,465.32 / 569.61 | 1,388.05 / 550.18 |
+| Profile | Parallelism | Weights | Target KV | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-nvfp4kv-2x1M-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 2 × 1,048,576 | 2,877,717 | 1,271.00 / 196.08 | 1,353.49 / 201.24 | 265.60 / 352.79 |
+| [dflash2-nvfp4kv-4x512K-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 4 × 512,000 | 2,715,595 | 1,238.34 / 195.01 | 1,365.32 / 202.87 | 478.54 / 574.78 |
+| [dflash2-nvfp4kv-8x256K-text-image.env](nvfp4/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | TP4 | NVFP4 | NVFP4 | text+image | 8 × 256,000 | 2,298,854 | 1,282.89 / 195.45 | 1,365.25 / 201.79 | 724.21 / 825.07 |
+
+All TP4 NVFP4 v0.3.8 runs use T10s 10–13, DFlash2/7 with FP16 draft KV, `FULL_DECODE_ONLY` decode CUDA Graphs, prefix caching disabled, text-and-image inputs, and a 512-token prefill cap every scheduler step. The 8 × 256K profile uses `GPU_UTIL=0.92` for CUDA-graph headroom; the 2 × 1M and 4 × 512K profiles use `0.94`. Startup capacities come from the engine allocation and admission check.
 
 ## Launch
 
@@ -82,17 +82,18 @@ Run `./build.sh` to build the current image, then launch from the same directory
 FP8 uses Firworks W8A16 weights and Meta's BF16 DFlash2 assistant.
 
 ```bash
-./launcher.sh --profile 4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env \
+./launcher.sh --profile 4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env \
   --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
   --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
   --long-prefill-token-threshold 512 --prefill-schedule-interval 1
 ```
 
-TP4 FP8 reference.
+TP4 FP8 reference (text-only).
 
 ```bash
-./launcher.sh --profile 4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env \
+./launcher.sh --profile 4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env \
   --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
   --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
@@ -103,28 +104,28 @@ TP4 FP8 reference.
 NVFP4 uses Meta's NVFP4 weights and matching DFlash2 assistant.
 
 ```bash
-./launcher.sh --profile 4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env \
+./launcher.sh --profile 4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-  --gpu-devices 0,1,2,3 --mode fast
+  --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1
 ```
 
-With `dflash2-nvfp4kv-4x1048K-text-image.env`, pass `--long-prefill-token-threshold 256 --prefill-schedule-interval 1` to reproduce the four-stream benchmark scheduler settings.
+With `dflash2-nvfp4kv-4x1M-text-image.env`, pass `--long-prefill-token-threshold 256 --prefill-schedule-interval 1` to reproduce the four-stream benchmark scheduler settings.
 
 TP4 NVFP4 references.
 
 ```bash
-./launcher.sh --profile 4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env \
+./launcher.sh --profile 4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast --set DISABLE_PREFIX_CACHING=1
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
 ```
 
-Disk KV caching (`KV_DISK_CACHE_DIR`) is rejected for Muse-Glimmer text and
-image routes on vLLM 0.34.0 because the OffloadingConnector `kv_both` role
-inflates the multimodal encoder budget and causes startup OOM.
-See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324).
+Disk KV caching (`KV_DISK_CACHE_DIR`) is rejected for Muse-Glimmer text and image routes on vLLM 0.34.0 because the OffloadingConnector `kv_both` role inflates the multimodal encoder budget and causes startup OOM. See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324).
 
-TP4 NVFP4 results are from post1. FP8 and TP2 × PP2 NVFP4 results use a post2-based image with the KV capture fix. The TP2 × PP2 image also includes the Muse pipeline patch. The FP8 KV budgets per GPU are 768 MiB for TP4, 2,400 MiB for TP2 × PP2 single-stream, and 2,272 MiB for TP2 × PP2 dual-stream. Throughput tests use synthetic text continuation with prefix caching disabled. All listed input and output lengths are per request, and throughput is aggregate tok/s. Startup KV capacity comes from the engine allocation and admission check.
+The v0.3.8 FP8 and NVFP4 tables use `vllm-2080ti:0.3.8-vllm0.34.0` on Superserver T10s with Launcher fast mode, prefix caching disabled, synthetic continuation, and the launcher-standard lanes: three sequential 4K/128 runs (median), one 32K/512 run, and one full-concurrency 128/8096 run at the profile concurrency. The 4K/128 and 32K/512 columns are single-stream; the last column is aggregate prefill / shared decode. The 4 × 1M TP2 × PP2 row uses `256 / 1`; the 8 × 512K TP2 × PP2 row uses `128 / 4`; the other FP8/NVFP4 rows use `512 / 1`. All rows are text-and-image except FP8 TP4 1 × 1M, which is text-only as noted above. INT8 Coder393 profiles remain unchanged from v0.3.7-post3.
 
 [Benchmark method and historical results](../../../docs/muse-glimmer-benchmarks.md)

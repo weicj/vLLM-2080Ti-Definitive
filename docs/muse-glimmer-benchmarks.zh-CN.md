@@ -2,7 +2,34 @@
 
 [English](muse-glimmer-benchmarks.md) · [2 × T10](../profiles/2xT10/muse15-30b/README.zh-CN.md) · [4 × T10](../profiles/4xT10/muse15-30b/README.zh-CN.md)
 
-当前配置与吞吐见模型指南。本文记录测试口径，并保留 v0.3.7 和早期 post1 的实测结果。
+当前配置与吞吐见模型指南。本文记录测试口径、v0.3.8 自动 KV 实测，并保留 v0.3.7 和早期 post1 的实测结果。
+
+## v0.3.8 自动 KV 档实测
+
+v0.3.8 移除 Muse-Glimmer NVFP4 和 FP8 权重 profile 的固定 `KV_CACHE_MIB` 预算，让 vLLM 根据可用显存分配每张卡的 KV 池。以下数据使用 v0.3.8 镜像（`vllm-2080ti:0.3.8-vllm0.34.0`，vLLM 0.34.0，CUDA 13.0，FlashInfer 0.7.3），在 Superserver 的 Tesla T10 上测得：2 × T10 TP2 使用 8、9 号卡，4 × T10 TP2 × PP2 使用 6–9 号卡，4 × T10 TP4 使用 10–13 号卡。测试使用 fast 模式、配套 DFlash2/7 草稿和 FP16 草稿 KV、解码 CUDA Graph、表中目标 KV 精度，关闭前缀缓存，并使用 ` 1 2 3 4` 合成续写。Launcher 标准测试流程为：预热一次 4K/128，随后连续三次 4K/128（取中位数）、一次 32K/512；当 profile 允许一路以上并发时，再按 profile 并发数发送一次 128/8096（统计 prefill 与共同 decode）。Prefill 为输入 token 总数除以所有请求收到首个 token 的时间；共同 decode 在重叠区间两端各裁去 10%，每端最多 250 ms。所有正式采样均通过 token 数与重复续写校验。除特别注明外，调度参数为 512-token prefill 上限和 1 步间隔（`512 / 1`）；TP2 × PP2 NVFP4 4 × 1M 使用 `256 / 1`，8 × 512K 使用 Launcher 默认的 `128 / 4`。
+
+表中区分两种输入模式：在 16 GiB 卡上，激活视觉塔时自动显存 profiling 余量很小。2 × T10 的图文模式每卡加载 12.09 GiB，自动 profiling 只留下 0.73 GiB KV（2 × 260K 时为 320,016 token；2 × 1M 启动被拒绝）。设置 `MESSAGE_TYPE=text-only` 后，未激活的视觉塔权重会被跳过，模型加载为 8.75 GiB，可用 KV 提升到 4.66–4.87 GiB，从而容纳 NVFP4 KV 的 2 × 1M、4 × 512K、8 × 256K 以及 FP8 KV 的 1 × 1M。因此表中 2 × T10 路线均为纯文本。4 × T10 FP8 TP4 在图文模式下每卡加载 12.68 GiB，自动 profiling 在 `profile_run` 阶段 Triton CUDA OOM；纯文本 profile 加载 9.52 GiB 并通过 1 × 1M。4 × T10 NVFP4 路线和 4 × T10 FP8 TP2 × PP2 路线保留图文输入。自动 KV 分配在 TP2 × PP2 流水线上可能超过其报告的 fit（每级 0.15–0.49 GiB），8 路 profile 还需要为 CUDA Graph 捕获留出额外空间。因此所有 TP2 × PP2 自动 KV profile 使用 `GPU_UTIL=0.92`，其中 8 × 512K 使用 `0.90`；2 × T10 与 4 × T10 TP4 的 8 × 256K 档以及纯文本 FP8 TP4 1 × 1M 档也使用 `0.92`。其余自动 KV 档使用 `0.94`。
+
+INT4 profile 保留每卡 2,048 MiB 和 1,792 MiB 的固定 KV 预算，因为符合条件的 prefill 批次需要把 KV 页暂存给 FlashInfer；取消预算会关闭这条暂存路径。下表中的 v0.3.8 数据同时验证了已合入的 INT4 MMA 解码路径。INT8 Coder393 profile 未作修改，沿用 v0.3.7-post3 的验证结果。
+
+| Route | Profile | Weights / target KV | Input | Context × concurrency | Startup KV tokens | Sched | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 · TP2 | [dflash2-fp8kv-1x1M-text-only.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env) | NVFP4 / FP8 | text-only | 1 × 1,048,576 | 1,501,186 | 512 / 1 | 1,141.27 / 189.69 | 1,128.43 / 196.60 | — |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-2x1M-text-only.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env) | NVFP4 / NVFP4 | text-only | 2 × 1,048,576 | 2,411,480 | 512 / 1 | 1,130.17 / 189.91 | 1,110.86 / 194.65 | 414.92 / 369.97 |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-4x512K-text-only.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only.env) | NVFP4 / NVFP4 | text-only | 4 × 512,000 | 2,281,597 | 512 / 1 | 1,134.12 / 189.54 | 1,098.23 / 194.92 | 729.58 / 586.91 |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-8x256K-text-only.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env) | NVFP4 / NVFP4 | text-only | 8 × 256,000 | 2,162,067 | 512 / 1 | 1,063.12 / 194.82 | 1,082.62 / 195.97 | 834.83 / 800.38 |
+| 2 × T10 · TP2 | [dflash2-int4kv-1x900K-text-image.env](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 1 × 900,000 | 965,414 | 512 / 1 | 1,256.97 / 174.38 | 1,250.90 / 176.19 | — |
+| 2 × T10 · TP2 | [dflash2-int4kv-2x360K-text-image.env](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 2 × 360,000 | 769,909 | 512 / 1 | 1,183.24 / 171.66 | 1,261.23 / 177.12 | 537.62 / 336.10 |
+| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-1x1M-text-image.env](../profiles/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 (W8A16) / FP8 | text+image | 1 × 1,048,576 | 1,208,337 | 512 / 1 | 1,215.95 / 111.15 | 1,693.35 / 111.44 | — |
+| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x560K-text-image.env](../profiles/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 (W8A16) / FP8 | text+image | 2 × 560,000 | 1,143,775 | 512 / 1 | 1,343.14 / 110.57 | 1,694.04 / 109.89 | 205.35 / 202.54 |
+| 4 × T10 · TP4 | [dflash2-fp8kv-1x1M-text-only.env](../profiles/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env) | FP8 (W8A16) / FP8 | text-only | 1 × 1,048,576 | 1,320,870 | 512 / 1 | 1,099.44 / 154.07 | 1,231.46 / 155.54 | — |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-2x1M-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 2 × 1,048,576 | 2,877,717 | 512 / 1 | 1,271.00 / 196.08 | 1,353.49 / 201.24 | 265.60 / 352.79 |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-4x512K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 512,000 | 2,715,595 | 512 / 1 | 1,238.34 / 195.01 | 1,365.32 / 202.87 | 478.54 / 574.78 |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-8x256K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 256,000 | 2,298,854 | 512 / 1 | 1,282.89 / 195.45 | 1,365.25 / 201.79 | 724.21 / 825.07 |
+| 4 × T10 · TP2 × PP2 | [dflash2-nvfp4kv-4x1M-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,493.15 / 162.94 | 1,714.73 / 166.12 | 397.34 / 504.66 |
+| 4 × T10 · TP2 × PP2 | [dflash2-nvfp4kv-8x512K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,461.51 / 165.74 | 1,783.38 / 164.86 | 705.65 / 724.01 |
+
+下方历史表格保留当时的 profile 版本和实测结果；已移除的 profile 文件可通过 v0.3.7-post3 标签链接查看。
 
 ## Post1 测试口径
 
@@ -24,9 +51,9 @@
 
 | Profile | Prefill token 预算 | 启动 KV token | 并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 1 × 600,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
-| [NVFP4 KV · 2 × 260,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
-| [FP8 KV · 1 × 320,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| [NVFP4 KV · 1 × 600,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
+| [NVFP4 KV · 2 × 260,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
+| [FP8 KV · 1 × 320,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
 
 测速关闭前缀缓存，使用独立前缀和合成续写，单位为 tok/s。单路 4K/128 取三次中位数，32K/512 取一次长测。并发档取三次中位数。并发 prefill 统计所有请求收到首个 token 前的总输入吞吐，并发 decode 统计共同解码区间的总输出吞吐。区间两端各裁去 10%，每端最多 250 ms。所有正式测速请求都生成了预期 token 序列，此负载的草稿 token 接受率为 100%。
 
@@ -120,10 +147,10 @@ decode 都包含思考 token。Python 三轮都达到输出上限，散文三轮
 
 ### 启动示例
 
-在仓库根目录执行 `./build.sh` 构建包含 post1 Muse 解码优化的默认镜像。示例关闭前缀缓存并开启统计日志，以复现测速配置。选择 profile，配置本地路径和 GPU 编号，检查后去掉 `--print-config` 启动。
+在仓库根目录执行 `./build.sh` 构建包含 post1 Muse 解码优化的默认镜像。示例使用当前 FP8 KV profile，并关闭前缀缓存、开启统计日志以复现测速配置；post1 表格使用的 320K profile 链接在 v0.3.7-post3 标签下。选择 profile，配置本地路径和 GPU 编号，检查后去掉 `--print-config` 启动。
 
 ```bash
-./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
+./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast \
@@ -156,8 +183,8 @@ TP4 两档均支持图文输入、NVFP4 KV、DFlash2/7、FP16 草稿 KV 和解�
 
 | Profile | 上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
-| [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
+| [NVFP4 KV · 2 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
+| [NVFP4 KV · 4 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
 
 ### TP2 × PP2
 
@@ -172,7 +199,7 @@ TP4 两档均支持图文输入、NVFP4 KV、DFlash2/7、FP16 草稿 KV 和解�
 
 镜像基于 post2 的 vLLM 0.34.0 和 CUDA 13.0，使用 fast 模式、`FULL_DECODE_ONLY` CUDA Graph 和 FP16 草稿 KV，关闭前缀缓存。批预算为 2,048 token，每个调度步最多安排 512 个并发预填充 token。测速使用合成续写，单位为 tok/s，每种长度取预热后三轮的中位数。并发数据为合计吞吐，解码只统计各路共同解码的窗口。
 
-正式的 [4 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) 和 [8 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) 均使用 Superserver 的 6–9 号 T10、1,024-token 批预算和相同的 post2 构建镜像。四路档每步调度，预填充上限为 256 token，三轮测试均形成四路共同解码窗口且续写 token 全部匹配。八路档使用 Launcher 默认的 128-token 上限和 4 步间隔，单次并发测试的共同解码持续 90.859 秒，端到端合计输出吞吐 697.42 tok/s。该档预填充吞吐按 8 × 128 输入 token 除以最后一路首 token 的到达时间估算。两档均通过各自并发数的图像检查，无 KV 抢占。上下文容量来自 KV 池及启动准入检查。
+正式的 [4 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) 和 [8 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) 均使用 Superserver 的 6–9 号 T10、1,024-token 批预算和相同的 post2 构建镜像。四路档每步调度，预填充上限为 256 token，三轮测试均形成四路共同解码窗口且续写 token 全部匹配。八路档使用 Launcher 默认的 128-token 上限和 4 步间隔，单次并发测试的共同解码持续 90.859 秒，端到端合计输出吞吐 697.42 tok/s。该档预填充吞吐按 8 × 128 输入 token 除以最后一路首 token 的到达时间估算。两档均通过各自并发数的图像检查，无 KV 抢占。上下文容量来自 KV 池及启动准入检查。
 
 | 层数 | KV MiB/GPU | 调度（token / 步） | KV tokens | Input / output | Prefill / shared decode (tok/s) |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -1580,16 +1580,60 @@ resolve_profile_file() {
     "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image)
       renamed="${file%/*}/dflash2-int4kv-2x360K-text-image.env"
       ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-only.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image|\
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image)
+      renamed="${file%/*}/dflash2-nvfp4kv-2x1M-text-only.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-only.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image|\
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image)
+      renamed="${file%/*}/dflash2-nvfp4kv-2x1M-text-only.env"
+      ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/*/dflash7-*)
       renamed="${file%/*}/dflash2-${file##*/dflash7-}"
       ;;
     */4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image)
-      renamed="${file%/*}/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env"
+      renamed="${file%/*}/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
       ;;
     */4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image)
-      renamed="${file%/*}/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
+      renamed="${file%/*}/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
       ;;
-    */4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image|*/4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-*)
+    */4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image)
+      renamed="${file%/*}/tp4/dflash2-fp8kv-1x1M-text-only.env"
+      ;;
+    */4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-image.env"
+      ;;
+    */4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-2x560K-text-image.env"
+      ;;
+    */4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-only.env"
+      ;;
+    */4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image)
+      renamed="${file%/*}/tp4/dflash2-nvfp4kv-2x1M-text-image.env"
+      ;;
+    */4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image)
+      renamed="${file%/*}/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
+      ;;
+    */4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image)
+      renamed="${file%/*}/dflash2-nvfp4kv-2x1M-text-image.env"
+      ;;
+    */4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image)
+      renamed="${file%/*}/dflash2-nvfp4kv-4x512K-text-image.env"
+      ;;
+    */4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image)
+      renamed="${file%/*}/dflash2-nvfp4kv-4x1M-text-image.env"
+      ;;
+    */4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image)
+      renamed="${file%/*}/dflash2-nvfp4kv-8x512K-text-image.env"
+      ;;
+    */4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-*)
       renamed="${file%/*}/tp4/${file##*/}"
       ;;
     "$PROFILE_DIR"/2x2080Ti/qwen27b/*|"$PROFILE_DIR"/2xT10/qwen27b/*|"$PROFILE_DIR"/4xT10/qwen27b/*)

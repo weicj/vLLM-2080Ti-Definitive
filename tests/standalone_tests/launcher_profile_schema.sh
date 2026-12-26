@@ -563,11 +563,17 @@ done
   assert_eq "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse INT4 profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env" \
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env" \
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 KV profile name'
+  PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env" \
+    "$(resolve_profile_file)" 'Archived Muse NVFP4 FP8 KV profile name'
+  PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env" \
+    "$(resolve_profile_file)" 'Archived Muse NVFP4 KV profile name'
 )
 
 (
@@ -585,7 +591,7 @@ done
   MODEL_DIR=$model_dir
   GPU_DEVICES=10,11,12,13
   MODE=fast
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
   prepare_runtime_defaults
   assert_eq 2 "$TP_SIZE" "Muse pipeline tensor parallelism"
   assert_eq 2 "$PP_SIZE" "Muse pipeline stage count"
@@ -597,27 +603,29 @@ done
   grep -Fxq 'VLLM_PP_LAYER_PARTITION=29,23' <<<"$opts"
 
   DISABLE_PREFIX_CACHING=1
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
   prepare_runtime_defaults
   assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline keeps global Prefix Cache off when switching profiles"
-  assert_eq 525000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
+  assert_eq 560000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
   assert_eq 2 "$MAX_NUM_SEQS" "Muse pipeline dual-stream concurrency"
+  assert_eq "" "${KV_CACHE_MIB:-}" "Muse pipeline uses automatic KV memory"
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env"
   assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
   assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "Muse pipeline partition does not carry over"
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   prepare_runtime_defaults
   assert_eq 4 "$TP_SIZE" "Muse TP4 tensor parallelism"
   assert_eq 1 "${PP_SIZE:-1}" "Muse TP4 pipeline stage count"
-  assert_eq 180000 "$MAX_MODEL_LEN" "Muse TP4 context"
+  assert_eq 1048576 "$MAX_MODEL_LEN" "Muse TP4 context"
   assert_eq enabled "$(current_prefix_cache_label)" "Muse TP4 prefix cache default"
+  assert_eq "" "${KV_CACHE_MIB:-}" "Muse TP4 uses automatic KV memory"
 )
 
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  PROFILE=4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env
+  PROFILE=4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
   PROFILE_FILE="$PROFILE_DIR/$PROFILE"
   apply_profile_overrides "$PROFILE_FILE"
   select_model_path() {
@@ -641,7 +649,7 @@ done
 )
 
 (
-  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env"
   TP_SIZE=2
   PP_SIZE=1
   for KV_CACHE_DTYPE in fp8 nvfp4; do
@@ -665,7 +673,7 @@ done
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 1024
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
   TP_SIZE=4
   select_model_runtime_image
   assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" 'Muse TP4 standard image'
@@ -677,16 +685,16 @@ done
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env"
   TP_SIZE=2
   PP_SIZE=2
   muse_runtime_options
   opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
   grep -Fxq 'VLLM_MUSE_NVFP4_FLASHINFER=1' <<<"$opts"
   grep -Fxq 'VLLM_PP_LAYER_PARTITION=31,21' <<<"$opts"
-  assert_eq 500000 "$MAX_MODEL_LEN" "Muse NVFP4 pipeline context"
+  assert_eq 512000 "$MAX_MODEL_LEN" "Muse NVFP4 pipeline context"
   assert_eq 8 "$MAX_NUM_SEQS" "Muse NVFP4 pipeline concurrency"
-  assert_eq 8544 "$KV_CACHE_MIB" "Muse NVFP4 pipeline KV budget"
+  assert_eq "" "${KV_CACHE_MIB:-}" "Muse NVFP4 pipeline uses automatic KV memory"
   assert_eq 1024 "$MAX_BATCHED_TOKENS" "Muse NVFP4 pipeline batch budget"
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")

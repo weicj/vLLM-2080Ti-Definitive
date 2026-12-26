@@ -2,7 +2,34 @@
 
 [简体中文](muse-glimmer-benchmarks.zh-CN.md) · [2 × T10](../profiles/2xT10/muse15-30b/README.md) · [4 × T10](../profiles/4xT10/muse15-30b/README.md)
 
-The model guides list the current presets and throughput. This reference documents the test method and preserves the v0.3.7 and early post1 results.
+The model guides list the current presets and throughput. This reference documents the test method and the v0.3.8 automatic-KV measurements, and preserves the v0.3.7 and early post1 results.
+
+## v0.3.8 automatic-KV profiles
+
+v0.3.8 removes the fixed `KV_CACHE_MIB` budgets from Muse-Glimmer NVFP4 and FP8 weight profiles and lets vLLM allocate each GPU KV cache from available memory. The measurements below use the v0.3.8 image (`vllm-2080ti:0.3.8-vllm0.34.0`, vLLM 0.34.0, CUDA 13.0, FlashInfer 0.7.3) on Superserver Tesla T10s: 2 × T10 TP2 used GPUs 8 and 9, 4 × T10 TP2 × PP2 used GPUs 6–9, and 4 × T10 TP4 used GPUs 10–13. Runs used fast mode, the matching DFlash2/7 assistant with FP16 draft KV, decode CUDA Graphs, the target KV precision listed, prefix caching disabled, and synthetic continuation of ` 1 2 3 4`. The launcher-standard benchmark ran one warm-up 4K/128 request, three sequential 4K/128 requests (median reported), one 32K/512 request, and, when the profile allows more than one stream, one 128/8096 request at the profile concurrency (prefill and shared decode reported). Prefill divides total input tokens by the time to the last first-token response; shared decode trims 10% from each end of the overlapping interval, up to 250 ms per end. Every recorded request passed the token-count and repeated-continuation checks. Scheduler settings are the 512-token prefill cap and one-step interval (`512 / 1`) unless noted; the TP2 × PP2 NVFP4 4 × 1M benchmark used `256 / 1`, and the 8 × 512K benchmark used the launcher defaults `128 / 4`.
+
+Two input modes are listed because automatic profiling with the vision tower active is tight on 16 GiB cards. On 2 × T10, the text-and-image model loaded 12.09 GiB per GPU and automatic profiling left only 0.73 GiB of KV cache (320,016 tokens at 2 × 260K; startup rejected 2 × 1M). With `MESSAGE_TYPE=text-only`, the inactive vision tower is skipped, model loading is 8.75 GiB, and available KV rises to 4.66–4.87 GiB, which admits 2 × 1M, 4 × 512K and 8 × 256K with NVFP4 KV and 1 × 1M with FP8 KV. The 2 × T10 routes in this table are therefore text-only. On 4 × T10 FP8 TP4, text-and-image automatic profiling failed in `profile_run` with a Triton CUDA OOM after loading 12.68 GiB per GPU; the text-only profile loads 9.52 GiB and admits 1 × 1M. The 4 × T10 NVFP4 routes and the 4 × T10 FP8 TP2 × PP2 routes keep text-and-image inputs. Automatic KV allocation can overshoot its reported fit on the TP2 × PP2 pipeline (0.15–0.49 GiB per stage), and 8-stream profiles need extra CUDA-graph headroom. All TP2 × PP2 automatic-KV profiles therefore use `GPU_UTIL=0.92`, except the 8 × 512K profile which uses `0.90`; the 2 × T10 and 4 × T10 TP4 8 × 256K profiles and the text-only FP8 TP4 1 × 1M profile also use `0.92`. The remaining automatic-KV profiles use `0.94`.
+
+INT4 profiles keep their fixed 2,048 MiB and 1,792 MiB KV budgets because eligible prefill batches stage KV pages for FlashInfer; removing the budget would disable that staged path. Their v0.3.8 measurements below validate the merged INT4 MMA decode path. INT8 Coder393 profiles were not changed from the v0.3.7-post3 validation.
+
+| Route | Profile | Weights / target KV | Input | Context × concurrency | Startup KV tokens | Sched | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 · TP2 | [dflash2-fp8kv-1x1M-text-only.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env) | NVFP4 / FP8 | text-only | 1 × 1,048,576 | 1,501,186 | 512 / 1 | 1,141.27 / 189.69 | 1,128.43 / 196.60 | — |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-2x1M-text-only.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env) | NVFP4 / NVFP4 | text-only | 2 × 1,048,576 | 2,411,480 | 512 / 1 | 1,130.17 / 189.91 | 1,110.86 / 194.65 | 414.92 / 369.97 |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-4x512K-text-only.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only.env) | NVFP4 / NVFP4 | text-only | 4 × 512,000 | 2,281,597 | 512 / 1 | 1,134.12 / 189.54 | 1,098.23 / 194.92 | 729.58 / 586.91 |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-8x256K-text-only.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env) | NVFP4 / NVFP4 | text-only | 8 × 256,000 | 2,162,067 | 512 / 1 | 1,063.12 / 194.82 | 1,082.62 / 195.97 | 834.83 / 800.38 |
+| 2 × T10 · TP2 | [dflash2-int4kv-1x900K-text-image.env](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 1 × 900,000 | 965,414 | 512 / 1 | 1,256.97 / 174.38 | 1,250.90 / 176.19 | — |
+| 2 × T10 · TP2 | [dflash2-int4kv-2x360K-text-image.env](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 2 × 360,000 | 769,909 | 512 / 1 | 1,183.24 / 171.66 | 1,261.23 / 177.12 | 537.62 / 336.10 |
+| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-1x1M-text-image.env](../profiles/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 (W8A16) / FP8 | text+image | 1 × 1,048,576 | 1,208,337 | 512 / 1 | 1,215.95 / 111.15 | 1,693.35 / 111.44 | — |
+| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x560K-text-image.env](../profiles/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 (W8A16) / FP8 | text+image | 2 × 560,000 | 1,143,775 | 512 / 1 | 1,343.14 / 110.57 | 1,694.04 / 109.89 | 205.35 / 202.54 |
+| 4 × T10 · TP4 | [dflash2-fp8kv-1x1M-text-only.env](../profiles/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env) | FP8 (W8A16) / FP8 | text-only | 1 × 1,048,576 | 1,320,870 | 512 / 1 | 1,099.44 / 154.07 | 1,231.46 / 155.54 | — |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-2x1M-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 2 × 1,048,576 | 2,877,717 | 512 / 1 | 1,271.00 / 196.08 | 1,353.49 / 201.24 | 265.60 / 352.79 |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-4x512K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 512,000 | 2,715,595 | 512 / 1 | 1,238.34 / 195.01 | 1,365.32 / 202.87 | 478.54 / 574.78 |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-8x256K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 256,000 | 2,298,854 | 512 / 1 | 1,282.89 / 195.45 | 1,365.25 / 201.79 | 724.21 / 825.07 |
+| 4 × T10 · TP2 × PP2 | [dflash2-nvfp4kv-4x1M-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,493.15 / 162.94 | 1,714.73 / 166.12 | 397.34 / 504.66 |
+| 4 × T10 · TP2 × PP2 | [dflash2-nvfp4kv-8x512K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,461.51 / 165.74 | 1,783.38 / 164.86 | 705.65 / 724.01 |
+
+The historical tables below retain their original profile revisions and measurements; superseded profile files are linked from the v0.3.7-post3 tag.
 
 ## Post1 benchmark method
 
@@ -24,9 +51,9 @@ The KV budget is 1,408 MiB per GPU. The context limit includes input and generat
 
 | Profile | Prefill token budget | Startup KV tokens | Benchmark concurrency | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 1 × 600,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
-| [NVFP4 KV · 2 × 260,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
-| [FP8 KV · 1 × 320,000](../profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| [NVFP4 KV · 1 × 600,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
+| [NVFP4 KV · 2 × 260,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
+| [FP8 KV · 1 × 320,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
 
 Throughput is in tok/s with prefix caching disabled and distinct synthetic continuation prompts. Single-stream 4K/128 is the median of three measurements and 32K/512 uses one measured run. Concurrent results use a three-run median. Concurrent prefill measures total input tokens through the last first-token response. Concurrent decode measures output in the shared decode window, trimmed by 10% on either side up to 250 ms per side. All measured requests produced the expected token sequence and accepted every draft token on this workload.
 
@@ -136,10 +163,10 @@ TP2 NVFP4 KV 600K and 2 × 260K, and TP4 NVFP4 KV 2 × 1,048K and 4 × 500K.
 
 ### Launch example
 
-Run `./build.sh` at the repository root to build the post1 Muse decode kernels. The launch example disables prefix caching and enables stats logging to match the benchmark. Set the profile, local paths and GPU indices, then remove `--print-config` to start the service.
+Run `./build.sh` at the repository root to build the post1 Muse decode kernels. The launch example uses the current FP8 KV profile and disables prefix caching and enables stats logging to match the benchmark. The 320K profile used for the post1 table is linked from the v0.3.7-post3 tag. Set the profile, local paths and GPU indices, then remove `--print-config` to start the service.
 
 ```bash
-./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
+./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast \
@@ -172,8 +199,8 @@ The TP4 profiles support text and image inputs, NVFP4 KV, DFlash2/7, FP16 draft 
 
 | Profile | Context | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 2 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
-| [NVFP4 KV · 4 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
+| [NVFP4 KV · 2 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
+| [NVFP4 KV · 4 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
 
 ### TP2 × PP2
 
@@ -188,7 +215,7 @@ The pipeline used Meta's NVFP4 target and NVFP4 DFlash2/7 assistant, Humming lin
 
 The post2-based image used vLLM 0.34.0, CUDA 13.0, fast mode, `FULL_DECODE_ONLY` CUDA Graphs and FP16 draft KV. Prefix caching was off. The batch budget was 2,048 tokens, with a 512-token concurrent prefill cap every scheduler step. Throughput is the median of three warmed synthetic continuation runs in tok/s. Concurrent throughput is aggregate, with decode measured during the shared decode window.
 
-The shipped [4 × 1,048,576](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) and [8 × 500,000](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) profiles used Superserver T10s 6–9, a 1,024-token batch budget and the same post2-based image. The four-stream benchmark used a 256-token cap every scheduler step. All three runs per workload had a shared decode window and matching continuation tokens. The eight-stream profile used the launcher defaults of 128 tokens every four steps. One concurrent run had a shared decode window of 90.859 s and end-to-end completion throughput of 697.42 tok/s. Its prefill rate is estimated from 8 × 128 input tokens divided by the last request’s first-token offset. Both profiles passed image checks at their configured concurrency with zero KV preemptions. Context capacity comes from the allocated KV pool and startup admission check.
+The shipped [4 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) and [8 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) profiles used Superserver T10s 6–9, a 1,024-token batch budget and the same post2-based image. The four-stream benchmark used a 256-token cap every scheduler step. All three runs per workload had a shared decode window and matching continuation tokens. The eight-stream profile used the launcher defaults of 128 tokens every four steps. One concurrent run had a shared decode window of 90.859 s and end-to-end completion throughput of 697.42 tok/s. Its prefill rate is estimated from 8 × 128 input tokens divided by the last request’s first-token offset. Both profiles passed image checks at their configured concurrency with zero KV preemptions. Context capacity comes from the allocated KV pool and startup admission check.
 
 | Layer split | KV MiB/GPU | Schedule (tokens / steps) | KV tokens | Input / output | Prefill / shared decode (tok/s) |
 | --- | ---: | ---: | ---: | ---: | ---: |

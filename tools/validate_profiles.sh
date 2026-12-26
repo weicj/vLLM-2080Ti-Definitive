@@ -56,18 +56,20 @@ errors=0
 expected_profiles=(
   2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env
   2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env
-  2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env
-  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env
-  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env
-  4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env
-  4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env
-  4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env
+  2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env
+  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env
+  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only.env
+  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env
+  4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env
+  4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
+  4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
   4xT10/muse15-30b/int8/tp4/dflash2-fp8kv-1x262K-text-image.env
   4xT10/muse15-30b/int8/tp2pp2/dflash2-fp8kv-2x425K-text-image.env
-  4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env
-  4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env
-  4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env
-  4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env
+  4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env
+  4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env
+  4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-8x256K-text-image.env
+  4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env
+  4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
   experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env
@@ -502,13 +504,24 @@ done < <(find "$PROFILE_DIR" -type f -name '*.env' -print0 | sort -z)
 
 if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
   legacy_aliases=(
-    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env"
-    "4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env"
-    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env"
-    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
-    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env"
-    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env"
+    "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env"
+    "4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
+    "4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+    "4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env"
+    "4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
+    "4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env|4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env"
+    "4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env|4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env"
+    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env"
+    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
   )
   for mapping in "${legacy_aliases[@]}"; do
     legacy=${mapping%%|*}

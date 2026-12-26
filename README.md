@@ -16,7 +16,7 @@ based on upstream vLLM. Retain both the upstream license and attribution to
 For usage feedback, feature requests, and community discussion, join the
 [Discord community](https://discord.gg/VFqVVySdMS).
 
-Current version **v0.3.7-post3**. The default image is based on the official vLLM 0.34.0 image with CUDA 13.0. [Image versions and digests](PROJECT_RELEASE.env)
+Current version **v0.3.8**. The default image is based on the official vLLM 0.34.0 image with CUDA 13.0. [Image versions and digests](PROJECT_RELEASE.env)
 
 Starting with 0.3.x, deployments use Docker. Native builds are available in the [0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
 
@@ -51,35 +51,40 @@ per GPU and the number of cards.
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.7-post3 · 2026-12-23 · 4 × T10 · Text and images**
+**v0.3.8 · 2026-12-26 · 2 × / 4 × T10 · Automatic KV**
 
-- **FP8 weights + FP8 KV** · TP2 × PP2 adds 1 × 1,048,576 and 2 × 525K profiles. TP4 adds 1 × 180K.
-- **NVFP4 weights + NVFP4 KV** · TP2 × PP2 adds 4 × 1,048,576 and 8 × 500K. The eight-stream profile reached **710.11 tok/s** during shared decode at 128 input and 8,096 output tokens per request.
+- **2 × T10 NVFP4** · Text-only profiles remove `KV_CACHE_MIB` and use automatic KV sizing: 2 × 1M, 4 × 512K and 8 × 256K with NVFP4 KV; 1 × 1M with FP8 KV.
+- **4 × T10 NVFP4** · Text-and-image profiles with automatic KV: TP2 × PP2 at 4 × 1M and 8 × 512K; TP4 at 2 × 1M, 4 × 512K and 8 × 256K.
+- **4 × T10 FP8** · TP2 × PP2 at 1 × 1M and 2 × 560K (text and image); TP4 at 1 × 1M (text-only). Automatic KV replaces the previous fixed FP8 KV budgets.
+- **INT4 and INT8** · INT4 keeps its 2,048/1,792 MiB KV budgets for staged FlashInfer prefill; INT8 Coder393 profiles keep their v0.3.7-post3 validation.
 
 <details>
 <summary>View benchmark results</summary>
 
-| Hardware | Weights | Target KV | Context | Concurrency | 4K/128 prefill / decode | 32K/512 prefill / decode |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| 2 × T10 | NVFP4 | FP8 | **1 × 320K** | 1 | 1,219 / 188 | 1,145 / 191 |
-| 2 × T10 | NVFP4 | NVFP4 | **1 × 600K** | 1 | 1,201 / 178 | 1,113 / 187 |
-| 2 × T10 | NVFP4 | NVFP4 | **2 × 260K** | 2 | 1,185 / 359 | 1,073 / 340 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **1 × 900K** | 1 | 1,349 / 158 | 1,267 / 98 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **2 × 360K** | 2 | 1,163 / 267 | 1,101 / 148 |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | **1 × 1,048K** | 1 | 1,514 / 110 | 1,703 / 111 |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | **2 × 525K** | 2 | 1,655 / 205 | 1,709 / 195 |
-| 4 × T10 · TP4 | FP8 (W8A16) | FP8 | **1 × 180K** | 1 | 1,321 / 152 | 1,266 / 154 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | **4 × 1,048K** | 4 | 1,704 / 474 | 1,710 / 480 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | **2 × 1,048K** | 2 | 1,394 / 349 | 1,313 / 338 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | **4 × 500K** | 4 | 1,465 / 570 | 1,388 / 550 |
+| Hardware | Weights | Target KV | Input | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way 128/8096 prefill / shared decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | NVFP4 | FP8 | text-only | **1 × 1,048,576** | 1 | 1,141 / 190 | 1,128 / 197 | — |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **2 × 1,048,576** | 2 | 1,130 / 190 | 1,111 / 195 | 415 / 370 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **4 × 512,000** | 4 | 1,134 / 190 | 1,098 / 195 | 730 / 587 |
+| 2 × T10 | NVFP4 | NVFP4 | text-only | **8 × 256,000** | 8 | 1,063 / 195 | 1,083 / 196 | 835 / 800 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 900,000** | 1 | 1,257 / 174 | 1,251 / 176 | — |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,183 / 172 | 1,261 / 177 | 538 / 336 |
+| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,216 / 111 | 1,693 / 111 | — |
+| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,343 / 111 | 1,694 / 110 | 205 / 203 |
+| 4 × T10 · TP4 | FP8 (W8A16) | FP8 | text-only | **1 × 1,048,576** | 1 | 1,099 / 154 | 1,231 / 156 | — |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,271 / 196 | 1,353 / 201 | 266 / 353 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,238 / 195 | 1,365 / 203 | 479 / 575 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,283 / 195 | 1,365 / 202 | 724 / 825 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,493 / 163 | 1,715 / 166 | 397 / 505 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,462 / 166 | 1,783 / 165 | 706 / 724 |
 
-· **Runtime** · Benchmarks use Launcher fast mode and decode CUDA Graphs. NVFP4 uses Humming, FP8 weights use Marlin W8A16 on SM75, and INT4 uses Humming W4A8 and fused RMSNorm. [Benchmark releases, scheduler settings and provenance](docs/muse-glimmer-benchmarks.md)
+· **Runtime** · Benchmarks use Launcher fast mode and decode CUDA Graphs on `vllm-2080ti:0.3.8-vllm0.34.0`. NVFP4 uses Humming W4A16/W4A4, FP8 weights use Marlin W8A16 on SM75, and INT4 uses Humming W4A8 and fused RMSNorm. [Benchmark releases, scheduler settings and provenance](docs/muse-glimmer-benchmarks.md)
 
-· **KV and inputs** · All Muse profiles support text and images. The benchmark table uses text requests. NVFP4 and FP8 weight rows use the target KV shown. INT4 uses group32 INT4 KV for global attention and FP16 KV for sliding-window layers, with FlashInfer prefill staging where configured.
+· **KV and inputs** · 2 × T10 NVFP4/FP8-KV and 4 × T10 FP8 TP4 1 × 1M are text-only: automatic profiling with the vision tower active leaves 0.73 GiB of KV on 2 × T10 and OOMs in `profile_run` on FP8 TP4. The 4 × T10 NVFP4 and FP8 TP2 × PP2 rows accept text and images. INT4 uses group32 INT4 KV for global attention and FP16 KV for sliding windows, with FlashInfer prefill staging.
 
 · **Speculative decoding** · Every row uses its matching DFlash2 assistant with up to seven draft tokens and FP16 draft KV.
 
-· **Throughput** · Values are prefill / decode in tok/s. Tests use the listed concurrency, warm-up, synthetic continuation, and disabled prefix caching. Concurrent rows report aggregate throughput. [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
+· **Throughput** · Values are prefill / decode in tok/s. 4K/128 is the median of three sequential runs; 32K/512 is one run; both are single-stream. The N-way column reports aggregate prefill / shared decode for 128 input and 8,096 output tokens per request at the profile concurrency. Tests use synthetic continuation and disabled prefix caching; scheduler settings and full methods are in the [benchmark reference](docs/muse-glimmer-benchmarks.md). [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
 
 **Model cards** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8)
 
@@ -323,7 +328,7 @@ To launch Muse NVFP4 on two T10s without the interactive menu, pass the checkpoi
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env \
+PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
 NON_INTERACTIVE=1 ./launcher.sh
 ```
