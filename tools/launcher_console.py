@@ -217,6 +217,8 @@ class ConsoleApp(RenderMixin):
         self.scroll_drag: dict[str, Any] | None = None
 
         self._summary_cache: dict[str, tuple[float, data.ModelSummary]] = {}
+        self._profiles_list_cache: tuple[Any, tuple[Any, ...], list[data.ProfileInfo]] | None = None
+        self._profile_tree_cache: tuple[Any, str, str, list[data.ProfileEntry]] | None = None
         self._brief_cache: dict[str, tuple[float, tuple[bool, str, str, int]]] = {}
         self._launch_lock = threading.Lock()
         self._launch_handled = True
@@ -1820,7 +1822,20 @@ class ConsoleApp(RenderMixin):
 
     def profile_tree_entries(self) -> list[data.ProfileEntry]:
         cwd = self._clamp_profile_cwd()
-        return data.profile_entries(self._profile_root(), self.profiles_list(), cwd)
+        root = self._profile_root()
+        root_text = str(root)
+        profiles = self.profiles_list()
+        cached = self._profile_tree_cache
+        if (
+            cached is not None
+            and cached[0] is profiles
+            and cached[1] == root_text
+            and cached[2] == cwd
+        ):
+            return cached[3]
+        entries = data.profile_entries(root, profiles, cwd)
+        self._profile_tree_cache = (profiles, root_text, cwd, entries)
+        return entries
 
     def selected_profile_entry(self) -> data.ProfileEntry | None:
         entries = self.profile_tree_entries()
@@ -1839,10 +1854,22 @@ class ConsoleApp(RenderMixin):
         self._sync_profile_selection()
 
     def profiles_list(self) -> list[data.ProfileInfo]:
-        profiles = list(self.config.profiles)
+        profiles = self.config.profiles
+        gpu_count = len(self.selected_gpus)
+        needle = self.profile_filter.text.strip().lower()
+        key = (
+            self.config.get("MODEL_FAMILY", ""),
+            self.config.get("QUANTIZATION", ""),
+            self.config.get("MODEL_DIR", ""),
+            gpu_count,
+            self.profile_match_only,
+            needle,
+        )
+        cached = self._profiles_list_cache
+        if cached is not None and cached[0] is profiles and cached[1] == key:
+            return cached[2]
         family = self.config.get("MODEL_FAMILY", "")
         quant = self.config.get("QUANTIZATION", "")
-        gpu_count = len(self.selected_gpus)
         if not family:
             model_dir = self.config.get("MODEL_DIR", "")
             if model_dir and Path(model_dir).is_dir():
@@ -1854,7 +1881,6 @@ class ConsoleApp(RenderMixin):
                 filtered = profiles
         else:
             filtered = profiles
-        needle = self.profile_filter.text.strip().lower()
         if needle:
             filtered = [
                 p
@@ -1864,7 +1890,9 @@ class ConsoleApp(RenderMixin):
                 or needle in p.quant.lower()
                 or needle in p.speculative.lower()
             ]
-        return data.ranked_profiles(filtered, family, quant, gpu_count)
+        ranked = data.ranked_profiles(filtered, family, quant, gpu_count)
+        self._profiles_list_cache = (profiles, key, ranked)
+        return ranked
 
     def _sync_profile_selection(self) -> None:
         if self.profile_show_all:
@@ -6451,6 +6479,32 @@ class ConsoleApp(RenderMixin):
 
     # -- main loop -----------------------------------------------------------
 
+    @staticmethod
+    def _frame_payload(
+        lines: Sequence[str],
+        previous: Sequence[str] | None = None,
+        *,
+        full_repaint: bool = False,
+    ) -> str:
+        """Build a terminal update containing only rows that changed.
+
+        Full-screen redraws are expensive over SSH and in terminal emulators.
+        Static pages produce no traffic at all, and cursor moves redraw just a
+        couple of rows instead of the whole frame.
+        """
+        if (
+            full_repaint
+            or previous is None
+            or len(previous) != len(lines)
+        ):
+            return ui.screen_payload(lines)
+        parts: list[str] = []
+        for index, (line, old) in enumerate(zip(lines, previous), start=1):
+            if line == old:
+                continue
+            parts.append(f"\x1b[{index};1H{line}\x1b[0m\x1b[K")
+        return "".join(parts)
+
     def snapshot_lines(self, width: int, height: int, color_mode: str = "none") -> list[str]:
         self.refresh_views_snapshot()
         self.controller.ease(0.016)
@@ -6479,6 +6533,8 @@ class ConsoleApp(RenderMixin):
         try:
             with ui.TerminalSession() as terminal:
                 last = time.monotonic()
+                previous_lines: list[str] | None = None
+                previous_size: tuple[int, int] | None = None
                 while not self.should_quit:
                     now = time.monotonic()
                     dt = min(0.12, max(0.0, now - last))
@@ -6487,10 +6543,20 @@ class ConsoleApp(RenderMixin):
                     width, height = terminal.size()
                     canvas = self.build_canvas(width, height)
                     self.last_canvas = canvas
+                    lines = canvas.render(renderer, self.theme.bg)
+                    size = (width, height)
+                    payload = self._frame_payload(
+                        lines,
+                        previous_lines,
+                        full_repaint=previous_size != size,
+                    )
                     try:
-                        terminal.write(ui.screen_payload(canvas.render(renderer, self.theme.bg)))
+                        if payload:
+                            terminal.write(payload)
                     except OSError:
                         break
+                    previous_lines = lines
+                    previous_size = size
                     timeout = max(0.02, 1.0 / self.fps)
                     raw = terminal.read(timeout)
                     if raw:

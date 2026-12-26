@@ -536,6 +536,28 @@ class UIPrimitiveTests(unittest.TestCase):
         empty_lines = ui.render_plain_lines(empty)
         self.assertEqual(empty_lines[1], "▁▁▁▁▁▁")
 
+    def test_frame_payload_repaints_only_changed_rows(self) -> None:
+        lines = ["row one", "row two", "row three"]
+        full = lc.ConsoleApp._frame_payload(lines)
+        self.assertEqual(full, ui.screen_payload(lines))
+        self.assertEqual(lc.ConsoleApp._frame_payload(lines, list(lines)), "")
+        diff = lc.ConsoleApp._frame_payload(
+            ["row one", "row TWO", "row three"],
+            lines,
+        )
+        self.assertIn("\x1b[2;1Hrow TWO", diff)
+        self.assertNotIn("row one", diff)
+        self.assertNotIn("row three", diff)
+        self.assertTrue(diff.endswith("\x1b[0m\x1b[K"))
+        self.assertEqual(
+            lc.ConsoleApp._frame_payload(["row one"], lines),
+            ui.screen_payload(["row one"]),
+        )
+        self.assertEqual(
+            lc.ConsoleApp._frame_payload(lines, lines, full_repaint=True),
+            ui.screen_payload(lines),
+        )
+
     def test_input_parser_keys_mouse_wheel_and_paste(self) -> None:
         parser = ui.InputParser()
         events = parser.feed(b"\x1b[A\x1b[1;5C")
@@ -2758,6 +2780,65 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.config.profile, "")
             self.assertEqual(app.config.get("MODEL_FAMILY"), "")
             self.assertFalse(any(k in app.config.values and k in data.PROFILE_KEYS for k in ("MAX_MODEL_LEN",)))
+
+    def test_profile_lists_are_cached_and_invalidate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pdir = tmp_path / "profiles"
+            (pdir / "2x2080Ti").mkdir(parents=True)
+            (pdir / "4xT10").mkdir(parents=True)
+            base = (
+                "MODEL_VARIANT=fp8\nKV_CACHE_DTYPE=fp8\nMAX_MODEL_LEN=131072\nGPU_UTIL=0.92\n"
+                "MAX_NUM_SEQS=2\nMESSAGE_TYPE=text-only\nSPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\n"
+            )
+            (pdir / "2x2080Ti" / "qwen.env").write_text(
+                base + "MODEL_FAMILY=qwen35\nQUANTIZATION=fp8\n",
+                encoding="utf-8",
+            )
+            (pdir / "4xT10" / "gemma.env").write_text(
+                base + "MODEL_FAMILY=gemma4\nQUANTIZATION=fp8\n",
+                encoding="utf-8",
+            )
+            app = self.make_app(tmp_path, page="profiles")
+            app.config.scan_profiles()
+            with mock.patch.object(
+                data, "ranked_profiles", wraps=data.ranked_profiles
+            ) as ranked, mock.patch.object(
+                data, "profile_entries", wraps=data.profile_entries
+            ) as entries:
+                app.profiles_list()
+                app.profiles_list()
+                app.profile_tree_entries()
+                app.profile_tree_entries()
+                self.assertEqual(ranked.call_count, 1)
+                self.assertEqual(entries.call_count, 1)
+
+                # Repeated page renders reuse both caches.
+                app.build_canvas(118, 34)
+                app.build_canvas(118, 34)
+                self.assertEqual(ranked.call_count, 1)
+                self.assertEqual(entries.call_count, 1)
+
+                app.profile_filter.text = "gemma"
+                app.profiles_list()
+                app.profiles_list()
+                app.profile_tree_entries()
+                app.profile_tree_entries()
+                self.assertEqual(ranked.call_count, 2)
+                self.assertEqual(entries.call_count, 2)
+
+                app.config.values["MODEL_FAMILY"] = "qwen4"
+                app.profiles_list()
+                self.assertEqual(ranked.call_count, 3)
+                app.profile_match_only = not app.profile_match_only
+                app.profiles_list()
+                self.assertEqual(ranked.call_count, 4)
+                app.config.scan_profiles()
+                app.profiles_list()
+                self.assertEqual(ranked.call_count, 5)
+                app.profile_tree_entries()
+                self.assertEqual(entries.call_count, 3)
+            app.close()
 
     def test_profiles_directory_hierarchy_and_show_all_toggle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
