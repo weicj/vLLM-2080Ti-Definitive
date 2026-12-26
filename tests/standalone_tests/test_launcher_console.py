@@ -272,33 +272,61 @@ class FakeBenchmarkServer:
                     prompt_tokens = token_count(content)
                     max_tokens = int(request.get("max_tokens") or 2048)
                     completion_tokens = min(max_tokens, 96)
-                    chunks = 4
+                    kwargs = request.get("chat_template_kwargs") or {}
+                    thinking_on = bool(request.get("reasoning_effort")) or bool(
+                        isinstance(kwargs, dict) and kwargs.get("enable_thinking")
+                    )
                     self._start_sse()
+                    if thinking_on and completion_tokens >= 8:
+                        reasoning_total = max(1, completion_tokens // 3)
+                        content_total = completion_tokens - reasoning_total
+                        sizes = [
+                            reasoning_total // 2,
+                            reasoning_total - reasoning_total // 2,
+                            content_total // 4,
+                            content_total // 4,
+                            content_total // 4,
+                            content_total - 3 * (content_total // 4),
+                        ]
+                        kinds = ["reasoning"] * 2 + ["content"] * 4
+                    else:
+                        reasoning_total = 0
+                        per = completion_tokens // 4
+                        sizes = [per, per, per, completion_tokens - 3 * per]
+                        kinds = ["content"] * 4
                     pos = 0
-                    per = completion_tokens // chunks
-                    for index in range(chunks):
-                        count = per if index < chunks - 1 else completion_tokens - pos
+                    for index, (kind, count) in enumerate(zip(kinds, sizes)):
                         ids = [1000 + pos + offset for offset in range(count)]
+                        delta = (
+                            {"reasoning_content": "t"}
+                            if kind == "reasoning"
+                            else {"content": "x"}
+                        )
                         self._write_sse(
                             {
                                 "choices": [
                                     {
-                                        "delta": {"content": "x"},
+                                        "delta": delta,
                                         "token_ids": ids,
-                                        "finish_reason": "stop" if index == chunks - 1 else None,
+                                        "finish_reason": "stop" if index == len(kinds) - 1 else None,
                                     }
                                 ]
                             }
                         )
                         pos += count
                         time.sleep(0.002)
+                    usage: dict = {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                    }
+                    if reasoning_total:
+                        usage["completion_tokens_details"] = {
+                            "reasoning_tokens": reasoning_total
+                        }
                     self._write_sse(
                         {
                             "choices": [],
-                            "usage": {
-                                "prompt_tokens": prompt_tokens,
-                                "completion_tokens": completion_tokens,
-                            },
+                            "usage": usage,
                         }
                     )
                     self.wfile.write(b"data: [DONE]\n\n")
@@ -1556,6 +1584,10 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 for key in data.BENCHMARK_REAL_TASKS:
                     self.assertEqual(rows[key]["status"], "ok", key)
                     self.assertEqual(rows[key]["thinking"], "low")
+                    self.assertEqual(rows[key]["reasoning_tokens"], 32)
+                    self.assertEqual(rows[key]["content_tokens"], 64)
+                    self.assertGreater(rows[key]["thinking_tok_s"], 0)
+                    self.assertGreater(rows[key]["decode_tok_s"], 0)
                 chats = [
                     req
                     for req in server.requests
@@ -1566,9 +1598,171 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     payload = req["payload"]
                     self.assertEqual(payload.get("reasoning_effort"), "low")
                     self.assertNotIn("chat_template_kwargs", payload)
+                    self.assertTrue(payload.get("include_reasoning"))
                     self.assertEqual(payload["temperature"], 0.0)
                 report = data.build_benchmark_report(snapshot)
                 self.assertIn("thinking low (minimum)", report)
+                self.assertIn("Thinking tok/s", report)
+                self.assertIn("Real-task thinking-chain decode", report)
+                self.assertIn("thinking 32 tokens · body 64 tokens", report)
+        finally:
+            server.stop()
+
+    def test_benchmark_runner_capabilities_temperature_and_body_split(self) -> None:
+        muse = data.benchmark_thinking_capability("muse_glimmer", "Muse-Glimmer-1.5-30B")
+        self.assertFalse(muse["can_disable"])
+        self.assertEqual(muse["default"], "low")
+        self.assertEqual(muse["options"], ("low", "medium", "high", "xhigh"))
+        qwen = data.benchmark_thinking_capability("qwen35", "Qwen3.8")
+        self.assertTrue(qwen["can_disable"])
+        self.assertEqual(qwen["default"], "off")
+        self.assertEqual(qwen["options"], ("off", "on"))
+        self.assertEqual(data.format_benchmark_temperature(0), "0")
+        self.assertEqual(data.format_benchmark_temperature(0.7), "0.7")
+        self.assertEqual(data.format_benchmark_temperature(2), "2")
+
+        server = FakeBenchmarkServer().start()
+        gpu_patch, command_patch = self._fake_environment()
+        try:
+            with gpu_patch, command_patch, tempfile.TemporaryDirectory() as tmp:
+                runner = data.BenchmarkRunner(
+                    root=ROOT,
+                    log_dir=Path(tmp),
+                    api_root=f"http://127.0.0.1:{server.port}",
+                    model="demo-model",
+                    model_family="qwen35",
+                    config_snapshot={
+                        "values": {
+                            "MODEL_DIR": "/tmp/demo-model",
+                            "MAX_NUM_SEQS": "2",
+                        },
+                        "model_family": "qwen35",
+                    },
+                    thinking="on",
+                    temperature=0.7,
+                    concurrency=2,
+                    lang="en",
+                )
+                self.assertEqual(runner.thinking, "on")
+                self.assertEqual(runner.temperature, 0.7)
+                self.assertTrue(runner.start("real"))
+                self.assertTrue(runner.wait(15))
+                snapshot = runner.snapshot()
+                self.assertEqual(snapshot["error"], "")
+                rows = {row["key"]: row for row in snapshot["rows"]}
+                for key in data.BENCHMARK_REAL_TASKS:
+                    row = rows[key]
+                    self.assertEqual(row["status"], "ok")
+                    self.assertEqual(row["thinking"], "on")
+                    self.assertEqual(row["reasoning_tokens"], 32)
+                    self.assertEqual(row["content_tokens"], 64)
+                    self.assertGreater(row["thinking_tok_s"], 0)
+                    self.assertGreater(row["decode_tok_s"], 0)
+                chats = [
+                    req for req in server.requests
+                    if req["path"].endswith("/chat/completions")
+                ]
+                self.assertEqual(len(chats), 4)
+                for req in chats:
+                    payload = req["payload"]
+                    self.assertEqual(payload["temperature"], 0.7)
+                    self.assertEqual(
+                        payload["chat_template_kwargs"],
+                        {"enable_thinking": True},
+                    )
+                    self.assertTrue(payload["include_reasoning"])
+                    self.assertNotIn("reasoning_effort", payload)
+                report = data.build_benchmark_report(snapshot)
+                for needle in (
+                    "Temperature: 0.7",
+                    "Thinking mode: thinking on",
+                    "Thinking tok/s",
+                    "Real-task body decode",
+                    "Real-task thinking-chain decode",
+                    "thinking 32 tokens · body 64 tokens",
+                    "temperature 0.7",
+                ):
+                    self.assertIn(needle, report)
+        finally:
+            server.stop()
+
+    def test_benchmark_runner_skips_concurrent_when_max_seqs_is_one(self) -> None:
+        server = FakeBenchmarkServer().start()
+        gpu_patch, command_patch = self._fake_environment()
+        try:
+            with gpu_patch, command_patch, tempfile.TemporaryDirectory() as tmp:
+                runner = data.BenchmarkRunner(
+                    root=ROOT,
+                    log_dir=Path(tmp),
+                    api_root=f"http://127.0.0.1:{server.port}",
+                    model="demo-model",
+                    model_family="qwen35",
+                    config_snapshot={
+                        "values": {
+                            "MODEL_DIR": "/tmp/demo-model",
+                            "MAX_NUM_SEQS": "1",
+                        },
+                        "model_family": "qwen35",
+                    },
+                    concurrency=4,
+                    lang="en",
+                )
+                self.assertEqual(runner.concurrency, 1)
+                self.assertFalse(runner.concurrent_supported)
+                self.assertEqual(runner.max_concurrency, 1)
+                self.assertTrue(runner.start("all"))
+                self.assertTrue(runner.wait(20))
+                snapshot = runner.snapshot()
+                self.assertEqual(snapshot["error"], "")
+                self.assertEqual(snapshot["concurrency"], 1)
+                self.assertFalse(snapshot["concurrent_supported"])
+                rows = {row["key"]: row for row in snapshot["rows"]}
+                self.assertEqual(rows["concurrent_4k"]["status"], "skipped")
+                self.assertIn("1", rows["concurrent_4k"]["note"])
+                for key in data.BENCHMARK_ROW_KEYS:
+                    if key == "concurrent_4k":
+                        continue
+                    self.assertEqual(rows[key]["status"], "ok", key)
+                completions = [
+                    req for req in server.requests
+                    if req["path"].endswith("/completions")
+                    and not req["path"].endswith("/chat/completions")
+                ]
+                self.assertTrue(completions)
+                self.assertTrue(all(req["payload"]["max_tokens"] != 4096 for req in completions))
+                report = data.build_benchmark_report(snapshot)
+                self.assertIn("Completed 6/7 benchmark rows", report)
+                self.assertIn("1 failed/not run", report)
+                self.assertIn("skipped: service allows only 1 concurrent sequence", report)
+                self.assertIn("MAX_NUM_SEQS ≥ 2", report)
+
+                # Explicit concurrent scope must not send any request.
+                before = len(server.requests)
+                runner2 = data.BenchmarkRunner(
+                    root=ROOT,
+                    log_dir=Path(tmp),
+                    api_root=f"http://127.0.0.1:{server.port}",
+                    model="demo-model",
+                    model_family="qwen35",
+                    config_snapshot={
+                        "values": {
+                            "MODEL_DIR": "/tmp/demo-model",
+                            "MAX_NUM_SEQS": "1",
+                        },
+                        "model_family": "qwen35",
+                    },
+                    concurrency=2,
+                    lang="en",
+                )
+                self.assertTrue(runner2.start("concurrent"))
+                self.assertTrue(runner2.wait(5))
+                self.assertEqual(len(server.requests), before)
+                snap2 = runner2.snapshot()
+                self.assertEqual(
+                    {row["key"]: row for row in snap2["rows"]}["concurrent_4k"]["status"],
+                    "skipped",
+                )
+                self.assertEqual(snap2["step_total"], 0)
         finally:
             server.stop()
 
@@ -3633,7 +3827,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.page, "benchmark")
             benchmark_text = "\n".join(app.snapshot_lines(118, 34, "none"))
             self.assertIn("Throughput benchmark", benchmark_text)
-            self.assertIn("temperature 0", benchmark_text)
+            self.assertIn("temp 0", benchmark_text)
             app.switch_page("cache")
             self.assertEqual(app.page, "system")
             self.assertEqual(app.current_system_category(), "cache")
@@ -4510,12 +4704,15 @@ class ConsoleAppTests(unittest.TestCase):
                 page_text = "\n".join(app.snapshot_lines(118, 34, "none"))
                 for needle in (
                     "Throughput benchmark",
-                    "temperature 0",
+                    "Standard single-session",
+                    "thinking off",
+                    "temp 0",
+                    "Thinking:",
+                    "Temp:",
                     "4K/128",
                     "32K/512",
                     "4Kpp/4Ktg",
                     "scientific computing",
-                    "temperature",
                     "Run all",
                 ):
                     self.assertIn(needle, page_text)
@@ -4523,18 +4720,35 @@ class ConsoleAppTests(unittest.TestCase):
                 app.lang = "zh"
                 zh_text = "\n".join(app.snapshot_lines(118, 34, "none"))
                 self.assertIn("吞吐性能测试", zh_text)
-                self.assertIn("温度固定为 0", zh_text)
+                self.assertIn("关闭思考", zh_text)
+                self.assertIn("温度 0", zh_text)
                 self.assertIn("中文武侠小说", zh_text)
                 app.lang = "en"
 
                 app.adjust_benchmark_concurrency(1)
-                self.assertEqual(app.benchmark_concurrency_value(), 3)
-                app.adjust_benchmark_concurrency(-1)
                 self.assertEqual(app.benchmark_concurrency_value(), 2)
-                app.handle_action(("bench_concurrency", 1))
-                self.assertEqual(app.benchmark_concurrency_value(), 3)
                 app.handle_action(("bench_concurrency", -1))
                 self.assertEqual(app.benchmark_concurrency_value(), 2)
+                app.handle_action(("bench_concurrency", 1))
+                self.assertEqual(app.benchmark_concurrency_value(), 2)
+
+                self.assertEqual(app.benchmark_thinking_value(), "off")
+                app.handle_action(("bench_thinking", 1))
+                self.assertEqual(app.benchmark_thinking_value(), "on")
+                app.handle_text("[")
+                self.assertEqual(app.benchmark_thinking_value(), "off")
+                app.handle_text("]")
+                self.assertEqual(app.benchmark_thinking_value(), "on")
+                for _ in range(5):
+                    app.handle_action(("bench_temperature", 1))
+                self.assertEqual(app.benchmark_temperature_value(), 0.5)
+                app.handle_text(".")
+                self.assertEqual(app.benchmark_temperature_value(), 0.6)
+                app.handle_text(",")
+                self.assertEqual(app.benchmark_temperature_value(), 0.5)
+                configured_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("thinking on", configured_text)
+                self.assertIn("temp 0.5", configured_text)
 
                 self.assertTrue(app.start_benchmark("all"))
                 self.assertTrue(app.benchmark_manager.is_running)
@@ -4557,6 +4771,7 @@ class ConsoleAppTests(unittest.TestCase):
                     "English sci-fi novel",
                     "Chinese wuxia novel",
                     "prefill",
+                    "thinking",
                     "Save an overall text report",
                 ):
                     self.assertIn(needle, chart_text)
@@ -4570,6 +4785,31 @@ class ConsoleAppTests(unittest.TestCase):
                 for row in snapshot["rows"]:
                     self.assertIsNotNone(row["decode_tok_s"])
                     self.assertIsNotNone(row["prefill_tok_s"])
+                for key in data.BENCHMARK_REAL_TASKS:
+                    real_row = next(row for row in snapshot["rows"] if row["key"] == key)
+                    self.assertEqual(real_row["thinking"], "on")
+                    self.assertEqual(real_row["reasoning_tokens"], 32)
+                    self.assertEqual(real_row["content_tokens"], 64)
+                    self.assertGreater(real_row["thinking_tok_s"], 0)
+                completions = [
+                    req for req in server.requests
+                    if req["path"].endswith("/completions")
+                    and not req["path"].endswith("/chat/completions")
+                ]
+                self.assertTrue(completions)
+                self.assertTrue(all(req["payload"]["temperature"] == 0.5 for req in completions))
+                chats = [
+                    req for req in server.requests
+                    if req["path"].endswith("/chat/completions")
+                ]
+                self.assertEqual(len(chats), 4)
+                for req in chats:
+                    self.assertEqual(req["payload"]["temperature"], 0.5)
+                    self.assertEqual(
+                        req["payload"]["chat_template_kwargs"],
+                        {"enable_thinking": True},
+                    )
+                    self.assertTrue(req["payload"]["include_reasoning"])
 
                 app.handle_key(ui.KeyEvent("y"))
                 self.assertEqual(app.modal.get("kind"), "message")
@@ -4586,7 +4826,11 @@ class ConsoleAppTests(unittest.TestCase):
                     "PCIe link",
                     "GPU interconnect topology",
                     "Runtime and model parameters",
-                    "Temperature: 0",
+                    "Temperature: 0.5",
+                    "Thinking mode: thinking on",
+                    "Thinking tok/s",
+                    "Real-task thinking-chain decode",
+                    "thinking 32 tokens · body 64 tokens",
                     "Overall assessment",
                     "Scientific computing",
                     "Protocol notes",
@@ -4609,6 +4853,143 @@ class ConsoleAppTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     proc.kill()
             server.stop()
+
+    def test_benchmark_workspace_disables_concurrent_for_single_stream_service(self) -> None:
+        server = FakeBenchmarkServer().start()
+        proc = None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                log_dir = tmp_path / "logs"
+                log_dir.mkdir()
+                state_file = log_dir / "start-manager.state"
+                proc, _pid_file = server.install_route(log_dir, state_file, max_seqs=1)
+                app = lc.ConsoleApp(
+                    root=ROOT,
+                    log_dir=log_dir,
+                    state_file=state_file,
+                    profile_dir=tmp_path / "profiles",
+                    template_dir=tmp_path / "profiles" / "templates",
+                    ui_state_path=tmp_path / "ui.json",
+                    lang="en",
+                    snapshot=True,
+                    page="benchmark",
+                )
+                app.controller.stop()
+                app.controller.poll_once()
+                app.refresh_views_snapshot()
+                self.assertFalse(app.benchmark_concurrent_supported())
+                self.assertEqual(app.benchmark_max_concurrency(), 1)
+                self.assertEqual(app.benchmark_concurrency_value(), 1)
+                app.adjust_benchmark_concurrency(1)
+                self.assertEqual(app.benchmark_concurrency_value(), 1)
+                page_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("MAX_NUM_SEQS=1", page_text)
+                self.assertIn("skipped", page_text)
+                self.assertFalse(app.start_benchmark("concurrent"))
+                self.assertEqual(server.requests, [])
+
+                self.assertTrue(app.start_benchmark("all"))
+                deadline = time.time() + 20
+                while time.time() < deadline:
+                    app.tick(0.016)
+                    if app.modal and app.modal.get("kind") == "benchmark_results":
+                        break
+                    time.sleep(0.02)
+                self.assertIsNotNone(app.modal)
+                self.assertEqual(app.modal.get("kind"), "benchmark_results")
+                snapshot = app.benchmark_snapshot()
+                assert snapshot is not None
+                rows = {row["key"]: row for row in snapshot["rows"]}
+                self.assertEqual(rows["concurrent_4k"]["status"], "skipped")
+                self.assertIn("1", rows["concurrent_4k"]["note"])
+                self.assertEqual(
+                    sum(1 for row in snapshot["rows"] if row["status"] == "ok"),
+                    6,
+                )
+                completions = [
+                    req for req in server.requests
+                    if req["path"].endswith("/completions")
+                    and not req["path"].endswith("/chat/completions")
+                ]
+                self.assertTrue(completions)
+                self.assertTrue(all(req["payload"]["max_tokens"] != 4096 for req in completions))
+                chart_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("not run", chart_text)
+                self.assertIn("skipped", chart_text)
+                report = data.build_benchmark_report(snapshot)
+                self.assertIn("Completed 6/7 benchmark rows", report)
+                self.assertIn("1 failed/not run", report)
+                app.handle_key(ui.KeyEvent("esc"))
+                app.close()
+        finally:
+            if proc is not None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            server.stop()
+
+    def test_benchmark_controls_follow_model_thinking_capability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            log_dir = tmp_path / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                "MODEL_DIR=/tmp/Muse-Glimmer-1.5-30B\n"
+                "MODEL_FAMILY=muse_glimmer\n"
+                "SERVED_NAME=Muse-Glimmer-1.5-30B\n"
+                "MODE=fast\nPORT=8000\nMAX_NUM_SEQS=4\n"
+                "MAX_MODEL_LEN=320000\n",
+                encoding="utf-8",
+            )
+            app = lc.ConsoleApp(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=tmp_path / "profiles",
+                template_dir=tmp_path / "profiles" / "templates",
+                ui_state_path=tmp_path / "ui.json",
+                lang="en",
+                snapshot=True,
+                page="benchmark",
+            )
+            app.controller.stop()
+            self.assertEqual(app.benchmark_thinking_value(), "low")
+            self.assertFalse(app.benchmark_thinking_capability()["can_disable"])
+            sequence = [app.benchmark_thinking_value()]
+            for _ in range(3):
+                app.cycle_benchmark_thinking(1)
+                sequence.append(app.benchmark_thinking_value())
+            self.assertEqual(sequence, ["low", "medium", "high", "xhigh"])
+            app.cycle_benchmark_thinking(1)
+            self.assertEqual(app.benchmark_thinking_value(), "low")
+            self.assertEqual(app.benchmark_concurrency_value(), 4)
+            app.adjust_benchmark_concurrency(1)
+            self.assertEqual(app.benchmark_concurrency_value(), 4)
+            app.adjust_benchmark_concurrency(-1)
+            self.assertEqual(app.benchmark_concurrency_value(), 3)
+            app.adjust_benchmark_concurrency(-5)
+            self.assertEqual(app.benchmark_concurrency_value(), 2)
+            self.assertEqual(app.benchmark_temperature_value(), 0.0)
+            app.adjust_benchmark_temperature(-3)
+            self.assertEqual(app.benchmark_temperature_value(), 0.0)
+            app.adjust_benchmark_temperature(30)
+            self.assertEqual(app.benchmark_temperature_value(), 2.0)
+            app.adjust_benchmark_temperature(-17)
+            self.assertEqual(app.benchmark_temperature_value(), 0.3)
+            page_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("thinking low (minimum)", page_text)
+            self.assertIn("Concurrency 2", page_text)
+            self.assertIn("Temp: 0.3", page_text)
+            app.lang = "zh"
+            zh_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("最低思考（low）", zh_text)
+            self.assertIn("温度: 0.3", zh_text)
+            app.close()
 
 
 if __name__ == "__main__":

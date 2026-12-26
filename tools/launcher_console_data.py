@@ -1482,24 +1482,33 @@ for _lang in ("en", "zh"):
 BENCHMARK_I18N: dict[str, dict[str, str]] = {
     "en": {
         "nav_benchmark": "Benchmark",
-        "footer_benchmark": "R run all · S standard · C concurrent · W real tasks · +/- concurrency · X cancel · V chart",
+        "footer_benchmark": "R run all · S standard · C concurrent · W real tasks · +/- concurrency · [/] thinking · ,/. temp · X cancel · V chart",
         "footer_nav_menu": "↑↓ page · → enter · 1-9 jump · 0 update · ? help",
         "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-9/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Esc always goes up one menu level (input → content → category → sidebar), so ←/→ stay available for text editing inside inputs. Monitor and Chat have a top-right fullscreen toggle (also Ctrl+F; Esc exits fullscreen). Double-click a model to use it, a folder to open it, or a profile to apply it.",
         "help_key_tabs": "1-9 or click sidebar: switch page · 8: Benchmark · 9: System · 0: System → Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
         "benchmark_title": "Throughput benchmark",
-        "benchmark_subtitle": "Standard single-session, concurrent decode and real-task tests · temperature 0",
+        "benchmark_subtitle": "Standard single-session, concurrent decode and real-task tests · thinking and temperature configurable",
         "benchmark_service_ready": "{status} · {model} · {endpoint}",
         "benchmark_service_stopped": "No active service",
         "benchmark_service_label": "Service",
-        "benchmark_settings_line": "{thinking} · temperature 0 · concurrent streams {count}",
+        "benchmark_settings_line": "{thinking} · temp {temperature} · concurrent streams {count}",
         "benchmark_thinking_off": "thinking off",
+        "benchmark_thinking_on": "thinking on",
         "benchmark_thinking_low": "thinking low (minimum)",
+        "benchmark_thinking_medium": "thinking medium",
+        "benchmark_thinking_high": "thinking high",
+        "benchmark_thinking_xhigh": "thinking xhigh",
+        "benchmark_thinking_label": "Thinking",
+        "benchmark_temperature_label": "Temp",
+        "benchmark_thinking_toast": "Thinking: {label}",
+        "benchmark_temperature_toast": "Temperature: {value}",
         "benchmark_profile_line": "Profile {profile}",
         "benchmark_group_standard": "1 · Standard single-session repeat (repo profile protocol)",
         "benchmark_groups_title": "Test groups",
         "benchmark_group_standard_desc": "Completions · repeated 1 2 3 4 · 4K/128 warm-up + 3-run median · 32K/512 one run",
         "benchmark_group_concurrent": "2 · Concurrent common-repeat decode",
         "benchmark_group_concurrent_desc": "Completions · {count} simultaneous streams · 4Kpp/4Ktg each · prefill total, decode average per stream",
+        "benchmark_group_concurrent_desc_disabled": "Completions · skipped: MAX_NUM_SEQS={max_seqs} allows only 1 concurrent stream",
         "benchmark_group_real": "3 · Real tasks (≤2K input / 2K output, may end early)",
         "benchmark_group_real_desc": "Chat completions · scientific computing, code, English sci-fi novel, Chinese wuxia novel · {thinking}",
         "benchmark_run_all": "Run all",
@@ -1509,6 +1518,7 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_cancel": "Cancel",
         "benchmark_results": "Chart",
         "benchmark_concurrency_label": "Concurrency",
+        "benchmark_concurrent_unavailable": "This service allows only 1 concurrent sequence; the concurrent test is skipped",
         "benchmark_progress_title": "Progress & results",
         "benchmark_progress_idle": "No benchmark results yet. Press R or click Run all for the complete suite.",
         "benchmark_progress_no_service": "Start a service first; benchmarks call the active OpenAI-compatible endpoint.",
@@ -1542,6 +1552,10 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_note_partial": "{failed}/{total} 4K/128 samples failed",
         "benchmark_note_long": "1 run after warm-up",
         "benchmark_note_concurrent": "shared decode window; prefill total; decode average per stream",
+        "benchmark_note_concurrent_disabled": "skipped: service allows only {max_seqs} concurrent sequence",
+        "benchmark_note_reasoning_split": "thinking {reasoning} tokens · body {body} tokens",
+        "benchmark_note_no_body": "no body tokens before the output cap",
+        "benchmark_note_early_tokens": "ended early at {tokens}/{limit} tokens",
         "benchmark_note_real_early": "ended early at {tokens}/{limit} tokens",
         "benchmark_note_real_cap": "reached the {limit}-token output cap",
         "benchmark_note_verified": "continuation verified",
@@ -1552,11 +1566,15 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_error_toast": "Benchmark failed: {error}",
         "benchmark_busy": "A benchmark is already running",
         "benchmark_results_title": "Throughput benchmark results",
-        "benchmark_results_subtitle": "Decode speed bars top to bottom · prefill annotated · temperature 0",
+        "benchmark_results_subtitle": "Body decode bars top to bottom · prefill and thinking annotated · temp {temperature} · {thinking}",
         "benchmark_results_summary": "{ok}/{total} rows completed · max decode {max_decode} tok/s",
         "benchmark_chart_prefill": "prefill {value} tok/s",
         "benchmark_chart_prefill_missing": "prefill —",
         "benchmark_chart_aggregate": "aggregate {value} tok/s",
+        "benchmark_chart_thinking": "thinking {value} tok/s",
+        "benchmark_chart_thinking_missing": "thinking —",
+        "benchmark_chart_thinking_short": "th {value}",
+        "benchmark_chart_thinking_short_missing": "th —",
         "benchmark_chart_failed": "FAILED",
         "benchmark_chart_not_run": "not run",
         "benchmark_chart_pending": "pending",
@@ -1609,18 +1627,20 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_report_col_concurrency": "Streams",
         "benchmark_report_col_prefill": "Prefill tok/s",
         "benchmark_report_col_decode": "Decode tok/s",
+        "benchmark_report_col_thinking": "Thinking tok/s",
         "benchmark_report_col_status": "Status",
         "benchmark_report_col_notes": "Notes",
         "benchmark_report_overall": "Overall assessment",
         "benchmark_report_method": "Protocol notes",
-        "benchmark_report_note_standard": "4K/128 reports the median of three measured runs after a 4K/128 warm-up; 32K/512 reports one run after warm-up. Completions use temperature 0, ignore EOS, unique prefixes, and the repeated 1 2 3 4 sequence.",
-        "benchmark_report_note_concurrent": "Concurrent 4Kpp/4Ktg uses the same repeated sequence at temperature 0. Prefill is total input throughput until the last stream receives its first token; decode reports the average per stream and the aggregate over the shared decode window.",
-        "benchmark_report_note_real": "Real tasks use chat completions at temperature 0 with a 2K input / 2K output cap and may finish early on EOS. Non-Muse models request thinking off; Muse models use the minimum reasoning effort (low) because thinking cannot be disabled.",
+        "benchmark_report_note_standard": "4K/128 reports the median of three measured runs after a 4K/128 warm-up; 32K/512 reports one run after warm-up. Raw completions use temperature {temperature}, ignore EOS, unique prefixes, and the repeated 1 2 3 4 sequence; the chat thinking selector does not change these raw completion requests.",
+        "benchmark_report_note_concurrent": "Concurrent 4Kpp/4Ktg uses the same raw completion repeat sequence at temperature {temperature}. Prefill is total input throughput until the last stream receives its first token; decode reports the average per stream and the aggregate over the shared decode window. This group runs only when the service allows at least 2 concurrent sequences (MAX_NUM_SEQS ≥ 2).",
+        "benchmark_report_note_real": "Real tasks use chat completions at temperature {temperature} with a 2K input / 2K output cap and may finish early on EOS. Thinking mode: {thinking}. Requests explicitly ask for reasoning output; when thinking is enabled, body decode speed and thinking-chain speed are measured separately.",
         "benchmark_report_summary_completed": "Completed {ok}/{total} benchmark rows in {duration} ({failed} failed/not run).",
         "benchmark_report_summary_standard": "Standard single-session decode: 4K/128 = {decode4} tok/s (prefill {prefill4} tok/s), 32K/512 = {decode32} tok/s (prefill {prefill32} tok/s).",
         "benchmark_report_summary_concurrent": "Concurrent {count}-stream 4Kpp/4Ktg: {aggregate} tok/s aggregate decode and {per_stream} tok/s average per stream (prefill {prefill} tok/s total).",
         "benchmark_report_summary_concurrent_ratio": "Relative to single-stream 4K/128: {agg_ratio}× aggregate decode and {stream_ratio}× average per-stream decode.",
-        "benchmark_report_summary_real": "Real-task decode ({thinking}): scientific {sci}, code {code}, English sci-fi {scifi}, Chinese wuxia {wuxia} tok/s. Fastest: {fastest}; slowest: {slowest}.",
+        "benchmark_report_summary_real": "Real-task body decode ({thinking}): scientific {sci}, code {code}, English sci-fi {scifi}, Chinese wuxia {wuxia} tok/s. Fastest: {fastest}; slowest: {slowest}.",
+        "benchmark_report_summary_real_thinking": "Real-task thinking-chain decode ({thinking}): scientific {sci}, code {code}, English sci-fi {scifi}, Chinese wuxia {wuxia} tok/s.",
         "benchmark_report_summary_failures": "Rows needing attention: {items}.",
         "benchmark_report_summary_unavailable": "Unavailable or failed measurements are listed in the results table and are not included in the highlights above.",
         "benchmark_report_summary_environment": "All numbers depend on the recorded GPU, runtime, model, profile and caching settings; do not compare runs with different environment metadata.",
@@ -1628,24 +1648,33 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
     },
     "zh": {
         "nav_benchmark": "性能测试",
-        "footer_benchmark": "R 全部 · S 标准 · C 并发 · W 真实任务 · +/- 并发数 · X 取消 · V 图表",
+        "footer_benchmark": "R 全部 · S 标准 · C 并发 · W 真实任务 · +/- 并发数 · [/] 思考 · ,/. 温度 · X 取消 · V 图表",
         "footer_nav_menu": "↑↓ 页面 · → 进入 · 1-9 跳转 · 0 更新 · ? 帮助",
         "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-9/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。Esc 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏），输入框内的 ←/→ 始终留给文本编辑。监控页与对话页右上角都有全屏切换（也可按 Ctrl+F，Esc 退出全屏）。双击模型直接使用、双击目录进入、双击配置应用。",
         "help_key_tabs": "1-9 或点击侧边栏：切换页面 · 8：性能测试 · 9：系统 · 0：系统 → 更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
         "benchmark_title": "吞吐性能测试",
-        "benchmark_subtitle": "标准单会话、并发解码与真实任务测试 · 温度固定为 0",
+        "benchmark_subtitle": "标准单会话、并发解码与真实任务测试 · 思考模式与温度可调",
         "benchmark_service_ready": "{status} · {model} · {endpoint}",
         "benchmark_service_stopped": "当前没有可用服务",
         "benchmark_service_label": "服务",
-        "benchmark_settings_line": "{thinking} · 温度 0 · 并发数 {count}",
+        "benchmark_settings_line": "{thinking} · 温度 {temperature} · 并发数 {count}",
         "benchmark_thinking_off": "关闭思考",
+        "benchmark_thinking_on": "开启思考",
         "benchmark_thinking_low": "最低思考（low）",
+        "benchmark_thinking_medium": "中等思考（medium）",
+        "benchmark_thinking_high": "高思考（high）",
+        "benchmark_thinking_xhigh": "最高思考（xhigh）",
+        "benchmark_thinking_label": "思考",
+        "benchmark_temperature_label": "温度",
+        "benchmark_thinking_toast": "思考：{label}",
+        "benchmark_temperature_toast": "温度：{value}",
         "benchmark_profile_line": "配置 {profile}",
         "benchmark_group_standard": "1 · 标准单会话连续复读（仓库 Profile 口径）",
         "benchmark_groups_title": "测试分组",
         "benchmark_group_standard_desc": "Completions · 复读 1 2 3 4 · 4K/128 预热+三轮中位数 · 32K/512 测一轮",
         "benchmark_group_concurrent": "2 · 并发共同复读解码",
         "benchmark_group_concurrent_desc": "Completions · {count} 路同时请求 · 每路 4Kpp/4Ktg · prefill 合计，decode 取每路平均",
+        "benchmark_group_concurrent_desc_disabled": "Completions · 已跳过：MAX_NUM_SEQS={max_seqs} 仅允许 1 路并发",
         "benchmark_group_real": "3 · 真实任务（≤2K 输入 / 2K 输出，可提前结束）",
         "benchmark_group_real_desc": "Chat completions · 科学计算、代码、英文科幻小说、中文武侠小说 · {thinking}",
         "benchmark_run_all": "全部测试",
@@ -1655,6 +1684,7 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_cancel": "取消",
         "benchmark_results": "图表",
         "benchmark_concurrency_label": "并发数",
+        "benchmark_concurrent_unavailable": "当前服务仅允许 1 路并发，已跳过并发测试",
         "benchmark_progress_title": "进度与结果",
         "benchmark_progress_idle": "尚无测试结果。按 R 或点击“全部测试”一键执行完整套件。",
         "benchmark_progress_no_service": "请先启动服务；性能测试会调用当前 OpenAI 兼容端点。",
@@ -1688,6 +1718,9 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_note_partial": "{failed}/{total} 个 4K/128 样本失败",
         "benchmark_note_long": "预热后测一轮",
         "benchmark_note_concurrent": "共同解码窗口；prefill 合计；decode 为每路平均",
+        "benchmark_note_concurrent_disabled": "已跳过：服务仅允许 {max_seqs} 路并发",
+        "benchmark_note_reasoning_split": "思考 {reasoning} tokens · 正文 {body} tokens",
+        "benchmark_note_no_body": "输出上限前未产生正文 token",
         "benchmark_note_real_early": "提前结束于 {tokens}/{limit} tokens",
         "benchmark_note_real_cap": "达到 {limit} tokens 输出上限",
         "benchmark_note_verified": "续写序列校验通过",
@@ -1698,11 +1731,15 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_error_toast": "性能测试失败：{error}",
         "benchmark_busy": "已有性能测试正在运行",
         "benchmark_results_title": "吞吐性能测试结果",
-        "benchmark_results_subtitle": "解码速度柱状图从上到下 · 小字标注 prefill · 温度 0",
+        "benchmark_results_subtitle": "正文解码速度柱状图从上到下 · 小字标注 prefill 与思考链 · 温度 {temperature} · {thinking}",
         "benchmark_results_summary": "已完成 {ok}/{total} 项 · 最高解码 {max_decode} tok/s",
         "benchmark_chart_prefill": "prefill {value} tok/s",
         "benchmark_chart_prefill_missing": "prefill —",
         "benchmark_chart_aggregate": "合计 {value} tok/s",
+        "benchmark_chart_thinking": "思考 {value} tok/s",
+        "benchmark_chart_thinking_missing": "思考 —",
+        "benchmark_chart_thinking_short": "思 {value}",
+        "benchmark_chart_thinking_short_missing": "思 —",
         "benchmark_chart_failed": "失败",
         "benchmark_chart_not_run": "未运行",
         "benchmark_chart_pending": "等待中",
@@ -1755,18 +1792,20 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_report_col_concurrency": "路数",
         "benchmark_report_col_prefill": "Prefill tok/s",
         "benchmark_report_col_decode": "Decode tok/s",
+        "benchmark_report_col_thinking": "思考 tok/s",
         "benchmark_report_col_status": "状态",
         "benchmark_report_col_notes": "备注",
         "benchmark_report_overall": "整体结果",
         "benchmark_report_method": "测试口径",
-        "benchmark_report_note_standard": "4K/128 在 4K/128 预热后测三轮取中位数；32K/512 预热后测一轮。Completions 固定温度 0、忽略 EOS、使用唯一前缀并复读序列 1 2 3 4。",
-        "benchmark_report_note_concurrent": "并发 4Kpp/4Ktg 使用相同的复读序列与温度 0。Prefill 统计所有请求输入总量到最后一个请求收到首 token 的吞吐；decode 同时给出每路平均与共同解码窗口内的合计吞吐。",
-        "benchmark_report_note_real": "真实任务使用 Chat completions、温度 0、2K 输入 / 2K 输出上限，遇到 EOS 可提前结束。非 Muse 模型请求关闭思考；Muse 模型因无法关闭思考，使用最低思考档（low）。",
+        "benchmark_report_note_standard": "4K/128 在 4K/128 预热后测三轮取中位数；32K/512 预热后测一轮。原始 Completions 接口使用温度 {temperature}、忽略 EOS、使用唯一前缀并复读序列 1 2 3 4；对话思考设置不影响这些原始补全请求。",
+        "benchmark_report_note_concurrent": "并发 4Kpp/4Ktg 使用相同的原始补全复读序列与温度 {temperature}。Prefill 统计所有请求输入总量到最后一个请求收到首 token 的吞吐；decode 同时给出每路平均与共同解码窗口内的合计吞吐。仅当服务允许至少 2 路并发（MAX_NUM_SEQS ≥ 2）时才运行该组测试。",
+        "benchmark_report_note_real": "真实任务使用 Chat completions、温度 {temperature}、2K 输入 / 2K 输出上限，遇到 EOS 可提前结束。思考模式：{thinking}。请求显式打开思考输出；开启思考时，正文解码速度与思考链速度分开统计。",
         "benchmark_report_summary_completed": "共完成 {ok}/{total} 项测试，用时 {duration}（{failed} 项失败或未运行）。",
         "benchmark_report_summary_standard": "标准单会话 decode：4K/128 = {decode4} tok/s（prefill {prefill4} tok/s），32K/512 = {decode32} tok/s（prefill {prefill32} tok/s）。",
         "benchmark_report_summary_concurrent": "并发 {count} 路 4Kpp/4Ktg：合计 decode {aggregate} tok/s，每路平均 {per_stream} tok/s（prefill 合计 {prefill} tok/s）。",
         "benchmark_report_summary_concurrent_ratio": "相对单路 4K/128：合计 decode 为 {agg_ratio}×，每路平均 decode 为 {stream_ratio}×。",
-        "benchmark_report_summary_real": "真实任务 decode（{thinking}）：科学计算 {sci}、代码 {code}、英文科幻 {scifi}、中文武侠 {wuxia} tok/s。最快：{fastest}；最慢：{slowest}。",
+        "benchmark_report_summary_real": "真实任务正文 decode（{thinking}）：科学计算 {sci}、代码 {code}、英文科幻 {scifi}、中文武侠 {wuxia} tok/s。最快：{fastest}；最慢：{slowest}。",
+        "benchmark_report_summary_real_thinking": "真实任务思考链 decode（{thinking}）：科学计算 {sci}、代码 {code}、英文科幻 {scifi}、中文武侠 {wuxia} tok/s。",
         "benchmark_report_summary_failures": "需要关注的测试项：{items}。",
         "benchmark_report_summary_unavailable": "不可用或失败的测量记录在结果表中，不计入以上摘要。",
         "benchmark_report_summary_environment": "所有数据均受上述 GPU、运行时、模型、配置与缓存设置影响；环境元数据不同的测试不可直接对比。",
@@ -1856,11 +1895,11 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (
             "8. Benchmark workspace",
             (
-                "Benchmark sits between Chat and System (key 8). R runs all three groups, S runs the standard single-session repeat, C runs the concurrent common-repeat test, W runs the four real tasks, +/- changes the concurrent stream count, X cancels and V reopens the results chart. All tests use temperature 0 and call the active service's OpenAI-compatible endpoint.",
-                "Standard: /v1/completions with the repeated 1 2 3 4 sequence and unique prefixes, matching the repository profile protocol: 4K/128 does a warm-up plus three measured runs (median), and 32K/512 does one run after warm-up.",
-                "Concurrent: 4Kpp/4Ktg per stream with the same repeated sequence. Prefill is total input throughput until the last stream gets its first token; decode shows the average per stream in the chart and the aggregate in the small annotation.",
-                "Real tasks: chat completions for scientific computing, code, English science-fiction and Chinese wuxia, capped at 2K input / 2K output and allowed to finish early on EOS. Non-Muse models request thinking off; Muse models use the minimum reasoning effort (low).",
-                "When the run finishes a top-to-bottom decode bar chart opens with prefill annotations; choose Save text report to write a Markdown report with CPU/memory/PCIe/topology, runtime and model parameters, test time and overall results under the log directory.",
+                "Benchmark sits between Chat and System (key 8). R runs all three groups, S runs the standard single-session repeat, C runs the concurrent common-repeat test, W runs the four real tasks, +/- changes the concurrent stream count, [ / ] or the Thinking buttons cycle allowed thinking modes, ,/. or the Temp buttons set temperature (0-2, step 0.1), X cancels and V reopens the results chart. All tests call the active service's OpenAI-compatible endpoint.",
+                "Standard: /v1/completions with the repeated 1 2 3 4 sequence and unique prefixes at the selected temperature, matching the repository profile protocol: 4K/128 does a warm-up plus three measured runs (median), and 32K/512 does one run after warm-up. Raw completions are not changed by the thinking selector.",
+                "Concurrent: 4Kpp/4Ktg per stream with the same repeated sequence. This group is disabled and skipped when the service sets MAX_NUM_SEQS=1; otherwise the stream count is clamped to MAX_NUM_SEQS (2-16). Prefill is total input throughput until the last stream gets its first token; decode shows the average per stream in the chart and the aggregate in the small annotation.",
+                "Real tasks: chat completions for scientific computing, code, English science-fiction and Chinese wuxia, capped at 2K input / 2K output and allowed to finish early on EOS. The thinking selector follows model capabilities: models that can disable thinking offer off/on via chat_template_kwargs.enable_thinking; Muse models cannot disable thinking and expose reasoning_effort levels with low as the minimum. When thinking is enabled, the chart bar shows body decode speed and the small annotation shows the thinking-chain speed separately.",
+                "When the run finishes a top-to-bottom body-decode bar chart opens with prefill and thinking annotations; choose Save text report to write a Markdown report with CPU/memory/PCIe/topology, runtime and model parameters, temperature/thinking mode, test time and overall results under the log directory.",
             ),
         ),
         (
@@ -1954,11 +1993,11 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (
             "8. 性能测试工作区",
             (
-                "性能测试位于对话与系统之间（数字键 8）。R 一键运行三组测试，S 只跑标准单会话复读，C 只跑并发共同复读，W 只跑四个真实任务，+/- 调整并发路数，X 取消，V 重新打开结果图表。所有测试温度固定为 0，并调用当前服务的 OpenAI 兼容端点。",
-                "标准单会话：使用 /v1/completions、复读序列 1 2 3 4 和唯一前缀，对齐仓库 Profile 口径；4K/128 预热后测三轮取中位数，32K/512 预热后测一轮。",
-                "并发共同复读：每路 4Kpp/4Ktg，采用相同复读序列；图表中的 prefill 为所有请求输入总量到最后一个请求收到首 token 的合计吞吐，decode 柱为每路平均，小字同时标注合计吞吐。",
-                "真实任务：使用 Chat completions 测试科学计算、代码、英文科幻小说、中文武侠小说，2K 输入 / 2K 输出为上限，遇到 EOS 可提前结束。非 Muse 模型请求关闭思考；Muse 模型无法关闭思考，改用最低思考档（low）。",
-                "测试完成后弹出从上到下的 decode 柱状图并小字标注 prefill；可选择“生成文本报告”，把 CPU、内存、PCIe、卡间拓扑、运行时与模型参数、测试时间及整体结果写入日志目录下的 Markdown 报告。",
+                "性能测试位于对话与系统之间（数字键 8）。R 一键运行三组测试，S 只跑标准单会话复读，C 只跑并发共同复读，W 只跑四个真实任务，+/- 调整并发路数，[ / ] 或“思考”按钮循环允许的思考模式，,/. 或“温度”按钮调整温度（0–2，步进 0.1），X 取消，V 重新打开结果图表。所有测试都会调用当前服务的 OpenAI 兼容端点。",
+                "标准单会话：使用 /v1/completions、复读序列 1 2 3 4 和唯一前缀，按所选温度执行，对齐仓库 Profile 口径；4K/128 预热后测三轮取中位数，32K/512 预热后测一轮。原始补全接口不受对话思考设置影响。",
+                "并发共同复读：每路 4Kpp/4Ktg，采用相同复读序列；服务 MAX_NUM_SEQS=1 时该组禁用并跳过，否则并发路数限制在 MAX_NUM_SEQS 以内（2–16）。图表中的 prefill 为所有请求输入总量到最后一个请求收到首 token 的合计吞吐，decode 柱为每路平均，小字同时标注合计吞吐。",
+                "真实任务：使用 Chat completions 测试科学计算、代码、英文科幻小说、中文武侠小说，2K 输入 / 2K 输出为上限，遇到 EOS 可提前结束。思考模式按模型能力提供：可关闭思考的模型通过 chat_template_kwargs.enable_thinking 切换关闭/开启；Muse 模型无法关闭思考，提供 reasoning_effort 等级并以最低档 low 为默认。开启思考时，柱状图柱为正文解码速度，小字单独标注思考链速度。",
+                "测试完成后弹出从上到下的正文 decode 柱状图并小字标注 prefill 与思考链；可选择“生成文本报告”，把 CPU、内存、PCIe、卡间拓扑、运行时与模型参数、温度与思考模式、测试时间及整体结果写入日志目录下的 Markdown 报告。",
             ),
         ),
         (
@@ -5884,6 +5923,19 @@ BENCHMARK_REAL_PROMPT_TARGET = 1900
 BENCHMARK_REAL_OUTPUT_CAP = 2048
 BENCHMARK_CONCURRENCY_MIN = 2
 BENCHMARK_CONCURRENCY_MAX = 16
+BENCHMARK_TEMPERATURE_MIN = 0.0
+BENCHMARK_TEMPERATURE_MAX = 2.0
+BENCHMARK_TEMPERATURE_STEP = 0.1
+BENCHMARK_THINKING_MUSE_OPTIONS = ("low", "medium", "high", "xhigh")
+BENCHMARK_THINKING_TOGGLE_OPTIONS = ("off", "on")
+BENCHMARK_THINKING_LABEL_KEYS = {
+    "off": "benchmark_thinking_off",
+    "on": "benchmark_thinking_on",
+    "low": "benchmark_thinking_low",
+    "medium": "benchmark_thinking_medium",
+    "high": "benchmark_thinking_high",
+    "xhigh": "benchmark_thinking_xhigh",
+}
 
 
 class BenchmarkError(RuntimeError):
@@ -5911,12 +5963,55 @@ def benchmark_row_label(lang: str, key: str, concurrency: int = 2) -> str:
     return translate(lang, label_key) if label_key else key
 
 
+def normalize_benchmark_temperature(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = BENCHMARK_TEMPERATURE_MIN
+    if not math.isfinite(number):
+        number = BENCHMARK_TEMPERATURE_MIN
+    number = max(BENCHMARK_TEMPERATURE_MIN, min(BENCHMARK_TEMPERATURE_MAX, number))
+    return round(number, 2)
+
+
+def format_benchmark_temperature(value: Any) -> str:
+    number = normalize_benchmark_temperature(value)
+    text = f"{number:.2f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def benchmark_thinking_capability(model_family: str, model_name: str = "") -> dict[str, Any]:
+    """Return the thinking modes allowed for this model family.
+
+    Muse/Glimmer models cannot disable thinking; they expose reasoning-effort
+    levels with ``low`` as the minimum. Other families can toggle thinking
+    through ``chat_template_kwargs.enable_thinking``.
+    """
+    family = (model_family or "").strip().lower()
+    text = f"{family} {model_name or ''}".lower()
+    if family == "muse_glimmer" or "muse" in text or "glimmer" in text:
+        return {
+            "options": BENCHMARK_THINKING_MUSE_OPTIONS,
+            "default": "low",
+            "can_disable": False,
+            "uses_effort": True,
+        }
+    return {
+        "options": BENCHMARK_THINKING_TOGGLE_OPTIONS,
+        "default": "off",
+        "can_disable": True,
+        "uses_effort": False,
+    }
+
+
 def benchmark_thinking_mode(model_family: str, model_name: str = "") -> str:
-    """Return 'low' for models that cannot disable thinking, else 'off'."""
-    text = f"{model_family or ''} {model_name or ''}".lower()
-    if "muse" in text or "glimmer" in text:
-        return "low"
-    return "off"
+    """Return the default thinking mode for the model family."""
+    return str(benchmark_thinking_capability(model_family, model_name).get("default") or "off")
+
+
+def benchmark_thinking_label(lang: str, mode: str) -> str:
+    key = BENCHMARK_THINKING_LABEL_KEYS.get(str(mode or "off"), "benchmark_thinking_off")
+    return translate(lang, key)
 
 
 def format_benchmark_duration(seconds: float | int | None) -> str:
@@ -6285,6 +6380,9 @@ class BenchmarkRunner:
         profile: str = "",
         lang: str = "en",
         concurrency: int = 2,
+        thinking: str | None = None,
+        temperature: float = 0.0,
+        max_seqs: int | None = None,
         timeout: float = 1800.0,
     ):
         self.root = Path(root).resolve()
@@ -6295,19 +6393,48 @@ class BenchmarkRunner:
         self.config_snapshot = copy.deepcopy(config_snapshot or {})
         self.profile = str(profile or self.config_snapshot.get("profile", "") or "")
         self.lang = "zh" if str(lang).startswith("zh") else "en"
-        self.concurrency = max(
-            BENCHMARK_CONCURRENCY_MIN,
-            min(BENCHMARK_CONCURRENCY_MAX, int(concurrency or 2)),
+        values = (
+            self.config_snapshot.get("values")
+            if isinstance(self.config_snapshot.get("values"), dict)
+            else {}
         )
+        model_text = f"{self.model} {values.get('MODEL_DIR', '')}"
+        self.thinking_capability = benchmark_thinking_capability(self.model_family, model_text)
+        allowed_thinking = tuple(self.thinking_capability.get("options") or ())
+        selected_thinking = str(thinking if thinking is not None else self.thinking_capability.get("default") or "off")
+        if selected_thinking not in allowed_thinking:
+            selected_thinking = str(self.thinking_capability.get("default") or "off")
+        self.thinking = selected_thinking
+        self.temperature = normalize_benchmark_temperature(temperature)
+        if max_seqs is None:
+            raw_max_seqs = values.get("MAX_NUM_SEQS", 1)
+            try:
+                max_seqs = int(raw_max_seqs)
+            except (TypeError, ValueError):
+                max_seqs = 1
+        self.max_num_seqs = max(1, int(max_seqs))
+        self.concurrent_supported = self.max_num_seqs >= BENCHMARK_CONCURRENCY_MIN
+        self.max_concurrency = (
+            min(BENCHMARK_CONCURRENCY_MAX, self.max_num_seqs)
+            if self.concurrent_supported
+            else 1
+        )
+        if self.concurrent_supported:
+            try:
+                requested_concurrency = int(concurrency or BENCHMARK_CONCURRENCY_MIN)
+            except (TypeError, ValueError):
+                requested_concurrency = BENCHMARK_CONCURRENCY_MIN
+            self.concurrency = max(
+                BENCHMARK_CONCURRENCY_MIN,
+                min(self.max_concurrency, requested_concurrency),
+            )
+        else:
+            self.concurrency = 1
         self.timeout = float(timeout)
         self.scheme, self.host, self.port, self.root_prefix = _benchmark_parse_root(self.api_root)
         self.api_prefix = self.root_prefix.rstrip("/")
         if not self.api_prefix.endswith("/v1"):
             self.api_prefix += "/v1"
-        self.thinking = benchmark_thinking_mode(
-            self.model_family,
-            f"{self.model} {self.config_snapshot.get('values', {}).get('MODEL_DIR', '') if isinstance(self.config_snapshot.get('values'), dict) else ''}",
-        )
         self.nonce = time.strftime("%Y%m%d-%H%M%S", time.localtime())
         self._lock = threading.Lock()
         self._conn_lock = threading.Lock()
@@ -6334,7 +6461,11 @@ class BenchmarkRunner:
             "step_total": 0,
             "completed": 0,
             "concurrency": self.concurrency,
+            "max_num_seqs": self.max_num_seqs,
+            "max_concurrency": self.max_concurrency,
+            "concurrent_supported": self.concurrent_supported,
             "thinking": self.thinking,
+            "temperature": self.temperature,
             "lang": self.lang,
             "model": self.model,
             "api_root": self.api_root,
@@ -6375,7 +6506,11 @@ class BenchmarkRunner:
                 completed=0,
                 lang=self.lang,
                 concurrency=self.concurrency,
+                max_num_seqs=self.max_num_seqs,
+                max_concurrency=self.max_concurrency,
+                concurrent_supported=self.concurrent_supported,
                 thinking=self.thinking,
+                temperature=self.temperature,
             )
         self._thread = threading.Thread(
             target=self._run,
@@ -6444,7 +6579,7 @@ class BenchmarkRunner:
         steps = 0
         if scope in {"all", "standard"}:
             steps += 5  # warm-up + 3x 4K/128 + 32K/512
-        if scope in {"all", "concurrent"}:
+        if scope in {"all", "concurrent"} and self.concurrent_supported:
             steps += 1
         if scope in {"all", "real"}:
             steps += len(BENCHMARK_REAL_TASKS)
@@ -6453,12 +6588,29 @@ class BenchmarkRunner:
     def _new_row(self, key: str, scope: str) -> dict[str, Any]:
         selected = key in BENCHMARK_SCOPE_ROWS.get(scope, ())
         is_concurrent = key == "concurrent_4k"
+        status = "pending" if selected else "skipped"
+        note = ""
+        if (
+            key == "concurrent_4k"
+            and selected
+            and not self.concurrent_supported
+        ):
+            status = "skipped"
+            note = translate(
+                self.lang,
+                "benchmark_note_concurrent_disabled",
+                max_seqs=self.max_num_seqs,
+            )
         return {
             "key": key,
-            "status": "pending" if selected else "skipped",
+            "selected": selected,
+            "status": status,
             "prefill_tok_s": None,
             "decode_tok_s": None,
             "decode_aggregate_tok_s": None,
+            "thinking_tok_s": None,
+            "reasoning_tokens": 0,
+            "content_tokens": 0,
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "requested_prompt_tokens": 0,
@@ -6466,7 +6618,7 @@ class BenchmarkRunner:
             "total_prompt_tokens": 0,
             "concurrency": self.concurrency if is_concurrent else 1,
             "runs": [],
-            "note": "",
+            "note": note,
             "error": "",
             "verified": None,
             "thinking": self.thinking if key in BENCHMARK_REAL_TASKS else "",
@@ -6642,6 +6794,10 @@ class BenchmarkRunner:
         first_token_at: float | None = None
         last_token_at: float | None = None
         events: list[tuple[float, int]] = []
+        reasoning_events: list[tuple[float, int]] = []
+        content_events: list[tuple[float, int]] = []
+        reasoning_token_count = 0
+        content_token_count = 0
         token_ids_all: list[int] = []
         usage: dict[str, Any] | None = None
         finish_reason = ""
@@ -6747,6 +6903,31 @@ class BenchmarkRunner:
                     last_token_at = now
                     events.append((now, int(tokens)))
                     total_tokens += int(tokens)
+                    reasoning_tokens_chunk = 0
+                    content_tokens_chunk = 0
+                    if is_chat:
+                        if reasoning and content and tokens >= 2:
+                            r_weight = max(1, len(str(reasoning)))
+                            c_weight = max(1, len(str(content)))
+                            reasoning_tokens_chunk = int(
+                                round(tokens * r_weight / (r_weight + c_weight))
+                            )
+                            reasoning_tokens_chunk = max(
+                                1, min(tokens - 1, reasoning_tokens_chunk)
+                            )
+                            content_tokens_chunk = tokens - reasoning_tokens_chunk
+                        elif reasoning and not content:
+                            reasoning_tokens_chunk = tokens
+                        elif content:
+                            content_tokens_chunk = tokens
+                    else:
+                        content_tokens_chunk = tokens
+                    if reasoning_tokens_chunk > 0:
+                        reasoning_events.append((now, int(reasoning_tokens_chunk)))
+                        reasoning_token_count += int(reasoning_tokens_chunk)
+                    if content_tokens_chunk > 0:
+                        content_events.append((now, int(content_tokens_chunk)))
+                        content_token_count += int(content_tokens_chunk)
         except BenchmarkCancelled:
             raise
         except BenchmarkError:
@@ -6773,15 +6954,27 @@ class BenchmarkRunner:
             raise BenchmarkCancelled()
         if not stream_done and not finish_reason:
             raise BenchmarkError("stream ended without completion marker")
+        usage_dict = usage or {}
+        usage_reasoning: int | None = None
+        details = usage_dict.get("completion_tokens_details")
+        if isinstance(details, dict):
+            value = details.get("reasoning_tokens")
+            if isinstance(value, (int, float)):
+                usage_reasoning = int(value)
         return {
             "request_start": request_start,
             "first_token_at": first_token_at,
             "last_token_at": last_token_at,
             "events": events,
+            "reasoning_events": reasoning_events,
+            "content_events": content_events,
+            "reasoning_token_count": reasoning_token_count,
+            "content_token_count": content_token_count,
             "token_count": total_tokens,
             "first_batch_tokens": first_batch_tokens,
             "token_ids_all": token_ids_all,
-            "usage": usage or {},
+            "usage": usage_dict,
+            "usage_reasoning_tokens": usage_reasoning,
             "finish_reason": finish_reason,
             "stream_done": stream_done,
             "token_fallback": token_fallback,
@@ -6874,6 +7067,59 @@ class BenchmarkRunner:
         prompt = build(len(selected))
         return prompt, None
 
+    @staticmethod
+    def _rate_from_events(
+        events: Sequence[tuple[float, int]],
+    ) -> tuple[int, float | None, float | None]:
+        if len(events) >= 2:
+            tokens = sum(int(count) for _, count in events[1:])
+            seconds = max(float(events[-1][0]) - float(events[0][0]), 1e-9)
+            if tokens > 0:
+                return tokens, seconds, tokens / seconds
+        return 0, None, None
+
+    def _chat_split_metrics(
+        self,
+        stream: dict[str, Any],
+        completion_tokens: int,
+    ) -> dict[str, Any]:
+        """Measure body/content and reasoning-chain decode separately when present."""
+        events = stream.get("events") or []
+        reasoning_events = stream.get("reasoning_events") or []
+        content_events = stream.get("content_events") or []
+        usage_reasoning = stream.get("usage_reasoning_tokens")
+        if isinstance(usage_reasoning, (int, float)) and (
+            int(usage_reasoning) > 0 or not reasoning_events
+        ):
+            reasoning_tokens = max(0, int(usage_reasoning))
+        else:
+            reasoning_tokens = int(stream.get("reasoning_token_count") or 0)
+        reasoning_active = bool(reasoning_tokens > 0 or reasoning_events)
+        if reasoning_active:
+            if isinstance(usage_reasoning, (int, float)) and int(usage_reasoning) == reasoning_tokens:
+                content_tokens = max(0, int(completion_tokens) - reasoning_tokens)
+            else:
+                content_tokens = int(
+                    stream.get("content_token_count")
+                    or max(0, int(completion_tokens) - reasoning_tokens)
+                )
+            decode_tokens, decode_s, decode_tok_s = self._rate_from_events(content_events)
+            thinking_rate_tokens, thinking_s, thinking_tok_s = self._rate_from_events(reasoning_events)
+        else:
+            content_tokens = max(0, int(completion_tokens))
+            decode_tokens, decode_s, decode_tok_s = self._rate_from_events(events)
+            thinking_rate_tokens, thinking_s, thinking_tok_s = 0, None, None
+        return {
+            "decode_tok_s": decode_tok_s,
+            "decode_tokens": decode_tokens,
+            "decode_s": decode_s,
+            "thinking_tok_s": thinking_tok_s,
+            "reasoning_tokens": reasoning_tokens,
+            "content_tokens": content_tokens,
+            "thinking_rate_tokens": thinking_rate_tokens,
+            "thinking_s": thinking_s,
+        }
+
     def _single_metrics(
         self,
         stream: dict[str, Any],
@@ -6906,14 +7152,7 @@ class BenchmarkRunner:
             if isinstance(ttft, (int, float)) and ttft > 0 and prompt_tokens > 0
             else None
         )
-        decode_tokens = 0
-        decode_s: float | None = None
-        decode_tok_s: float | None = None
-        if len(events) >= 2:
-            decode_tokens = sum(int(count) for _, count in events[1:])
-            decode_s = max(float(events[-1][0]) - float(events[0][0]), 1e-9)
-            if decode_tokens > 0:
-                decode_tok_s = decode_tokens / decode_s
+        decode_tokens, decode_s, decode_tok_s = self._rate_from_events(events)
         verified: bool | None = None
         if expected_ids is not None:
             ids = stream.get("token_ids_all") or []
@@ -6927,6 +7166,9 @@ class BenchmarkRunner:
             "decode_tok_s": decode_tok_s,
             "decode_tokens": decode_tokens,
             "decode_s": decode_s,
+            "thinking_tok_s": None,
+            "reasoning_tokens": 0,
+            "content_tokens": completion_tokens,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "ttft_s": ttft,
@@ -6947,22 +7189,23 @@ class BenchmarkRunner:
             "model": self.model,
             "prompt": built["prompt"],
             "max_tokens": int(completion_tokens),
-            "temperature": 0.0,
+            "temperature": self.temperature,
             "stream": True,
             "stream_options": {"include_usage": True},
             "ignore_eos": True,
             "return_token_ids": True,
             "add_special_tokens": False,
         }
+        verify_expected = built["expected"] if self.temperature == 0.0 else None
         stream = self._stream_once(
             f"{self.api_prefix}/completions",
             payload,
             cancel_event=self._cancel_event,
-            collect_ids=bool(built["expected"] is not None),
+            collect_ids=bool(verify_expected is not None),
         )
         metrics = self._single_metrics(
             stream,
-            expected_ids=built["expected"],
+            expected_ids=verify_expected,
             target_prompt_tokens=prompt_tokens,
             target_completion_tokens=completion_tokens,
         )
@@ -7032,8 +7275,11 @@ class BenchmarkRunner:
             "config_snapshot": copy.deepcopy(self.config_snapshot),
             "model_family": self.model_family,
             "thinking": self.thinking,
+            "temperature": self.temperature,
             "concurrency": self.concurrency,
-            "temperature": 0.0,
+            "max_num_seqs": self.max_num_seqs,
+            "max_concurrency": self.max_concurrency,
+            "concurrent_supported": self.concurrent_supported,
         }
 
     # -- groups --------------------------------------------------------------
@@ -7204,18 +7450,21 @@ class BenchmarkRunner:
                     "model": self.model,
                     "prompt": built["prompt"],
                     "max_tokens": 4096,
-                    "temperature": 0.0,
+                    "temperature": self.temperature,
                     "stream": True,
                     "stream_options": {"include_usage": True},
                     "ignore_eos": True,
                     "return_token_ids": True,
                     "add_special_tokens": False,
                 }
+                verify_expected = (
+                    built["expected"] if self.temperature == 0.0 else None
+                )
                 stream = self._stream_once(
                     f"{self.api_prefix}/completions",
                     payload,
                     cancel_event=self._cancel_event,
-                    collect_ids=bool(built["expected"] is not None),
+                    collect_ids=bool(verify_expected is not None),
                 )
                 results[index] = {"stream": stream, "built": built}
             except BaseException as exc:  # noqa: BLE001
@@ -7247,13 +7496,14 @@ class BenchmarkRunner:
             raise BenchmarkError("concurrent streams did not all complete")
         records = [item for item in results if item is not None]
 
+        allow_verify = self.temperature == 0.0
         expected_any = False
         verified = True
         for record in records:
             built = record["built"]
             expected = built.get("expected")
             stream = record["stream"]
-            if expected is not None:
+            if expected is not None and allow_verify:
                 expected_any = True
                 usage = stream.get("usage") or {}
                 prompt_value = usage.get("prompt_tokens")
@@ -7310,6 +7560,9 @@ class BenchmarkRunner:
             "prefill_tok_s": prefill_tok_s,
             "decode_tok_s": decode_per_stream,
             "decode_aggregate_tok_s": decode_aggregate,
+            "thinking_tok_s": None,
+            "reasoning_tokens": 0,
+            "content_tokens": 4096,
             "prompt_tokens": int(round(total_prompt_tokens / count)),
             "total_prompt_tokens": total_prompt_tokens,
             "completion_tokens": 4096,
@@ -7331,9 +7584,13 @@ class BenchmarkRunner:
             try:
                 row = self._real_measurement(key, label)
                 self._update_row(key, row)
+                thinking_part = ""
+                if isinstance(row.get("thinking_tok_s"), (int, float)):
+                    thinking_part = f" · thinking {self._fmt(row.get('thinking_tok_s'))} tok/s"
                 self._log(
                     f"{label}: prefill {self._fmt(row.get('prefill_tok_s'))} tok/s · "
-                    f"decode {self._fmt(row.get('decode_tok_s'))} tok/s · "
+                    f"body decode {self._fmt(row.get('decode_tok_s'))} tok/s"
+                    f"{thinking_part} · "
                     f"{row.get('completion_tokens', 0)} tokens"
                 )
             except BenchmarkCancelled:
@@ -7351,13 +7608,16 @@ class BenchmarkRunner:
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": BENCHMARK_REAL_OUTPUT_CAP,
-            "temperature": 0.0,
+            "temperature": self.temperature,
             "stream": True,
             "stream_options": {"include_usage": True},
             "return_token_ids": True,
+            "include_reasoning": True,
         }
-        if self.thinking == "low":
-            payload["reasoning_effort"] = "low"
+        if self.thinking_capability.get("uses_effort"):
+            payload["reasoning_effort"] = self.thinking
+        elif self.thinking == "on":
+            payload["chat_template_kwargs"] = {"enable_thinking": True}
         else:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         stream = self._stream_once(
@@ -7378,7 +7638,6 @@ class BenchmarkRunner:
             completion_tokens = int(completion_value)
         else:
             completion_tokens = int(stream.get("token_count") or 0)
-        events = stream.get("events") or []
         request_start = float(stream.get("request_start") or 0.0)
         first_at = stream.get("first_token_at")
         ttft = (
@@ -7391,15 +7650,14 @@ class BenchmarkRunner:
             if isinstance(ttft, (int, float)) and ttft > 0 and prompt_tokens > 0
             else None
         )
-        decode_tokens = 0
-        decode_s: float | None = None
-        decode_tok_s: float | None = None
-        if len(events) >= 2:
-            decode_tokens = sum(int(count) for _, count in events[1:])
-            decode_s = max(float(events[-1][0]) - float(events[0][0]), 1e-9)
-            if decode_tokens > 0:
-                decode_tok_s = decode_tokens / decode_s
-        if prefill_tok_s is None or decode_tok_s is None:
+        split = self._chat_split_metrics(stream, completion_tokens)
+        decode_tokens = int(split.get("decode_tokens") or 0)
+        decode_s = split.get("decode_s")
+        decode_tok_s = split.get("decode_tok_s")
+        thinking_tok_s = split.get("thinking_tok_s")
+        reasoning_tokens = int(split.get("reasoning_tokens") or 0)
+        content_tokens = int(split.get("content_tokens") or 0)
+        if prefill_tok_s is None or (decode_tok_s is None and thinking_tok_s is None):
             raise BenchmarkError("missing throughput timing for real task")
         finish_reason = str(stream.get("finish_reason") or "")
         extras: list[str] = []
@@ -7415,16 +7673,35 @@ class BenchmarkRunner:
             )
         if stream.get("token_fallback"):
             extras.append(t("benchmark_note_fallback_tokens"))
+        thinking_active = bool(
+            reasoning_tokens > 0
+            or self.thinking not in {"off", ""}
+            or thinking_tok_s is not None
+        )
+        if thinking_active:
+            extras.append(
+                t(
+                    "benchmark_note_reasoning_split",
+                    reasoning=reasoning_tokens,
+                    body=content_tokens,
+                )
+            )
+            if content_tokens <= 0:
+                extras.append(t("benchmark_note_no_body"))
         return {
             "status": "ok",
             "prefill_tok_s": prefill_tok_s,
             "decode_tok_s": decode_tok_s,
+            "thinking_tok_s": thinking_tok_s,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "requested_prompt_tokens": 2048,
             "requested_completion_tokens": BENCHMARK_REAL_OUTPUT_CAP,
             "decode_tokens": decode_tokens,
             "decode_s": decode_s,
+            "reasoning_tokens": reasoning_tokens,
+            "content_tokens": content_tokens,
+            "reasoning_s": split.get("thinking_s"),
             "thinking": self.thinking,
             "finish_reason": finish_reason,
             "note": " · ".join(extras),
@@ -7452,7 +7729,16 @@ class BenchmarkRunner:
             if scope in {"all", "standard"}:
                 self._run_standard()
             if scope in {"all", "concurrent"}:
-                self._run_concurrent()
+                if self.concurrent_supported:
+                    self._run_concurrent()
+                else:
+                    self._log(
+                        translate(
+                            self.lang,
+                            "benchmark_note_concurrent_disabled",
+                            max_seqs=self.max_num_seqs,
+                        )
+                    )
             if scope in {"all", "real"}:
                 self._run_real()
         except BenchmarkCancelled:
@@ -7555,14 +7841,14 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
             return time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(value))
         except (OverflowError, ValueError):
             return "—"
-    thinking_label = (
-        t("benchmark_thinking_low") if snapshot.get("thinking") == "low" else t("benchmark_thinking_off")
-    )
+    thinking_label = benchmark_thinking_label(lang, str(snapshot.get("thinking") or "off"))
+    temperature_text = format_benchmark_temperature(snapshot.get("temperature", 0.0))
     lines: list[str] = [
         f"# {t('benchmark_report_heading')}",
         "",
         f"- {t('benchmark_report_generated')}: {now_text}",
-        f"- {t('benchmark_report_temperature')}: 0",
+        f"- {t('benchmark_report_temperature')}: {temperature_text}",
+        f"- {t('benchmark_report_thinking')}: {thinking_label}",
         f"- {t('benchmark_concurrency_label')}: {snapshot.get('concurrency', 2)}",
         "",
         f"## {t('benchmark_report_time')}",
@@ -7654,7 +7940,7 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
                 values.get("SPECULATIVE_MODEL", ""),
             ) if bit
         ) or "—"),
-        (t("benchmark_report_temperature"), "0"),
+        (t("benchmark_report_temperature"), temperature_text),
         (t("benchmark_report_thinking"), thinking_label),
     ]
     for label, value in runtime_rows:
@@ -7684,13 +7970,14 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
                 t("benchmark_report_col_concurrency"),
                 t("benchmark_report_col_prefill"),
                 t("benchmark_report_col_decode"),
+                t("benchmark_report_col_thinking"),
                 t("benchmark_report_col_status"),
                 t("benchmark_report_col_notes"),
             ]
         )
         + " |"
     )
-    lines.append("| --- | --- | ---: | ---: | ---: | --- | --- |")
+    lines.append("| --- | --- | ---: | ---: | ---: | ---: | --- | --- |")
     for key in BENCHMARK_ROW_KEYS:
         row = rows.get(key) or {}
         label = row.get("label") or benchmark_row_label(lang, key, int(snapshot.get("concurrency") or 2))
@@ -7701,6 +7988,7 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
         decode_text = _fmt_rate(row.get("decode_tok_s"))
         if key == "concurrent_4k" and row.get("decode_tok_s") is not None:
             decode_text += f" (avg/stream; aggregate {_fmt_rate(row.get('decode_aggregate_tok_s'))})"
+        thinking_text = _fmt_rate(row.get("thinking_tok_s"))
         status_key = {
             "ok": "benchmark_row_ok",
             "failed": "benchmark_row_failed",
@@ -7725,6 +8013,7 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
                     concurrency_text,
                     _fmt_rate(row.get("prefill_tok_s")),
                     decode_text,
+                    thinking_text,
                     _md_escape(status_text),
                     _md_escape(" · ".join(notes)),
                 ]
@@ -7741,9 +8030,11 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
             )
     lines.extend(["", f"## {t('benchmark_report_overall')}", ""])
     ok_rows = [row for row in rows.values() if row.get("status") == "ok"]
-    selected_rows = [
-        row for row in rows.values() if row.get("status") not in {"ok", "skipped", None}
-    ] + ok_rows
+    selected_rows = [row for row in rows.values() if row.get("selected")]
+    if not selected_rows:
+        selected_rows = [
+            row for row in rows.values() if row.get("status") not in {"skipped", None}
+        ] + ok_rows
     failed_rows = [row for row in selected_rows if row.get("status") != "ok"]
     report_total = len(selected_rows) or len(BENCHMARK_ROW_KEYS)
     lines.append(
@@ -7810,6 +8101,19 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
                 slowest=slowest,
             )
         )
+        if any(isinstance(row.get("thinking_tok_s"), (int, float)) for _, row in real_ok):
+            def real_thinking_rate(key: str) -> str:
+                return _fmt_rate((rows.get(key) or {}).get("thinking_tok_s"))
+            lines.append(
+                t(
+                    "benchmark_report_summary_real_thinking",
+                    thinking=thinking_label,
+                    sci=real_thinking_rate("real_sci"),
+                    code=real_thinking_rate("real_code"),
+                    scifi=real_thinking_rate("real_scifi"),
+                    wuxia=real_thinking_rate("real_wuxia"),
+                )
+            )
     if failed_rows:
         items = ", ".join(
             f"{row.get('label') or row.get('key')} ({t({'failed': 'benchmark_row_failed', 'skipped': 'benchmark_row_not_run', 'cancelled': 'benchmark_row_cancelled', 'pending': 'benchmark_row_pending'}.get(str(row.get('status')), 'benchmark_row_not_run'))})"
@@ -7819,7 +8123,9 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
     lines.append(t("benchmark_report_summary_unavailable"))
     lines.append(t("benchmark_report_summary_environment"))
     lines.extend(["", f"## {t('benchmark_report_method')}", ""])
-    lines.append(f"- {t('benchmark_report_note_standard')}")
-    lines.append(f"- {t('benchmark_report_note_concurrent')}")
-    lines.append(f"- {t('benchmark_report_note_real')}")
+    lines.append(f"- {t('benchmark_report_note_standard', temperature=temperature_text)}")
+    lines.append(f"- {t('benchmark_report_note_concurrent', temperature=temperature_text)}")
+    lines.append(
+        f"- {t('benchmark_report_note_real', temperature=temperature_text, thinking=thinking_label)}"
+    )
     return "\n".join(lines) + "\n"

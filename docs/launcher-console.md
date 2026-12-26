@@ -290,44 +290,63 @@ speculative and timeout settings; `Enter` still opens exact input.
 The **Benchmark** workspace sits between Chat and System and opens with `8`.
 It runs
 throughput measurements against the active service's OpenAI-compatible
-endpoint. Every request uses `temperature=0`. Start a service first; without an
-active endpoint the page explains how to start one from Home. Measurements run
-in a background thread, so switching pages does not stop the run, and each
-finished test is logged immediately in the Progress & results card.
+endpoint. Temperature is adjustable from `0` to `2` in `0.1` steps (default `0`)
+with `,`/`.` or the Temp `-`/`+` buttons. The Thinking selector follows model
+capabilities: models that can disable thinking offer `off`/`on` through
+`chat_template_kwargs.enable_thinking`; Muse models cannot disable thinking and
+offer `reasoning_effort` levels `low`/`medium`/`high`/`xhigh` with `low` as the
+minimum and default. Cycle allowed modes with `[`/`]` or the Thinking `-`/`+`
+buttons. Start a service first; without an active endpoint the page explains
+how to start one from Home. Measurements run in a background thread, so
+switching pages does not stop the run, and each finished test is logged
+immediately in the Progress & results card.
 
 1. **Standard single-session repeat** (`/v1/completions`, repeated
    `1 2 3 4` sequence with unique prefixes): 4K/128 runs one warm-up plus three
    measured samples and reports their median; 32K/512 reports one run after
-   warm-up. This matches the repository profile benchmark protocol.
+   warm-up. This matches the repository profile benchmark protocol and uses the
+   selected temperature; raw completions are not changed by the chat thinking
+   selector.
 2. **Concurrent common-repeat decode**: 4Kpp/4Ktg per stream with the same
-   repeated sequence. The stream count is adjustable with `+`/`-` (default:
-   `MAX_NUM_SEQS` when greater than 1, otherwise 2; range 2–16). Prefill is total
-   input throughput until the last stream receives its first token; decode uses
-   the shared decode window, with the chart bar showing the average per stream
-   and the small annotation showing the aggregate.
+   repeated sequence at the selected temperature. It runs only when the service
+   allows at least two concurrent sequences (`MAX_NUM_SEQS >= 2`); with
+   `MAX_NUM_SEQS=1` the group is disabled and the row is marked skipped. The
+   stream count is adjustable with `+`/`-` and clamped to
+   `min(MAX_NUM_SEQS, 16)` (range 2–16). Prefill is total input throughput until
+   the last stream receives its first token; decode uses the shared decode
+   window, with the chart bar showing the average per stream and the small
+   annotation showing the aggregate.
 3. **Real tasks**: chat completions for scientific computing, code, English
    science-fiction novel and Chinese wuxia novel. Prompts are built from
    realistic task context up to ~2K input tokens, output is capped at 2K tokens
-   and may stop early on EOS. Non-Muse models request
-   `chat_template_kwargs.enable_thinking=false`; Muse models (which cannot
-   disable thinking) use the minimum reasoning effort (`reasoning_effort=low`).
-   The probe records actual prompt/completion tokens from the stream usage.
+   and may stop early on EOS. Requests use the selected temperature and ask for
+   reasoning output (`include_reasoning=true`). When thinking is enabled,
+   reasoning/content deltas are timed separately: the chart bar reports body
+   decode speed and the small annotation reports the thinking-chain speed;
+   reasoning-token counts come from streaming `completion_tokens_details` when
+   available. Explicit reasoning output also ensures TTFT is measured at the
+   first streamed reasoning or content token instead of waiting for hidden
+   reasoning to finish, so real-task prefill speed is comparable with the
+   repeat tests. The probe records actual prompt/completion tokens from the
+   stream usage.
 
 Keys and buttons: `R` or `Enter` runs all tests, `S` runs standard, `C` runs
 concurrent, `W` runs real tasks, `+`/`-` adjust the concurrent stream count,
-`X` cancels the active run and `V` reopens the last chart. `Esc`/`←` returns to
-sidebar navigation. A failed row is recorded with its error and does not stop
-the remaining groups.
+`[`/`]` cycle thinking modes, `,`/`.` adjust temperature, `X` cancels the active
+run and `V` reopens the last chart. `Esc`/`←` returns to sidebar navigation. A
+failed row is recorded with its error and does not stop the remaining groups.
 
 When the run completes, the bar-chart dialog appears top-to-bottom: each bar
-represents decode speed (`tok/s`), with prefill annotated in dim text below the
-bar. The dialog asks whether to save an overall text report:
+represents body/content decode speed (`tok/s`), with prefill and, when thinking
+is enabled, thinking-chain speed annotated in dim text below the bar. The
+dialog asks whether to save an overall text report:
 `[ Save text report ]` (or `y`) writes
 `<log-dir>/benchmark-report-YYYYMMDD-HHMMSS.md` containing CPU, memory, GPU
 devices, PCIe generation/width and theoretical one-way bandwidth, the
 `nvidia-smi topo -m` interconnect matrix and NVLink status, project/runtime
-versions, model/profile/runtime parameters, start/finish time and duration, the
-full result table (including individual 4K/128 samples) and an overall
+versions, model/profile/runtime parameters, temperature and thinking mode,
+start/finish time and duration, the full result table including body and
+thinking decode speeds (and individual 4K/128 samples), and an overall
 assessment with protocol notes; `[ Close ]` (or `n`/`Esc`) closes without
 writing a file.
 
@@ -579,8 +598,9 @@ with Show all, cross-family profile switching that clears stale model-specific
 keys, scrollable launch logs with keyboard/wheel and draggable scrollbar
 support, launch cancellation with process-group cleanup, editable System paths
 with restart persistence, System → Appearance & UI preferences, System → Help and
-About pages with scrolling, benchmark engine/report tests for all three groups
-(temperature 0, thinking-off/Muse-low, concurrent average-per-stream chart)
+  About pages with scrolling, benchmark engine/report tests for all three groups
+  (configurable temperature, per-model thinking choices, body/thinking split,
+  MAX_NUM_SEQS=1 concurrent skip and concurrent average-per-stream chart)
 and the Benchmark workspace results dialog, single prefix-cache
 toggle migration,
 keyboard-only flows (including block folding, message dialog navigation and

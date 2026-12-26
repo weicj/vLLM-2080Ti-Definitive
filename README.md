@@ -272,10 +272,12 @@ layout picker, live monitor, concurrent chat windows, multi-instance switching
 and details from the sidebar with per-instance gateways and scoped resource usage, a
 System workspace for editable runtime/log/cache paths, appearance/language UI
 preferences, built-in Help (detailed launcher operations guide) and About
-(project/author/runtime info) pages, a Benchmark workspace for temperature-0
-standard single-session 4K/128 and 32K/512 repeats, concurrent 4Kpp/4Ktg
-common-repeat decode and scientific/code/English sci-fi/Chinese wuxia real
-tasks, a results bar chart with a detailed text report, update and JIT cache management
+(project/author/runtime info) pages, a Benchmark workspace for configurable
+per-model thinking modes and temperature, separate body/thinking decode
+measurements, standard single-session 4K/128 and 32K/512 repeats, concurrent
+4Kpp/4Ktg common-repeat decode when the service allows more than one stream,
+and scientific/code/English sci-fi/Chinese wuxia real tasks, a results bar
+chart with a detailed text report, update and JIT cache management
 (delete/clear/bind/reuse by SHA),
 startup update auto-checks with release
 notes, eleven color themes (default `dark`, plus an ANSI-only `tty` palette), and complete keyboard-only

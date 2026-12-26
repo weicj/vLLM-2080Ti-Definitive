@@ -5222,22 +5222,54 @@ class RenderMixin:
             if hasattr(self, "benchmark_concurrency_value")
             else int((snapshot or {}).get("concurrency") or 2)
         )
-        thinking = (
-            data.benchmark_thinking_mode(
+        concurrency_supported = (
+            self.benchmark_concurrent_supported()
+            if hasattr(self, "benchmark_concurrent_supported")
+            else int((snapshot or {}).get("max_num_seqs") or data.BENCHMARK_CONCURRENCY_MIN)
+            >= data.BENCHMARK_CONCURRENCY_MIN
+        )
+        max_concurrency = (
+            self.benchmark_max_concurrency()
+            if hasattr(self, "benchmark_max_concurrency")
+            else int((snapshot or {}).get("max_concurrency") or data.BENCHMARK_CONCURRENCY_MAX)
+        )
+        max_seqs = (
+            self.benchmark_max_num_seqs()
+            if hasattr(self, "benchmark_max_num_seqs")
+            else int((snapshot or {}).get("max_num_seqs") or 1)
+        )
+        capability = (
+            self.benchmark_thinking_capability()
+            if hasattr(self, "benchmark_thinking_capability")
+            else data.benchmark_thinking_capability(
                 self.config.effective_family(),
                 f"{self.config.get('SERVED_NAME', '')} {self.config.get('MODEL_DIR', '')}",
             )
-            if not snapshot
-            else str(snapshot.get("thinking") or "off")
         )
-        thinking_label = t("benchmark_thinking_low" if thinking == "low" else "benchmark_thinking_off")
+        thinking = (
+            self.benchmark_thinking_value()
+            if hasattr(self, "benchmark_thinking_value")
+            else str(capability.get("default") or "off")
+        )
+        temperature = (
+            self.benchmark_temperature_value()
+            if hasattr(self, "benchmark_temperature_value")
+            else data.BENCHMARK_TEMPERATURE_MIN
+        )
+        if running and snapshot:
+            thinking = str(snapshot.get("thinking") or thinking)
+            temperature = snapshot.get("temperature", temperature)
+            concurrency = int(snapshot.get("concurrency") or concurrency)
+        thinking_options = tuple(capability.get("options") or ())
+        thinking_label = data.benchmark_thinking_label(self.lang, thinking)
+        temperature_text = data.format_benchmark_temperature(temperature)
         has_route, service_text, service_color = self._benchmark_service_line()
         has_any_result = any(
             row.get("status") in {"ok", "failed", "cancelled"} for row in rows
         )
 
         hero_h = 4 if h >= 20 else 3
-        plan_h = 10 if h >= 24 else max(6, min(9, h - hero_h - 4))
+        plan_h = 11 if h >= 24 else max(6, min(11, h - hero_h - 4))
         remaining_h = max(4, h - hero_h - plan_h)
         if hero_h + plan_h + remaining_h > h:
             plan_h = max(5, h - hero_h - remaining_h)
@@ -5271,7 +5303,12 @@ class RenderMixin:
             )
             if hh >= 2:
                 settings_bits = [
-                    t("benchmark_settings_line", thinking=thinking_label, count=concurrency),
+                    t(
+                        "benchmark_settings_line",
+                        thinking=thinking_label,
+                        temperature=temperature_text,
+                        count=concurrency,
+                    ),
                 ]
                 route = self.chat_route() if hasattr(self, "chat_route") else None
                 profile = (
@@ -5310,7 +5347,14 @@ class RenderMixin:
                 ),
                 (
                     t("benchmark_group_concurrent"),
-                    t("benchmark_group_concurrent_desc", count=concurrency),
+                    (
+                        t("benchmark_group_concurrent_desc", count=concurrency)
+                        if concurrency_supported
+                        else t(
+                            "benchmark_group_concurrent_desc_disabled",
+                            max_seqs=max_seqs,
+                        )
+                    ),
                     "benchmark_run_concurrent",
                 ),
                 (
@@ -5360,7 +5404,7 @@ class RenderMixin:
                     (
                         t("benchmark_run_concurrent"),
                         ("bench_run_concurrent",),
-                        {"disabled": running or not has_route},
+                        {"disabled": running or not has_route or not concurrency_supported},
                     ),
                     (
                         t("benchmark_run_real"),
@@ -5378,8 +5422,76 @@ class RenderMixin:
                     cx,
                     btn_y,
                     "-",
+                    ("bench_thinking", -1),
+                    disabled=running or len(thinking_options) <= 1,
+                )
+                if cx < px + pw:
+                    label = (
+                        f" {t('benchmark_thinking_label')}: {thinking_label} "
+                    )
+                    cv.put_text(
+                        cx,
+                        btn_y,
+                        ui.clip_text(label, max(2, px + pw - cx), ellipsis=self.glyphs.ellipsis),
+                        fg=theme.ink_soft,
+                        bg=theme.panel,
+                        max_width=max(2, px + pw - cx),
+                    )
+                    cx += ui.display_width(label)
+                if cx < px + pw:
+                    cx += self._button(
+                        cv,
+                        cx,
+                        btn_y,
+                        "+",
+                        ("bench_thinking", 1),
+                        disabled=running or len(thinking_options) <= 1,
+                    )
+                cx += 2
+                if cx < px + pw:
+                    cx += self._button(
+                        cv,
+                        cx,
+                        btn_y,
+                        "-",
+                        ("bench_temperature", -1),
+                        disabled=running or temperature <= data.BENCHMARK_TEMPERATURE_MIN,
+                    )
+                if cx < px + pw:
+                    label = f" {t('benchmark_temperature_label')}: {temperature_text} "
+                    cv.put_text(
+                        cx,
+                        btn_y,
+                        ui.clip_text(label, max(2, px + pw - cx), ellipsis=self.glyphs.ellipsis),
+                        fg=theme.ink_soft,
+                        bg=theme.panel,
+                        max_width=max(2, px + pw - cx),
+                    )
+                    cx += ui.display_width(label)
+                if cx < px + pw:
+                    cx += self._button(
+                        cv,
+                        cx,
+                        btn_y,
+                        "+",
+                        ("bench_temperature", 1),
+                        disabled=running or temperature >= data.BENCHMARK_TEMPERATURE_MAX,
+                    )
+                row_y += 1
+            if row_y < py + ph:
+                btn_y = row_y
+                cx = px
+                cx += self._button(
+                    cv,
+                    cx,
+                    btn_y,
+                    "-",
                     ("bench_concurrency", -1),
-                    disabled=running or concurrency <= data.BENCHMARK_CONCURRENCY_MIN,
+                    disabled=(
+                        running
+                        or not concurrency_supported
+                        or concurrency <= data.BENCHMARK_CONCURRENCY_MIN
+                    ),
                 )
                 if cx < px + pw:
                     label = f" {t('benchmark_concurrency_label')} {concurrency} "
@@ -5399,7 +5511,11 @@ class RenderMixin:
                         btn_y,
                         "+",
                         ("bench_concurrency", 1),
-                        disabled=running or concurrency >= data.BENCHMARK_CONCURRENCY_MAX,
+                        disabled=(
+                            running
+                            or not concurrency_supported
+                            or concurrency >= max_concurrency
+                        ),
                     )
                 cx += 1
                 more_items = [
@@ -5511,7 +5627,10 @@ class RenderMixin:
             return
 
         # Finished / idle with results.
-        selected_rows = [row for row in rows if row.get("status") != "skipped"]
+        if any("selected" in row for row in rows):
+            selected_rows = [row for row in rows if row.get("selected")]
+        else:
+            selected_rows = [row for row in rows if row.get("status") != "skipped"]
         total_rows = len(selected_rows) or len(rows) or len(data.BENCHMARK_ROW_KEYS)
         ok_rows = sum(1 for row in rows if row.get("status") == "ok")
         started = float(snapshot.get("started") or 0.0)
@@ -5566,6 +5685,11 @@ class RenderMixin:
                     decode_text = f"{float(row['decode_tok_s']):.1f}" if isinstance(row.get("decode_tok_s"), (int, float)) else "—"
                     prefill_text = f"{float(row['prefill_tok_s']):.1f}" if isinstance(row.get("prefill_tok_s"), (int, float)) else "—"
                     right = f"dec {decode_text} · pf {prefill_text}"
+                    if row.get("thinking") and row.get("thinking") not in {"off", ""}:
+                        if isinstance(row.get("thinking_tok_s"), (int, float)):
+                            right += f" · th {float(row['thinking_tok_s']):.1f}"
+                        else:
+                            right += " · th —"
                     color = theme.ink_soft
                     status_label = ""
                 else:
@@ -5653,17 +5777,27 @@ class RenderMixin:
         ]
         max_decode = max(decode_values) if decode_values else 0.0
         ok_rows = sum(1 for row in rows if row.get("status") == "ok")
-        total_rows = (
-            sum(1 for row in rows if row.get("status") != "skipped")
-            or len(rows)
-            or len(data.BENCHMARK_ROW_KEYS)
+        if any("selected" in row for row in rows):
+            total_rows = sum(1 for row in rows if row.get("selected"))
+        else:
+            total_rows = sum(1 for row in rows if row.get("status") != "skipped")
+        total_rows = total_rows or len(rows) or len(data.BENCHMARK_ROW_KEYS)
+        modal_temperature = data.format_benchmark_temperature(
+            snapshot.get("temperature", data.BENCHMARK_TEMPERATURE_MIN)
+        )
+        modal_thinking = data.benchmark_thinking_label(
+            self.lang, str(snapshot.get("thinking") or "off")
         )
         y_cur = iy
         cv.put_text(
             ix,
             y_cur,
             ui.clip_text(
-                t("benchmark_results_subtitle"),
+                t(
+                    "benchmark_results_subtitle",
+                    temperature=modal_temperature,
+                    thinking=modal_thinking,
+                ),
                 iw,
                 ellipsis=self.glyphs.ellipsis,
             ),
@@ -5781,6 +5915,15 @@ class RenderMixin:
                         else "—"
                     )
                     annotation = t("benchmark_chart_prefill", value=prefill_text)
+                    if row.get("thinking") and row.get("thinking") not in {"off", ""}:
+                        thinking_value = row.get("thinking_tok_s")
+                        if isinstance(thinking_value, (int, float)) and math.isfinite(float(thinking_value)):
+                            annotation += " · " + t(
+                                "benchmark_chart_thinking",
+                                value=f"{float(thinking_value):,.1f}",
+                            )
+                        else:
+                            annotation += " · " + t("benchmark_chart_thinking_missing")
                     if key == "concurrent_4k" and isinstance(row.get("decode_aggregate_tok_s"), (int, float)):
                         annotation += " · " + t(
                             "benchmark_chart_aggregate",
@@ -5805,6 +5948,8 @@ class RenderMixin:
                     reason = t(label_key)
                     if status == "failed" and row.get("error"):
                         reason += f" · {str(row.get('error'))[:70]}"
+                    elif status == "skipped" and row.get("note"):
+                        reason += f" · {str(row.get('note'))}"
                     cv.put_text(
                         ix + label_w + 1,
                         y_cur,
@@ -5852,6 +5997,15 @@ class RenderMixin:
                         if isinstance(prefill, (int, float)) and math.isfinite(float(prefill))
                         else "pf —"
                     )
+                    if row.get("thinking") and row.get("thinking") not in {"off", ""}:
+                        thinking_value = row.get("thinking_tok_s")
+                        if isinstance(thinking_value, (int, float)) and math.isfinite(float(thinking_value)):
+                            prefill_text += " · " + t(
+                                "benchmark_chart_thinking_short",
+                                value=f"{float(thinking_value):,.0f}",
+                            )
+                        else:
+                            prefill_text += " · " + t("benchmark_chart_thinking_short_missing")
                     pf_x = bar_x + bar_w + 1 + decode_width + 1
                     if pf_x < ix + iw:
                         cv.put_text(

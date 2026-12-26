@@ -269,13 +269,20 @@ class ConsoleApp(RenderMixin):
         self._benchmark_handled = True
         self._benchmark_pending_result: dict[str, Any] | None = None
         self._benchmark_report_path = ""
-        self.benchmark_concurrency = max(
-            data.BENCHMARK_CONCURRENCY_MIN,
-            min(
-                data.BENCHMARK_CONCURRENCY_MAX,
-                max(2, self.config.get_int("MAX_NUM_SEQS", 1)),
-            ),
+        initial_max_seqs = max(1, self.config.get_int("MAX_NUM_SEQS", 1))
+        self.benchmark_concurrency = (
+            max(
+                data.BENCHMARK_CONCURRENCY_MIN,
+                min(
+                    data.BENCHMARK_CONCURRENCY_MAX,
+                    initial_max_seqs,
+                ),
+            )
+            if initial_max_seqs >= data.BENCHMARK_CONCURRENCY_MIN
+            else 1
         )
+        self.benchmark_thinking = ""
+        self.benchmark_temperature = data.BENCHMARK_TEMPERATURE_MIN
         self.system_cat = self.system_categories().index("paths")
         self.focus_pane = "content"
         self.fullscreen = False
@@ -5519,6 +5526,20 @@ class ConsoleApp(RenderMixin):
         if name == "bench_show_results":
             self.open_benchmark_results_modal()
             return
+        if name == "bench_thinking":
+            if arguments:
+                try:
+                    self.cycle_benchmark_thinking(int(arguments[0]))
+                except (TypeError, ValueError):
+                    pass
+            return
+        if name == "bench_temperature":
+            if arguments:
+                try:
+                    self.adjust_benchmark_temperature(int(arguments[0]))
+                except (TypeError, ValueError):
+                    pass
+            return
         if name == "bench_concurrency":
             if arguments:
                 try:
@@ -5654,26 +5675,127 @@ class ConsoleApp(RenderMixin):
         except Exception:  # noqa: BLE001 - keep UI alive
             return None
 
+    def benchmark_max_num_seqs(self) -> int:
+        route = self.benchmark_route()
+        value: Any = getattr(route, "max_num_seqs", None) if route is not None else None
+        try:
+            number = int(value) if value is not None else 0
+        except (TypeError, ValueError):
+            number = 0
+        if number <= 0:
+            number = max(1, self.config.get_int("MAX_NUM_SEQS", 1))
+        return max(1, number)
+
+    def benchmark_concurrent_supported(self) -> bool:
+        return self.benchmark_max_num_seqs() >= data.BENCHMARK_CONCURRENCY_MIN
+
+    def benchmark_max_concurrency(self) -> int:
+        if not self.benchmark_concurrent_supported():
+            return 1
+        return min(
+            data.BENCHMARK_CONCURRENCY_MAX,
+            self.benchmark_max_num_seqs(),
+        )
+
     def benchmark_concurrency_value(self) -> int:
+        if not self.benchmark_concurrent_supported():
+            return 1
         value = int(getattr(self, "benchmark_concurrency", 2) or 2)
         return max(
             data.BENCHMARK_CONCURRENCY_MIN,
-            min(data.BENCHMARK_CONCURRENCY_MAX, value),
+            min(self.benchmark_max_concurrency(), value),
         )
 
     def adjust_benchmark_concurrency(self, delta: int) -> None:
         if self.benchmark_manager is not None and self.benchmark_manager.is_running:
             self.toast(self.tr("benchmark_busy"), "warn")
             return
+        if not self.benchmark_concurrent_supported():
+            self.toast(self.tr("benchmark_concurrent_unavailable"), "warn", ttl=3.0)
+            return
         value = self.benchmark_concurrency_value() + int(delta)
         value = max(
             data.BENCHMARK_CONCURRENCY_MIN,
-            min(data.BENCHMARK_CONCURRENCY_MAX, value),
+            min(self.benchmark_max_concurrency(), value),
         )
         if value == self.benchmark_concurrency_value():
             return
         self.benchmark_concurrency = value
         self.toast(f"{self.tr('benchmark_concurrency_label')}: {value}", "info", ttl=2.2)
+
+    def _benchmark_model_context(self) -> tuple[str, str]:
+        family = str(self.config.effective_family() or "")
+        model_text = (
+            f"{self.config.get('SERVED_NAME', '')} "
+            f"{self.config.get('MODEL_DIR', '')}"
+        )
+        route = self.benchmark_route()
+        if route is not None:
+            try:
+                model_text = f"{self.chat_service_model(route)} {model_text}"
+            except Exception:  # noqa: BLE001 - keep UI alive
+                pass
+        return family, model_text
+
+    def benchmark_thinking_capability(self) -> dict[str, Any]:
+        family, model_text = self._benchmark_model_context()
+        return data.benchmark_thinking_capability(family, model_text)
+
+    def benchmark_thinking_value(self) -> str:
+        capability = self.benchmark_thinking_capability()
+        options = tuple(capability.get("options") or ())
+        current = str(getattr(self, "benchmark_thinking", "") or "")
+        if current in options:
+            return current
+        return str(capability.get("default") or "off")
+
+    def cycle_benchmark_thinking(self, delta: int = 1) -> None:
+        if self.benchmark_manager is not None and self.benchmark_manager.is_running:
+            self.toast(self.tr("benchmark_busy"), "warn")
+            return
+        capability = self.benchmark_thinking_capability()
+        options = tuple(capability.get("options") or ())
+        if not options:
+            return
+        current = self.benchmark_thinking_value()
+        index = options.index(current) if current in options else 0
+        value = options[(index + int(delta)) % len(options)]
+        self.benchmark_thinking = value
+        label = data.benchmark_thinking_label(self.lang, value)
+        self.toast(
+            self.tr("benchmark_thinking_toast", label=label),
+            "info",
+            ttl=2.2,
+        )
+
+    def benchmark_temperature_value(self) -> float:
+        return data.normalize_benchmark_temperature(
+            getattr(self, "benchmark_temperature", data.BENCHMARK_TEMPERATURE_MIN)
+        )
+
+    def adjust_benchmark_temperature(self, delta: int) -> None:
+        if self.benchmark_manager is not None and self.benchmark_manager.is_running:
+            self.toast(self.tr("benchmark_busy"), "warn")
+            return
+        step = data.BENCHMARK_TEMPERATURE_STEP
+        current = self.benchmark_temperature_value()
+        steps = round(current / step) + int(delta)
+        minimum = round(data.BENCHMARK_TEMPERATURE_MIN / step)
+        maximum = round(data.BENCHMARK_TEMPERATURE_MAX / step)
+        value = data.normalize_benchmark_temperature(
+            max(minimum, min(maximum, steps)) * step
+        )
+        if abs(value - current) < 1e-9:
+            return
+        self.benchmark_temperature = value
+        self.toast(
+            self.tr(
+                "benchmark_temperature_toast",
+                value=data.format_benchmark_temperature(value),
+            ),
+            "info",
+            ttl=2.2,
+        )
 
     def benchmark_route(self) -> Any | None:
         route = self.chat_route()
@@ -5692,6 +5814,9 @@ class ConsoleApp(RenderMixin):
         route = self.benchmark_route()
         if route is None:
             self.toast(self.tr("benchmark_progress_no_service"), "warn", ttl=4.0)
+            return False
+        if scope == "concurrent" and not self.benchmark_concurrent_supported():
+            self.toast(self.tr("benchmark_concurrent_unavailable"), "warn", ttl=3.0)
             return False
         config_snapshot = self.config.snapshot()
         port = getattr(route, "port", None)
@@ -5713,6 +5838,9 @@ class ConsoleApp(RenderMixin):
             profile=str(config_snapshot.get("profile") or self.config.profile or ""),
             lang=self.lang,
             concurrency=self.benchmark_concurrency_value(),
+            thinking=self.benchmark_thinking_value(),
+            temperature=self.benchmark_temperature_value(),
+            max_seqs=self.benchmark_max_num_seqs(),
         )
         self.benchmark_manager = runner
         self.benchmark_scope = scope
@@ -5845,6 +5973,18 @@ class ConsoleApp(RenderMixin):
             return True
         if ch in {"v", "V"}:
             self.open_benchmark_results_modal()
+            return True
+        if ch in {"[", "{"}:
+            self.cycle_benchmark_thinking(-1)
+            return True
+        if ch in {"]", "}"}:
+            self.cycle_benchmark_thinking(1)
+            return True
+        if ch in {",", "<"}:
+            self.adjust_benchmark_temperature(-1)
+            return True
+        if ch in {".", ">"}:
+            self.adjust_benchmark_temperature(1)
             return True
         if ch in {"+", "="}:
             self.adjust_benchmark_concurrency(1)
