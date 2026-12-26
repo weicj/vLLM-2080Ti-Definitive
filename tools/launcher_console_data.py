@@ -11,14 +11,18 @@ folding.
 
 from __future__ import annotations
 
+import copy
 import http.client
 import hashlib
 import json
+import math
 import os
+import platform
 import re
 import shlex
 import shutil
 import socket
+import statistics
 import subprocess
 import threading
 import time
@@ -394,8 +398,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_collapse": "Collapse",
         "help_title": "Launcher console help",
         "help_keys": "Keyboard & mouse",
-        "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-8/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Esc always goes up one menu level (input → content → category → sidebar), so ←/→ stay available for text editing inside inputs. Monitor and Chat have a top-right fullscreen toggle (also Ctrl+F; Esc exits fullscreen). Double-click a model to use it, a folder to open it, or a profile to apply it.",
-        "help_key_tabs": "1-8 or click sidebar: switch page · 8: System · 0: System → Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
+        "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-9/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Esc always goes up one menu level (input → content → category → sidebar), so ←/→ stay available for text editing inside inputs. Monitor and Chat have a top-right fullscreen toggle (also Ctrl+F; Esc exits fullscreen). Double-click a model to use it, a folder to open it, or a profile to apply it.",
+        "help_key_tabs": "1-9 or click sidebar: switch page · 8: Benchmark · 9: System · 0: System → Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
         "help_key_lang": "L: switch Chinese / English · T (or F2): cycle color theme · ?: open / close help",
         "help_key_quit": "Ctrl+C: quit anytime · Esc: go up one menu level (leave input / close dialog) · q: quit when not typing",
         "help_key_launch": "Home: S start, X stop, C chat, M monitor, V live metrics · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
@@ -814,8 +818,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_collapse": "收起",
         "help_title": "启动器控制台帮助",
         "help_keys": "键盘与鼠标",
-        "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-8/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。Esc 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏），输入框内的 ←/→ 始终留给文本编辑。监控页与对话页右上角都有全屏切换（也可按 Ctrl+F，Esc 退出全屏）。双击模型直接使用、双击目录进入、双击配置应用。",
-        "help_key_tabs": "1-8 或点击侧边栏：切换页面 · 8：系统 · 0：系统 → 更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
+        "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-9/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。Esc 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏），输入框内的 ←/→ 始终留给文本编辑。监控页与对话页右上角都有全屏切换（也可按 Ctrl+F，Esc 退出全屏）。双击模型直接使用、双击目录进入、双击配置应用。",
+        "help_key_tabs": "1-9 或点击侧边栏：切换页面 · 8：性能测试 · 9：系统 · 0：系统 → 更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
         "help_key_lang": "L：中英文切换 · T（或 F2）：切换配色主题 · ?：打开 / 关闭帮助",
         "help_key_quit": "Ctrl+C：随时退出 · Esc：返回上一级菜单（退出输入框 / 关闭弹窗） · q：非输入状态退出",
         "help_key_launch": "首页：S 启动、X 停止、C 对话、M 监控、V 实时指标 · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
@@ -1120,7 +1124,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "footer_instances": "N new · R rename · D delete · S start · X stop · T/P restart · F refresh · F3/F4 switch · C chat · M monitor",
         "footer_cache": "↑↓ select · Enter reuse · B bind · D delete · C clear all · R refresh",
         "footer_update": "C check · U update · B update+build · R rebuild · N notes · A auto-check · PgUp/PgDn log",
-        "footer_nav_menu": "↑↓ page · → enter · 1-8 jump · 0 update · ? help",
+        "footer_nav_menu": "↑↓ page · → enter · 1-9 jump · 0 update · ? help",
         "footer_settings_cat": "↑↓ category · → content · ←/Esc nav",
         "footer_system_cat": "↑↓ panel · → content · ←/Esc nav",
         "update_yes": "yes",
@@ -1392,7 +1396,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "footer_instances": "N 新建 · R 重命名 · D 删除 · S 启动 · X 停止 · T/P 重启 · F 刷新 · F3/F4 切换 · C 对话 · M 监控",
         "footer_cache": "↑↓ 选择 · Enter 复用 · B 绑定 · D 删除 · C 清空全部 · R 刷新",
         "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · PgUp/PgDn 日志",
-        "footer_nav_menu": "↑↓ 页面 · → 进入 · 1-8 跳转 · 0 更新 · ? 帮助",
+        "footer_nav_menu": "↑↓ 页面 · → 进入 · 1-9 跳转 · 0 更新 · ? 帮助",
         "footer_settings_cat": "↑↓ 分类 · → 内容 · ←/Esc 导航",
         "footer_system_cat": "↑↓ 面板 · → 内容 · ←/Esc 导航",
         "update_yes": "是",
@@ -1475,6 +1479,303 @@ SYSTEM_INFO_I18N: dict[str, dict[str, str]] = {
 for _lang in ("en", "zh"):
     STRINGS[_lang].update(SYSTEM_INFO_I18N[_lang])
 
+BENCHMARK_I18N: dict[str, dict[str, str]] = {
+    "en": {
+        "nav_benchmark": "Benchmark",
+        "footer_benchmark": "R run all · S standard · C concurrent · W real tasks · +/- concurrency · X cancel · V chart",
+        "footer_nav_menu": "↑↓ page · → enter · 1-9 jump · 0 update · ? help",
+        "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-9/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Esc always goes up one menu level (input → content → category → sidebar), so ←/→ stay available for text editing inside inputs. Monitor and Chat have a top-right fullscreen toggle (also Ctrl+F; Esc exits fullscreen). Double-click a model to use it, a folder to open it, or a profile to apply it.",
+        "help_key_tabs": "1-9 or click sidebar: switch page · 8: Benchmark · 9: System · 0: System → Update · Tab / Shift-Tab: next / previous page · F2 cycles color themes",
+        "benchmark_title": "Throughput benchmark",
+        "benchmark_subtitle": "Standard single-session, concurrent decode and real-task tests · temperature 0",
+        "benchmark_service_ready": "{status} · {model} · {endpoint}",
+        "benchmark_service_stopped": "No active service",
+        "benchmark_service_label": "Service",
+        "benchmark_settings_line": "{thinking} · temperature 0 · concurrent streams {count}",
+        "benchmark_thinking_off": "thinking off",
+        "benchmark_thinking_low": "thinking low (minimum)",
+        "benchmark_profile_line": "Profile {profile}",
+        "benchmark_group_standard": "1 · Standard single-session repeat (repo profile protocol)",
+        "benchmark_groups_title": "Test groups",
+        "benchmark_group_standard_desc": "Completions · repeated 1 2 3 4 · 4K/128 warm-up + 3-run median · 32K/512 one run",
+        "benchmark_group_concurrent": "2 · Concurrent common-repeat decode",
+        "benchmark_group_concurrent_desc": "Completions · {count} simultaneous streams · 4Kpp/4Ktg each · prefill total, decode average per stream",
+        "benchmark_group_real": "3 · Real tasks (≤2K input / 2K output, may end early)",
+        "benchmark_group_real_desc": "Chat completions · scientific computing, code, English sci-fi novel, Chinese wuxia novel · {thinking}",
+        "benchmark_run_all": "Run all",
+        "benchmark_run_standard": "Standard",
+        "benchmark_run_concurrent": "Concurrent",
+        "benchmark_run_real": "Real tasks",
+        "benchmark_cancel": "Cancel",
+        "benchmark_results": "Chart",
+        "benchmark_concurrency_label": "Concurrency",
+        "benchmark_progress_title": "Progress & results",
+        "benchmark_progress_idle": "No benchmark results yet. Press R or click Run all for the complete suite.",
+        "benchmark_progress_no_service": "Start a service first; benchmarks call the active OpenAI-compatible endpoint.",
+        "benchmark_progress_running": "{spinner} {step}/{total} · {current} · {elapsed:.0f}s",
+        "benchmark_progress_preparing": "Collecting hardware/environment information and preparing prompts…",
+        "benchmark_progress_cancelling": "Cancelling benchmark…",
+        "benchmark_progress_done": "Completed {ok}/{total} rows in {duration} · V or Chart opens the bar chart",
+        "benchmark_progress_cancelled": "Benchmark cancelled · partial results remain available with V",
+        "benchmark_progress_failed": "Benchmark failed: {error}",
+        "benchmark_progress_waiting": "Waiting for the benchmark worker…",
+        "benchmark_warmup": "Warm-up 4K/128",
+        "benchmark_step_4k": "4K/128 sample {run}/{total}",
+        "benchmark_step_32k": "32K/512 long-context sample",
+        "benchmark_step_concurrent": "4Kpp/4Ktg × {count} concurrent",
+        "benchmark_step_real": "Real task: {task}",
+        "benchmark_std_4k": "4K/128 repeat",
+        "benchmark_std_32k": "32K/512 repeat",
+        "benchmark_concurrent_row": "4Kpp/4Ktg × {count} concurrent (avg/stream)",
+        "benchmark_real_sci": "Scientific computing",
+        "benchmark_real_code": "Code",
+        "benchmark_real_scifi": "English sci-fi novel",
+        "benchmark_real_wuxia": "Chinese wuxia novel",
+        "benchmark_row_pending": "pending",
+        "benchmark_row_ok": "ok",
+        "benchmark_row_failed": "failed",
+        "benchmark_row_not_run": "not run",
+        "benchmark_row_cancelled": "cancelled",
+        "benchmark_note_tokenizer_fallback": "tokenizer endpoint unavailable; using approximate prompt lengths",
+        "benchmark_note_median": "3-run median; warm-up excluded",
+        "benchmark_note_warmup_failed": "4K/128 warm-up failed; measured samples still ran",
+        "benchmark_note_partial": "{failed}/{total} 4K/128 samples failed",
+        "benchmark_note_long": "1 run after warm-up",
+        "benchmark_note_concurrent": "shared decode window; prefill total; decode average per stream",
+        "benchmark_note_real_early": "ended early at {tokens}/{limit} tokens",
+        "benchmark_note_real_cap": "reached the {limit}-token output cap",
+        "benchmark_note_verified": "continuation verified",
+        "benchmark_note_unverified": "continuation differs from the repeated pattern",
+        "benchmark_note_fallback_tokens": "token_ids unavailable; chunk-count fallback",
+        "benchmark_done_toast": "Benchmark completed in {duration}",
+        "benchmark_cancelled_toast": "Benchmark cancelled",
+        "benchmark_error_toast": "Benchmark failed: {error}",
+        "benchmark_busy": "A benchmark is already running",
+        "benchmark_results_title": "Throughput benchmark results",
+        "benchmark_results_subtitle": "Decode speed bars top to bottom · prefill annotated · temperature 0",
+        "benchmark_results_summary": "{ok}/{total} rows completed · max decode {max_decode} tok/s",
+        "benchmark_chart_prefill": "prefill {value} tok/s",
+        "benchmark_chart_prefill_missing": "prefill —",
+        "benchmark_chart_aggregate": "aggregate {value} tok/s",
+        "benchmark_chart_failed": "FAILED",
+        "benchmark_chart_not_run": "not run",
+        "benchmark_chart_pending": "pending",
+        "benchmark_report_prompt": "Save an overall text report with hardware, runtime, model parameters, time and results?",
+        "benchmark_report_save": "Save text report",
+        "benchmark_report_close": "Close",
+        "benchmark_report_saved_title": "Text report saved",
+        "benchmark_report_saved_path": "Path: {path}",
+        "benchmark_report_saved_lines": "{count} lines written. Open the file with your editor or pager.",
+        "benchmark_report_failed_title": "Could not save text report",
+        "benchmark_report_heading": "Overall benchmark report",
+        "benchmark_report_generated": "Generated",
+        "benchmark_report_time": "Test time",
+        "benchmark_report_start": "Start",
+        "benchmark_report_end": "Finish",
+        "benchmark_report_duration": "Duration",
+        "benchmark_report_hardware": "System hardware environment",
+        "benchmark_report_host": "Host / OS",
+        "benchmark_report_cpu": "CPU",
+        "benchmark_report_memory": "Memory",
+        "benchmark_report_gpu": "GPU devices",
+        "benchmark_report_pcie": "PCIe link",
+        "benchmark_report_pcie_line": "{name} · {gen} · width x{width} · theoretical one-way {bandwidth}",
+        "benchmark_report_pcie_unknown": "PCIe link information unavailable",
+        "benchmark_report_topology": "GPU interconnect topology (nvidia-smi topo -m)",
+        "benchmark_report_nvlink": "NVLink status",
+        "benchmark_report_runtime": "Runtime and model parameters",
+        "benchmark_report_project": "Project",
+        "benchmark_report_version": "Version",
+        "benchmark_report_fork": "Fork release",
+        "benchmark_report_docker_vllm": "Runtime vLLM version",
+        "benchmark_report_upstream_commit": "Upstream commit",
+        "benchmark_report_runtime_identity": "Runtime identity",
+        "benchmark_report_model": "Model directory",
+        "benchmark_report_served_name": "Served name",
+        "benchmark_report_model_family": "Model family",
+        "benchmark_report_quantization": "Quantization",
+        "benchmark_report_profile": "Profile",
+        "benchmark_report_mode": "Mode",
+        "benchmark_report_context": "Max model length",
+        "benchmark_report_max_seqs": "Max concurrent sequences",
+        "benchmark_report_kv_dtype": "KV cache dtype",
+        "benchmark_report_speculative": "Speculative decoding",
+        "benchmark_report_temperature": "Temperature",
+        "benchmark_report_thinking": "Thinking mode",
+        "benchmark_report_config_values": "Additional non-empty Launcher state values",
+        "benchmark_report_results": "Benchmark results",
+        "benchmark_report_col_metric": "Metric",
+        "benchmark_report_col_tokens": "Input / output",
+        "benchmark_report_col_concurrency": "Streams",
+        "benchmark_report_col_prefill": "Prefill tok/s",
+        "benchmark_report_col_decode": "Decode tok/s",
+        "benchmark_report_col_status": "Status",
+        "benchmark_report_col_notes": "Notes",
+        "benchmark_report_overall": "Overall assessment",
+        "benchmark_report_method": "Protocol notes",
+        "benchmark_report_note_standard": "4K/128 reports the median of three measured runs after a 4K/128 warm-up; 32K/512 reports one run after warm-up. Completions use temperature 0, ignore EOS, unique prefixes, and the repeated 1 2 3 4 sequence.",
+        "benchmark_report_note_concurrent": "Concurrent 4Kpp/4Ktg uses the same repeated sequence at temperature 0. Prefill is total input throughput until the last stream receives its first token; decode reports the average per stream and the aggregate over the shared decode window.",
+        "benchmark_report_note_real": "Real tasks use chat completions at temperature 0 with a 2K input / 2K output cap and may finish early on EOS. Non-Muse models request thinking off; Muse models use the minimum reasoning effort (low) because thinking cannot be disabled.",
+        "benchmark_report_summary_completed": "Completed {ok}/{total} benchmark rows in {duration} ({failed} failed/not run).",
+        "benchmark_report_summary_standard": "Standard single-session decode: 4K/128 = {decode4} tok/s (prefill {prefill4} tok/s), 32K/512 = {decode32} tok/s (prefill {prefill32} tok/s).",
+        "benchmark_report_summary_concurrent": "Concurrent {count}-stream 4Kpp/4Ktg: {aggregate} tok/s aggregate decode and {per_stream} tok/s average per stream (prefill {prefill} tok/s total).",
+        "benchmark_report_summary_concurrent_ratio": "Relative to single-stream 4K/128: {agg_ratio}× aggregate decode and {stream_ratio}× average per-stream decode.",
+        "benchmark_report_summary_real": "Real-task decode ({thinking}): scientific {sci}, code {code}, English sci-fi {scifi}, Chinese wuxia {wuxia} tok/s. Fastest: {fastest}; slowest: {slowest}.",
+        "benchmark_report_summary_failures": "Rows needing attention: {items}.",
+        "benchmark_report_summary_unavailable": "Unavailable or failed measurements are listed in the results table and are not included in the highlights above.",
+        "benchmark_report_summary_environment": "All numbers depend on the recorded GPU, runtime, model, profile and caching settings; do not compare runs with different environment metadata.",
+        "benchmark_max_tokens_limit": "2K output cap",
+    },
+    "zh": {
+        "nav_benchmark": "性能测试",
+        "footer_benchmark": "R 全部 · S 标准 · C 并发 · W 真实任务 · +/- 并发数 · X 取消 · V 图表",
+        "footer_nav_menu": "↑↓ 页面 · → 进入 · 1-9 跳转 · 0 更新 · ? 帮助",
+        "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-9/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。Esc 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏），输入框内的 ←/→ 始终留给文本编辑。监控页与对话页右上角都有全屏切换（也可按 Ctrl+F，Esc 退出全屏）。双击模型直接使用、双击目录进入、双击配置应用。",
+        "help_key_tabs": "1-9 或点击侧边栏：切换页面 · 8：性能测试 · 9：系统 · 0：系统 → 更新 · Tab / Shift-Tab：下一页 / 上一页 · F2 切换配色主题",
+        "benchmark_title": "吞吐性能测试",
+        "benchmark_subtitle": "标准单会话、并发解码与真实任务测试 · 温度固定为 0",
+        "benchmark_service_ready": "{status} · {model} · {endpoint}",
+        "benchmark_service_stopped": "当前没有可用服务",
+        "benchmark_service_label": "服务",
+        "benchmark_settings_line": "{thinking} · 温度 0 · 并发数 {count}",
+        "benchmark_thinking_off": "关闭思考",
+        "benchmark_thinking_low": "最低思考（low）",
+        "benchmark_profile_line": "配置 {profile}",
+        "benchmark_group_standard": "1 · 标准单会话连续复读（仓库 Profile 口径）",
+        "benchmark_groups_title": "测试分组",
+        "benchmark_group_standard_desc": "Completions · 复读 1 2 3 4 · 4K/128 预热+三轮中位数 · 32K/512 测一轮",
+        "benchmark_group_concurrent": "2 · 并发共同复读解码",
+        "benchmark_group_concurrent_desc": "Completions · {count} 路同时请求 · 每路 4Kpp/4Ktg · prefill 合计，decode 取每路平均",
+        "benchmark_group_real": "3 · 真实任务（≤2K 输入 / 2K 输出，可提前结束）",
+        "benchmark_group_real_desc": "Chat completions · 科学计算、代码、英文科幻小说、中文武侠小说 · {thinking}",
+        "benchmark_run_all": "全部测试",
+        "benchmark_run_standard": "标准",
+        "benchmark_run_concurrent": "并发",
+        "benchmark_run_real": "真实任务",
+        "benchmark_cancel": "取消",
+        "benchmark_results": "图表",
+        "benchmark_concurrency_label": "并发数",
+        "benchmark_progress_title": "进度与结果",
+        "benchmark_progress_idle": "尚无测试结果。按 R 或点击“全部测试”一键执行完整套件。",
+        "benchmark_progress_no_service": "请先启动服务；性能测试会调用当前 OpenAI 兼容端点。",
+        "benchmark_progress_running": "{spinner} {step}/{total} · {current} · {elapsed:.0f}s",
+        "benchmark_progress_preparing": "正在采集硬件/环境信息并准备提示词…",
+        "benchmark_progress_cancelling": "正在取消性能测试…",
+        "benchmark_progress_done": "已完成 {ok}/{total} 项，用时 {duration} · 按 V 或“图表”查看柱状图",
+        "benchmark_progress_cancelled": "性能测试已取消 · 部分结果仍可按 V 查看",
+        "benchmark_progress_failed": "性能测试失败：{error}",
+        "benchmark_progress_waiting": "等待性能测试后台任务…",
+        "benchmark_warmup": "4K/128 预热",
+        "benchmark_step_4k": "4K/128 第 {run}/{total} 轮",
+        "benchmark_step_32k": "32K/512 长上下文样本",
+        "benchmark_step_concurrent": "4Kpp/4Ktg × {count} 并发",
+        "benchmark_step_real": "真实任务：{task}",
+        "benchmark_std_4k": "4K/128 连续复读",
+        "benchmark_std_32k": "32K/512 连续复读",
+        "benchmark_concurrent_row": "4Kpp/4Ktg × {count} 并发（每路平均）",
+        "benchmark_real_sci": "科学计算",
+        "benchmark_real_code": "代码",
+        "benchmark_real_scifi": "英文科幻小说",
+        "benchmark_real_wuxia": "中文武侠小说",
+        "benchmark_row_pending": "等待中",
+        "benchmark_row_ok": "完成",
+        "benchmark_row_failed": "失败",
+        "benchmark_row_not_run": "未运行",
+        "benchmark_row_cancelled": "已取消",
+        "benchmark_note_tokenizer_fallback": "Tokenizer 端点不可用，改用近似 prompt 长度",
+        "benchmark_note_median": "三轮中位数，不含预热",
+        "benchmark_note_warmup_failed": "4K/128 预热失败，正式样本仍继续执行",
+        "benchmark_note_partial": "{failed}/{total} 个 4K/128 样本失败",
+        "benchmark_note_long": "预热后测一轮",
+        "benchmark_note_concurrent": "共同解码窗口；prefill 合计；decode 为每路平均",
+        "benchmark_note_real_early": "提前结束于 {tokens}/{limit} tokens",
+        "benchmark_note_real_cap": "达到 {limit} tokens 输出上限",
+        "benchmark_note_verified": "续写序列校验通过",
+        "benchmark_note_unverified": "续写序列与复读模式不一致",
+        "benchmark_note_fallback_tokens": "未返回 token_ids，按 chunk 数估算",
+        "benchmark_done_toast": "性能测试完成，用时 {duration}",
+        "benchmark_cancelled_toast": "性能测试已取消",
+        "benchmark_error_toast": "性能测试失败：{error}",
+        "benchmark_busy": "已有性能测试正在运行",
+        "benchmark_results_title": "吞吐性能测试结果",
+        "benchmark_results_subtitle": "解码速度柱状图从上到下 · 小字标注 prefill · 温度 0",
+        "benchmark_results_summary": "已完成 {ok}/{total} 项 · 最高解码 {max_decode} tok/s",
+        "benchmark_chart_prefill": "prefill {value} tok/s",
+        "benchmark_chart_prefill_missing": "prefill —",
+        "benchmark_chart_aggregate": "合计 {value} tok/s",
+        "benchmark_chart_failed": "失败",
+        "benchmark_chart_not_run": "未运行",
+        "benchmark_chart_pending": "等待中",
+        "benchmark_report_prompt": "是否生成总体文本报告？将包含硬件环境、运行时与模型参数、测试时间和整体结果。",
+        "benchmark_report_save": "生成文本报告",
+        "benchmark_report_close": "关闭",
+        "benchmark_report_saved_title": "文本报告已生成",
+        "benchmark_report_saved_path": "路径：{path}",
+        "benchmark_report_saved_lines": "共写入 {count} 行，可用编辑器或分页器打开查看。",
+        "benchmark_report_failed_title": "无法保存文本报告",
+        "benchmark_report_heading": "总体性能测试报告",
+        "benchmark_report_generated": "生成时间",
+        "benchmark_report_time": "测试时间",
+        "benchmark_report_start": "开始",
+        "benchmark_report_end": "结束",
+        "benchmark_report_duration": "耗时",
+        "benchmark_report_hardware": "系统硬件环境",
+        "benchmark_report_host": "主机 / 系统",
+        "benchmark_report_cpu": "CPU",
+        "benchmark_report_memory": "内存",
+        "benchmark_report_gpu": "GPU 设备",
+        "benchmark_report_pcie": "PCIe 链路",
+        "benchmark_report_pcie_line": "{name} · {gen} · 宽度 x{width} · 理论单向带宽 {bandwidth}",
+        "benchmark_report_pcie_unknown": "无法获取 PCIe 链路信息",
+        "benchmark_report_topology": "GPU 卡间拓扑（nvidia-smi topo -m）",
+        "benchmark_report_nvlink": "NVLink 状态",
+        "benchmark_report_runtime": "运行时与模型参数",
+        "benchmark_report_project": "项目",
+        "benchmark_report_version": "版本",
+        "benchmark_report_fork": "Fork 发布号",
+        "benchmark_report_docker_vllm": "运行时 vLLM 版本",
+        "benchmark_report_upstream_commit": "上游提交",
+        "benchmark_report_runtime_identity": "运行身份",
+        "benchmark_report_model": "模型目录",
+        "benchmark_report_served_name": "服务模型名",
+        "benchmark_report_model_family": "模型家族",
+        "benchmark_report_quantization": "量化",
+        "benchmark_report_profile": "配置",
+        "benchmark_report_mode": "模式",
+        "benchmark_report_context": "最大上下文",
+        "benchmark_report_max_seqs": "最大并发序列数",
+        "benchmark_report_kv_dtype": "KV 缓存类型",
+        "benchmark_report_speculative": "投机解码",
+        "benchmark_report_temperature": "温度",
+        "benchmark_report_thinking": "思考模式",
+        "benchmark_report_config_values": "Launcher 状态中的其余非空参数",
+        "benchmark_report_results": "测试结果",
+        "benchmark_report_col_metric": "测试项",
+        "benchmark_report_col_tokens": "输入 / 输出",
+        "benchmark_report_col_concurrency": "路数",
+        "benchmark_report_col_prefill": "Prefill tok/s",
+        "benchmark_report_col_decode": "Decode tok/s",
+        "benchmark_report_col_status": "状态",
+        "benchmark_report_col_notes": "备注",
+        "benchmark_report_overall": "整体结果",
+        "benchmark_report_method": "测试口径",
+        "benchmark_report_note_standard": "4K/128 在 4K/128 预热后测三轮取中位数；32K/512 预热后测一轮。Completions 固定温度 0、忽略 EOS、使用唯一前缀并复读序列 1 2 3 4。",
+        "benchmark_report_note_concurrent": "并发 4Kpp/4Ktg 使用相同的复读序列与温度 0。Prefill 统计所有请求输入总量到最后一个请求收到首 token 的吞吐；decode 同时给出每路平均与共同解码窗口内的合计吞吐。",
+        "benchmark_report_note_real": "真实任务使用 Chat completions、温度 0、2K 输入 / 2K 输出上限，遇到 EOS 可提前结束。非 Muse 模型请求关闭思考；Muse 模型因无法关闭思考，使用最低思考档（low）。",
+        "benchmark_report_summary_completed": "共完成 {ok}/{total} 项测试，用时 {duration}（{failed} 项失败或未运行）。",
+        "benchmark_report_summary_standard": "标准单会话 decode：4K/128 = {decode4} tok/s（prefill {prefill4} tok/s），32K/512 = {decode32} tok/s（prefill {prefill32} tok/s）。",
+        "benchmark_report_summary_concurrent": "并发 {count} 路 4Kpp/4Ktg：合计 decode {aggregate} tok/s，每路平均 {per_stream} tok/s（prefill 合计 {prefill} tok/s）。",
+        "benchmark_report_summary_concurrent_ratio": "相对单路 4K/128：合计 decode 为 {agg_ratio}×，每路平均 decode 为 {stream_ratio}×。",
+        "benchmark_report_summary_real": "真实任务 decode（{thinking}）：科学计算 {sci}、代码 {code}、英文科幻 {scifi}、中文武侠 {wuxia} tok/s。最快：{fastest}；最慢：{slowest}。",
+        "benchmark_report_summary_failures": "需要关注的测试项：{items}。",
+        "benchmark_report_summary_unavailable": "不可用或失败的测量记录在结果表中，不计入以上摘要。",
+        "benchmark_report_summary_environment": "所有数据均受上述 GPU、运行时、模型、配置与缓存设置影响；环境元数据不同的测试不可直接对比。",
+        "benchmark_max_tokens_limit": "2K 输出上限",
+    },
+}
+for _lang in ("en", "zh"):
+    STRINGS[_lang].update(BENCHMARK_I18N[_lang])
+
 
 def translate(lang: str, key: str, **kwargs: Any) -> str:
     table = STRINGS.get(lang) or STRINGS["en"]
@@ -1495,14 +1796,14 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "1. Overview",
             (
                 "Launcher is a runtime parameter orchestrator: it selects the runtime route, KV precision, speculative decoding, topology and compatibility parameters from the chosen model and route profile.",
-                "The console edits the shared start-manager.state and profile files, launches and stops managed vLLM services through launcher.sh, and provides live metrics plus concurrent chat windows.",
+                "The console edits the shared start-manager.state and profile files, launches and stops managed vLLM services through launcher.sh, and provides live metrics, concurrent chat windows and a throughput benchmark workspace.",
                 "Startup still runs launcher.sh health and smoke checks, and stopping still goes through stop_pid_file. Use ./launcher.sh --classic for the numbered menu or --monitor for the standalone read-only dashboard.",
             ),
         ),
         (
             "2. Navigation & global keys",
             (
-                "1-8 open Home, Models, Profiles, GPU, Settings, Monitor, Chat and System; 0 opens System → Update; Tab / Shift-Tab cycle pages.",
+                "1-9 open Home, Models, Profiles, GPU, Settings, Monitor, Chat, Benchmark and System; 0 opens System → Update; Tab / Shift-Tab cycle pages.",
                 "In lists and cards use arrows, PgUp/PgDn and Enter/Space; dialogs use arrows/Tab/Enter/Esc or number shortcuts; Esc always backs out one level.",
                 "In Settings and System: ←/Esc moves content → category → sidebar, → drills back in. Click cards, chips, rows and buttons; the wheel scrolls; visible scrollbars can be dragged.",
                 "L switches English / 中文; T or F2 cycles all 11 themes (dark is the default; tty uses only basic 16-color ANSI codes); F1 or ? opens quick help; Ctrl+C quits.",
@@ -1553,7 +1854,17 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "8. System workspace",
+            "8. Benchmark workspace",
+            (
+                "Benchmark sits between Chat and System (key 8). R runs all three groups, S runs the standard single-session repeat, C runs the concurrent common-repeat test, W runs the four real tasks, +/- changes the concurrent stream count, X cancels and V reopens the results chart. All tests use temperature 0 and call the active service's OpenAI-compatible endpoint.",
+                "Standard: /v1/completions with the repeated 1 2 3 4 sequence and unique prefixes, matching the repository profile protocol: 4K/128 does a warm-up plus three measured runs (median), and 32K/512 does one run after warm-up.",
+                "Concurrent: 4Kpp/4Ktg per stream with the same repeated sequence. Prefill is total input throughput until the last stream gets its first token; decode shows the average per stream in the chart and the aggregate in the small annotation.",
+                "Real tasks: chat completions for scientific computing, code, English science-fiction and Chinese wuxia, capped at 2K input / 2K output and allowed to finish early on EOS. Non-Muse models request thinking off; Muse models use the minimum reasoning effort (low).",
+                "When the run finishes a top-to-bottom decode bar chart opens with prefill annotations; choose Save text report to write a Markdown report with CPU/memory/PCIe/topology, runtime and model parameters, test time and overall results under the log directory.",
+            ),
+        ),
+        (
+            "9. System workspace",
             (
                 "Runtime & paths: edit Profile, Template, Log and JIT cache directories through the directory browser; runtime root, tools, state file, JIT metadata, UI state file and instance registry are read-only because the runtime manages them.",
                 "Appearance & UI: language, theme, thought preview lines, auto-apply matching profile, open chat after launch and live metrics (DISABLE_LOG_STATS). These preferences live in the console UI state file, not in service profiles.",
@@ -1562,7 +1873,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "9. Instances & command line",
+            "10. Instances & command line",
             (
                 "F3/F4 cycle instances from any page, or click a row in the sidebar instance list. Click the header instance chip or INSTANCES header for details (gateway URLs, health, PID, GPU, CPU/RSS and memory budget).",
                 "Instance details keys: N new (clones current config and assigns a free port/GPU set), R rename, D delete (main cannot be deleted), S start, X stop, T/P restart, F refresh, C Chat and M Monitor. Each instance stores state/logs under <log-dir>/instances/<id>/; launcher-instances.json restores the active instance.",
@@ -1570,7 +1881,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "10. Files, safety & troubleshooting",
+            "11. Files, safety & troubleshooting",
             (
                 "The shared Launcher state file (launcher_state_version=2) is the source of truth for service parameters; profiles only carry route parameters. Console UI preferences live in launcher-console.json (or under $XDG_CONFIG_HOME).",
                 "If startup fails, read the launch log (↑↓/PgUp/PgDn/Home/End, wheel or scrollbar), check Monitor status/metrics hints, then adjust Settings, Topology, Model or the selected profile.",
@@ -1583,14 +1894,14 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "1. 总览",
             (
                 "Launcher 是运行时参数编排器：根据所选模型和路线 Profile 选择运行时路线、KV 精度、投机解码、拓扑与兼容参数。",
-                "控制台直接编辑共享的 start-manager.state 和 Profile 文件，通过 launcher.sh 启停受管 vLLM 服务，并提供实时指标与并发对话窗口。",
+                "控制台直接编辑共享的 start-manager.state 和 Profile 文件，通过 launcher.sh 启停受管 vLLM 服务，并提供实时指标、并发对话窗口与吞吐性能测试工作区。",
                 "启动仍会执行 launcher.sh 的健康检查与 smoke 测试，停止仍调用 stop_pid_file。经典数字菜单使用 ./launcher.sh --classic，只读独立监控台使用 --monitor。",
             ),
         ),
         (
             "2. 导航与全局按键",
             (
-                "1-8 打开首页、模型、Profile、GPU、设置、监控、对话、系统；0 打开“系统 → 更新”；Tab / Shift-Tab 切换页面。",
+                "1-9 打开首页、模型、Profile、GPU、设置、监控、对话、性能测试、系统；0 打开“系统 → 更新”；Tab / Shift-Tab 切换页面。",
                 "列表和卡片使用方向键、PgUp/PgDn、Enter/Space；弹窗使用方向键/Tab/Enter/Esc 或数字快捷键；Esc 始终返回上一级。",
                 "设置与系统页中：←/Esc 按 内容 → 分类 → 侧栏 返回，→ 逐级进入；可点击卡片、标签、行和按钮，滚轮滚动，可见滚动条可拖动。",
                 "L 切换 English / 中文；T 或 F2 循环全部 11 套主题（默认 dark；tty 只使用基础 16 色 ANSI 码）；F1 或 ? 打开快速帮助；Ctrl+C 退出。",
@@ -1641,7 +1952,17 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "8. 系统工作区",
+            "8. 性能测试工作区",
+            (
+                "性能测试位于对话与系统之间（数字键 8）。R 一键运行三组测试，S 只跑标准单会话复读，C 只跑并发共同复读，W 只跑四个真实任务，+/- 调整并发路数，X 取消，V 重新打开结果图表。所有测试温度固定为 0，并调用当前服务的 OpenAI 兼容端点。",
+                "标准单会话：使用 /v1/completions、复读序列 1 2 3 4 和唯一前缀，对齐仓库 Profile 口径；4K/128 预热后测三轮取中位数，32K/512 预热后测一轮。",
+                "并发共同复读：每路 4Kpp/4Ktg，采用相同复读序列；图表中的 prefill 为所有请求输入总量到最后一个请求收到首 token 的合计吞吐，decode 柱为每路平均，小字同时标注合计吞吐。",
+                "真实任务：使用 Chat completions 测试科学计算、代码、英文科幻小说、中文武侠小说，2K 输入 / 2K 输出为上限，遇到 EOS 可提前结束。非 Muse 模型请求关闭思考；Muse 模型无法关闭思考，改用最低思考档（low）。",
+                "测试完成后弹出从上到下的 decode 柱状图并小字标注 prefill；可选择“生成文本报告”，把 CPU、内存、PCIe、卡间拓扑、运行时与模型参数、测试时间及整体结果写入日志目录下的 Markdown 报告。",
+            ),
+        ),
+        (
+            "9. 系统工作区",
             (
                 "运行时与目录：配置、模板、日志、JIT 缓存目录通过目录浏览器编辑；运行时根目录、工具目录、状态文件、JIT 元数据、UI 状态文件、实例注册表由运行时管理，只读展示。",
                 "外观与界面：语言、主题、思考链预览行数、自动应用匹配配置、启动后自动打开对话、实时指标（DISABLE_LOG_STATS）；这些偏好保存在控制台 UI 状态文件，不写入服务 Profile。",
@@ -1650,7 +1971,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "9. 实例与命令行",
+            "10. 实例与命令行",
             (
                 "任意页面按 F3/F4 循环切换实例，或点击侧栏实例列表；点击顶部实例标签或 INSTANCES 标题进入详情（网关地址、健康状态、PID、GPU、CPU/RSS 与内存预算）。",
                 "实例详情按键：N 新建（克隆当前配置并分配空闲端口/GPU）、R 重命名、D 删除（main 不可删）、S 启动、X 停止、T/P 重启、F 刷新、C 对话、M 监控。每个实例的状态/日志在 <log-dir>/instances/<id>/；launcher-instances.json 恢复当前实例。",
@@ -1658,7 +1979,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "10. 文件、安全与排错",
+            "11. 文件、安全与排错",
             (
                 "共享 Launcher 状态文件（launcher_state_version=2）是服务参数的唯一来源；Profile 只保存路线参数。控制台 UI 偏好保存在 launcher-console.json（或 $XDG_CONFIG_HOME 下）。",
                 "启动失败时查看启动日志（↑↓/PgUp/PgDn/Home/End、滚轮或拖动滚动条），检查监控页的状态/指标提示，再调整设置、GPU 拓扑、模型或 Profile。",
@@ -5442,3 +5763,1975 @@ def start_chat_stream(
     slot.started_at = time.time()
     thread.start()
     return thread
+
+
+# ---------------------------------------------------------------------------
+# Benchmark runner (standard single-session, concurrent and real tasks)
+# ---------------------------------------------------------------------------
+
+BENCHMARK_ROW_KEYS = (
+    "std_4k",
+    "std_32k",
+    "concurrent_4k",
+    "real_sci",
+    "real_code",
+    "real_scifi",
+    "real_wuxia",
+)
+BENCHMARK_REAL_TASKS = ("real_sci", "real_code", "real_scifi", "real_wuxia")
+BENCHMARK_SCOPE_ROWS = {
+    "all": BENCHMARK_ROW_KEYS,
+    "standard": ("std_4k", "std_32k"),
+    "concurrent": ("concurrent_4k",),
+    "real": BENCHMARK_REAL_TASKS,
+}
+BENCHMARK_REAL_LABEL_KEYS = {
+    "real_sci": "benchmark_real_sci",
+    "real_code": "benchmark_real_code",
+    "real_scifi": "benchmark_real_scifi",
+    "real_wuxia": "benchmark_real_wuxia",
+}
+BENCHMARK_PATTERN_TEXT = " 1 2 3 4"
+BENCHMARK_REAL_PROMPT_TARGET = 1900
+BENCHMARK_REAL_OUTPUT_CAP = 2048
+BENCHMARK_CONCURRENCY_MIN = 2
+BENCHMARK_CONCURRENCY_MAX = 16
+
+
+class BenchmarkError(RuntimeError):
+    """Raised when one benchmark measurement cannot be completed."""
+
+
+class BenchmarkHTTPError(BenchmarkError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = int(status)
+
+
+class BenchmarkCancelled(RuntimeError):
+    """Raised internally when the user cancels a benchmark run."""
+
+
+def benchmark_row_label(lang: str, key: str, concurrency: int = 2) -> str:
+    if key == "std_4k":
+        return translate(lang, "benchmark_std_4k")
+    if key == "std_32k":
+        return translate(lang, "benchmark_std_32k")
+    if key == "concurrent_4k":
+        return translate(lang, "benchmark_concurrent_row", count=int(concurrency))
+    label_key = BENCHMARK_REAL_LABEL_KEYS.get(key, "")
+    return translate(lang, label_key) if label_key else key
+
+
+def benchmark_thinking_mode(model_family: str, model_name: str = "") -> str:
+    """Return 'low' for models that cannot disable thinking, else 'off'."""
+    text = f"{model_family or ''} {model_name or ''}".lower()
+    if "muse" in text or "glimmer" in text:
+        return "low"
+    return "off"
+
+
+def format_benchmark_duration(seconds: float | int | None) -> str:
+    if not isinstance(seconds, (int, float)) or not math.isfinite(float(seconds)) or seconds < 0:
+        return "—"
+    seconds = float(seconds)
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    minutes = int(seconds // 60)
+    remainder = int(round(seconds - minutes * 60))
+    if remainder >= 60:
+        minutes += 1
+        remainder = 0
+    return f"{minutes}m {remainder:02d}s"
+
+
+def _approx_text_tokens(text: str) -> int:
+    cjk = sum(1 for ch in text if "\u3400" <= ch <= "\u9fff")
+    other = max(0, len(text) - cjk)
+    return max(1, cjk + int(round(other / 3.6)))
+
+
+def _benchmark_task_prompt_paragraphs(task: str) -> dict[str, Any]:
+    """Build a substantial, realistic prompt context for one real task.
+
+    The runner trims the context paragraphs to the token budget measured by the
+    server tokenizer, keeping the final instruction intact.
+    """
+    if task == "real_sci":
+        methods = (
+            "Crank-Nicolson time stepping with a five-point Laplacian",
+            "fourth-order compact finite differences on a stretched grid",
+            "Chebyshev collocation in the vertical direction",
+            "IMEX Runge-Kutta for the advection-diffusion splitting",
+            "spectral-element refinement with hanging-node constraints",
+        )
+        diagnostics = (
+            "discrete L2 and L-infinity error norms",
+            "CFL and Péclet numbers for every refinement level",
+            "energy balance closure and boundary flux accounting",
+            "condition-number estimates and iterative-solver residuals",
+            "observed convergence order for h and dt",
+        )
+        context: list[str] = []
+        for index in range(1, 31):
+            method = methods[index % len(methods)]
+            diag = diagnostics[(index * 2) % len(diagnostics)]
+            nx = 64 + 8 * (index % 9)
+            ny = 48 + 6 * (index % 7)
+            kappa = 0.0125 * (1 + (index % 5) * 0.25)
+            velocity = 0.8 + (index % 6) * 0.15
+            dt = 0.001 * (1 + index % 4)
+            context.append(
+                f"Reference note {index}: Benchmark case {index} uses {method} on a "
+                f"{nx} by {ny} grid with diffusivity {kappa:.5f}, advection speed "
+                f"{velocity:.2f}, and time step {dt:.4f}. The domain is the unit square "
+                f"with a smooth manufactured solution and time-dependent Dirichlet data. "
+                f"Record {diag}, report the maximum absolute defect, and explain how the "
+                f"stopping tolerance 10^-{4 + index % 4} is reached. Include a short "
+                "NumPy implementation outline and list the failure modes that would "
+                "invalidate the convergence study. Keep units and sign conventions explicit."
+            )
+        context.append(
+            "Problem statement: Design and validate a reproducible numerical solver for "
+            "the unsteady advection-diffusion-reaction equation on the unit square with "
+            "mixed Dirichlet and homogeneous Neumann boundary conditions. Compare two "
+            "discretizations, derive the stability restriction, quantify discretization "
+            "and iteration errors, and produce a compact convergence table for three "
+            "mesh levels. Use the reference notes as the case parameters."
+        )
+        instruction = (
+            "Using the reference notes and problem statement above, solve the numerical "
+            "analysis task. Provide the governing semi-discrete system, stability and "
+            "consistency reasoning, a complete Python/NumPy implementation sketch, a "
+            "verification plan, and a final table of expected error orders and costs. "
+            "Show all derivations and assumptions explicitly; do not skip intermediate "
+            "algebra."
+        )
+        return {"context": context, "instruction": instruction}
+
+    if task == "real_code":
+        features = (
+            "accept a configurable token rate, burst capacity and monotonic clock source",
+            "support both synchronous acquire() and awaitable acquire_async()",
+            "never sleep while holding an internal mutex",
+            "return deterministic wait-time estimates from reserve()",
+            "expose a snapshot() method with available tokens and queued waiters",
+            "cancel queued waiters cleanly without leaking futures or locks",
+            "validate configuration values and raise descriptive exceptions",
+            "preserve FIFO fairness among waiters with equal priority",
+            "support weighted requests with configurable priority classes",
+            "reject a request when its cost exceeds the total bucket capacity",
+            "refill lazily on every operation and also expose a background ticker",
+            "handle clock jumps and monotonic time wraparound defensively",
+            "provide an async context manager that guarantees token release on errors",
+            "include structured debug logging hooks disabled by default",
+            "offer both strict and best-effort acquisition modes",
+            "support dynamic rate updates without dropping queued requests",
+            "expose metrics counters for granted, queued, cancelled and timed-out calls",
+            "be thread-safe under concurrent threads and asyncio tasks",
+            "include type hints compatible with Python 3.10 and later",
+            "avoid third-party runtime dependencies",
+        )
+        context: list[str] = []
+        for index in range(1, 25):
+            feature = features[(index - 1) % len(features)]
+            context.append(
+                f"Requirement {index:02d}: The module must {feature}. Acceptance test "
+                f"{index:02d} runs 25 concurrent callers with a mix of unit costs and "
+                f"weighted costs, asserts that the total granted work never exceeds the "
+                f"configured budget plus burst, checks that no waiter waits longer than "
+                f"one refill interval beyond its reservation, and verifies that the "
+                f"public counter totals equal the number of completed calls. Edge case "
+                f"{index:02d} injects cancellation halfway through a queue drain, then "
+                f"re-submits work and checks fairness ordering and error propagation. "
+                "Document the public API, invariants and complexity in docstrings."
+            )
+        context.append(
+            "Project brief: Implement a small production-quality Python package named "
+            "token_bucket with a clean public API, unit-test plan, and enough comments "
+            "for a reviewer to verify lock ordering and cancellation semantics. The "
+            "package must be easy to embed in an existing asyncio service and in a "
+            "threaded worker pool. Do not use external libraries."
+        )
+        instruction = (
+            "Based on the requirements and project brief above, write the complete "
+            "implementation in one Python module, followed by a focused unittest suite "
+            "and a short design review covering concurrency proofs, cancellation, and "
+            "possible future extensions. Make the code directly runnable and keep the "
+            "algorithm deterministic for tests."
+        )
+        return {"context": context, "instruction": instruction}
+
+    if task == "real_scifi":
+        context = [
+            "The observatory ship Halcyon Drift had been falling toward the ice moon "
+            "Thessaly for eleven days, and Captain Mara Voss had stopped trusting the "
+            "blue numerals on the main display. They were too calm. The ship's reactor "
+            "was stable, the cryo bays were quiet, and yet every twenty-three minutes "
+            "the corridor lights dimmed in the same unhurried pattern, as if something "
+            "down in the cargo spine were counting breaths. Mara stood at the observation "
+            "rail with her tether clipped to the cold steel and watched the moon's polar "
+            "storm turn beneath them like a slow white eye. Behind her, the ship's "
+            "synthetic gardener, a quiet model named Tallow, was pruning a basil plant "
+            "that had no business thriving in low gravity.",
+            "They had found the derelict relay on the third orbit: a black needle older "
+            "than any chart in the archive, wrapped in a lattice of superconducting "
+            "threads. When the salvage team opened its inner shell, they discovered a "
+            "single handwritten ledger sealed in amber resin. Every page contained a "
+            "column of star coordinates and a sentence in a language that predated the "
+            "colony by three centuries. Mara had ordered the ledger locked in the "
+            "medical vault, but Tallow kept quoting fragments of it at breakfast, "
+            "always the same line: 'The door remembers the hand that waits.'",
+            "Now the moon's storm was showing a geometric shadow, a perfect hexagon "
+            "spinning at its center. Navigation insisted it was a sensor artifact. "
+            "Engineering insisted the reactor output was nominal. Mara knew both "
+            "departments were afraid of the same thing: the ship had begun to answer "
+            "the relay's signal, first in small telemetry fluctuations, then in the "
+            "hum of the ventilation shafts, and finally in the dreams of the crew. "
+            "Tonight, the hexagon had begun to open.",
+        ]
+        locations = (
+            "Cargo Spine C", "Hydroponics Ring", "Relay Bay Two", "Cryo Gallery",
+            "Observation Rail", "Reactor Walkway", "Archive Vault", "Docking Collar",
+        )
+        phenomena = (
+            "the frost on the viewport rearranged itself into coordinate marks",
+            "a repeating pulse traveled down the deck plating toward the stern",
+            "the emergency lights flickered in a four-beat rhythm",
+            "a faint voice recited the ledger's refrain through the intercom",
+            "the maintenance drones turned as one toward the outer hull",
+            "the air pressure fell for exactly three seconds and then returned",
+            "the black needle outside the hull rotated a fraction of a degree",
+            "a warm amber glow seeped from beneath a sealed access panel",
+        )
+        responses = (
+            "Mara sealed the hatch and logged the time in her private journal",
+            "Tallow paused its pruning and tilted its head toward the noise",
+            "the chief engineer cut power to the auxiliary grid and waited",
+            "the bridge crew watched the sensor trace flatten into a straight line",
+            "a junior navigator whispered that the coordinates matched the moon",
+            "the ship's clock lost seven seconds and no one could explain it",
+        )
+        for index in range(1, 31):
+            location = locations[index % len(locations)]
+            context.append(
+                f"Expedition log {index:02d}: At {location}, "
+                f"{phenomena[(index * 3) % len(phenomena)]}. The event lasted about "
+                f"{7 + index % 13} seconds and was followed by a low tone near "
+                f"{90 + index % 50} hertz. Before the next watch, "
+                f"{responses[(index * 2) % len(responses)]}. The only fresh clue was "
+                f"the number {index * 17 % 97} chalked on a bulkhead in handwriting "
+                "nobody on the crew recognized. Tallow recorded the observation without "
+                "offering a theory, while the storm above the moon continued to turn."
+            )
+        instruction = (
+            "Continue the science-fiction story from the provided opening and expedition "
+            "logs. Maintain the restrained, atmospheric voice, keep the characters and "
+            "ship details consistent, advance the mystery of the hexagonal storm and "
+            "the black relay, and write in English. Focus on concrete sensory detail, "
+            "tension and a clear scene progression; bring the chapter to a natural "
+            "stopping point if the story resolves its immediate beat."
+        )
+        return {"context": context, "instruction": instruction}
+
+    if task == "real_wuxia":
+        context = [
+            "残雪压着青石长街，檐角的铜铃在朔风里响得断断续续。沈砚秋提着一盏旧纸灯，"
+            "从城西的当铺出来时，天还未亮。他腰间的青锋剑只剩半截剑鞘，剑身早在三年前的"
+            "雁门渡一役中断了，可江湖上仍有人记得“断鞘客”的名字。灯影摇到巷口，他看见"
+            "积雪上多了一行极浅的足印，足印只到墙角便断了，像是那人走到此处忽然被风卷走。",
+            "墙后传来一声极轻的咳嗽。沈砚秋没有回头，只把纸灯往左移了半尺，灯下露出"
+            "一枚乌木令牌，牌面刻着一个“雪”字，边缘被摩挲得发亮。他认得这是北境霜河庄"
+            "的信物，而霜河庄在半个月前便已在一场大火里化为灰烬。墙后的人低声道："
+            "“沈公子，若还想知道当年雁门渡是谁泄露了渡口图，今夜子时，去城北卧龙桥下"
+            "寻一盏不灭的河灯。”",
+            "风忽然停了，纸灯的火苗直直向上。沈砚秋伸手接住一片飘落的雪花，雪花落掌"
+            "竟不融化，反而显出一行细小的字迹：归舟已至，旧债当归。他抬眼望向城北，"
+            "夜色里隐约有一点灯火在河面移动，不像渔火，倒像有人提灯走在水中。长街尽头"
+            "更夫的梆子响了三下，他吹灭纸灯，把乌木令牌收入袖中，转身踏进深雪。",
+        ]
+        places = (
+            "城北卧龙桥", "城西旧当铺", "霜河庄废园", "雁门渡古碑",
+            "青石长街", "落雁茶楼", "寒山寺后门", "听雪楼顶层",
+        )
+        clues = (
+            "桥下的河灯竟是用薄冰雕成，灯芯却燃着幽蓝的火",
+            "废园井沿留着一枚带血的铜扣，正是霜河庄旧部制式",
+            "茶楼说书人临散场时多讲了一段没人听过的旧案",
+            "古碑背面新刻了半句诗，墨迹被雪水冲得发亮",
+            "当铺掌柜从柜底取出一封未拆的雁门渡旧信",
+            "寺后竹林里有人留下三枚梅花镖，镖尾缠着雪色丝线",
+            "楼顶栏杆上系着半截青布，布上绣着归舟二字",
+            "长街石板缝里夹着一片冰晶，遇灯便显出细小字迹",
+        )
+        echoes = (
+            "沈砚秋默记下线索，将半截剑鞘扶正",
+            "暗处有人屏住呼吸，等风声盖过脚步声才悄然退去",
+            "更夫的梆子声远远传来，街巷重新陷入寂静",
+            "雪光映出两道并行的人影，一前一后没入巷陌",
+            "茶博士收拾碗盏时，发现桌底多了一枚乌木小牌",
+            "河面薄雾散开，露出一艘没有船夫的黑篷小舟",
+        )
+        for index in range(1, 35):
+            place = places[index % len(places)]
+            clue = clues[(index * 3) % len(clues)]
+            echo = echoes[(index * 2) % len(echoes)]
+            context.append(
+                f"江湖札记之{index:02d}：是夜，{place}一带风雪渐紧，{clue}。"
+                f"沈砚秋在碑亭后等了半炷香，忽闻远处传来两短一长的叩击声，"
+                f"似是旧日驿卒联络的暗号。他循声而去，只在石阶下拾到一片写有"
+                f"“第{index * 7 % 89}夜”的竹牌，牌角还沾着尚未干透的朱砂。"
+                f"{echo}。归途中，他反复推演雁门渡旧事与霜河庄大火之间的联系，"
+                "越觉当年泄露渡口图之人就在城中，且今夜必会现身。"
+            )
+        instruction = (
+            "请根据以上开头与江湖札记续写一段中文武侠小说。保持冷峻克制的笔调，"
+            "延续沈砚秋追查雁门渡旧案与霜河庄大火的主线，合理使用札记中的地点、线索"
+            "和暗号，写出具体的动作、对白与氛围。情节推进到一个自然收束处即可停止，不要"
+            "写成大纲，也不要用现代网络用语。"
+        )
+        return {"context": context, "instruction": instruction}
+
+    raise BenchmarkError(f"unknown benchmark task: {task}")
+
+
+def read_project_metadata(root: Path) -> dict[str, str]:
+    meta: dict[str, str] = {}
+    try:
+        text = (Path(root) / "PROJECT_RELEASE.env").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key:
+            meta[key] = value
+    try:
+        meta.setdefault("VERSION", (Path(root) / "VERSION").read_text(encoding="utf-8").strip().splitlines()[0])
+    except (OSError, IndexError):
+        pass
+    return meta
+
+
+def _benchmark_parse_root(api_root: str, fallback_port: int | None = None) -> tuple[str, str, int, str]:
+    root = str(api_root or "").strip()
+    if not root:
+        root = f"http://127.0.0.1:{int(fallback_port or 8000)}"
+    if "://" not in root:
+        root = "http://" + root
+    parsed = urllib.parse.urlsplit(root)
+    scheme = (parsed.scheme or "http").lower()
+    host = parsed.hostname or "127.0.0.1"
+    try:
+        port = int(parsed.port or (443 if scheme == "https" else 80))
+    except ValueError:
+        port = 443 if scheme == "https" else 80
+    path = parsed.path.rstrip("/")
+    return scheme, host, port, path
+
+
+def _benchmark_cpu_model() -> str:
+    try:
+        text = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return platform.processor() or "unknown"
+    for raw in text.splitlines():
+        if raw.lower().startswith("model name"):
+            _, _, value = raw.partition(":")
+            if value.strip():
+                return value.strip()
+    return platform.processor() or "unknown"
+
+
+def _benchmark_pcie_bandwidth(gen: int | None, width: int | None) -> float | None:
+    if not gen or not width:
+        return None
+    per_lane = {
+        1: 0.25,
+        2: 0.5,
+        3: 0.9846,
+        4: 1.969,
+        5: 3.938,
+        6: 7.877,
+    }.get(int(gen))
+    if per_lane is None:
+        return None
+    return round(per_lane * int(width), 2)
+
+
+def _benchmark_capture_command(args: Sequence[str], timeout: float = 4.0) -> str:
+    try:
+        result = subprocess.run(
+            list(args),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if result.returncode != 0:
+        return ""
+    text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", result.stdout or "")
+    return text.strip()
+
+
+class BenchmarkRunner:
+    """Run throughput measurements in a daemon thread and expose snapshots."""
+
+    def __init__(
+        self,
+        *,
+        root: Path,
+        log_dir: Path,
+        api_root: str,
+        model: str,
+        model_family: str = "",
+        config_snapshot: dict[str, Any] | None = None,
+        profile: str = "",
+        lang: str = "en",
+        concurrency: int = 2,
+        timeout: float = 1800.0,
+    ):
+        self.root = Path(root).resolve()
+        self.log_dir = Path(log_dir)
+        self.api_root = str(api_root)
+        self.model = str(model or "model")
+        self.model_family = str(model_family or "")
+        self.config_snapshot = copy.deepcopy(config_snapshot or {})
+        self.profile = str(profile or self.config_snapshot.get("profile", "") or "")
+        self.lang = "zh" if str(lang).startswith("zh") else "en"
+        self.concurrency = max(
+            BENCHMARK_CONCURRENCY_MIN,
+            min(BENCHMARK_CONCURRENCY_MAX, int(concurrency or 2)),
+        )
+        self.timeout = float(timeout)
+        self.scheme, self.host, self.port, self.root_prefix = _benchmark_parse_root(self.api_root)
+        self.api_prefix = self.root_prefix.rstrip("/")
+        if not self.api_prefix.endswith("/v1"):
+            self.api_prefix += "/v1"
+        self.thinking = benchmark_thinking_mode(
+            self.model_family,
+            f"{self.model} {self.config_snapshot.get('values', {}).get('MODEL_DIR', '') if isinstance(self.config_snapshot.get('values'), dict) else ''}",
+        )
+        self.nonce = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+        self._lock = threading.Lock()
+        self._conn_lock = threading.Lock()
+        self._connections: set[Any] = set()
+        self._cancel_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._logs: list[str] = []
+        self._rows: dict[str, dict[str, Any]] = {}
+        self._environment: dict[str, Any] = {}
+        self._tokenize_cache: dict[tuple[str, bool], dict[str, Any]] = {}
+        self._tokenize_unavailable = False
+        self._tokenize_checked = False
+        self._tokenizer_noted = False
+        self._state: dict[str, Any] = {
+            "running": False,
+            "done": False,
+            "cancelled": False,
+            "error": "",
+            "started": 0.0,
+            "finished": 0.0,
+            "scope": "",
+            "current": "",
+            "step": 0,
+            "step_total": 0,
+            "completed": 0,
+            "concurrency": self.concurrency,
+            "thinking": self.thinking,
+            "lang": self.lang,
+            "model": self.model,
+            "api_root": self.api_root,
+            "profile": self.profile,
+        }
+
+    # -- lifecycle -----------------------------------------------------------
+
+    @property
+    def is_running(self) -> bool:
+        with self._lock:
+            return bool(self._state.get("running"))
+
+    def start(self, scope: str = "all") -> bool:
+        if scope not in BENCHMARK_SCOPE_ROWS:
+            raise ValueError(f"unknown benchmark scope: {scope}")
+        with self._lock:
+            if self._state.get("running"):
+                return False
+            self._cancel_event.clear()
+            self._logs = []
+            self._rows = {
+                key: self._new_row(key, scope)
+                for key in BENCHMARK_ROW_KEYS
+            }
+            self._environment = {}
+            self._state.update(
+                running=True,
+                done=False,
+                cancelled=False,
+                error="",
+                started=time.time(),
+                finished=0.0,
+                scope=scope,
+                current="",
+                step=0,
+                step_total=self._plan_steps(scope),
+                completed=0,
+                lang=self.lang,
+                concurrency=self.concurrency,
+                thinking=self.thinking,
+            )
+        self._thread = threading.Thread(
+            target=self._run,
+            args=(scope,),
+            name="launcher-console-benchmark",
+            daemon=True,
+        )
+        self._thread.start()
+        return True
+
+    def cancel(self) -> None:
+        if not self.is_running:
+            return
+        self._cancel_event.set()
+        self._log(translate(self.lang, "benchmark_progress_cancelling"))
+        with self._conn_lock:
+            connections = list(self._connections)
+        for connection in connections:
+            try:
+                sock = getattr(connection, "sock", None)
+                if sock is not None:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                connection.close()
+            except OSError:
+                pass
+
+    def wait(self, timeout: float | None = None) -> bool:
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+        with self._lock:
+            return bool(self._state.get("done"))
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            rows: list[dict[str, Any]] = []
+            for key in BENCHMARK_ROW_KEYS:
+                row = self._rows.get(key)
+                if row is None:
+                    row = self._new_row(key, "")
+                item = copy.deepcopy(row)
+                item["label"] = benchmark_row_label(self.lang, key, self.concurrency)
+                rows.append(item)
+            state = copy.deepcopy(self._state)
+            state.update(
+                rows=rows,
+                logs=list(self._logs),
+                environment=copy.deepcopy(self._environment),
+                root=str(self.root),
+                log_dir=str(self.log_dir),
+                model=self.model,
+                api_root=self.api_root,
+                profile=self.profile,
+                lang=self.lang,
+                concurrency=self.concurrency,
+                thinking=self.thinking,
+            )
+            return state
+
+    # -- state helpers -------------------------------------------------------
+
+    def _plan_steps(self, scope: str) -> int:
+        steps = 0
+        if scope in {"all", "standard"}:
+            steps += 5  # warm-up + 3x 4K/128 + 32K/512
+        if scope in {"all", "concurrent"}:
+            steps += 1
+        if scope in {"all", "real"}:
+            steps += len(BENCHMARK_REAL_TASKS)
+        return steps
+
+    def _new_row(self, key: str, scope: str) -> dict[str, Any]:
+        selected = key in BENCHMARK_SCOPE_ROWS.get(scope, ())
+        is_concurrent = key == "concurrent_4k"
+        return {
+            "key": key,
+            "status": "pending" if selected else "skipped",
+            "prefill_tok_s": None,
+            "decode_tok_s": None,
+            "decode_aggregate_tok_s": None,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "requested_prompt_tokens": 0,
+            "requested_completion_tokens": 0,
+            "total_prompt_tokens": 0,
+            "concurrency": self.concurrency if is_concurrent else 1,
+            "runs": [],
+            "note": "",
+            "error": "",
+            "verified": None,
+            "thinking": self.thinking if key in BENCHMARK_REAL_TASKS else "",
+            "finish_reason": "",
+            "shared_decode_s": None,
+            "token_fallback": False,
+        }
+
+    def _log(self, text: str) -> None:
+        stamp = time.strftime("%H:%M:%S", time.localtime())
+        line = f"[{stamp}] {text}"
+        with self._lock:
+            self._logs.append(line)
+            if len(self._logs) > 200:
+                del self._logs[:-200]
+
+    def _begin_step(self, label: str) -> None:
+        with self._lock:
+            completed = int(self._state.get("completed", 0))
+            self._state["current"] = label
+            self._state["step"] = min(int(self._state.get("step_total", 0)) or completed + 1, completed + 1)
+
+    def _end_step(self) -> None:
+        with self._lock:
+            completed = int(self._state.get("completed", 0)) + 1
+            self._state["completed"] = completed
+            self._state["step"] = completed
+
+    def _update_row(self, key: str, fields: dict[str, Any]) -> None:
+        with self._lock:
+            row = self._rows.setdefault(key, self._new_row(key, ""))
+            row.update(fields)
+
+    def _failed_row(self, key: str, error: str) -> dict[str, Any]:
+        return {
+            "status": "failed",
+            "error": str(error)[:500],
+            "note": "",
+        }
+
+    # -- low level HTTP / SSE ------------------------------------------------
+
+    def _new_connection(self, timeout: float) -> http.client.HTTPConnection:
+        if self.scheme == "https":
+            return http.client.HTTPSConnection(self.host, self.port, timeout=timeout)
+        return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+
+    def _http_json(self, path: str, payload: dict[str, Any], timeout: float = 20.0) -> dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8")
+        connection = self._new_connection(timeout)
+        response = None
+        try:
+            connection.request(
+                "POST",
+                path,
+                body=body,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            response = connection.getresponse()
+            raw = response.read()
+            if response.status >= 400:
+                detail = raw.decode("utf-8", "replace")[:600]
+                try:
+                    parsed = json.loads(raw.decode("utf-8", "replace"))
+                    detail = (
+                        parsed.get("error", {}).get("message")
+                        or parsed.get("message")
+                        or detail
+                    )
+                except (ValueError, AttributeError):
+                    pass
+                raise BenchmarkHTTPError(response.status, str(detail)[:600])
+            try:
+                return json.loads(raw.decode("utf-8")) if raw else {}
+            except ValueError as exc:
+                raise BenchmarkError(f"invalid JSON response from {path}: {exc}") from exc
+        except BenchmarkError:
+            raise
+        except (OSError, http.client.HTTPException, socket.timeout) as exc:
+            raise BenchmarkError(f"{type(exc).__name__}: {exc}") from exc
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                except OSError:
+                    pass
+            try:
+                connection.close()
+            except OSError:
+                pass
+
+    def _tokenize(self, prompt: str, add_special_tokens: bool = False) -> dict[str, Any]:
+        key = (str(prompt), bool(add_special_tokens))
+        cached = self._tokenize_cache.get(key)
+        if cached is not None:
+            return cached
+        if self._tokenize_unavailable:
+            raise BenchmarkError("tokenizer endpoint unavailable")
+        payload = {
+            "model": self.model,
+            "prompt": str(prompt),
+            "add_special_tokens": bool(add_special_tokens),
+        }
+        candidates: list[str] = []
+        for candidate in (
+            f"{self.api_prefix}/tokenize",
+            f"{self.root_prefix.rstrip('/')}/tokenize" if self.root_prefix.rstrip("/") else "/tokenize",
+        ):
+            if candidate not in candidates:
+                candidates.append(candidate)
+        last_error: Exception | None = None
+        for path in candidates:
+            try:
+                result = self._http_json(path, payload, timeout=30.0)
+            except BenchmarkHTTPError as exc:
+                if exc.status in {404, 405, 501}:
+                    last_error = exc
+                    continue
+                self._tokenize_unavailable = True
+                raise BenchmarkError(f"tokenizer request failed: {exc}") from exc
+            except BenchmarkError as exc:
+                last_error = exc
+                self._tokenize_unavailable = True
+                raise BenchmarkError(f"tokenizer request failed: {exc}") from exc
+            tokens_value = result.get("tokens")
+            tokens: list[int] = []
+            if isinstance(tokens_value, list) and all(isinstance(item, int) for item in tokens_value):
+                tokens = list(tokens_value)
+            count_value = result.get("count")
+            try:
+                count = int(count_value) if count_value is not None else len(tokens)
+            except (TypeError, ValueError):
+                count = len(tokens)
+            if count < 0:
+                count = len(tokens)
+            info = {"count": count, "tokens": tokens}
+            self._tokenize_cache[key] = info
+            self._tokenize_checked = True
+            return info
+        self._tokenize_unavailable = True
+        self._tokenize_checked = True
+        raise BenchmarkError(f"tokenizer endpoint unavailable: {last_error or 'not found'}")
+
+    def _try_tokenize(self, prompt: str, add_special_tokens: bool = False) -> dict[str, Any] | None:
+        try:
+            return self._tokenize(prompt, add_special_tokens)
+        except BenchmarkError:
+            return None
+
+    def _note_tokenizer_fallback(self) -> None:
+        if self._tokenizer_noted:
+            return
+        self._tokenizer_noted = True
+        self._log(translate(self.lang, "benchmark_note_tokenizer_fallback"))
+
+    def _stream_once(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        cancel_event: threading.Event | None = None,
+        collect_ids: bool = True,
+    ) -> dict[str, Any]:
+        cancel = cancel_event or self._cancel_event
+        if cancel.is_set():
+            raise BenchmarkCancelled()
+        body = json.dumps(payload).encode("utf-8")
+        connection = self._new_connection(self.timeout)
+        response = None
+        with self._conn_lock:
+            self._connections.add(connection)
+        request_start = time.perf_counter()
+        first_token_at: float | None = None
+        last_token_at: float | None = None
+        events: list[tuple[float, int]] = []
+        token_ids_all: list[int] = []
+        usage: dict[str, Any] | None = None
+        finish_reason = ""
+        stream_done = False
+        token_fallback = False
+        total_tokens = 0
+        first_batch_tokens = 0
+        try:
+            connection.request(
+                "POST",
+                path,
+                body=body,
+                headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+            )
+            response = connection.getresponse()
+            if response.status >= 400:
+                raw = response.read().decode("utf-8", "replace")
+                detail = raw[:600]
+                try:
+                    parsed = json.loads(raw)
+                    detail = (
+                        parsed.get("error", {}).get("message")
+                        or parsed.get("message")
+                        or detail
+                    )
+                except (ValueError, AttributeError):
+                    pass
+                raise BenchmarkError(f"HTTP {response.status}: {str(detail)[:600]}")
+            is_chat = path.endswith("/chat/completions")
+            while True:
+                if cancel.is_set():
+                    raise BenchmarkCancelled()
+                try:
+                    raw = response.readline()
+                except (OSError, socket.timeout, http.client.HTTPException) as exc:
+                    if cancel.is_set():
+                        raise BenchmarkCancelled() from exc
+                    raise BenchmarkError(f"stream read failed: {exc}") from exc
+                if not raw:
+                    break
+                line = raw.decode("utf-8", "replace").strip()
+                if not line or line.startswith(":"):
+                    continue
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    stream_done = True
+                    break
+                try:
+                    obj = json.loads(data)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                usage_value = obj.get("usage")
+                if isinstance(usage_value, dict):
+                    usage = usage_value
+                choices = obj.get("choices") or []
+                if not choices:
+                    continue
+                choice = choices[0]
+                if not isinstance(choice, dict):
+                    continue
+                finish = choice.get("finish_reason")
+                if finish:
+                    finish_reason = str(finish)
+                if is_chat:
+                    delta = choice.get("delta") or {}
+                    if not isinstance(delta, dict):
+                        delta = {}
+                    content = delta.get("content") or ""
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    text = ""
+                    token_ids = choice.get("token_ids")
+                    if not isinstance(token_ids, list):
+                        token_ids = delta.get("token_ids")
+                else:
+                    delta = {}
+                    text = choice.get("text") or ""
+                    content = ""
+                    reasoning = ""
+                    token_ids = choice.get("token_ids")
+                tokens: int | None = None
+                if isinstance(token_ids, list):
+                    if token_ids:
+                        tokens = len(token_ids)
+                        if collect_ids and all(isinstance(item, int) for item in token_ids):
+                            token_ids_all.extend(token_ids)
+                    elif text or content or reasoning:
+                        tokens = 1
+                        token_fallback = True
+                    else:
+                        tokens = 0
+                elif text or content or reasoning:
+                    tokens = 1
+                    token_fallback = True
+                if tokens and tokens > 0:
+                    now = time.perf_counter()
+                    if first_token_at is None:
+                        first_token_at = now
+                        first_batch_tokens = int(tokens)
+                    last_token_at = now
+                    events.append((now, int(tokens)))
+                    total_tokens += int(tokens)
+        except BenchmarkCancelled:
+            raise
+        except BenchmarkError:
+            if cancel.is_set():
+                raise BenchmarkCancelled()
+            raise
+        except (OSError, socket.timeout, http.client.HTTPException) as exc:
+            if cancel.is_set():
+                raise BenchmarkCancelled() from exc
+            raise BenchmarkError(f"request failed: {exc}") from exc
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                except OSError:
+                    pass
+            with self._conn_lock:
+                self._connections.discard(connection)
+            try:
+                connection.close()
+            except OSError:
+                pass
+        if cancel.is_set():
+            raise BenchmarkCancelled()
+        if not stream_done and not finish_reason:
+            raise BenchmarkError("stream ended without completion marker")
+        return {
+            "request_start": request_start,
+            "first_token_at": first_token_at,
+            "last_token_at": last_token_at,
+            "events": events,
+            "token_count": total_tokens,
+            "first_batch_tokens": first_batch_tokens,
+            "token_ids_all": token_ids_all,
+            "usage": usage or {},
+            "finish_reason": finish_reason,
+            "stream_done": stream_done,
+            "token_fallback": token_fallback,
+        }
+
+    # -- prompt / metric helpers ---------------------------------------------
+
+    def _build_repeat_prompt(
+        self,
+        variant: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> dict[str, Any]:
+        pattern_info = self._try_tokenize(BENCHMARK_PATTERN_TEXT, False)
+        prefix_info = self._try_tokenize(f"{variant}\n", False)
+        pattern = list(pattern_info.get("tokens") or []) if pattern_info else []
+        prefix = list(prefix_info.get("tokens") or []) if prefix_info else []
+        if (
+            pattern
+            and prompt_tokens - len(prefix) >= len(pattern)
+            and completion_tokens > 0
+        ):
+            filler = prompt_tokens - len(prefix)
+            count = filler + completion_tokens
+            repeated = (pattern * ((count + len(pattern) - 1) // len(pattern)))[:count]
+            return {
+                "prompt": prefix + repeated[:filler],
+                "expected": repeated[filler:],
+                "prompt_tokens": prompt_tokens,
+                "exact": True,
+            }
+        self._note_tokenizer_fallback()
+        per_pattern = len(pattern)
+        if not per_pattern and pattern_info is not None:
+            per_pattern = int(pattern_info.get("count") or 0)
+        per_pattern = per_pattern or 4
+        target = max(1, int(prompt_tokens))
+        repeats = max(1, (target - max(0, len(prefix))) // max(1, per_pattern))
+        text = f"{variant}\n" + BENCHMARK_PATTERN_TEXT * repeats
+        return {
+            "prompt": text,
+            "expected": None,
+            "prompt_tokens": target,
+            "exact": False,
+        }
+
+    def _fit_real_prompt(self, task: str) -> tuple[str, int | None]:
+        data_for_task = _benchmark_task_prompt_paragraphs(task)
+        context: list[str] = list(data_for_task.get("context") or [])
+        instruction = str(data_for_task.get("instruction") or "")
+        nonce_line = f"[benchmark run {self.nonce} · {task}]"
+        target = BENCHMARK_REAL_PROMPT_TARGET
+
+        def build(selected: int) -> str:
+            parts = [nonce_line]
+            if selected > 0:
+                parts.extend(context[:selected])
+            parts.append(instruction)
+            return "\n\n".join(parts)
+
+        full_prompt = build(len(context))
+        full_info = self._try_tokenize(full_prompt, False)
+        if full_info is not None:
+            full_count = int(full_info.get("count") or 0)
+            if full_count <= target:
+                return full_prompt, full_count
+            low, high = 0, len(context)
+            best_count = 0
+            # Find the largest context prefix that fits the token budget.
+            while low <= high:
+                middle = (low + high) // 2
+                info = self._try_tokenize(build(middle), False)
+                count = int(info.get("count") or 0) if info is not None else 0
+                if count <= target:
+                    best_count = count
+                    low = middle + 1
+                else:
+                    high = middle - 1
+            return build(max(0, high)), best_count
+        self._note_tokenizer_fallback()
+        char_limit = 2600 if task == "real_wuxia" else 6800
+        selected: list[str] = []
+        used = len(nonce_line) + len(instruction) + 4
+        for paragraph in context:
+            extra = len(paragraph) + 2
+            if selected and used + extra > char_limit:
+                break
+            selected.append(paragraph)
+            used += extra
+        prompt = build(len(selected))
+        return prompt, None
+
+    def _single_metrics(
+        self,
+        stream: dict[str, Any],
+        *,
+        expected_ids: list[int] | None,
+        target_prompt_tokens: int,
+        target_completion_tokens: int,
+    ) -> dict[str, Any]:
+        usage = stream.get("usage") or {}
+        raw_prompt = usage.get("prompt_tokens")
+        raw_completion = usage.get("completion_tokens")
+        try:
+            prompt_tokens = int(raw_prompt) if raw_prompt is not None else int(target_prompt_tokens)
+        except (TypeError, ValueError):
+            prompt_tokens = int(target_prompt_tokens)
+        try:
+            completion_tokens = int(raw_completion) if raw_completion is not None else int(stream.get("token_count") or target_completion_tokens)
+        except (TypeError, ValueError):
+            completion_tokens = int(stream.get("token_count") or target_completion_tokens)
+        events = stream.get("events") or []
+        request_start = float(stream.get("request_start") or 0.0)
+        first_at = stream.get("first_token_at")
+        ttft = (
+            float(first_at) - request_start
+            if isinstance(first_at, (int, float))
+            else None
+        )
+        prefill_tok_s = (
+            prompt_tokens / ttft
+            if isinstance(ttft, (int, float)) and ttft > 0 and prompt_tokens > 0
+            else None
+        )
+        decode_tokens = 0
+        decode_s: float | None = None
+        decode_tok_s: float | None = None
+        if len(events) >= 2:
+            decode_tokens = sum(int(count) for _, count in events[1:])
+            decode_s = max(float(events[-1][0]) - float(events[0][0]), 1e-9)
+            if decode_tokens > 0:
+                decode_tok_s = decode_tokens / decode_s
+        verified: bool | None = None
+        if expected_ids is not None:
+            ids = stream.get("token_ids_all") or []
+            verified = (
+                ids == expected_ids
+                and prompt_tokens == int(target_prompt_tokens)
+                and completion_tokens == int(target_completion_tokens)
+            )
+        return {
+            "prefill_tok_s": prefill_tok_s,
+            "decode_tok_s": decode_tok_s,
+            "decode_tokens": decode_tokens,
+            "decode_s": decode_s,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "ttft_s": ttft,
+            "verified": verified,
+            "token_fallback": bool(stream.get("token_fallback")),
+            "finish_reason": str(stream.get("finish_reason") or ""),
+        }
+
+    def _synthetic_sample(
+        self,
+        tag: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> dict[str, Any]:
+        variant = f"bench-{self.nonce}-{tag}"
+        built = self._build_repeat_prompt(variant, prompt_tokens, completion_tokens)
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "prompt": built["prompt"],
+            "max_tokens": int(completion_tokens),
+            "temperature": 0.0,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "ignore_eos": True,
+            "return_token_ids": True,
+            "add_special_tokens": False,
+        }
+        stream = self._stream_once(
+            f"{self.api_prefix}/completions",
+            payload,
+            cancel_event=self._cancel_event,
+            collect_ids=bool(built["expected"] is not None),
+        )
+        metrics = self._single_metrics(
+            stream,
+            expected_ids=built["expected"],
+            target_prompt_tokens=prompt_tokens,
+            target_completion_tokens=completion_tokens,
+        )
+        metrics["exact_prompt"] = bool(built.get("exact"))
+        metrics["requested_prompt_tokens"] = int(prompt_tokens)
+        metrics["requested_completion_tokens"] = int(completion_tokens)
+        return metrics
+
+    def _row_note(self, metrics: dict[str, Any], extras: Sequence[str] = ()) -> str:
+        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
+        parts = [part for part in extras if part]
+        if metrics.get("verified") is False:
+            parts.append(t("benchmark_note_unverified"))
+        if metrics.get("token_fallback"):
+            parts.append(t("benchmark_note_fallback_tokens"))
+        return " · ".join(parts)
+
+    # -- environment ---------------------------------------------------------
+
+    def _collect_environment(self) -> dict[str, Any]:
+        used_mib, total_mib = host_memory_info()
+        gpus = []
+        try:
+            gpu_values = query_gpus()
+        except Exception:  # noqa: BLE001
+            gpu_values = []
+        for gpu in gpu_values:
+            gpus.append(
+                {
+                    "index": gpu.index,
+                    "name": gpu.name,
+                    "memory_total_mib": gpu.memory_total,
+                    "memory_used_mib": gpu.memory_used,
+                    "pcie_gen": gpu.pcie_gen,
+                    "pcie_width": gpu.pcie_width,
+                    "pcie_bandwidth_gbps": _benchmark_pcie_bandwidth(gpu.pcie_gen, gpu.pcie_width),
+                }
+            )
+        topo = _benchmark_capture_command(["nvidia-smi", "topo", "-m"])
+        nvlink = _benchmark_capture_command(["nvidia-smi", "nvlink", "-s"])
+        driver = _benchmark_capture_command(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"]
+        )
+        driver = driver.splitlines()[0].strip() if driver else ""
+        project = read_project_metadata(self.root)
+        version_value = ""
+        try:
+            version_value = (self.root / "VERSION").read_text(encoding="utf-8").strip().splitlines()[0]
+        except (OSError, IndexError):
+            pass
+        if version_value:
+            project.setdefault("VERSION", version_value)
+        return {
+            "collected_at": time.time(),
+            "hostname": socket.gethostname(),
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+            "cpu_model": _benchmark_cpu_model(),
+            "cpu_count": os.cpu_count() or 0,
+            "memory_used_mib": round(float(used_mib), 1),
+            "memory_total_mib": round(float(total_mib), 1),
+            "gpus": gpus,
+            "topology": topo,
+            "nvlink": nvlink,
+            "driver_version": driver,
+            "project": project,
+            "config_snapshot": copy.deepcopy(self.config_snapshot),
+            "model_family": self.model_family,
+            "thinking": self.thinking,
+            "concurrency": self.concurrency,
+            "temperature": 0.0,
+        }
+
+    # -- groups --------------------------------------------------------------
+
+    def _run_standard(self) -> None:
+        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
+        warmup_ok = False
+        self._begin_step(t("benchmark_warmup"))
+        try:
+            sample = self._synthetic_sample("warmup", 4096, 128)
+            warmup_ok = True
+            self._log(
+                f"{t('benchmark_warmup')}: prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
+                f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s"
+            )
+        except BenchmarkCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"{t('benchmark_warmup')}: {exc}")
+        finally:
+            self._end_step()
+
+        samples: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for run in range(1, 4):
+            self._begin_step(t("benchmark_step_4k", run=run, total=3))
+            try:
+                sample = self._synthetic_sample(f"4k-{run}", 4096, 128)
+                if sample.get("prefill_tok_s") is None or sample.get("decode_tok_s") is None:
+                    raise BenchmarkError("missing throughput timing")
+                samples.append(sample)
+                self._log(
+                    f"{t('benchmark_std_4k')} #{run}: prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
+                    f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s"
+                )
+            except BenchmarkCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                errors.append(str(exc))
+                self._log(f"{t('benchmark_std_4k')} #{run}: {exc}")
+            finally:
+                self._end_step()
+        if samples:
+            prefill = statistics.median([float(item["prefill_tok_s"]) for item in samples])
+            decode = statistics.median([float(item["decode_tok_s"]) for item in samples])
+            extras = [t("benchmark_note_median")]
+            if not warmup_ok:
+                extras.append(t("benchmark_note_warmup_failed"))
+            if errors:
+                extras.append(t("benchmark_note_partial", failed=len(errors), total=3))
+            note = self._row_note(samples[-1], extras)
+            self._update_row(
+                "std_4k",
+                {
+                    "status": "ok",
+                    "prefill_tok_s": prefill,
+                    "decode_tok_s": decode,
+                    "prompt_tokens": int(samples[-1].get("prompt_tokens") or 4096),
+                    "completion_tokens": int(samples[-1].get("completion_tokens") or 128),
+                    "requested_prompt_tokens": 4096,
+                    "requested_completion_tokens": 128,
+                    "runs": [
+                        {
+                            "prefill_tok_s": item.get("prefill_tok_s"),
+                            "decode_tok_s": item.get("decode_tok_s"),
+                            "prompt_tokens": item.get("prompt_tokens"),
+                            "completion_tokens": item.get("completion_tokens"),
+                            "verified": item.get("verified"),
+                        }
+                        for item in samples
+                    ],
+                    "note": note,
+                    "verified": all(item.get("verified") is True for item in samples) if all(item.get("verified") is not None for item in samples) else None,
+                    "error": "",
+                    "token_fallback": any(bool(item.get("token_fallback")) for item in samples),
+                },
+            )
+        else:
+            self._update_row(
+                "std_4k",
+                {
+                    **self._failed_row("std_4k", errors[-1] if errors else "4K/128 failed"),
+                    "note": t("benchmark_note_warmup_failed") if not warmup_ok else "",
+                },
+            )
+
+        self._begin_step(t("benchmark_step_32k"))
+        try:
+            sample = self._synthetic_sample("32k", 32768, 512)
+            if sample.get("prefill_tok_s") is None or sample.get("decode_tok_s") is None:
+                raise BenchmarkError("missing throughput timing")
+            self._log(
+                f"{t('benchmark_std_32k')}: prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
+                f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s"
+            )
+            self._update_row(
+                "std_32k",
+                {
+                    "status": "ok",
+                    "prefill_tok_s": sample.get("prefill_tok_s"),
+                    "decode_tok_s": sample.get("decode_tok_s"),
+                    "prompt_tokens": int(sample.get("prompt_tokens") or 32768),
+                    "completion_tokens": int(sample.get("completion_tokens") or 512),
+                    "requested_prompt_tokens": 32768,
+                    "requested_completion_tokens": 512,
+                    "note": self._row_note(sample, [t("benchmark_note_long")]),
+                    "error": "",
+                    "verified": sample.get("verified"),
+                    "token_fallback": bool(sample.get("token_fallback")),
+                },
+            )
+        except BenchmarkCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"{t('benchmark_std_32k')}: {exc}")
+            self._update_row("std_32k", self._failed_row("std_32k", str(exc)))
+        finally:
+            self._end_step()
+
+    def _run_concurrent(self) -> None:
+        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
+        self._begin_step(t("benchmark_step_concurrent", count=self.concurrency))
+        try:
+            row = self._concurrent_measurement()
+            self._update_row("concurrent_4k", row)
+            self._log(
+                f"{t('benchmark_concurrent_row', count=self.concurrency)}: "
+                f"prefill {self._fmt(row.get('prefill_tok_s'))} tok/s · "
+                f"decode {self._fmt(row.get('decode_tok_s'))} tok/s per stream · "
+                f"aggregate {self._fmt(row.get('decode_aggregate_tok_s'))} tok/s"
+            )
+        except BenchmarkCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"{t('benchmark_concurrent_row', count=self.concurrency)}: {exc}")
+            self._update_row("concurrent_4k", self._failed_row("concurrent_4k", str(exc)))
+        finally:
+            self._end_step()
+
+    def _concurrent_measurement(self) -> dict[str, Any]:
+        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
+        count = self.concurrency
+        jobs = [
+            self._build_repeat_prompt(
+                f"bench-{self.nonce}-conc-{index + 1}",
+                4096,
+                4096,
+            )
+            for index in range(count)
+        ]
+        start_gate = threading.Event()
+        ready_lock = threading.Lock()
+        ready = {"count": 0}
+        results: list[dict[str, Any] | None] = [None] * count
+        errors: list[tuple[int, BaseException]] = []
+
+        def worker(index: int, built: dict[str, Any]) -> None:
+            nonlocal errors
+            try:
+                with ready_lock:
+                    ready["count"] += 1
+                    if ready["count"] >= count:
+                        start_gate.set()
+                while not start_gate.wait(0.05):
+                    if self._cancel_event.is_set():
+                        raise BenchmarkCancelled()
+                payload: dict[str, Any] = {
+                    "model": self.model,
+                    "prompt": built["prompt"],
+                    "max_tokens": 4096,
+                    "temperature": 0.0,
+                    "stream": True,
+                    "stream_options": {"include_usage": True},
+                    "ignore_eos": True,
+                    "return_token_ids": True,
+                    "add_special_tokens": False,
+                }
+                stream = self._stream_once(
+                    f"{self.api_prefix}/completions",
+                    payload,
+                    cancel_event=self._cancel_event,
+                    collect_ids=bool(built["expected"] is not None),
+                )
+                results[index] = {"stream": stream, "built": built}
+            except BaseException as exc:  # noqa: BLE001
+                with ready_lock:
+                    errors.append((index, exc))
+                start_gate.set()
+
+        threads = [
+            threading.Thread(
+                target=worker,
+                args=(index, job),
+                name=f"launcher-benchmark-stream-{index + 1}",
+                daemon=True,
+            )
+            for index, job in enumerate(jobs)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        if self._cancel_event.is_set():
+            raise BenchmarkCancelled()
+        if errors:
+            index, exc = errors[0]
+            if isinstance(exc, BenchmarkCancelled):
+                raise BenchmarkCancelled()
+            raise BenchmarkError(f"stream {index + 1}: {exc}")
+        if any(item is None for item in results):
+            raise BenchmarkError("concurrent streams did not all complete")
+        records = [item for item in results if item is not None]
+
+        expected_any = False
+        verified = True
+        for record in records:
+            built = record["built"]
+            expected = built.get("expected")
+            stream = record["stream"]
+            if expected is not None:
+                expected_any = True
+                usage = stream.get("usage") or {}
+                prompt_value = usage.get("prompt_tokens")
+                prompt_tokens = int(prompt_value) if isinstance(prompt_value, (int, float)) else int(built["prompt_tokens"])
+                ids = stream.get("token_ids_all") or []
+                if ids != expected or prompt_tokens != int(built["prompt_tokens"]):
+                    verified = False
+
+        total_prompt_tokens = 0
+        for record in records:
+            usage = record["stream"].get("usage") or {}
+            value = usage.get("prompt_tokens")
+            if isinstance(value, (int, float)):
+                total_prompt_tokens += int(value)
+            else:
+                total_prompt_tokens += int(record["built"]["prompt_tokens"])
+        first_times: list[float] = []
+        last_times: list[float] = []
+        starts: list[float] = []
+        events_list: list[list[tuple[float, int]]] = []
+        for record in records:
+            stream = record["stream"]
+            events = list(stream.get("events") or [])
+            if not events:
+                raise BenchmarkError("one stream emitted no token events")
+            events_list.append(events)
+            first_times.append(float(events[0][0]))
+            last_times.append(float(events[-1][0]))
+            starts.append(float(stream.get("request_start") or 0.0))
+        shared_start = max(first_times)
+        shared_end = min(last_times)
+        if shared_end <= shared_start:
+            raise BenchmarkError("streams had no shared decode window")
+        shared_tokens = sum(
+            int(token_count)
+            for events in events_list
+            for timestamp, token_count in events
+            if shared_start < timestamp <= shared_end
+        )
+        if shared_tokens <= 0:
+            raise BenchmarkError("shared decode window had no tokens")
+        prefill_s = max(shared_start - min(starts), 1e-9)
+        window_s = max(shared_end - shared_start, 1e-9)
+        decode_aggregate = shared_tokens / window_s
+        decode_per_stream = decode_aggregate / count
+        prefill_tok_s = total_prompt_tokens / prefill_s
+        extras = [t("benchmark_note_concurrent")]
+        if expected_any and not verified:
+            extras.append(t("benchmark_note_unverified"))
+        if any(bool(record["stream"].get("token_fallback")) for record in records):
+            extras.append(t("benchmark_note_fallback_tokens"))
+        return {
+            "status": "ok",
+            "prefill_tok_s": prefill_tok_s,
+            "decode_tok_s": decode_per_stream,
+            "decode_aggregate_tok_s": decode_aggregate,
+            "prompt_tokens": int(round(total_prompt_tokens / count)),
+            "total_prompt_tokens": total_prompt_tokens,
+            "completion_tokens": 4096,
+            "requested_prompt_tokens": 4096,
+            "requested_completion_tokens": 4096,
+            "concurrency": count,
+            "shared_decode_s": window_s,
+            "note": " · ".join(extras),
+            "error": "",
+            "verified": verified if expected_any else None,
+            "token_fallback": any(bool(record["stream"].get("token_fallback")) for record in records),
+        }
+
+    def _run_real(self) -> None:
+        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
+        for key in BENCHMARK_REAL_TASKS:
+            label = t(BENCHMARK_REAL_LABEL_KEYS[key])
+            self._begin_step(t("benchmark_step_real", task=label))
+            try:
+                row = self._real_measurement(key, label)
+                self._update_row(key, row)
+                self._log(
+                    f"{label}: prefill {self._fmt(row.get('prefill_tok_s'))} tok/s · "
+                    f"decode {self._fmt(row.get('decode_tok_s'))} tok/s · "
+                    f"{row.get('completion_tokens', 0)} tokens"
+                )
+            except BenchmarkCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"{label}: {exc}")
+                self._update_row(key, self._failed_row(key, str(exc)))
+            finally:
+                self._end_step()
+
+    def _real_measurement(self, task: str, label: str) -> dict[str, Any]:
+        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
+        prompt, tokenized = self._fit_real_prompt(task)
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": BENCHMARK_REAL_OUTPUT_CAP,
+            "temperature": 0.0,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "return_token_ids": True,
+        }
+        if self.thinking == "low":
+            payload["reasoning_effort"] = "low"
+        else:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        stream = self._stream_once(
+            f"{self.api_prefix}/chat/completions",
+            payload,
+            cancel_event=self._cancel_event,
+            collect_ids=True,
+        )
+        usage = stream.get("usage") or {}
+        prompt_value = usage.get("prompt_tokens")
+        prompt_tokens = (
+            int(prompt_value)
+            if isinstance(prompt_value, (int, float))
+            else int(tokenized if tokenized is not None else _approx_text_tokens(prompt))
+        )
+        completion_value = usage.get("completion_tokens")
+        if isinstance(completion_value, (int, float)):
+            completion_tokens = int(completion_value)
+        else:
+            completion_tokens = int(stream.get("token_count") or 0)
+        events = stream.get("events") or []
+        request_start = float(stream.get("request_start") or 0.0)
+        first_at = stream.get("first_token_at")
+        ttft = (
+            float(first_at) - request_start
+            if isinstance(first_at, (int, float))
+            else None
+        )
+        prefill_tok_s = (
+            prompt_tokens / ttft
+            if isinstance(ttft, (int, float)) and ttft > 0 and prompt_tokens > 0
+            else None
+        )
+        decode_tokens = 0
+        decode_s: float | None = None
+        decode_tok_s: float | None = None
+        if len(events) >= 2:
+            decode_tokens = sum(int(count) for _, count in events[1:])
+            decode_s = max(float(events[-1][0]) - float(events[0][0]), 1e-9)
+            if decode_tokens > 0:
+                decode_tok_s = decode_tokens / decode_s
+        if prefill_tok_s is None or decode_tok_s is None:
+            raise BenchmarkError("missing throughput timing for real task")
+        finish_reason = str(stream.get("finish_reason") or "")
+        extras: list[str] = []
+        if completion_tokens >= BENCHMARK_REAL_OUTPUT_CAP:
+            extras.append(t("benchmark_note_real_cap", limit=BENCHMARK_REAL_OUTPUT_CAP))
+        else:
+            extras.append(
+                t(
+                    "benchmark_note_real_early",
+                    tokens=completion_tokens,
+                    limit=BENCHMARK_REAL_OUTPUT_CAP,
+                )
+            )
+        if stream.get("token_fallback"):
+            extras.append(t("benchmark_note_fallback_tokens"))
+        return {
+            "status": "ok",
+            "prefill_tok_s": prefill_tok_s,
+            "decode_tok_s": decode_tok_s,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "requested_prompt_tokens": 2048,
+            "requested_completion_tokens": BENCHMARK_REAL_OUTPUT_CAP,
+            "decode_tokens": decode_tokens,
+            "decode_s": decode_s,
+            "thinking": self.thinking,
+            "finish_reason": finish_reason,
+            "note": " · ".join(extras),
+            "error": "",
+            "verified": None,
+            "token_fallback": bool(stream.get("token_fallback")),
+        }
+
+    @staticmethod
+    def _fmt(value: Any) -> str:
+        if isinstance(value, (int, float)) and math.isfinite(float(value)):
+            return f"{float(value):.2f}"
+        return "—"
+
+    # -- top level worker ----------------------------------------------------
+
+    def _run(self, scope: str) -> None:
+        cancelled = False
+        error = ""
+        try:
+            self._begin_prepare()
+            self._environment = self._collect_environment()
+            with self._lock:
+                self._state["current"] = ""
+            if scope in {"all", "standard"}:
+                self._run_standard()
+            if scope in {"all", "concurrent"}:
+                self._run_concurrent()
+            if scope in {"all", "real"}:
+                self._run_real()
+        except BenchmarkCancelled:
+            cancelled = True
+        except Exception as exc:  # noqa: BLE001
+            error = f"{type(exc).__name__}: {exc}"
+            self._log(error)
+        finally:
+            with self._lock:
+                if cancelled:
+                    for key, row in self._rows.items():
+                        if row.get("status") in {"pending", "running"}:
+                            row["status"] = "cancelled"
+                            row["note"] = translate(self.lang, "benchmark_row_cancelled")
+                elif error:
+                    for key, row in self._rows.items():
+                        if row.get("status") in {"pending", "running"}:
+                            row["status"] = "failed"
+                            row["error"] = error[:500]
+                else:
+                    for key, row in self._rows.items():
+                        if row.get("status") in {"pending", "running"}:
+                            row["status"] = "skipped"
+                            row["note"] = translate(self.lang, "benchmark_row_not_run")
+                finished = time.time()
+                self._state["running"] = False
+                self._state["done"] = True
+                self._state["cancelled"] = cancelled
+                self._state["error"] = error
+                self._state["finished"] = finished
+                self._state["step"] = int(self._state.get("completed", 0))
+                elapsed = finished - float(self._state.get("started") or finished)
+                if cancelled:
+                    self._logs.append(
+                        f"[{time.strftime('%H:%M:%S', time.localtime())}] "
+                        f"{translate(self.lang, 'benchmark_progress_cancelled')}"
+                    )
+                elif error:
+                    self._logs.append(
+                        f"[{time.strftime('%H:%M:%S', time.localtime())}] "
+                        f"{translate(self.lang, 'benchmark_progress_failed', error=error)}"
+                    )
+                else:
+                    self._logs.append(
+                        f"[{time.strftime('%H:%M:%S', time.localtime())}] "
+                        f"{translate(self.lang, 'benchmark_done_toast', duration=format_benchmark_duration(elapsed))}"
+                    )
+
+    def _begin_prepare(self) -> None:
+        with self._lock:
+            self._state["current"] = translate(self.lang, "benchmark_progress_preparing")
+            self._state["step"] = 1
+
+
+# ---------------------------------------------------------------------------
+# Report formatting
+# ---------------------------------------------------------------------------
+
+def _fmt_rate(value: Any, digits: int = 2) -> str:
+    if isinstance(value, (int, float)) and math.isfinite(float(value)):
+        return f"{float(value):.{digits}f}"
+    return "—"
+
+
+def _fmt_mib(value: Any) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if number >= 1024:
+        return f"{number / 1024:.1f} GiB ({number:.0f} MiB)"
+    return f"{number:.0f} MiB"
+
+
+def _md_escape(value: Any) -> str:
+    return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+def build_benchmark_report(snapshot: dict[str, Any]) -> str:
+    """Build a human-readable Markdown summary of one benchmark run."""
+    lang = "zh" if str(snapshot.get("lang", "en")).startswith("zh") else "en"
+    t = lambda key, **kwargs: translate(lang, key, **kwargs)
+    environment = snapshot.get("environment") or {}
+    project = environment.get("project") or {}
+    config_snapshot = environment.get("config_snapshot") or {}
+    values = config_snapshot.get("values") if isinstance(config_snapshot.get("values"), dict) else {}
+    rows = dict((row.get("key"), row) for row in snapshot.get("rows", []) if row.get("key"))
+    started = float(snapshot.get("started") or 0.0)
+    finished = float(snapshot.get("finished") or 0.0)
+    elapsed = max(0.0, finished - started) if started and finished else 0.0
+    try:
+        now_text = time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())
+    except (OverflowError, ValueError):
+        now_text = "—"
+
+    def time_text(value: float) -> str:
+        if not value:
+            return "—"
+        try:
+            return time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(value))
+        except (OverflowError, ValueError):
+            return "—"
+    thinking_label = (
+        t("benchmark_thinking_low") if snapshot.get("thinking") == "low" else t("benchmark_thinking_off")
+    )
+    lines: list[str] = [
+        f"# {t('benchmark_report_heading')}",
+        "",
+        f"- {t('benchmark_report_generated')}: {now_text}",
+        f"- {t('benchmark_report_temperature')}: 0",
+        f"- {t('benchmark_concurrency_label')}: {snapshot.get('concurrency', 2)}",
+        "",
+        f"## {t('benchmark_report_time')}",
+        "",
+        f"- {t('benchmark_report_start')}: {time_text(started)}",
+        f"- {t('benchmark_report_end')}: {time_text(finished)}",
+        f"- {t('benchmark_report_duration')}: {format_benchmark_duration(elapsed)}",
+        "",
+        f"## {t('benchmark_report_hardware')}",
+        "",
+    ]
+    host_bits = [str(environment.get("hostname") or "unknown"), str(environment.get("platform") or "unknown")]
+    lines.append(f"- {t('benchmark_report_host')}: {' · '.join(host_bits)}")
+    cpu_bits = [str(environment.get("cpu_model") or "unknown")]
+    if environment.get("cpu_count"):
+        cpu_bits.append(f"{environment.get('cpu_count')} threads")
+    if environment.get("python"):
+        cpu_bits.append(f"Python {environment.get('python')}")
+    lines.append(f"- {t('benchmark_report_cpu')}: {' · '.join(cpu_bits)}")
+    mem_total = environment.get("memory_total_mib")
+    mem_used = environment.get("memory_used_mib")
+    lines.append(
+        f"- {t('benchmark_report_memory')}: {_fmt_mib(mem_used)} / {_fmt_mib(mem_total)}"
+        + (f" · driver {environment.get('driver_version')}" if environment.get("driver_version") else "")
+    )
+    gpus = environment.get("gpus") or []
+    if gpus:
+        lines.extend(["", f"### {t('benchmark_report_gpu')}", "", "| GPU | Name | Memory |", "| --- | --- | ---: |"])
+        for gpu in gpus:
+            lines.append(
+                f"| {gpu.get('index', '?')} | {_md_escape(gpu.get('name', 'GPU'))} | "
+                f"{_fmt_mib(gpu.get('memory_total_mib'))} |"
+            )
+        lines.append("")
+        pcie_lines: list[str] = []
+        for gpu in gpus:
+            gen = gpu.get("pcie_gen")
+            width = gpu.get("pcie_width")
+            bandwidth = gpu.get("pcie_bandwidth_gbps")
+            name = f"GPU {gpu.get('index', '?')} {gpu.get('name', '')}".strip()
+            if gen and width:
+                bw_text = f"{float(bandwidth):.2f} GB/s" if isinstance(bandwidth, (int, float)) else "—"
+                pcie_lines.append(
+                    t(
+                        "benchmark_report_pcie_line",
+                        name=name,
+                        gen=f"Gen{int(gen)}" if float(gen).is_integer() else f"Gen{gen}",
+                        width=int(width),
+                        bandwidth=bw_text,
+                    )
+                )
+            else:
+                pcie_lines.append(f"{name}: {t('benchmark_report_pcie_unknown')}")
+        lines.append(f"- {t('benchmark_report_pcie')}:")
+        for item in pcie_lines:
+            lines.append(f"  - {item}")
+    else:
+        lines.append(f"- {t('benchmark_report_gpu')}: —")
+    topo = str(environment.get("topology") or "").strip()
+    lines.extend(["", f"### {t('benchmark_report_topology')}", ""])
+    if topo:
+        lines.extend(["```text", topo, "```"])
+    else:
+        lines.append("—")
+    nvlink = str(environment.get("nvlink") or "").strip()
+    if nvlink:
+        lines.extend(["", f"### {t('benchmark_report_nvlink')}", "", "```text", nvlink, "```"])
+    lines.extend(["", f"## {t('benchmark_report_runtime')}", ""])
+    runtime_rows = [
+        (t("benchmark_report_project"), project.get("PROJECT_NAME") or project.get("PROJECT_AUTHOR") or "vLLM 2080 Ti Definitive Edition"),
+        (t("benchmark_report_version"), project.get("VERSION") or "—"),
+        (t("benchmark_report_fork"), project.get("FORK_RELEASE") or "—"),
+        (t("benchmark_report_runtime_identity"), project.get("DOCKER_RUNTIME_IDENTITY") or "—"),
+        (t("benchmark_report_docker_vllm"), project.get("DOCKER_VLLM_VERSION") or "—"),
+        (t("benchmark_report_upstream_commit"), project.get("DOCKER_UPSTREAM_COMMIT") or "—"),
+        (t("benchmark_report_model"), values.get("MODEL_DIR", snapshot.get("model", "—"))),
+        (t("benchmark_report_served_name"), snapshot.get("model", "—")),
+        (t("benchmark_report_model_family"), config_snapshot.get("model_family") or environment.get("model_family") or "—"),
+        (t("benchmark_report_quantization"), values.get("QUANTIZATION", "—")),
+        (t("benchmark_report_profile"), snapshot.get("profile") or config_snapshot.get("profile") or "—"),
+        (t("benchmark_report_mode"), values.get("MODE", "—")),
+        (t("benchmark_report_context"), values.get("MAX_MODEL_LEN", "—")),
+        (t("benchmark_report_max_seqs"), values.get("MAX_NUM_SEQS", "—")),
+        (t("benchmark_report_kv_dtype"), values.get("KV_CACHE_DTYPE", "—")),
+        (t("benchmark_report_speculative"), " ".join(
+            bit for bit in (
+                values.get("SPECULATIVE_METHOD", ""),
+                values.get("SPECULATIVE_TOKENS", ""),
+                values.get("SPECULATIVE_MODEL", ""),
+            ) if bit
+        ) or "—"),
+        (t("benchmark_report_temperature"), "0"),
+        (t("benchmark_report_thinking"), thinking_label),
+    ]
+    for label, value in runtime_rows:
+        lines.append(f"- {label}: {_md_escape(value)}")
+    shown_keys = {
+        "MODEL_DIR", "SERVED_NAME", "MODEL_FAMILY", "QUANTIZATION", "PROFILE", "PROFILE_FILE",
+        "MODE", "MAX_MODEL_LEN", "MAX_NUM_SEQS", "KV_CACHE_DTYPE", "SPECULATIVE_METHOD",
+        "SPECULATIVE_TOKENS", "SPECULATIVE_MODEL",
+    }
+    extra_values = [
+        (key, str(value))
+        for key, value in sorted(values.items())
+        if key not in shown_keys and not key.startswith("LAST_") and str(value).strip()
+    ]
+    if extra_values:
+        lines.extend(["", f"### {t('benchmark_report_config_values')}", "", "```text"])
+        for key, value in extra_values:
+            lines.append(f"{key}={value}")
+        lines.append("```")
+    lines.extend(["", f"## {t('benchmark_report_results')}", ""])
+    lines.append(
+        "| "
+        + " | ".join(
+            [
+                t("benchmark_report_col_metric"),
+                t("benchmark_report_col_tokens"),
+                t("benchmark_report_col_concurrency"),
+                t("benchmark_report_col_prefill"),
+                t("benchmark_report_col_decode"),
+                t("benchmark_report_col_status"),
+                t("benchmark_report_col_notes"),
+            ]
+        )
+        + " |"
+    )
+    lines.append("| --- | --- | ---: | ---: | ---: | --- | --- |")
+    for key in BENCHMARK_ROW_KEYS:
+        row = rows.get(key) or {}
+        label = row.get("label") or benchmark_row_label(lang, key, int(snapshot.get("concurrency") or 2))
+        prompt_t = row.get("prompt_tokens") or row.get("requested_prompt_tokens") or 0
+        completion_t = row.get("completion_tokens") or row.get("requested_completion_tokens") or 0
+        tokens_text = f"{prompt_t} / {completion_t}"
+        concurrency_text = str(row.get("concurrency") or (int(snapshot.get("concurrency") or 2) if key == "concurrent_4k" else 1))
+        decode_text = _fmt_rate(row.get("decode_tok_s"))
+        if key == "concurrent_4k" and row.get("decode_tok_s") is not None:
+            decode_text += f" (avg/stream; aggregate {_fmt_rate(row.get('decode_aggregate_tok_s'))})"
+        status_key = {
+            "ok": "benchmark_row_ok",
+            "failed": "benchmark_row_failed",
+            "cancelled": "benchmark_row_cancelled",
+            "pending": "benchmark_row_pending",
+            "skipped": "benchmark_row_not_run",
+        }.get(str(row.get("status") or ""), str(row.get("status") or "—"))
+        status_text = t(status_key)
+        notes = []
+        if row.get("error"):
+            notes.append(str(row.get("error")))
+        if row.get("note"):
+            notes.append(str(row.get("note")))
+        if key == "concurrent_4k" and row.get("total_prompt_tokens"):
+            notes.append(f"total prompt tokens {row.get('total_prompt_tokens')}")
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    _md_escape(label),
+                    tokens_text,
+                    concurrency_text,
+                    _fmt_rate(row.get("prefill_tok_s")),
+                    decode_text,
+                    _md_escape(status_text),
+                    _md_escape(" · ".join(notes)),
+                ]
+            )
+            + " |"
+        )
+    std4 = rows.get("std_4k") or {}
+    if std4.get("runs"):
+        lines.extend(["", f"### {t('benchmark_std_4k')}", ""])
+        for index, run in enumerate(std4.get("runs") or [], 1):
+            lines.append(
+                f"- #{index}: prefill {_fmt_rate(run.get('prefill_tok_s'))} tok/s · "
+                f"decode {_fmt_rate(run.get('decode_tok_s'))} tok/s"
+            )
+    lines.extend(["", f"## {t('benchmark_report_overall')}", ""])
+    ok_rows = [row for row in rows.values() if row.get("status") == "ok"]
+    selected_rows = [
+        row for row in rows.values() if row.get("status") not in {"ok", "skipped", None}
+    ] + ok_rows
+    failed_rows = [row for row in selected_rows if row.get("status") != "ok"]
+    report_total = len(selected_rows) or len(BENCHMARK_ROW_KEYS)
+    lines.append(
+        t(
+            "benchmark_report_summary_completed",
+            ok=len(ok_rows),
+            total=report_total,
+            duration=format_benchmark_duration(elapsed),
+            failed=len(failed_rows),
+        )
+    )
+    if rows.get("std_4k", {}).get("status") == "ok" or rows.get("std_32k", {}).get("status") == "ok":
+        lines.append(
+            t(
+                "benchmark_report_summary_standard",
+                decode4=_fmt_rate(rows.get("std_4k", {}).get("decode_tok_s")),
+                prefill4=_fmt_rate(rows.get("std_4k", {}).get("prefill_tok_s")),
+                decode32=_fmt_rate(rows.get("std_32k", {}).get("decode_tok_s")),
+                prefill32=_fmt_rate(rows.get("std_32k", {}).get("prefill_tok_s")),
+            )
+        )
+    concurrent = rows.get("concurrent_4k") or {}
+    if concurrent.get("status") == "ok":
+        lines.append(
+            t(
+                "benchmark_report_summary_concurrent",
+                count=concurrent.get("concurrency") or snapshot.get("concurrency") or 2,
+                aggregate=_fmt_rate(concurrent.get("decode_aggregate_tok_s")),
+                per_stream=_fmt_rate(concurrent.get("decode_tok_s")),
+                prefill=_fmt_rate(concurrent.get("prefill_tok_s")),
+            )
+        )
+        base_decode = rows.get("std_4k", {}).get("decode_tok_s")
+        if (
+            rows.get("std_4k", {}).get("status") == "ok"
+            and isinstance(base_decode, (int, float))
+            and base_decode > 0
+            and isinstance(concurrent.get("decode_aggregate_tok_s"), (int, float))
+            and isinstance(concurrent.get("decode_tok_s"), (int, float))
+        ):
+            lines.append(
+                t(
+                    "benchmark_report_summary_concurrent_ratio",
+                    agg_ratio=f"{concurrent.get('decode_aggregate_tok_s') / base_decode:.2f}",
+                    stream_ratio=f"{concurrent.get('decode_tok_s') / base_decode:.2f}",
+                )
+            )
+    real_ok = [(key, rows.get(key) or {}) for key in BENCHMARK_REAL_TASKS if (rows.get(key) or {}).get("status") == "ok"]
+    if real_ok:
+        def real_rate(key: str) -> str:
+            return _fmt_rate((rows.get(key) or {}).get("decode_tok_s"))
+        sorted_real = sorted(real_ok, key=lambda item: float(item[1].get("decode_tok_s") or 0.0))
+        fastest = benchmark_row_label(lang, sorted_real[-1][0], int(snapshot.get("concurrency") or 2)) if sorted_real else "—"
+        slowest = benchmark_row_label(lang, sorted_real[0][0], int(snapshot.get("concurrency") or 2)) if sorted_real else "—"
+        lines.append(
+            t(
+                "benchmark_report_summary_real",
+                thinking=thinking_label,
+                sci=real_rate("real_sci"),
+                code=real_rate("real_code"),
+                scifi=real_rate("real_scifi"),
+                wuxia=real_rate("real_wuxia"),
+                fastest=fastest,
+                slowest=slowest,
+            )
+        )
+    if failed_rows:
+        items = ", ".join(
+            f"{row.get('label') or row.get('key')} ({t({'failed': 'benchmark_row_failed', 'skipped': 'benchmark_row_not_run', 'cancelled': 'benchmark_row_cancelled', 'pending': 'benchmark_row_pending'}.get(str(row.get('status')), 'benchmark_row_not_run'))})"
+            for row in failed_rows
+        )
+        lines.append(t("benchmark_report_summary_failures", items=items))
+    lines.append(t("benchmark_report_summary_unavailable"))
+    lines.append(t("benchmark_report_summary_environment"))
+    lines.extend(["", f"## {t('benchmark_report_method')}", ""])
+    lines.append(f"- {t('benchmark_report_note_standard')}")
+    lines.append(f"- {t('benchmark_report_note_concurrent')}")
+    lines.append(f"- {t('benchmark_report_note_real')}")
+    return "\n".join(lines) + "\n"

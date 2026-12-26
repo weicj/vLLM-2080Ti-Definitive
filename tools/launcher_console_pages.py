@@ -441,6 +441,8 @@ class RenderMixin:
             hint = self.tr("footer_chat_idle")
         elif self.focus_pane == "nav":
             hint = self.tr("footer_nav_menu")
+        elif self.page == "benchmark":
+            hint = self.tr("footer_benchmark")
         elif self.page == "settings":
             category = self.current_setting_category()
             if self.focus_pane == "category":
@@ -473,6 +475,7 @@ class RenderMixin:
                     "settings": "footer_settings",
                     "monitor": "footer_monitor",
                     "chat": "footer_chat_idle",
+                    "benchmark": "footer_benchmark",
                     "instances": "footer_instances",
                 }.get(self.page, "footer_nav")
             )
@@ -509,6 +512,7 @@ class RenderMixin:
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
+            ("benchmark", "nav_benchmark"),
             ("system", "nav_system"),
         ]
         compact = ih < 20
@@ -613,6 +617,7 @@ class RenderMixin:
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
+            ("benchmark", "nav_benchmark"),
             ("system", "nav_system"),
         ]
         cx = x
@@ -686,6 +691,8 @@ class RenderMixin:
             self.draw_monitor(cv, x, y, w, h)
         elif self.page == "chat":
             self.draw_chat(cv, x, y, w, h)
+        elif self.page == "benchmark":
+            self.draw_benchmark(cv, x, y, w, h)
         elif self.page == "instances":
             self.draw_instances(cv, x, y, w, h)
 
@@ -4039,6 +4046,8 @@ class RenderMixin:
             self._draw_modal_notes(cv, modal)
         elif kind == "launch":
             self._draw_modal_launch(cv, modal)
+        elif kind == "benchmark_results":
+            self._draw_modal_benchmark_results(cv, modal)
 
     def _modal_frame(self, cv: ui.Canvas, w: int, h: int, title: str, *, border: str | None = None) -> tuple[int, int, int, int, int, int, int, int]:
         theme = self.theme
@@ -5181,3 +5190,715 @@ class RenderMixin:
                 bg=theme.panel,
                 target="update_log",
             )
+
+    # ------------------------------------------------------------------
+    # Benchmark workspace
+    # ------------------------------------------------------------------
+
+    def _benchmark_service_line(self) -> tuple[bool, str, str]:
+        theme = self.theme
+        t = self.tr
+        route = self.chat_route() if hasattr(self, "chat_route") else None
+        if route is None or not (getattr(route, "port", None) or getattr(route, "api_root", None)):
+            return False, t("benchmark_service_stopped"), theme.warn
+        status_label, _status_color = self.route_status_label(route)
+        endpoint = getattr(route, "api_root", None) or f"http://127.0.0.1:{getattr(route, 'port', 8000)}"
+        model = self.chat_service_model(route)
+        if not getattr(route, "api_root", None) and getattr(route, "port", None):
+            endpoint = f"http://127.0.0.1:{route.port}"
+        text = t("benchmark_service_ready", status=status_label, model=model, endpoint=endpoint)
+        color = theme.ok if status_label in {"live", "stats-off"} else theme.info
+        return True, text, color
+
+    def draw_benchmark(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
+        theme = self.theme
+        t = self.tr
+        snapshot = self.benchmark_snapshot() if hasattr(self, "benchmark_snapshot") else None
+        running = bool(snapshot and snapshot.get("running"))
+        done = bool(snapshot and snapshot.get("done"))
+        rows = list(snapshot.get("rows") or []) if snapshot else []
+        concurrency = (
+            self.benchmark_concurrency_value()
+            if hasattr(self, "benchmark_concurrency_value")
+            else int((snapshot or {}).get("concurrency") or 2)
+        )
+        thinking = (
+            data.benchmark_thinking_mode(
+                self.config.effective_family(),
+                f"{self.config.get('SERVED_NAME', '')} {self.config.get('MODEL_DIR', '')}",
+            )
+            if not snapshot
+            else str(snapshot.get("thinking") or "off")
+        )
+        thinking_label = t("benchmark_thinking_low" if thinking == "low" else "benchmark_thinking_off")
+        has_route, service_text, service_color = self._benchmark_service_line()
+        has_any_result = any(
+            row.get("status") in {"ok", "failed", "cancelled"} for row in rows
+        )
+
+        hero_h = 4 if h >= 20 else 3
+        plan_h = 10 if h >= 24 else max(6, min(9, h - hero_h - 4))
+        remaining_h = max(4, h - hero_h - plan_h)
+        if hero_h + plan_h + remaining_h > h:
+            plan_h = max(5, h - hero_h - remaining_h)
+        progress_h = max(4, h - hero_h - plan_h)
+        plan_h = max(4, h - hero_h - progress_h)
+
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            hero_h,
+            title=t("benchmark_title"),
+            subtitle=t("benchmark_subtitle"),
+            bg=theme.panel,
+            border=theme.accent if self.focus_pane == "content" else theme.edge,
+            accent_top=True,
+        )
+        hx, hy, hw, hh = cv.content_rect(x, y, w, hero_h)
+        if hw >= 8 and hh >= 1:
+            dot = self.glyphs.bullet if self.glyphs.unicode else "*"
+            cv.put_text(hx, hy, f"{dot} ", fg=service_color, bg=theme.panel)
+            cv.put_text(
+                hx + 2,
+                hy,
+                ui.clip_text(service_text, max(4, hw - 2), ellipsis=self.glyphs.ellipsis),
+                fg=service_color,
+                bg=theme.panel,
+                bold=True,
+                max_width=max(4, hw - 2),
+            )
+            if hh >= 2:
+                settings_bits = [
+                    t("benchmark_settings_line", thinking=thinking_label, count=concurrency),
+                ]
+                route = self.chat_route() if hasattr(self, "chat_route") else None
+                profile = (
+                    (getattr(route, "profile", "") if route is not None else "")
+                    or self.config.profile
+                )
+                if profile:
+                    settings_bits.append(t("benchmark_profile_line", profile=profile))
+                cv.put_text(
+                    hx,
+                    hy + 1,
+                    ui.clip_text(" · ".join(settings_bits), hw, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.muted,
+                    bg=theme.panel,
+                    max_width=hw,
+                )
+
+        plan_y = y + hero_h
+        self._card(
+            cv,
+            x,
+            plan_y,
+            w,
+            plan_h,
+            title=t("benchmark_groups_title"),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        px, py, pw, ph = cv.content_rect(x, plan_y, w, plan_h)
+        if pw >= 8 and ph >= 1:
+            group_rows = [
+                (
+                    t("benchmark_group_standard"),
+                    t("benchmark_group_standard_desc"),
+                    "benchmark_run_standard",
+                ),
+                (
+                    t("benchmark_group_concurrent"),
+                    t("benchmark_group_concurrent_desc", count=concurrency),
+                    "benchmark_run_concurrent",
+                ),
+                (
+                    t("benchmark_group_real"),
+                    t("benchmark_group_real_desc", thinking=thinking_label),
+                    "benchmark_run_real",
+                ),
+            ]
+            row_y = py
+            for title, desc, _action in group_rows:
+                if row_y >= py + ph:
+                    break
+                marker = self.glyphs.marker if self.glyphs.unicode else ">"
+                cv.put_text(
+                    px,
+                    row_y,
+                    ui.clip_text(f"{marker} {title}", pw, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text,
+                    bg=theme.panel,
+                    bold=True,
+                    max_width=pw,
+                )
+                row_y += 1
+                if row_y >= py + ph:
+                    break
+                cv.put_text(
+                    px + 2,
+                    row_y,
+                    ui.clip_text(desc, max(4, pw - 2), ellipsis=self.glyphs.ellipsis),
+                    fg=theme.muted,
+                    bg=theme.panel,
+                    max_width=max(4, pw - 2),
+                )
+                row_y += 1
+            if row_y < py + ph:
+                items = [
+                    (
+                        t("benchmark_run_all"),
+                        ("bench_run_all",),
+                        {"primary": True, "disabled": running or not has_route},
+                    ),
+                    (
+                        t("benchmark_run_standard"),
+                        ("bench_run_standard",),
+                        {"disabled": running or not has_route},
+                    ),
+                    (
+                        t("benchmark_run_concurrent"),
+                        ("bench_run_concurrent",),
+                        {"disabled": running or not has_route},
+                    ),
+                    (
+                        t("benchmark_run_real"),
+                        ("bench_run_real",),
+                        {"disabled": running or not has_route},
+                    ),
+                ]
+                used = self._button_flow(cv, px, row_y, pw, items)
+                row_y += 1
+            if row_y < py + ph:
+                btn_y = row_y
+                cx = px
+                cx += self._button(
+                    cv,
+                    cx,
+                    btn_y,
+                    "-",
+                    ("bench_concurrency", -1),
+                    disabled=running or concurrency <= data.BENCHMARK_CONCURRENCY_MIN,
+                )
+                if cx < px + pw:
+                    label = f" {t('benchmark_concurrency_label')} {concurrency} "
+                    cv.put_text(
+                        cx,
+                        btn_y,
+                        ui.clip_text(label, max(2, px + pw - cx), ellipsis=self.glyphs.ellipsis),
+                        fg=theme.ink_soft,
+                        bg=theme.panel,
+                        max_width=max(2, px + pw - cx),
+                    )
+                    cx += ui.display_width(label)
+                if cx < px + pw:
+                    cx += self._button(
+                        cv,
+                        cx,
+                        btn_y,
+                        "+",
+                        ("bench_concurrency", 1),
+                        disabled=running or concurrency >= data.BENCHMARK_CONCURRENCY_MAX,
+                    )
+                cx += 1
+                more_items = [
+                    (
+                        t("benchmark_results"),
+                        ("bench_show_results",),
+                        {"disabled": not has_any_result},
+                    ),
+                    (
+                        t("benchmark_cancel"),
+                        ("bench_cancel",),
+                        {"danger": True, "disabled": not running},
+                    ),
+                ]
+                self._button_flow(cv, cx, btn_y, max(0, px + pw - cx), more_items)
+
+        progress_y = plan_y + plan_h
+        border = theme.accent if self.focus_pane == "content" else theme.edge
+        self._card(
+            cv,
+            x,
+            progress_y,
+            w,
+            progress_h,
+            title=t("benchmark_progress_title"),
+            bg=theme.panel,
+            border=border,
+        )
+        gx, gy, gw, gh = cv.content_rect(x, progress_y, w, progress_h)
+        if gw < 8 or gh < 1:
+            return
+        if snapshot is None:
+            lines = [t("benchmark_progress_idle")]
+            if not has_route:
+                lines.append(t("benchmark_progress_no_service"))
+            rendered: list[str] = []
+            for raw in lines:
+                rendered.extend(ui.wrap_text(raw, gw) or [""])
+            for idx, line in enumerate(rendered[:gh]):
+                cv.put_text(
+                    gx,
+                    gy + idx,
+                    ui.clip_text(line, gw, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.muted if idx == 0 else theme.warn,
+                    bg=theme.panel,
+                    max_width=gw,
+                )
+            return
+        if running:
+            started = float(snapshot.get("started") or 0.0)
+            elapsed = max(0.0, time.time() - started) if started else 0.0
+            step = max(1, int(snapshot.get("step") or 1))
+            total = max(step, int(snapshot.get("step_total") or 1))
+            current = str(snapshot.get("current") or t("benchmark_progress_preparing"))
+            status = t(
+                "benchmark_progress_running",
+                spinner=self.spinner,
+                step=step,
+                total=total,
+                current=current,
+                elapsed=elapsed,
+            )
+            cv.put_text(
+                gx,
+                gy,
+                ui.clip_text(status, gw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.warn,
+                bg=theme.panel,
+                bold=True,
+                max_width=gw,
+            )
+            if gh >= 2:
+                completed = float(snapshot.get("completed") or max(0, step - 1))
+                fraction = completed / max(1, total)
+                self._meter(cv, gx, gy + 1, gw, fraction, bg=theme.panel)
+            log_start = gy + 3 if gh >= 4 else gy + 2
+            log_rows = max(0, gy + gh - log_start)
+            if log_rows > 0:
+                logs = list(snapshot.get("logs") or [])
+                if not logs:
+                    cv.put_text(
+                        gx,
+                        log_start,
+                        ui.clip_text(t("benchmark_progress_waiting"), max(4, gw - 1), ellipsis=self.glyphs.ellipsis),
+                        fg=theme.faint,
+                        bg=theme.panel,
+                        italic=True,
+                        max_width=max(4, gw - 1),
+                    )
+                else:
+                    for idx, line in enumerate(logs[-log_rows:]):
+                        lower = line.lower()
+                        if "error" in lower or "failed" in lower or "失败" in line:
+                            color = theme.danger
+                        elif "warn" in lower or "cancel" in lower or "取消" in line:
+                            color = theme.warn
+                        elif "done" in lower or "completed" in lower or "完成" in line:
+                            color = theme.ok
+                        else:
+                            color = theme.ink_soft
+                        cv.put_text(
+                            gx,
+                            log_start + idx,
+                            ui.clip_text(line, gw, ellipsis=self.glyphs.ellipsis),
+                            fg=color,
+                            bg=theme.panel,
+                            max_width=gw,
+                        )
+            return
+
+        # Finished / idle with results.
+        selected_rows = [row for row in rows if row.get("status") != "skipped"]
+        total_rows = len(selected_rows) or len(rows) or len(data.BENCHMARK_ROW_KEYS)
+        ok_rows = sum(1 for row in rows if row.get("status") == "ok")
+        started = float(snapshot.get("started") or 0.0)
+        finished = float(snapshot.get("finished") or 0.0)
+        duration = (finished - started) if started and finished else 0.0
+        if snapshot.get("cancelled"):
+            headline = t("benchmark_progress_cancelled")
+            headline_color = theme.warn
+        elif snapshot.get("error") and ok_rows == 0:
+            headline = t("benchmark_progress_failed", error=str(snapshot.get("error"))[:80])
+            headline_color = theme.danger
+        elif done:
+            headline = t(
+                "benchmark_progress_done",
+                ok=ok_rows,
+                total=total_rows,
+                duration=data.format_benchmark_duration(duration),
+            )
+            headline_color = theme.ok
+        else:
+            headline = t("benchmark_progress_idle")
+            headline_color = theme.muted
+        cv.put_text(
+            gx,
+            gy,
+            ui.clip_text(headline, gw, ellipsis=self.glyphs.ellipsis),
+            fg=headline_color,
+            bg=theme.panel,
+            bold=True,
+            max_width=gw,
+        )
+        row_y = gy + 1
+        if row_y < gy + gh:
+            header = f"{'Test':<{max(6, min(26, gw // 3))}}  {'decode / prefill (tok/s)':<24}"
+            if self.lang == "zh":
+                header = f"{'测试项':<{max(6, min(26, gw // 3))}}  {'decode / prefill (tok/s)':<24}"
+            cv.put_text(
+                gx,
+                row_y,
+                ui.clip_text(header, gw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.faint,
+                bg=theme.panel,
+                max_width=gw,
+            )
+            row_y += 1
+        available_rows = max(0, gy + gh - row_y)
+        if rows and available_rows > 0:
+            label_w = max(12, min(28, gw // 3))
+            for row in rows[:available_rows]:
+                status = str(row.get("status") or "")
+                if status == "ok":
+                    decode_text = f"{float(row['decode_tok_s']):.1f}" if isinstance(row.get("decode_tok_s"), (int, float)) else "—"
+                    prefill_text = f"{float(row['prefill_tok_s']):.1f}" if isinstance(row.get("prefill_tok_s"), (int, float)) else "—"
+                    right = f"dec {decode_text} · pf {prefill_text}"
+                    color = theme.ink_soft
+                    status_label = ""
+                else:
+                    label_key = {
+                        "failed": "benchmark_row_failed",
+                        "cancelled": "benchmark_row_cancelled",
+                        "pending": "benchmark_row_pending",
+                        "skipped": "benchmark_row_not_run",
+                    }.get(status, "benchmark_row_pending")
+                    right = t(label_key)
+                    color = theme.danger if status == "failed" else theme.muted
+                    status_label = right
+                label = str(row.get("label") or row.get("key") or "")
+                cv.put_text(
+                    gx,
+                    row_y,
+                    ui.clip_text(label, label_w, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text if status == "ok" else color,
+                    bg=theme.panel,
+                    max_width=label_w,
+                )
+                right_x = gx + gw - ui.display_width(right)
+                if right_x > gx + label_w:
+                    cv.put_text(
+                        right_x,
+                        row_y,
+                        ui.clip_text(right, gw - label_w - 1, ellipsis=self.glyphs.ellipsis),
+                        fg=color,
+                        bg=theme.panel,
+                        max_width=gw - label_w - 1,
+                    )
+                if has_any_result:
+                    cv.add_hit(gx, row_y, gw, 1, ("bench_show_results",))
+                row_y += 1
+        elif not rows:
+            idle_lines = [t("benchmark_progress_idle")]
+            if not has_route:
+                idle_lines.append(t("benchmark_progress_no_service"))
+            for idx, raw in enumerate(idle_lines):
+                if row_y + idx < gy + gh:
+                    cv.put_text(
+                        gx,
+                        row_y + idx,
+                        ui.clip_text(raw, gw, ellipsis=self.glyphs.ellipsis),
+                        fg=theme.muted if idx == 0 else theme.warn,
+                        bg=theme.panel,
+                        max_width=gw,
+                    )
+
+    def _draw_modal_benchmark_results(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
+        theme = self.theme
+        t = self.tr
+        snapshot = modal.get("snapshot") or {}
+        rows = list(snapshot.get("rows") or [])
+        width, height = cv.width, cv.height
+        frame_w = min(96, width - 6)
+        frame_h = min(30, height - 3)
+        x, y, w, h, ix, iy, iw, ih = self._modal_frame(
+            cv,
+            frame_w,
+            frame_h,
+            t("benchmark_results_title"),
+            border=theme.accent,
+        )
+        if iw < 12 or ih < 4:
+            return
+        buttons = list(modal.get("buttons") or [])
+        selected_idx = max(0, min(len(buttons) - 1, int(modal.get("selected", 0) or 0))) if buttons else 0
+        prompt_lines = ui.wrap_text(t("benchmark_report_prompt"), max(10, iw))
+        header_rows = 1
+        summary_rows = 1
+        prompt_rows = max(1, len(prompt_lines))
+        buttons_rows = 1
+        spacer_rows = 1
+        fixed_rows = header_rows + summary_rows + spacer_rows + prompt_rows + buttons_rows
+        available_rows = max(1, ih - fixed_rows)
+        row_count = max(1, len(rows))
+        two_line = available_rows >= row_count * 2
+        decode_values = [
+            float(row.get("decode_tok_s"))
+            for row in rows
+            if row.get("status") == "ok"
+            and isinstance(row.get("decode_tok_s"), (int, float))
+            and math.isfinite(float(row["decode_tok_s"]))
+        ]
+        max_decode = max(decode_values) if decode_values else 0.0
+        ok_rows = sum(1 for row in rows if row.get("status") == "ok")
+        total_rows = (
+            sum(1 for row in rows if row.get("status") != "skipped")
+            or len(rows)
+            or len(data.BENCHMARK_ROW_KEYS)
+        )
+        y_cur = iy
+        cv.put_text(
+            ix,
+            y_cur,
+            ui.clip_text(
+                t("benchmark_results_subtitle"),
+                iw,
+                ellipsis=self.glyphs.ellipsis,
+            ),
+            fg=theme.muted,
+            bg=theme.panel_alt,
+            max_width=iw,
+        )
+        y_cur += 1
+        max_decode_text = f"{max_decode:.2f}" if max_decode > 0 else "—"
+        summary = t(
+            "benchmark_results_summary",
+            ok=ok_rows,
+            total=total_rows,
+            max_decode=max_decode_text,
+        )
+        cv.put_text(
+            ix,
+            y_cur,
+            ui.clip_text(summary, iw, ellipsis=self.glyphs.ellipsis),
+            fg=theme.accent_text,
+            bg=theme.panel_alt,
+            bold=True,
+            max_width=iw,
+        )
+        y_cur += 1 + spacer_rows
+        bar_char = self.glyphs.blocks[-1] if self.glyphs.unicode and self.glyphs.blocks else "#"
+        track_char = "·" if self.glyphs.unicode else "."
+        row_lines_left = available_rows
+        for row in rows:
+            if row_lines_left <= 0:
+                break
+            key = str(row.get("key") or "")
+            label = str(row.get("label") or key)
+            status = str(row.get("status") or "")
+            decode = row.get("decode_tok_s")
+            prefill = row.get("prefill_tok_s")
+            numeric_decode = (
+                float(decode)
+                if status == "ok" and isinstance(decode, (int, float)) and math.isfinite(float(decode))
+                else None
+            )
+            if key == "concurrent_4k":
+                bar_color = theme.info
+            elif key.startswith("real_"):
+                bar_color = theme.ok
+            else:
+                bar_color = theme.accent
+            label_w = max(16, min(34, int(iw * 0.32)))
+            decode_width = 13
+            if two_line:
+                bar_w = max(6, iw - label_w - 1 - decode_width - 1)
+            else:
+                bar_w = max(4, min(20, iw - label_w - decode_width - 16))
+            if two_line:
+                cv.put_text(
+                    ix,
+                    y_cur,
+                    ui.clip_text(label, label_w, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text if status == "ok" else theme.muted,
+                    bg=theme.panel_alt,
+                    bold=True,
+                    max_width=label_w,
+                )
+                bar_x = ix + label_w + 1
+                cv.fill(bar_x, y_cur, bar_w, 1, bg=theme.panel)
+                if numeric_decode is not None and max_decode > 0:
+                    fraction = max(0.0, min(1.0, numeric_decode / max_decode))
+                    fill_len = max(1, int(round(bar_w * fraction))) if numeric_decode > 0 else 0
+                    fill_len = min(bar_w, fill_len)
+                    if fill_len > 0:
+                        cv.put_text(
+                            bar_x,
+                            y_cur,
+                            bar_char * fill_len,
+                            fg=bar_color,
+                            bg=theme.panel,
+                            max_width=bar_w,
+                        )
+                    if fill_len < bar_w:
+                        cv.put_text(
+                            bar_x + fill_len,
+                            y_cur,
+                            track_char * (bar_w - fill_len),
+                            fg=theme.faint,
+                            bg=theme.panel,
+                            max_width=bar_w - fill_len,
+                        )
+                else:
+                    cv.put_text(
+                        bar_x,
+                        y_cur,
+                        track_char * bar_w,
+                        fg=theme.faint,
+                        bg=theme.panel,
+                        max_width=bar_w,
+                    )
+                value_text = f"{numeric_decode:,.1f} tok/s" if numeric_decode is not None else "—"
+                cv.put_text(
+                    ix + iw - decode_width,
+                    y_cur,
+                    ui.clip_text(value_text, decode_width, ellipsis=self.glyphs.ellipsis),
+                    fg=bar_color if numeric_decode is not None else theme.faint,
+                    bg=theme.panel_alt,
+                    bold=numeric_decode is not None,
+                    max_width=decode_width,
+                )
+                row_lines_left -= 1
+                y_cur += 1
+                if row_lines_left <= 0:
+                    break
+                if status == "ok":
+                    prefill_text = (
+                        f"{float(prefill):,.1f}"
+                        if isinstance(prefill, (int, float)) and math.isfinite(float(prefill))
+                        else "—"
+                    )
+                    annotation = t("benchmark_chart_prefill", value=prefill_text)
+                    if key == "concurrent_4k" and isinstance(row.get("decode_aggregate_tok_s"), (int, float)):
+                        annotation += " · " + t(
+                            "benchmark_chart_aggregate",
+                            value=f"{float(row['decode_aggregate_tok_s']):,.1f}",
+                        )
+                    cv.put_text(
+                        ix + label_w + 1,
+                        y_cur,
+                        ui.clip_text(annotation, max(4, iw - label_w - 1), ellipsis=self.glyphs.ellipsis),
+                        fg=theme.faint,
+                        bg=theme.panel_alt,
+                        dim=True,
+                        max_width=max(4, iw - label_w - 1),
+                    )
+                else:
+                    label_key = {
+                        "failed": "benchmark_chart_failed",
+                        "cancelled": "benchmark_row_cancelled",
+                        "skipped": "benchmark_chart_not_run",
+                        "pending": "benchmark_chart_pending",
+                    }.get(status, "benchmark_chart_not_run")
+                    reason = t(label_key)
+                    if status == "failed" and row.get("error"):
+                        reason += f" · {str(row.get('error'))[:70]}"
+                    cv.put_text(
+                        ix + label_w + 1,
+                        y_cur,
+                        ui.clip_text(reason, max(4, iw - label_w - 1), ellipsis=self.glyphs.ellipsis),
+                        fg=theme.danger if status == "failed" else theme.muted,
+                        bg=theme.panel_alt,
+                        max_width=max(4, iw - label_w - 1),
+                    )
+                row_lines_left -= 1
+                y_cur += 1
+            else:
+                cv.put_text(
+                    ix,
+                    y_cur,
+                    ui.clip_text(label, label_w, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text if status == "ok" else theme.muted,
+                    bg=theme.panel_alt,
+                    max_width=label_w,
+                )
+                bar_x = ix + label_w + 1
+                cv.fill(bar_x, y_cur, bar_w, 1, bg=theme.panel)
+                if numeric_decode is not None and max_decode > 0:
+                    fill_len = max(1, int(round(bar_w * numeric_decode / max_decode)))
+                    fill_len = min(bar_w, fill_len)
+                    cv.put_text(
+                        bar_x,
+                        y_cur,
+                        bar_char * fill_len,
+                        fg=bar_color,
+                        bg=theme.panel,
+                        max_width=bar_w,
+                    )
+                value_text = f"{numeric_decode:,.1f} tok/s" if numeric_decode is not None else "—"
+                cv.put_text(
+                    bar_x + bar_w + 1,
+                    y_cur,
+                    ui.clip_text(value_text, max(4, decode_width), ellipsis=self.glyphs.ellipsis),
+                    fg=bar_color if numeric_decode is not None else theme.faint,
+                    bg=theme.panel_alt,
+                    max_width=decode_width,
+                )
+                if status == "ok":
+                    prefill_text = (
+                        f"pf {float(prefill):,.0f}"
+                        if isinstance(prefill, (int, float)) and math.isfinite(float(prefill))
+                        else "pf —"
+                    )
+                    pf_x = bar_x + bar_w + 1 + decode_width + 1
+                    if pf_x < ix + iw:
+                        cv.put_text(
+                            pf_x,
+                            y_cur,
+                            ui.clip_text(prefill_text, max(2, ix + iw - pf_x), ellipsis=self.glyphs.ellipsis),
+                            fg=theme.faint,
+                            bg=theme.panel_alt,
+                            dim=True,
+                            max_width=max(2, ix + iw - pf_x),
+                        )
+                row_lines_left -= 1
+                y_cur += 1
+        prompt_y = iy + ih - prompt_rows - buttons_rows - 1
+        if prompt_y < iy:
+            prompt_y = max(iy, iy + ih - prompt_rows - 1)
+        for idx, line in enumerate(prompt_lines):
+            if prompt_y + idx >= iy + ih - 1:
+                break
+            cv.put_text(
+                ix,
+                prompt_y + idx,
+                ui.clip_text(line, iw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.accent2,
+                bg=theme.panel_alt,
+                bold=True,
+                max_width=iw,
+            )
+        row_y = iy + ih - 1
+        bx = ix + iw
+        for idx in range(len(buttons) - 1, -1, -1):
+            label, _callback = buttons[idx]
+            label = str(label)
+            bw = ui.display_width(f"[ {label} ]")
+            if bx - bw < ix:
+                break
+            bx -= bw
+            selected_btn = idx == selected_idx
+            self._button(
+                cv,
+                bx,
+                row_y,
+                label,
+                ("modal_button", idx),
+                primary=selected_btn,
+                selected=selected_btn,
+                bg_override=theme.panel_alt,
+                max_width=bw,
+            )
+            bx -= 1

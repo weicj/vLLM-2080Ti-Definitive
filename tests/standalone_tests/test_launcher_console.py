@@ -211,6 +211,191 @@ class FakeVllmServer:
         return proc, pid_file
 
 
+class FakeBenchmarkServer:
+    """OpenAI-compatible fake server for deterministic benchmark tests."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict] = []
+        outer = self
+
+        def token_count(text: str) -> int:
+            raw = max(4, (len(text) + 3) // 4)
+            return max(4, ((raw + 3) // 4) * 4)
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):  # noqa: D102
+                return
+
+            def _send_json(self, payload: dict) -> None:
+                body = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _start_sse(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+
+            def _write_sse(self, payload: dict) -> None:
+                self.wfile.write(("data: " + json.dumps(payload) + "\n\n").encode())
+                self.wfile.flush()
+
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+                try:
+                    request = json.loads(raw)
+                except ValueError:
+                    request = {"raw": raw.decode("utf-8", "replace")}
+                outer.requests.append({"path": self.path, "payload": request})
+                if self.path in {"/tokenize", "/v1/tokenize"}:
+                    prompt = str(request.get("prompt", ""))
+                    count = token_count(prompt)
+                    self._send_json(
+                        {
+                            "count": count,
+                            "max_model_len": 32768,
+                            "tokens": [1, 2, 3, 4] * (count // 4),
+                        }
+                    )
+                    return
+                if self.path.endswith("/chat/completions"):
+                    messages = request.get("messages") or []
+                    content = str(messages[-1].get("content", "")) if messages else ""
+                    prompt_tokens = token_count(content)
+                    max_tokens = int(request.get("max_tokens") or 2048)
+                    completion_tokens = min(max_tokens, 96)
+                    chunks = 4
+                    self._start_sse()
+                    pos = 0
+                    per = completion_tokens // chunks
+                    for index in range(chunks):
+                        count = per if index < chunks - 1 else completion_tokens - pos
+                        ids = [1000 + pos + offset for offset in range(count)]
+                        self._write_sse(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {"content": "x"},
+                                        "token_ids": ids,
+                                        "finish_reason": "stop" if index == chunks - 1 else None,
+                                    }
+                                ]
+                            }
+                        )
+                        pos += count
+                        time.sleep(0.002)
+                    self._write_sse(
+                        {
+                            "choices": [],
+                            "usage": {
+                                "prompt_tokens": prompt_tokens,
+                                "completion_tokens": completion_tokens,
+                            },
+                        }
+                    )
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
+                if self.path.endswith("/completions"):
+                    prompt = request.get("prompt", "")
+                    max_tokens = int(request.get("max_tokens") or 128)
+                    prompt_tokens = (
+                        len(prompt)
+                        if isinstance(prompt, list)
+                        else token_count(str(prompt))
+                    )
+                    pattern = [1, 2, 3, 4]
+                    ids = (pattern * ((max_tokens + 3) // 4))[:max_tokens]
+                    chunks = min(8, max(2, (max_tokens + 15) // 16))
+                    chunks = max(2, min(chunks, max_tokens))
+                    self._start_sse()
+                    pos = 0
+                    for index in range(chunks):
+                        remaining = max_tokens - pos
+                        count = max(1, remaining // (chunks - index))
+                        self._write_sse(
+                            {
+                                "choices": [
+                                    {
+                                        "text": "x",
+                                        "token_ids": ids[pos : pos + count],
+                                        "finish_reason": None,
+                                    }
+                                ]
+                            }
+                        )
+                        pos += count
+                        time.sleep(0.004)
+                    self._write_sse(
+                        {"choices": [{"text": "", "finish_reason": "length"}]}
+                    )
+                    self._write_sse(
+                        {
+                            "choices": [],
+                            "usage": {
+                                "prompt_tokens": prompt_tokens,
+                                "completion_tokens": max_tokens,
+                            },
+                        }
+                    )
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def start(self) -> "FakeBenchmarkServer":
+        self.thread.start()
+        return self
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    def install_route(self, log_dir: Path, state_file: Path, *, max_seqs: int = 2) -> tuple[subprocess.Popen, Path]:
+        proc = subprocess.Popen(["sleep", "60"])
+        pid_file = log_dir / "vllm-demo-model.pid"
+        log_file = log_dir / "vllm-demo-model-20260101-000000.log"
+        pid_file.write_text(f"{proc.pid}\n", encoding="utf-8")
+        log_file.write_text(
+            "Model: /tmp/demo-model\n"
+            f"Command: vllm serve --port {self.port} --served-model-name demo-model\n"
+            f"Uvicorn running on http://127.0.0.1:{self.port}\n"
+            "GPU KV cache size: 1024 tokens\n"
+            "Application startup complete\n",
+            encoding="utf-8",
+        )
+        state_file.write_text(
+            "launcher_state_version=2\n"
+            f"LAST_PID_FILE={pid_file}\n"
+            f"LAST_LOG_FILE={log_file}\n"
+            f"LAST_API_LOCAL=http://127.0.0.1:{self.port}/v1\n"
+            f"LAST_API_LAN=http://127.0.0.1:{self.port}/v1\n"
+            "SERVED_NAME=demo-model\n"
+            f"MODE=fast\nPORT={self.port}\nMAX_NUM_SEQS={max_seqs}\n"
+            "MAX_MODEL_LEN=16384\n"
+            "DISABLE_LOG_STATS=0\n",
+            encoding="utf-8",
+        )
+        return proc, pid_file
+
+
 class UIPrimitiveTests(unittest.TestCase):
     def test_wrap_text_keeps_words_spaces_and_wide_chars(self) -> None:
         self.assertEqual(ui.wrap_text("one two three", 7), ["one two", "three"])
@@ -1108,6 +1293,191 @@ class ConsoleDataTests(unittest.TestCase):
                 self.assertEqual(errors, [])
                 self.assertEqual(manager.refresh(force=True), [])
                 self.assertFalse(old.exists())
+
+
+class BenchmarkRunnerTests(unittest.TestCase):
+    def _fake_environment(self):
+        gpu = data.GpuInfo(
+            0,
+            "RTX 2080 Ti",
+            11264,
+            2048,
+            9216,
+            50,
+            pcie_gen=3,
+            pcie_width=16,
+        )
+        return (
+            mock.patch.object(data, "query_gpus", return_value=[gpu]),
+            mock.patch.object(
+                data,
+                "_benchmark_capture_command",
+                side_effect=lambda args, timeout=4.0: "GPU0\tGPU1\n" if "topo" in args else "",
+            ),
+        )
+
+    def test_benchmark_runner_all_groups_and_report(self) -> None:
+        server = FakeBenchmarkServer().start()
+        gpu_patch, command_patch = self._fake_environment()
+        try:
+            with gpu_patch, command_patch, tempfile.TemporaryDirectory() as tmp:
+                runner = data.BenchmarkRunner(
+                    root=ROOT,
+                    log_dir=Path(tmp),
+                    api_root=f"http://127.0.0.1:{server.port}",
+                    model="demo-model",
+                    model_family="qwen35",
+                    config_snapshot={
+                        "values": {
+                            "MODEL_DIR": "/tmp/demo-model",
+                            "MAX_NUM_SEQS": "2",
+                            "MODE": "fast",
+                            "MAX_MODEL_LEN": "32768",
+                        },
+                        "model_family": "qwen35",
+                        "profile": "demo.env",
+                    },
+                    profile="demo.env",
+                    concurrency=2,
+                    lang="en",
+                )
+                self.assertTrue(runner.start("all"))
+                self.assertTrue(runner.wait(20))
+                snapshot = runner.snapshot()
+                self.assertFalse(snapshot["running"])
+                self.assertTrue(snapshot["done"])
+                self.assertFalse(snapshot["cancelled"])
+                self.assertEqual(snapshot["error"], "")
+                rows = {row["key"]: row for row in snapshot["rows"]}
+                for key in data.BENCHMARK_ROW_KEYS:
+                    self.assertEqual(rows[key]["status"], "ok", key)
+                    self.assertGreater(rows[key]["prefill_tok_s"], 0, key)
+                    self.assertGreater(rows[key]["decode_tok_s"], 0, key)
+                self.assertEqual(len(rows["std_4k"]["runs"]), 3)
+                self.assertTrue(rows["std_4k"]["verified"])
+                self.assertEqual(rows["std_4k"]["requested_prompt_tokens"], 4096)
+                self.assertEqual(rows["std_4k"]["requested_completion_tokens"], 128)
+                self.assertEqual(rows["std_32k"]["requested_prompt_tokens"], 32768)
+                concurrent = rows["concurrent_4k"]
+                self.assertEqual(concurrent["concurrency"], 2)
+                self.assertEqual(concurrent["total_prompt_tokens"], 8192)
+                self.assertAlmostEqual(
+                    concurrent["decode_aggregate_tok_s"],
+                    concurrent["decode_tok_s"] * 2,
+                    places=5,
+                )
+                for key in data.BENCHMARK_REAL_TASKS:
+                    self.assertEqual(rows[key]["completion_tokens"], 96)
+                    self.assertLessEqual(rows[key]["prompt_tokens"], 2048)
+                    self.assertGreater(rows[key]["prompt_tokens"], 1000)
+                    self.assertIn("ended early", rows[key]["note"])
+                self.assertIn("4Kpp/4Ktg", snapshot["rows"][2]["label"])
+                temperatures = [
+                    req["payload"].get("temperature")
+                    for req in server.requests
+                    if req["path"].endswith("/completions")
+                ]
+                self.assertTrue(temperatures)
+                self.assertTrue(all(value == 0.0 for value in temperatures))
+                completions = [
+                    req
+                    for req in server.requests
+                    if req["path"].endswith("/completions")
+                    and not req["path"].endswith("/chat/completions")
+                ]
+                self.assertTrue(completions)
+                self.assertTrue(all(req["payload"].get("ignore_eos") is True for req in completions))
+                prompt_lists = [
+                    len(req["payload"]["prompt"])
+                    for req in completions
+                    if isinstance(req["payload"].get("prompt"), list)
+                ]
+                self.assertEqual(prompt_lists.count(32768), 1)
+                self.assertGreaterEqual(prompt_lists.count(4096), 6)
+                chats = [
+                    req
+                    for req in server.requests
+                    if req["path"].endswith("/chat/completions")
+                ]
+                self.assertEqual(len(chats), 4)
+                for req in chats:
+                    self.assertEqual(req["payload"]["temperature"], 0.0)
+                    self.assertEqual(req["payload"]["max_tokens"], 2048)
+                    self.assertEqual(
+                        req["payload"]["chat_template_kwargs"],
+                        {"enable_thinking": False},
+                    )
+                    content = req["payload"]["messages"][-1]["content"]
+                    self.assertGreater(len(content), 1000)
+                    self.assertLess(len(content), 9000)
+
+                report = data.build_benchmark_report(snapshot)
+                for needle in (
+                    "Overall benchmark report",
+                    "System hardware environment",
+                    "CPU:",
+                    "Memory:",
+                    "GPU devices",
+                    "PCIe link:",
+                    "Gen3",
+                    "15.75 GB/s",
+                    "GPU interconnect topology",
+                    "Runtime and model parameters",
+                    "Test time",
+                    "Temperature: 0",
+                    "Concurrent 2-stream 4Kpp/4Ktg",
+                    "Scientific computing",
+                    "Overall assessment",
+                    "Completed 7/7 benchmark rows",
+                    "Protocol notes",
+                ):
+                    self.assertIn(needle, report)
+        finally:
+            server.stop()
+
+    def test_benchmark_runner_muse_uses_low_reasoning(self) -> None:
+        server = FakeBenchmarkServer().start()
+        gpu_patch, command_patch = self._fake_environment()
+        try:
+            with gpu_patch, command_patch, tempfile.TemporaryDirectory() as tmp:
+                runner = data.BenchmarkRunner(
+                    root=ROOT,
+                    log_dir=Path(tmp),
+                    api_root=f"http://127.0.0.1:{server.port}",
+                    model="Muse-Glimmer-1.5-30B",
+                    model_family="muse_glimmer",
+                    config_snapshot={
+                        "values": {"MODEL_DIR": "/tmp/Muse-Glimmer-1.5-30B"},
+                        "model_family": "muse_glimmer",
+                    },
+                    concurrency=2,
+                    lang="en",
+                )
+                self.assertEqual(runner.thinking, "low")
+                self.assertTrue(runner.start("real"))
+                self.assertTrue(runner.wait(15))
+                snapshot = runner.snapshot()
+                self.assertTrue(snapshot["done"])
+                self.assertEqual(snapshot["error"], "")
+                rows = {row["key"]: row for row in snapshot["rows"]}
+                for key in data.BENCHMARK_REAL_TASKS:
+                    self.assertEqual(rows[key]["status"], "ok", key)
+                    self.assertEqual(rows[key]["thinking"], "low")
+                chats = [
+                    req
+                    for req in server.requests
+                    if req["path"].endswith("/chat/completions")
+                ]
+                self.assertEqual(len(chats), 4)
+                for req in chats:
+                    payload = req["payload"]
+                    self.assertEqual(payload.get("reasoning_effort"), "low")
+                    self.assertNotIn("chat_template_kwargs", payload)
+                    self.assertEqual(payload["temperature"], 0.0)
+                report = data.build_benchmark_report(snapshot)
+                self.assertIn("thinking low (minimum)", report)
+        finally:
+            server.stop()
 
 
 class ConsoleAppTests(unittest.TestCase):
@@ -3142,6 +3512,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_key(ui.KeyEvent("down"))
             app.handle_key(ui.KeyEvent("down"))
             app.handle_key(ui.KeyEvent("down"))
+            app.handle_key(ui.KeyEvent("down"))
             self.assertEqual(app.page, "system")
             self.assertEqual(app.focus_pane, "nav")
             app.handle_key(ui.KeyEvent("right"))
@@ -3163,8 +3534,13 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.page, "system")
             self.assertEqual(app.current_system_category(), "update")
             self.assertEqual(app.focus_pane, "content")
-            app.handle_text("8")
+            app.handle_text("9")
             self.assertEqual(app.page, "system")
+            app.handle_text("8")
+            self.assertEqual(app.page, "benchmark")
+            benchmark_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Throughput benchmark", benchmark_text)
+            self.assertIn("temperature 0", benchmark_text)
             app.switch_page("cache")
             self.assertEqual(app.page, "system")
             self.assertEqual(app.current_system_category(), "cache")
@@ -3207,7 +3583,7 @@ class ConsoleAppTests(unittest.TestCase):
             )
             self.assertEqual(app.system_info_scroll, max_scroll)
             tail = "\n".join(app.snapshot_lines(160, 40, "none"))
-            self.assertIn("10. Files, safety & troubleshooting", tail)
+            self.assertIn("11. Files, safety & troubleshooting", tail)
             app.handle_key(ui.KeyEvent("up"))
             self.assertEqual(app.system_info_scroll, max(0, max_scroll - 1))
             app.handle_key(ui.KeyEvent("home"))
@@ -3995,6 +4371,151 @@ class ConsoleAppTests(unittest.TestCase):
                     os.close(master)
                 except OSError:
                     pass
+
+
+    def test_benchmark_workspace_runs_all_and_results_modal(self) -> None:
+        server = FakeBenchmarkServer().start()
+        proc = None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                log_dir = tmp_path / "logs"
+                log_dir.mkdir()
+                state_file = log_dir / "start-manager.state"
+                proc, _pid_file = server.install_route(log_dir, state_file, max_seqs=2)
+                app = lc.ConsoleApp(
+                    root=ROOT,
+                    log_dir=log_dir,
+                    state_file=state_file,
+                    profile_dir=tmp_path / "profiles",
+                    template_dir=tmp_path / "profiles" / "templates",
+                    ui_state_path=tmp_path / "ui.json",
+                    lang="en",
+                    snapshot=True,
+                    page="benchmark",
+                )
+                app.controller.stop()
+                app.controller.poll_once()
+                app.refresh_views_snapshot()
+                self.assertIsNotNone(app.chat_route())
+                self.assertEqual(
+                    app.page_order(),
+                    [
+                        "home",
+                        "models",
+                        "profiles",
+                        "topology",
+                        "settings",
+                        "monitor",
+                        "chat",
+                        "benchmark",
+                        "system",
+                    ],
+                )
+                self.assertEqual(app.benchmark_concurrency_value(), 2)
+                self.assertIn("benchmark", app.page_order())
+                page_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                for needle in (
+                    "Throughput benchmark",
+                    "temperature 0",
+                    "4K/128",
+                    "32K/512",
+                    "4Kpp/4Ktg",
+                    "scientific computing",
+                    "temperature",
+                    "Run all",
+                ):
+                    self.assertIn(needle, page_text)
+
+                app.lang = "zh"
+                zh_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("吞吐性能测试", zh_text)
+                self.assertIn("温度固定为 0", zh_text)
+                self.assertIn("中文武侠小说", zh_text)
+                app.lang = "en"
+
+                app.adjust_benchmark_concurrency(1)
+                self.assertEqual(app.benchmark_concurrency_value(), 3)
+                app.adjust_benchmark_concurrency(-1)
+                self.assertEqual(app.benchmark_concurrency_value(), 2)
+                app.handle_action(("bench_concurrency", 1))
+                self.assertEqual(app.benchmark_concurrency_value(), 3)
+                app.handle_action(("bench_concurrency", -1))
+                self.assertEqual(app.benchmark_concurrency_value(), 2)
+
+                self.assertTrue(app.start_benchmark("all"))
+                self.assertTrue(app.benchmark_manager.is_running)
+                deadline = time.time() + 20
+                while time.time() < deadline:
+                    app.tick(0.016)
+                    if app.modal and app.modal.get("kind") == "benchmark_results":
+                        break
+                    time.sleep(0.02)
+                self.assertIsNotNone(app.modal)
+                self.assertEqual(app.modal.get("kind"), "benchmark_results")
+                chart_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                for needle in (
+                    "Throughput benchmark results",
+                    "4K/128 repeat",
+                    "32K/512 repeat",
+                    "4Kpp/4Ktg × 2 concurrent",
+                    "Scientific computing",
+                    "Code",
+                    "English sci-fi novel",
+                    "Chinese wuxia novel",
+                    "prefill",
+                    "Save an overall text report",
+                ):
+                    self.assertIn(needle, chart_text)
+                snapshot = app.benchmark_snapshot()
+                self.assertIsNotNone(snapshot)
+                assert snapshot is not None
+                self.assertEqual(
+                    sum(1 for row in snapshot["rows"] if row["status"] == "ok"),
+                    7,
+                )
+                for row in snapshot["rows"]:
+                    self.assertIsNotNone(row["decode_tok_s"])
+                    self.assertIsNotNone(row["prefill_tok_s"])
+
+                app.handle_key(ui.KeyEvent("y"))
+                self.assertEqual(app.modal.get("kind"), "message")
+                reports = sorted(log_dir.glob("benchmark-report-*.md"))
+                self.assertEqual(len(reports), 1)
+                report_text = reports[0].read_text(encoding="utf-8")
+                for needle in (
+                    "Overall benchmark report",
+                    "Test time",
+                    "System hardware environment",
+                    "CPU:",
+                    "Memory:",
+                    "GPU devices",
+                    "PCIe link",
+                    "GPU interconnect topology",
+                    "Runtime and model parameters",
+                    "Temperature: 0",
+                    "Overall assessment",
+                    "Scientific computing",
+                    "Protocol notes",
+                ):
+                    self.assertIn(needle, report_text)
+                self.assertEqual(app._benchmark_report_path, str(reports[0]))
+                app.handle_key(ui.KeyEvent("esc"))
+                self.assertIsNone(app.modal)
+                app.focus_pane = "content"
+                app.handle_text("v")
+                self.assertEqual(app.modal.get("kind"), "benchmark_results")
+                app.handle_key(ui.KeyEvent("esc"))
+                self.assertIsNone(app.modal)
+                app.close()
+        finally:
+            if proc is not None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            server.stop()
 
 
 if __name__ == "__main__":

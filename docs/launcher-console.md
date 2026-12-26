@@ -28,7 +28,7 @@ handy for screenshots, smoke checks and documentation. Other CLI options:
 `--ui-state`, `--color auto|always|never`, `--theme` (any of `dark`, `aurora`,
 `mint`, `ember`, `nord`, `tokyo`, `gruvbox`, `rose`, `ocean`, `amber`, `tty`),
 and `--page
-home|models|profiles|topology|settings|monitor|chat|system`. The legacy
+home|models|profiles|topology|settings|monitor|chat|benchmark|system`. The legacy
 `instances`, `cache` and `update` values are still accepted as deep links
 (`cache` opens System → JIT Cache; `update` opens System → Update).
 `dark` is the default theme; `tty` uses the basic 16-color ANSI palette with
@@ -52,8 +52,9 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   request tables, help, update logs and chat message panes. Double-click a model folder
   to use it, a normal folder to enter it, or a route profile to apply it.
 - **Keyboard-only workflow**: every mouse interaction also has a keyboard route.
-  `1`–`8` open the workspace pages (`Home`, `Models`, `Profiles`, `GPU`,
-  `Settings`, `Monitor`, `Chat`, `System`), `8` opens System, and `0` opens
+  `1`–`9` open the workspace pages (`Home`, `Models`, `Profiles`, `GPU`,
+  `Settings`, `Monitor`, `Chat`, `Benchmark`, `System`), `8` opens Benchmark,
+  `9` opens System, and `0` opens
   System → Update; `Tab` /
   `Shift-Tab` switch pages; `L` switches Chinese/English; `F2` cycles all eleven
   color themes (`T` does the same outside the Instances page, where `T`/`P`
@@ -73,7 +74,9 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   clears a field; `Ctrl+J` inserts a newline in chat; bracketed paste and UTF-8
   text (including Chinese) work in every input.
 - **Dialogs**: input, choice, confirm, message, release-notes and launch log
-  dialogs dim the page behind them and support both mouse and keyboard. Message
+  dialogs dim the page behind them and support both mouse and keyboard. Benchmark
+  result charts use `y`/`Enter` to save the text report and `n`/`Esc` to close.
+  Message
   and release-notes buttons can be selected with `←/→`/`Tab` or digits `1`–`9`
   and confirmed with `Enter`; release notes scroll with `↑↓`/`PgUp`/`PgDn` or
   the wheel; launch logs scroll with `↑↓`/`PgUp`/`PgDn`/`Home`/`End`, the
@@ -282,10 +285,56 @@ speculative and timeout settings; `Enter` still opens exact input.
   `QWEN4_*` when present in the state/profile) are passed via `--set` to the
   non-interactive start path.
 
+### Benchmark
+
+The **Benchmark** workspace sits between Chat and System and opens with `8`.
+It runs
+throughput measurements against the active service's OpenAI-compatible
+endpoint. Every request uses `temperature=0`. Start a service first; without an
+active endpoint the page explains how to start one from Home. Measurements run
+in a background thread, so switching pages does not stop the run, and each
+finished test is logged immediately in the Progress & results card.
+
+1. **Standard single-session repeat** (`/v1/completions`, repeated
+   `1 2 3 4` sequence with unique prefixes): 4K/128 runs one warm-up plus three
+   measured samples and reports their median; 32K/512 reports one run after
+   warm-up. This matches the repository profile benchmark protocol.
+2. **Concurrent common-repeat decode**: 4Kpp/4Ktg per stream with the same
+   repeated sequence. The stream count is adjustable with `+`/`-` (default:
+   `MAX_NUM_SEQS` when greater than 1, otherwise 2; range 2–16). Prefill is total
+   input throughput until the last stream receives its first token; decode uses
+   the shared decode window, with the chart bar showing the average per stream
+   and the small annotation showing the aggregate.
+3. **Real tasks**: chat completions for scientific computing, code, English
+   science-fiction novel and Chinese wuxia novel. Prompts are built from
+   realistic task context up to ~2K input tokens, output is capped at 2K tokens
+   and may stop early on EOS. Non-Muse models request
+   `chat_template_kwargs.enable_thinking=false`; Muse models (which cannot
+   disable thinking) use the minimum reasoning effort (`reasoning_effort=low`).
+   The probe records actual prompt/completion tokens from the stream usage.
+
+Keys and buttons: `R` or `Enter` runs all tests, `S` runs standard, `C` runs
+concurrent, `W` runs real tasks, `+`/`-` adjust the concurrent stream count,
+`X` cancels the active run and `V` reopens the last chart. `Esc`/`←` returns to
+sidebar navigation. A failed row is recorded with its error and does not stop
+the remaining groups.
+
+When the run completes, the bar-chart dialog appears top-to-bottom: each bar
+represents decode speed (`tok/s`), with prefill annotated in dim text below the
+bar. The dialog asks whether to save an overall text report:
+`[ Save text report ]` (or `y`) writes
+`<log-dir>/benchmark-report-YYYYMMDD-HHMMSS.md` containing CPU, memory, GPU
+devices, PCIe generation/width and theoretical one-way bandwidth, the
+`nvidia-smi topo -m` interconnect matrix and NVLink status, project/runtime
+versions, model/profile/runtime parameters, start/finish time and duration, the
+full result table (including individual 4K/128 samples) and an overall
+assessment with protocol notes; `[ Close ]` (or `n`/`Esc`) closes without
+writing a file.
+
 ### System (Runtime & paths, Appearance & UI, Update, JIT cache, Help, About)
 
 Environment and maintenance tasks live in their own **System** workspace
-(`8`, or `0` to jump straight to Update), separate from model-service Settings.
+(`9`, or `0` to jump straight to Update), separate from model-service Settings.
 It has six panels with the same category-focus navigation as Settings:
 
 - **Runtime & paths**: console/launcher runtime paths and tool directories.
@@ -346,9 +395,10 @@ It has six panels with the same category-focus navigation as Settings:
   managed cache roots. Successful launches bind the launched configuration
   automatically (see “Cache bound to last launched configuration”).
 - **Help**: the complete in-console launcher operations guide, organized into
-  ten sections covering the overview, navigation and global keys, service
-  lifecycle, models/profiles/GPU, Settings, Monitor, Chat, the System
-  workspace, instances/CLI, and files/safety/troubleshooting. Scroll with
+  eleven sections covering the overview, navigation and global keys, service
+  lifecycle, models/profiles/GPU, Settings, Monitor, Chat, the Benchmark
+  workspace, the System workspace, instances/CLI, and
+  files/safety/troubleshooting. Scroll with
   `↑↓`, `PgUp`/`PgDn`, `Home`/`End`, the mouse wheel or the draggable
   scrollbar; `←`/`Esc` returns to the category list. `?` or `F1` still opens
   the compact quick-help overlay from any page.
@@ -457,7 +507,7 @@ the details page for the active instance.
 - The sidebar bottom lists instances with running/stopped dots, port, GPUs and
   model; clicking a row switches the active instance without leaving the
   current page, `+` creates a new one, and `F3`/`F4` cycle instances globally.
-  Update and JIT Cache both live in the System workspace (`8`, or `0` for
+  Update and JIT Cache both live in the System workspace (`9`, or `0` for
   Update).
 - Each instance owns its state/log directory under
   `<log-dir>/instances/<id>/` and persists its metadata in
@@ -529,7 +579,9 @@ with Show all, cross-family profile switching that clears stale model-specific
 keys, scrollable launch logs with keyboard/wheel and draggable scrollbar
 support, launch cancellation with process-group cleanup, editable System paths
 with restart persistence, System → Appearance & UI preferences, System → Help and
-About pages with scrolling, single prefix-cache
+About pages with scrolling, benchmark engine/report tests for all three groups
+(temperature 0, thinking-off/Muse-low, concurrent average-per-stream chart)
+and the Benchmark workspace results dialog, single prefix-cache
 toggle migration,
 keyboard-only flows (including block folding, message dialog navigation and
 instance switching), live monitor + concurrent chat

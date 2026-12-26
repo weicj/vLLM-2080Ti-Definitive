@@ -264,6 +264,18 @@ class ConsoleApp(RenderMixin):
         self.system_info_scroll = 0
         self._system_info_total = 0
         self._system_info_visible = 1
+        self.benchmark_manager: data.BenchmarkRunner | None = None
+        self.benchmark_scope = "all"
+        self._benchmark_handled = True
+        self._benchmark_pending_result: dict[str, Any] | None = None
+        self._benchmark_report_path = ""
+        self.benchmark_concurrency = max(
+            data.BENCHMARK_CONCURRENCY_MIN,
+            min(
+                data.BENCHMARK_CONCURRENCY_MAX,
+                max(2, self.config.get_int("MAX_NUM_SEQS", 1)),
+            ),
+        )
         self.system_cat = self.system_categories().index("paths")
         self.focus_pane = "content"
         self.fullscreen = False
@@ -308,6 +320,7 @@ class ConsoleApp(RenderMixin):
             "settings",
             "monitor",
             "chat",
+            "benchmark",
             "system",
         ]
 
@@ -3953,6 +3966,12 @@ class ConsoleApp(RenderMixin):
             else:
                 self.modal = None
             return
+        if kind == "benchmark_results":
+            if modal.get("buttons"):
+                self._modal_button(int(modal.get("selected", 0)))
+            else:
+                self.modal = None
+            return
         if kind == "launch":
             snapshot = self.launch_snapshot()
             if snapshot.get("done"):
@@ -3961,7 +3980,7 @@ class ConsoleApp(RenderMixin):
 
     def _modal_button(self, index: int) -> None:
         modal = self.modal
-        if not modal or modal.get("kind") not in {"message", "notes"}:
+        if not modal or modal.get("kind") not in {"message", "notes", "benchmark_results"}:
             return
         buttons = modal.get("buttons", [])
         if not (0 <= index < len(buttons)):
@@ -4076,6 +4095,25 @@ class ConsoleApp(RenderMixin):
             selected = int(modal.get("selected", 0))
             if key == "esc":
                 self.close_modal()
+            elif key == "enter":
+                self.modal_confirm()
+            elif key in {"left", "up", "backtab"} and buttons:
+                modal["selected"] = (selected - 1) % len(buttons)
+            elif key in {"right", "down", "tab"} and buttons:
+                modal["selected"] = (selected + 1) % len(buttons)
+            elif key == "home" and buttons:
+                modal["selected"] = 0
+            elif key == "end" and buttons:
+                modal["selected"] = len(buttons) - 1
+            return
+        if kind == "benchmark_results":
+            buttons = modal.get("buttons", [])
+            selected = int(modal.get("selected", 0))
+            if key in {"esc", "n", "N"}:
+                self.close_modal()
+            elif key in {"y", "Y"} and buttons:
+                modal["selected"] = 0
+                self._modal_button(0)
             elif key == "enter":
                 self.modal_confirm()
             elif key in {"left", "up", "backtab"} and buttons:
@@ -4231,6 +4269,8 @@ class ConsoleApp(RenderMixin):
                     routed = False
             elif self.page == "chat":
                 routed = self._handle_chat_shortcut_char(ch)
+            elif self.page == "benchmark":
+                routed = self._handle_benchmark_char(ch)
             elif self.page == "monitor":
                 routed = self._handle_monitor_char(ch)
             elif self.page == "instances":
@@ -4591,6 +4631,12 @@ class ConsoleApp(RenderMixin):
                 return
             if key == "esc":
                 return
+            return
+        if self.page == "benchmark":
+            if key == "enter":
+                self.start_benchmark("all")
+            elif key in {"left", "esc"}:
+                self.focus_pane = "nav"
             return
         if self.page == "chat":
             if self._chat_key(event):
@@ -5455,6 +5501,31 @@ class ConsoleApp(RenderMixin):
         if name == "update_rebuild":
             self.open_update_confirm(build=True)
             return
+        if name == "bench_run_all":
+            self.start_benchmark("all")
+            return
+        if name == "bench_run_standard":
+            self.start_benchmark("standard")
+            return
+        if name == "bench_run_concurrent":
+            self.start_benchmark("concurrent")
+            return
+        if name == "bench_run_real":
+            self.start_benchmark("real")
+            return
+        if name == "bench_cancel":
+            self.cancel_benchmark()
+            return
+        if name == "bench_show_results":
+            self.open_benchmark_results_modal()
+            return
+        if name == "bench_concurrency":
+            if arguments:
+                try:
+                    self.adjust_benchmark_concurrency(int(arguments[0]))
+                except (TypeError, ValueError):
+                    pass
+            return
         if name == "monitor_route":
             if arguments:
                 name_value = str(arguments[0])
@@ -5572,6 +5643,217 @@ class ConsoleApp(RenderMixin):
 
     # -- animation/tick -------------------------------------------------------
 
+    # -- benchmark workspace --------------------------------------------------
+
+    def benchmark_snapshot(self) -> dict[str, Any] | None:
+        manager = self.benchmark_manager
+        if manager is None:
+            return None
+        try:
+            return manager.snapshot()
+        except Exception:  # noqa: BLE001 - keep UI alive
+            return None
+
+    def benchmark_concurrency_value(self) -> int:
+        value = int(getattr(self, "benchmark_concurrency", 2) or 2)
+        return max(
+            data.BENCHMARK_CONCURRENCY_MIN,
+            min(data.BENCHMARK_CONCURRENCY_MAX, value),
+        )
+
+    def adjust_benchmark_concurrency(self, delta: int) -> None:
+        if self.benchmark_manager is not None and self.benchmark_manager.is_running:
+            self.toast(self.tr("benchmark_busy"), "warn")
+            return
+        value = self.benchmark_concurrency_value() + int(delta)
+        value = max(
+            data.BENCHMARK_CONCURRENCY_MIN,
+            min(data.BENCHMARK_CONCURRENCY_MAX, value),
+        )
+        if value == self.benchmark_concurrency_value():
+            return
+        self.benchmark_concurrency = value
+        self.toast(f"{self.tr('benchmark_concurrency_label')}: {value}", "info", ttl=2.2)
+
+    def benchmark_route(self) -> Any | None:
+        route = self.chat_route()
+        if route is None:
+            route = self.active_route()
+        if route is None:
+            return None
+        if not (getattr(route, "port", None) or getattr(route, "api_root", None)):
+            return None
+        return route
+
+    def start_benchmark(self, scope: str = "all") -> bool:
+        if self.benchmark_manager is not None and self.benchmark_manager.is_running:
+            self.toast(self.tr("benchmark_busy"), "warn")
+            return False
+        route = self.benchmark_route()
+        if route is None:
+            self.toast(self.tr("benchmark_progress_no_service"), "warn", ttl=4.0)
+            return False
+        config_snapshot = self.config.snapshot()
+        port = getattr(route, "port", None)
+        api_root = getattr(route, "api_root", None)
+        if not api_root:
+            api_root = f"http://127.0.0.1:{port or self.config.get('PORT', '8000')}"
+        family = str(
+            config_snapshot.get("model_family")
+            or self.config.effective_family()
+            or ""
+        )
+        runner = data.BenchmarkRunner(
+            root=self.root,
+            log_dir=self.log_dir,
+            api_root=api_root,
+            model=self.chat_service_model(route),
+            model_family=family,
+            config_snapshot=config_snapshot,
+            profile=str(config_snapshot.get("profile") or self.config.profile or ""),
+            lang=self.lang,
+            concurrency=self.benchmark_concurrency_value(),
+        )
+        self.benchmark_manager = runner
+        self.benchmark_scope = scope
+        self._benchmark_handled = False
+        self._benchmark_report_path = ""
+        self.focus_pane = "content"
+        started = runner.start(scope)
+        if not started:
+            self.toast(self.tr("benchmark_busy"), "warn")
+            return False
+        return True
+
+    def cancel_benchmark(self) -> None:
+        manager = self.benchmark_manager
+        if manager is None or not manager.is_running:
+            return
+        manager.cancel()
+        self.toast(self.tr("benchmark_progress_cancelling"), "warn", ttl=2.4)
+
+    def _open_benchmark_report_message(self, path: Path, report: str) -> None:
+        self.open_message_modal(
+            self.tr("benchmark_report_saved_title"),
+            [
+                self.tr("benchmark_report_saved_path", path=str(path)),
+                self.tr("benchmark_report_saved_lines", count=len(report.splitlines())),
+            ],
+            [(self.tr("close"), None)],
+        )
+
+    def save_benchmark_report(
+        self,
+        snapshot: dict[str, Any] | None = None,
+        *,
+        path: Path | None = None,
+    ) -> Path | None:
+        snap = snapshot or self.benchmark_snapshot()
+        if not snap:
+            self.toast(self.tr("benchmark_progress_idle"), "warn")
+            return None
+        report = data.build_benchmark_report(snap)
+        target = path or (
+            self.log_dir
+            / f"benchmark-report-{time.strftime('%Y%m%d-%H%M%S', time.localtime())}.md"
+        )
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(report, encoding="utf-8")
+        except OSError as exc:
+            self.open_message_modal(
+                self.tr("benchmark_report_failed_title"),
+                [self.tr("benchmark_report_failed", error=str(exc))],
+                [(self.tr("close"), None)],
+            )
+            return None
+        self._benchmark_report_path = str(target)
+        self.toast(self.tr("benchmark_report_saved_title"), "ok", ttl=3.6)
+        self.open_message_modal(
+            self.tr("benchmark_report_saved_title"),
+            [
+                self.tr("benchmark_report_saved_path", path=str(target)),
+                self.tr("benchmark_report_saved_lines", count=len(report.splitlines())),
+            ],
+            [(self.tr("close"), None)],
+        )
+        return target
+
+    def open_benchmark_results_modal(self, snapshot: dict[str, Any] | None = None) -> None:
+        snap = snapshot or self.benchmark_snapshot()
+        if not snap:
+            self.toast(self.tr("benchmark_progress_idle"), "warn")
+            return
+        if snap.get("running"):
+            self.toast(self.tr("benchmark_progress_waiting"), "info")
+            return
+        rows = list(snap.get("rows") or [])
+        if not any(row.get("status") in {"ok", "failed", "cancelled"} for row in rows):
+            self.toast(self.tr("benchmark_progress_idle"), "warn")
+            return
+        def save_callback(snapshot_value: dict[str, Any] = snap) -> None:
+            self.save_benchmark_report(snapshot_value)
+        self.modal = {
+            "kind": "benchmark_results",
+            "snapshot": snap,
+            "selected": 0,
+            "buttons": [
+                (self.tr("benchmark_report_save"), save_callback),
+                (self.tr("benchmark_report_close"), None),
+            ],
+        }
+
+    def _handle_benchmark_done(self, snapshot: dict[str, Any]) -> None:
+        if snapshot.get("cancelled"):
+            self.toast(self.tr("benchmark_cancelled_toast"), "warn", ttl=4.0)
+            return
+        started = float(snapshot.get("started") or 0.0)
+        finished = float(snapshot.get("finished") or 0.0)
+        duration = max(0.0, finished - started) if started and finished else 0.0
+        if snapshot.get("error"):
+            self.toast(
+                self.tr("benchmark_error_toast", error=str(snapshot.get("error"))[:100]),
+                "danger",
+                ttl=5.0,
+            )
+        else:
+            self.toast(
+                self.tr(
+                    "benchmark_done_toast",
+                    duration=data.format_benchmark_duration(duration),
+                ),
+                "ok",
+                ttl=4.0,
+            )
+        self.open_benchmark_results_modal(snapshot)
+
+    def _handle_benchmark_char(self, ch: str) -> bool:
+        if ch in {"r", "R"}:
+            self.start_benchmark("all")
+            return True
+        if ch in {"s", "S"}:
+            self.start_benchmark("standard")
+            return True
+        if ch in {"c", "C"}:
+            self.start_benchmark("concurrent")
+            return True
+        if ch in {"w", "W"}:
+            self.start_benchmark("real")
+            return True
+        if ch in {"x", "X"}:
+            self.cancel_benchmark()
+            return True
+        if ch in {"v", "V"}:
+            self.open_benchmark_results_modal()
+            return True
+        if ch in {"+", "="}:
+            self.adjust_benchmark_concurrency(1)
+            return True
+        if ch in {"-", "_"}:
+            self.adjust_benchmark_concurrency(-1)
+            return True
+        return False
+
     def tick(self, dt: float) -> None:
         self.t += dt
         self.spinner = ui.spinner_frame(self.t, self.glyphs)
@@ -5635,6 +5917,24 @@ class ConsoleApp(RenderMixin):
             pending = self._update_prompt_pending
             self._update_prompt_pending = None
             self.open_update_notes(pending)
+        # Benchmark completion
+        if self.benchmark_manager is not None:
+            bench_snapshot = self.benchmark_snapshot()
+            if (
+                bench_snapshot is not None
+                and not bench_snapshot.get("running")
+                and bench_snapshot.get("done")
+                and not self._benchmark_handled
+            ):
+                self._benchmark_handled = True
+                if self.modal is None:
+                    self._handle_benchmark_done(bench_snapshot)
+                else:
+                    self._benchmark_pending_result = bench_snapshot
+        if self._benchmark_pending_result is not None and self.modal is None:
+            pending_bench = self._benchmark_pending_result
+            self._benchmark_pending_result = None
+            self._handle_benchmark_done(pending_bench)
         # Clamp selection states
         self.home_focus = max(0, min(len(self.home_action_ids()) - 1, self.home_focus))
         self._clamp_settings()
@@ -5707,6 +6007,8 @@ class ConsoleApp(RenderMixin):
         return 0
 
     def close(self) -> None:
+        if self.benchmark_manager is not None and self.benchmark_manager.is_running:
+            self.benchmark_manager.cancel()
         self._controller_started = False
         self.controller.stop()
 
@@ -5733,7 +6035,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--page",
         default="home",
-        choices=("home", "models", "profiles", "topology", "settings", "monitor", "chat", "system", "instances", "cache", "update"),
+        choices=("home", "models", "profiles", "topology", "settings", "monitor", "chat", "benchmark", "system", "instances", "cache", "update"),
     )
     parser.add_argument("--fps", type=float, default=15.0)
     parser.add_argument("--snapshot", action="store_true", help="Render one frame and exit")
