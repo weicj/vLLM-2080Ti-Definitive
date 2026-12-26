@@ -353,7 +353,9 @@ fallback used by the standalone monitor) and adds mouse interaction:
   is unavailable the table explains that per-request stats need that endpoint.
 - **GPU activity**: per-GPU utilization and VRAM bars, power/limit,
   temperature, SM clock, fan/PCIe when reported, and short utilization/power
-  sparklines sampled from `nvidia-smi` while the monitor is visible.
+  sparklines sampled from `nvidia-smi`. Sampling runs in a background thread
+  about every 1.5 s only while the GPU panel is visible and the monitor is not
+  frozen, so it never blocks input or rendering.
 - `←`/`→` switch routes, `Space`/`F` freezes/resumes, `R` refreshes, mouse
   clicks and wheel work. `↑↓`/`PgUp`/`PgDn`, wheel and the draggable scrollbar
   scroll recent requests; `C` opens Chat. Freeze keeps the last snapshot on

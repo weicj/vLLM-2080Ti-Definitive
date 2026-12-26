@@ -2520,8 +2520,10 @@ class RenderMixin:
         body_y = y + top_h + 1
         body_h = h - top_h - 1
         if body_h < 4:
+            self._set_monitor_gpu_visible(False)
             return
         if route is None:
+            self._set_monitor_gpu_visible(False)
             self._card(cv, x, body_y, w, body_h, title=t("monitor_title"), bg=theme.panel, border=theme.edge)
             cx, cy, cw, ch = cv.content_rect(x, body_y, w, body_h)
             if cw >= 8 and ch >= 2:
@@ -2535,16 +2537,20 @@ class RenderMixin:
             gpu_w = max(28, min(40, (w * 30) // 100))
             req_w = w - gpu_w - 1
             if req_w < 48:
+                self._set_monitor_gpu_visible(False)
                 self._draw_monitor_requests(cv, x, body_y, w, body_h, route)
             else:
+                self._set_monitor_gpu_visible(True)
                 self._draw_monitor_requests(cv, x, body_y, req_w, body_h, route)
                 self._draw_monitor_gpu(cv, x + req_w + 1, body_y, gpu_w, body_h, route)
         elif w >= 64 and body_h >= 13:
+            self._set_monitor_gpu_visible(True)
             gpu_h = min(10, max(6, body_h // 3))
             req_h = body_h - gpu_h - 1
             self._draw_monitor_requests(cv, x, body_y, w, req_h, route)
             self._draw_monitor_gpu(cv, x, body_y + req_h + 1, w, gpu_h, route)
         else:
+            self._set_monitor_gpu_visible(False)
             self._draw_monitor_requests(cv, x, body_y, w, body_h, route)
 
     def _draw_monitor_summary(self, cv: ui.Canvas, ix: int, iy: int, iw: int, ih: int, route: Any) -> None:
@@ -2840,7 +2846,7 @@ class RenderMixin:
     def _draw_monitor_gpu(self, cv: ui.Canvas, x: int, y: int, w: int, h: int, route: Any) -> None:
         theme = self.theme
         t = self.tr
-        gpus = list(self.gpus)
+        gpus, gpu_histories = self.gpu_snapshot()
         subtitle = t("monitor_gpu_devices", count=len(gpus)) if gpus else ""
         powers = [gpu.power_watts for gpu in gpus if gpu.power_watts is not None]
         if powers:
@@ -2908,9 +2914,9 @@ class RenderMixin:
                 if not bits:
                     bits.append(f"{t('monitor_gpu_power')} -")
                 cv.put_text(ix, gy + 2, ui.clip_text(" · ".join(bits), iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=iw)
-            history = self.gpu_history.get(gpu.index, {})
-            util_hist = list(history.get("util", [])) or [float(util)]
-            power_hist = list(history.get("power", [])) or [float(gpu.power_watts or 0.0)]
+            history = gpu_histories.get(gpu.index, {})
+            util_hist = history.get("util", []) or [float(util)]
+            power_hist = history.get("power", []) or [float(gpu.power_watts or 0.0)]
             spark_row = 3
             if spark_row < line_count:
                 label_w = 4

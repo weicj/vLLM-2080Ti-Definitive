@@ -1893,6 +1893,35 @@ class ConsoleAppTests(unittest.TestCase):
                 proc.wait()
             server.stop()
 
+    def test_gpu_activity_sampling_does_not_block_ui_tick(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="monitor")
+            calls: list[int] = []
+
+            def slow_query():
+                calls.append(threading.get_ident())
+                time.sleep(0.3)
+                return [data.GpuInfo(0, "Slow GPU", 11264, 1024, 10240, 77)]
+
+            main_ident = threading.get_ident()
+            with mock.patch.object(lc.data, "query_gpus", side_effect=slow_query):
+                started = time.monotonic()
+                app.tick(0.02)
+                elapsed = time.monotonic() - started
+                self.assertLess(elapsed, 0.15)
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    gpus, _histories = app.gpu_snapshot()
+                    if gpus and gpus[0].name == "Slow GPU":
+                        break
+                    time.sleep(0.02)
+                gpus, _histories = app.gpu_snapshot()
+                self.assertEqual(gpus[0].name, "Slow GPU")
+                self.assertTrue(calls)
+                self.assertNotIn(main_ident, calls)
+            app.close()
+
     def test_fake_launch_flow_success_failure_and_stop_modal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
