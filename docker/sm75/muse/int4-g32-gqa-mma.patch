@@ -1,0 +1,91 @@
+--- a/vllm/v1/attention/backends/triton_attn.py
++++ b/vllm/v1/attention/backends/triton_attn.py
+@@ -96,6 +96,7 @@
+     rswa_prefix_lens: torch.Tensor | None = None
+     rswa_window: int | None = None
+     staged_int4_prefill: "Int4FlashInferPrefill | None" = None
++    int4_mma_scratch: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
+ 
+ 
+ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMetadata]):
+@@ -236,6 +237,21 @@
+             dtype=torch.float32,
+             device=device,
+         )
++        self.int4_mma_scratch = None
++        num_q_per_kv = self.num_heads_q // self.num_heads_kv
++        if (
++            kv_cache_spec.kv_quant_mode == KVQuantMode.INT4_GROUP32
++            and current_platform.is_device_capability(75)
++            and self.headdim == 128
++            and 1 <= num_q_per_kv <= 16
++            and max_query_len_3d <= 8
++            and max_query_len_3d * num_q_per_kv <= 128
++        ):
++            from vllm.v1.attention.ops.int4_g32_gqa_mma import alloc_scratch
++
++            self.int4_mma_scratch = alloc_scratch(
++                max_num_tokens_3d, self.num_heads_q, device
++            )
+         self.rswa_window = model_config.rswa_window
+         # R-SWA restages prefix lengths in build(), which the no-op
+         # update_draft_decode_metadata() does not refresh.
+@@ -345,6 +361,18 @@
+                     )
+                 if self.staged_int4_prefill.plan(common_attn_metadata):
+                     attn_metadata.staged_int4_prefill = self.staged_int4_prefill
++
++        if (
++            self.int4_mma_scratch is not None
++            and common_attn_metadata.causal is True
++            and attn_metadata.mm_prefix_range_tensor is None
++            and attn_metadata.rswa_prefix_lens is None
++            and max_query_len <= 8
++            and max_query_len * (self.num_heads_q // self.num_heads_kv) <= 128
++            and num_actual_tokens <= self.int4_mma_scratch[0].shape[0]
++            and num_reqs <= self.seq_threshold_3D
++        ):
++            attn_metadata.int4_mma_scratch = self.int4_mma_scratch
+ 
+         return attn_metadata
+ 
+@@ -800,6 +828,39 @@
+             )
+             return output
+ 
++        mma_scratch = attn_metadata.int4_mma_scratch
++        if (
++            mma_scratch is not None
++            and self._kv_quant_mode == KVQuantMode.INT4_GROUP32
++            and query.dtype == output.dtype == torch.float16
++            and output_scale is None
++            and self.sliding_window == (-1, -1)
++            and not self.logits_soft_cap
++            and self.alibi_slopes is None
++            and self.sinks is None
++            and self.chunk_lookback == -1
++            and self.head_size == 128
++            and query.stride(-1) == output.stride(-1) == 1
++            and key_cache.stride(-1) == value_cache.stride(-1) == 1
++        ):
++            from vllm.v1.attention.ops.int4_g32_gqa_mma import run_int4_g32_gqa_mma
++
++            logger.info_once(
++                "Muse INT4 KV decode uses SM75 CUDA MMA split-KV.", scope="global"
++            )
++            run_int4_g32_gqa_mma(
++                output[:num_actual_tokens],
++                mma_scratch,
++                query[:num_actual_tokens],
++                key_cache,
++                value_cache,
++                block_table,
++                seqused_k,
++                cu_seqlens_q,
++                self.scale,
++            )
++            return output
++
+         unified_attention(
+             q=query[:num_actual_tokens],
+             k=key_cache,
