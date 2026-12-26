@@ -41,7 +41,7 @@ allowed_key() {
   case "$1" in
     MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
+MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
       ;;
     *)
@@ -56,11 +56,12 @@ errors=0
 expected_profiles=(
   2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env
   2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env
-  2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env
-  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env
-  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only.env
-  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env
-  4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env
+  2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env
+  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env
+  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x750K-text-image.env
+  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x375K-text-image.env
+  2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x170K-text-image.env
+  4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-image.env
   4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
   4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
   4xT10/muse15-30b/int8/tp4/dflash2-fp8kv-1x262K-text-image.env
@@ -248,6 +249,10 @@ while IFS= read -r -d '' file; do
       profile_error "$rel" "$key must be a positive integer"
     fi
   done
+  skip_mm_profiling=$(read_profile_value "$file" SKIP_MM_PROFILING)
+  if [[ -n "$skip_mm_profiling" && ! "$skip_mm_profiling" =~ ^[01]$ ]]; then
+    profile_error "$rel" "SKIP_MM_PROFILING must be 0 or 1"
+  fi
   kv_mib=$(read_profile_value "$file" KV_CACHE_MIB)
   if [[ -n "$kv_mib" && ! "$kv_mib" =~ ^[1-9][0-9]*$ ]]; then
     profile_error "$rel" "KV_CACHE_MIB must be a positive integer when present"
@@ -504,16 +509,21 @@ done < <(find "$PROFILE_DIR" -type f -name '*.env' -print0 | sort -z)
 
 if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
   legacy_aliases=(
-    "2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env"
-    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env"
-    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env"
-    "2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env"
-    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env"
-    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env"
-    "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x750K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x750K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env|2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x750K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x375K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env|2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x170K-text-image.env"
+    "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-image.env"
+    "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-image.env"
     "4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
     "4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
-    "4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env|4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-image.env"
     "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
     "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env|4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
     "4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env|4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env"

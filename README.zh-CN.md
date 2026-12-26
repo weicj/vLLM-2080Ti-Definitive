@@ -49,9 +49,9 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 **v0.3.8 · 2026-12-26 · 2 × / 4 × T10 · 自动 KV**
 
-- **2 × T10 NVFP4** · 纯文本档移除 `KV_CACHE_MIB` 并使用自动 KV 分配：NVFP4 KV 支持 2 × 1M、4 × 512K 和 8 × 256K，FP8 KV 支持 1 × 1M。
-- **4 × T10 NVFP4** · 图文自动 KV 档：TP2 × PP2 支持 4 × 1M 和 8 × 512K；TP4 支持 2 × 1M、4 × 512K 和 8 × 256K。
-- **4 × T10 FP8** · TP2 × PP2 支持 1 × 1M 和 2 × 560K（图文）；TP4 支持 1 × 1M（纯文本）。自动 KV 取代原先固定的 FP8 KV 预算。
+- **2 × T10 NVFP4** · 多模态（`text+image`）档移除 `KV_CACHE_MIB` 并使用自动 KV 分配：NVFP4 KV 支持 1 × 1M、2 × 750K、4 × 375K 和 8 × 170K，FP8 KV 支持 1 × 900K。
+- **4 × T10 NVFP4** · 多模态自动 KV 档：TP2 × PP2 支持 4 × 1M 和 8 × 512K；TP4 支持 2 × 1M、4 × 512K 和 8 × 256K。
+- **4 × T10 FP8** · 多模态档：TP2 × PP2 支持 1 × 1M 和 2 × 560K；TP4 支持 1 × 1M。自动 KV 取代原先固定的 FP8 KV 预算。
 - **INT4 与 INT8** · INT4 保留每卡 2,048/1,792 MiB KV 预算以支持 FlashInfer 暂存 prefill；INT8 Coder393 档沿用 v0.3.7-post3 的验证结果。
 
 <details>
@@ -59,24 +59,25 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 | Hardware | Weights | Target KV | Input | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | NVFP4 | FP8 | text-only | **1 × 1,048,576** | 1 | 1,141 / 190 | 1,128 / 197 | — |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **2 × 1,048,576** | 2 | 1,130 / 190 | 1,111 / 195 | 370 |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **4 × 512,000** | 4 | 1,134 / 190 | 1,098 / 195 | 587 |
-| 2 × T10 | NVFP4 | NVFP4 | text-only | **8 × 256,000** | 8 | 1,063 / 195 | 1,083 / 196 | 800 |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 900,000** | 1 | 1,257 / 174 | 1,251 / 176 | — |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,183 / 172 | 1,261 / 177 | 336 |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,216 / 111 | 1,693 / 111 | — |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,343 / 111 | 1,694 / 110 | 203 |
-| 4 × T10 · TP4 | FP8 (W8A16) | FP8 | text-only | **1 × 1,048,576** | 1 | 1,099 / 154 | 1,231 / 156 | — |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,271 / 196 | 1,353 / 201 | 353 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,238 / 195 | 1,365 / 203 | 575 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,283 / 195 | 1,365 / 202 | 825 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,493 / 163 | 1,715 / 166 | 505 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,462 / 166 | 1,783 / 165 | 724 |
+| 2 × T10 | NVFP4 | NVFP4 | text+image | **1 × 1,048,576** | 1 | 1,109 / 191 | 1,080 / 192 | — |
+| 2 × T10 | NVFP4 | NVFP4 | text+image | **2 × 750,000** | 2 | 1,037 / 193 | 1,002 / 192 | 363 |
+| 2 × T10 | NVFP4 | NVFP4 | text+image | **4 × 375,000** | 4 | 1,024 / 192 | 1,013 / 194 | 582 |
+| 2 × T10 | NVFP4 | NVFP4 | text+image | **8 × 170,000** | 8 | 1,058 / 191 | 1,011 / 191 | 793 |
+| 2 × T10 | NVFP4 | FP8 | text+image | **1 × 900,000** | 1 | 1,092 / 192 | 1,104 / 192 | — |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 900,000** | 1 | 1,254 / 175 | 1,263 / 174 | — |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,204 / 172 | 1,250 / 170 | 317 |
+| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,280 / 109 | 1,700 / 110 | — |
+| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,337 / 110 | 1,672 / 110 | 201 |
+| 4 × T10 · TP4 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,154 / 150 | 1,244 / 155 | — |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,229 / 197 | 1,366 / 197 | 347 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,282 / 198 | 1,354 / 201 | 572 |
+| 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,271 / 194 | 1,353 / 202 | 826 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,439 / 163 | 1,716 / 166 | 503 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,530 / 164 | 1,766 / 166 | 721 |
 
 · **运行时** · 测速使用 Launcher fast 模式和解码 CUDA Graph，版本为 `vllm-2080ti:0.3.8-vllm0.34.0`。NVFP4 使用 Humming W4A16/W4A4，FP8 权重在 SM75 上使用 Marlin W8A16，INT4 使用 Humming W4A8 和融合 RMSNorm。各档的实测版本、调度参数和数据来源见 [Muse 测速记录](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
-· **KV 与输入** · 2 × T10 NVFP4/FP8 KV 档与 4 × T10 FP8 TP4 1 × 1M 为纯文本：激活视觉塔时自动 profiling 在 2 × T10 只留下 0.73 GiB KV，在 FP8 TP4 的 `profile_run` 阶段 OOM。4 × T10 NVFP4 与 FP8 TP2 × PP2 档支持图文输入。INT4 的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
+· **KV 与输入** · v0.3.8 的所有 Muse NVFP4/FP8 档都支持图文输入。Muse 视觉 MLP 在 TP rank 间做张量并行分片；低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。2 × T10 在并发档位间共享 1,048,576 个原生位置，因此单路最高 1 × 1M，多路档位为 2 × 750K、4 × 375K 和 8 × 170K。图像通过 `MM_PROCESSOR_KWARGS` 限制为最多 512 token。自动 KV 分配在 TP2 × PP2 流水线上可能超过其报告的 fit（每级 0.15–0.49 GiB），8 路 profile 还需要为 CUDA Graph 捕获留出额外空间。因此所有 TP2 × PP2 自动 KV profile 使用 `GPU_UTIL=0.92`，其中 8 × 512K 使用 `0.90`；2 × T10 8 × 170K 使用 `0.93`，FP8 TP4 1 × 1M 使用 `0.92`，4 × T10 TP4 NVFP4 档使用 `0.90` 为 DFlash2 Graph 捕获留出余量，其余自动 KV 档使用 `0.94`。INT4 的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
 
 · **投机解码** · 每个档位使用配套的 DFlash2 草稿模型，每步最多 7 个草稿 token，草稿 KV 为 FP16。
 
@@ -305,7 +306,7 @@ Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP �
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env \
+PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
 NON_INTERACTIVE=1 ./launcher.sh
 ```

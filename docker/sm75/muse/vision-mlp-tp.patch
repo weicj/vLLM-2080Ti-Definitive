@@ -1,0 +1,62 @@
+--- a/vllm/model_executor/models/muse_glimmer.py
++++ b/vllm/model_executor/models/muse_glimmer.py
+@@ -446,18 +446,39 @@
+ 
+ class MuseGlimmerVisionMLP(nn.Module):
+     def __init__(
+-        self, hidden_size: int, intermediate_size: int, fp32_output: bool = False
++        self,
++        hidden_size: int,
++        intermediate_size: int,
++        prefix: str = "",
++        use_data_parallel: bool = False,
++        fp32_output: bool = False,
+     ) -> None:
+         super().__init__()
+-        self.c_fc = nn.Linear(hidden_size, intermediate_size, bias=True)
+-        self.c_proj = nn.Linear(
+-            intermediate_size, hidden_size, bias=True,
+-            dtype=torch.float32 if fp32_output else None,
++        # Shard the two large MLP matrices like the vision attention projections.
++        # A plain nn.Linear here replicated ~2.7 GiB of BF16 weights on every TP
++        # rank, which leaves no room for automatic KV sizing on 16 GiB T10s.
++        self.c_fc = ColumnParallelLinear(
++            hidden_size,
++            intermediate_size,
++            bias=True,
++            prefix=f"{prefix}.c_fc",
++            disable_tp=use_data_parallel,
++        )
++        self.c_proj = RowParallelLinear(
++            intermediate_size,
++            hidden_size,
++            bias=True,
++            input_is_parallel=True,
++            prefix=f"{prefix}.c_proj",
++            params_dtype=torch.float32 if fp32_output else None,
++            disable_tp=use_data_parallel,
+         )
+ 
+     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+-        intermediate = F.gelu(self.c_fc(hidden_states))
+-        return self.c_proj(intermediate.to(self.c_proj.weight.dtype))
++        intermediate, _ = self.c_fc(hidden_states)
++        intermediate = F.gelu(intermediate)
++        output, _ = self.c_proj(intermediate.to(self.c_proj.weight.dtype))
++        return output
+ 
+ 
+ class MuseGlimmerVisionBlock(nn.Module):
+@@ -478,7 +499,11 @@
+         )
+         self.ln_2 = nn.LayerNorm(hidden_size)
+         self.mlp = MuseGlimmerVisionMLP(
+-            hidden_size, intermediate_size, fp32_output=fp32_mlp_output
++            hidden_size,
++            intermediate_size,
++            prefix=f"{prefix}.mlp",
++            use_data_parallel=self.attn.use_data_parallel,
++            fp32_output=fp32_mlp_output,
+         )
+ 
+     def forward(

@@ -1006,6 +1006,7 @@ ROUTE_PROFILE_KEYS=(
   SPECULATIVE_DRAFT_SAMPLE_METHOD
   MESSAGE_TYPE
   MM_PROCESSOR_KWARGS
+  SKIP_MM_PROFILING
 )
 
 PROFILE_RESET_KEYS=(
@@ -1038,6 +1039,7 @@ PROFILE_RESET_KEYS=(
   SPECULATIVE_DRAFT_SAMPLE_METHOD
   MESSAGE_TYPE
   MM_PROCESSOR_KWARGS
+  SKIP_MM_PROFILING
 )
 
 # Tracks the optional MODE value installed by the last profile. This lets a
@@ -1393,7 +1395,7 @@ profile_key_is_allowed() {
   case "$1" in
 MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
+SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
       ;;
     *)
@@ -1581,18 +1583,34 @@ resolve_profile_file() {
       renamed="${file%/*}/dflash2-int4kv-2x360K-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image)
-      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-only.env"
+      renamed="${file%/*}/dflash2-fp8kv-1x900K-text-image.env"
       ;;
-    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image|\
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image)
+      renamed="${file%/*}/dflash2-nvfp4kv-1x1M-text-image.env"
+      ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image)
-      renamed="${file%/*}/dflash2-nvfp4kv-2x1M-text-only.env"
+      renamed="${file%/*}/dflash2-nvfp4kv-2x750K-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image)
-      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-only.env"
+      renamed="${file%/*}/dflash2-fp8kv-1x900K-text-image.env"
       ;;
-    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image|\
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image)
+      renamed="${file%/*}/dflash2-nvfp4kv-1x1M-text-image.env"
+      ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image)
-      renamed="${file%/*}/dflash2-nvfp4kv-2x1M-text-only.env"
+      renamed="${file%/*}/dflash2-nvfp4kv-2x750K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only)
+      renamed="${file%/*}/dflash2-fp8kv-1x900K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only)
+      renamed="${file%/*}/dflash2-nvfp4kv-2x750K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only)
+      renamed="${file%/*}/dflash2-nvfp4kv-4x375K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only)
+      renamed="${file%/*}/dflash2-nvfp4kv-8x170K-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/*/dflash7-*)
       renamed="${file%/*}/dflash2-${file##*/dflash7-}"
@@ -1604,7 +1622,7 @@ resolve_profile_file() {
       renamed="${file%/*}/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
       ;;
     */4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image)
-      renamed="${file%/*}/tp4/dflash2-fp8kv-1x1M-text-only.env"
+      renamed="${file%/*}/tp4/dflash2-fp8kv-1x1M-text-image.env"
       ;;
     */4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-1x1M-text-image.env"
@@ -1613,7 +1631,10 @@ resolve_profile_file() {
       renamed="${file%/*}/dflash2-fp8kv-2x560K-text-image.env"
       ;;
     */4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image)
-      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-only.env"
+      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-image.env"
+      ;;
+    */4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only)
+      renamed="${file%/*}/dflash2-fp8kv-1x1M-text-image.env"
       ;;
     */4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image)
       renamed="${file%/*}/tp4/dflash2-nvfp4kv-2x1M-text-image.env"
@@ -3959,6 +3980,9 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" SPECULATIVE_DRAFT_SAMPLE_METHOD "${SPECULATIVE_DRAFT_SAMPLE_METHOD:-}"
   write_profile_entry "$target_file.tmp" MESSAGE_TYPE "${MESSAGE_TYPE:-text-only}"
   write_profile_entry "$target_file.tmp" MM_PROCESSOR_KWARGS "${MM_PROCESSOR_KWARGS:-}"
+  if [[ "$MESSAGE_TYPE" == text+image && "${SKIP_MM_PROFILING:-0}" == 1 ]]; then
+    write_profile_entry "$target_file.tmp" SKIP_MM_PROFILING 1
+  fi
   mv "$target_file.tmp" "$target_file"
 
   PROFILE="$family_dir/user/${safe_name}.env"

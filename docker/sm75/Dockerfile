@@ -203,6 +203,8 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/vision-fp16-range.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /muse/vision-mlp-tp.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/dflash-embedding.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse/dflash2-quantized-residual.patch; \

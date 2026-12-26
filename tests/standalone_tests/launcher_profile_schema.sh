@@ -563,17 +563,23 @@ done
   assert_eq "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse INT4 profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env" \
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env" \
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x750K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env" \
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse NVFP4 FP8 KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env" \
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse NVFP4 KV profile name'
+  PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env" \
+    "$(resolve_profile_file)" 'Superseded Muse text-only profile name'
+  PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env
+  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x170K-text-image.env" \
+    "$(resolve_profile_file)" 'Superseded Muse 8-stream text-only profile name'
 )
 
 (
@@ -610,7 +616,7 @@ done
   assert_eq 2 "$MAX_NUM_SEQS" "Muse pipeline dual-stream concurrency"
   assert_eq "" "${KV_CACHE_MIB:-}" "Muse pipeline uses automatic KV memory"
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env"
+  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-image.env"
   assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
   assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "Muse pipeline partition does not carry over"
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
@@ -649,9 +655,13 @@ done
 )
 
 (
-  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env"
+  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env"
   TP_SIZE=2
   PP_SIZE=1
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fxq -- '--skip-mm-profiling' <<<"$args"
+  ! grep -Fxq -- '--language-model-only' <<<"$args"
   for KV_CACHE_DTYPE in fp8 nvfp4; do
     build_args 127.0.0.1
     args=$(printf '%s\n' "${VLLM_ARGS[@]}")
@@ -663,7 +673,7 @@ done
   KV_CACHE_DTYPE=nvfp4
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
-  grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 2048
+  grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 1024
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
