@@ -306,29 +306,36 @@ immediately in the Progress & results card.
    measured samples and reports their median; 32K/512 reports one run after
    warm-up. This matches the repository profile benchmark protocol and uses the
    selected temperature; raw completions are not changed by the chat thinking
-   selector.
+   selector. Prefill is timed from response headers to the first token (engine
+   per-request TTFT when available).
 2. **Concurrent common-repeat decode**: 4Kpp/4Ktg per stream with the same
    repeated sequence at the selected temperature. It runs only when the service
    allows at least two concurrent sequences (`MAX_NUM_SEQS >= 2`); with
    `MAX_NUM_SEQS=1` the group is disabled and the row is marked skipped. The
    stream count is adjustable with `+`/`-` and clamped to
    `min(MAX_NUM_SEQS, 16)` (range 2–16). Prefill is total input throughput until
-   the last stream receives its first token; decode uses the shared decode
+   the last stream receives its first token, timed from response headers;
+   decode uses the shared decode
    window, with the chart bar showing the average per stream and the small
    annotation showing the aggregate.
 3. **Real tasks**: chat completions for scientific computing, code, English
    science-fiction novel and Chinese wuxia novel. Prompts are built from
-   realistic task context up to ~2K input tokens, output is capped at 2K tokens
-   and may stop early on EOS. Requests use the selected temperature and ask for
-   reasoning output (`include_reasoning=true`). When thinking is enabled,
-   reasoning/content deltas are timed separately: the chart bar reports body
-   decode speed and the small annotation reports the thinking-chain speed;
-   reasoning-token counts come from streaming `completion_tokens_details` when
-   available. Explicit reasoning output also ensures TTFT is measured at the
-   first streamed reasoning or content token instead of waiting for hidden
-   reasoning to finish, so real-task prefill speed is comparable with the
-   repeat tests. The probe records actual prompt/completion tokens from the
-   stream usage.
+   realistic task context up to ~2K input tokens, output is capped at 16K
+   tokens and may stop early on EOS. Requests use the selected temperature and
+   ask for reasoning output (`include_reasoning=true`). When thinking is
+   enabled, reasoning/content deltas are timed separately: the chart bar
+   reports body decode speed and the small annotation reports the
+   thinking-chain speed; reasoning-token counts come from streaming
+   `completion_tokens_details` when available. Prefill is timed from response
+   headers to the first streamed reasoning or content token by default, and
+   real tasks additionally replay the exact rendered chat prompt token IDs
+   through a one-token uncached `/v1/completions` request (unique `cache_salt`)
+   so chat-template, tokenization and parser setup are excluded; if the
+   service returns per-request timing metrics, engine TTFT
+   (`metrics.time_to_first_token_ms`) is used instead, and response-header
+   timing is the fallback when replay is unavailable. This keeps real-task
+   prefill speed comparable with the repeat tests. The probe records actual
+   prompt/completion tokens from the stream usage.
 
 Keys and buttons: `R` or `Enter` runs all tests, `S` runs standard, `C` runs
 concurrent, `W` runs real tasks, `+`/`-` adjust the concurrent stream count,

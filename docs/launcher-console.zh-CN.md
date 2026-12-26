@@ -226,19 +226,23 @@ Profile、拓扑、运行参数）。
 
 1. **标准单会话连续复读**（`/v1/completions`，使用唯一前缀复读 `1 2 3 4`）：
    4K/128 预热后测三轮取中位数；32K/512 预热后测一轮，与仓库 Profile 测速口径一致；
-   按所选温度执行，原始补全接口不受对话思考设置影响。
+   按所选温度执行，原始补全接口不受对话思考设置影响。Prefill 从收到响应头计时到首个
+   token（服务端提供逐请求指标时优先采用引擎 TTFT）。
 2. **并发共同复读解码**：每路 4Kpp/4Ktg，使用相同的复读序列；并发路数可用 `+`/`-` 调整
    并限制在 `min(MAX_NUM_SEQS, 16)`（范围 2–16），同时使用所选温度。仅当服务允许至少
    2 路并发（`MAX_NUM_SEQS >= 2`）时才运行；`MAX_NUM_SEQS=1` 时该组禁用并标记为已跳过。
-   Prefill 统计所有请求输入总量到最后一个请求收到首 token 的合计吞吐；decode 统计共同
+   Prefill 统计从收到响应头到最后一个请求收到首 token 的输入合计吞吐；decode 统计共同
    解码窗口，图表柱为每路平均，小字标注合计吞吐。
 3. **真实任务**：使用 Chat completions 测试科学计算、代码、英文科幻小说、中文武侠小说。
-   提示词由真实任务上下文构成，输入上限约 2K token，输出上限 2K token，遇到 EOS 可提前
+   提示词由真实任务上下文构成，输入上限约 2K token，输出上限 16K token，遇到 EOS 可提前
    结束；请求使用所选温度，并显式打开思考输出（`include_reasoning=true`）。开启思考时，
    reasoning 与 content 增量分开计时：柱状图柱为正文解码速度，小字标注思考链速度；思考
-   token 数优先取流式 `completion_tokens_details`。显式输出思考也保证 TTFT 从首个思考或
-   正文 token 开始计时，而不是等到被隐藏的思考结束后才收到首个 token，从而让真实任务
-   prefill 速度与复读测试可比。结果记录流式 usage 中的实际 prompt/completion token 数。
+   token 数优先取流式 `completion_tokens_details`。Prefill 从收到响应头计时到首个思考或
+   正文 token 作为默认口径；真实任务还会用 Chat 实际渲染后的 prompt token IDs 发起一次
+   带唯一 `cache_salt` 的单 token 无缓存 `/v1/completions` 复测，排除流开始前的 Chat
+   模板、分词与 parser 初始化开销；服务端返回逐请求计时指标时优先采用引擎 TTFT
+   （`metrics.time_to_first_token_ms`），复测不可用时回退到响应头计时。这样真实任务
+   prefill 速度可与复读测试比较。结果记录流式 usage 中的实际 prompt/completion token 数。
 
 按键与按钮：`R` 或 `Enter` 一键运行全部测试，`S` 只跑标准单会话，`C` 只跑并发共同复读，
 `W` 只跑真实任务，`+`/`-` 调整并发路数，`[`/`]` 切换思考模式，`,`/`.` 调整温度，

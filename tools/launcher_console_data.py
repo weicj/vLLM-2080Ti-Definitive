@@ -1509,7 +1509,7 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_group_concurrent": "2 · Concurrent common-repeat decode",
         "benchmark_group_concurrent_desc": "Completions · {count} simultaneous streams · 4Kpp/4Ktg each · prefill total, decode average per stream",
         "benchmark_group_concurrent_desc_disabled": "Completions · skipped: MAX_NUM_SEQS={max_seqs} allows only 1 concurrent stream",
-        "benchmark_group_real": "3 · Real tasks (≤2K input / 2K output, may end early)",
+        "benchmark_group_real": "3 · Real tasks (≤2K input / 16K output, may end early)",
         "benchmark_group_real_desc": "Chat completions · scientific computing, code, English sci-fi novel, Chinese wuxia novel · {thinking}",
         "benchmark_run_all": "Run all",
         "benchmark_run_standard": "Standard",
@@ -1558,6 +1558,8 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_note_early_tokens": "ended early at {tokens}/{limit} tokens",
         "benchmark_note_real_early": "ended early at {tokens}/{limit} tokens",
         "benchmark_note_real_cap": "reached the {limit}-token output cap",
+        "benchmark_note_prefill_engine": "prefill from engine TTFT",
+        "benchmark_note_prefill_replay": "prefill from uncached one-token replay",
         "benchmark_note_verified": "continuation verified",
         "benchmark_note_unverified": "continuation differs from the repeated pattern",
         "benchmark_note_fallback_tokens": "token_ids unavailable; chunk-count fallback",
@@ -1632,9 +1634,9 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_report_col_notes": "Notes",
         "benchmark_report_overall": "Overall assessment",
         "benchmark_report_method": "Protocol notes",
-        "benchmark_report_note_standard": "4K/128 reports the median of three measured runs after a 4K/128 warm-up; 32K/512 reports one run after warm-up. Raw completions use temperature {temperature}, ignore EOS, unique prefixes, and the repeated 1 2 3 4 sequence; the chat thinking selector does not change these raw completion requests.",
-        "benchmark_report_note_concurrent": "Concurrent 4Kpp/4Ktg uses the same raw completion repeat sequence at temperature {temperature}. Prefill is total input throughput until the last stream receives its first token; decode reports the average per stream and the aggregate over the shared decode window. This group runs only when the service allows at least 2 concurrent sequences (MAX_NUM_SEQS ≥ 2).",
-        "benchmark_report_note_real": "Real tasks use chat completions at temperature {temperature} with a 2K input / 2K output cap and may finish early on EOS. Thinking mode: {thinking}. Requests explicitly ask for reasoning output; when thinking is enabled, body decode speed and thinking-chain speed are measured separately.",
+        "benchmark_report_note_standard": "4K/128 reports the median of three measured runs after a 4K/128 warm-up; 32K/512 reports one run after warm-up. Raw completions use temperature {temperature}, ignore EOS, unique prefixes, and the repeated 1 2 3 4 sequence; the chat thinking selector does not change these raw completion requests. Prefill is timed from response headers to the first token so request upload/setup is excluded; engine per-request TTFT is used when the service exposes it.",
+        "benchmark_report_note_concurrent": "Concurrent 4Kpp/4Ktg uses the same raw completion repeat sequence at temperature {temperature}. Prefill is total input throughput from response headers until the last stream receives its first token; decode reports the average per stream and the aggregate over the shared decode window. This group runs only when the service allows at least 2 concurrent sequences (MAX_NUM_SEQS ≥ 2).",
+        "benchmark_report_note_real": "Real tasks use chat completions at temperature {temperature} with a 2K input / 16K output cap and may finish early on EOS. Thinking mode: {thinking}. Requests explicitly ask for reasoning output; when thinking is enabled, body decode speed and thinking-chain speed are measured separately. Prefill is measured on the exact rendered chat prompt tokens with a one-token uncached /v1/completions replay (unique cache_salt), excluding chat-template, tokenization and parser setup; engine per-request TTFT is used when the service exposes it, with response-header-to-first-token timing as fallback.",
         "benchmark_report_summary_completed": "Completed {ok}/{total} benchmark rows in {duration} ({failed} failed/not run).",
         "benchmark_report_summary_standard": "Standard single-session decode: 4K/128 = {decode4} tok/s (prefill {prefill4} tok/s), 32K/512 = {decode32} tok/s (prefill {prefill32} tok/s).",
         "benchmark_report_summary_concurrent": "Concurrent {count}-stream 4Kpp/4Ktg: {aggregate} tok/s aggregate decode and {per_stream} tok/s average per stream (prefill {prefill} tok/s total).",
@@ -1644,7 +1646,7 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_report_summary_failures": "Rows needing attention: {items}.",
         "benchmark_report_summary_unavailable": "Unavailable or failed measurements are listed in the results table and are not included in the highlights above.",
         "benchmark_report_summary_environment": "All numbers depend on the recorded GPU, runtime, model, profile and caching settings; do not compare runs with different environment metadata.",
-        "benchmark_max_tokens_limit": "2K output cap",
+        "benchmark_max_tokens_limit": "16K output cap",
     },
     "zh": {
         "nav_benchmark": "性能测试",
@@ -1675,7 +1677,7 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_group_concurrent": "2 · 并发共同复读解码",
         "benchmark_group_concurrent_desc": "Completions · {count} 路同时请求 · 每路 4Kpp/4Ktg · prefill 合计，decode 取每路平均",
         "benchmark_group_concurrent_desc_disabled": "Completions · 已跳过：MAX_NUM_SEQS={max_seqs} 仅允许 1 路并发",
-        "benchmark_group_real": "3 · 真实任务（≤2K 输入 / 2K 输出，可提前结束）",
+        "benchmark_group_real": "3 · 真实任务（≤2K 输入 / 16K 输出，可提前结束）",
         "benchmark_group_real_desc": "Chat completions · 科学计算、代码、英文科幻小说、中文武侠小说 · {thinking}",
         "benchmark_run_all": "全部测试",
         "benchmark_run_standard": "标准",
@@ -1723,6 +1725,8 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_note_no_body": "输出上限前未产生正文 token",
         "benchmark_note_real_early": "提前结束于 {tokens}/{limit} tokens",
         "benchmark_note_real_cap": "达到 {limit} tokens 输出上限",
+        "benchmark_note_prefill_engine": "prefill 采用引擎 TTFT",
+        "benchmark_note_prefill_replay": "prefill 采用无缓存单 token 复测",
         "benchmark_note_verified": "续写序列校验通过",
         "benchmark_note_unverified": "续写序列与复读模式不一致",
         "benchmark_note_fallback_tokens": "未返回 token_ids，按 chunk 数估算",
@@ -1797,9 +1801,9 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_report_col_notes": "备注",
         "benchmark_report_overall": "整体结果",
         "benchmark_report_method": "测试口径",
-        "benchmark_report_note_standard": "4K/128 在 4K/128 预热后测三轮取中位数；32K/512 预热后测一轮。原始 Completions 接口使用温度 {temperature}、忽略 EOS、使用唯一前缀并复读序列 1 2 3 4；对话思考设置不影响这些原始补全请求。",
-        "benchmark_report_note_concurrent": "并发 4Kpp/4Ktg 使用相同的原始补全复读序列与温度 {temperature}。Prefill 统计所有请求输入总量到最后一个请求收到首 token 的吞吐；decode 同时给出每路平均与共同解码窗口内的合计吞吐。仅当服务允许至少 2 路并发（MAX_NUM_SEQS ≥ 2）时才运行该组测试。",
-        "benchmark_report_note_real": "真实任务使用 Chat completions、温度 {temperature}、2K 输入 / 2K 输出上限，遇到 EOS 可提前结束。思考模式：{thinking}。请求显式打开思考输出；开启思考时，正文解码速度与思考链速度分开统计。",
+        "benchmark_report_note_standard": "4K/128 在 4K/128 预热后测三轮取中位数；32K/512 预热后测一轮。原始 Completions 接口使用温度 {temperature}、忽略 EOS、使用唯一前缀并复读序列 1 2 3 4；对话思考设置不影响这些原始补全请求。Prefill 从收到响应头计时到首个 token，排除请求上传与建立开销；服务端返回逐请求计时指标时优先采用引擎 TTFT。",
+        "benchmark_report_note_concurrent": "并发 4Kpp/4Ktg 使用相同的原始补全复读序列与温度 {temperature}。Prefill 统计从收到响应头到最后一个请求收到首 token 的输入合计吞吐；decode 同时给出每路平均与共同解码窗口内的合计吞吐。仅当服务允许至少 2 路并发（MAX_NUM_SEQS ≥ 2）时才运行该组测试。",
+        "benchmark_report_note_real": "真实任务使用 Chat completions、温度 {temperature}、2K 输入 / 16K 输出上限，遇到 EOS 可提前结束。思考模式：{thinking}。请求显式打开思考输出；开启思考时，正文解码速度与思考链速度分开统计。Prefill 用 Chat 实际渲染后的 prompt token IDs 发起一次带唯一 cache_salt 的单 token 无缓存 /v1/completions 复测，排除 Chat 模板、分词与 parser 初始化开销；服务端返回逐请求计时指标时优先采用引擎 TTFT，否则回退到响应头到首个 token 的计时。",
         "benchmark_report_summary_completed": "共完成 {ok}/{total} 项测试，用时 {duration}（{failed} 项失败或未运行）。",
         "benchmark_report_summary_standard": "标准单会话 decode：4K/128 = {decode4} tok/s（prefill {prefill4} tok/s），32K/512 = {decode32} tok/s（prefill {prefill32} tok/s）。",
         "benchmark_report_summary_concurrent": "并发 {count} 路 4Kpp/4Ktg：合计 decode {aggregate} tok/s，每路平均 {per_stream} tok/s（prefill 合计 {prefill} tok/s）。",
@@ -1809,7 +1813,7 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_report_summary_failures": "需要关注的测试项：{items}。",
         "benchmark_report_summary_unavailable": "不可用或失败的测量记录在结果表中，不计入以上摘要。",
         "benchmark_report_summary_environment": "所有数据均受上述 GPU、运行时、模型、配置与缓存设置影响；环境元数据不同的测试不可直接对比。",
-        "benchmark_max_tokens_limit": "2K 输出上限",
+        "benchmark_max_tokens_limit": "16K 输出上限",
     },
 }
 for _lang in ("en", "zh"):
@@ -1898,7 +1902,8 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "Benchmark sits between Chat and System (key 8). R runs all three groups, S runs the standard single-session repeat, C runs the concurrent common-repeat test, W runs the four real tasks, +/- changes the concurrent stream count, [ / ] or the Thinking buttons cycle allowed thinking modes, ,/. or the Temp buttons set temperature (0-2, step 0.1), X cancels and V reopens the results chart. All tests call the active service's OpenAI-compatible endpoint.",
                 "Standard: /v1/completions with the repeated 1 2 3 4 sequence and unique prefixes at the selected temperature, matching the repository profile protocol: 4K/128 does a warm-up plus three measured runs (median), and 32K/512 does one run after warm-up. Raw completions are not changed by the thinking selector.",
                 "Concurrent: 4Kpp/4Ktg per stream with the same repeated sequence. This group is disabled and skipped when the service sets MAX_NUM_SEQS=1; otherwise the stream count is clamped to MAX_NUM_SEQS (2-16). Prefill is total input throughput until the last stream gets its first token; decode shows the average per stream in the chart and the aggregate in the small annotation.",
-                "Real tasks: chat completions for scientific computing, code, English science-fiction and Chinese wuxia, capped at 2K input / 2K output and allowed to finish early on EOS. The thinking selector follows model capabilities: models that can disable thinking offer off/on via chat_template_kwargs.enable_thinking; Muse models cannot disable thinking and expose reasoning_effort levels with low as the minimum. When thinking is enabled, the chart bar shows body decode speed and the small annotation shows the thinking-chain speed separately.",
+                "Real tasks: chat completions for scientific computing, code, English science-fiction and Chinese wuxia, capped at 2K input / 16K output and allowed to finish early on EOS. The thinking selector follows model capabilities: models that can disable thinking offer off/on via chat_template_kwargs.enable_thinking; Muse models cannot disable thinking and expose reasoning_effort levels with low as the minimum. When thinking is enabled, the chart bar shows body decode speed and the small annotation shows the thinking-chain speed separately.",
+                "Prefill in every group is timed from response headers to the first streamed token, so chat-template, tokenization and parser setup before the stream opens are not counted; when the service returns per-request timing metrics, engine TTFT is used instead. Real-task prefill replays the exact rendered chat prompt token IDs through a one-token uncached /v1/completions request (unique cache_salt), falling back to response-header timing if replay is unavailable.",
                 "When the run finishes a top-to-bottom body-decode bar chart opens with prefill and thinking annotations; choose Save text report to write a Markdown report with CPU/memory/PCIe/topology, runtime and model parameters, temperature/thinking mode, test time and overall results under the log directory.",
             ),
         ),
@@ -1996,7 +2001,8 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "性能测试位于对话与系统之间（数字键 8）。R 一键运行三组测试，S 只跑标准单会话复读，C 只跑并发共同复读，W 只跑四个真实任务，+/- 调整并发路数，[ / ] 或“思考”按钮循环允许的思考模式，,/. 或“温度”按钮调整温度（0–2，步进 0.1），X 取消，V 重新打开结果图表。所有测试都会调用当前服务的 OpenAI 兼容端点。",
                 "标准单会话：使用 /v1/completions、复读序列 1 2 3 4 和唯一前缀，按所选温度执行，对齐仓库 Profile 口径；4K/128 预热后测三轮取中位数，32K/512 预热后测一轮。原始补全接口不受对话思考设置影响。",
                 "并发共同复读：每路 4Kpp/4Ktg，采用相同复读序列；服务 MAX_NUM_SEQS=1 时该组禁用并跳过，否则并发路数限制在 MAX_NUM_SEQS 以内（2–16）。图表中的 prefill 为所有请求输入总量到最后一个请求收到首 token 的合计吞吐，decode 柱为每路平均，小字同时标注合计吞吐。",
-                "真实任务：使用 Chat completions 测试科学计算、代码、英文科幻小说、中文武侠小说，2K 输入 / 2K 输出为上限，遇到 EOS 可提前结束。思考模式按模型能力提供：可关闭思考的模型通过 chat_template_kwargs.enable_thinking 切换关闭/开启；Muse 模型无法关闭思考，提供 reasoning_effort 等级并以最低档 low 为默认。开启思考时，柱状图柱为正文解码速度，小字单独标注思考链速度。",
+                "真实任务：使用 Chat completions 测试科学计算、代码、英文科幻小说、中文武侠小说，2K 输入 / 16K 输出为上限，遇到 EOS 可提前结束。思考模式按模型能力提供：可关闭思考的模型通过 chat_template_kwargs.enable_thinking 切换关闭/开启；Muse 模型无法关闭思考，提供 reasoning_effort 等级并以最低档 low 为默认。开启思考时，柱状图柱为正文解码速度，小字单独标注思考链速度。",
+                "各组 prefill 均从收到响应头计时到首个流式 token，不计入流开始前的 Chat 模板、分词与 parser 初始化开销；服务端返回逐请求计时指标时优先采用引擎 TTFT。真实任务另用 Chat 实际渲染后的 prompt token IDs 发起一次带唯一 cache_salt 的单 token 无缓存 /v1/completions 复测来衡量 prefill，复测不可用时回退到响应头计时。",
                 "测试完成后弹出从上到下的正文 decode 柱状图并小字标注 prefill 与思考链；可选择“生成文本报告”，把 CPU、内存、PCIe、卡间拓扑、运行时与模型参数、温度与思考模式、测试时间及整体结果写入日志目录下的 Markdown 报告。",
             ),
         ),
@@ -5920,7 +5926,7 @@ BENCHMARK_REAL_LABEL_KEYS = {
 }
 BENCHMARK_PATTERN_TEXT = " 1 2 3 4"
 BENCHMARK_REAL_PROMPT_TARGET = 1900
-BENCHMARK_REAL_OUTPUT_CAP = 2048
+BENCHMARK_REAL_OUTPUT_CAP = 16384
 BENCHMARK_CONCURRENCY_MIN = 2
 BENCHMARK_CONCURRENCY_MAX = 16
 BENCHMARK_TEMPERATURE_MIN = 0.0
@@ -6791,6 +6797,7 @@ class BenchmarkRunner:
         with self._conn_lock:
             self._connections.add(connection)
         request_start = time.perf_counter()
+        headers_at: float | None = None
         first_token_at: float | None = None
         last_token_at: float | None = None
         events: list[tuple[float, int]] = []
@@ -6799,7 +6806,9 @@ class BenchmarkRunner:
         reasoning_token_count = 0
         content_token_count = 0
         token_ids_all: list[int] = []
+        prompt_token_ids: list[int] | None = None
         usage: dict[str, Any] | None = None
+        server_metrics: dict[str, Any] | None = None
         finish_reason = ""
         stream_done = False
         token_fallback = False
@@ -6813,6 +6822,7 @@ class BenchmarkRunner:
                 headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
             )
             response = connection.getresponse()
+            headers_at = time.perf_counter()
             if response.status >= 400:
                 raw = response.read().decode("utf-8", "replace")
                 detail = raw[:600]
@@ -6856,6 +6866,16 @@ class BenchmarkRunner:
                 usage_value = obj.get("usage")
                 if isinstance(usage_value, dict):
                     usage = usage_value
+                metrics_value = obj.get("metrics")
+                if isinstance(metrics_value, dict):
+                    server_metrics = metrics_value
+                prompt_ids_value = obj.get("prompt_token_ids")
+                if (
+                    isinstance(prompt_ids_value, list)
+                    and prompt_ids_value
+                    and all(isinstance(item, int) for item in prompt_ids_value)
+                ):
+                    prompt_token_ids = list(prompt_ids_value)
                 choices = obj.get("choices") or []
                 if not choices:
                     continue
@@ -6963,6 +6983,7 @@ class BenchmarkRunner:
                 usage_reasoning = int(value)
         return {
             "request_start": request_start,
+            "headers_at": headers_at,
             "first_token_at": first_token_at,
             "last_token_at": last_token_at,
             "events": events,
@@ -6973,7 +6994,9 @@ class BenchmarkRunner:
             "token_count": total_tokens,
             "first_batch_tokens": first_batch_tokens,
             "token_ids_all": token_ids_all,
+            "prompt_token_ids": prompt_token_ids,
             "usage": usage_dict,
+            "server_metrics": server_metrics or {},
             "usage_reasoning_tokens": usage_reasoning,
             "finish_reason": finish_reason,
             "stream_done": stream_done,
@@ -7078,6 +7101,29 @@ class BenchmarkRunner:
                 return tokens, seconds, tokens / seconds
         return 0, None, None
 
+    @staticmethod
+    def _prefill_timing(stream: dict[str, Any]) -> tuple[float | None, str]:
+        """Return prefill TTFT seconds and its timing source."""
+        metrics = stream.get("server_metrics")
+        if isinstance(metrics, dict):
+            raw_ttft = metrics.get("time_to_first_token_ms")
+            if (
+                isinstance(raw_ttft, (int, float))
+                and math.isfinite(float(raw_ttft))
+                and float(raw_ttft) > 0
+            ):
+                return float(raw_ttft) / 1000.0, "engine"
+        first_at = stream.get("first_token_at")
+        headers_at = stream.get("headers_at")
+        start = (
+            headers_at
+            if isinstance(headers_at, (int, float))
+            else stream.get("request_start")
+        )
+        if isinstance(first_at, (int, float)) and isinstance(start, (int, float)):
+            return float(first_at) - float(start), "headers"
+        return None, ""
+
     def _chat_split_metrics(
         self,
         stream: dict[str, Any],
@@ -7140,13 +7186,7 @@ class BenchmarkRunner:
         except (TypeError, ValueError):
             completion_tokens = int(stream.get("token_count") or target_completion_tokens)
         events = stream.get("events") or []
-        request_start = float(stream.get("request_start") or 0.0)
-        first_at = stream.get("first_token_at")
-        ttft = (
-            float(first_at) - request_start
-            if isinstance(first_at, (int, float))
-            else None
-        )
+        ttft, prefill_source = self._prefill_timing(stream)
         prefill_tok_s = (
             prompt_tokens / ttft
             if isinstance(ttft, (int, float)) and ttft > 0 and prompt_tokens > 0
@@ -7172,6 +7212,7 @@ class BenchmarkRunner:
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "ttft_s": ttft,
+            "prefill_source": prefill_source,
             "verified": verified,
             "token_fallback": bool(stream.get("token_fallback")),
             "finish_reason": str(stream.get("finish_reason") or ""),
@@ -7217,6 +7258,10 @@ class BenchmarkRunner:
     def _row_note(self, metrics: dict[str, Any], extras: Sequence[str] = ()) -> str:
         t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
         parts = [part for part in extras if part]
+        if metrics.get("prefill_source") == "engine":
+            parts.append(t("benchmark_note_prefill_engine"))
+        elif metrics.get("prefill_source") == "replay":
+            parts.append(t("benchmark_note_prefill_replay"))
         if metrics.get("verified") is False:
             parts.append(t("benchmark_note_unverified"))
         if metrics.get("token_fallback"):
@@ -7532,7 +7577,14 @@ class BenchmarkRunner:
             events_list.append(events)
             first_times.append(float(events[0][0]))
             last_times.append(float(events[-1][0]))
-            starts.append(float(stream.get("request_start") or 0.0))
+            headers_at = stream.get("headers_at")
+            starts.append(
+                float(
+                    headers_at
+                    if isinstance(headers_at, (int, float))
+                    else (stream.get("request_start") or 0.0)
+                )
+            )
         shared_start = max(first_times)
         shared_end = min(last_times)
         if shared_end <= shared_start:
@@ -7570,6 +7622,7 @@ class BenchmarkRunner:
             "requested_completion_tokens": 4096,
             "concurrency": count,
             "shared_decode_s": window_s,
+            "prefill_source": "headers",
             "note": " · ".join(extras),
             "error": "",
             "verified": verified if expected_any else None,
@@ -7638,13 +7691,15 @@ class BenchmarkRunner:
             completion_tokens = int(completion_value)
         else:
             completion_tokens = int(stream.get("token_count") or 0)
-        request_start = float(stream.get("request_start") or 0.0)
-        first_at = stream.get("first_token_at")
-        ttft = (
-            float(first_at) - request_start
-            if isinstance(first_at, (int, float))
-            else None
-        )
+        ttft, prefill_source = self._prefill_timing(stream)
+        if prefill_source != "engine":
+            replay_ttft = self._real_prefill_probe(
+                task,
+                stream.get("prompt_token_ids"),
+                prompt_tokens,
+            )
+            if replay_ttft is not None:
+                ttft, prefill_source = replay_ttft, "replay"
         prefill_tok_s = (
             prompt_tokens / ttft
             if isinstance(ttft, (int, float)) and ttft > 0 and prompt_tokens > 0
@@ -7661,6 +7716,10 @@ class BenchmarkRunner:
             raise BenchmarkError("missing throughput timing for real task")
         finish_reason = str(stream.get("finish_reason") or "")
         extras: list[str] = []
+        if prefill_source == "engine":
+            extras.append(t("benchmark_note_prefill_engine"))
+        elif prefill_source == "replay":
+            extras.append(t("benchmark_note_prefill_replay"))
         if completion_tokens >= BENCHMARK_REAL_OUTPUT_CAP:
             extras.append(t("benchmark_note_real_cap", limit=BENCHMARK_REAL_OUTPUT_CAP))
         else:
@@ -7702,6 +7761,8 @@ class BenchmarkRunner:
             "reasoning_tokens": reasoning_tokens,
             "content_tokens": content_tokens,
             "reasoning_s": split.get("thinking_s"),
+            "ttft_s": ttft,
+            "prefill_source": prefill_source,
             "thinking": self.thinking,
             "finish_reason": finish_reason,
             "note": " · ".join(extras),
@@ -7709,6 +7770,56 @@ class BenchmarkRunner:
             "verified": None,
             "token_fallback": bool(stream.get("token_fallback")),
         }
+
+    def _real_prefill_probe(
+        self,
+        task: str,
+        prompt_ids: Any,
+        expected_prompt_tokens: int,
+    ) -> float | None:
+        """Measure uncached prefill on the rendered chat prompt via completions."""
+        if (
+            not isinstance(prompt_ids, list)
+            or not prompt_ids
+            or any(not isinstance(item, int) for item in prompt_ids)
+            or int(expected_prompt_tokens) <= 0
+            or len(prompt_ids) != int(expected_prompt_tokens)
+        ):
+            return None
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "prompt": list(prompt_ids),
+            "max_tokens": 1,
+            "temperature": self.temperature,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "ignore_eos": True,
+            "return_token_ids": True,
+            "add_special_tokens": False,
+            "cache_salt": f"bench-{self.nonce}-{task}-prefill",
+        }
+        try:
+            probe = self._stream_once(
+                f"{self.api_prefix}/completions",
+                payload,
+                cancel_event=self._cancel_event,
+                collect_ids=False,
+            )
+        except BenchmarkCancelled:
+            raise
+        except Exception:  # noqa: BLE001
+            return None
+        usage = probe.get("usage") or {}
+        replay_prompt = usage.get("prompt_tokens")
+        if (
+            isinstance(replay_prompt, (int, float))
+            and int(replay_prompt) != int(expected_prompt_tokens)
+        ):
+            return None
+        replay_ttft, _source = self._prefill_timing(probe)
+        if isinstance(replay_ttft, (int, float)) and replay_ttft > 0:
+            return float(replay_ttft)
+        return None
 
     @staticmethod
     def _fmt(value: Any) -> str:

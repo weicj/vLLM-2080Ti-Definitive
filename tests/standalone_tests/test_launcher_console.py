@@ -214,8 +214,17 @@ class FakeVllmServer:
 class FakeBenchmarkServer:
     """OpenAI-compatible fake server for deterministic benchmark tests."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        chat_header_delay: float = 0.0,
+        chat_metrics: dict | None = None,
+        chat_return_prompt_ids: bool = False,
+    ) -> None:
         self.requests: list[dict] = []
+        self.chat_header_delay = chat_header_delay
+        self.chat_metrics = chat_metrics
+        self.chat_return_prompt_ids = chat_return_prompt_ids
         outer = self
 
         def token_count(text: str) -> int:
@@ -270,13 +279,32 @@ class FakeBenchmarkServer:
                     messages = request.get("messages") or []
                     content = str(messages[-1].get("content", "")) if messages else ""
                     prompt_tokens = token_count(content)
-                    max_tokens = int(request.get("max_tokens") or 2048)
+                    max_tokens = int(request.get("max_tokens") or 16384)
                     completion_tokens = min(max_tokens, 96)
                     kwargs = request.get("chat_template_kwargs") or {}
                     thinking_on = bool(request.get("reasoning_effort")) or bool(
                         isinstance(kwargs, dict) and kwargs.get("enable_thinking")
                     )
+                    if outer.chat_header_delay:
+                        time.sleep(outer.chat_header_delay)
                     self._start_sse()
+                    if outer.chat_return_prompt_ids:
+                        prompt_ids = list(range(1, prompt_tokens + 1))
+                        self._write_sse(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "role": "assistant",
+                                            "content": "",
+                                        },
+                                        "logprobs": None,
+                                        "finish_reason": None,
+                                    }
+                                ],
+                                "prompt_token_ids": prompt_ids,
+                            }
+                        )
                     if thinking_on and completion_tokens >= 8:
                         reasoning_total = max(1, completion_tokens // 3)
                         content_total = completion_tokens - reasoning_total
@@ -323,12 +351,10 @@ class FakeBenchmarkServer:
                         usage["completion_tokens_details"] = {
                             "reasoning_tokens": reasoning_total
                         }
-                    self._write_sse(
-                        {
-                            "choices": [],
-                            "usage": usage,
-                        }
-                    )
+                    usage_chunk: dict = {"choices": [], "usage": usage}
+                    if outer.chat_metrics:
+                        usage_chunk["metrics"] = dict(outer.chat_metrics)
+                    self._write_sse(usage_chunk)
                     self.wfile.write(b"data: [DONE]\n\n")
                     self.wfile.flush()
                     self.close_connection = True
@@ -1492,6 +1518,7 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     self.assertLessEqual(rows[key]["prompt_tokens"], 2048)
                     self.assertGreater(rows[key]["prompt_tokens"], 1000)
                     self.assertIn("ended early", rows[key]["note"])
+                    self.assertIn("ended early at 96/16384 tokens", rows[key]["note"])
                 self.assertIn("4Kpp/4Ktg", snapshot["rows"][2]["label"])
                 temperatures = [
                     req["payload"].get("temperature")
@@ -1523,7 +1550,7 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertEqual(len(chats), 4)
                 for req in chats:
                     self.assertEqual(req["payload"]["temperature"], 0.0)
-                    self.assertEqual(req["payload"]["max_tokens"], 2048)
+                    self.assertEqual(req["payload"]["max_tokens"], 16384)
                     self.assertEqual(
                         req["payload"]["chat_template_kwargs"],
                         {"enable_thinking": False},
@@ -1551,6 +1578,8 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     "Overall assessment",
                     "Completed 7/7 benchmark rows",
                     "Protocol notes",
+                    "2K input / 16K output cap",
+                    "from response headers to the first token",
                 ):
                     self.assertIn(needle, report)
         finally:
@@ -1683,6 +1712,181 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     "temperature 0.7",
                 ):
                     self.assertIn(needle, report)
+        finally:
+            server.stop()
+
+    def test_benchmark_runner_real_prefill_timing_sources(self) -> None:
+        self.assertEqual(data.BENCHMARK_REAL_OUTPUT_CAP, 16384)
+        self.assertIn("16K output", data.BENCHMARK_I18N["en"]["benchmark_group_real"])
+        self.assertIn("16K 输出", data.BENCHMARK_I18N["zh"]["benchmark_group_real"])
+        gpu_patch, command_patch = self._fake_environment()
+        with gpu_patch, command_patch:
+            delayed = FakeBenchmarkServer(chat_header_delay=0.35).start()
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    runner = data.BenchmarkRunner(
+                        root=ROOT,
+                        log_dir=Path(tmp),
+                        api_root=f"http://127.0.0.1:{delayed.port}",
+                        model="demo-model",
+                        model_family="qwen35",
+                        config_snapshot={
+                            "values": {
+                                "MODEL_DIR": "/tmp/demo-model",
+                                "MAX_NUM_SEQS": "2",
+                            },
+                            "model_family": "qwen35",
+                        },
+                        concurrency=2,
+                        lang="en",
+                    )
+                    self.assertTrue(runner.start("real"))
+                    self.assertTrue(runner.wait(15))
+                    snapshot = runner.snapshot()
+                    self.assertEqual(snapshot["error"], "")
+                    rows = {row["key"]: row for row in snapshot["rows"]}
+                    for key in data.BENCHMARK_REAL_TASKS:
+                        row = rows[key]
+                        self.assertEqual(row["status"], "ok", key)
+                        self.assertEqual(row["prefill_source"], "headers")
+                        self.assertIsNotNone(row["ttft_s"])
+                        self.assertLess(row["ttft_s"], 0.2)
+                        self.assertGreater(row["prefill_tok_s"], 0)
+                    chats = [
+                        req
+                        for req in delayed.requests
+                        if req["path"].endswith("/chat/completions")
+                    ]
+                    self.assertEqual(len(chats), 4)
+                    self.assertTrue(
+                        all(req["payload"]["max_tokens"] == 16384 for req in chats)
+                    )
+                    report = data.build_benchmark_report(snapshot)
+                    self.assertIn("2K input / 16K output cap", report)
+                    self.assertIn("from response headers to the first token", report)
+            finally:
+                delayed.stop()
+
+            engine = FakeBenchmarkServer(
+                chat_metrics={"time_to_first_token_ms": 500.0},
+                chat_return_prompt_ids=True,
+            ).start()
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    runner = data.BenchmarkRunner(
+                        root=ROOT,
+                        log_dir=Path(tmp),
+                        api_root=f"http://127.0.0.1:{engine.port}",
+                        model="demo-model",
+                        model_family="qwen35",
+                        config_snapshot={
+                            "values": {
+                                "MODEL_DIR": "/tmp/demo-model",
+                                "MAX_NUM_SEQS": "2",
+                            },
+                            "model_family": "qwen35",
+                        },
+                        concurrency=2,
+                        lang="en",
+                    )
+                    self.assertTrue(runner.start("real"))
+                    self.assertTrue(runner.wait(15))
+                    snapshot = runner.snapshot()
+                    self.assertEqual(snapshot["error"], "")
+                    rows = {row["key"]: row for row in snapshot["rows"]}
+                    for key in data.BENCHMARK_REAL_TASKS:
+                        row = rows[key]
+                        self.assertEqual(row["status"], "ok", key)
+                        self.assertEqual(row["prefill_source"], "engine")
+                        self.assertAlmostEqual(row["ttft_s"], 0.5, places=6)
+                        self.assertAlmostEqual(
+                            row["prefill_tok_s"],
+                            row["prompt_tokens"] / 0.5,
+                            places=3,
+                        )
+                        self.assertIn("prefill from engine TTFT", row["note"])
+                    report = data.build_benchmark_report(snapshot)
+                    self.assertIn("prefill from engine TTFT", report)
+                    completions = [
+                        req
+                        for req in engine.requests
+                        if req["path"].endswith("/completions")
+                        and not req["path"].endswith("/chat/completions")
+                    ]
+                    self.assertEqual(completions, [])
+            finally:
+                engine.stop()
+
+    def test_benchmark_runner_real_prefill_replays_rendered_prompt(self) -> None:
+        server = FakeBenchmarkServer(
+            chat_header_delay=0.35,
+            chat_return_prompt_ids=True,
+        ).start()
+        gpu_patch, command_patch = self._fake_environment()
+        try:
+            with gpu_patch, command_patch, tempfile.TemporaryDirectory() as tmp:
+                runner = data.BenchmarkRunner(
+                    root=ROOT,
+                    log_dir=Path(tmp),
+                    api_root=f"http://127.0.0.1:{server.port}",
+                    model="demo-model",
+                    model_family="qwen35",
+                    config_snapshot={
+                        "values": {
+                            "MODEL_DIR": "/tmp/demo-model",
+                            "MAX_NUM_SEQS": "2",
+                        },
+                        "model_family": "qwen35",
+                    },
+                    concurrency=2,
+                    lang="en",
+                )
+                self.assertTrue(runner.start("real"))
+                self.assertTrue(runner.wait(15))
+                snapshot = runner.snapshot()
+                self.assertEqual(snapshot["error"], "")
+                rows = {row["key"]: row for row in snapshot["rows"]}
+                for key in data.BENCHMARK_REAL_TASKS:
+                    row = rows[key]
+                    self.assertEqual(row["status"], "ok", key)
+                    self.assertEqual(row["prefill_source"], "replay")
+                    self.assertIsNotNone(row["ttft_s"])
+                    self.assertLess(row["ttft_s"], 0.2)
+                    self.assertGreater(row["prefill_tok_s"], 0)
+                    self.assertIn("uncached one-token replay", row["note"])
+                chats = [
+                    req
+                    for req in server.requests
+                    if req["path"].endswith("/chat/completions")
+                ]
+                self.assertEqual(len(chats), 4)
+                replays = [
+                    req
+                    for req in server.requests
+                    if req["path"].endswith("/completions")
+                    and not req["path"].endswith("/chat/completions")
+                ]
+                self.assertEqual(len(replays), 4)
+                prompt_lengths = sorted(
+                    len(req["payload"]["prompt"]) for req in replays
+                )
+                self.assertEqual(
+                    prompt_lengths,
+                    sorted(rows[key]["prompt_tokens"] for key in data.BENCHMARK_REAL_TASKS),
+                )
+                salts = set()
+                for req in replays:
+                    payload = req["payload"]
+                    self.assertEqual(payload["max_tokens"], 1)
+                    self.assertTrue(payload["ignore_eos"])
+                    self.assertFalse(payload["add_special_tokens"])
+                    self.assertEqual(payload["temperature"], 0.0)
+                    self.assertTrue(payload["cache_salt"])
+                    salts.add(payload["cache_salt"])
+                self.assertEqual(len(salts), 4)
+                report = data.build_benchmark_report(snapshot)
+                self.assertIn("uncached one-token replay", report)
+                self.assertIn("cache_salt", report)
         finally:
             server.stop()
 
