@@ -281,7 +281,7 @@ allows more than one stream, a warned long-context 16K–1M 256-token
 stability ladder with a full-context ceiling level,
 and Code/Scientific computing/English Sci-Fi/Chinese Novel real tasks (chosen for predictable,
 high-acceptance continuation) with engine-step and speculative-acceptance
-annotations, a results bar chart with a lower prefill/decode line chart and a
+annotations, a results bar chart with a lower left-to-right prefill/decode bar panel and a
 detailed text report, update and JIT cache management
 (delete/clear/bind/reuse by SHA),
 startup update auto-checks with release

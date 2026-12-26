@@ -6289,101 +6289,112 @@ class RenderMixin:
                 bold=True,
                 max_width=cx + cw - decode_x,
             )
-        plot_rows = max(1, ch - 2)
-        grid: list[list[tuple[str, str] | None]] = [
-            [None for _ in range(cw)] for _ in range(plot_rows)
-        ]
-        unicode_box = bool(self.glyphs.unicode)
-        markers = {
-            "point": "●" if unicode_box else "*",
-            "h": "─" if unicode_box else "-",
-            "up": "╱" if unicode_box else "/",
-            "down": "╲" if unicode_box else "\\",
-        }
-        labels: list[tuple[int, str, str]] = []
-        x_positions: dict[int, int] = {}
-        count = max(1, len(rows))
-        for index, row in enumerate(rows):
-            col = round(index * (cw - 1) / max(1, count - 1)) if count > 1 else cw // 2
-            x_positions[index] = max(0, min(cw - 1, col))
-            label = str(row.get("input_label") or row.get("label") or "")
-            labels.append((x_positions[index], label, str(row.get("status") or "")))
-        for series_index, (field, color, key) in enumerate(
-            (
-                ("prefill", theme.info, "prefill_tok_s"),
-                ("decode", theme.ok, "decode_tok_s"),
-            )
-        ):
-            del field
-            maximum = prefill_max if series_index == 0 else decode_max
-            points: list[tuple[int, int]] = []
-            for index, row in enumerate(rows):
-                if row.get("status") != "ok":
-                    continue
-                value = row.get(key)
-                if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
-                    continue
-                col = x_positions[index]
-                fraction = max(0.0, min(1.0, float(value) / maximum)) if maximum > 0 else 0.0
-                row_pos = plot_rows - 1 - int(round(fraction * max(0, plot_rows - 1)))
-                points.append((col, max(0, min(plot_rows - 1, row_pos))))
-            for point_index, (col, row_pos) in enumerate(points):
-                grid[row_pos][col] = (markers["point"], color)
-                if point_index == 0:
-                    continue
-                prev_col, prev_row = points[point_index - 1]
-                span = max(1, col - prev_col)
-                prev_y = prev_row
-                for step in range(1, span):
-                    cur_col = prev_col + step
-                    t_ratio = step / span
-                    cur_y = int(round(prev_row + (row_pos - prev_row) * t_ratio))
-                    cur_y = max(0, min(plot_rows - 1, cur_y))
-                    if cur_col == col:
-                        ch_line = markers["point"]
-                    elif cur_y < prev_y:
-                        ch_line = markers["up"]
-                    elif cur_y > prev_y:
-                        ch_line = markers["down"]
-                    else:
-                        ch_line = markers["h"]
-                    grid[cur_y][cur_col] = (ch_line, color)
-                    prev_y = cur_y
-        for plot_row in range(plot_rows):
-            col = 0
-            while col < cw:
-                cell = grid[plot_row][col]
-                if cell is None:
-                    col += 1
-                    continue
-                ch_cell, color = cell
-                start = col
-                chars: list[str] = []
-                while col < cw:
-                    current = grid[plot_row][col]
-                    if current is None or current[1] != color:
-                        break
-                    chars.append(current[0])
-                    col += 1
-                cv.put_text(
-                    cx + start,
-                    cy + 1 + plot_row,
-                    "".join(chars),
-                    fg=color,
-                    bg=theme.panel,
-                    bold=True,
-                    max_width=len(chars),
-                )
+        if ch < 3:
+            return
+        plot_rows = ch - 2
+        plot_top = cy + 1
         label_y = cy + ch - 1
+        count = len(rows)
+        max_groups = max(1, cw // 2)
+        if count > max_groups:
+            rows = rows[-max_groups:]
+            count = len(rows)
+        if count <= 0:
+            return
+        available_cols = max(1, cw // count)
+        if available_cols >= 7:
+            bar_w = 2
+            inner_gap = 1
+        elif available_cols >= 3:
+            bar_w = 1
+            inner_gap = 1
+        else:
+            bar_w = 1
+            inner_gap = 0
+        pair_w = 2 * bar_w + inner_gap
+        slot_w = cw / count
+        positions: list[int] = []
+        for index in range(count):
+            centre = (index + 0.5) * slot_w
+            col = int(round(centre - pair_w / 2.0))
+            col = max(0, min(cw - pair_w, col))
+            positions.append(col)
+        blocks = self.glyphs.blocks or "#"
+        full_block = blocks[-1] or "#"
+        unicode_blocks = bool(self.glyphs.unicode)
+
+        def draw_bar(
+            row: dict[str, Any],
+            col: int,
+            value_key: str,
+            maximum: float,
+            color: str,
+        ) -> None:
+            if row.get("status") != "ok" or maximum <= 0:
+                return
+            value = row.get(value_key)
+            if (
+                not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                or float(value) <= 0
+            ):
+                return
+            fraction = max(0.0, min(1.0, float(value) / maximum))
+            if fraction <= 0:
+                return
+            scaled = fraction * plot_rows
+            for level_row in range(plot_rows):
+                portion = scaled - level_row
+                if portion <= 0:
+                    break
+                if portion >= 1:
+                    glyph = full_block
+                elif unicode_blocks:
+                    cell_index = min(
+                        len(blocks) - 1,
+                        max(0, int(math.ceil(portion * len(blocks))) - 1),
+                    )
+                    glyph = blocks[cell_index] or full_block
+                else:
+                    cell_index = min(
+                        len(blocks) - 1,
+                        max(1, int(math.ceil(portion * len(blocks))) - 1),
+                    )
+                    glyph = blocks[cell_index] or full_block
+                y_cell = plot_top + (plot_rows - 1 - level_row)
+                for offset in range(bar_w):
+                    cv.put_text(
+                        cx + col + offset,
+                        y_cell,
+                        glyph,
+                        fg=color,
+                        bg=theme.panel,
+                        bold=True,
+                        max_width=1,
+                    )
+
+        for index, row in enumerate(rows):
+            col = positions[index]
+            draw_bar(row, col, "prefill_tok_s", prefill_max, theme.info)
+            draw_bar(
+                row,
+                col + bar_w + inner_gap,
+                "decode_tok_s",
+                decode_max,
+                theme.ok,
+            )
         last_end = cx
-        for col, label, status in labels:
+        for index, row in enumerate(rows):
+            label = str(row.get("label") or row.get("input_label") or "")
             if not label:
                 continue
             label_width = ui.display_width(label)
-            start = cx + col - label_width // 2
+            centre = cx + positions[index] + max(0, (pair_w - 1) // 2)
+            start = centre - label_width // 2
             start = max(cx, min(cx + cw - label_width, start))
             if start < last_end + 1:
                 continue
+            status = str(row.get("status") or "")
             cv.put_text(
                 start,
                 label_y,

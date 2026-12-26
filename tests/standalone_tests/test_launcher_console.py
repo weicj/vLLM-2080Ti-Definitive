@@ -5944,6 +5944,13 @@ class ConsoleAppTests(unittest.TestCase):
                     "Save an overall text report",
                 ):
                     self.assertIn(needle, chart_text)
+                self.assertIn("16K/256", chart_text)
+                app.lang = "zh"
+                zh_chart_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("长文稳定性柱状图", zh_chart_text)
+                self.assertIn("prefill 峰值", zh_chart_text)
+                self.assertIn("decode 峰值", zh_chart_text)
+                app.lang = "en"
                 self.assertLess(
                     chart_text.index("Code"),
                     chart_text.index("Scientific computing"),
@@ -6425,6 +6432,42 @@ class ConsoleAppTests(unittest.TestCase):
             zh_text = "\n".join(app.snapshot_lines(118, 34, "none"))
             self.assertIn("思考: 最低（low）", zh_text)
             self.assertIn("温度: 0.3", zh_text)
+            app.close()
+
+    def test_benchmark_long_chart_is_left_to_right_bar_panel(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="benchmark")
+            levels = data.benchmark_long_levels(262144)
+            rows = [
+                {
+                    "key": f"long_{level['index']}",
+                    "group": "long",
+                    "label": level["label"],
+                    "input_label": level["input_label"],
+                    "status": "ok",
+                    "prefill_tok_s": 1400.0 - level["index"] * 150.0,
+                    "decode_tok_s": 80.0 - level["index"] * 8.0,
+                }
+                for level in levels
+            ]
+            cv = ui.Canvas(80, 12, app.theme)
+            app._draw_benchmark_long_chart(cv, 0, 0, 80, 12, rows)
+            plain_lines = ui.render_plain_lines(cv)
+            plain = "\n".join(plain_lines)
+            labels = ["16K/256", "32K/256", "64K/256", "128K/256", "256K/256"]
+            self.assertIn("prefill max", plain)
+            self.assertIn("decode max", plain)
+            self.assertIn(app.glyphs.blocks[-1], plain)
+            label_line = next(line for line in plain_lines if "16K/256" in line)
+            positions = [label_line.index(label) for label in labels]
+            self.assertEqual(positions, sorted(positions))
+            app.lang = "zh"
+            zh_cv = ui.Canvas(80, 12, app.theme)
+            app._draw_benchmark_long_chart(zh_cv, 0, 0, 80, 12, rows)
+            zh_plain = "\n".join(ui.render_plain_lines(zh_cv))
+            self.assertIn("长文稳定性柱状图", zh_plain)
+            self.assertIn("prefill 峰值", zh_plain)
+            self.assertIn("decode 峰值", zh_plain)
             app.close()
 
 

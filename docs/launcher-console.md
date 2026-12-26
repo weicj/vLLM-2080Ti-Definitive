@@ -401,8 +401,9 @@ represents body/content decode speed (`tok/s`), with prefill, repeat
 engine-step time (`engine N ms`), real-task acceptance (`accept N%`) and, when
 thinking is enabled, thinking-chain speed annotated in dim text below the bar.
 Selected long-context levels additionally appear in a separate lower panel with
-two continuous lines for prefill and decode, and their input-length labels
-along the bottom axis.
+paired prefill and decode bars ordered left to right by input length (each
+series scaled to its own peak), and their input-length labels along the bottom
+axis.
 The
 dialog asks whether to save an overall text report:
 `[ Save text report ]` (or `y`) writes
@@ -691,7 +692,7 @@ with restart persistence, System → Appearance & UI preferences, System → Hel
   (configurable temperature, per-model thinking choices, body/thinking split,
   MAX_NUM_SEQS=1 concurrent skip, concurrent average-per-stream chart,
   long-context ceiling/full-context ladder, checkbox selection/warning and the
-  lower prefill/decode line chart)
+  lower left-to-right prefill/decode bar panel)
 and the Benchmark workspace results dialog, single prefix-cache
 toggle migration,
 keyboard-only flows (including block folding, message dialog navigation and
