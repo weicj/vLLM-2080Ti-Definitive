@@ -2883,9 +2883,9 @@ class RenderMixin:
             wave_h = min(11, min(wave_h, max(7, body_h - 10)))
             lower_h = body_h - wave_h - 1
             if wave_h >= 7 and lower_h >= 6:
-                left_w = max(30, min(44, int(w * 0.36)))
+                left_w = max(32, min(44, int(round(w * 0.38))))
                 if w - left_w - 1 < 44:
-                    left_w = max(26, w - 45)
+                    left_w = max(28, w - 45)
                 right_w = w - left_w - 1
                 if right_w >= 34:
                     lower_y = body_y + wave_h + 1
@@ -2942,16 +2942,18 @@ class RenderMixin:
             decode = float(stream.display_decode or stream.decode_rate or 0.0)
             if decode <= 0 and not prefilling:
                 decode = total_decode / max(1, len(streams))
-            slots.append(
-                SlotView(
-                    index=index + 1,
-                    active=True,
-                    context_tokens=context,
-                    max_context_tokens=max_context,
-                    prefill_tok_s=prefill,
-                    decode_tok_s=decode,
-                )
+            view = SlotView(
+                index=index + 1,
+                active=True,
+                context_tokens=context,
+                max_context_tokens=max_context,
+                prefill_tok_s=prefill,
+                decode_tok_s=decode,
             )
+            view.prompt_tokens = float(max(0, prompt))
+            cached = getattr(stream, "cached_tokens", None)
+            view.cached_tokens = float(cached) if cached is not None else None
+            slots.append(view)
         active = max(0, int(round(float(getattr(route, "running", 0) or 0))))
         if active > len(slots):
             extra = active - len(slots)
@@ -2993,96 +2995,265 @@ class RenderMixin:
         ix, iy, iw, ih = cv.content_rect(x, y, w, h)
         if iw < 8 or ih < 1:
             return
-        row_y = iy
-
-        def cache_row(label: str, percent: float, right: str, start: str, end: str) -> None:
-            nonlocal row_y
-            if row_y >= iy + ih:
-                return
-            label_w = min(max(ui.display_width(label), 6), max(6, iw // 3))
-            right_text = ui.clip_text(right, max(4, iw - label_w - 4), ellipsis=self.glyphs.ellipsis)
-            right_w = ui.display_width(right_text)
-            bar_w = max(2, iw - label_w - right_w - 3)
-            label_text = _monitor_fit(ui.clip_text(label, label_w, ellipsis=self.glyphs.ellipsis), label_w)
-            cv.put_text(ix, row_y, label_text, fg=theme.muted, bg=theme.panel, bold=True, max_width=label_w)
-            cv.bar(
-                ix + label_w + 1,
-                row_y,
-                bar_w,
-                max(0.0, min(1.0, percent / 100.0)),
-                bg=theme.panel,
-                glyphs=self.glyphs,
-                start=start,
-                end=end,
-                t=self.t,
-            )
-            cv.put_text(ix + iw - right_w, row_y, right_text, fg=theme.ink_soft, bg=theme.panel, max_width=right_w)
-            row_y += 1
-
-        kv_total = int(getattr(route, "kv_total", 0) or 0)
-        kv_used = float(getattr(route, "kv_used_tokens", 0) or 0)
-        kv_right = f"{route.kv:3.0f}%"
-        if kv_total > 0:
-            kv_right += f" {_monitor_tokens(kv_used)}/{_monitor_tokens(kv_total)}"
-        cache_row(t("kv_cache"), route.kv, kv_right, theme.accent, theme.accent2)
         hits = float(getattr(route, "prefix_hits", 0) or 0)
         queries = float(getattr(route, "prefix_queries", 0) or 0)
-        prefix_right = f"{route.prefix:3.0f}%"
-        if queries > 0:
-            prefix_right += f" {_monitor_tokens(hits)}/{_monitor_tokens(queries)}"
-        cache_row(t("monitor_cache_prefix"), route.prefix, prefix_right, theme.info, theme.ok)
-        if row_y < iy + ih:
-            detail = t(
-                "monitor_cache_detail",
-                cached=_monitor_tokens(route.cached_tokens),
-                hits=_monitor_tokens(hits),
-                queries=_monitor_tokens(queries),
-            )
-            cv.put_text(ix, row_y, ui.clip_text(detail, iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, max_width=iw)
-            row_y += 1
-        if row_y < iy + ih:
-            config = t(
-                "monitor_cache_config",
-                block=str(route.cache_block_size) if getattr(route, "cache_block_size", None) else "-",
-                dtype=getattr(route, "cache_dtype", None) or "-",
-                state=t("monitor_cache_on" if getattr(route, "prefix_caching", True) else "monitor_cache_off"),
-            )
-            cv.put_text(ix, row_y, ui.clip_text(config, iw, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=iw)
-            row_y += 1
-        if row_y >= iy + ih:
-            return
-        header = t("monitor_slots", active=active_count, capacity=capacity)
-        cv.put_text(ix, row_y, ui.clip_text(header, iw, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, bold=True, max_width=iw)
-        row_y += 1
-        available = iy + ih - row_y
-        if available <= 0:
-            return
-        if not slots:
-            slots = [
+        kv_total = int(getattr(route, "kv_total", 0) or 0)
+        kv_used = float(getattr(route, "kv_used_tokens", 0) or 0)
+        footer_y = iy + ih - 1
+        available = ih - 1
+        ordered = [slot for slot in slots if slot.active] + [slot for slot in slots if not slot.active]
+        if not ordered:
+            ordered = [
                 SlotView(
                     index=1,
                     active=False,
                     max_context_tokens=int(getattr(route, "max_model_len", 0) or 0),
                 )
             ]
-        ordered = [slot for slot in slots if slot.active] + [slot for slot in slots if not slot.active]
-        more = len(ordered) > available
-        show = ordered[: max(1, available - (1 if more else 0))] if more else ordered
+        rich_slots = sum(2 if slot.active else 1 for slot in ordered) <= available
+        show = ordered
+        more = 0
+        if not rich_slots and len(ordered) > available:
+            keep = max(0, available - 1)
+            show = ordered[:keep]
+            more = len(ordered) - len(show)
+        total_context = sum(max(0.0, float(slot.context_tokens or 0.0)) for slot in slots)
+        row_y = iy
         for slot in show:
-            if row_y >= iy + ih:
+            if row_y >= footer_y:
                 break
-            self._draw_monitor_slot_row(cv, ix, row_y, iw, slot, route)
-            row_y += 1
-        if more and row_y < iy + ih:
-            remaining = len(ordered) - len(show)
+            if rich_slots and slot.active and footer_y - row_y >= 2:
+                self._draw_monitor_slot_rich(
+                    cv,
+                    ix,
+                    row_y,
+                    iw,
+                    slot,
+                    route,
+                    total_context=total_context,
+                )
+                row_y += 2
+            else:
+                self._draw_monitor_slot_row(cv, ix, row_y, iw, slot, route)
+                row_y += 1
+        if more and row_y < footer_y:
             cv.put_text(
                 ix,
                 row_y,
-                ui.clip_text(t("monitor_slots_more", count=remaining), iw, ellipsis=self.glyphs.ellipsis),
+                ui.clip_text(
+                    t("monitor_slots_more", count=more),
+                    iw,
+                    ellipsis=self.glyphs.ellipsis,
+                ),
                 fg=theme.faint,
                 bg=theme.panel,
                 italic=True,
                 max_width=iw,
+            )
+            row_y += 1
+        cache_lines: list[tuple[str, str]] = []
+        if hits > 0 or queries > 0 or float(getattr(route, "cached_tokens", 0) or 0) > 0:
+            cache_lines.append(
+                (
+                    t(
+                        "monitor_cache_detail",
+                        cached=_monitor_tokens(route.cached_tokens),
+                        hits=_monitor_tokens(hits),
+                        queries=_monitor_tokens(queries),
+                    ),
+                    theme.muted,
+                )
+            )
+        cache_lines.append(
+            (
+                t(
+                    "monitor_cache_config",
+                    block=str(route.cache_block_size) if getattr(route, "cache_block_size", None) else "-",
+                    dtype=getattr(route, "cache_dtype", None) or "-",
+                    state=t(
+                        "monitor_cache_on"
+                        if getattr(route, "prefix_caching", True)
+                        else "monitor_cache_off"
+                    ),
+                ),
+                theme.faint,
+            )
+        )
+        cache_start = max(row_y, footer_y - len(cache_lines))
+        for index, (text, color) in enumerate(cache_lines):
+            target_y = cache_start + index
+            if target_y >= footer_y:
+                break
+            cv.put_text(
+                ix,
+                target_y,
+                ui.clip_text(text, iw, ellipsis=self.glyphs.ellipsis),
+                fg=color,
+                bg=theme.panel,
+                max_width=iw,
+            )
+        kv_bits = f"{route.kv:.0f}%"
+        kv_tokens = (
+            f" {_monitor_tokens(kv_used)}/{_monitor_tokens(kv_total)}"
+            if kv_total > 0
+            else ""
+        )
+        prefix_core = f"{t('monitor_cache_prefix')} {route.prefix:.0f}%"
+        prefix_tokens = (
+            f" {_monitor_tokens(hits)}/{_monitor_tokens(queries)}"
+            if queries > 0
+            else ""
+        )
+        footer_candidates = [
+            f"KV {kv_bits}{kv_tokens} · {prefix_core}{prefix_tokens}",
+            f"KV {kv_bits}{kv_tokens} · {prefix_core}",
+            f"KV {kv_bits} · {prefix_core}",
+        ]
+        footer_text = footer_candidates[-1]
+        for candidate in footer_candidates:
+            if ui.display_width(candidate) <= iw:
+                footer_text = candidate
+                break
+        cv.put_text(
+            ix,
+            footer_y,
+            ui.clip_text(footer_text, iw, ellipsis=self.glyphs.ellipsis),
+            fg=theme.ink_soft,
+            bg=theme.panel,
+            bold=True,
+            max_width=iw,
+        )
+
+    def _draw_monitor_slot_rich(
+        self,
+        cv: ui.Canvas,
+        x: int,
+        y: int,
+        w: int,
+        slot: SlotView,
+        route: Any,
+        *,
+        total_context: float,
+    ) -> None:
+        theme = self.theme
+        t = self.tr
+        max_context = int(slot.max_context_tokens or getattr(route, "max_model_len", 0) or 0)
+        context = max(0.0, float(slot.context_tokens or 0.0))
+        fraction = max(0.0, min(1.0, context / max_context)) if max_context > 0 else 0.0
+        label = f"S{slot.index}"
+        label_w = max(2, ui.display_width(label))
+        pct_text = f"{fraction * 100:3.0f}%"
+        tokens_text = (
+            f"{_monitor_tokens(context)}/{_monitor_tokens(max_context)}"
+            if max_context > 0
+            else _monitor_tokens(context)
+        )
+        tokens_w = ui.display_width(tokens_text)
+        pct_w = ui.display_width(pct_text)
+        if label_w + tokens_w + pct_w + 7 > w:
+            self._draw_monitor_slot_row(cv, x, y, w, slot, route)
+            return
+        bar_w = max(2, w - (label_w + tokens_w + pct_w + 3))
+        xcur = x
+        cv.put_text(
+            xcur,
+            y,
+            label,
+            fg=theme.accent_text,
+            bg=theme.panel,
+            bold=True,
+            max_width=label_w,
+        )
+        xcur += label_w + 1
+        cv.put_text(
+            xcur,
+            y,
+            tokens_text,
+            fg=theme.ink_soft,
+            bg=theme.panel,
+            max_width=tokens_w,
+        )
+        xcur += tokens_w + 1
+        start, end = (
+            (theme.warn, theme.danger)
+            if fraction >= 0.85
+            else (theme.info, theme.accent2)
+        )
+        cv.bar(
+            xcur,
+            y,
+            bar_w,
+            fraction,
+            bg=theme.panel,
+            glyphs=self.glyphs,
+            start=start,
+            end=end,
+            t=self.t,
+        )
+        xcur += bar_w + 1
+        cv.put_text(
+            xcur,
+            y,
+            pct_text,
+            fg=theme.ink_soft,
+            bg=theme.panel,
+            max_width=pct_w,
+        )
+        p_text = f"P{_monitor_rate(slot.prefill_tok_s)}"
+        d_text = f"D{_monitor_rate(slot.decode_tok_s)}"
+        kv_total = int(getattr(route, "kv_total", 0) or 0)
+        if kv_total > 0:
+            kv_share = context / kv_total * 100.0
+        elif total_context > 0:
+            kv_share = context / total_context * 100.0
+        else:
+            kv_share = 0.0
+        parts = [t("monitor_slot_kv", value=f"{min(999.0, kv_share):.0f}%")]
+        prompt_tokens = float(getattr(slot, "prompt_tokens", 0.0) or 0.0)
+        cached_tokens = getattr(slot, "cached_tokens", None)
+        if not bool(getattr(route, "prefix_caching", True)):
+            parts.append(t("monitor_slot_prefix_off"))
+        elif cached_tokens is not None and prompt_tokens > 0:
+            reuse = max(0.0, min(100.0, float(cached_tokens) / prompt_tokens * 100.0))
+            parts.append(t("monitor_slot_prefix", value=f"{reuse:.0f}%"))
+        else:
+            parts.append(t("monitor_slot_prefix_unknown"))
+        suffix = " · " + " · ".join(parts)
+        line_y = y + 1
+        p_width = ui.display_width(p_text)
+        d_width = ui.display_width(d_text)
+        needed = 1 + p_width + 1 + d_width + ui.display_width(suffix)
+        xcur = x + (1 if needed <= w else 0)
+        cv.put_text(
+            xcur,
+            line_y,
+            p_text,
+            fg=theme.info,
+            bg=theme.panel,
+            bold=True,
+            max_width=max(1, x + w - xcur),
+        )
+        xcur += p_width
+        if xcur < x + w:
+            xcur += 1
+        cv.put_text(
+            xcur,
+            line_y,
+            ui.clip_text(d_text, max(1, x + w - xcur), ellipsis=""),
+            fg=theme.accent_text,
+            bg=theme.panel,
+            bold=True,
+            max_width=max(1, x + w - xcur),
+        )
+        xcur += d_width
+        if suffix and xcur + 4 < x + w:
+            cv.put_text(
+                xcur,
+                line_y,
+                ui.clip_text(suffix, max(1, x + w - xcur), ellipsis=self.glyphs.ellipsis),
+                fg=theme.muted,
+                bg=theme.panel,
+                max_width=max(1, x + w - xcur),
             )
 
     def _draw_monitor_slot_row(self, cv: ui.Canvas, x: int, y: int, w: int, slot: SlotView, route: Any) -> None:
@@ -3327,7 +3498,6 @@ class RenderMixin:
                 f"{pulse} {status_text}  ·  {t('prefill').upper()} {route.prefill:.1f} tok/s"
                 f"  ·  {t('ttft')} {ttft}  ·  {t('itl')} {itl}"
                 f"  ·  {t('req_s')} {route.req_rate:.2f}  ·  {t('running')} {route.running:.0f}  ·  {t('waiting')} {route.waiting:.0f}"
-                f"  ·  {t('kv_cache')} {route.kv:.0f}%  ·  {t('prefix_hit')} {route.prefix:.0f}%"
             )
             cv.put_text(x, y, ui.clip_text(text, w, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel, max_width=w)
             return
@@ -3341,12 +3511,8 @@ class RenderMixin:
                 theme.ink_soft,
             ),
             (
-                f"{t('running')} {route.running:.0f}  ·  {t('waiting')} {route.waiting:.0f}  ·  {t('kv_cache')} {route.kv:.0f}%",
+                f"{t('running')} {route.running:.0f}  ·  {t('waiting')} {route.waiting:.0f}  ·  peak prefill {_monitor_rate(route.peak_prefill)} tok/s",
                 theme.muted,
-            ),
-            (
-                f"{t('prefix_hit')} {route.prefix:.0f}%  ·  peak prefill {_monitor_rate(route.peak_prefill)} tok/s",
-                theme.faint,
             ),
         ]
         for index, (text, color) in enumerate(lines[:h]):

@@ -328,6 +328,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "monitor_cache_config": "blk {block} · {dtype} · pfx {state}",
         "monitor_cache_on": "on",
         "monitor_cache_off": "off",
+        "monitor_slot_kv": "KV {value}",
+        "monitor_slot_prefix": "pfx {value}",
+        "monitor_slot_prefix_off": "pfx off",
+        "monitor_slot_prefix_unknown": "pfx —",
         "monitor_sample_time": "TIME",
         "monitor_sample_pre": "PREFILL",
         "monitor_sample_dec": "DECODE",
@@ -750,6 +754,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "monitor_cache_config": "块 {block} · {dtype} · 前缀 {state}",
         "monitor_cache_on": "开",
         "monitor_cache_off": "关",
+        "monitor_slot_kv": "KV {value}",
+        "monitor_slot_prefix": "前缀{value}",
+        "monitor_slot_prefix_off": "前缀关",
+        "monitor_slot_prefix_unknown": "前缀—",
         "monitor_sample_time": "时间",
         "monitor_sample_pre": "预填充",
         "monitor_sample_dec": "解码",
@@ -1906,7 +1914,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "6. Monitor",
             (
                 "The header shows route chips, decode/prefill filled multi-row waveforms with current and peak tok/s, latency/request telemetry and session totals.",
-                "Slots & cache shows KV-cache and prefix-hit bars, cached/hit/query counters, cache block geometry and per-slot context bars (S1, S2, …) with prefixed P/D speeds. Active chat windows feed per-slot context and speed for the current route; otherwise active slots follow running requests.",
+                "Slots & cache expands the active slots (S1, S2, …) with context tokens, progress bars, prefixed P/D speeds, each slot's share of the engine KV-cache pool and prefix reuse from chat usage (— when unavailable). A compact footer summarizes engine KV-cache usage, prefix-hit rate/counters, cached tokens and cache block geometry. Active chat windows feed per-slot context, cache and speed for the current route; otherwise active slots follow running requests.",
                 "Recent requests are reconstructed from /metrics counter deltas. ←/→ switch routes, Space/F freeze/resume, R refreshes, ↑↓/PgUp/PgDn/wheel/drag scroll, C opens Chat and Ctrl+F or Fullscreen expands the page; Esc exits fullscreen.",
                 "If /metrics is unavailable the page reports METRICS OFF/UNREACHABLE and falls back to vLLM log statistics when possible.",
             ),
@@ -2006,7 +2014,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "6. 监控",
             (
                 "顶部显示路线标签、填充式多行 decode/prefill 波形（含当前值与峰值 tok/s）、延迟/请求指标与会话累计。",
-                "“槽位与缓存”显示 KV 缓存与前缀命中进度条、复用/命中/查询计数、缓存块几何，以及各槽位上下文进度条（S1、S2…）和对应 P/D 速度。当前路线正在对话时槽位来自活动对话窗口；否则活跃槽位跟随 running 请求数。",
+                "“槽位与缓存”直接展开各活跃槽位（S1、S2…）：上下文 token 数与进度条、带前缀的 P/D 速度、该槽位占引擎 KV 缓存池的比例，以及对话 usage 上报的前缀复用比例（缺失时显示 —）。底部紧凑汇总引擎 KV 缓存占用、前缀命中率/计数、复用 token 与缓存块几何。当前路线正在对话时槽位来自活动对话窗口；否则活跃槽位跟随 running 请求数。",
                 "最近请求由 /metrics 计数器差值重建。←/→ 切换路线，Space/F 冻结/继续，R 刷新，↑↓/PgUp/PgDn/滚轮/拖动滚动请求，C 打开对话，Ctrl+F 或“全屏”展开页面，Esc 退出全屏。",
                 "/metrics 不可用时显示 METRICS OFF/UNREACHABLE，并在可能时回退到 vLLM 日志统计。",
             ),
@@ -5268,6 +5276,7 @@ class ChatMessage:
     finished_at: float | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cached_tokens: int | None = None
     finish_reason: str | None = None
     error: str | None = None
     cancelled: bool = False
@@ -5798,6 +5807,7 @@ class ChatSlot:
     chunks: int = 0
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cached_tokens: int | None = None
     decode_rate: float = 0.0
     display_decode: float = 0.0
     last_token_at: float = 0.0
@@ -5833,6 +5843,7 @@ class ChatSlot:
         self.chunks = 0
         self.prompt_tokens = None
         self.completion_tokens = None
+        self.cached_tokens = None
         self.decode_rate = 0.0
         self.last_token_at = 0.0
         self.token_times.clear()

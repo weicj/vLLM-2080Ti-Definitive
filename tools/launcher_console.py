@@ -3206,6 +3206,16 @@ class ConsoleApp(RenderMixin):
             if isinstance(completion, int):
                 message.completion_tokens = completion
                 slot.completion_tokens = completion
+            cached = None
+            details = usage.get("prompt_tokens_details")
+            if isinstance(details, dict):
+                cached = details.get("cached_tokens")
+            if not isinstance(cached, (int, float)):
+                cached = usage.get("cached_tokens")
+            if isinstance(cached, (int, float)):
+                cached_value = max(0, int(cached))
+                message.cached_tokens = cached_value
+                slot.cached_tokens = cached_value
         finish = event.get("finish")
         if finish:
             message.finish_reason = str(finish)

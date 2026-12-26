@@ -451,18 +451,22 @@ The console monitor reads `MonitorController` (the same `/metrics` and log
 fallback used by the standalone monitor) and adds mouse interaction:
 
 - Route chips and a large animated decode tok/s numeral, with prefill, TTFT,
-  ITL, req/s, running/waiting, KV-cache and prefix-hit telemetry beside it,
-  then session totals (requests, prompt/cached/output tokens, start time) and
-  a compact line with model, layout, mode, profile, API and PID.
+  ITL, req/s and running/waiting telemetry beside it, then session totals
+  (requests, prompt/cached/output tokens, start time) and a compact line with
+  model, layout, mode, profile, API and PID. Engine KV-cache/prefix details
+  live in the Slots & cache card below instead of being repeated here.
 - **Throughput waveforms**: filled multi-row decode (`↓`) and prefill (`↑`)
   waveforms over the last 60 samples, each with its current and peak tok/s
   (llm-visuals-style block fill; narrow layouts fall back to a compact
   sparkline when space is insufficient).
-- **Slots & cache**: KV-cache and prefix-hit progress bars with token counts,
-  cached-token/hit/query counters, cache geometry (`block`, dtype, prefix cache
-  on/off), and per-slot context-size progress bars (`S1`, `S2`, …) with each
-  slot's prefill/decode speed. Concurrent chat windows on the active route feed
-  their per-slot context and p/d speeds; otherwise active slots follow the
+- **Slots & cache**: expanded per-slot rows (`S1`, `S2`, …) with context tokens
+  and a progress bar (`context / MAX_MODEL_LEN`), prefixed prefill/decode
+  speeds, each slot's share of the engine KV-cache pool, and prefix reuse from
+  chat usage (`—` when the server does not report per-slot cached tokens). A
+  compact footer summarizes engine KV-cache usage and token counts, prefix-hit
+  rate/counters, cached tokens and cache geometry (`block`, dtype, prefix cache
+  on/off). Concurrent chat windows on the active route feed their per-slot
+  context, cache fields and p/d speeds; otherwise active slots follow the
   server's running request count and capacity follows `MAX_NUM_SEQS`.
 - **Recent requests**: newest-first completed requests with time, finish
   status, prompt/cached tokens, prefill tok/s, output tokens, decode tok/s,

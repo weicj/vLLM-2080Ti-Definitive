@@ -160,7 +160,16 @@ class FakeVllmServer:
                     self.wfile.write(
                         (
                             "data: "
-                            + json.dumps({"choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 33}})
+                            + json.dumps(
+                                {
+                                    "choices": [],
+                                    "usage": {
+                                        "prompt_tokens": 120,
+                                        "completion_tokens": 33,
+                                        "prompt_tokens_details": {"cached_tokens": 60},
+                                    },
+                                }
+                            )
                             + "\n\n"
                         ).encode()
                     )
@@ -2908,7 +2917,10 @@ class ConsoleAppTests(unittest.TestCase):
                 monitor_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
                 self.assertIn("demo-model", monitor_lines)
                 self.assertIn("tok/s", monitor_lines)
-                self.assertIn("Prefix hit", monitor_lines)
+                self.assertIn("Slots & cache", monitor_lines)
+                self.assertIn("Prefix", monitor_lines)
+                self.assertNotIn("Prefix hit", monitor_lines)
+                self.assertNotIn("KV cache", monitor_lines)
                 self.assertIn("Recent requests", monitor_lines)
                 self.assertEqual(len(app.chat_slots), 2)
                 # Send concurrently in both chat windows
@@ -2932,6 +2944,7 @@ class ConsoleAppTests(unittest.TestCase):
                     self.assertIn("Hello! Here is a page", message.text)
                     self.assertIn("Let me think.", message.reasoning)
                     self.assertEqual((message.prompt_tokens, message.completion_tokens), (120, 33))
+                    self.assertEqual(message.cached_tokens, 60)
                     self.assertTrue(message.chunks >= 2)
                     self.assertGreater(slot.active_speed(), 0.0)
                 chat_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
@@ -3063,8 +3076,10 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("Slots 1/2", text)
                 self.assertIn("S1", text)
                 self.assertIn("P120 D40.0", text)
-                self.assertIn("KV cache", text)
-                self.assertIn("Prefix", text)
+                self.assertIn("KV 42% 1.7k/4.1k", text)
+                self.assertIn("Prefix 71%", text)
+                self.assertNotIn("Prefix hit", text)
+                self.assertNotIn("KV cache", text)
                 self.assertIn("cached 64 · hit 71/100", text)
                 self.assertIn("blk 832 · float16 · pfx on", text)
                 # The request table scrolls by keys, wheel, and draggable scrollbar.
@@ -3139,6 +3154,7 @@ class ConsoleAppTests(unittest.TestCase):
                     prefill_rate=80.0,
                     display_decode=30.0,
                     decode_rate=30.0,
+                    cached_tokens=1200,
                 ),
                 SimpleNamespace(
                     streaming=True,
@@ -3159,6 +3175,10 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertAlmostEqual(slots[1].prefill_tok_s, 120.0)
             self.assertAlmostEqual(slots[0].decode_tok_s, 30.0)
             self.assertAlmostEqual(slots[1].decode_tok_s, 10.0)
+            self.assertAlmostEqual(slots[0].prompt_tokens, 2000.0)
+            self.assertAlmostEqual(slots[0].cached_tokens, 1200.0)
+            self.assertAlmostEqual(slots[1].prompt_tokens, 1000.0)
+            self.assertIsNone(slots[1].cached_tokens)
             cv = ui.Canvas(44, 10, app.theme)
             app._draw_monitor_context(cv, 0, 0, 44, 10, route)
             text = "\n".join(ui.render_plain_lines(cv))
@@ -3169,6 +3189,11 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("P120 D10.0", text)
             self.assertIn("2.5k/16.4k", text)
             self.assertIn("1.2k/16.4k", text)
+            self.assertIn("KV 61%", text)
+            self.assertIn("KV 31%", text)
+            self.assertIn("pfx 60%", text)
+            self.assertIn("pfx —", text)
+            self.assertIn("KV 50% 2.0k/4.1k · Prefix 25% 10/40", text)
             app.close()
 
     def test_fake_launch_flow_success_failure_and_stop_modal(self) -> None:
