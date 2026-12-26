@@ -372,10 +372,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_thinking_stream": "Thinking…",
         "chat_thought_lines": "{count} lines",
         "chat_thought_collapsed": "expand",
-        "chat_thought_more": "… {count} more · expand",
+        "chat_thought_earlier": "… {count} earlier · expand",
         "chat_code_lines": "{count} lines",
         "chat_html_lines": "{count} lines",
         "chat_code_more": "… {count} more · expand",
+        "chat_code_earlier": "… {count} earlier · expand",
         "chat_expand_all": "Expand all",
         "chat_collapse_all": "Collapse all",
         "chat_waiting_first": "Waiting for first token…",
@@ -793,10 +794,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_thinking_stream": "思考中…",
         "chat_thought_lines": "{count} 行",
         "chat_thought_collapsed": "展开",
-        "chat_thought_more": "… 还有 {count} 行 · 展开",
+        "chat_thought_earlier": "… 前面还有 {count} 行 · 展开",
         "chat_code_lines": "{count} 行",
         "chat_html_lines": "{count} 行",
         "chat_code_more": "… 还有 {count} 行 · 展开",
+        "chat_code_earlier": "… 前面还有 {count} 行 · 展开",
         "chat_expand_all": "全部展开",
         "chat_collapse_all": "全部收起",
         "chat_waiting_first": "等待首个 token…",
@@ -1501,26 +1503,32 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_service_ready": "{status} · {model} · {endpoint}",
         "benchmark_service_stopped": "No active service",
         "benchmark_service_label": "Service",
-        "benchmark_settings_line": "{thinking} · temp {temperature} · concurrent streams {count}",
         "benchmark_thinking_off": "thinking off",
         "benchmark_thinking_on": "thinking on",
         "benchmark_thinking_low": "thinking low (minimum)",
         "benchmark_thinking_medium": "thinking medium",
         "benchmark_thinking_high": "thinking high",
         "benchmark_thinking_xhigh": "thinking xhigh",
+        "benchmark_thinking_control_off": "off",
+        "benchmark_thinking_control_on": "on",
+        "benchmark_thinking_control_low": "low (minimum)",
+        "benchmark_thinking_control_medium": "medium",
+        "benchmark_thinking_control_high": "high",
+        "benchmark_thinking_control_xhigh": "xhigh",
         "benchmark_thinking_label": "Thinking",
         "benchmark_temperature_label": "Temp",
         "benchmark_thinking_toast": "Thinking: {label}",
         "benchmark_temperature_toast": "Temperature: {value}",
         "benchmark_profile_line": "Profile {profile}",
         "benchmark_group_standard": "1 · Standard single-session repeat (repo profile protocol)",
-        "benchmark_groups_title": "Test groups",
+        "benchmark_setup_title": "Test setup",
+        "benchmark_test_sets_label": "Test sets",
         "benchmark_group_standard_desc": "Completions · repeated 1 2 3 4 · 4K/128 warm-up + 3-run median · 32K/512 one run",
         "benchmark_group_concurrent": "2 · Concurrent common-repeat decode",
-        "benchmark_group_concurrent_desc": "Completions · {count} simultaneous streams · 4Kpp/4Ktg each · prefill total, decode average per stream",
+        "benchmark_group_concurrent_desc": "Completions · 4Kpp/4Ktg per stream · prefill total, decode average per stream",
         "benchmark_group_concurrent_desc_disabled": "Completions · skipped: MAX_NUM_SEQS={max_seqs} allows only 1 concurrent stream",
         "benchmark_group_real": "3 · Real tasks (≤2K input / 16K output, may end early)",
-        "benchmark_group_real_desc": "Chat completions · code, scientific computing, English sci-fi novel, Chinese wuxia novel · {thinking}",
+        "benchmark_group_real_desc": "Chat · code, scientific computing, English sci-fi novel, Chinese wuxia novel",
         "benchmark_run_all": "Run all",
         "benchmark_run_standard": "Standard",
         "benchmark_run_concurrent": "Concurrent",
@@ -1669,26 +1677,32 @@ BENCHMARK_I18N: dict[str, dict[str, str]] = {
         "benchmark_service_ready": "{status} · {model} · {endpoint}",
         "benchmark_service_stopped": "当前没有可用服务",
         "benchmark_service_label": "服务",
-        "benchmark_settings_line": "{thinking} · 温度 {temperature} · 并发数 {count}",
         "benchmark_thinking_off": "关闭思考",
         "benchmark_thinking_on": "开启思考",
         "benchmark_thinking_low": "最低思考（low）",
         "benchmark_thinking_medium": "中等思考（medium）",
         "benchmark_thinking_high": "高思考（high）",
         "benchmark_thinking_xhigh": "最高思考（xhigh）",
+        "benchmark_thinking_control_off": "关闭",
+        "benchmark_thinking_control_on": "开启",
+        "benchmark_thinking_control_low": "最低（low）",
+        "benchmark_thinking_control_medium": "中等（medium）",
+        "benchmark_thinking_control_high": "高（high）",
+        "benchmark_thinking_control_xhigh": "最高（xhigh）",
         "benchmark_thinking_label": "思考",
         "benchmark_temperature_label": "温度",
         "benchmark_thinking_toast": "思考：{label}",
         "benchmark_temperature_toast": "温度：{value}",
         "benchmark_profile_line": "配置 {profile}",
         "benchmark_group_standard": "1 · 标准单会话连续复读（仓库 Profile 口径）",
-        "benchmark_groups_title": "测试分组",
+        "benchmark_setup_title": "测试设置",
+        "benchmark_test_sets_label": "测试集",
         "benchmark_group_standard_desc": "Completions · 复读 1 2 3 4 · 4K/128 预热+三轮中位数 · 32K/512 测一轮",
         "benchmark_group_concurrent": "2 · 并发共同复读解码",
-        "benchmark_group_concurrent_desc": "Completions · {count} 路同时请求 · 每路 4Kpp/4Ktg · prefill 合计，decode 取每路平均",
+        "benchmark_group_concurrent_desc": "Completions · 每路 4Kpp/4Ktg · prefill 合计，decode 取每路平均",
         "benchmark_group_concurrent_desc_disabled": "Completions · 已跳过：MAX_NUM_SEQS={max_seqs} 仅允许 1 路并发",
         "benchmark_group_real": "3 · 真实任务（≤2K 输入 / 16K 输出，可提前结束）",
-        "benchmark_group_real_desc": "Chat completions · 代码、科学计算、英文科幻小说、中文武侠小说 · {thinking}",
+        "benchmark_group_real_desc": "Chat · 代码、科学计算、英文科幻小说、中文武侠小说",
         "benchmark_run_all": "全部测试",
         "benchmark_run_standard": "标准",
         "benchmark_run_concurrent": "并发",
@@ -5580,6 +5594,28 @@ def _format_bytes(size: int) -> str:
     return f"{size / 1024 / 1024:.1f} MB"
 
 
+def _tail_clip_text(text: str, width: int, *, ellipsis: str = "…") -> str:
+    """Clip text from the left so the newest tail stays visible."""
+    if width <= 0:
+        return ""
+    if display_width(text) <= width:
+        return text
+    ell_w = display_width(ellipsis)
+    if ell_w >= width:
+        ellipsis = ellipsis[-1:] if width >= 1 else ""
+        ell_w = display_width(ellipsis)
+    limit = width - ell_w
+    kept: list[str] = []
+    used = 0
+    for ch in reversed(text):
+        w = display_width(ch)
+        if used + w > limit:
+            break
+        kept.append(ch)
+        used += w
+    return ellipsis + "".join(reversed(kept))
+
+
 def render_message(
     message: ChatMessage,
     msg_index: int,
@@ -5681,14 +5717,15 @@ def render_message(
                     for wline in wrapped:
                         lines.append(RenderLine([(indent + "│ ", Style(fg=theme.thought, bg=bg)), *wline], bg, action=block.key))
             else:
-                preview = raw_lines[: max(1, thought_preview_lines)]
-                for raw in preview:
-                    clipped = clip_text(raw, content_width - 4, ellipsis="…" if glyphs_unicode else "...")
-                    lines.append(RenderLine([(indent + "│ ", Style(fg=theme.thought, bg=bg)), (clipped, thought_style)], bg, action=block.key))
+                preview_count = max(1, thought_preview_lines)
+                preview = raw_lines[-preview_count:] if raw_lines else []
                 remaining = len(raw_lines) - len(preview)
                 if remaining > 0:
-                    more = t("chat_thought_more", count=remaining)
-                    lines.append(RenderLine([(indent + "  ", base), (more, Style(fg=theme.faint, bg=bg))], bg, action=block.key))
+                    earlier = t("chat_thought_earlier", count=remaining)
+                    lines.append(RenderLine([(indent + "  ", base), (earlier, Style(fg=theme.faint, bg=bg))], bg, action=block.key))
+                for raw in preview:
+                    clipped = _tail_clip_text(raw, content_width - 4, ellipsis="…" if glyphs_unicode else "...")
+                    lines.append(RenderLine([(indent + "│ ", Style(fg=theme.thought, bg=bg)), (clipped, thought_style)], bg, action=block.key))
             continue
         if block.kind in {"code", "html"}:
             content_lines = block.content.splitlines()
@@ -5716,13 +5753,24 @@ def render_message(
                 if not content_lines:
                     lines.append(RenderLine([(indent + "│ ", Style(fg=color, bg=bg)), ("(empty)", Style(fg=theme.faint, bg=theme.panel_alt))], bg))
             else:
-                preview = content_lines[:2]
-                for raw in preview:
-                    clipped = clip_text(raw.strip(), content_width - 8, ellipsis="…" if glyphs_unicode else "...")
-                    lines.append(RenderLine([(indent + "│ ", Style(fg=color, bg=bg)), (" " + clipped, code_style)], bg, action=block.key))
-                remaining = count - len(preview)
-                more = t("chat_code_more", count=remaining) if remaining > 0 else t("chat_thought_collapsed")
-                lines.append(RenderLine([(indent + "  ", base), (more, Style(fg=theme.faint, bg=bg))], bg, action=block.key))
+                streaming_block = message.partial and block is blocks[-1]
+                if streaming_block:
+                    preview = content_lines[-2:] if content_lines else []
+                    remaining = count - len(preview)
+                    if remaining > 0:
+                        earlier = t("chat_code_earlier", count=remaining)
+                        lines.append(RenderLine([(indent + "  ", base), (earlier, Style(fg=theme.faint, bg=bg))], bg, action=block.key))
+                    for raw in preview:
+                        clipped = _tail_clip_text(raw.strip(), content_width - 8, ellipsis="…" if glyphs_unicode else "...")
+                        lines.append(RenderLine([(indent + "│ ", Style(fg=color, bg=bg)), (" " + clipped, code_style)], bg, action=block.key))
+                else:
+                    preview = content_lines[:2]
+                    for raw in preview:
+                        clipped = clip_text(raw.strip(), content_width - 8, ellipsis="…" if glyphs_unicode else "...")
+                        lines.append(RenderLine([(indent + "│ ", Style(fg=color, bg=bg)), (" " + clipped, code_style)], bg, action=block.key))
+                    remaining = count - len(preview)
+                    more = t("chat_code_more", count=remaining) if remaining > 0 else t("chat_thought_collapsed")
+                    lines.append(RenderLine([(indent + "  ", base), (more, Style(fg=theme.faint, bg=bg))], bg, action=block.key))
             continue
         # regular markdown text
         for md_line in render_markdown_text(block.content, content_width, theme, base_bg=bg, glyphs_unicode=glyphs_unicode):
@@ -6049,6 +6097,14 @@ BENCHMARK_THINKING_LABEL_KEYS = {
     "high": "benchmark_thinking_high",
     "xhigh": "benchmark_thinking_xhigh",
 }
+BENCHMARK_THINKING_CONTROL_LABEL_KEYS = {
+    "off": "benchmark_thinking_control_off",
+    "on": "benchmark_thinking_control_on",
+    "low": "benchmark_thinking_control_low",
+    "medium": "benchmark_thinking_control_medium",
+    "high": "benchmark_thinking_control_high",
+    "xhigh": "benchmark_thinking_control_xhigh",
+}
 
 
 class BenchmarkError(RuntimeError):
@@ -6124,6 +6180,13 @@ def benchmark_thinking_mode(model_family: str, model_name: str = "") -> str:
 
 def benchmark_thinking_label(lang: str, mode: str) -> str:
     key = BENCHMARK_THINKING_LABEL_KEYS.get(str(mode or "off"), "benchmark_thinking_off")
+    return translate(lang, key)
+
+
+def benchmark_thinking_control_label(lang: str, mode: str) -> str:
+    key = BENCHMARK_THINKING_CONTROL_LABEL_KEYS.get(
+        str(mode or "off"), "benchmark_thinking_control_off"
+    )
     return translate(lang, key)
 
 

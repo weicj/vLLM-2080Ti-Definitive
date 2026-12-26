@@ -5284,7 +5284,7 @@ class RenderMixin:
             temperature = snapshot.get("temperature", temperature)
             concurrency = int(snapshot.get("concurrency") or concurrency)
         thinking_options = tuple(capability.get("options") or ())
-        thinking_label = data.benchmark_thinking_label(self.lang, thinking)
+        thinking_control_label = data.benchmark_thinking_control_label(self.lang, thinking)
         temperature_text = data.format_benchmark_temperature(temperature)
         has_route, service_text, service_color = self._benchmark_service_line()
         has_any_result = any(
@@ -5325,29 +5325,24 @@ class RenderMixin:
                 max_width=max(4, hw - 2),
             )
             if hh >= 2:
-                settings_bits = [
-                    t(
-                        "benchmark_settings_line",
-                        thinking=thinking_label,
-                        temperature=temperature_text,
-                        count=concurrency,
-                    ),
-                ]
                 route = self.chat_route() if hasattr(self, "chat_route") else None
                 profile = (
                     (getattr(route, "profile", "") if route is not None else "")
                     or self.config.profile
                 )
                 if profile:
-                    settings_bits.append(t("benchmark_profile_line", profile=profile))
-                cv.put_text(
-                    hx,
-                    hy + 1,
-                    ui.clip_text(" · ".join(settings_bits), hw, ellipsis=self.glyphs.ellipsis),
-                    fg=theme.muted,
-                    bg=theme.panel,
-                    max_width=hw,
-                )
+                    cv.put_text(
+                        hx,
+                        hy + 1,
+                        ui.clip_text(
+                            t("benchmark_profile_line", profile=profile),
+                            hw,
+                            ellipsis=self.glyphs.ellipsis,
+                        ),
+                        fg=theme.muted,
+                        bg=theme.panel,
+                        max_width=hw,
+                    )
 
         plan_y = y + hero_h
         self._card(
@@ -5356,12 +5351,150 @@ class RenderMixin:
             plan_y,
             w,
             plan_h,
-            title=t("benchmark_groups_title"),
+            title=t("benchmark_setup_title"),
             bg=theme.panel,
             border=theme.edge,
         )
         px, py, pw, ph = cv.content_rect(x, plan_y, w, plan_h)
         if pw >= 8 and ph >= 1:
+            row_y = py
+
+            def _draw_setting_group(
+                cx: int,
+                row: int,
+                label: str,
+                minus_action: tuple[Any, ...],
+                plus_action: tuple[Any, ...],
+                minus_disabled: bool,
+                plus_disabled: bool,
+            ) -> int:
+                label = f" {label} "
+                group_w = 5 + ui.display_width(label) + 5
+                avail = px + pw - cx
+                if group_w > avail:
+                    max_label = avail - 10
+                    if max_label < 4:
+                        return cx
+                    clipped = ui.clip_text(
+                        label.strip(),
+                        max_label,
+                        ellipsis=self.glyphs.ellipsis,
+                    )
+                    label = f" {clipped} "
+                    group_w = 5 + ui.display_width(label) + 5
+                label_w = ui.display_width(label)
+                cx += self._button(
+                    cv,
+                    cx,
+                    row,
+                    "-",
+                    minus_action,
+                    disabled=minus_disabled,
+                )
+                cv.put_text(
+                    cx,
+                    row,
+                    ui.clip_text(label, max(2, label_w), ellipsis=self.glyphs.ellipsis),
+                    fg=theme.ink_soft,
+                    bg=theme.panel,
+                    max_width=max(2, label_w),
+                )
+                cx += label_w
+                cx += self._button(
+                    cv,
+                    cx,
+                    row,
+                    "+",
+                    plus_action,
+                    disabled=plus_disabled,
+                )
+                return cx
+
+            cx = px
+            setting_groups = [
+                (
+                    f"{t('benchmark_thinking_label')}: {thinking_control_label}",
+                    ("bench_thinking", -1),
+                    ("bench_thinking", 1),
+                    running or len(thinking_options) <= 1,
+                    running or len(thinking_options) <= 1,
+                ),
+                (
+                    f"{t('benchmark_temperature_label')}: {temperature_text}",
+                    ("bench_temperature", -1),
+                    ("bench_temperature", 1),
+                    running or temperature <= data.BENCHMARK_TEMPERATURE_MIN,
+                    running or temperature >= data.BENCHMARK_TEMPERATURE_MAX,
+                ),
+            ]
+            if concurrency_supported:
+                setting_groups.append(
+                    (
+                        f"{t('benchmark_concurrency_label')}: {concurrency}",
+                        ("bench_concurrency", -1),
+                        ("bench_concurrency", 1),
+                        running or concurrency <= data.BENCHMARK_CONCURRENCY_MIN,
+                        running or concurrency >= max_concurrency,
+                    )
+                )
+            control_row = row_y
+            cx = px
+            for group in setting_groups:
+                group_w = 5 + ui.display_width(f" {group[0]} ") + 5
+                if cx > px and cx + group_w > px + pw:
+                    control_row += 1
+                    cx = px
+                if control_row >= py + ph:
+                    break
+                cx = _draw_setting_group(cx, control_row, *group)
+                if cx < px + pw:
+                    cx += 2
+            row_y = control_row + 1
+            if row_y < py + ph:
+                cv.put_text(
+                    px,
+                    row_y,
+                    t("benchmark_test_sets_label"),
+                    fg=theme.faint,
+                    bg=theme.panel,
+                    bold=True,
+                )
+                row_y += 1
+            if row_y < py + ph:
+                items = [
+                    (
+                        t("benchmark_run_all"),
+                        ("bench_run_all",),
+                        {"primary": True, "disabled": running or not has_route},
+                    ),
+                    (
+                        t("benchmark_run_standard"),
+                        ("bench_run_standard",),
+                        {"disabled": running or not has_route},
+                    ),
+                    (
+                        t("benchmark_run_concurrent"),
+                        ("bench_run_concurrent",),
+                        {"disabled": running or not has_route or not concurrency_supported},
+                    ),
+                    (
+                        t("benchmark_run_real"),
+                        ("bench_run_real",),
+                        {"disabled": running or not has_route},
+                    ),
+                    (
+                        t("benchmark_results"),
+                        ("bench_show_results",),
+                        {"disabled": not has_any_result},
+                    ),
+                    (
+                        t("benchmark_cancel"),
+                        ("bench_cancel",),
+                        {"danger": True, "disabled": not running},
+                    ),
+                ]
+                self._button_flow(cv, px, row_y, pw, items)
+                row_y += 1
             group_rows = [
                 (
                     t("benchmark_group_standard"),
@@ -5371,7 +5504,7 @@ class RenderMixin:
                 (
                     t("benchmark_group_concurrent"),
                     (
-                        t("benchmark_group_concurrent_desc", count=concurrency)
+                        t("benchmark_group_concurrent_desc")
                         if concurrency_supported
                         else t(
                             "benchmark_group_concurrent_desc_disabled",
@@ -5382,11 +5515,10 @@ class RenderMixin:
                 ),
                 (
                     t("benchmark_group_real"),
-                    t("benchmark_group_real_desc", thinking=thinking_label),
+                    t("benchmark_group_real_desc"),
                     "benchmark_run_real",
                 ),
             ]
-            row_y = py
             for title, desc, _action in group_rows:
                 if row_y >= py + ph:
                     break
@@ -5412,148 +5544,6 @@ class RenderMixin:
                     max_width=max(4, pw - 2),
                 )
                 row_y += 1
-            if row_y < py + ph:
-                items = [
-                    (
-                        t("benchmark_run_all"),
-                        ("bench_run_all",),
-                        {"primary": True, "disabled": running or not has_route},
-                    ),
-                    (
-                        t("benchmark_run_standard"),
-                        ("bench_run_standard",),
-                        {"disabled": running or not has_route},
-                    ),
-                    (
-                        t("benchmark_run_concurrent"),
-                        ("bench_run_concurrent",),
-                        {"disabled": running or not has_route or not concurrency_supported},
-                    ),
-                    (
-                        t("benchmark_run_real"),
-                        ("bench_run_real",),
-                        {"disabled": running or not has_route},
-                    ),
-                ]
-                used = self._button_flow(cv, px, row_y, pw, items)
-                row_y += 1
-            if row_y < py + ph:
-                btn_y = row_y
-                cx = px
-                cx += self._button(
-                    cv,
-                    cx,
-                    btn_y,
-                    "-",
-                    ("bench_thinking", -1),
-                    disabled=running or len(thinking_options) <= 1,
-                )
-                if cx < px + pw:
-                    label = (
-                        f" {t('benchmark_thinking_label')}: {thinking_label} "
-                    )
-                    cv.put_text(
-                        cx,
-                        btn_y,
-                        ui.clip_text(label, max(2, px + pw - cx), ellipsis=self.glyphs.ellipsis),
-                        fg=theme.ink_soft,
-                        bg=theme.panel,
-                        max_width=max(2, px + pw - cx),
-                    )
-                    cx += ui.display_width(label)
-                if cx < px + pw:
-                    cx += self._button(
-                        cv,
-                        cx,
-                        btn_y,
-                        "+",
-                        ("bench_thinking", 1),
-                        disabled=running or len(thinking_options) <= 1,
-                    )
-                cx += 2
-                if cx < px + pw:
-                    cx += self._button(
-                        cv,
-                        cx,
-                        btn_y,
-                        "-",
-                        ("bench_temperature", -1),
-                        disabled=running or temperature <= data.BENCHMARK_TEMPERATURE_MIN,
-                    )
-                if cx < px + pw:
-                    label = f" {t('benchmark_temperature_label')}: {temperature_text} "
-                    cv.put_text(
-                        cx,
-                        btn_y,
-                        ui.clip_text(label, max(2, px + pw - cx), ellipsis=self.glyphs.ellipsis),
-                        fg=theme.ink_soft,
-                        bg=theme.panel,
-                        max_width=max(2, px + pw - cx),
-                    )
-                    cx += ui.display_width(label)
-                if cx < px + pw:
-                    cx += self._button(
-                        cv,
-                        cx,
-                        btn_y,
-                        "+",
-                        ("bench_temperature", 1),
-                        disabled=running or temperature >= data.BENCHMARK_TEMPERATURE_MAX,
-                    )
-                row_y += 1
-            if row_y < py + ph:
-                btn_y = row_y
-                cx = px
-                cx += self._button(
-                    cv,
-                    cx,
-                    btn_y,
-                    "-",
-                    ("bench_concurrency", -1),
-                    disabled=(
-                        running
-                        or not concurrency_supported
-                        or concurrency <= data.BENCHMARK_CONCURRENCY_MIN
-                    ),
-                )
-                if cx < px + pw:
-                    label = f" {t('benchmark_concurrency_label')} {concurrency} "
-                    cv.put_text(
-                        cx,
-                        btn_y,
-                        ui.clip_text(label, max(2, px + pw - cx), ellipsis=self.glyphs.ellipsis),
-                        fg=theme.ink_soft,
-                        bg=theme.panel,
-                        max_width=max(2, px + pw - cx),
-                    )
-                    cx += ui.display_width(label)
-                if cx < px + pw:
-                    cx += self._button(
-                        cv,
-                        cx,
-                        btn_y,
-                        "+",
-                        ("bench_concurrency", 1),
-                        disabled=(
-                            running
-                            or not concurrency_supported
-                            or concurrency >= max_concurrency
-                        ),
-                    )
-                cx += 1
-                more_items = [
-                    (
-                        t("benchmark_results"),
-                        ("bench_show_results",),
-                        {"disabled": not has_any_result},
-                    ),
-                    (
-                        t("benchmark_cancel"),
-                        ("bench_cancel",),
-                        {"danger": True, "disabled": not running},
-                    ),
-                ]
-                self._button_flow(cv, cx, btn_y, max(0, px + pw - cx), more_items)
 
         progress_y = plan_y + plan_h
         border = theme.accent if self.focus_pane == "content" else theme.edge

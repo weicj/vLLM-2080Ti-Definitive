@@ -294,7 +294,10 @@ speculative and timeout settings; `Enter` still opens exact input.
 The **Benchmark** workspace sits between Chat and System and opens with `8`.
 It runs
 throughput measurements against the active service's OpenAI-compatible
-endpoint. Temperature is adjustable from `0` to `2` in `0.1` steps (default `0`)
+endpoint. The Test setup area places the Thinking, Temp and (when the service
+allows concurrent streams) Concurrency controls first, followed by the test-set
+buttons in one row and the test-group descriptions. Temperature is adjustable
+from `0` to `2` in `0.1` steps (default `0`)
 with `,`/`.` or the Temp `-`/`+` buttons. The Thinking selector follows model
 capabilities: models that can disable thinking offer `off`/`on` through
 `chat_template_kwargs.enable_thinking`; Muse models cannot disable thinking and
@@ -508,12 +511,14 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   blocks. `[` / `]` move the block focus between foldable blocks and `Space` or
   `E` toggles the focused block; the focused block is tinted and marked `▸`.
 - **Thought chains**: `reasoning_content` / `reasoning` deltas and inline
-  `<think>…</think>` blocks render in a muted block. By default only the first N
-  lines are shown (`System → Appearance & UI → Thought preview lines`, default 4) with a
-  `… K more` hint; click the header or preview to expand/collapse all lines.
+  `<think>…</think>` blocks render in a muted block. By default only the latest N
+  lines are shown (`System → Appearance & UI → Thought preview lines`, default 4)
+  with a `… K earlier` hint, so the preview keeps scrolling while streaming;
+  click the header or preview to expand/collapse all lines.
 - **Code and HTML**: fenced code blocks (```lang) and raw multi-line HTML
   (`<html>`, `<div>`, `<script>`, …) collapse into a compact window showing the
-  label, line count and size plus two preview lines; click to expand. Ordinary
+  label, line count and size plus two preview lines (the latest two while the
+  block is still streaming); click to expand. Ordinary
   Markdown (headings, lists, quotes, bold, inline code, links) renders with
   styled inline segments.
 - Speed numbers come from `/metrics` for the service and from streamed tokens

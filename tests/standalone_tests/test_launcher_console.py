@@ -1054,7 +1054,10 @@ class ConsoleDataTests(unittest.TestCase):
         )
         text = "\n".join("".join(s for s, _ in line.line) for line in collapsed)
         self.assertIn("Thinking", text)
-        self.assertIn("2 more", text)
+        self.assertIn("2 earlier", text)
+        self.assertIn("thought three", text)
+        self.assertIn("thought four", text)
+        self.assertNotIn("thought one", text)
         self.assertIn("PYTHON", text)
         self.assertIn("HTML", text)
         actions = {line.action for line in collapsed if line.action}
@@ -1116,8 +1119,108 @@ class ConsoleDataTests(unittest.TestCase):
         expanded_text = "\n".join("".join(s for s, _ in line.line) for line in expanded)
         self.assertNotIn("2 more", expanded_text)
         self.assertIn("thought three", expanded_text)
+        self.assertIn("thought one", expanded_text)
         self.assertIn("print('hi')", expanded_text)
         self.assertIn("raw html", expanded_text)
+        # Collapsed thought previews follow the tail while streaming.
+        stream_msg = data.ChatMessage(
+            role="assistant",
+            created_at=1000.0,
+            reasoning="one\ntwo\nthree\n",
+        )
+        stream_text = "\n".join(
+            "".join(s for s, _ in line.line)
+            for line in data.render_message(
+                stream_msg,
+                2,
+                50,
+                theme,
+                lang="en",
+                expanded=set(),
+                thought_preview_lines=2,
+                now=1001.0,
+            )
+        )
+        self.assertIn("two", stream_text)
+        self.assertIn("three", stream_text)
+        self.assertNotIn("one", stream_text)
+        self.assertIn("1 earlier", stream_text)
+        stream_msg.reasoning += "four\n"
+        stream_msg.version += 1
+        stream_text = "\n".join(
+            "".join(s for s, _ in line.line)
+            for line in data.render_message(
+                stream_msg,
+                2,
+                50,
+                theme,
+                lang="en",
+                expanded=set(),
+                thought_preview_lines=2,
+                now=1001.0,
+            )
+        )
+        self.assertIn("three", stream_text)
+        self.assertIn("four", stream_text)
+        self.assertNotIn("two", stream_text)
+        self.assertIn("2 earlier", stream_text)
+        zh_stream_text = "\n".join(
+            "".join(s for s, _ in line.line)
+            for line in data.render_message(
+                stream_msg,
+                2,
+                50,
+                theme,
+                lang="zh",
+                expanded=set(),
+                thought_preview_lines=2,
+                now=1001.0,
+            )
+        )
+        self.assertIn("前面还有 2 行", zh_stream_text)
+        self.assertIn("four", zh_stream_text)
+        long_stream = data.ChatMessage(
+            role="assistant",
+            created_at=1000.0,
+            reasoning=("BEGINNING-" + "x" * 80 + "LATEST-TAIL"),
+        )
+        long_stream_text = "\n".join(
+            "".join(s for s, _ in line.line)
+            for line in data.render_message(
+                long_stream,
+                2,
+                50,
+                theme,
+                lang="en",
+                expanded=set(),
+                thought_preview_lines=2,
+                now=1001.0,
+            )
+        )
+        self.assertIn("LATEST-TAIL", long_stream_text)
+        self.assertNotIn("BEGINNING", long_stream_text)
+        code_stream = data.ChatMessage(
+            role="assistant",
+            created_at=1000.0,
+            text="```python\nfirst\nsecond\nthird\n",
+        )
+        code_stream_text = "\n".join(
+            "".join(s for s, _ in line.line)
+            for line in data.render_message(
+                code_stream,
+                2,
+                50,
+                theme,
+                lang="en",
+                expanded=set(),
+                thought_preview_lines=2,
+                now=1001.0,
+            )
+        )
+        self.assertIn("second", code_stream_text)
+        self.assertIn("third", code_stream_text)
+        self.assertNotIn("first", code_stream_text)
+        self.assertIn("1 earlier", code_stream_text)
         # Markdown inline styling
         segments = data.parse_inline_markdown("a **b** `c` [d](https://e)", ui.Style(fg=theme.ink), theme, ui.Style(fg=theme.code))
         self.assertTrue(any(seg == "b" and style.bold for seg, style in segments))
@@ -4156,7 +4259,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.page, "benchmark")
             benchmark_text = "\n".join(app.snapshot_lines(118, 34, "none"))
             self.assertIn("Throughput benchmark", benchmark_text)
-            self.assertIn("temp 0", benchmark_text)
+            self.assertIn("Temp: 0", benchmark_text)
             app.switch_page("cache")
             self.assertEqual(app.page, "system")
             self.assertEqual(app.current_system_category(), "cache")
@@ -5055,10 +5158,11 @@ class ConsoleAppTests(unittest.TestCase):
                 for needle in (
                     "Throughput benchmark",
                     "Standard single-session",
-                    "thinking off",
-                    "temp 0",
-                    "Thinking:",
-                    "Temp:",
+                    "Test setup",
+                    "Thinking: off",
+                    "Temp: 0",
+                    "Concurrency: 2",
+                    "Test sets",
                     "4K/128",
                     "32K/512",
                     "4Kpp/4Ktg",
@@ -5066,13 +5170,39 @@ class ConsoleAppTests(unittest.TestCase):
                     "Run all",
                 ):
                     self.assertIn(needle, page_text)
+                self.assertEqual(page_text.count("Thinking: off"), 1)
+                self.assertEqual(page_text.count("Temp: 0"), 1)
+                self.assertEqual(page_text.count("Concurrency: 2"), 1)
+                self.assertNotIn("concurrent streams", page_text)
+                page_lines = app.snapshot_lines(118, 34, "none")
+                control_line = next(
+                    line for line in page_lines if "Thinking: off" in line
+                )
+                self.assertIn("Temp: 0", control_line)
+                self.assertIn("Concurrency: 2", control_line)
+                test_line = next(
+                    line for line in page_lines if "[ Run all ]" in line
+                )
+                for needle in (
+                    "[ Standard ]",
+                    "[ Concurrent ]",
+                    "[ Real tasks ]",
+                    "[ Chart ]",
+                    "[ Cancel ]",
+                ):
+                    self.assertIn(needle, test_line)
+                self.assertLess(
+                    page_lines.index(control_line),
+                    page_lines.index(test_line),
+                )
 
                 app.lang = "zh"
                 zh_text = "\n".join(app.snapshot_lines(118, 34, "none"))
                 self.assertIn("吞吐性能测试", zh_text)
-                self.assertIn("关闭思考", zh_text)
-                self.assertIn("温度 0", zh_text)
-                self.assertIn("中文武侠小说", zh_text)
+                self.assertIn("思考: 关闭", zh_text)
+                self.assertIn("温度: 0", zh_text)
+                self.assertIn("并发数: 2", zh_text)
+                self.assertIn("中文武侠", zh_text)
                 app.lang = "en"
 
                 app.adjust_benchmark_concurrency(1)
@@ -5097,8 +5227,8 @@ class ConsoleAppTests(unittest.TestCase):
                 app.handle_text(",")
                 self.assertEqual(app.benchmark_temperature_value(), 0.5)
                 configured_text = "\n".join(app.snapshot_lines(118, 34, "none"))
-                self.assertIn("thinking on", configured_text)
-                self.assertIn("temp 0.5", configured_text)
+                self.assertIn("Thinking: on", configured_text)
+                self.assertIn("Temp: 0.5", configured_text)
 
                 self.assertTrue(app.start_benchmark("all"))
                 self.assertTrue(app.benchmark_manager.is_running)
@@ -5240,6 +5370,7 @@ class ConsoleAppTests(unittest.TestCase):
                 page_text = "\n".join(app.snapshot_lines(118, 34, "none"))
                 self.assertIn("MAX_NUM_SEQS=1", page_text)
                 self.assertIn("skipped", page_text)
+                self.assertNotIn("Concurrency:", page_text)
                 self.assertFalse(app.start_benchmark("concurrent"))
                 self.assertEqual(server.requests, [])
 
@@ -5465,12 +5596,12 @@ class ConsoleAppTests(unittest.TestCase):
             app.adjust_benchmark_temperature(-17)
             self.assertEqual(app.benchmark_temperature_value(), 0.3)
             page_text = "\n".join(app.snapshot_lines(118, 34, "none"))
-            self.assertIn("thinking low (minimum)", page_text)
-            self.assertIn("Concurrency 2", page_text)
+            self.assertIn("Thinking: low (minimum)", page_text)
+            self.assertIn("Concurrency: 2", page_text)
             self.assertIn("Temp: 0.3", page_text)
             app.lang = "zh"
             zh_text = "\n".join(app.snapshot_lines(118, 34, "none"))
-            self.assertIn("最低思考（low）", zh_text)
+            self.assertIn("思考: 最低（low）", zh_text)
             self.assertIn("温度: 0.3", zh_text)
             app.close()
 
