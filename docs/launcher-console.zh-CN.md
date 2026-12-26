@@ -237,7 +237,7 @@ Profile、拓扑、运行参数）。
    2 路并发（`MAX_NUM_SEQS >= 2`）时才运行；`MAX_NUM_SEQS=1` 时该组禁用并标记为已跳过。
    Prefill 统计从收到响应头到最后一个请求收到首 token 的输入合计吞吐；decode 统计共同
    解码窗口，图表柱为每路平均，小字标注合计吞吐。
-3. **真实任务**：使用 Chat completions 测试科学计算、代码、英文科幻小说、中文武侠小说。
+3. **真实任务**：使用 Chat completions 测试代码、科学计算、英文科幻小说、中文武侠小说。
    提示词由真实任务上下文构成，输入上限约 2K token，输出上限 16K token，遇到 EOS 可提前
    结束；请求使用所选温度，并显式打开思考输出（`include_reasoning=true`）。开启思考时，
    reasoning 与 content 增量分开计时：柱状图柱为正文解码速度，小字标注思考链速度；思考

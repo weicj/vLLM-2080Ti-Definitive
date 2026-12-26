@@ -276,7 +276,7 @@ preferences, built-in Help (detailed launcher operations guide) and About
 per-model thinking modes and temperature, separate body/thinking decode
 measurements, standard single-session 4K/128 and 32K/512 repeats, concurrent
 4Kpp/4Ktg common-repeat decode when the service allows more than one stream,
-and scientific/code/English sci-fi/Chinese wuxia real tasks, a results bar
+and code/scientific/English sci-fi/Chinese wuxia real tasks, a results bar
 chart with a detailed text report, update and JIT cache management
 (delete/clear/bind/reuse by SHA),
 startup update auto-checks with release

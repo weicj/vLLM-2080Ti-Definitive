@@ -1536,6 +1536,42 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertFalse(snapshot["cancelled"])
                 self.assertEqual(snapshot["error"], "")
                 rows = {row["key"]: row for row in snapshot["rows"]}
+                self.assertEqual(
+                    data.BENCHMARK_REAL_TASKS,
+                    ("real_code", "real_sci", "real_scifi", "real_wuxia"),
+                )
+                self.assertEqual(
+                    data.BENCHMARK_ROW_KEYS,
+                    (
+                        "std_4k",
+                        "std_32k",
+                        "concurrent_4k",
+                        "real_code",
+                        "real_sci",
+                        "real_scifi",
+                        "real_wuxia",
+                    ),
+                )
+                self.assertEqual(
+                    [row["key"] for row in snapshot["rows"]],
+                    list(data.BENCHMARK_ROW_KEYS),
+                )
+                self.assertIn(
+                    "code, scientific computing",
+                    data.BENCHMARK_I18N["en"]["benchmark_group_real_desc"],
+                )
+                self.assertIn(
+                    "代码、科学计算",
+                    data.BENCHMARK_I18N["zh"]["benchmark_group_real_desc"],
+                )
+                self.assertIn(
+                    "code {code}, scientific {sci}",
+                    data.BENCHMARK_I18N["en"]["benchmark_report_summary_real"],
+                )
+                self.assertIn(
+                    "代码 {code}、科学计算 {sci}",
+                    data.BENCHMARK_I18N["zh"]["benchmark_report_summary_real"],
+                )
                 for key in data.BENCHMARK_ROW_KEYS:
                     self.assertEqual(rows[key]["status"], "ok", key)
                     self.assertGreater(rows[key]["prefill_tok_s"], 0, key)
@@ -1622,6 +1658,7 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     "from response headers to the first token",
                 ):
                     self.assertIn(needle, report)
+                self.assertLess(report.index("Code"), report.index("Scientific computing"))
         finally:
             server.stop()
 
@@ -5088,6 +5125,10 @@ class ConsoleAppTests(unittest.TestCase):
                     "Save an overall text report",
                 ):
                     self.assertIn(needle, chart_text)
+                self.assertLess(
+                    chart_text.index("Code"),
+                    chart_text.index("Scientific computing"),
+                )
                 snapshot = app.benchmark_snapshot()
                 self.assertIsNotNone(snapshot)
                 assert snapshot is not None

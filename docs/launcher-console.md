@@ -322,7 +322,7 @@ immediately in the Progress & results card.
    decode uses the shared decode
    window, with the chart bar showing the average per stream and the small
    annotation showing the aggregate.
-3. **Real tasks**: chat completions for scientific computing, code, English
+3. **Real tasks**: chat completions for code, scientific computing, English
    science-fiction novel and Chinese wuxia novel. Prompts are built from
    realistic task context up to ~2K input tokens, output is capped at 16K
    tokens and may stop early on EOS. Requests use the selected temperature and
