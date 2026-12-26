@@ -2167,9 +2167,12 @@ PROFILE_KEYS: tuple[str, ...] = (
     "KV_CACHE_MIB",
     "MUSE_PARALLEL",
     "MUSE_PP_LAYER_PARTITION",
+    "MUSE_INT4_FLASHINFER_STAGING_MIB",
     "QWEN4_PARALLEL",
     "QWEN4_PP_LAYER_PARTITION",
     "NEMO_KV_GPU_MIB",
+    "NEMO_FLASHINFER_STAGING_MIB",
+    "NEMO_INDEXER_PREFILL_MAX_TOKENS",
     "NEMO_PARALLEL",
     "NEMO_PP_LAYER_PARTITION",
     "VLLM_KV_CACHE_LAYOUT",
@@ -3159,6 +3162,7 @@ _MM_IMAGE_LADDER: tuple[int, ...] = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 9
 MM_MAX_IMAGE_TOKENS_KEY = "__mm_max_image_tokens__"
 _MM_IMAGE_TOKENS_LADDER: tuple[int, ...] = (64, 128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 8192)
 _KV_MIB_LADDER: tuple[int, ...] = (512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536)
+_PREFILL_STAGING_MIB_LADDER = tuple(2**exp for exp in range(11))
 _DISK_KV_BYTES_LADDER: tuple[int, ...] = tuple(
     value * (1024 * 1024)
     for value in (
@@ -3202,6 +3206,9 @@ NUMERIC_STEP_LADDERS: dict[str, tuple[int, ...]] = {
     MM_MAX_IMAGE_TOKENS_KEY: _MM_IMAGE_TOKENS_LADDER,
     "KV_CACHE_MIB": _KV_MIB_LADDER,
     "NEMO_KV_GPU_MIB": _KV_MIB_LADDER,
+    "NEMO_FLASHINFER_STAGING_MIB": _PREFILL_STAGING_MIB_LADDER,
+    "MUSE_INT4_FLASHINFER_STAGING_MIB": _PREFILL_STAGING_MIB_LADDER,
+    "NEMO_INDEXER_PREFILL_MAX_TOKENS": tuple(2**exp for exp in range(10, 21)),
     "KV_DISK_CPU_BYTES": _DISK_KV_BYTES_LADDER,
     "GGUF_QSA_CPU_GIB": _GGUF_GIB_LADDER,
     "GGUF_QSA_GPU_MIB": _GGUF_MIB_LADDER,
@@ -3223,6 +3230,9 @@ NUMERIC_EMPTY_DEFAULTS: dict[str, str] = {
     MM_MAX_IMAGE_TOKENS_KEY: "512",
     "KV_CACHE_MIB": "1024",
     "NEMO_KV_GPU_MIB": "1024",
+    "NEMO_FLASHINFER_STAGING_MIB": "32",
+    "MUSE_INT4_FLASHINFER_STAGING_MIB": "32",
+    "NEMO_INDEXER_PREFILL_MAX_TOKENS": "32768",
     "KV_DISK_CPU_BYTES": str(4096 * 1024 * 1024),
     "QWEN4_MOE_TOP_K": "1",
     "SPECULATIVE_TOKENS": "1",
@@ -3452,6 +3462,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("MAX_BATCHED_TOKENS", "field_max_batched_tokens", "context", "int"),
     FieldSpec("LONG_PREFILL_TOKEN_THRESHOLD", "field_long_prefill", "context", "int"),
     FieldSpec("PREFILL_SCHEDULE_INTERVAL", "field_prefill_interval", "context", "int"),
+    FieldSpec("NEMO_INDEXER_PREFILL_MAX_TOKENS", "field_nemo_indexer_prefill_limit", "context", "int"),
     FieldSpec("KV_CACHE_DTYPE", "field_kv_dtype", "kv", "choice", (
         "auto", "fp16", "float16", "fp8", "nvfp4", "int4", "int8", "int8_per_token_head",
         "quark", "turboquant_4bit_nc", "turboquant_k8v4", "int4_group32_swa_fp16",
@@ -3465,6 +3476,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "kv", "dir"),
     FieldSpec("KV_DISK_CPU_BYTES", "field_disk_kv_cpu_bytes", "kv", "int"),
     FieldSpec("NEMO_KV_GPU_MIB", "field_nemo_kv_gpu_mib", "kv", "int"),
+    FieldSpec("NEMO_FLASHINFER_STAGING_MIB", "field_nemo_flashinfer_staging", "kv", "int"),
+    FieldSpec("MUSE_INT4_FLASHINFER_STAGING_MIB", "field_muse_int4_flashinfer_staging", "kv", "int"),
     FieldSpec("SPECULATIVE_METHOD", "field_spec_method", "speculative", "choice", ("none", "mtp", "dflash", "dflash2", "dspark")),
     FieldSpec("SPECULATIVE_TOKENS", "field_spec_tokens", "speculative", "int"),
     FieldSpec("SPECULATIVE_MODEL", "field_draft", "speculative", "draft"),
@@ -3665,6 +3678,9 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_nemo_parallel": "NemoChonk parallel layout",
         "field_nemo_pp_layers": "NemoChonk PP layers (4 counts=40)",
         "field_nemo_kv_gpu_mib": "NemoChonk KV GPU MiB",
+        "field_nemo_flashinfer_staging": "FlashInfer KV staging (MiB)",
+        "field_muse_int4_flashinfer_staging": "INT4 FlashInfer KV staging (MiB)",
+        "field_nemo_indexer_prefill_limit": "SM75 indexer fast prefill (tokens)",
         "field_spec_method": "Speculative method",
         "field_spec_tokens": "Speculative tokens",
         "field_spec_sample_method": "Draft sampling method",
@@ -3716,6 +3732,9 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_nemo_parallel": "NemoChonk 并行布局",
         "field_nemo_pp_layers": "NemoChonk PP 层切分（4 段合计 40）",
         "field_nemo_kv_gpu_mib": "NemoChonk KV 显存 MiB",
+        "field_nemo_flashinfer_staging": "FlashInfer KV 暂存 (MiB)",
+        "field_muse_int4_flashinfer_staging": "INT4 FlashInfer KV 暂存 (MiB)",
+        "field_nemo_indexer_prefill_limit": "SM75 indexer 快速预填充 (token)",
         "field_spec_method": "投机解码方式",
         "field_spec_tokens": "投机 token 数",
         "field_spec_sample_method": "草稿采样方式",
@@ -4215,6 +4234,10 @@ class LauncherConfig:
             if key == "MODE" and value not in {"fast", "normal"}:
                 continue
             if key == "KV_CACHE_DTYPE" and value not in allowed_kv:
+                continue
+            if key == "MUSE_INT4_FLASHINFER_STAGING_MIB" and (
+                family != "muse_glimmer" or self.get("KV_CACHE_DTYPE") != "int4_group32_swa_fp16"
+            ):
                 continue
             if value != "":
                 values[key] = value

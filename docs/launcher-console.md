@@ -231,16 +231,17 @@ right pane already names the selected model family):
   allowed API origins.
 - **Context & batching**: context tokens (`MAX_MODEL_LEN`), YaRN context
   scaling, GPU memory utilization, max concurrent sequences, max batched
-  tokens, long-prefill threshold and prefill schedule interval. `MAX_MODEL_LEN`
-  and YaRN sit next to each other; the two prefill controls sit together at the
-  end.
+  tokens, long-prefill threshold, prefill schedule interval, and the SM75
+  indexer fast prefill limit in tokens for NemoChonk. `MAX_MODEL_LEN` and YaRN
+  sit next to each other.
 - **Cache**: KV precision (including `nvfp4`, `fp8_ds_mla`, `nvfp4_ds_mla`,
   TurboQuant and int4/int8 variants), KV MiB/layout, decode context parallel
   (`DECODE_CONTEXT_PARALLEL_SIZE`, shown only for families that support it),
   prefix caching (a single canonical `ENABLE_PREFIX_CACHING` toggle; legacy
   `DISABLE_PREFIX_CACHING` state is migrated instead of shown as a conflicting
   second switch), hybrid KV manager toggle, Mamba cache mode, disk KV cache
-  directory (opens the directory browser) and CPU staging bytes.
+  directory (opens the directory browser), CPU staging bytes, and the
+  FlashInfer full-context KV staging budget in MiB for NemoChonk and Muse INT4 KV.
 - **Speculative**: speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`),
   tokens, draft path (opens the draft model browser), draft sampling method,
   attention backend/KV precision, draft TP size, local argmax reduction and

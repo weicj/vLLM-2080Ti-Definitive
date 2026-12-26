@@ -30,6 +30,10 @@ The example launches NVFP4 weights. For INT4, run `./build.sh` and select an INT
   --gpu-devices 0,1 --tp-size 2 --mode fast
 ```
 
+The INT4 profiles set `MUSE_INT4_FLASHINFER_STAGING_MIB=32`. At TP2 this covers up to 65,536 staged tokens across the batch, rounded up to whole pages per request. Prefill uses Triton when the staged pages exceed the budget. The limit covers the FP16 K/V staging tensors. FlashInfer's separate workspace and the persistent KV cache have their own allocations.
+
+To experiment on GPUs with more free VRAM, add `--set MUSE_INT4_FLASHINFER_STAGING_MIB=64` and verify the effective value with `--print-config`. Native builds with this patch can set `VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB` before startup. The default is 32 MiB.
+
 Disk KV caching (`KV_DISK_CACHE_DIR`) is rejected for Muse-Glimmer text and
 image routes on vLLM 0.34.0 because the OffloadingConnector `kv_both` role
 inflates the multimodal encoder budget and causes startup OOM.

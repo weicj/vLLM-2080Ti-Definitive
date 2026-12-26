@@ -21,6 +21,11 @@ from vllm.v1.attention.backend import (
 from vllm.v1.attention.backends.mla.compressor_utils import get_compressed_slot_mapping
 
 
+_PREFILL_MAX_TOKENS = int(os.getenv("VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS", "32768"))
+if _PREFILL_MAX_TOKENS < 1:
+    raise ValueError("VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS must be a positive integer")
+
+
 class SM75IndexerMetadataBuilder(AttentionMetadataBuilder):
     # Capture fixes the score width at the maximum model length. The
     # device sequence lengths and block table still update every replay.
@@ -593,7 +598,12 @@ def sm75_indexer(q, k, weights, cache, metadata, output):
         ranges = [(None, 0, rows)]
     seq_lens_host = metadata.seq_lens_cpu_upper_bound
     for req, begin, end in ranges:
-        if not host_backed and req is not None and end - begin >= 8 and width <= 32768:
+        if (
+            not host_backed
+            and req is not None
+            and end - begin >= 8
+            and width <= _PREFILL_MAX_TOKENS
+        ):
             # Bound the score workspace while grouping enough rows for a tensor-core tile.
             prefill_rows = min(128, (1 << 20) // width)
             for start in range(begin, end, prefill_rows):
