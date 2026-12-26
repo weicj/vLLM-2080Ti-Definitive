@@ -221,6 +221,7 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
         "$site/vllm/v1/attention/ops/triton_unified_attention.py" \
         "$site/vllm/v1/attention/backends/triton_attn.py" \
         "$site/vllm/v1/core/kv_cache_planning.py" \
+        "$site/vllm/v1/core/sched/scheduler.py" \
         "$site/vllm/model_executor/models/qwen3_dflash.py"; \
     python3 -c 'from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model; from vllm.model_executor.models.muse_nvfp4 import PackedMuseEmbedding; from vllm.v1.attention.backends.flashinfer import FlashInferBackend; from vllm.v1.attention.backends.triton_attn import TritonAttentionBackend'
 
