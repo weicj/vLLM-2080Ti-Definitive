@@ -233,7 +233,8 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/fast-runtime.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/dflash-pipeline.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/int4-g32-gqa-mma.patch; \
     bash /muse/build.sh "$site"; \
-    python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast'
+    python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast; from vllm.v1.attention.ops.int4_g32_gqa_mma import get_ext; assert get_ext() is not None'
 
 FROM muse-runtime AS default-runtime
