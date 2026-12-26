@@ -268,17 +268,21 @@ Launcher is a runtime parameter orchestrator, not only a TUI. It selects the ima
 
 Interactive TTY runs now open the mouse-aware bilingual **Launcher console** by
 default: model and hierarchical route-profile browsers (with a Show all toggle), GPU selection with a DP/TP/PP
-layout picker, live monitor, concurrent chat windows, multi-instance switching
+layout picker, live monitor with whole-service peaks and live in-flight request
+rows, concurrent chat windows, multi-instance switching
 and details from the sidebar with per-instance gateways and scoped resource usage, a
 System workspace for editable runtime/log/cache paths, appearance/language UI
 preferences, built-in Help (detailed launcher operations guide) and About
 (project/author/runtime info) pages, a Benchmark workspace for configurable
-per-model thinking modes and temperature, separate body/thinking decode
-measurements, standard single-session 4K/128 and 32K/512 repeats, concurrent
-4Kpp/4Ktg common-repeat decode when the service allows more than one stream,
+per-model thinking modes and temperature with checkbox-selected test sets,
+separate body/thinking decode measurements, standard single-session 4K/128 and
+32K/512 repeats, concurrent 4Kpp/4Ktg common-repeat decode when the service
+allows more than one stream, a warned long-context 16K–1M 256-token
+stability ladder with a full-context ceiling level,
 and Code/Scientific computing/English Sci-Fi/Chinese Novel real tasks (chosen for predictable,
 high-acceptance continuation) with engine-step and speculative-acceptance
-annotations, a results bar chart with a detailed text report, update and JIT cache management
+annotations, a results bar chart with a lower prefill/decode line chart and a
+detailed text report, update and JIT cache management
 (delete/clear/bind/reuse by SHA),
 startup update auto-checks with release
 notes, eleven color themes (default `dark`, plus an ANSI-only `tty` palette), and complete keyboard-only

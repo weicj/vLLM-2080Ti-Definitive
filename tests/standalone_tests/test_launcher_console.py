@@ -1688,6 +1688,42 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     self.assertEqual(rows[key]["status"], "ok", key)
                     self.assertGreater(rows[key]["prefill_tok_s"], 0, key)
                     self.assertGreater(rows[key]["decode_tok_s"], 0, key)
+                long_rows = snapshot["long"]
+                self.assertEqual(snapshot["context_length"], 32768)
+                self.assertEqual(
+                    [row["label"] for row in long_rows],
+                    ["16K/256", "32K/256"],
+                )
+                self.assertEqual(
+                    [row["key"] for row in long_rows],
+                    ["long_0", "long_1"],
+                )
+                self.assertEqual(
+                    [row["requested_prompt_tokens"] for row in long_rows],
+                    [16384, 32512],
+                )
+                self.assertEqual(
+                    [row["requested_completion_tokens"] for row in long_rows],
+                    [256, 256],
+                )
+                self.assertEqual(
+                    [row["full_context"] for row in long_rows],
+                    [False, True],
+                )
+                for row in long_rows:
+                    self.assertEqual(row["group"], "long")
+                    self.assertTrue(row["selected"])
+                    self.assertEqual(row["status"], "ok")
+                    self.assertEqual(row["completion_tokens"], 256)
+                    self.assertGreater(row["prefill_tok_s"], 0)
+                    self.assertGreater(row["decode_tok_s"], 0)
+                    self.assertTrue(row["verified"])
+                    self.assertGreater(row["engine_step_ms"], 0)
+                self.assertNotIn("full context input", long_rows[0]["note"])
+                self.assertIn(
+                    "full context input 32512 tokens",
+                    long_rows[1]["note"],
+                )
                 self.assertEqual(len(rows["std_4k"]["runs"]), 3)
                 self.assertTrue(rows["std_4k"]["verified"])
                 self.assertEqual(rows["std_4k"]["requested_prompt_tokens"], 4096)
@@ -1730,6 +1766,37 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 ]
                 self.assertEqual(prompt_lists.count(32768), 1)
                 self.assertGreaterEqual(prompt_lists.count(4096), 6)
+                self.assertEqual(prompt_lists.count(16384), 1)
+                self.assertEqual(prompt_lists.count(32512), 1)
+                long_requests = [
+                    req
+                    for req in completions
+                    if isinstance(req["payload"].get("prompt"), list)
+                    and len(req["payload"]["prompt"]) in {16384, 32512}
+                ]
+                self.assertEqual(len(long_requests), 2)
+                self.assertTrue(
+                    all(req["payload"]["max_tokens"] == 256 for req in long_requests)
+                )
+                tokenize_prompts = [
+                    str(req["payload"].get("prompt", ""))
+                    for req in server.requests
+                    if req["path"] in {"/tokenize", "/v1/tokenize"}
+                ]
+                self.assertTrue(
+                    any(
+                        prompt.endswith("-long-0\n")
+                        and prompt.startswith("bench-")
+                        for prompt in tokenize_prompts
+                    )
+                )
+                self.assertTrue(
+                    any(
+                        prompt.endswith("-long-1\n")
+                        and prompt.startswith("bench-")
+                        for prompt in tokenize_prompts
+                    )
+                )
                 chats = [
                     req
                     for req in server.requests
@@ -1764,7 +1831,12 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     "Concurrent 2-stream 4Kpp/4Ktg",
                     "Scientific computing",
                     "Overall assessment",
-                    "Completed 7/7 benchmark rows",
+                    "Completed 9/9 benchmark rows",
+                    "Long-context stability (256-token continuation)",
+                    "16K/256 prefill",
+                    "32K/256 prefill",
+                    "full context input 32512 tokens",
+                    "Long-context stability uses raw completions",
                     "Protocol notes",
                     "2K input / 16K output cap",
                     "from response headers to the first token",
@@ -2193,6 +2265,13 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     if key == "concurrent_4k":
                         continue
                     self.assertEqual(rows[key]["status"], "ok", key)
+                long_rows = snapshot["long"]
+                self.assertEqual(
+                    [row["label"] for row in long_rows],
+                    ["16K/256", "32K/256"],
+                )
+                self.assertTrue(all(row["status"] == "ok" for row in long_rows))
+                self.assertEqual(snapshot["context_length"], 32768)
                 completions = [
                     req for req in server.requests
                     if req["path"].endswith("/completions")
@@ -2201,7 +2280,7 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertTrue(completions)
                 self.assertTrue(all(req["payload"]["max_tokens"] != 4096 for req in completions))
                 report = data.build_benchmark_report(snapshot)
-                self.assertIn("Completed 6/7 benchmark rows", report)
+                self.assertIn("Completed 8/9 benchmark rows", report)
                 self.assertIn("1 failed/not run", report)
                 self.assertIn("skipped: service allows only 1 concurrent sequence", report)
                 self.assertIn("MAX_NUM_SEQS ≥ 2", report)
@@ -2233,6 +2312,214 @@ class BenchmarkRunnerTests(unittest.TestCase):
                     "skipped",
                 )
                 self.assertEqual(snap2["step_total"], 0)
+        finally:
+            server.stop()
+
+    def test_benchmark_long_levels_and_scope_normalization(self) -> None:
+        self.assertEqual(data.benchmark_long_levels(0), [])
+        self.assertEqual(data.benchmark_long_levels(256), [])
+        self.assertEqual(data.benchmark_long_levels(1024), [])
+
+        levels = data.benchmark_long_levels(16384)
+        self.assertEqual(len(levels), 1)
+        self.assertEqual(levels[0]["label"], "16K/256")
+        self.assertEqual(levels[0]["input_tokens"], 16128)
+        self.assertTrue(levels[0]["full_context"])
+
+        levels = data.benchmark_long_levels(370000)
+        self.assertEqual(
+            [item["label"] for item in levels],
+            [
+                "16K/256",
+                "32K/256",
+                "64K/256",
+                "128K/256",
+                "256K/256",
+                "370K/256",
+            ],
+        )
+        self.assertEqual(levels[-1]["input_tokens"], 369744)
+        self.assertTrue(levels[-1]["full_context"])
+        self.assertTrue(all(not item["full_context"] for item in levels[:-1]))
+        self.assertTrue(all(item["output_tokens"] == 256 for item in levels))
+
+        levels = data.benchmark_long_levels(378880)
+        self.assertEqual(levels[-1]["label"], "370K/256")
+        self.assertEqual(levels[-1]["input_tokens"], 378624)
+        self.assertTrue(levels[-1]["full_context"])
+
+        levels = data.benchmark_long_levels(1048576)
+        self.assertEqual(levels[-1]["label"], "1M/256")
+        self.assertEqual(levels[-1]["input_tokens"], 1048320)
+        self.assertTrue(levels[-1]["full_context"])
+
+        levels = data.benchmark_long_levels(2097152)
+        self.assertEqual(levels[-2]["label"], "1M/256")
+        self.assertEqual(levels[-2]["input_tokens"], 1048576)
+        self.assertFalse(levels[-2]["full_context"])
+        self.assertEqual(levels[-1]["label"], "2M/256")
+        self.assertEqual(levels[-1]["input_tokens"], 2096896)
+        self.assertTrue(levels[-1]["full_context"])
+
+        self.assertEqual(data.format_benchmark_token_count(16384), "16K")
+        self.assertEqual(data.format_benchmark_token_count(370000), "370K")
+        self.assertEqual(data.format_benchmark_token_count(378880), "370K")
+        self.assertEqual(data.format_benchmark_token_count(1048576), "1M")
+        self.assertEqual(data.format_benchmark_token_count(0), "—")
+
+        self.assertEqual(
+            data.normalize_benchmark_scope("default"),
+            ("standard", "concurrent", "real"),
+        )
+        self.assertEqual(
+            data.normalize_benchmark_scope(None),
+            ("standard", "concurrent", "real"),
+        )
+        self.assertEqual(
+            data.normalize_benchmark_scope("all"),
+            ("standard", "concurrent", "real", "long"),
+        )
+        self.assertEqual(
+            data.normalize_benchmark_scope("long,std"),
+            ("standard", "long"),
+        )
+        self.assertEqual(
+            data.normalize_benchmark_scope(["real_tasks", "std"]),
+            ("standard", "real"),
+        )
+        self.assertEqual(
+            data.normalize_benchmark_scope("conc"),
+            ("concurrent",),
+        )
+        with self.assertRaises(ValueError):
+            data.normalize_benchmark_scope("bogus")
+        with self.assertRaises(ValueError):
+            data.normalize_benchmark_scope([])
+
+    def test_benchmark_runner_long_context_ladder_and_report(self) -> None:
+        server = FakeBenchmarkServer().start()
+        gpu_patch, command_patch = self._fake_environment()
+        try:
+            with gpu_patch, command_patch, tempfile.TemporaryDirectory() as tmp:
+                runner = data.BenchmarkRunner(
+                    root=ROOT,
+                    log_dir=Path(tmp),
+                    api_root=f"http://127.0.0.1:{server.port}",
+                    model="demo-model",
+                    model_family="qwen35",
+                    config_snapshot={
+                        "values": {
+                            "MODEL_DIR": "/tmp/demo-model",
+                            "MAX_NUM_SEQS": "2",
+                            "MODE": "fast",
+                            "MAX_MODEL_LEN": "32768",
+                        },
+                        "model_family": "qwen35",
+                        "profile": "demo.env",
+                    },
+                    profile="demo.env",
+                    concurrency=2,
+                    lang="en",
+                )
+                self.assertEqual(
+                    [item["label"] for item in runner.long_levels],
+                    ["16K/256", "32K/256"],
+                )
+                self.assertTrue(runner.start("long"))
+                self.assertTrue(runner.wait(30))
+                snapshot = runner.snapshot()
+                self.assertFalse(snapshot["running"])
+                self.assertTrue(snapshot["done"])
+                self.assertFalse(snapshot["cancelled"])
+                self.assertEqual(snapshot["error"], "")
+                self.assertEqual(snapshot["scope"], "long")
+                self.assertEqual(snapshot["step_total"], 2)
+                self.assertEqual(snapshot["completed"], 2)
+                self.assertEqual(snapshot["context_length"], 32768)
+                self.assertTrue(snapshot["long_selected"])
+                for row in snapshot["rows"]:
+                    self.assertFalse(row["selected"], row["key"])
+                    self.assertEqual(row["status"], "skipped", row["key"])
+
+                long_rows = snapshot["long"]
+                self.assertEqual(
+                    [row["label"] for row in long_rows],
+                    ["16K/256", "32K/256"],
+                )
+                self.assertEqual(
+                    [row["prompt_tokens"] for row in long_rows],
+                    [16384, 32512],
+                )
+                self.assertEqual(
+                    [row["full_context"] for row in long_rows],
+                    [False, True],
+                )
+                for row in long_rows:
+                    self.assertEqual(row["status"], "ok")
+                    self.assertEqual(row["completion_tokens"], 256)
+                    self.assertEqual(row["requested_completion_tokens"], 256)
+                    self.assertTrue(row["verified"])
+                    self.assertGreater(row["prefill_tok_s"], 0)
+                    self.assertGreater(row["decode_tok_s"], 0)
+                self.assertNotIn("full context input", long_rows[0]["note"])
+                self.assertIn(
+                    "full context input 32512 tokens",
+                    long_rows[1]["note"],
+                )
+
+                completions = [
+                    req
+                    for req in server.requests
+                    if req["path"].endswith("/completions")
+                    and not req["path"].endswith("/chat/completions")
+                ]
+                self.assertEqual(len(completions), 2)
+                self.assertEqual(
+                    [len(req["payload"]["prompt"]) for req in completions],
+                    [16384, 32512],
+                )
+                for req in completions:
+                    payload = req["payload"]
+                    self.assertEqual(payload["max_tokens"], 256)
+                    self.assertIs(payload["ignore_eos"], True)
+                    self.assertEqual(payload["temperature"], 0.0)
+                self.assertEqual(
+                    [
+                        req
+                        for req in server.requests
+                        if req["path"].endswith("/chat/completions")
+                    ],
+                    [],
+                )
+                tokenize_prompts = [
+                    str(req["payload"].get("prompt", ""))
+                    for req in server.requests
+                    if req["path"] in {"/tokenize", "/v1/tokenize"}
+                ]
+                for index in (0, 1):
+                    self.assertTrue(
+                        any(
+                            prompt.endswith(f"-long-{index}\n")
+                            and prompt.startswith("bench-")
+                            for prompt in tokenize_prompts
+                        )
+                    )
+
+                report = data.build_benchmark_report(snapshot)
+                for needle in (
+                    "Completed 2/2 benchmark rows",
+                    "| 16K/256 | 16384 / 256 | 1 |",
+                    "| 32K/256 | 32512 / 256 | 1 |",
+                    "Long-context stability (256-token continuation): 16K/256 prefill",
+                    "32K/256 prefill",
+                    "full context input 32512 tokens",
+                    "Long-context stability uses raw completions",
+                ):
+                    self.assertIn(needle, report)
+                self.assertLess(
+                    report.index("| 16K/256 |"),
+                    report.index("| 32K/256 |"),
+                )
         finally:
             server.stop()
 
@@ -3225,6 +3512,207 @@ class ConsoleAppTests(unittest.TestCase):
                 proc.terminate()
                 proc.wait()
             server.stop()
+
+    def test_monitor_peaks_track_whole_service_session(self) -> None:
+        import launcher_monitor as lm
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="monitor")
+            now = time.time()
+
+            def make_view(
+                pid: int,
+                *,
+                prefill: float,
+                decode: float,
+                peak_prefill: float,
+                peak_decode: float,
+            ) -> "lm.RouteView":
+                return lm.RouteView(
+                    name="demo",
+                    display_name="demo-model",
+                    status="live",
+                    pid=pid,
+                    port=8000,
+                    api_root="http://127.0.0.1:8000",
+                    prefill=prefill,
+                    decode=decode,
+                    total=prefill + decode,
+                    peak_prefill=peak_prefill,
+                    peak_decode=peak_decode,
+                    history=[
+                        lm.HistoryPoint(
+                            now,
+                            prefill,
+                            decode,
+                            prefill + decode,
+                        )
+                    ],
+                )
+
+            first = make_view(
+                101,
+                prefill=200.0,
+                decode=40.0,
+                peak_prefill=900.0,
+                peak_decode=500.0,
+            )
+            with mock.patch.object(
+                app.controller, "views", return_value=[first]
+            ):
+                app.refresh_views_snapshot()
+                route = app.active_route()
+                self.assertIsNotNone(route)
+                self.assertAlmostEqual(route.peak_prefill, 900.0)
+                self.assertAlmostEqual(route.peak_decode, 500.0)
+                text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("peak 500", text)
+                self.assertIn("peak 900", text)
+
+                # The monitor's own peak can fall back to the last-60s window;
+                # the console keeps the service lifetime maximum instead.
+                second = make_view(
+                    101,
+                    prefill=120.0,
+                    decode=30.0,
+                    peak_prefill=120.0,
+                    peak_decode=30.0,
+                )
+                app.controller.views.return_value = [second]
+                app.refresh_views_snapshot()
+                route = app.active_route()
+                self.assertAlmostEqual(route.peak_prefill, 900.0)
+                self.assertAlmostEqual(route.peak_decode, 500.0)
+                text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("peak 500", text)
+                self.assertIn("peak 900", text)
+
+                # A new service PID resets the session peaks.
+                replacement = make_view(
+                    202,
+                    prefill=10.0,
+                    decode=5.0,
+                    peak_prefill=100.0,
+                    peak_decode=20.0,
+                )
+                app.controller.views.return_value = [replacement]
+                app.refresh_views_snapshot()
+                route = app.active_route()
+                self.assertAlmostEqual(route.peak_prefill, 100.0)
+                self.assertAlmostEqual(route.peak_decode, 20.0)
+                text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertNotIn("peak 500", text)
+                self.assertNotIn("peak 900", text)
+                self.assertIn("peak 20.0", text)
+                self.assertIn("peak 100", text)
+            app.close()
+
+    def test_monitor_live_requests_appear_before_completion(self) -> None:
+        import launcher_monitor as lm
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="monitor")
+            started = time.time() - 2.0
+            slot = data.ChatSlot(index=0)
+            slot.streaming = True
+            slot.status = "streaming"
+            slot.started_at = started
+            slot.first_token_at = started + 0.5
+            slot.ttft = 0.5
+            slot.prompt_tokens = 256
+            slot.cached_tokens = 64
+            slot.chunks = 120
+            slot.decode_rate = 80.0
+            slot.prefill_rate = 512.0
+            app.chat_slots = [slot]
+            view = lm.RouteView(
+                name="demo",
+                display_name="demo-model",
+                status="live",
+                pid=301,
+                port=8000,
+                api_root="http://127.0.0.1:8000",
+                prefill=0.0,
+                decode=80.0,
+                running=1.0,
+                peak_prefill=0.0,
+                peak_decode=80.0,
+                avg_prompt=256.0,
+                history=[],
+            )
+            with mock.patch.object(
+                app.controller, "views", return_value=[view]
+            ):
+                app.refresh_views_snapshot()
+                route = app.active_route()
+                self.assertIsNotNone(route)
+                live = route.live_requests
+                self.assertEqual(len(live), 1)
+                self.assertEqual(live[0]["finish"], "generating")
+                self.assertEqual(live[0]["prompt_tokens"], 256)
+                self.assertEqual(live[0]["reused_tokens"], 64)
+                self.assertEqual(live[0]["output_tokens"], 120)
+                self.assertEqual(live[0]["decode_tok_s"], 80.0)
+                self.assertAlmostEqual(live[0]["ttft_ms"], 500.0)
+                self.assertGreaterEqual(live[0]["took_s"], 1.9)
+                text = "\n".join(app.snapshot_lines(160, 40, "none"))
+                self.assertIn("Recent requests", text)
+                self.assertIn("Running", text)
+                self.assertIn("256", text)
+                self.assertIn("120", text)
+                self.assertIn("500ms", text)
+
+                # Before the first streamed token the same request is Prefill.
+                slot.first_token_at = None
+                slot.ttft = None
+                slot.chunks = 0
+                slot.decode_rate = 0.0
+                app.refresh_views_snapshot()
+                live = app.active_route().live_requests
+                self.assertEqual(live[0]["finish"], "prefill")
+                text = "\n".join(app.snapshot_lines(160, 40, "none"))
+                self.assertIn("Prefill", text)
+
+                # Requests not sent by console chat are inferred from the
+                # running gauge and updated throughput, then disappear when
+                # generation finishes.
+                app.chat_slots = []
+                view.running = 1.0
+                view.decode = 200.0
+                view.prefill = 0.0
+                view.avg_prompt = 1000.0
+                view.request_totals = lm.RequestTotals(
+                    since=started,
+                    requests=2,
+                    prompt_tokens=10000,
+                    reused_tokens=2000,
+                    output_tokens=500,
+                    prefill_tok_s=300.0,
+                    decode_tok_s=100.0,
+                    ttft_ms=200.0,
+                    took_s=3.0,
+                )
+                app.refresh_views_snapshot()
+                live = app.active_route().live_requests
+                self.assertEqual(len(live), 1)
+                self.assertEqual(live[0]["finish"], "generating")
+                self.assertEqual(live[0]["prompt_tokens"], 1000)
+                self.assertEqual(live[0]["reused_tokens"], 200)
+                first_tokens = live[0]["output_tokens"]
+                time.sleep(0.06)
+                app.refresh_views_snapshot()
+                live = app.active_route().live_requests
+                self.assertEqual(len(live), 1)
+                self.assertGreater(live[0]["output_tokens"], first_tokens)
+                text = "\n".join(app.snapshot_lines(160, 40, "none"))
+                self.assertIn("Running", text)
+
+                view.running = 0.0
+                app.refresh_views_snapshot()
+                self.assertEqual(app.active_route().live_requests, [])
+                text = "\n".join(app.snapshot_lines(160, 40, "none"))
+                self.assertIn("No requests yet", text)
+            app.close()
 
     def test_monitor_slot_rows_track_concurrent_chat_streams(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -5323,7 +5811,12 @@ class ConsoleAppTests(unittest.TestCase):
                     "32K/512",
                     "4Kpp/4Ktg",
                     "scientific computing",
-                    "Run all",
+                    "Start test",
+                    "Long-context stability",
+                    "[x] 1 · Standard",
+                    "[x] 2 · Concurrent",
+                    "[x] 3 · Real tasks",
+                    "[ ] 4 · Long-context stability",
                 ):
                     self.assertIn(needle, page_text)
                 self.assertEqual(page_text.count("Thinking: off"), 1)
@@ -5334,27 +5827,28 @@ class ConsoleAppTests(unittest.TestCase):
                 control_line = next(
                     line for line in page_lines if "Thinking: off" in line
                 )
+                self.assertIn("[ Start test ]", control_line)
                 self.assertIn("Temp: 0", control_line)
                 self.assertIn("Concurrency: 2", control_line)
-                test_line = next(
-                    line for line in page_lines if "[ Run all ]" in line
+                long_check_line = next(
+                    line
+                    for line in page_lines
+                    if "[ ] 4 · Long-context stability" in line
                 )
-                for needle in (
-                    "[ Standard ]",
-                    "[ Concurrent ]",
-                    "[ Real tasks ]",
-                    "[ Chart ]",
-                    "[ Cancel ]",
-                ):
-                    self.assertIn(needle, test_line)
                 self.assertLess(
+                    page_lines.index(long_check_line),
                     page_lines.index(control_line),
-                    page_lines.index(test_line),
                 )
+                self.assertIn("[ Chart ]", page_text)
+                self.assertIn("[ Cancel ]", page_text)
+                self.assertNotIn("Run all", page_text)
 
                 app.lang = "zh"
                 zh_text = "\n".join(app.snapshot_lines(118, 34, "none"))
                 self.assertIn("吞吐性能测试", zh_text)
+                self.assertIn("开始测试", zh_text)
+                self.assertIn("测试集", zh_text)
+                self.assertIn("长文稳定性测试", zh_text)
                 self.assertIn("思考: 关闭", zh_text)
                 self.assertIn("温度: 0", zh_text)
                 self.assertIn("并发数: 2", zh_text)
@@ -5387,8 +5881,41 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("Thinking: on", configured_text)
                 self.assertIn("Temp: 0.5", configured_text)
 
+                self.assertEqual(
+                    app.benchmark_selected_groups(),
+                    ("standard", "concurrent", "real"),
+                )
+                self.assertFalse(app.toggle_benchmark_group("long"))
+                self.assertEqual(app.modal.get("kind"), "confirm")
+                warning_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("Long-context test warning", warning_text)
+                self.assertIn("256-token continuations", warning_text)
+                self.assertIn("Enable test", warning_text)
+                app.handle_key(ui.KeyEvent("esc"))
+                self.assertIsNone(app.modal)
+                self.assertFalse(app.benchmark_group_selected("long"))
+                self.assertFalse(app.toggle_benchmark_group("long"))
+                app.handle_key(ui.KeyEvent("enter"))
+                self.assertIsNone(app.modal)
+                self.assertTrue(app.benchmark_group_selected("long"))
+                self.assertIn(
+                    "[x] 4 · Long-context stability",
+                    "\n".join(app.snapshot_lines(118, 34, "none")),
+                )
+                self.assertTrue(app.toggle_benchmark_group("long"))
+                self.assertIsNone(app.modal)
+                self.assertFalse(app.benchmark_group_selected("long"))
+                app.handle_text("g")
+                self.assertEqual(app.modal.get("kind"), "confirm")
+                app.handle_key(ui.KeyEvent("enter"))
+                self.assertTrue(app.benchmark_group_selected("long"))
+
                 self.assertTrue(app.start_benchmark("all"))
                 self.assertTrue(app.benchmark_manager.is_running)
+                self.assertEqual(
+                    app.benchmark_scope,
+                    "standard,concurrent,real,long",
+                )
                 deadline = time.time() + 20
                 while time.time() < deadline:
                     app.tick(0.016)
@@ -5407,6 +5934,9 @@ class ConsoleAppTests(unittest.TestCase):
                     "Code",
                     "English Sci-Fi",
                     "Chinese Novel",
+                    "Long-context stability (256-token continuation)",
+                    "prefill max",
+                    "decode max",
                     "prefill",
                     "thinking",
                     "engine",
@@ -5425,6 +5955,11 @@ class ConsoleAppTests(unittest.TestCase):
                     sum(1 for row in snapshot["rows"] if row["status"] == "ok"),
                     7,
                 )
+                self.assertEqual(len(snapshot["long"]), 1)
+                self.assertEqual(snapshot["long"][0]["label"], "16K/256")
+                self.assertTrue(snapshot["long"][0]["full_context"])
+                self.assertEqual(snapshot["long"][0]["status"], "ok")
+                self.assertEqual(snapshot["long"][0]["completion_tokens"], 256)
                 for row in snapshot["rows"]:
                     self.assertIsNotNone(row["decode_tok_s"])
                     self.assertIsNotNone(row["prefill_tok_s"])
@@ -5486,10 +6021,20 @@ class ConsoleAppTests(unittest.TestCase):
                     "Real-task thinking-chain decode",
                     "thinking 32 tokens · body 64 tokens",
                     "Overall assessment",
+                    "Completed 8/8 benchmark rows",
+                    "Long-context stability (256-token continuation): 16K/256 prefill",
+                    "Long-context stability uses raw completions",
                     "Scientific computing",
                     "Protocol notes",
                 ):
                     self.assertIn(needle, report_text)
+                for width, height in ((96, 30), (140, 40)):
+                    lines = app.snapshot_lines(width, height, "none")
+                    self.assertEqual(len(lines), height)
+                    self.assertTrue(
+                        all(ui.display_width(line) <= width for line in lines),
+                        (width, height),
+                    )
                 self.assertEqual(app._benchmark_report_path, str(reports[0]))
                 app.handle_key(ui.KeyEvent("esc"))
                 self.assertIsNone(app.modal)
@@ -5573,7 +6118,7 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("not run", chart_text)
                 self.assertIn("skipped", chart_text)
                 report = data.build_benchmark_report(snapshot)
-                self.assertIn("Completed 6/7 benchmark rows", report)
+                self.assertIn("Completed 7/8 benchmark rows", report)
                 self.assertIn("1 failed/not run", report)
                 app.handle_key(ui.KeyEvent("esc"))
                 app.close()
@@ -5585,6 +6130,77 @@ class ConsoleAppTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     proc.kill()
             server.stop()
+
+    def test_benchmark_selection_controls_start_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="benchmark")
+            route = SimpleNamespace(
+                name="demo",
+                port=8000,
+                api_root="http://127.0.0.1:8000",
+            )
+            app.benchmark_route = lambda: route
+            app.chat_service_model = lambda route: "demo-model"
+            fake = mock.Mock()
+            fake.is_running = False
+            fake.start.return_value = True
+            with mock.patch.object(
+                lc.data, "BenchmarkRunner", return_value=fake
+            ) as runner_cls:
+                self.assertEqual(
+                    app.benchmark_selected_groups(),
+                    ("standard", "concurrent", "real"),
+                )
+                self.assertTrue(app.start_benchmark())
+                self.assertEqual(
+                    fake.start.call_args[0][0],
+                    ("standard", "concurrent", "real"),
+                )
+                self.assertEqual(app.benchmark_scope, "standard,concurrent,real")
+                self.assertEqual(runner_cls.call_count, 1)
+
+                app.benchmark_selected = {"long"}
+                fake.start.reset_mock()
+                self.assertTrue(app.start_benchmark())
+                self.assertEqual(fake.start.call_args[0][0], ("long",))
+                self.assertEqual(app.benchmark_scope, "long")
+
+                app.benchmark_selected = set()
+                fake.start.reset_mock()
+                self.assertFalse(app.start_benchmark())
+                fake.start.assert_not_called()
+
+                app.benchmark_selected = {"standard", "concurrent", "real"}
+                self.assertFalse(app.toggle_benchmark_group("long"))
+                self.assertEqual(app.modal.get("kind"), "confirm")
+                app.handle_key(ui.KeyEvent("esc"))
+                self.assertEqual(
+                    app.benchmark_selected_groups(),
+                    ("standard", "concurrent", "real"),
+                )
+                app.handle_action(("bench_toggle", "standard"))
+                self.assertEqual(
+                    app.benchmark_selected_groups(),
+                    ("concurrent", "real"),
+                )
+                fake.is_running = True
+                app.handle_action(("bench_toggle", "real"))
+                self.assertEqual(
+                    app.benchmark_selected_groups(),
+                    ("concurrent", "real"),
+                )
+                fake.is_running = False
+                app.handle_text("g")
+                self.assertEqual(app.modal.get("kind"), "confirm")
+                app.handle_key(ui.KeyEvent("enter"))
+                self.assertIn("long", app.benchmark_selected)
+                fake.start.reset_mock()
+                app.handle_text("r")
+                self.assertEqual(
+                    fake.start.call_args[0][0],
+                    ("concurrent", "real", "long"),
+                )
+            app.close()
 
     def test_settings_grouping_ordering_and_multimodal_image_tokens(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

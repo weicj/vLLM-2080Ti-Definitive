@@ -302,9 +302,14 @@ speculative and timeout settings; `Enter` still opens exact input.
 The **Benchmark** workspace sits between Chat and System and opens with `8`.
 It runs
 throughput measurements against the active service's OpenAI-compatible
-endpoint. The Test setup area places the Thinking, Temp and (when the service
-allows concurrent streams) Concurrency controls first, followed by the test-set
-buttons in one row and the test-group descriptions. Temperature is adjustable
+endpoint. The Test setup area lists the four test sets with a checkbox on the
+left; Standard, Concurrent and Real tasks are checked by default while
+Long-context stability stays unchecked. Start a run with `[ Start test ]`
+below the list; the Thinking, Temp and (when the service allows concurrent
+streams) Concurrency controls share that same row and wrap to the next row
+only on narrow terminals, with Chart and Cancel below. Checking Long-context
+stability opens a warning confirmation because the full ladder can take a long
+time; unchecking it needs no confirmation. Temperature is adjustable
 from `0` to `2` in `0.1` steps (default `0`)
 with `,`/`.` or the Temp `-`/`+` buttons. The Thinking selector follows model
 capabilities: models that can disable thinking offer `off`/`on` through
@@ -364,16 +369,29 @@ immediately in the Progress & results card.
    acceptance rate and mean acceptance length: the chart annotates `accept
    N%` next to the real-task prefill value, and the report lists all four rates
    plus the mean acceptance length per row.
+4. **Long-context stability**: raw `/v1/completions` requests with the repeated
+   `1 2 3 4` sequence and 256-token continuations at `16K/256`, `32K/256`,
+   `64K/256`, `128K/256`, `256K/256`, `512K/256` and `1M/256`, stopping at the
+   service context limit (`MAX_MODEL_LEN`, or the tokenizer's `max_model_len`
+   when the snapshot has no limit). When the limit falls between ladder steps
+   (for example a 370K context), the last level fills the remaining context as
+   `370K/256` using `context - 256` input tokens, matching the "full context"
+   case. Every level uses a unique prefix at the selected temperature and
+   records actual prompt/completion tokens, prefill/decode throughput, engine
+   step time and full-context notes. If the context limit cannot be determined
+   the group is skipped with an explicit note.
 
-For the two repeat groups and concurrent decode, one engine step time (the
+For the repeat groups, concurrent decode and long-context levels, one engine step time (the
 mean interval between consecutive streamed decode chunks, calibrated by
 `metrics.speculative_decoding.num_spec_steps` when available) is recorded for
 each row. The chart shows it immediately to the right of prefill as `engine
 N ms`, and the report includes it in the summary, result notes and per-run
 4K/128 details.
 
-Keys and buttons: `R` or `Enter` runs all tests, `S` runs standard, `C` runs
-concurrent, `W` runs real tasks, `+`/`-` adjust the concurrent stream count,
+Keys and buttons: `R` or `[ Start test ]` runs the checked test sets (an empty
+selection shows a warning); `S`/`C`/`W`/`G` toggle Standard / Concurrent /
+Real tasks / Long-context stability; checking Long-context opens the warning
+confirmation (`Enter` enables, `Esc` cancels); `+`/`-` adjust the concurrent stream count,
 `[`/`]` cycle thinking modes, `,`/`.` adjust temperature, `X` cancels the active
 run and `V` reopens the last chart. `Esc`/`←` returns to sidebar navigation. A
 failed row is recorded with its error and does not stop the remaining groups.
@@ -382,6 +400,9 @@ When the run completes, the bar-chart dialog appears top-to-bottom: each bar
 represents body/content decode speed (`tok/s`), with prefill, repeat
 engine-step time (`engine N ms`), real-task acceptance (`accept N%`) and, when
 thinking is enabled, thinking-chain speed annotated in dim text below the bar.
+Selected long-context levels additionally appear in a separate lower panel with
+two continuous lines for prefill and decode, and their input-length labels
+along the bottom axis.
 The
 dialog asks whether to save an overall text report:
 `[ Save text report ]` (or `y`) writes
@@ -391,7 +412,7 @@ devices, PCIe generation/width and theoretical one-way bandwidth, the
 versions, model/profile/runtime parameters, temperature and thinking mode,
 start/finish time and duration, the full result table including body and
 thinking decode speeds, engine-step times, speculative draft acceptance and
-mean acceptance length (and individual 4K/128 samples), and an overall
+mean acceptance length, long-context rows and summary (and individual 4K/128 samples), and an overall
 assessment with protocol notes; `[ Close ]` (or `n`/`Esc`) closes without
 writing a file.
 
@@ -490,7 +511,9 @@ fallback used by the standalone monitor) and adds mouse interaction:
   live in the Slots & cache card below instead of being repeated here.
 - **Throughput waveforms**: filled multi-row decode (`↓`) and prefill (`↑`)
   waveforms over the last 60 samples, each with its current and peak tok/s
-  (llm-visuals-style block fill). Samples are resampled/stretched to the full
+  (llm-visuals-style block fill). The peak is the maximum observed for the
+  whole current service session (it resets only when the service PID changes),
+  not just the last-60s window shown by the history subtitle. Samples are resampled/stretched to the full
   inner width of the card, so the chart adapts when the terminal is resized
   instead of staying right-aligned in a fixed-width block; narrow layouts fall
   back to a compact sparkline when space is insufficient.
@@ -503,16 +526,20 @@ fallback used by the standalone monitor) and adds mouse interaction:
   on/off). Concurrent chat windows on the active route feed their per-slot
   context, cache fields and p/d speeds; otherwise active slots follow the
   server's running request count and capacity follows `MAX_NUM_SEQS`.
-- **Recent requests**: newest-first completed requests with time, finish
+- **Recent requests**: newest-first in-flight and completed requests with time, finish
   status, prompt/cached tokens, prefill tok/s, output tokens, decode tok/s,
   TTFT and total duration, plus a footer totals line (requests and weighted
   prefill/decode speeds since metrics start). Optional columns are dropped
   according to the available width, remaining columns expand so headers and
   values stay aligned, totals wrap across up to three lines, and a gap is
   reserved before the scrollbar. vLLM's Prometheus endpoint only
-  exposes aggregate counters/histograms, not per-request traces, so rows are
-  reconstructed from counter deltas between polls; requests finishing in the
-  same poll are grouped with an `xN` count and averaged values. When `/metrics`
+  exposes aggregate counters/histograms, not per-request traces, so completed
+  rows are reconstructed from counter deltas between polls, while in-flight
+  requests stay pinned at the top as `Running` / `Prefill` rows and update
+  live: console chat streams use exact streamed tokens/timing, and other active
+  requests are inferred from the running gauge and accumulated throughput.
+  Completed requests finishing in the same poll are grouped with an `xN` count
+  and averaged values, and replace their active rows. When `/metrics`
   is unavailable the table explains that per-request stats need that endpoint.
 - `←`/`→` switch routes, `Space`/`F` freezes/resumes, `R` refreshes, mouse
   clicks and wheel work. `↑↓`/`PgUp`/`PgDn`, wheel and the draggable scrollbar
@@ -660,14 +687,17 @@ with Show all, cross-family profile switching that clears stale model-specific
 keys, scrollable launch logs with keyboard/wheel and draggable scrollbar
 support, launch cancellation with process-group cleanup, editable System paths
 with restart persistence, System → Appearance & UI preferences, System → Help and
-  About pages with scrolling, benchmark engine/report tests for all three groups
+  About pages with scrolling, benchmark engine/report tests for all groups
   (configurable temperature, per-model thinking choices, body/thinking split,
-  MAX_NUM_SEQS=1 concurrent skip and concurrent average-per-stream chart)
+  MAX_NUM_SEQS=1 concurrent skip, concurrent average-per-stream chart,
+  long-context ceiling/full-context ladder, checkbox selection/warning and the
+  lower prefill/decode line chart)
 and the Benchmark workspace results dialog, single prefix-cache
 toggle migration,
 keyboard-only flows (including block folding, message dialog navigation and
 instance switching), live monitor + concurrent chat
-against a fake vLLM endpoint, monitor waveforms/slots/cache and 256-color theme
+against a fake vLLM endpoint, monitor waveforms/slots/cache, whole-service
+session peaks and live in-flight request rows, and 256-color theme
 mapping, background launch success/failure/cancel, and a PTY test
 for mouse navigation, language switching, help and clean Ctrl+C confirmation
 exit, plus responsive monitor layout checks across terminal sizes.

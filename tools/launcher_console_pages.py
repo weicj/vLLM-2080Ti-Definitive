@@ -53,6 +53,12 @@ def _monitor_tokens(value: float | None) -> str:
     return f"{value:.0f}"
 
 
+def _monitor_count(value: object) -> str:
+    if isinstance(value, (int, float)):
+        return f"{max(0, int(round(float(value)))):,}"
+    return "-"
+
+
 def _monitor_ttft(ms: float | None) -> str:
     if ms is None:
         return "-"
@@ -3358,15 +3364,15 @@ class RenderMixin:
             decode_rows = max(1, wave_rows - 1)
             prefill_rows = max(1, wave_rows - decode_rows)
         decode_peak = max(
-            10.0,
             float(getattr(route, "peak_decode", 0.0) or 0.0),
             max(decode_vals[-60:], default=0.0),
         )
         prefill_peak = max(
-            100.0,
             float(getattr(route, "peak_prefill", 0.0) or 0.0),
             max(prefill_vals[-60:], default=0.0),
         )
+        decode_scale = max(10.0, decode_peak)
+        prefill_scale = max(100.0, prefill_peak)
         row_y = iy
         self._draw_monitor_wave_header(
             cv,
@@ -3389,7 +3395,7 @@ class RenderMixin:
             glyphs=self.glyphs,
             start=theme.accent,
             end=theme.accent2,
-            peak=decode_peak,
+            peak=decode_scale,
             max_samples=max(60, iw),
         )
         if not history:
@@ -3424,7 +3430,7 @@ class RenderMixin:
             glyphs=self.glyphs,
             start=theme.info,
             end=theme.accent2,
-            peak=prefill_peak,
+            peak=prefill_scale,
             max_samples=max(60, iw),
         )
 
@@ -3662,6 +3668,8 @@ class RenderMixin:
             "error": "error",
             "repetition": "repetition",
             "repeat": "repetition",
+            "generating": "generating",
+            "prefill": "prefill",
         }.get(normalized)
         if key:
             label = t(f"monitor_finish_{key}")
@@ -3674,6 +3682,8 @@ class RenderMixin:
             "error": theme.danger,
             "repetition": theme.warn,
             "repeat": theme.warn,
+            "generating": theme.info,
+            "prefill": theme.warn,
         }.get(normalized, theme.ink_soft)
         return label, color
 
@@ -3681,9 +3691,23 @@ class RenderMixin:
         theme = self.theme
         t = self.tr
         requests = list(getattr(route, "requests", []) or [])
+        live_requests = [
+            row
+            for row in (getattr(route, "live_requests", None) or [])
+            if isinstance(row, dict)
+        ]
         totals = getattr(route, "request_totals", None)
         count = totals.requests if totals is not None else len(requests)
-        self._card(cv, x, y, w, h, title=t("monitor_requests"), subtitle=f"{count} req", bg=theme.panel, border=theme.edge)
+        subtitle = (
+            t(
+                "monitor_requests_subtitle_active",
+                count=count,
+                active=len(live_requests),
+            )
+            if live_requests
+            else f"{count} req"
+        )
+        self._card(cv, x, y, w, h, title=t("monitor_requests"), subtitle=subtitle, bg=theme.panel, border=theme.edge)
         ix, iy, iw, ih = cv.content_rect(x, y, w, h)
         if iw < 8 or ih < 1:
             return
@@ -3731,7 +3755,12 @@ class RenderMixin:
             totals_rows = min(totals_rows, max(0, ih - 2))
             totals_row = totals_rows > 0
         visible_rows = max(1, ih - 1 - totals_rows)
-        needs_scroll = len(requests) > visible_rows
+        entries: list[tuple[bool, Any]] = [
+            (True, row) for row in live_requests
+        ] + [
+            (False, record) for record in requests
+        ]
+        needs_scroll = len(entries) > visible_rows
         max_w = max(4, iw - (2 if needs_scroll else 0))
         all_columns = [
             ("time", t("monitor_req_time"), 8, "left", False),
@@ -3779,15 +3808,15 @@ class RenderMixin:
         for _key, label, width, align, _optional in columns:
             header_parts.append(_monitor_fit(ui.clip_text(label, width, ellipsis=""), width, align))
         cv.put_text(ix, iy, ui.clip_text(" ".join(header_parts), max_w, ellipsis=self.glyphs.ellipsis), fg=theme.muted, bg=theme.panel, bold=True, max_width=max_w)
-        max_offset = max(0, len(requests) - visible_rows)
+        max_offset = max(0, len(entries) - visible_rows)
         scroll = max(0, min(max_offset, self.monitor_scroll))
         self.monitor_scroll = scroll
-        rows = requests[scroll : scroll + visible_rows]
+        rows = entries[scroll : scroll + visible_rows]
         if not rows:
             empty_key = "monitor_requests_empty_log" if (route.log_only or route.stats_disabled) else "monitor_requests_empty"
             hint = t(empty_key)
             cv.put_text(ix, iy + 1, ui.clip_text(hint, max_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, italic=True, max_width=max_w)
-        for row_index, record in enumerate(rows):
+        for row_index, (is_live, record) in enumerate(rows):
             yrow = iy + 1 + row_index
             if yrow >= iy + ih:
                 break
@@ -3795,19 +3824,51 @@ class RenderMixin:
             row_bg = theme.panel_alt if is_newest and not self.monitor_frozen else theme.panel
             if row_bg != theme.panel:
                 cv.fill(ix, yrow, max_w, 1, bg=row_bg)
-            finish_label, finish_color = self._monitor_finish(record.finish)
-            if record.count > 1:
-                finish_label = f"{finish_label}x{record.count}"
+            if is_live:
+                def field(name: str, default: Any = None) -> Any:
+                    return record.get(name, default)
+            else:
+                def field(name: str, default: Any = None) -> Any:
+                    return getattr(record, name, default)
+            finish_label, finish_color = self._monitor_finish(str(field("finish") or ""))
+            row_count = field("count", 1)
+            if isinstance(row_count, (int, float)) and row_count > 1:
+                finish_label = f"{finish_label}x{int(row_count)}"
+            when_value = field("when", 0.0)
+            time_label = str(field("label") or "")
+            if not time_label:
+                try:
+                    time_label = time.strftime(
+                        "%H:%M:%S", time.localtime(float(when_value or 0.0))
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    time_label = "--:--:--"
+            prompt_tokens = field("prompt_tokens")
+            reused_tokens = field("reused_tokens")
             values = {
-                "time": (record.label or time.strftime("%H:%M:%S", time.localtime(record.when)), theme.accent_text if is_newest else theme.muted, is_newest),
+                "time": (time_label, theme.accent_text if is_newest else theme.muted, is_newest),
                 "status": (finish_label, finish_color, True),
-                "prompt": (f"{record.prompt_tokens:,}", theme.ink_soft, False),
-                "reused": (f"{record.reused_tokens:,}", theme.ok_text if record.reused_tokens > 0 else theme.faint, record.reused_tokens > 0),
-                "prefill": (_monitor_rate(record.prefill_tok_s), theme.info, is_newest),
-                "output": (f"{record.output_tokens:,}", theme.ink_soft, False),
-                "decode": (_monitor_rate(record.decode_tok_s), theme.accent_text, is_newest),
-                "ttft": (_monitor_ttft(record.ttft_ms), theme.ink_soft, False),
-                "took": (_monitor_took(record.took_s), theme.ink_soft, False),
+                "prompt": (_monitor_count(prompt_tokens), theme.ink_soft, False),
+                "reused": (
+                    _monitor_count(reused_tokens),
+                    theme.ok_text
+                    if isinstance(reused_tokens, (int, float)) and reused_tokens > 0
+                    else theme.faint,
+                    isinstance(reused_tokens, (int, float)) and reused_tokens > 0,
+                ),
+                "prefill": (
+                    _monitor_rate(field("prefill_tok_s")),
+                    theme.info,
+                    is_newest,
+                ),
+                "output": (_monitor_count(field("output_tokens")), theme.ink_soft, False),
+                "decode": (
+                    _monitor_rate(field("decode_tok_s")),
+                    theme.accent_text,
+                    is_newest,
+                ),
+                "ttft": (_monitor_ttft(field("ttft_ms")), theme.ink_soft, False),
+                "took": (_monitor_took(field("took_s")), theme.ink_soft, False),
             }
             xcur = ix
             for key, _label, width, align, _optional in columns:
@@ -3832,7 +3893,7 @@ class RenderMixin:
                 cv.put_text(ix, line_y, ui.clip_text(line, max_w, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel_alt, max_width=max_w)
         cv.add_hit(ix, iy, iw, ih, ("monitor_scroll",), wheel=True)
         if needs_scroll:
-            self._scrollbar(cv, ix + iw - 1, iy + 1, visible_rows, total=len(requests), visible=visible_rows, top=self.monitor_scroll, bg=theme.panel, target="monitor")
+            self._scrollbar(cv, ix + iw - 1, iy + 1, visible_rows, total=len(entries), visible=visible_rows, top=self.monitor_scroll, bg=theme.panel, target="monitor")
 
     # ------------------------------------------------------------------
     # Chat
@@ -5521,6 +5582,7 @@ class RenderMixin:
         running = bool(snapshot and snapshot.get("running"))
         done = bool(snapshot and snapshot.get("done"))
         rows = list(snapshot.get("rows") or []) if snapshot else []
+        long_rows = list(snapshot.get("long") or []) if snapshot else []
         concurrency = (
             self.benchmark_concurrency_value()
             if hasattr(self, "benchmark_concurrency_value")
@@ -5570,15 +5632,22 @@ class RenderMixin:
         has_route, service_text, service_color = self._benchmark_service_line()
         has_any_result = any(
             row.get("status") in {"ok", "failed", "cancelled"} for row in rows
+        ) or any(
+            row.get("status") in {"ok", "failed", "cancelled"} for row in long_rows
         )
 
         hero_h = 4 if h >= 20 else 3
-        plan_h = 11 if h >= 24 else max(6, min(11, h - hero_h - 4))
-        remaining_h = max(4, h - hero_h - plan_h)
-        if hero_h + plan_h + remaining_h > h:
-            plan_h = max(5, h - hero_h - remaining_h)
+        if h >= 30:
+            plan_h = 15
+        elif h >= 24:
+            plan_h = 14
+        else:
+            plan_h = max(8, min(14, h - hero_h - 4))
         progress_h = max(4, h - hero_h - plan_h)
-        plan_h = max(4, h - hero_h - progress_h)
+        if hero_h + plan_h + progress_h > h:
+            plan_h = max(4, h - hero_h - progress_h)
+        if hero_h + plan_h + progress_h < h:
+            progress_h = max(4, h - hero_h - plan_h)
 
         self._card(
             cv,
@@ -5638,7 +5707,99 @@ class RenderMixin:
         )
         px, py, pw, ph = cv.content_rect(x, plan_y, w, plan_h)
         if pw >= 8 and ph >= 1:
+            selected_groups = set(
+                self.benchmark_selected_groups()
+                if hasattr(self, "benchmark_selected_groups")
+                else data.BENCHMARK_DEFAULT_SCOPES
+            )
+            context_value = 0
+            if hasattr(self, "benchmark_context_limit"):
+                context_value = self.benchmark_context_limit()
+            if context_value <= 0 and snapshot:
+                try:
+                    context_value = int(snapshot.get("context_length") or 0)
+                except (TypeError, ValueError):
+                    context_value = 0
+            context_label = (
+                data.format_benchmark_token_count(context_value)
+                if context_value > 0
+                else t("benchmark_context_limit_unknown")
+            )
+            group_rows = [
+                (
+                    "standard",
+                    t("benchmark_group_standard"),
+                    t("benchmark_group_standard_desc"),
+                ),
+                (
+                    "concurrent",
+                    t("benchmark_group_concurrent"),
+                    (
+                        t("benchmark_group_concurrent_desc")
+                        if concurrency_supported
+                        else t(
+                            "benchmark_group_concurrent_desc_disabled",
+                            max_seqs=max_seqs,
+                        )
+                    ),
+                ),
+                (
+                    "real",
+                    t("benchmark_group_real"),
+                    t("benchmark_group_real_desc"),
+                ),
+                (
+                    "long",
+                    t("benchmark_group_long"),
+                    t("benchmark_group_long_desc", context=context_label),
+                ),
+            ]
             row_y = py
+            if row_y < py + ph and ph >= 8:
+                cv.put_text(
+                    px,
+                    row_y,
+                    t("benchmark_test_sets_label"),
+                    fg=theme.faint,
+                    bg=theme.panel,
+                    bold=True,
+                )
+                row_y += 1
+            show_desc = ph >= 11
+            for group, title, desc in group_rows:
+                if row_y >= py + ph:
+                    break
+                checked = group in selected_groups
+                box = "[x]" if checked else "[ ]"
+                cv.put_text(
+                    px,
+                    row_y,
+                    box,
+                    fg=theme.ok if checked else theme.muted,
+                    bg=theme.panel,
+                    bold=True,
+                )
+                cv.put_text(
+                    px + 4,
+                    row_y,
+                    ui.clip_text(title, max(4, pw - 4), ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text if checked else theme.ink_soft,
+                    bg=theme.panel,
+                    bold=checked,
+                    max_width=max(4, pw - 4),
+                )
+                cv.add_hit(px, row_y, pw, 1, ("bench_toggle", group))
+                row_y += 1
+                if show_desc and row_y < py + ph:
+                    cv.put_text(
+                        px + 4,
+                        row_y,
+                        ui.clip_text(desc, max(4, pw - 4), ellipsis=self.glyphs.ellipsis),
+                        fg=theme.muted,
+                        bg=theme.panel,
+                        max_width=max(4, pw - 4),
+                    )
+                    row_y += 1
 
             def _draw_setting_group(
                 cx: int,
@@ -5650,10 +5811,10 @@ class RenderMixin:
                 plus_disabled: bool,
             ) -> int:
                 label = f" {label} "
-                group_w = 5 + ui.display_width(label) + 5
+                group_w = 3 + ui.display_width(label) + 3
                 avail = px + pw - cx
                 if group_w > avail:
-                    max_label = avail - 10
+                    max_label = avail - 6
                     if max_label < 4:
                         return cx
                     clipped = ui.clip_text(
@@ -5662,16 +5823,34 @@ class RenderMixin:
                         ellipsis=self.glyphs.ellipsis,
                     )
                     label = f" {clipped} "
-                    group_w = 5 + ui.display_width(label) + 5
-                label_w = ui.display_width(label)
-                cx += self._button(
-                    cv,
-                    cx,
-                    row,
-                    "-",
-                    minus_action,
-                    disabled=minus_disabled,
-                )
+                    label_w = ui.display_width(label)
+                else:
+                    label_w = ui.display_width(label)
+
+                def _compact_button(
+                    button_x: int,
+                    glyph: str,
+                    action: tuple[Any, ...],
+                    disabled: bool,
+                ) -> int:
+                    text = f"[{glyph}]"
+                    fg = theme.faint if disabled else theme.ink
+                    bg = theme.panel_alt
+                    cv.fill(button_x, row, 3, 1, bg=bg)
+                    cv.put_text(
+                        button_x,
+                        row,
+                        text,
+                        fg=fg,
+                        bg=bg,
+                        bold=not disabled,
+                        max_width=3,
+                    )
+                    if not disabled:
+                        cv.add_hit(button_x, row, 3, 1, action)
+                    return 3
+
+                cx += _compact_button(cx, "-", minus_action, minus_disabled)
                 cv.put_text(
                     cx,
                     row,
@@ -5681,17 +5860,36 @@ class RenderMixin:
                     max_width=max(2, label_w),
                 )
                 cx += label_w
-                cx += self._button(
-                    cv,
-                    cx,
-                    row,
-                    "+",
-                    plus_action,
-                    disabled=plus_disabled,
-                )
+                cx += _compact_button(cx, "+", plus_action, plus_disabled)
                 return cx
 
-            cx = px
+            def _place_button(
+                cx: int,
+                row: int,
+                label: str,
+                action: tuple[Any, ...],
+                **options: Any,
+            ) -> tuple[int, int, bool]:
+                width = ui.display_width(f"[ {label} ]")
+                if cx > px and cx + width > px + pw:
+                    row += 1
+                    cx = px
+                if row >= py + ph:
+                    return cx, row, False
+                next_x = cx + self._button(cv, cx, row, label, action, **options)
+                if next_x + 2 <= px + pw:
+                    next_x += 2
+                return next_x, row, True
+
+            start_disabled = (
+                running
+                or not has_route
+                or not selected_groups
+                or (
+                    selected_groups == {"concurrent"}
+                    and not concurrency_supported
+                )
+            )
             setting_groups = [
                 (
                     f"{t('benchmark_thinking_label')}: {thinking_control_label}",
@@ -5720,111 +5918,33 @@ class RenderMixin:
                 )
             control_row = row_y
             cx = px
-            for group in setting_groups:
-                group_w = 5 + ui.display_width(f" {group[0]} ") + 5
-                if cx > px and cx + group_w > px + pw:
-                    control_row += 1
-                    cx = px
-                if control_row >= py + ph:
-                    break
-                cx = _draw_setting_group(cx, control_row, *group)
-                if cx < px + pw:
-                    cx += 2
+            cx, control_row, placed = _place_button(
+                cx,
+                control_row,
+                t("benchmark_start"),
+                ("bench_start",),
+                primary=True,
+                disabled=start_disabled,
+            )
+            if placed:
+                for group in setting_groups:
+                    group_w = 3 + ui.display_width(f" {group[0]} ") + 3
+                    if cx > px and cx + group_w > px + pw:
+                        control_row += 1
+                        cx = px
+                    if control_row >= py + ph:
+                        break
+                    cx = _draw_setting_group(cx, control_row, *group)
+                    if cx + 2 <= px + pw:
+                        cx += 2
             row_y = control_row + 1
             if row_y < py + ph:
-                cv.put_text(
-                    px,
-                    row_y,
-                    t("benchmark_test_sets_label"),
-                    fg=theme.faint,
-                    bg=theme.panel,
-                    bold=True,
-                )
-                row_y += 1
-            if row_y < py + ph:
-                items = [
-                    (
-                        t("benchmark_run_all"),
-                        ("bench_run_all",),
-                        {"primary": True, "disabled": running or not has_route},
-                    ),
-                    (
-                        t("benchmark_run_standard"),
-                        ("bench_run_standard",),
-                        {"disabled": running or not has_route},
-                    ),
-                    (
-                        t("benchmark_run_concurrent"),
-                        ("bench_run_concurrent",),
-                        {"disabled": running or not has_route or not concurrency_supported},
-                    ),
-                    (
-                        t("benchmark_run_real"),
-                        ("bench_run_real",),
-                        {"disabled": running or not has_route},
-                    ),
-                    (
-                        t("benchmark_results"),
-                        ("bench_show_results",),
-                        {"disabled": not has_any_result},
-                    ),
-                    (
-                        t("benchmark_cancel"),
-                        ("bench_cancel",),
-                        {"danger": True, "disabled": not running},
-                    ),
-                ]
-                self._button_flow(cv, px, row_y, pw, items)
-                row_y += 1
-            group_rows = [
-                (
-                    t("benchmark_group_standard"),
-                    t("benchmark_group_standard_desc"),
-                    "benchmark_run_standard",
-                ),
-                (
-                    t("benchmark_group_concurrent"),
-                    (
-                        t("benchmark_group_concurrent_desc")
-                        if concurrency_supported
-                        else t(
-                            "benchmark_group_concurrent_desc_disabled",
-                            max_seqs=max_seqs,
-                        )
-                    ),
-                    "benchmark_run_concurrent",
-                ),
-                (
-                    t("benchmark_group_real"),
-                    t("benchmark_group_real_desc"),
-                    "benchmark_run_real",
-                ),
-            ]
-            for title, desc, _action in group_rows:
-                if row_y >= py + ph:
-                    break
-                marker = self.glyphs.marker if self.glyphs.unicode else ">"
-                cv.put_text(
-                    px,
-                    row_y,
-                    ui.clip_text(f"{marker} {title}", pw, ellipsis=self.glyphs.ellipsis),
-                    fg=theme.accent_text,
-                    bg=theme.panel,
-                    bold=True,
-                    max_width=pw,
-                )
-                row_y += 1
-                if row_y >= py + ph:
-                    break
-                cv.put_text(
-                    px + 2,
-                    row_y,
-                    ui.clip_text(desc, max(4, pw - 2), ellipsis=self.glyphs.ellipsis),
-                    fg=theme.muted,
-                    bg=theme.panel,
-                    max_width=max(4, pw - 2),
-                )
-                row_y += 1
+                cx = px
+                for label, action, options in (
+                    (t("benchmark_results"), ("bench_show_results",), {"disabled": not has_any_result}),
+                    (t("benchmark_cancel"), ("bench_cancel",), {"danger": True, "disabled": not running}),
+                ):
+                    cx, row_y, _placed = _place_button(cx, row_y, label, action, **options)
 
         progress_y = plan_y + plan_h
         border = theme.accent if self.focus_pane == "content" else theme.edge
@@ -5921,12 +6041,33 @@ class RenderMixin:
             return
 
         # Finished / idle with results.
-        if any("selected" in row for row in rows):
+        if any("selected" in row for row in rows) or any(
+            "selected" in row for row in long_rows
+        ):
             selected_rows = [row for row in rows if row.get("selected")]
+            selected_long_rows = [
+                row for row in long_rows if row.get("selected")
+            ]
         else:
             selected_rows = [row for row in rows if row.get("status") != "skipped"]
-        total_rows = len(selected_rows) or len(rows) or len(data.BENCHMARK_ROW_KEYS)
-        ok_rows = sum(1 for row in rows if row.get("status") == "ok")
+            selected_long_rows = [
+                row for row in long_rows if row.get("status") != "skipped"
+            ]
+        display_rows = [
+            row
+            for row in rows
+            if row.get("selected") or row.get("status") != "skipped"
+        ] + selected_long_rows
+        total_rows = (
+            len(selected_rows) + len(selected_long_rows)
+            or len(rows)
+            or len(data.BENCHMARK_ROW_KEYS)
+        )
+        ok_rows = sum(
+            1
+            for row in selected_rows + selected_long_rows
+            if row.get("status") == "ok"
+        )
         started = float(snapshot.get("started") or 0.0)
         finished = float(snapshot.get("finished") or 0.0)
         duration = (finished - started) if started and finished else 0.0
@@ -5971,9 +6112,9 @@ class RenderMixin:
             )
             row_y += 1
         available_rows = max(0, gy + gh - row_y)
-        if rows and available_rows > 0:
+        if display_rows and available_rows > 0:
             label_w = max(12, min(28, gw // 3))
-            for row in rows[:available_rows]:
+            for row in display_rows[:available_rows]:
                 status = str(row.get("status") or "")
                 if status == "ok":
                     decode_text = f"{float(row['decode_tok_s']):.1f}" if isinstance(row.get("decode_tok_s"), (int, float)) else "—"
@@ -5996,6 +6137,13 @@ class RenderMixin:
                         acceptance = row.get("acceptance_rate")
                         if isinstance(acceptance, (int, float)) and math.isfinite(float(acceptance)):
                             right += f" · acc {float(acceptance) * 100.0:.1f}%"
+                    if key.startswith("long_"):
+                        engine_long = row.get("engine_step_ms")
+                        if (
+                            isinstance(engine_long, (int, float))
+                            and math.isfinite(float(engine_long))
+                        ):
+                            right += f" · it {float(engine_long):.1f}ms"
                     color = theme.ink_soft
                     status_label = ""
                 else:
@@ -6009,11 +6157,16 @@ class RenderMixin:
                     color = theme.danger if status == "failed" else theme.muted
                     status_label = right
                 label = str(row.get("label") or row.get("key") or "")
+                label_color = (
+                    theme.info
+                    if str(row.get("group") or "") == "long"
+                    else theme.accent_text
+                )
                 cv.put_text(
                     gx,
                     row_y,
                     ui.clip_text(label, label_w, ellipsis=self.glyphs.ellipsis),
-                    fg=theme.accent_text if status == "ok" else color,
+                    fg=label_color if status == "ok" else color,
                     bg=theme.panel,
                     max_width=label_w,
                 )
@@ -6030,7 +6183,7 @@ class RenderMixin:
                 if has_any_result:
                     cv.add_hit(gx, row_y, gw, 1, ("bench_show_results",))
                 row_y += 1
-        elif not rows:
+        elif not display_rows:
             idle_lines = [t("benchmark_progress_idle")]
             if not has_route:
                 idle_lines.append(t("benchmark_progress_no_service"))
@@ -6045,14 +6198,216 @@ class RenderMixin:
                         max_width=gw,
                     )
 
+    def _draw_benchmark_long_chart(
+        self,
+        cv: ui.Canvas,
+        x: int,
+        y: int,
+        w: int,
+        h: int,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        theme = self.theme
+        t = self.tr
+        if w < 20 or h < 5:
+            return
+        self._card(
+            cv,
+            x,
+            y,
+            w,
+            h,
+            title=t("benchmark_chart_long_title"),
+            bg=theme.panel,
+            border=theme.edge,
+        )
+        cx, cy, cw, ch = cv.content_rect(x, y, w, h)
+        if cw < 8 or ch < 1:
+            return
+        numeric_rows: list[tuple[dict[str, Any], float, float]] = []
+        for row in rows:
+            if row.get("status") != "ok":
+                continue
+            prefill = row.get("prefill_tok_s")
+            decode = row.get("decode_tok_s")
+            if (
+                isinstance(prefill, (int, float))
+                and isinstance(decode, (int, float))
+                and math.isfinite(float(prefill))
+                and math.isfinite(float(decode))
+                and float(prefill) > 0
+                and float(decode) > 0
+            ):
+                numeric_rows.append((row, float(prefill), float(decode)))
+        if not numeric_rows:
+            if ch >= 2:
+                cv.put_text(
+                    cx,
+                    cy + 1,
+                    ui.clip_text(
+                        t("benchmark_chart_long_no_data"),
+                        cw,
+                        ellipsis=self.glyphs.ellipsis,
+                    ),
+                    fg=theme.muted,
+                    bg=theme.panel,
+                    max_width=cw,
+                )
+            return
+        prefill_max = max(item[1] for item in numeric_rows)
+        decode_max = max(item[2] for item in numeric_rows)
+        bullet = self.glyphs.bullet if self.glyphs.unicode else "*"
+        prefill_legend = (
+            f"{bullet} "
+            + t("benchmark_chart_long_prefill", value=f"{prefill_max:,.1f}")
+        )
+        decode_legend = (
+            f"{bullet} "
+            + t("benchmark_chart_long_decode", value=f"{decode_max:,.1f}")
+        )
+        cv.put_text(
+            cx,
+            cy,
+            ui.clip_text(prefill_legend, cw, ellipsis=self.glyphs.ellipsis),
+            fg=theme.info,
+            bg=theme.panel,
+            bold=True,
+            max_width=cw,
+        )
+        decode_x = cx + ui.display_width(prefill_legend) + 3
+        if decode_x < cx + cw:
+            cv.put_text(
+                decode_x,
+                cy,
+                ui.clip_text(
+                    decode_legend,
+                    cx + cw - decode_x,
+                    ellipsis=self.glyphs.ellipsis,
+                ),
+                fg=theme.ok,
+                bg=theme.panel,
+                bold=True,
+                max_width=cx + cw - decode_x,
+            )
+        plot_rows = max(1, ch - 2)
+        grid: list[list[tuple[str, str] | None]] = [
+            [None for _ in range(cw)] for _ in range(plot_rows)
+        ]
+        unicode_box = bool(self.glyphs.unicode)
+        markers = {
+            "point": "●" if unicode_box else "*",
+            "h": "─" if unicode_box else "-",
+            "up": "╱" if unicode_box else "/",
+            "down": "╲" if unicode_box else "\\",
+        }
+        labels: list[tuple[int, str, str]] = []
+        x_positions: dict[int, int] = {}
+        count = max(1, len(rows))
+        for index, row in enumerate(rows):
+            col = round(index * (cw - 1) / max(1, count - 1)) if count > 1 else cw // 2
+            x_positions[index] = max(0, min(cw - 1, col))
+            label = str(row.get("input_label") or row.get("label") or "")
+            labels.append((x_positions[index], label, str(row.get("status") or "")))
+        for series_index, (field, color, key) in enumerate(
+            (
+                ("prefill", theme.info, "prefill_tok_s"),
+                ("decode", theme.ok, "decode_tok_s"),
+            )
+        ):
+            del field
+            maximum = prefill_max if series_index == 0 else decode_max
+            points: list[tuple[int, int]] = []
+            for index, row in enumerate(rows):
+                if row.get("status") != "ok":
+                    continue
+                value = row.get(key)
+                if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                    continue
+                col = x_positions[index]
+                fraction = max(0.0, min(1.0, float(value) / maximum)) if maximum > 0 else 0.0
+                row_pos = plot_rows - 1 - int(round(fraction * max(0, plot_rows - 1)))
+                points.append((col, max(0, min(plot_rows - 1, row_pos))))
+            for point_index, (col, row_pos) in enumerate(points):
+                grid[row_pos][col] = (markers["point"], color)
+                if point_index == 0:
+                    continue
+                prev_col, prev_row = points[point_index - 1]
+                span = max(1, col - prev_col)
+                prev_y = prev_row
+                for step in range(1, span):
+                    cur_col = prev_col + step
+                    t_ratio = step / span
+                    cur_y = int(round(prev_row + (row_pos - prev_row) * t_ratio))
+                    cur_y = max(0, min(plot_rows - 1, cur_y))
+                    if cur_col == col:
+                        ch_line = markers["point"]
+                    elif cur_y < prev_y:
+                        ch_line = markers["up"]
+                    elif cur_y > prev_y:
+                        ch_line = markers["down"]
+                    else:
+                        ch_line = markers["h"]
+                    grid[cur_y][cur_col] = (ch_line, color)
+                    prev_y = cur_y
+        for plot_row in range(plot_rows):
+            col = 0
+            while col < cw:
+                cell = grid[plot_row][col]
+                if cell is None:
+                    col += 1
+                    continue
+                ch_cell, color = cell
+                start = col
+                chars: list[str] = []
+                while col < cw:
+                    current = grid[plot_row][col]
+                    if current is None or current[1] != color:
+                        break
+                    chars.append(current[0])
+                    col += 1
+                cv.put_text(
+                    cx + start,
+                    cy + 1 + plot_row,
+                    "".join(chars),
+                    fg=color,
+                    bg=theme.panel,
+                    bold=True,
+                    max_width=len(chars),
+                )
+        label_y = cy + ch - 1
+        last_end = cx
+        for col, label, status in labels:
+            if not label:
+                continue
+            label_width = ui.display_width(label)
+            start = cx + col - label_width // 2
+            start = max(cx, min(cx + cw - label_width, start))
+            if start < last_end + 1:
+                continue
+            cv.put_text(
+                start,
+                label_y,
+                ui.clip_text(label, label_width, ellipsis=self.glyphs.ellipsis),
+                fg=theme.danger if status == "failed" else theme.muted,
+                bg=theme.panel,
+                max_width=label_width,
+            )
+            last_end = start + label_width
+
     def _draw_modal_benchmark_results(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
         theme = self.theme
         t = self.tr
         snapshot = modal.get("snapshot") or {}
         rows = list(snapshot.get("rows") or [])
+        long_rows = list(snapshot.get("long") or [])
+        selected_long_rows = [row for row in long_rows if row.get("selected")]
+        long_active = bool(selected_long_rows) and any(
+            row.get("status") in {"ok", "failed", "cancelled"}
+            for row in selected_long_rows
+        )
         width, height = cv.width, cv.height
         frame_w = min(96, width - 6)
-        frame_h = min(30, height - 3)
+        frame_h = min(36 if long_active else 30, height - 3)
         x, y, w, h, ix, iy, iw, ih = self._modal_frame(
             cv,
             frame_w,
@@ -6072,8 +6427,24 @@ class RenderMixin:
         spacer_rows = 1
         fixed_rows = header_rows + summary_rows + spacer_rows + prompt_rows + buttons_rows
         available_rows = max(1, ih - fixed_rows)
+        prompt_y = iy + ih - prompt_rows - buttons_rows - 1
+        if prompt_y < iy:
+            prompt_y = max(iy, iy + ih - prompt_rows - 1)
+        bars_top = iy + 3
+        total_available = max(0, prompt_y - bars_top)
         row_count = max(1, len(rows))
-        two_line = available_rows >= row_count * 2
+        long_h = 0
+        if long_active:
+            if total_available >= row_count * 2 + 7:
+                long_h = min(10, max(7, total_available - row_count * 2))
+            else:
+                long_h = min(7, max(4, total_available - row_count))
+            long_h = min(
+                long_h,
+                max(0, total_available - min(row_count, total_available)),
+            )
+        bar_area = max(0, total_available - long_h)
+        two_line = bar_area >= row_count * 2
         decode_values = [
             float(row.get("decode_tok_s"))
             for row in rows
@@ -6081,12 +6452,22 @@ class RenderMixin:
             and isinstance(row.get("decode_tok_s"), (int, float))
             and math.isfinite(float(row["decode_tok_s"]))
         ]
+        decode_values.extend(
+            float(row.get("decode_tok_s"))
+            for row in selected_long_rows
+            if row.get("status") == "ok"
+            and isinstance(row.get("decode_tok_s"), (int, float))
+            and math.isfinite(float(row["decode_tok_s"]))
+        )
         max_decode = max(decode_values) if decode_values else 0.0
-        ok_rows = sum(1 for row in rows if row.get("status") == "ok")
+        ok_rows = sum(1 for row in rows if row.get("status") == "ok") + sum(
+            1 for row in selected_long_rows if row.get("status") == "ok"
+        )
         if any("selected" in row for row in rows):
             total_rows = sum(1 for row in rows if row.get("selected"))
         else:
             total_rows = sum(1 for row in rows if row.get("status") != "skipped")
+        total_rows += len(selected_long_rows)
         total_rows = total_rows or len(rows) or len(data.BENCHMARK_ROW_KEYS)
         modal_temperature = data.format_benchmark_temperature(
             snapshot.get("temperature", data.BENCHMARK_TEMPERATURE_MIN)
@@ -6131,7 +6512,7 @@ class RenderMixin:
         y_cur += 1 + spacer_rows
         bar_char = self.glyphs.blocks[-1] if self.glyphs.unicode and self.glyphs.blocks else "#"
         track_char = "·" if self.glyphs.unicode else "."
-        row_lines_left = available_rows
+        row_lines_left = bar_area
         for row in rows:
             if row_lines_left <= 0:
                 break
@@ -6353,9 +6734,15 @@ class RenderMixin:
                         )
                 row_lines_left -= 1
                 y_cur += 1
-        prompt_y = iy + ih - prompt_rows - buttons_rows - 1
-        if prompt_y < iy:
-            prompt_y = max(iy, iy + ih - prompt_rows - 1)
+        if long_active and long_h > 0:
+            self._draw_benchmark_long_chart(
+                cv,
+                ix,
+                prompt_y - long_h,
+                iw,
+                long_h,
+                selected_long_rows,
+            )
         for idx, line in enumerate(prompt_lines):
             if prompt_y + idx >= iy + ih - 1:
                 break

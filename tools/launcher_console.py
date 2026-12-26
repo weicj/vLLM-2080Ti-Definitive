@@ -192,6 +192,8 @@ class ConsoleApp(RenderMixin):
         self.update_scroll = 0
         self._frame_views: list[Any] = []
         self.selected_route_name: str | None = None
+        self._monitor_peak_cache: dict[tuple[str, str], tuple[int, float, float]] = {}
+        self._monitor_live_cache: dict[tuple[str, str], dict[str, Any]] = {}
         self.monitor_frozen = False
         self.monitor_scroll = 0
 
@@ -264,7 +266,8 @@ class ConsoleApp(RenderMixin):
         self._system_info_total = 0
         self._system_info_visible = 1
         self.benchmark_manager: data.BenchmarkRunner | None = None
-        self.benchmark_scope = "all"
+        self.benchmark_selected: set[str] = set(data.BENCHMARK_DEFAULT_SCOPES)
+        self.benchmark_scope = data.BENCHMARK_DEFAULT_SCOPE
         self._benchmark_handled = True
         self._benchmark_pending_result: dict[str, Any] | None = None
         self._benchmark_report_path = ""
@@ -412,6 +415,8 @@ class ConsoleApp(RenderMixin):
         except Exception:  # noqa: BLE001 - keep UI alive
             self._frame_views = []
         views = self._frame_views
+        self._overlay_monitor_session_peaks(views)
+        self._overlay_monitor_live_requests(views)
         if self.selected_route_name and not any(v.name == self.selected_route_name for v in views):
             self.selected_route_name = None
         if views and not self.selected_route_name:
@@ -429,6 +434,238 @@ class ConsoleApp(RenderMixin):
             if preferred is None:
                 preferred = views[0]
             self.selected_route_name = preferred.name
+
+    def _overlay_monitor_session_peaks(self, views: list[Any]) -> None:
+        """Keep prefill/decode peaks for the whole service lifetime.
+
+        MonitorController exposes peaks over its retained history window, which
+        can fall back to the last 60 seconds. The console is long-lived, so it
+        remembers the maximum observed for the current service PID and resets
+        only when a new service replaces it.
+        """
+        cache = getattr(self, "_monitor_peak_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._monitor_peak_cache = cache
+        scope = str(getattr(self, "active_instance_id", "") or "")
+        for view in views:
+            name = str(getattr(view, "name", "") or "")
+            if not name:
+                continue
+            try:
+                pid = int(getattr(view, "pid", 0) or 0)
+            except (TypeError, ValueError):
+                pid = 0
+            prefill = max(
+                0.0,
+                float(getattr(view, "peak_prefill", 0.0) or 0.0),
+                float(getattr(view, "raw_prefill", 0.0) or 0.0),
+                float(getattr(view, "prefill", 0.0) or 0.0),
+            )
+            decode = max(
+                0.0,
+                float(getattr(view, "peak_decode", 0.0) or 0.0),
+                float(getattr(view, "raw_decode", 0.0) or 0.0),
+                float(getattr(view, "decode", 0.0) or 0.0),
+            )
+            for point in getattr(view, "history", None) or []:
+                try:
+                    prefill = max(prefill, float(getattr(point, "prefill", 0.0) or 0.0))
+                    decode = max(decode, float(getattr(point, "decode", 0.0) or 0.0))
+                except (TypeError, ValueError):
+                    continue
+            key = (scope, name)
+            stored = cache.get(key)
+            if stored is not None and stored[0] == pid:
+                prefill = max(prefill, stored[1])
+                decode = max(decode, stored[2])
+            cache[key] = (pid, prefill, decode)
+            try:
+                view.peak_prefill = prefill
+                view.peak_decode = decode
+            except Exception:  # noqa: BLE001 - keep monitor rendering alive
+                pass
+
+    def _overlay_monitor_live_requests(self, views: list[Any]) -> None:
+        """Attach live request rows for in-flight generations.
+
+        Console chat streams carry exact token timing. Other active requests
+        are inferred from the running gauge and accumulated throughput, since
+        vLLM's Prometheus endpoint has no per-request live counters.
+        """
+        cache = getattr(self, "_monitor_live_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._monitor_live_cache = cache
+        scope = str(getattr(self, "active_instance_id", "") or "")
+        now_mono = time.monotonic()
+        now_wall = time.time()
+        try:
+            chat_route = self.chat_route()
+        except Exception:  # noqa: BLE001 - keep monitor rendering alive
+            chat_route = None
+        chat_route_name = getattr(chat_route, "name", None)
+        chat_slots = [
+            slot
+            for slot in (getattr(self, "chat_slots", None) or [])
+            if bool(getattr(slot, "streaming", False))
+        ]
+        for view in views:
+            name = str(getattr(view, "name", "") or "")
+            if not name:
+                continue
+            try:
+                pid = int(getattr(view, "pid", 0) or 0)
+            except (TypeError, ValueError):
+                pid = 0
+            local_slots = chat_slots if chat_route_name == name else []
+            local_count = len(local_slots)
+            try:
+                active_total = max(
+                    0,
+                    int(round(float(getattr(view, "running", 0.0) or 0.0))),
+                )
+            except (TypeError, ValueError):
+                active_total = 0
+            active_total = max(active_total, local_count)
+            per_active_decode = (
+                max(0.0, float(getattr(view, "decode", 0.0) or 0.0))
+                / max(1, active_total)
+            )
+            per_active_prefill = (
+                max(0.0, float(getattr(view, "prefill", 0.0) or 0.0))
+                / max(1, active_total)
+            )
+            live_rows: list[dict[str, Any]] = []
+            for slot in local_slots:
+                started = getattr(slot, "started_at", None)
+                first_token = getattr(slot, "first_token_at", None)
+                output = getattr(slot, "completion_tokens", None)
+                if output is None:
+                    output = int(getattr(slot, "chunks", 0) or 0)
+                prompt = getattr(slot, "prompt_tokens", None)
+                cached = getattr(slot, "cached_tokens", None)
+                decode_rate = getattr(slot, "decode_rate", 0.0)
+                prefill_rate = getattr(slot, "prefill_rate", None)
+                if prefill_rate is None and per_active_prefill > 0:
+                    prefill_rate = per_active_prefill
+                ttft = getattr(slot, "ttft", None)
+                took = (
+                    max(0.0, now_wall - float(started))
+                    if isinstance(started, (int, float))
+                    else None
+                )
+                live_rows.append(
+                    {
+                        "label": (
+                            time.strftime("%H:%M:%S", time.localtime(float(started)))
+                            if isinstance(started, (int, float))
+                            else time.strftime("%H:%M:%S", time.localtime(now_wall))
+                        ),
+                        "when": started if isinstance(started, (int, float)) else now_wall,
+                        "finish": "generating" if first_token is not None else "prefill",
+                        "count": 1,
+                        "prompt_tokens": prompt,
+                        "reused_tokens": cached,
+                        "prefill_tok_s": prefill_rate,
+                        "output_tokens": output,
+                        "decode_tok_s": decode_rate,
+                        "ttft_ms": (
+                            float(ttft) * 1000.0
+                            if isinstance(ttft, (int, float))
+                            else None
+                        ),
+                        "took_s": took,
+                    }
+                )
+            key = (scope, name)
+            state = cache.get(key)
+            if state is None or state.get("pid") != pid:
+                state = {
+                    "pid": pid,
+                    "extra": 0,
+                    "started": None,
+                    "tokens": 0.0,
+                    "last": now_mono,
+                }
+                cache[key] = state
+            extra = max(0, active_total - local_count)
+            if extra > 0:
+                if int(state.get("extra", 0) or 0) <= 0 or state.get("started") is None:
+                    state["started"] = now_wall
+                    state["tokens"] = 0.0
+                    state["last"] = now_mono
+                else:
+                    last = state.get("last", now_mono)
+                    dt = max(0.0, min(2.0, now_mono - float(last or now_mono)))
+                    share = extra / max(1, active_total)
+                    decode_total = (
+                        max(0.0, float(getattr(view, "decode", 0.0) or 0.0)) * share
+                    )
+                    state["tokens"] = (
+                        float(state.get("tokens", 0.0) or 0.0) + decode_total * dt
+                    )
+                state["extra"] = extra
+                state["last"] = now_mono
+                avg_prompt = getattr(view, "avg_prompt", None)
+                prompt_est = (
+                    int(round(float(avg_prompt)))
+                    if isinstance(avg_prompt, (int, float)) and avg_prompt > 0
+                    else None
+                )
+                reused_est: int | None = None
+                totals = getattr(view, "request_totals", None)
+                if (
+                    prompt_est is not None
+                    and totals is not None
+                    and getattr(totals, "prompt_tokens", 0)
+                    and getattr(totals, "reused_tokens", 0) > 0
+                ):
+                    ratio = float(totals.reused_tokens) / float(totals.prompt_tokens)
+                    reused_est = int(round(prompt_est * max(0.0, min(1.0, ratio))))
+                started_wall = float(state.get("started") or now_wall)
+                tokens_per = float(state.get("tokens", 0.0) or 0.0) / max(1, extra)
+                status = (
+                    "generating"
+                    if per_active_decode > 0.01
+                    else "prefill"
+                )
+                show_extra = min(extra, 16)
+                for _index in range(show_extra):
+                    live_rows.append(
+                        {
+                            "label": time.strftime(
+                                "%H:%M:%S", time.localtime(started_wall)
+                            ),
+                            "when": started_wall,
+                            "finish": status,
+                            "count": 1,
+                            "prompt_tokens": prompt_est,
+                            "reused_tokens": reused_est,
+                            "prefill_tok_s": (
+                                per_active_prefill
+                                if per_active_prefill > 0
+                                else None
+                            ),
+                            "output_tokens": int(round(tokens_per)),
+                            "decode_tok_s": (
+                                per_active_decode
+                                if per_active_decode > 0
+                                else None
+                            ),
+                            "ttft_ms": None,
+                            "took_s": max(0.0, now_wall - started_wall),
+                        }
+                    )
+            else:
+                state["extra"] = 0
+                state["started"] = None
+                state["tokens"] = 0.0
+                state["last"] = now_mono
+            try:
+                view.live_requests = live_rows
+            except Exception:  # noqa: BLE001 - keep monitor rendering alive
+                pass
 
     def views(self) -> list[Any]:
         return list(self._frame_views)
@@ -5570,6 +5807,13 @@ class ConsoleApp(RenderMixin):
         if name == "bench_run_real":
             self.start_benchmark("real")
             return
+        if name == "bench_start":
+            self.start_benchmark()
+            return
+        if name == "bench_toggle":
+            if arguments:
+                self.toggle_benchmark_group(str(arguments[0]))
+            return
         if name == "bench_cancel":
             self.cancel_benchmark()
             return
@@ -5736,6 +5980,59 @@ class ConsoleApp(RenderMixin):
             number = max(1, self.config.get_int("MAX_NUM_SEQS", 1))
         return max(1, number)
 
+    def benchmark_selected_groups(self) -> tuple[str, ...]:
+        selected = getattr(self, "benchmark_selected", set())
+        return tuple(
+            group for group in data.BENCHMARK_TEST_SETS if group in selected
+        )
+
+    def benchmark_group_selected(self, group: str) -> bool:
+        return group in getattr(self, "benchmark_selected", set())
+
+    def benchmark_context_limit(self) -> int:
+        try:
+            value = int(float(str(self.config.get("MAX_MODEL_LEN", "") or "").strip()))
+        except (TypeError, ValueError):
+            return 0
+        return value if value > 0 else 0
+
+    def toggle_benchmark_group(self, group: str) -> bool:
+        if group not in data.BENCHMARK_TEST_SETS:
+            return False
+        if self.benchmark_manager is not None and self.benchmark_manager.is_running:
+            self.toast(self.tr("benchmark_busy"), "warn")
+            return False
+        selected = getattr(self, "benchmark_selected", None)
+        if not isinstance(selected, set):
+            selected = set(data.BENCHMARK_DEFAULT_SCOPES)
+            self.benchmark_selected = selected
+        if group in selected:
+            selected.remove(group)
+            return True
+        if group == "long":
+            self.open_confirm_modal(
+                self.tr("benchmark_long_warning_title"),
+                self.tr("benchmark_long_warning_body"),
+                self._confirm_benchmark_long,
+                confirm_key="benchmark_long_enable",
+                cancel_key="cancel",
+                danger=True,
+            )
+            return False
+        selected.add(group)
+        return True
+
+    def _confirm_benchmark_long(self) -> None:
+        if self.benchmark_manager is not None and self.benchmark_manager.is_running:
+            self.toast(self.tr("benchmark_busy"), "warn")
+            return
+        selected = getattr(self, "benchmark_selected", None)
+        if not isinstance(selected, set):
+            selected = set(data.BENCHMARK_DEFAULT_SCOPES)
+            self.benchmark_selected = selected
+        selected.add("long")
+        self.toast(self.tr("benchmark_long_enabled"), "info", ttl=3.0)
+
     def benchmark_concurrent_supported(self) -> bool:
         return self.benchmark_max_num_seqs() >= data.BENCHMARK_CONCURRENCY_MIN
 
@@ -5857,15 +6154,25 @@ class ConsoleApp(RenderMixin):
             return None
         return route
 
-    def start_benchmark(self, scope: str = "all") -> bool:
+    def start_benchmark(self, scope: str | None = None) -> bool:
         if self.benchmark_manager is not None and self.benchmark_manager.is_running:
             self.toast(self.tr("benchmark_busy"), "warn")
+            return False
+        try:
+            groups = data.normalize_benchmark_scope(
+                scope if scope is not None else self.benchmark_selected_groups()
+            )
+        except ValueError:
+            self.toast(self.tr("benchmark_no_selection"), "warn")
+            return False
+        if not groups:
+            self.toast(self.tr("benchmark_no_selection"), "warn")
             return False
         route = self.benchmark_route()
         if route is None:
             self.toast(self.tr("benchmark_progress_no_service"), "warn", ttl=4.0)
             return False
-        if scope == "concurrent" and not self.benchmark_concurrent_supported():
+        if groups == ("concurrent",) and not self.benchmark_concurrent_supported():
             self.toast(self.tr("benchmark_concurrent_unavailable"), "warn", ttl=3.0)
             return False
         config_snapshot = self.config.snapshot()
@@ -5893,11 +6200,11 @@ class ConsoleApp(RenderMixin):
             max_seqs=self.benchmark_max_num_seqs(),
         )
         self.benchmark_manager = runner
-        self.benchmark_scope = scope
+        self.benchmark_scope = ",".join(groups)
         self._benchmark_handled = False
         self._benchmark_report_path = ""
         self.focus_pane = "content"
-        started = runner.start(scope)
+        started = runner.start(groups)
         if not started:
             self.toast(self.tr("benchmark_busy"), "warn")
             return False
@@ -5966,7 +6273,11 @@ class ConsoleApp(RenderMixin):
             self.toast(self.tr("benchmark_progress_waiting"), "info")
             return
         rows = list(snap.get("rows") or [])
-        if not any(row.get("status") in {"ok", "failed", "cancelled"} for row in rows):
+        long_rows = list(snap.get("long") or [])
+        if not any(
+            row.get("status") in {"ok", "failed", "cancelled"}
+            for row in rows + long_rows
+        ):
             self.toast(self.tr("benchmark_progress_idle"), "warn")
             return
         def save_callback(snapshot_value: dict[str, Any] = snap) -> None:
@@ -6007,16 +6318,19 @@ class ConsoleApp(RenderMixin):
 
     def _handle_benchmark_char(self, ch: str) -> bool:
         if ch in {"r", "R"}:
-            self.start_benchmark("all")
+            self.start_benchmark()
             return True
         if ch in {"s", "S"}:
-            self.start_benchmark("standard")
+            self.toggle_benchmark_group("standard")
             return True
         if ch in {"c", "C"}:
-            self.start_benchmark("concurrent")
+            self.toggle_benchmark_group("concurrent")
             return True
         if ch in {"w", "W"}:
-            self.start_benchmark("real")
+            self.toggle_benchmark_group("real")
+            return True
+        if ch in {"g", "G"}:
+            self.toggle_benchmark_group("long")
             return True
         if ch in {"x", "X"}:
             self.cancel_benchmark()
