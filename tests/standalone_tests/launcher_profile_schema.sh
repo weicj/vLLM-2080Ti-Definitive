@@ -88,19 +88,47 @@ reset_message_type_test_state() {
   CONFIG_OVERRIDE_UNSET=()
 }
 
-MODEL_FAMILY=qwen4_moe
-KV_CACHE_DTYPE=nvfp4
-unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
-assert_eq disabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache default"
-ENABLE_PREFIX_CACHING=1
-CONFIG_OVERRIDE_SOURCE[ENABLE_PREFIX_CACHING]=cli
-assert_eq enabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache CLI opt-in"
-DISABLE_PREFIX_CACHING=1
-assert_eq disabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache explicit disable"
-DISABLE_PREFIX_CACHING=0
-CONFIG_OVERRIDE_SOURCE=()
-assert_eq enabled "$(current_prefix_cache_label)" "Qwen4 NVFP4 prefix cache menu opt-in"
-unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
+(
+  unset DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING
+  MODEL_FAMILY=qwen4_moe
+  unset MAMBA_CACHE_MODE
+  apply_prefix_cache_defaults
+  assert_eq align "$MAMBA_CACHE_MODE" "Qwen4 enables alignment with Prefix Cache"
+  DISABLE_PREFIX_CACHING=1
+  assert_eq disabled "$(current_prefix_cache_label)" "explicit disable wins over enable"
+  apply_prefix_cache_defaults
+  assert_eq "" "$MAMBA_CACHE_MODE" "Qwen4 clears implicit alignment with Prefix Cache off"
+)
+
+(
+  unset PROFILE_FILE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
+  host_profile=experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
+  for old_context in 500K 524K; do
+    PROFILE="4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x${old_context}-host-kv-text-image.env"
+    assert_eq "$PROFILE_DIR/$host_profile" "$(resolve_profile_file)" "legacy NemoChonk host profile"
+  done
+  apply_profile_overrides "$(resolve_profile_file)"
+  MODEL_DIR=$(mktemp -d)
+  trap 'rm -rf "$MODEL_DIR"' EXIT
+  touch "$MODEL_DIR/params.json"
+  TP_SIZE=1 PP_SIZE=4
+  prepare_nemochonk_profile
+  assert_eq enabled "$(current_prefix_cache_label)" "NemoChonk host KV honors global Prefix Cache on"
+  ENABLE_PREFIX_CACHING=0
+  prepare_nemochonk_profile
+  assert_eq disabled "$(current_prefix_cache_label)" "NemoChonk host KV honors global Prefix Cache off"
+)
+
+(
+  unset PROFILE_FILE
+  PROFILE=4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
+  assert_eq "$PROFILE_DIR/experimental/nemochonk-nano/4xT10/${PROFILE##*/}" \
+    "$(resolve_profile_file)" "legacy NemoChonk NVFP4 368K profile"
+
+  PROFILE=8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
+  assert_eq "$PROFILE_DIR/experimental/qwen38-flash-next/8xT10/nvfp4/${PROFILE##*/}" \
+    "$(resolve_profile_file)" "legacy Flash Next NVFP4 profile"
+)
 
 (
   reset_message_type_test_state
@@ -466,6 +494,70 @@ grep -Fxq -- '--generation-config' <<<"$args"
 grep -Fxq -- 'auto' <<<"$args"
 
 (
+  unset ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE
+  GPU_DEVICES=0,1 TP_SIZE=2
+  apply_profile_overrides "$PROFILE_DIR/2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env"
+  apply_prefix_cache_defaults
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fxq -- '--enable-prefix-caching' <<< "$args"
+  grep -A1 -Fx -- '--mamba-cache-mode' <<< "$args" | grep -Fxq 'align'
+
+  ENABLE_PREFIX_CACHING=0
+  apply_prefix_cache_defaults
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fxq -- '--no-enable-prefix-caching' <<< "$args"
+  ! grep -Fxq -- '--mamba-cache-mode' <<< "$args"
+)
+
+# Exercise the family-specific launch path with real profiles and local metadata fixtures.
+for route in \
+  experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env \
+  experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env \
+  experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env; do
+  (
+    unset PROFILE_FILE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE
+    unset SPECULATIVE_MODEL SPECULATIVE_CONFIG GGUF_FILE DP_SIZE TP_SIZE PP_SIZE
+    CONFIG_OVERRIDE_SOURCE=()
+    CONFIG_OVERRIDE_UNSET=()
+    PROFILE=$route
+    apply_profile_overrides "$(resolve_profile_file)"
+
+    MODEL_DIR="$model_dir/${route##*/}"
+    mkdir -p "$MODEL_DIR"
+    GPU_DEVICES=0,1,2,3,4,5,6,7
+    case "$MODEL_FAMILY" in
+      qwen4)
+        printf '%s\n' '{"text_config":{"ple_layer_ids":[0]}}' > "$MODEL_DIR/config.json"
+        PLE_PLACEMENT=ssd
+        SPECULATIVE_MODEL="$model_dir/draft"
+        ;;
+      deepseek_v41)
+        for shard in 00001 00002 00003 00004 00005 00006; do
+          touch "$MODEL_DIR/DeepSeek-IQ2_XXS-$shard-of-00006.gguf"
+        done
+        ;;
+      nemochonk)
+        touch "$MODEL_DIR/params.json"
+        GPU_DEVICES=0,1,2,3
+        ;;
+    esac
+
+    prepare_runtime_defaults
+    build_args 127.0.0.1
+    flags=$(printf '%s\n' "${VLLM_ARGS[@]}" | grep -Ex -- '--(no-)?enable-prefix-caching')
+    assert_eq --enable-prefix-caching "$flags" "$route inherits the launcher default"
+
+    ENABLE_PREFIX_CACHING=0
+    prepare_runtime_defaults
+    build_args 127.0.0.1
+    flags=$(printf '%s\n' "${VLLM_ARGS[@]}" | grep -Ex -- '--(no-)?enable-prefix-caching')
+    assert_eq --no-enable-prefix-caching "$flags" "$route inherits global cache off"
+  )
+done
+
+(
   unset PROFILE_FILE
   PROFILE=2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env
   assert_eq "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env" \
@@ -497,22 +589,24 @@ grep -Fxq -- 'auto' <<<"$args"
   prepare_runtime_defaults
   assert_eq 2 "$TP_SIZE" "Muse pipeline tensor parallelism"
   assert_eq 2 "$PP_SIZE" "Muse pipeline stage count"
-  assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline prefix cache default"
+  assert_eq enabled "$(current_prefix_cache_label)" "Muse pipeline prefix cache default"
   assert_eq 1048576 "$MAX_MODEL_LEN" "Muse pipeline single-stream context"
   assert_eq 29,23 "$MUSE_PP_LAYER_PARTITION" "Muse FP8 pipeline partition"
   muse_runtime_options
   opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
   grep -Fxq 'VLLM_PP_LAYER_PARTITION=29,23' <<<"$opts"
 
+  DISABLE_PREFIX_CACHING=1
   apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env"
   prepare_runtime_defaults
+  assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline keeps global Prefix Cache off when switching profiles"
   assert_eq 525000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
   assert_eq 2 "$MAX_NUM_SEQS" "Muse pipeline dual-stream concurrency"
 
   apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env"
   assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
   assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "Muse pipeline partition does not carry over"
-  unset TP_SIZE PP_SIZE
+  unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   prepare_runtime_defaults
   assert_eq 4 "$TP_SIZE" "Muse TP4 tensor parallelism"
   assert_eq 1 "${PP_SIZE:-1}" "Muse TP4 pipeline stage count"

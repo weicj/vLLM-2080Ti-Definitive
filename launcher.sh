@@ -1623,12 +1623,16 @@ resolve_profile_file() {
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x49K-gpu-kv-text-image)
       renamed="${file%/*}/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env"
       ;;
-    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x524K-host-kv-text-image)
-      renamed="${file%/*}/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env"
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x524K-host-kv-text-image|\
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image)
+      renamed="$PROFILE_DIR/experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env"
       ;;
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x49K-gpu-kv-text-only|\
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x98K-gpu-kv-text-only)
       renamed="${file%/*}/mtp3-nvfp4kv-pp4-1x210K-gpu-kv-text-only.env"
+      ;;
+    "$PROFILE_DIR"/4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only)
+      renamed="$PROFILE_DIR/experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env"
       ;;
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x240K-text-image-dcp1)
       renamed="$PROFILE_DIR/experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env"
@@ -1644,6 +1648,9 @@ resolve_profile_file() {
     "$PROFILE_DIR"/4xT10/qwen38-flash-next/*)
       relative=${file#"$PROFILE_DIR"/4xT10/qwen38-flash-next/}
       renamed="$PROFILE_DIR/experimental/qwen38-flash-next-gguf/4xT10/$relative"
+      ;;
+    "$PROFILE_DIR"/8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image)
+      renamed="$PROFILE_DIR/experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env"
       ;;
     "$PROFILE_DIR"/8xT10/deepseek-v41-flash-1017/gguf-iq2xxs-nvfp4kv-2x1048K-text-only)
       renamed="$PROFILE_DIR/experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/${file##*/}"
@@ -2096,7 +2103,6 @@ apply_prefix_cache_defaults() {
 
   if [[ "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
     ENABLE_PREFIX_CACHING=0
-    return 0
   fi
 
   if config_key_has_explicit_value MAMBA_CACHE_MODE; then
@@ -2198,24 +2204,10 @@ current_tool_calling_label() {
 
 current_prefix_cache_label() {
   if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" == 1 ||
-        ( "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_KV_GPU_MIB:-}" ) ]]; then
+        "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" != 1 ]]; then
     printf 'disabled'
-  elif [[ "${MODEL_VARIANT:-}" == flash-next-* || "${MODEL_FAMILY:-}" == deepseek_v41 ]] ||
-       [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]] ||
-       [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${MUSE_PARALLEL:-}" == tp2pp2 ]] ||
-       [[ "${MODEL_FAMILY:-}" == nemochonk && "${PP_SIZE:-1}" == 4 ]]; then
-    # Keep prefix caching opt-in on these routes. The menu records an
-    # explicit zero for DISABLE_PREFIX_CACHING when the user enables it.
-    if [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == 1 ]] &&
-       { [[ -n "${DISABLE_PREFIX_CACHING:-}" ]] || config_key_has_explicit_value ENABLE_PREFIX_CACHING; }; then
-      printf 'enabled'
-    else
-      printf 'disabled'
-    fi
-  elif [[ "$(normalize_bool "${ENABLE_PREFIX_CACHING:-1}")" == 1 ]]; then
-    printf 'enabled'
   else
-    printf 'auto'
+    printf 'enabled'
   fi
 }
 

@@ -59,12 +59,17 @@ for mode in safe aggressive invalid; do
   expect_invalid "$case_dir" 'MODE may be omitted or set to fast/normal'
 done
 
-for key in PROFILE_GROUP COMPATIBLE_MODES SERVED_NAME ENABLE_PREFIX_CACHING MAMBA_CACHE_MODE LANGUAGE_MODEL_ONLY UNKNOWN_PROFILE_KEY; do
+for key in PROFILE_GROUP COMPATIBLE_MODES SERVED_NAME ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE LANGUAGE_MODEL_ONLY UNKNOWN_PROFILE_KEY; do
   case_dir="$TEST_ROOT/forbidden-$key"
   profile=$(write_valid_profile "$case_dir")
   printf '%s=1\n' "$key" >> "$profile"
   expect_invalid "$case_dir" "$key is not part of the route-profile schema"
 done
+
+case_dir="$TEST_ROOT/nemochonk-host-kv"
+mkdir -p "$case_dir/4xT10/nemochonk-nano"
+cp "$ROOT"/profiles/experimental/nemochonk-nano/4xT10/*.env "$case_dir/4xT10/nemochonk-nano/"
+expect_invalid "$case_dir" "NemoChonk host KV belongs under experimental/"
 
 case_dir="$TEST_ROOT/duplicate"
 profile=$(write_valid_profile "$case_dir")

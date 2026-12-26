@@ -97,7 +97,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **运行时** · 测速使用本仓库 v0.3.6 定义的 NemoChonk 专用运行时，其中包含本 fork 集成的 Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。主存 KV 为实验配置。 [测试环境与数据来源](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
+· **运行时** · 测速使用本仓库 v0.3.6 定义的 NemoChonk 专用运行时，其中包含本 fork 集成的 Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。1 × 368K 显存 KV 档和 2 × 500K 主存 KV 档为实验配置。 [测试环境与数据来源](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
 
 · **KV 与输入** · 六个 profile 包含五个显存 KV 档和一个锁页主存 KV 档。测速请求为纯文本，另行验证文本和图文质量。
 
@@ -185,7 +185,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-· **运行时** · 使用 v0.3.5-post2，开启 SM75 GDN 和分页 QSA 优化。 [复测配置](profiles/8xT10/qwen38-flash-next/README.zh-CN.md)
+· **运行时** · 实验档测速使用 v0.3.5-post2，开启 SM75 GDN 和分页 QSA 优化，关闭 Prefix Cache。 [复测配置](profiles/8xT10/qwen38-flash-next/README.zh-CN.md)
 
 · **KV 与输入** · 使用 FP8 KV，开启图文，测速请求为纯文本。
 

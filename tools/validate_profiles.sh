@@ -69,10 +69,10 @@ expected_profiles=(
   4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env
   4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env
   4xT10/nemochonk-nano/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
-  4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
+  experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x72K-gpu-kv-text-image.env
   4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x210K-gpu-kv-text-only.env
-  4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
+  experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
   4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-2x180K-gpu-kv-text-only.env
   2xT10/inkling-2-mini/dflash2-fp8kv-1x262K-text-image.env
   2xT10/inkling-2-mini/dflash2-fp8kv-2x128K-text-image.env
@@ -157,8 +157,8 @@ expected_profiles=(
   4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-4x280K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp4/dflash2-fp8kv-2x360K-text-image.env
   4xT10/qwen4-35b-a3b/fp8/tp4/dflash2-fp8kv-3x200K-text-image.env
-  8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
   experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env
+  experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env
 )
 mapfile -t expected_profiles < <(printf '%s\n' "${expected_profiles[@]}" | sort)
 
@@ -415,6 +415,10 @@ while IFS= read -r -d '' file; do
   if [[ "$profile_name" == nomtp-* && "$speculative_method" != none ]]; then
     profile_error "$rel" "nomtp filename requires SPECULATIVE_METHOD=none"
   fi
+  if [[ "$rel" != experimental/* && -n "$(read_profile_value "$file" NEMO_KV_GPU_MIB)" ]]; then
+    profile_error "$rel" "NemoChonk host KV belongs under experimental/"
+  fi
+
   if [[ "$profile_name" == dflash* && "$speculative_method" != dflash ]]; then
     profile_error "$rel" "dflash filename requires SPECULATIVE_METHOD=dflash"
   fi

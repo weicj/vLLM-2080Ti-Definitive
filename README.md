@@ -101,7 +101,7 @@ per GPU and the number of cards.
 | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **Runtime** · Tests use this repository's dedicated v0.3.6 NemoChonk runtime, with the Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA Graph integration maintained by this fork. The host KV configuration is experimental. [Test environment and provenance](profiles/4xT10/nemochonk-nano/README.md)
+· **Runtime** · Tests use this repository's dedicated v0.3.6 NemoChonk runtime, with the Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA Graph integration maintained by this fork. The 1 × 368K device-KV and 2 × 500K host-KV presets are experimental. [Test environment and provenance](profiles/4xT10/nemochonk-nano/README.md)
 
 · **KV and inputs** · The six profiles include five GPU-KV routes and one pinned host-KV route. Throughput tests use text prompts, with separate text and image quality checks.
 
@@ -189,7 +189,7 @@ per GPU and the number of cards.
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-· **Runtime** · Tests use v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled. [Retest configuration](profiles/8xT10/qwen38-flash-next/README.md)
+· **Runtime** · The experimental preset was benchmarked on v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled and Prefix Cache disabled. [Retest configuration](profiles/8xT10/qwen38-flash-next/README.md)
 
 · **KV and inputs** · The profile uses FP8 KV and enables text and image input. Throughput tests use text prompts.
 

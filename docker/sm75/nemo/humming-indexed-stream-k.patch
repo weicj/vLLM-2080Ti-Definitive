@@ -1,0 +1,52 @@
+--- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
++++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+@@ -12,6 +12,7 @@
+ import vllm.model_executor.layers.fused_moe.modular_kernel as mk
+ import vllm.utils.humming as _hm
+ from vllm import envs
++from vllm.config import get_current_vllm_config_or_none
+ from vllm.forward_context import get_forward_context
+ from vllm.logger import init_logger
+ from vllm.model_executor.layers.fused_moe.activation import (
+@@ -304,24 +305,33 @@
+             gemm_type=self.humming_gemm_type(),
+         )
+         self.compute_config_str = json.dumps(self.compute_config)
+-        self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
+-        self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
+         self.w2_compute_config_str = self.compute_config_str
+         self.w2_applies_router_weights = self.humming_configs["w2"].use_routed_output_scale
+-        if self.w2_applies_router_weights:
+-            # SM75 Stream-K merges GEMM1 partials in FP16. The order of
+-            # rows within each expert can change which tiles split K.
++        vllm_config = get_current_vllm_config_or_none()
++        sm75_nemo_indexed = (
++            self.compute_config["gemm_type"] == "indexed"
++            and current_platform.is_cuda()
++            and current_platform.is_device_capability(75)
++            and vllm_config is not None
++            and vllm_config.model_config is not None
++            and vllm_config.model_config.quantization
++            == "mistral_modelopt_mxfp8_mxfp4_mxfp8_routed_experts"
++        )
++        if self.w2_applies_router_weights or sm75_nemo_indexed:
++            # Atomic route packing can move a token between tiles within an
++            # expert. Use the same K reduction in every tile so packing
++            # order cannot change a token's K partition.
+             self.w13_tuning_config = [
+                 (lo, hi, {**config, "use_stream_k": False})
+                 for lo, hi, config in self.w13_tuning_config
+             ]
+-            self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
+-            # Keep the entire GEMM2 K reduction in FP32 before narrowing.
+             self.w2_tuning_config = [
+                 (lo, hi, {**config, "use_stream_k": False})
+                 for lo, hi, config in self.w2_tuning_config
+             ]
+-            self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
++        self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
++        self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
++        if self.w2_applies_router_weights:
+             self.w2_compute_config_str = json.dumps({
+                 **self.compute_config, "use_f16_accum": False,
+             })

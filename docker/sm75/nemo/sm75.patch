@@ -137,7 +137,7 @@
          max_total_seq_len = _max_prefill_buffer_size(
              vllm_config, cache_head_dim, cache_dtype
          )
-@@ -660,6 +671,16 @@
+@@ -660,6 +671,15 @@
          q = q.view(-1, self.n_heads, self.head_dim)
          kw, _ = self.wk_weights_proj(hidden_states)
          k, weights = kw.split([self.head_dim, self.n_heads], dim=-1)
@@ -147,7 +147,6 @@
 +                q,
 +                self.k_norm(k),
 +                (weights.float() * self.weights_scale).contiguous(),
-+                self.k_cache.kv_cache,
 +                self.topk_indices_buffer,
 +                self.k_cache.prefix,
 +            )
