@@ -58,4 +58,48 @@ if validate_configured_kv_concurrency "$capacity_log" >/dev/null 2>&1; then
   exit 1
 fi
 
+# Optimization level override (-O0..-O3) maps onto --compilation-config mode.
+MODE=fast
+OPTIMIZATION_LEVEL=2
+VLLM_ARGS=()
+build_args 127.0.0.1
+args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+grep -Fxq -- '{"mode":2}' <<<"$args"
+
+OPTIMIZATION_LEVEL=0
+VLLM_ARGS=()
+build_args 127.0.0.1
+args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+grep -Fxq -- '{"mode":0}' <<<"$args"
+
+MODE=normal
+OPTIMIZATION_LEVEL=1
+VLLM_ARGS=()
+build_args 127.0.0.1
+python3 - "${VLLM_ARGS[@]}" <<'PY'
+import json
+import sys
+
+args = sys.argv[1:]
+idx = args.index("--compilation-config")
+cfg = json.loads(args[idx + 1])
+assert cfg["mode"] == 1, cfg
+assert cfg["cudagraph_mode"] == "PIECEWISE", cfg
+PY
+
+unset OPTIMIZATION_LEVEL
+validate_optimization_level
+for level in 0 1 2 3; do
+  OPTIMIZATION_LEVEL=$level
+  validate_optimization_level
+done
+for level in 4 -1 abc; do
+  OPTIMIZATION_LEVEL=$level
+  if validate_optimization_level >/dev/null 2>&1; then
+    echo "expected OPTIMIZATION_LEVEL=$level to fail" >&2
+    exit 1
+  fi
+done
+unset OPTIMIZATION_LEVEL
+
 echo "launcher_cudagraph_capture_sizes_ok"

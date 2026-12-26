@@ -260,15 +260,48 @@ To fetch the base through a Docker Hub mirror, prefix the build command with `VL
 
 ### Launch
 
-Launcher is a runtime parameter orchestrator, not only a TUI. It selects the image, KV route, speculative decoding and compatibility parameters for the selected model and profile. It also manages GPU/TP/PP topology, network scope, health checks, smoke tests and service shutdown. You can launch interactively or use the non-interactive command line.
+Launcher is a runtime parameter orchestrator, not only a TUI. It selects the image, KV route, speculative decoding and compatibility parameters for the selected model and profile. It also manages GPU/DP/TP/PP topology, network scope, health checks, smoke tests and service shutdown. You can launch interactively or use the non-interactive command line.
 
 ```bash
 ./launcher.sh
 ```
 
-[Launcher guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md)
+Interactive TTY runs now open the mouse-aware bilingual **Launcher console** by
+default: model and hierarchical route-profile browsers (with a Show all toggle), GPU selection with a DP/TP/PP
+layout picker, live monitor with whole-service peaks and live in-flight request
+rows, concurrent chat windows, multi-instance switching
+and details from the sidebar with per-instance gateways and scoped resource usage, a
+System workspace for editable runtime/log/cache paths, appearance/language UI
+preferences, built-in Help (detailed launcher operations guide) and About
+(project/author/runtime info) pages, a Benchmark workspace for configurable
+per-model thinking modes and temperature with checkbox-selected test sets,
+separate body/thinking decode measurements, standard single-session 4K/128 and
+32K/512 repeats, concurrent 4Kpp/4Ktg common-repeat decode when the service
+allows more than one stream, a warned long-context 16K–1M 256-token
+stability ladder with a full-context ceiling level,
+and Code/Scientific computing/English Sci-Fi/Chinese Novel real tasks (chosen for predictable,
+high-acceptance continuation) with engine-step and speculative-acceptance
+annotations, a results bar chart with a lower left-to-right prefill/decode bar panel and a
+detailed text report, update and JIT cache management
+(delete/clear/bind/reuse by SHA),
+startup update auto-checks with release
+notes, eleven color themes (default `dark`, plus an ANSI-only `tty` palette), and complete keyboard-only
+navigation. The console launches services with live metrics enabled
+(`DISABLE_LOG_STATS=0`) so speed indicators work; turn it off in Settings → Service for
+benchmark-matched runs. Use `./launcher.sh --classic` for the numbered classic
+menu below, or `./launcher.sh --console` to force the console from scripts.
 
-![launcher.sh interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
+[Launcher console](docs/launcher-console.md) · [Classic interactive guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md) · [CLI monitor](docs/launcher-monitor.md)
+
+![launcher.sh classic interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
+
+Press `M` in the classic menu, or run `./launcher.sh --monitor`, to open the
+read-only CLI monitor. It shows each running route's live prefill/decode
+throughput, recent completed requests reconstructed from `/metrics` counter
+deltas, filled multi-row decode/prefill waveforms, per-slot context progress
+bars with p/d speeds, KV/prefix cache statistics and latency telemetry. Start the
+service with `DISABLE_LOG_STATS=0` (or
+`--set DISABLE_LOG_STATS=0`) to expose live metrics.
 
 To launch Muse NVFP4 on two T10s without the interactive menu, pass the checkpoint, profile and GPU topology in one command.
 
@@ -282,7 +315,7 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### Update
 
-`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`. Run `./build.sh --with-nemochonk` after updating when NemoChonk is needed. Pull the matching GHCR image again when using GHCR.
+`./update.sh` fast-forwards the tracking branch of a Git checkout or checks for a stable 0.3.x release for an archive installation. It preserves local caches, virtual environments, logs and `profiles/local`. `./update.sh --check [--json]` reports local/remote versions, Git state and GitHub release name/notes/URL without updating; `--yes`, `--build`, `--no-build` and `--help` support non-interactive use. The console checks once at startup by default (toggle with `A` in System → Update), shows release notes before asking to update, and runs the same flow with streamed logs. Run `./build.sh --with-nemochonk` after updating when NemoChonk is needed. Pull the matching GHCR image again when using GHCR.
 
 ## 🧭 Profiles
 
