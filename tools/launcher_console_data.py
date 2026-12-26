@@ -1067,6 +1067,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_prefill_interval": "Prefill schedule interval (steps)",
         "field_spec_metrics": "Per-request spec decode metrics",
         "field_attention_backend": "Attention backend",
+        "field_sm75_prefer_humming": "SM75 prefer Humming",
+        "field_deepseek_marlin": "DeepSeek GGUF Marlin",
         "field_spec_attention_backend": "Draft attention backend",
         "field_spec_kv_dtype": "Draft KV cache dtype",
         "field_spec_draft_tp": "Draft tensor parallel size",
@@ -1099,7 +1101,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_default_template_kwargs": "Default chat template kwargs",
         "field_cuda_order": "CUDA device order",
         "settings_cat_model": "Model-specific",
-        "settings_cat_kv": "KV cache",
+        "settings_cat_kv": "Cache",
         "settings_cat_speculative": "Speculative decoding",
         "settings_cat_parallel": "Parallel & layout",
         "settings_cat_endpoint": "Endpoint",
@@ -1343,6 +1345,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_prefill_interval": "Prefill 调度间隔（步）",
         "field_spec_metrics": "逐请求投机解码指标",
         "field_attention_backend": "注意力后端",
+        "field_sm75_prefer_humming": "SM75 优先 Humming",
+        "field_deepseek_marlin": "DeepSeek GGUF Marlin",
         "field_spec_attention_backend": "草稿注意力后端",
         "field_spec_kv_dtype": "草稿 KV 精度",
         "field_spec_draft_tp": "草稿张量并行度",
@@ -1375,7 +1379,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_default_template_kwargs": "默认对话模板参数",
         "field_cuda_order": "CUDA 设备顺序",
         "settings_cat_model": "模型专属",
-        "settings_cat_kv": "KV 缓存",
+        "settings_cat_kv": "缓存",
         "settings_cat_speculative": "投机解码",
         "settings_cat_parallel": "并行与布局",
         "settings_cat_endpoint": "服务端点",
@@ -2211,6 +2215,8 @@ EXTRA_CONFIG_KEYS = (
     "DISABLE_PREFIX_CACHING",
     "VLLM_ENFORCE_STRICT_TOOL_CALLING",
     "MAMBA_CACHE_MODE",
+    "VLLM_SM75_PREFER_HUMMING",
+    "DEEPSEEK_MARLIN",
     "ENFORCE_EAGER",
     "ACTIVATION_STEERING",
     "ACTIVATION_STEERING_VECTORS",
@@ -2253,6 +2259,8 @@ BOOLEAN_KEYS = {
     "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH",
     "SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION",
     "SKIP_STARTUP_SMOKE",
+    "VLLM_SM75_PREFER_HUMMING",
+    "DEEPSEEK_MARLIN",
 }
 
 
@@ -3372,9 +3380,10 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("MODE", "field_mode", "runtime", "choice", ("safe", "normal", "fast", "aggressive")),
     FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
     FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
+    FieldSpec("VLLM_SM75_PREFER_HUMMING", "field_sm75_prefer_humming", "runtime", "choice", ("", "1", "0")),
+    FieldSpec("DEEPSEEK_MARLIN", "field_deepseek_marlin", "runtime", "choice", ("", "1", "0")),
     FieldSpec("QUANTIZATION", "field_quantization", "runtime", "text"),
     FieldSpec("MODEL_VARIANT", "field_model_variant", "runtime", "text"),
-    FieldSpec("MAMBA_CACHE_MODE", "field_mamba_cache_mode", "runtime", "choice", ("", "align")),
     FieldSpec("PLE_PLACEMENT", "field_ple_placement", "runtime", "choice", ("", "auto", "ram", "ssd")),
     FieldSpec("PORT", "field_port", "endpoint", "int"),
     FieldSpec("SERVED_NAME", "field_served_name", "endpoint", "text"),
@@ -3396,6 +3405,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("VLLM_KV_CACHE_LAYOUT", "field_kv_layout", "kv", "text"),
     FieldSpec("ENABLE_PREFIX_CACHING", "field_prefix_cache", "kv", "toggle"),
     FieldSpec("DISABLE_HYBRID_KV_CACHE_MANAGER", "field_disable_hybrid_kv", "kv", "toggle"),
+    FieldSpec("MAMBA_CACHE_MODE", "field_mamba_cache_mode", "kv", "choice", ("", "align")),
     FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "kv", "dir"),
     FieldSpec("KV_DISK_CPU_BYTES", "field_disk_kv_cpu_bytes", "kv", "int"),
     FieldSpec("NEMO_KV_GPU_MIB", "field_nemo_kv_gpu_mib", "kv", "int"),
@@ -3467,6 +3477,8 @@ MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
 )
 MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
     "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
+    "VLLM_SM75_PREFER_HUMMING": frozenset({"qwen4_moe", "qwen35", "qwen35moe"}),
+    "DEEPSEEK_MARLIN": frozenset({"deepseek_v41"}),
 }
 REASONING_PARSER_FAMILY_DEFAULTS: dict[str, str] = {
     "qwen4_moe": "qwen4",

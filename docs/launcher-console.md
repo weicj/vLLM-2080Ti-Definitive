@@ -144,7 +144,7 @@ A read-only checkpoint browser replacing long path typing.
 - Selecting a target updates `MODEL_DIR`, `SERVED_NAME`, `MODEL_FAMILY` and
   `QUANTIZATION`, then auto-applies the best matching route profile when
   Auto-apply matching profile is enabled.
-- Directory settings such as **Disk KV cache directory** (Settings → KV) and
+- Directory settings such as **Disk KV cache directory** (Settings → Cache) and
   the **Profile**, **Template**, **Log** and **JIT cache** directories
   (System → Runtime & paths) open the directory browser
   (`Select directory — <field>`): `Enter` opens the highlighted folder, `U` or
@@ -218,7 +218,9 @@ right pane already names the selected model family):
 
 - **Runtime**: launch mode, vLLM optimization level (`-O0`..`-O3`, plus
   default), attention backend, model variant, quantization, PLE placement,
-  Mamba cache mode.
+  and model-family-gated backend preferences: SM75 prefer Humming
+  (`VLLM_SM75_PREFER_HUMMING`, off selects Marlin for Qwen SM75 families) and
+  DeepSeek GGUF Marlin (`DEEPSEEK_MARLIN`, DeepSeek V4.1).
 - **Endpoint**: API port, served model name, service scope (`local`/`lan`) and
   allowed API origins.
 - **Context & batching**: context tokens (`MAX_MODEL_LEN`), YaRN context
@@ -226,13 +228,13 @@ right pane already names the selected model family):
   tokens, long-prefill threshold and prefill schedule interval. `MAX_MODEL_LEN`
   and YaRN sit next to each other; the two prefill controls sit together at the
   end.
-- **KV**: KV precision (including `nvfp4`, `fp8_ds_mla`, `nvfp4_ds_mla`,
+- **Cache**: KV precision (including `nvfp4`, `fp8_ds_mla`, `nvfp4_ds_mla`,
   TurboQuant and int4/int8 variants), KV MiB/layout, decode context parallel
   (`DECODE_CONTEXT_PARALLEL_SIZE`, shown only for families that support it),
   prefix caching (a single canonical `ENABLE_PREFIX_CACHING` toggle; legacy
   `DISABLE_PREFIX_CACHING` state is migrated instead of shown as a conflicting
-  second switch), hybrid KV manager toggle, disk KV cache directory (opens the
-  directory browser) and CPU staging bytes.
+  second switch), hybrid KV manager toggle, Mamba cache mode, disk KV cache
+  directory (opens the directory browser) and CPU staging bytes.
 - **Speculative**: speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`),
   tokens, draft path (opens the draft model browser), draft sampling method,
   attention backend/KV precision, draft TP size, local argmax reduction and

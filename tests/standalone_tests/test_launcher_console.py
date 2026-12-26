@@ -5621,10 +5621,46 @@ class ConsoleAppTests(unittest.TestCase):
                     "ATTENTION_BACKEND",
                     "QUANTIZATION",
                     "MODEL_VARIANT",
-                    "MAMBA_CACHE_MODE",
                     "PLE_PLACEMENT",
                 ],
             )
+            self.assertNotIn("VLLM_SM75_PREFER_HUMMING", [spec.key for spec in app.settings_fields()])
+            self.assertNotIn("DEEPSEEK_MARLIN", [spec.key for spec in app.settings_fields()])
+            app.config.values["MODEL_FAMILY"] = "qwen4_moe"
+            app.select_setting_category(categories.index("runtime"))
+            runtime_keys = [spec.key for spec in app.settings_fields()]
+            self.assertEqual(runtime_keys[0], "VLLM_SM75_PREFER_HUMMING")
+            self.assertNotIn("DEEPSEEK_MARLIN", runtime_keys)
+            self.assertNotIn("MAMBA_CACHE_MODE", runtime_keys)
+            spec = data.FIELD_BY_KEY["VLLM_SM75_PREFER_HUMMING"]
+            self.assertEqual(app.field_display_value(spec)[0], app.tr("settings_empty_hint"))
+            app.apply_config_value("VLLM_SM75_PREFER_HUMMING", "0")
+            self.assertEqual(app.field_display_value(spec)[0], app.tr("field_off"))
+            app.apply_config_value("VLLM_SM75_PREFER_HUMMING", "1")
+            self.assertEqual(app.field_display_value(spec)[0], app.tr("field_on"))
+            args, _env = app.config.build_launch_command()
+            self.assertIn("VLLM_SM75_PREFER_HUMMING=1", args)
+            app.config.values["MODEL_FAMILY"] = "deepseek_v41"
+            app.select_setting_category(categories.index("runtime"))
+            runtime_keys = [spec.key for spec in app.settings_fields()]
+            self.assertEqual(runtime_keys[0], "DEEPSEEK_MARLIN")
+            self.assertNotIn("VLLM_SM75_PREFER_HUMMING", runtime_keys)
+            app.apply_config_value("DEEPSEEK_MARLIN", "0")
+            args, _env = app.config.build_launch_command()
+            self.assertIn("DEEPSEEK_MARLIN=0", args)
+            app.config.values["MODEL_FAMILY"] = "muse_glimmer"
+            app.select_setting_category(categories.index("kv"))
+            kv_keys = [spec.key for spec in app.settings_fields()]
+            self.assertIn("MAMBA_CACHE_MODE", kv_keys)
+            self.assertLess(
+                kv_keys.index("DISABLE_HYBRID_KV_CACHE_MANAGER"),
+                kv_keys.index("MAMBA_CACHE_MODE"),
+            )
+            self.assertLess(
+                kv_keys.index("MAMBA_CACHE_MODE"),
+                kv_keys.index("KV_DISK_CACHE_DIR"),
+            )
+            app.select_setting_category(categories.index("runtime"))
             app.select_setting_category(categories.index("context"))
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],

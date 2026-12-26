@@ -114,7 +114,7 @@ Profile、拓扑、运行参数）。
   `Use as target` / `Use as draft` 应用当前模型。双击模型直接使用，双击普通目录进入。
 - 选择目标模型会更新 `MODEL_DIR`、`SERVED_NAME`、`MODEL_FAMILY`、`QUANTIZATION`，
   开启“自动应用匹配的配置”时会自动套用最匹配的 Profile。
-- **磁盘 KV 缓存目录**（设置 → KV）、**配置目录**、**模板目录**、**日志目录**、
+- **磁盘 KV 缓存目录**（设置 → 缓存）、**配置目录**、**模板目录**、**日志目录**、
   **JIT 缓存目录**（系统 → 运行时与目录）等目录项会打开目录浏览器（标题为
   “选择目录 — 字段名”）：`Enter` 进入高亮文件夹，`U` 或 `选择当前目录` 应用当前
   目录，`M` 手动输入路径（不存在的目录会自动创建），`Esc` 取消并返回。
@@ -167,16 +167,19 @@ Profile、拓扑、运行参数）。
 分类浏览、点击即编辑；分类按功能 MECE 拆分，模型专属分类放在二级菜单最下面，
 与其他分类一样正常显示、不做高亮（右侧三级菜单已经标明所选模型家族的专属选项）：
 - **运行**：启动模式、vLLM 优化级别 `-O0`..`-O3`（或默认）、注意力后端、量化方式、
-  模型变体、Mamba 缓存模式、PLE 布局。
+  模型变体、PLE 布局，以及按模型家族显示的运行时后端偏好：SM75 优先 Humming
+  （`VLLM_SM75_PREFER_HUMMING`，关闭时 Qwen SM75 家族使用 Marlin）与
+  DeepSeek GGUF Marlin（`DEEPSEEK_MARLIN`，仅 DeepSeek V4.1）。
 - **服务端点**：API 端口、对外模型名、服务范围（`local`/`lan`）、允许的 API Origin。
 - **上下文与并发**：上下文 token（`MAX_MODEL_LEN`）、YaRN 上下文扩展、GPU 显存比例、
   最大并发序列、最大批处理 token、长 prefill 阈值、prefill 调度间隔。
   `MAX_MODEL_LEN` 与 YaRN 相邻；两个 prefill 相关参数放在末尾。
-- **KV**：KV 精度（含 `nvfp4`、`fp8_ds_mla`、`nvfp4_ds_mla`、TurboQuant 与
+- **缓存**：KV 精度（含 `nvfp4`、`fp8_ds_mla`、`nvfp4_ds_mla`、TurboQuant 与
   int4/int8 变体）、KV 容量/布局、解码上下文并行度 `DECODE_CONTEXT_PARALLEL_SIZE`
   （仅支持的架构显示）、前缀缓存（只保留唯一的 `ENABLE_PREFIX_CACHING` 开关；
   旧 `DISABLE_PREFIX_CACHING` 状态会自动迁移，不再显示冲突的第二个开关）、
-  混合 KV 管理切换、磁盘 KV 缓存目录（打开目录浏览器）与 CPU 暂存字节数。
+  混合 KV 管理切换、Mamba 缓存模式、磁盘 KV 缓存目录（打开目录浏览器）与 CPU
+  暂存字节数。
 - **投机解码**：投机方式（`none`/`mtp`/`dflash`/`dflash2`/`dspark`）、token 数、
   草稿模型路径（打开草稿浏览器）、草稿采样方式、草稿注意力后端/KV 精度、草稿 TP 大小、
   本地 argmax 归约；逐请求投机指标属于诊断项，放在最后。

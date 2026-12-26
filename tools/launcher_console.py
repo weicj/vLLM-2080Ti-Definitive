@@ -2168,6 +2168,14 @@ class ConsoleApp(RenderMixin):
                 return self.tr("settings_empty_hint"), "empty"
             return value, "normal"
         value = self.config.get(key, "")
+        if key in {"VLLM_SM75_PREFER_HUMMING", "DEEPSEEK_MARLIN"}:
+            if value == "":
+                return self.tr("settings_empty_hint"), "empty"
+            if value == "1":
+                return self.tr("field_on"), "normal"
+            if value == "0":
+                return self.tr("field_off"), "normal"
+            return value, "normal"
         if spec.kind == "toggle":
             on = self.config.is_on(key, key == "ENABLE_PREFIX_CACHING")
             return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
@@ -2417,6 +2425,8 @@ class ConsoleApp(RenderMixin):
             label = option
             if option == "":
                 label = self.tr("field_default")
+            elif key in {"VLLM_SM75_PREFER_HUMMING", "DEEPSEEK_MARLIN"} and option in {"0", "1"}:
+                label = self.tr("field_on" if option == "1" else "field_off")
             elif key == "__ui_language__":
                 label = "English" if option == "en" else "简体中文"
             elif key == "__ui_theme__":
