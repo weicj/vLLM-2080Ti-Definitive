@@ -8,6 +8,38 @@ English · [简体中文](README.zh-CN.md)
 
 These profiles use 4 × 16 GiB T10, with text and image inputs, DFlash2/7, FP16 draft KV, and decode CUDA Graphs.
 
+## INT8 W8A8
+
+The Coder393-EfficientThink checkpoint uses per-channel INT8 weights and dynamic per-token INT8 activations for quantized language-model projections. Use the `INT8` directory as the target checkpoint and `INT8/DFlash-2` as the draft. [Checkpoint and bundled draft](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
+
+| Profile | Parallelism | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x425K-text-image.env](int8/tp2pp2/dflash2-fp8kv-2x425K-text-image.env) | TP2 × PP2 | 2 × 425,000 | 1,026,203 | 2,144.18 / 156.45 | 2,435.28 / 161.21 |
+| [dflash2-fp8kv-1x262K-text-image.env](int8/tp4/dflash2-fp8kv-1x262K-text-image.env) | TP4 | 1 × 262,144 | 410,974 | 1,216.68 / 122.92 | 1,511.01 / 124.55 |
+
+The v0.3.7-post3 image (vLLM 0.34.0, CUDA 13.0) selected `CutlassInt8ScaledMMLinearKernel` on both layouts. The tests used Superserver T10s 10–13 for TP4 and 6–9 for TP2 × PP2, FP8 target KV, FP16 draft KV, DFlash2/7 and `FULL_DECODE_ONLY` graphs. KV budgets were 1,408 and 2,200 MiB per GPU respectively. The pipeline assigns 29 layers to the first stage and 23 to the second.
+
+Throughput is the median of three warmed synthetic continuation runs per length with prefix caching disabled. Every measured request matched the expected token sequence. Input and output lengths are per request, and throughput is aggregate tok/s. Concurrent decode uses the full shared decode window. Context limits come from startup KV allocation and admission. [Benchmark helper](../../../tools/profile_request.py)
+
+Both profiles passed image color and 65,701-token retrieval checks at their configured concurrency. The throughput and retrieval runs recorded zero KV preemptions.
+
+```bash
+hf download nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink \
+  --revision c1d003d164cdfd63707f16b9da961f2ce5015018 \
+  --include 'INT8/*' --local-dir ./models/Muse-Coder393
+```
+
+The launch command selects the TP2 × PP2 preset for two concurrent requests. Select the TP4 profile from the table for a single stream.
+
+```bash
+profile=4xT10/muse15-30b/int8/tp2pp2/dflash2-fp8kv-2x425K-text-image.env
+model_dir="$PWD/models/Muse-Coder393/INT8"
+./launcher.sh --profile "$profile" --model-dir "$model_dir" \
+  --speculative-model "$model_dir/DFlash-2" --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
+  --prefill-schedule-interval 1
+```
+
 ## FP8
 
 FP8 uses Firworks W8A16 weights and Meta's BF16 DFlash2 assistant. The table lists TP2 × PP2 first, followed by TP4.

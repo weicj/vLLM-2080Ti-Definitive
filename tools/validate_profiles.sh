@@ -62,6 +62,8 @@ expected_profiles=(
   4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env
   4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env
   4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env
+  4xT10/muse15-30b/int8/tp4/dflash2-fp8kv-1x262K-text-image.env
+  4xT10/muse15-30b/int8/tp2pp2/dflash2-fp8kv-2x425K-text-image.env
   4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env
   4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env
   4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env
