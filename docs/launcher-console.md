@@ -5,6 +5,8 @@ shares the Launcher state file, route profiles and non-interactive startup path
 with the classic numbered menu, so every configuration you edit here is also
 visible to `./launcher.sh --print-config` and `--set`.
 
+![Launcher Console home workspace](assets/launcher-console-home.png)
+
 Run it from the repository root:
 
 ```bash
@@ -305,6 +307,8 @@ speculative and timeout settings; `Enter` still opens exact input.
   non-interactive start path.
 
 ### Benchmark
+
+![Launcher Console Benchmark workspace](assets/launcher-console-benchmark.png)
 
 The **Benchmark** workspace sits between Chat and System and opens with `8`.
 It runs

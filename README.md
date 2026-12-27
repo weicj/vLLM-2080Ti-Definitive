@@ -318,7 +318,7 @@ menu below, or `./launcher.sh --console` to force the console from scripts.
 
 [Launcher console](docs/launcher-console.md) · [Classic interactive guide](docs/interactive-launch.md) · [Non-interactive launch](docs/non-interactive-launch.md) · [CLI monitor](docs/launcher-monitor.md)
 
-![launcher.sh classic interactive main menu from 0.2.x](docs/assets/launcher-main-menu.png)
+![Launcher Console home workspace](docs/assets/launcher-console-home.png)
 
 Press `M` in the classic menu, or run `./launcher.sh --monitor`, to open the
 read-only CLI monitor. It shows each running route's live prefill/decode

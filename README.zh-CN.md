@@ -295,7 +295,7 @@ Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP �
 
 [Launcher 控制台](docs/launcher-console.zh-CN.md) · [经典交互式说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md) · [CLI 监控台](docs/launcher-monitor.zh-CN.md)
 
-![0.2.x launcher.sh 经典交互式主菜单](docs/assets/launcher-main-menu.png)
+![Launcher 控制台首页工作区](docs/assets/launcher-console-home.zh-CN.png)
 
 在经典菜单按 `M`，或运行 `./launcher.sh --monitor`，可打开只读 CLI 监控台。
 它显示每条运行中路线实时的 prefill/decode 吞吐、填充式多行波形、根据 `/metrics`

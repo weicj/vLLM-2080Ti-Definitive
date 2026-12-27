@@ -4,6 +4,8 @@ Launcher 控制台是全屏、支持鼠标的交互式 Launcher。它与经典�
 `./launcher.sh --print-config` 和非交互启动共用同一份状态文件、Profile 与启动路径，
 因此在控制台里做的修改会同步到所有入口。
 
+![Launcher 控制台首页工作区](assets/launcher-console-home.zh-CN.png)
+
 在仓库根目录运行：
 
 ```bash
@@ -228,6 +230,8 @@ Profile、拓扑、运行参数）。
   等新版参数）通过 `--set` 传入非交互启动。
 
 ### 性能测试
+
+![Launcher 控制台性能测试工作区](assets/launcher-console-benchmark.zh-CN.png)
 
 **性能测试**工作区位于对话与系统之间（数字键 `8`），对当前运行中的 OpenAI 兼容端点
 执行吞吐测量；“测试设置”区域列出四个测试集，每项左侧有勾选框，默认勾选标准、并发与
