@@ -52,25 +52,42 @@ and 8.
 <details>
 <summary>Benchmarks</summary>
 
-| Hardware | Weights | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **1M** | 1 | 2,290 / 182 | 2,473 / 183 | — |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | **2 × 650K** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
-| 2 × T10 | NVFP4 | NVFP4 | **1M** | 1 | 1,109 / 191 | 1,080 / 192 | — |
-| 2 × T10 | NVFP4 | NVFP4 | **2 × 750K** | 2 | 1,037 / 193 | 1,002 / 192 | 363 |
-| 2 × T10 | NVFP4 | NVFP4 | **4 × 375K** | 4 | 1,024 / 192 | 1,013 / 194 | 582 |
-| 2 × T10 | NVFP4 | NVFP4 | **8 × 170K** | 8 | 1,058 / 191 | 1,011 / 191 | 793 |
-| 2 × T10 | NVFP4 | FP8 | **1 × 900K** | 1 | 1,092 / 192 | 1,104 / 192 | — |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | **1M** | 1 | 1,280 / 109 | 1,700 / 110 | — |
-| 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | **2 × 560K** | 2 | 1,337 / 110 | 1,672 / 110 | 201 |
-| 4 × T10 · TP4 | FP8 (W8A16) | FP8 | **1M** | 1 | 1,154 / 150 | 1,244 / 155 | — |
-| 4 × T10 · TP2 × PP2 | INT8 (W8A8) | FP8 | **2 × 750K** | 2 | 1,576 / 110 | 2,188 / 110 | 188 |
-| 4 × T10 · TP4 | INT8 (W8A8) | FP8 | **1 × 262K** | 1 | 1,278 / 151 | 1,475 / 153 | — |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | **2 × 1M** | 2 | 1,229 / 197 | 1,366 / 197 | 347 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | **4 × 512K** | 4 | 1,282 / 198 | 1,354 / 201 | 572 |
-| 4 × T10 · TP4 | NVFP4 | NVFP4 | **8 × 256K** | 8 | 1,271 / 194 | 1,353 / 202 | 826 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | **4 × 1M** | 4 | 1,439 / 163 | 1,716 / 166 | 503 |
-| 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | **8 × 512K** | 8 | 1,530 / 164 | 1,766 / 166 | 721 |
+#### INT4 (W4A8)
+
+| Hardware | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | INT4 group32 | **1M** | 1 | 2,290 / 182 | 2,473 / 183 | — |
+| 2 × T10 | INT4 group32 | **2 × 650K** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
+
+#### NVFP4
+
+| Hardware | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | NVFP4 | **1M** | 1 | 1,109 / 191 | 1,080 / 192 | — |
+| 2 × T10 | NVFP4 | **2 × 750K** | 2 | 1,037 / 193 | 1,002 / 192 | 363 |
+| 2 × T10 | NVFP4 | **4 × 375K** | 4 | 1,024 / 192 | 1,013 / 194 | 582 |
+| 2 × T10 | NVFP4 | **8 × 170K** | 8 | 1,058 / 191 | 1,011 / 191 | 793 |
+| 2 × T10 | FP8 | **1 × 900K** | 1 | 1,092 / 192 | 1,104 / 192 | — |
+| 4 × T10 · TP4 | NVFP4 | **2 × 1M** | 2 | 1,229 / 197 | 1,366 / 197 | 347 |
+| 4 × T10 · TP4 | NVFP4 | **4 × 512K** | 4 | 1,282 / 198 | 1,354 / 201 | 572 |
+| 4 × T10 · TP4 | NVFP4 | **8 × 256K** | 8 | 1,271 / 194 | 1,353 / 202 | 826 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | **4 × 1M** | 4 | 1,439 / 163 | 1,716 / 166 | 503 |
+| 4 × T10 · TP2 × PP2 | NVFP4 | **8 × 512K** | 8 | 1,530 / 164 | 1,766 / 166 | 721 |
+
+#### FP8 (W8A16)
+
+| Hardware | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × T10 · TP2 × PP2 | FP8 | **1M** | 1 | 1,280 / 109 | 1,700 / 110 | — |
+| 4 × T10 · TP2 × PP2 | FP8 | **2 × 560K** | 2 | 1,337 / 110 | 1,672 / 110 | 201 |
+| 4 × T10 · TP4 | FP8 | **1M** | 1 | 1,154 / 150 | 1,244 / 155 | — |
+
+#### INT8 (W8A8)
+
+| Hardware | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × T10 · TP2 × PP2 | FP8 | **2 × 750K** | 2 | 1,576 / 110 | 2,188 / 110 | 188 |
+| 4 × T10 · TP4 | FP8 | **1 × 262K** | 1 | 1,278 / 151 | 1,475 / 153 | — |
 
 · **Runtime** · `vllm-2080ti:0.3.8-vllm0.34.0`, Launcher fast mode and decode CUDA Graphs.
 
@@ -91,16 +108,18 @@ and 8.
 <details>
 <summary>Benchmarks</summary>
 
-| KV precision | KV placement | Message type | Decoding | Context | Benchmark concurrency | 4K/128 | 32K/512 |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| NVFP4 | GPU | text | AR | **1 x 368K** | 1 | 3281 / 34.6 | 4971 / 33.5 |
-| NVFP4 | GPU | text | AR | **2 x 180K** | 1 | 3343 / 35.1 | 4997 / 33.9 |
-| NVFP4 | GPU | text | AR | **2 x 180K** | 2 | 3808 / 69.9 | 3454 / 67.5 |
-| NVFP4 | GPU | text | MTP/3 | **1 x 210K** | 1 | 3315 / 76.0 | 5034 / 50.0 |
-| NVFP4 | GPU | text + image | MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
-| FP8 | GPU | text + image | MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
-| FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
-| FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+| KV precision | KV placement | Decoding | Context | Benchmark concurrency | 4K/128 | 32K/512 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| NVFP4 | GPU | AR | **1 x 368K**\* | 1 | 3281 / 34.6 | 4971 / 33.5 |
+| NVFP4 | GPU | AR | **2 x 180K**\* | 1 | 3343 / 35.1 | 4997 / 33.9 |
+| NVFP4 | GPU | AR | **2 x 180K**\* | 2 | 3808 / 69.9 | 3454 / 67.5 |
+| NVFP4 | GPU | MTP/3 | **1 x 210K**\* | 1 | 3315 / 76.0 | 5034 / 50.0 |
+| NVFP4 | GPU | MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
+| FP8 | GPU | MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
+| FP8 | host RAM | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
+| FP8 | host RAM | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+
+\* Text-only profile; all other profiles support text+image.
 
 · **Runtime** · v0.3.6 runtime with Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA Graphs.
 
@@ -119,31 +138,43 @@ and 8.
 <details>
 <summary>Benchmarks</summary>
 
-| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **2 x 512K** | 1 | [6261 / 434](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | [5710 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) |
-| 2 x T10 16G | INT4 | **1 x 420K** | 1 | 5396 / 363 | 4237 / 356 |
-| 2 x T10 16G | _NVFP4_<sup>&#42;</sup> | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
-| 4 x T10 16G | NVFP4 | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
-| 4 x T10 16G | NVFP4 | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
-| 4 x T10 16G | NVFP4 | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **3 x 1M** | 3 | 4597 / 303 | 5708 / 298 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **4 x 800K** | 4 | 5137 / 375 | 6010 / 367 |
-| 4 x T10 16G | _NVFP4_<sup>&#42;</sup> (TP2 × PP2, MTP3 + FP8 draft) | **8 x 400K** | 8 | 6212 / 613 | 6535 / 217 |
-| 4 x T10 16G | FP8 | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
-| 4 x T10 16G | FP8 | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
-| 4 x T10 16G | FP8 | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
-| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **1 x 1M** | 1 | 4762 / 138 | 6682 / 135 |
-| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **2 x 560K** | 2 | 6174 / 210 | 4871 / 206 |
-| 4 x T10 16G | FP8 (TP2 × PP2, MTP3) | **4 x 280K** | 4 | 4962 / 380 | 4782 / 368 |
-| 4 x T10 16G | FP8 (TP2 × PP2, DFlash2 incremental) | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
-| 4 x T10 16G | FP8 (TP2 × PP2, DFlash2 incremental) | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
+#### INT4
+
+| Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2 x T10 16G | TP2 | FP8 | DFlash2 (n=7) | **1 x 420K** | 1 | 5396 / 363 | 4237 / 356 |
+
+#### NVFP4
+
+| Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2 x 2080Ti 22G | TP2 | FP8 | DFlash2 (n=7) | **2 x 512K** | 1 | [6261 / 434](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | [5710 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) |
+| 2 x T10 16G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
+| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3 (FP8 draft) | **3 x 1M** | 3 | 4597 / 303 | 5708 / 298 |
+| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3 (FP8 draft) | **4 x 800K** | 4 | 5137 / 375 | 6010 / 367 |
+| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3 (FP8 draft) | **8 x 400K** | 8 | 6212 / 613 | 6535 / 217 |
+
+#### FP8
+
+| Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
+| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **1 x 1M** | 1 | 4762 / 138 | 6682 / 135 |
+| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **2 x 560K** | 2 | 6174 / 210 | 4871 / 206 |
+| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **4 x 280K** | 4 | 4962 / 380 | 4782 / 368 |
+| 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) incremental | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
+| 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) incremental | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
 
 · **Test versions** · v0.3.5-post4 for 2 × 2080 Ti and T10 DCP2; v0.3.7-post3 for TP2 × PP2. FP8 DFlash2 routes also apply `docker/sm75/patches/qwen4/dflash2-pp2.patch`.
 
-· **KV and inputs** · \* NVFP4 KV paired with NVFP4 weights; all other rows use FP8 KV. All profiles accept text+image (TP2 × PP2 caps images at 50,176 pixels); throughput tests use text prompts.
+· **KV and inputs** · All profiles accept text+image (TP2 × PP2 caps images at 50,176 pixels); throughput tests use text prompts.
 
-· **Speculative decoding** · DCP2 rows use DFlash2 (n=7); TP2 × PP2 rows use MTP3 or DFlash2 as labeled. Real-task decode depends on draft acceptance.
+· **Speculative decoding** · MTP/3 uses three draft tokens; DFlash2 uses n=7 (incremental routes require the PP2 patch above). Real-task decode depends on draft acceptance.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario. On T10, each request uses the header input/output counts, and single-stream results use engine timings. Concurrent prefill divides total input tokens by the time from first dispatch until every request receives its first token; concurrent decode reports aggregate throughput over the shared decode window.
 
@@ -156,19 +187,28 @@ and 8.
 <details>
 <summary>Benchmarks</summary>
 
-| Hardware | Weights | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | NVFP4 | **1 x 262K** | 1 | 1370 / 220 | 1264 / 209 |
-| 4 x T10 16G | NVFP4 | **4 x 220K** | 1 | 1517 / 304 | 1424 / 275 |
-| 4 x T10 16G | NVFP4 | **4 x 220K** | 4 | 1585 / 797 | 1540 / 711 |
-| 4 x T10 16G | FP8 | **1 x 262K** | 1 | 1583 / 211 | 1466 / 210 |
-| 4 x T10 16G | FP8 | **1 x 240K** | 1 | 1584 / 209 | 1443 / 218 |
-| 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340 / 210 | 1427 / 208 |
-| 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670 / 385 | 1487 / 355 |
+#### NVFP4
+
+| Hardware | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | ---: | ---: | ---: | ---: |
+| 2 x 2080Ti 22G | **1 x 262K** | 1 | 1370 / 220 | 1264 / 209 |
+| 4 x T10 16G | **4 x 220K**\* | 1 | 1517 / 304 | 1424 / 275 |
+| 4 x T10 16G | **4 x 220K**\* | 4 | 1585 / 797 | 1540 / 711 |
+
+#### FP8
+
+| Hardware | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
+| --- | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | **1 x 262K**\* | 1 | 1583 / 211 | 1466 / 210 |
+| 4 x T10 16G | **1 x 240K** | 1 | 1584 / 209 | 1443 / 218 |
+| 4 x T10 16G | **2 x 220K**\* | 1 | 1340 / 210 | 1427 / 208 |
+| 4 x T10 16G | **2 x 220K**\* | 2 | 1670 / 385 | 1487 / 355 |
+
+\* Text-only profile; all other rows support text+image.
 
 · **Runtime** · v0.2.1 (2 × 2080 Ti), v0.3.0 (4 × T10).
 
-· **KV and inputs** · KV is FP16 on 4 × T10 FP8 1 × 262K/240K, TQK8V4 on 4 × T10 NVFP4, and FP8 elsewhere. Text+image is enabled on 2 × 2080 Ti and 4 × T10 1 × 240K (other rows are text-only); throughput tests use text prompts.
+· **KV and inputs** · KV is FP16 on 4 × T10 FP8 1 × 262K/240K, TQK8V4 on 4 × T10 NVFP4, and FP8 elsewhere. Throughput tests use text prompts.
 
 · **Speculative decoding** · Tests use DFlash2 (n=7). Real-task decode depends on draft acceptance.
 
@@ -210,14 +250,16 @@ and 8.
 | 2 x 2080Ti 22G | **1 x 870K** | 1 | 2793 / 275 | 2580 / 207 |
 | 2 x 2080Ti 22G | **4 x 140K** | 4 | 2736 / 594 | 2427 / 369 |
 | 2 x T10 16G | **1 x 262K** | 1 | 2465 / 237 | 2418 / 174 |
-| 2 x T10 16G | **2 x 176K** | 2 | 2370 / 384 | 2108 / 238 |
+| 2 x T10 16G | **2 x 176K**\* | 2 | 2370 / 384 | 2108 / 238 |
 | 4 x T10 16G | **1 x 1M** | 1 | 3729 / 290 | 3480 / 232 |
 | 4 x T10 16G | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
 | 4 x T10 16G | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
+\* Text-only profile; all other profiles support text+image and benchmark with one image per request.
+
 · **Runtime** · v0.3.0.
 
-· **KV and inputs** · All profiles use FP8 KV. 2 × T10 2 × 176K is text-only; other profiles support text+image and benchmark with one image per request.
+· **KV and inputs** · All profiles use FP8 KV; multimodal benchmark requests include one image per request.
 
 · **Speculative decoding** · Tests use DFlash2 (n=7). DSpark tests in the profile guides also use high-acceptance continuation. Real-task decode depends on draft acceptance.
 
