@@ -353,15 +353,137 @@ chat template 和 reasoning 默认值由 launcher 管理。
 
 ## ❓ 硬件 Q&A
 
-- **卡间互联** — 推荐 NVLink；PCIe P2P 需按实际拓扑测速。
-- **CPU 与内存** — 现代单核性能和较低平台延迟更重要；更多内存主要帮助构建、
-  下载和 compile cache。
-- **混用 11 GB / 22 GB 卡** — 文档中的 27B/35B TP=2 路线使用同规格卡，TP 受
-  较小 rank 限制；建议成对使用高显存 TU102 卡。
-- **CUDA 与 PyTorch** — 宿主机需要 Python 3、NVIDIA Container Toolkit 和兼容
-  驱动。默认镜像：PyTorch 2.14.0、CUDA 13.0；NemoChonk：PyTorch 2.14.0、
-  CUDA 13.2。
-- **散热与存储** — 保持散热和供电稳定，并为模型与编译缓存预留足够 SSD 空间。
+<details>
+<summary>为什么测速使用高草稿接受率的合成续写？</summary>
+
+真实任务速度受 prompt、输出类型和任务难度影响很大；同一个需求在中英文下的
+草稿接受率也可能完全不同。因此 Profile 标称速度统一采用连续复读、高草稿接受
+率的合成续写，给出运行时在当前配置下的极限吞吐，让不同模型、量化和激活路线
+可以在同一绝对口径下比较。这些是生产配置，不是刷分配置：仓库路线保持
+MTP/3–4 或 DFlash2 `n=7`，以及文档中的 KV/激活设置；如果只为刷分，完全可以
+采用 MTP 宽度 16 等低验证成本的非生产设置。
+[Launcher 性能测试工作区](docs/launcher-console.zh-CN.md#性能测试)还提供代码、
+科学计算、英文科幻小说和中文创作的实测，可观察真实任务速度与合成上限的差距。
+
+</details>
+
+<details>
+<summary>推荐的投机解码深度是多少？</summary>
+
+有原生 MTP 的模型使用 **MTP `k=3–4`**；提供 DFlash2 草稿的路线使用
+**DFlash2 `n=7`**（`b=8`：1 个 anchor 加 7 个候选）。仓库交付路线遵循这些
+默认值：Qwen4 TP2 × PP2 和 NemoChonk 使用 MTP/3，Qwen3.8-27B 使用 MTP/3 或
+MTP/4，DFlash2 路线使用 `n=7`。更宽的 MTP 会增加串行草稿与验证成本，却无法
+突破接受率平台期。实测扫描和生产设置见
+[投机解码参考](docs/speculative-decoding.zh-CN.md)。
+
+</details>
+
+<details>
+<summary>DFlash2 为什么用 n=7（b=8）？是为了刷速度分吗？</summary>
+
+不是。`n=7` 是 DFlash2 原生草稿宽度：一个草稿块为 8 个 token（1 个 anchor
+加 7 个候选），Qwen4 与 Qwen3.8 的 DFlash2 草稿 checkpoint 均声明
+`block_size: 8`，官方 [DFlash2](https://inco.ai/blog/dflash2/) 与 Qwen3.8 的
+vLLM 指引也使用 7 个候选。DFlash2 会并行验证多个位置，单步验证成本高于
+自回归 MTP；其选择器/Markov 式设计让增加候选的边际成本相对平缓，因此把 `n`
+调低通常没有可感知的加速，反而可能降低真实任务吞吐。四卡 T10 的 Qwen4 FP8
+实测中，Python 解码在 `n=1/3/5/7` 时为 80.4 → 140.5 → 155.9 → 193.1 tok/s；
+中文创作为 59.6 → 65.7 → 61.6 → 64.7 tok/s（`n=3` 附近饱和，`n=7` 仍接近
+最佳）。Qwen3.8 FP8 的 32K/512 合成解码为 70.0 → 132.5 → 198.2 → 261.3 tok/s。
+完整表格与图表见[投机解码参考](docs/speculative-decoding.zh-CN.md)。
+
+</details>
+
+<details>
+<summary>权重、KV 和激活精度如何权衡质量与速度？</summary>
+
+在同类实现与相同校准条件下，质量/精度大致为
+**FP16 > FP8 > INT8 > NVFP4 > INT4**；精度越高通常质量越好，但显存占用、
+带宽和算力要求也越高。INT8 激活（W4A8/W8A8）可以利用图灵整数加速，尤其
+prefill 阶段提速明显，但推理质量相比 NVFP4 W4A16、FP8 W8A16、INT8 W8A16
+等 FP16 激活路线通常会有降低；具体差距取决于 checkpoint、校准数据、量化
+算法和任务。质量敏感场景优先选 W4A16/W8A16；性能敏感且模型原生提供时可
+使用 W4A8/W8A8（例如 Muse INT4）。仓库默认推荐 FP8 KV 以平衡质量与速度；
+上下文敏感场景可选择模型支持的 NVFP4 或 INT4 KV（Qwen4 的 NVFP4 KV、
+Muse 的 INT4 KV）。KLD/PPL 对比依赖参考模型和评测集，可参考
+[公开的 Qwen3.8-27B NVFP4/INT4 质量与速度对比](https://huggingface.co/Qwen/Qwen3.8-27B/discussions/192)
+以及各模型/量化卡片的实测说明。
+
+</details>
+
+<details>
+<summary>哪些图灵显卡可以使用仓库 Profile？</summary>
+
+仓库面向显存 16 GB 及以上的图灵显卡。Tesla T10/T4、Quadro RTX 6000 等
+16 GB 以上显卡可以使用 `Nx16G` Profile；2080 Ti 22G、TITAN RTX、RTX 8000
+除 `2x16G` 外，在容量允许时还可使用 `2x22G` Profile。请按显存和 TP/PP
+拓扑选择路线；非参考卡在部署前先做 smoke test 和短测速。
+
+</details>
+
+<details>
+<summary>卡间互联有什么要求？</summary>
+
+推荐使用 NVLink，以获得最佳的 prefill、多流和并发吞吐。PCIe P2P 是支持的
+基线；使用前请确认 P2P 已启用，并按实际平台拓扑测速后再选择 Profile。如果
+机器既没有 P2P 也没有 NVLink，请看下一条解答。
+
+</details>
+
+<details>
+<summary>没有 PCIe P2P 或 NVLink 可以用吗？影响多大？</summary>
+
+可以。运行时会根据当前平台适配可用的通信路径。现代 CPU 平台上，小并发
+decode 在有无卡间直连时的速度差异通常在测量误差级别。仍然推荐满速 PCIe
+P2P 或 NVLink：prefill、大 batch/高并发和多实例流量会明显受益，直连也能
+降低 CPU 负担。不同拓扑下 Profile 能达到的吞吐可能不同，生产部署前建议按
+实际连接做一次 smoke test 和短测速。
+
+</details>
+
+<details>
+<summary>宿主机需要强 CPU 或大内存吗？</summary>
+
+现代单核性能和较低平台延迟会影响调度与 prefill；额外内存主要帮助构建、
+下载和 compile cache。模型相关的内存需求见下一条。
+
+</details>
+
+<details>
+<summary>系统内存需要多少？</summary>
+
+取决于模型。带 N-gram/PLE 的模型（例如 Qwen4 架构、DeepSeek 架构）内存需求
+更高，因为 N-gram 查找数据常驻主机内存；内存越大越好，最优是把尽可能完整
+的 N-gram 数据放进内存。仓库也提供 SSD 直读机制，可显著降低内存需求，但仍
+需要一部分内存作为 N-gram 查找表的缓存区域。新架构模型建议至少 32 GB 系统
+内存；DDR3 或更新平台即可，内存代际不是主要瓶颈，更快的内存有助于降低查找
+与调度延迟。
+
+</details>
+
+<details>
+<summary>可以混用 11 GB 和 22 GB 卡吗？</summary>
+
+文档中的 27B/35B TP=2 路线不行：这些路线使用同规格卡，TP 受较小 rank 限制；
+建议成对使用高显存 TU102 卡。
+
+</details>
+
+<details>
+<summary>CUDA 和 PyTorch 版本有什么要求？</summary>
+
+宿主机需要 Python 3、NVIDIA Container Toolkit 和兼容驱动。默认镜像使用
+PyTorch 2.14.0 与 CUDA 13.0；NemoChonk 使用 PyTorch 2.14.0 与 CUDA 13.2。
+
+</details>
+
+<details>
+<summary>散热和存储有什么要求？</summary>
+
+保持散热与供电稳定，并为模型权重和编译缓存预留足够的 SSD 空间。
+
+</details>
 
 ## 🔗 相关项目
 

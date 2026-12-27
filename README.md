@@ -359,18 +359,158 @@ template and reasoning defaults.
 
 ## ❓ Hardware Q&A
 
-- **Interconnect** — NVLink is recommended; PCIe P2P is the minimum. Verify P2P
-  and benchmark the actual topology.
-- **CPU and RAM** — modern single-core performance and low platform latency
-  matter; extra RAM mainly helps builds, downloads and compile caches.
-- **Mixed 11 GB / 22 GB cards** — the documented 27B/35B TP=2 routes use
-  matched cards and are limited by the smaller rank; use paired high-VRAM
-  TU102 cards.
-- **CUDA and PyTorch** — host needs Python 3, NVIDIA Container Toolkit and a
-  compatible driver. Default image: PyTorch 2.14.0, CUDA 13.0; NemoChonk:
-  PyTorch 2.14.0, CUDA 13.2.
-- **Thermals and storage** — stable cooling and power plus enough SSD space for
-  weights and compile caches.
+<details>
+<summary>Why do benchmark speeds use high-draft-acceptance synthetic continuation?</summary>
+
+Real-task speed varies with prompt style, output type and task difficulty; even
+the same requirement can have very different draft acceptance in English and
+Chinese. Profile numbers therefore use continuous repetition with high draft
+acceptance to report the full-draft throughput ceiling of the runtime, making
+models, quantizations and activation paths comparable on an absolute basis.
+These are production configurations, not benchmark-gaming ones: shipped routes
+keep MTP/3–4 or DFlash2 `n=7` and the documented KV/activation settings, where
+a score-gaming setup could use MTP width 16 and other low-verification-cost
+settings. The [Launcher benchmark workspace](docs/launcher-console.md#benchmark)
+also measures real tasks — code, scientific computing, English sci-fi and
+Chinese prose — so you can see how far task-dependent speeds sit below the
+synthetic ceiling.
+
+</details>
+
+<details>
+<summary>What are the recommended speculative decoding depths?</summary>
+
+Use **MTP `k=3–4`** where native MTP is available and **DFlash2 `n=7`**
+(`b=8`: one anchor plus seven candidates) where a DFlash2 draft is shipped.
+The shipped routes follow those defaults: Qwen4 TP2 × PP2 and NemoChonk use
+MTP/3, Qwen3.8-27B uses MTP/3 or MTP/4, and DFlash2 routes use `n=7`. Wider
+MTP settings add sequential draft/verify cost without a useful acceptance
+plateau. See the [speculative decoding reference](docs/speculative-decoding.md)
+for the measured depth sweeps and the production settings.
+
+</details>
+
+<details>
+<summary>Why does DFlash2 use n=7 (b=8)? Is it for benchmark gaming?</summary>
+
+No — `n=7` is the native DFlash2 draft width. The draft block is 8 tokens (one
+anchor plus seven candidates), the Qwen4 and Qwen3.8 DFlash2 draft checkpoints
+declare `block_size: 8`, and the official [DFlash2](https://inco.ai/blog/dflash2/)
+and Qwen3.8 vLLM guidance use seven candidates. DFlash2 verifies positions in
+parallel and has a higher per-step verification cost than autoregressive MTP;
+its selector/Markov-style design keeps the incremental cost of extra candidates
+relatively flat, so lowering `n` rarely gives a perceptible speedup and usually
+lowers real-task throughput. In our measurements on Qwen4 FP8 4 × T10, Python
+decode rose 80.4 → 140.5 → 155.9 → 193.1 tok/s at `n=1/3/5/7`, while Chinese
+prose was 59.6 → 65.7 → 61.6 → 64.7 tok/s (saturating near `n=3`, with `n=7`
+still near the best). On Qwen3.8 FP8, 32K/512 synthetic decode rose
+70.0 → 132.5 → 198.2 → 261.3 tok/s over the same depths. Full tables and chart:
+[speculative decoding reference](docs/speculative-decoding.md).
+
+</details>
+
+<details>
+<summary>How do weight, KV and activation precision trade off quality and speed?</summary>
+
+The rough quality order for comparable implementations is
+**FP16 > FP8 > INT8 > NVFP4 > INT4**; higher precision costs more VRAM,
+bandwidth and compute. INT8 activations (W4A8/W8A8) use Turing integer
+acceleration and can substantially speed up prefill, but their inference
+quality is typically below FP16-activation W4A16/W8A16 paths (such as NVFP4
+W4A16, FP8 W8A16 or INT8 W8A16); the exact gap depends on the checkpoint,
+calibration data, quantizer and task. For quality-sensitive work prefer W4A16
+or W8A16; for performance-sensitive work use a model-native W4A8/W8A8 route
+(for example Muse INT4) when it fits the task. The repository recommends FP8 KV
+as the quality/speed balance; for context-sensitive work, NVFP4 or INT4 KV is
+available where the model supports it (Qwen4 NVFP4 KV, Muse INT4 KV). KLD/PPL
+comparisons depend on the reference model and evaluation set — see a
+[public Qwen3.8-27B NVFP4/INT4 quality and speed comparison](https://huggingface.co/Qwen/Qwen3.8-27B/discussions/192)
+and the model/quantization cards for their measurements.
+
+</details>
+
+<details>
+<summary>Which Turing GPUs can use the repository profiles?</summary>
+
+The repository targets Turing cards with at least 16 GB VRAM. Tesla T10/T4,
+Quadro RTX 6000 and other 16 GB+ cards can use the `Nx16G` profiles. 2080 Ti
+22 GB, TITAN RTX and RTX 8000 can additionally use the `2x22G` profiles
+alongside `2x16G` when capacity fits. Match the profile to total VRAM and the
+TP/PP topology, and run a smoke test plus a short benchmark on non-reference
+cards before deployment.
+
+</details>
+
+<details>
+<summary>What GPU interconnect is required?</summary>
+
+NVLink is recommended for the best prefill, multi-stream and concurrent
+throughput. PCIe P2P is the supported baseline; verify that P2P is active and
+benchmark the actual host topology before choosing a profile. If your machine
+has neither P2P nor NVLink, see the next answer.
+
+</details>
+
+<details>
+<summary>Can I run without PCIe P2P or NVLink, and how much does it cost?</summary>
+
+Yes. The runtime adapts GPU-to-GPU communication to the best path available on
+the machine. On modern CPU platforms, low-concurrency decode with or without a
+direct GPU link is usually within measurement-level differences. Full-speed
+PCIe P2P or NVLink is still recommended because prefill, large-batch/high
+concurrency and multi-instance traffic benefit noticeably, and direct links
+reduce CPU overhead. Profile throughput can vary with topology, so smoke-test
+and benchmark the actual link before production.
+
+</details>
+
+<details>
+<summary>Does the host need a strong CPU or a lot of RAM?</summary>
+
+Modern single-core performance and low platform latency matter for scheduling
+and prefill; extra RAM mainly helps builds, downloads and compile caches. The
+model-dependent RAM requirement is covered below.
+
+</details>
+
+<details>
+<summary>How much system RAM is required?</summary>
+
+It depends on the model. N-gram/PLE models (for example Qwen4 and DeepSeek
+architectures) need more system RAM because their lookup data lives in host
+memory; the best setup keeps as much of the N-gram data in RAM as possible.
+The direct-SSD read path reduces the RAM requirement significantly, but the
+N-gram lookup table still needs a RAM cache region. For these newer
+architectures we recommend at least 32 GB of system RAM. DDR3 or newer is
+sufficient — memory generation is not the main bottleneck, though faster
+memory helps lookup and scheduling latency.
+
+</details>
+
+<details>
+<summary>Can 11 GB and 22 GB cards be mixed?</summary>
+
+No for the documented 27B/35B TP=2 routes: they use matched cards and are
+limited by the smaller rank. Use paired high-VRAM TU102 cards.
+
+</details>
+
+<details>
+<summary>Which CUDA and PyTorch versions are needed?</summary>
+
+The host needs Python 3, NVIDIA Container Toolkit and a compatible driver. The
+default image uses PyTorch 2.14.0 with CUDA 13.0; NemoChonk uses PyTorch 2.14.0
+with CUDA 13.2.
+
+</details>
+
+<details>
+<summary>What about thermals and storage?</summary>
+
+Keep cooling and power stable, and reserve enough SSD space for model weights
+and compile caches.
+
+</details>
 
 ## 🔗 Related Project
 
