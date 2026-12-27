@@ -6,26 +6,98 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 
 2026-12-26
 
-- Integrates the 14 open PRs #331, #332, #333, #334, #336, #337, #338, #339, #340, #341, #342, #343, #345 and #347 into the `vllm-2080ti:0.3.8-vllm0.34.0` release image.
-- Adds a model-agnostic SM75 W4/W8 × INT8 activation operator (`docker/sm75/runtime/w_int8/`, `vllm_sm75_wint8`, `libsm75_wint8.so`) with a thin Humming integration (`docker/sm75/patches/humming/sm75-wint8.patch`, `VLLM_SM75_WINT8_LINEAR=auto|force|off`, explicit `--quantization sm75_wint8`). The integration pass supports symmetric compressed-tensors W8 (`int-quantized`) and offset-binary W4 (`pack-quantized`) with channel/group/tensor scales and falls back to Humming for unsupported schemas; default `auto` promotes only eligible W4 layers and leaves W8 (`int-quantized`) layers on Humming unless forced or selected explicitly. Follow-up optimization adds a per-channel activation-quantizer fast path, 8-chunk prefetch and direct code stores; standalone tests cover 340 W4/W8 shape/group/bias/CUDA-Graph cases plus vLLM linear and default-dispatch checks. Forced generic W8 on Muse INT8 TP4 (T10s 8, 9, 12, 13, FP8 KV, matched controls) measured 1,285.13 / 137.91 tok/s at 4K/128 and 1,435.75 / 140.48 at 32K/512 versus 1,320.28 / 143.56 and 1,477.88 / 145.34 for Humming (2.7–2.9% slower prefill, 3.3–3.9% slower decode), so shipped Muse INT8 profiles keep the Humming route by default; final default `auto` validation on Muse INT8 TP4 (T10s 6–9, FP8 KV) measured 1,317.77 / 151.39 tok/s at 4K/128 and 1,452.18 / 153.06 at 32K/512 with no generic W8 dispatch and passing image-card/continuation probes. Muse INT4 test-image regression on T10s 8–9 measured 2,508.28 / 180.03 at 4K/128 and 2,487.50 / 179.86 at 32K/512 versus baseline 2,439.53 / 178.05 and 2,457.83 / 180.47 with the same 1,561,356 startup KV tokens; image-card and continuation checks passed.
-- SM75 FlashInfer FA2 selects 64-row Q tiles for packed query lengths 65–128 with 128-dim heads and 1-byte (FP8/FP4) KV via `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`, adapted from `lepoulet1/VLLM-SM75-lepoulet` commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7` (Apache-2.0). The Dockerfile also uses a versioned header include so existing host JIT caches rebuild affected modules. Matched 2 × T10 Muse-Glimmer FP8-KV DFlash2/7 runs measured decode 186.21 → 189.24 tok/s (+1.63%) at 4K/128, 189.00 → 193.24 (+2.24%) at 4K/512, 187.88 → 193.35 (+2.91%) at 4K/1024 and 189.02 → 193.74 (+2.49%) at 32K/512; prefill stayed within run-to-run noise, full token outputs matched on fixed and natural prompts, and direct probes kept non-target shapes unchanged. Details in [Muse-Glimmer benchmark results](docs/muse-glimmer-benchmarks.md).
-- Muse-Glimmer 1.5 30B removes fixed `KV_CACHE_MIB` budgets from its NVFP4, FP8 and INT4 profiles and the INT8 TP2 × PP2 profile and lets vLLM size the GPU KV cache from available memory. All shipped NVFP4/FP8/INT4/INT8 profiles accept text and images; the previous text-only presets are removed.
-  - The Muse vision MLP is tensor-parallel sharded across TP ranks (`vision-mlp-tp.patch`), reducing per-GPU model loading from 12.09 GiB to 10.68 GiB on 2 × T10 and from 12.68 GiB to 10.58 GiB on 4 × T10 FP8 TP4. Low-memory multimodal profiles set the new route profile key `SKIP_MM_PROFILING=1` to avoid the multimodal profiling peak while keeping the vision tower active at inference. Images are capped at 512 tokens via `MM_PROCESSOR_KWARGS`.
-  - 2 × T10 TP2 NVFP4 KV (text and image): 1 × 1M, 2 × 750K, 4 × 375K and 8 × 170K; FP8 KV (text and image): 1 × 900K. The native model limit is 1,048,576 positions; the earlier 2M-token 2 × 1M/4 × 512K/8 × 256K presets required text-only execution and are replaced.
-  - 4 × T10 NVFP4 KV (text and image): TP2 × PP2 at 4 × 1M and 8 × 512K; TP4 at 2 × 1M, 4 × 512K and 8 × 256K.
-  - 4 × T10 FP8 weights and KV (text and image): TP2 × PP2 at 1 × 1M and 2 × 560K; TP4 at 1 × 1M.
-  - Automatic-KV profiles use `GPU_UTIL=0.94` unless headroom is needed: `0.93` for the 2 × T10 8 × 170K profile, `0.92` for the TP2 × PP2 4 × 1M and FP8 profiles and the FP8 TP4 1 × 1M profile, `0.91` for the INT8 TP2 × PP2 2 × 750K profile, and `0.90` for the TP2 × PP2 8 × 512K profile and all three 4 × T10 TP4 NVFP4 profiles.
-  - INT4 profiles use automatic KV sizing with the staged FlashInfer prefill budget. INT8 Coder393 profiles select vLLM's Humming W8A8 engine (`QUANTIZATION=humming`), with an SM75 Humming epilogue patch that applies channel scales before narrowing INT32 accumulators to FP16; the Dockerfile applies `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch` so the v0.3.8 image includes the fix and avoids the unpatched INT8 TP2 × PP2 output collapse. Both INT8 profiles were retested on 4 × T10; TP2 × PP2 adds a 31/21 layer split, automatic KV sizing at `GPU_UTIL=0.91` (10.57/10.65 GiB per stage, 3.18 GiB KV, 1,512,735 tokens) and 2 × 750K context, while TP4 keeps its fixed 1,408 MiB KV budget, and both profiles passed image-card, semantic and 65,158-token natural-filler chat retrieval checks at their configured concurrency.
-  - Image-card OCR/color/shape smoke checks passed on 2 × T10 NVFP4/INT4 and 4 × T10 FP8 TP4 routes. Measured startup capacities and launcher-standard 4K/128, 32K/512 and full-concurrency 128/8096 results are recorded in [Muse-Glimmer benchmark results](docs/muse-glimmer-benchmarks.md) and [Muse-Glimmer profiles](profiles/muse15-30b/README.md).
-- Qwen4 adds the experimental DSpine2 SM75 route (#331), tuned TP2 × PP2 and TP4 profiles with MTP/DFlash2 and NVFP4 KV (#333), and a scheduler guard for stripped multimodal encoder payloads (#347).
-- Launcher stops only the selected service (#336), adds a read-only CLI throughput monitor and allocated KV display on the home service status (#338), adds DP selection before TP/PP layout (#339), inherits the global Prefix Cache setting (#340), and adds general per-request activation steering via `vllm_xargs` (#337).
-- Muse and NemoChonk runtime fixes skip inactive quantized Muse vision tower weights (#334), keep the quantized DFlash2 draft residual in FP32 (#343), accelerate Muse INT4 group32 decode with SM75 MMA split-KV (#345), validate the original Muse Coder393 INT8 W8A8 4 × T10 profiles (#332) and retest them with the Humming engine and SM75 epilogue scale fix, and fix NemoChonk SM75 host KV CUDA graph capture and output variation (#341, #342).
-- Adds the `INKLING_PREFIX_TILE` route profile key for Inkling 2 Mini, with all shipped Inkling profiles defaulting to `16384`. The SM75 attention patch reads `VLLM_INKLING_PREFIX_TILE` (positive integer, default `16384`) to configure full-attention prefix prefill tiles; the launcher validates and forwards the resolved value to the container, including `--set` overrides, and the Nemo override patch keeps identical behavior.
-- NemoChonk SM75 sparse MQA prefill splits contexts that exceed `NEMO_FLASHINFER_STAGING_MIB` into bounded staged FlashInfer FA2 segments for both FP8 and NVFP4 KV and merges partial outputs by natural-log LSE; the setting is now the per-segment scratch budget. The SM75 indexer keeps `NEMO_INDEXER_PREFILL_MAX_TOKENS` as the single-tile threshold and batches queries across bounded score tiles for longer contexts. On 4 × T10, 116,972-token NVFP4 prefill rose from 2,105 to 3,392 tok/s and 46,803-token FP8 from 2,272 to 4,738 tok/s.
-- Muse INT4 segmented FlashInfer prefill splits prefixes above `MUSE_INT4_FLASHINFER_STAGING_MIB` into bounded chunks and merges float32 base-2 LSE online-softmax states; on 2 × T10 the 1 × 1M profile raised 128K/16 cold prefill from 175.3 to 1,712.1 tok/s (9.77×) while 4K/32K stayed within run-to-run noise.
-- Adds opt-in SWA next-turn KV retention for prefix-cached multi-turn requests (`docker/sm75/patches/kv_cache/swa-next-turn-retention.patch`, `VLLM_SWA_NEXT_TURN_RETENTION=1`, global launcher options `--prefix-cache-retention-interval` and `--prefix-cache-next-turn-retention`; off by default, requires prefix caching, skipped for EAGLE/MTP). Adapted from [lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet) commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7` under Apache-2.0. On Superserver T10s 6–7 with Muse-Glimmer 1.5 30B INT4 TP2, DFlash2/7, fast mode, prefix caching enabled, retention interval 17,920 and greedy decoding over three seeds, turn-2 prompt-cache reuse rose from 6,848 to 7,040 tokens on a 7,094-token prompt (uncached 246 → 54) and turn-3 reuse from 7,040 to 7,104 tokens; mean turn total was 0.615 → 0.545 s (turn 2) and 0.382 → 0.320 s (turn 3), while two cold 150-token decode cases measured 159.9 vs 160.5 tok/s. Turn-1 and decode outputs were token-identical; multi-turn greedy responses diverged after shared prefixes because cached and recomputed KV paths are not numerically identical. Adds `tests/standalone_tests/test_swa_next_turn_retention.py` and `tests/standalone_tests/launcher_prefix_cache_retention.sh`.
-- Adds the Muse-Glimmer INT4 W4A8 FP8-KV 2 × 262K TP2 profile (`profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env`; `KV_CACHE_DTYPE=fp8`, `GPU_UTIL=0.91`, `MAX_BATCHED_TOKENS=1024`, `MAX_NUM_SEQS=2`, `SKIP_MM_PROFILING=1`, DFlash2/7), adapted from [lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet) commit `7851c990` (Apache-2.0) to the repository route schema and automatic KV sizing. On T10s 10–11 with `vllm-2080ti:0.3.8-agent-muse-int4` built from the review worktree, it allocated 873,434 startup KV tokens (3.33× 262,144; launcher admission check passed) and passed text and image-card OCR/color/shape smoke checks. Matched against the shipped `dflash2-int4kv-2x650K-text-image.env` route on the same T10s and method (fast mode, DFlash2/7, FP16 draft KV, prefix caching disabled, 512/1 scheduler, synthetic ` 1 2 3 4` continuation, `tools/profile_request.py`), FP8 KV measured 2,396.41 / 195.51 tok/s at 4K/128 (three-run median), 2,474.94 / 189.76 at 32K/512 and 339.89 tok/s 2-way concurrent decode versus 2,400.60 / 178.97, 2,489.34 / 176.73 and 304.23 for INT4 group32 KV (startup 1,381,687 tokens). The FP8-KV route also passed 128K/16 cold prefill at 1,696.20 tok/s (77.27 s TTFT), whereas the 2 × 650K baseline OOM'd at that length with its shipped 0.91 utilization. All measured continuations matched and zero KV preemptions were recorded.
-- Release metadata moves to `VERSION=0.3.8` and `PROJECT_RELEASE.env` release `0.3.8`; old Muse profile filenames remain resolvable through launcher aliases.
+Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #331, #332,
+#333, #334, #336, #337, #338, #339, #340, #341, #342, #343, #345 and #347.
+
+### Runtime and kernels
+
+- Adds the model-agnostic SM75 W4/W8 × INT8 activation operator
+  (`sm75_wint8`, default `auto`). Eligible W4 layers promote automatically;
+  W8 stays on Humming unless forced. Forced generic W8 measured 2.7–3.9%
+  slower than Humming, so shipped Muse INT8 profiles keep Humming.
+- Adds FlashInfer FA2 64-row Q tiling for packed query lengths 65–128 with
+  128-dim heads and 1-byte KV. Muse FP8-KV decode improves 1.6–2.9% across
+  tested contexts, with token-identical outputs and unchanged non-target
+  shapes. A versioned header include invalidates stale host JIT caches.
+- Adds opt-in SWA next-turn KV retention for prefix-cached multi-turn requests
+  (`VLLM_SWA_NEXT_TURN_RETENTION=1`, off by default, skipped for EAGLE/MTP).
+  In a Muse INT4 2 × T10 test, turn-2 cached tokens rose 6,848 → 7,040 and
+  mean turn total time fell 0.615 → 0.545 s; multi-turn greedy outputs may
+  diverge after shared prefixes because cached and recomputed KV paths are not
+  numerically identical. See [launch guide](docs/non-interactive-launch.md#swa-next-turn-prefix-retention).
+- Adds the `INKLING_PREFIX_TILE` route key (`VLLM_INKLING_PREFIX_TILE`,
+  default `16384`) for Inkling 2 Mini full-attention prefix prefill; the
+  Launcher validates/forwards it and the Nemo override patch matches.
+- FlashInfer tile-Q and SWA retention are adapted from
+  [lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)
+  commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7` (Apache-2.0).
+
+### Muse-Glimmer 1.5 30B
+
+- Automatic KV sizing replaces fixed `KV_CACHE_MIB` budgets across NVFP4,
+  FP8, INT4 and INT8 routes. All shipped profiles support text and images
+  (text-only presets removed), with images capped at 512 tokens and
+  `SKIP_MM_PROFILING=1` on low-memory routes.
+- Tensor-parallel vision MLP sharding lowers per-GPU model loading from 12.09
+  to 10.68 GiB on 2 × T10 and 12.68 to 10.58 GiB on 4 × T10 FP8 TP4.
+- INT4 segmented FlashInfer prefill raises 128K/16 cold prefill from 175.3 to
+  1,712.1 tok/s (9.77×) on 2 × T10; shorter requests stay within noise.
+- INT8 Coder393 routes use Humming W8A8 with the SM75 epilogue-scale fix;
+  TP2 × PP2 adds a 31/21 layer split with automatic KV at 0.91 (1,512,735
+  tokens, 2 × 750K), while TP4 keeps a fixed 1,408 MiB KV budget. Both passed
+  image-card and 65,158-token retrieval checks.
+- Muse INT4 group32 decode uses SM75 MMA split-KV; inactive quantized vision
+  tower weights are skipped and the quantized DFlash2 residual is kept in
+  FP32. Details: [benchmarks](docs/muse-glimmer-benchmarks.md) ·
+  [profiles](profiles/muse15-30b/README.md).
+
+### NemoChonk
+
+- SM75 sparse MQA prefill splits long contexts into bounded staged FlashInfer
+  FA2 segments for FP8 and NVFP4 KV and merges outputs by natural-log LSE.
+  `NEMO_FLASHINFER_STAGING_MIB` is now the per-segment scratch budget;
+  `NEMO_INDEXER_PREFILL_MAX_TOKENS` remains the single-tile threshold with
+  tiled query batching. On 4 × T10, 116,972-token NVFP4 prefill rose
+  2,105 → 3,392 tok/s and 46,803-token FP8 rose 2,272 → 4,738 tok/s.
+- Fixes SM75 host-KV CUDA graph capture and output variation (#341, #342).
+  [NemoChonk profiles](profiles/nemochonk-nano/README.md)
+
+### Qwen4
+
+- Adds the experimental DSpine2 SM75 route (#331), tuned TP2 × PP2 and TP4
+  MTP/DFlash2 profiles with NVFP4 KV (#333), and a scheduler guard for
+  stripped multimodal encoder payloads (#347).
+
+### Launcher
+
+- Stops only the selected service (#336); adds a read-only CLI throughput
+  monitor and allocated-KV display (#338); selects DP before TP/PP layout
+  (#339); inherits the global Prefix Cache setting (#340); adds general
+  per-request activation steering via `vllm_xargs` (#337).
+- Adds `--prefix-cache-retention-interval` and
+  `--prefix-cache-next-turn-retention`, validates/forwards
+  `INKLING_PREFIX_TILE`, and resolves old Muse profile aliases.
+
+### Profiles
+
+- Muse automatic-KV matrix:
+  - 2 × T10 NVFP4 KV: 1 × 1M, 2 × 750K, 4 × 375K, 8 × 170K; FP8 KV: 1 × 900K.
+  - 4 × T10 NVFP4 KV: TP2 × PP2 4 × 1M, 8 × 512K; TP4 2 × 1M, 4 × 512K,
+    8 × 256K.
+  - 4 × T10 FP8 TP2 × PP2: 1 × 1M, 2 × 560K; TP4: 1 × 1M.
+  Auto-KV routes use `GPU_UTIL=0.90–0.94` as documented in
+  [Muse profiles](profiles/muse15-30b/README.md).
+- Adds Muse INT4 W4A8 FP8-KV 2 × 262K TP2
+  (`profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env`):
+  873,434 startup KV tokens; roughly +7–12% decode versus INT4 group32
+  2 × 650K, 128K/16 cold prefill at 1,696.20 tok/s, matched continuations and
+  text/image checks. Adapted from lepoulet1/VLLM-SM75-lepoulet commit
+  `7851c990bcb4c087ba85b056b4084b5dc32e12e7` (Apache-2.0).
+- All Inkling profiles default to `INKLING_PREFIX_TILE=16384`; see
+  [Inkling profiles](profiles/inkling-2-mini/README.md).
+- Release metadata moves to `VERSION=0.3.8` and `PROJECT_RELEASE.env`
+  release `0.3.8`; old Muse filenames remain resolvable through Launcher
+  aliases.
 
 ## v0.3.7-post3
 
