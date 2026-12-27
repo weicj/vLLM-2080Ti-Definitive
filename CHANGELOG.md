@@ -34,14 +34,17 @@ Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #331, #332,
 
 ### Muse-Glimmer 1.5 30B
 
+- **Muse INT4 long-context prefill speedup:** segmented FlashInfer prefill
+  splits prefixes above `MUSE_INT4_FLASHINFER_STAGING_MIB` into bounded chunks
+  and merges float32 base-2 LSE states. On 2 × T10 the 1 × 1M profile raises
+  128K/16 cold prefill from 175.3 to 1,712.1 tok/s (9.77×), and 256K/16 reaches
+  1,225.2 tok/s, while 4K/32K stay within run-to-run noise.
 - Automatic KV sizing replaces fixed `KV_CACHE_MIB` budgets across NVFP4,
   FP8, INT4 and INT8 routes. All shipped profiles support text and images
   (text-only presets removed), with images capped at 512 tokens and
   `SKIP_MM_PROFILING=1` on low-memory routes.
 - Tensor-parallel vision MLP sharding lowers per-GPU model loading from 12.09
   to 10.68 GiB on 2 × T10 and 12.68 to 10.58 GiB on 4 × T10 FP8 TP4.
-- INT4 segmented FlashInfer prefill raises 128K/16 cold prefill from 175.3 to
-  1,712.1 tok/s (9.77×) on 2 × T10; shorter requests stay within noise.
 - INT8 Coder393 routes use Humming W8A8 with the SM75 epilogue-scale fix;
   TP2 × PP2 adds a 31/21 layer split with automatic KV at 0.91 (1,512,735
   tokens, 2 × 750K), while TP4 keeps a fixed 1,408 MiB KV budget. Both passed
