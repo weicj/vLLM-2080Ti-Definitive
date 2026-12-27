@@ -46,8 +46,9 @@ and 8.
 ## 🧠 Supported Models
 
 All tables report prefill / decode tok/s. Benchmark tests use high-acceptance
-synthetic continuation; per-route runtime versions, KV layouts and full
-methods are in the linked profile guides.
+synthetic continuation, so decode figures reflect a high draft-token hit rate;
+per-route runtime versions, KV layouts and full methods are in the linked
+profile guides.
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
@@ -82,7 +83,9 @@ single-stream. The final column is N-way concurrent decode for 128 input /
 8,096 output per request at profile concurrency. Tests disable prefix caching.
 Every row uses DFlash2 (n=7, FP16 draft KV) on `vllm-2080ti:0.3.8-vllm0.34.0`
 in Launcher fast mode with decode CUDA Graphs. All profiles accept text+image;
-images are capped at 512 tokens.
+images are capped at 512 tokens. Tests use high-acceptance synthetic
+continuation, so decode figures reflect a high draft-token hit rate; real-task
+decode depends on draft acceptance.
 
 **Model cards** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [Coder393 INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8) · [Profiles & methods](profiles/muse15-30b/README.md)
 
@@ -111,8 +114,9 @@ or 32K/512 input/output counts in the headers; throughput tests use text
 prompts. Concurrent prefill counts all input tokens through the last
 first-token response; concurrent decode is aggregate throughput over the shared
 decode window. MTP/3 uses three speculative tokens with FP16 draft KV; AR rows
-are autoregressive. Tests use high-acceptance synthetic continuation;
-real-task decode depends on draft acceptance. Runtime v0.3.6.
+are autoregressive. Tests use high-acceptance synthetic continuation (high
+draft-token hit rate); real-task decode depends on draft acceptance. Runtime
+v0.3.6.
 
 **Model card** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) · [Profile & methods](profiles/nemochonk-nano/README.md)
 
@@ -150,10 +154,10 @@ input/output counts, and single-stream results use engine timings. Concurrent
 prefill divides total input tokens by the time from first dispatch until every
 request receives its first token; concurrent decode is aggregate throughput
 over the shared decode window. DCP2 rows use DFlash2 (n=7); TP2 × PP2 rows use
-MTP3 or DFlash2 as labeled. Tests use high-acceptance synthetic continuation;
-real-task decode depends on draft acceptance. Test versions: v0.3.5-post4
-(2 × 2080 Ti / T10 DCP2), v0.3.7-post3 (TP2 × PP2; FP8 DFlash2 also applies
-`docker/sm75/patches/qwen4/dflash2-pp2.patch`).
+MTP3 or DFlash2 as labeled. Tests use high-acceptance synthetic continuation
+(high draft-token hit rate); real-task decode depends on draft acceptance.
+Test versions: v0.3.5-post4 (2 × 2080 Ti / T10 DCP2), v0.3.7-post3 (TP2 × PP2;
+FP8 DFlash2 also applies `docker/sm75/patches/qwen4/dflash2-pp2.patch`).
 
 **Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Profile & methods](profiles/qwen4-35b-a3b/README.md)
 
@@ -179,8 +183,8 @@ aggregate throughput over the shared decode window. Throughput tests use text
 prompts. KV is FP16 on 4 × T10 FP8 1 × 262K/240K, TQK8V4 on 4 × T10 NVFP4, and
 FP8 elsewhere. Text+image is enabled on 2 × 2080 Ti and 4 × T10 1 × 240K
 (other rows are text-only). Tests use DFlash2 (n=7) with high-acceptance
-synthetic continuation; real-task decode depends on draft acceptance. Runtime:
-v0.2.1 (2 × 2080 Ti), v0.3.0 (4 × T10).
+synthetic continuation (high draft-token hit rate); real-task decode depends
+on draft acceptance. Runtime: v0.2.1 (2 × 2080 Ti), v0.3.0 (4 × T10).
 
 **Model cards** · [Unsloth NVFP4](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [Profile & methods](profiles/qwen38-27b/README.md)
 
@@ -199,9 +203,9 @@ v0.2.1 (2 × 2080 Ti), v0.3.0 (4 × T10).
 **Method** · Throughput is prefill / decode tok/s; concurrent decode is
 aggregate throughput over the shared decode window. The experimental
 v0.3.5-post2 route uses FP8 KV, text+image input and DFlash2 (n=7) with
-high-acceptance synthetic continuation (real-task decode depends on draft
-acceptance), with SM75 GDN and paged QSA optimizations enabled and Prefix Cache
-disabled. Throughput tests use text prompts.
+high-acceptance synthetic continuation (high draft-token hit rate; real-task
+decode depends on draft acceptance), with SM75 GDN and paged QSA optimizations
+enabled and Prefix Cache disabled. Throughput tests use text prompts.
 
 **Model cards** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [Profile & methods](profiles/qwen38-flash-next/README.md)
 
@@ -224,9 +228,10 @@ disabled. Throughput tests use text prompts.
 
 **Method** · Throughput is prefill / decode tok/s; concurrent decode is
 aggregate throughput over the shared decode window. All profiles use FP8 KV and
-DFlash2 (n=7) with high-acceptance synthetic continuation (real-task decode
-depends on draft acceptance). Runtime v0.3.0. 2 × T10 2 × 176K is text-only;
-other profiles support text+image and benchmark with one image per request.
+DFlash2 (n=7) with high-acceptance synthetic continuation (high draft-token hit
+rate; real-task decode depends on draft acceptance). Runtime v0.3.0.
+2 × T10 2 × 176K is text-only; other profiles support text+image and benchmark
+with one image per request.
 
 **Model cards** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 draft](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2) · [Profile & methods](profiles/inkling-2-mini/README.md)
 
