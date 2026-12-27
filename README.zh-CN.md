@@ -77,7 +77,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,439 / 163 | 1,716 / 166 | 503 |
 | 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,530 / 164 | 1,766 / 166 | 721 |
 
-· **运行时** · 测速使用 Launcher fast 模式和解码 CUDA Graph。NVFP4/FP8/INT4 行使用 `vllm-2080ti:0.3.8-vllm0.34.0`；INT8 行使用基于该发布镜像并应用 `docker/sm75/humming-int8-epilogue-scale.patch` 的本地构建（仓库 Dockerfile 已包含该补丁）。NVFP4 使用 Humming W4A16/W4A4，FP8 权重在 SM75 上使用 Marlin W8A16，INT4 使用 Humming W4A8 和融合 RMSNorm，INT8 使用 Humming W8A8。各档的实测版本、调度参数和数据来源见 [Muse 测速记录](docs/muse-glimmer-benchmarks.zh-CN.md)。
+· **运行时** · 测速使用 Launcher fast 模式和解码 CUDA Graph。NVFP4/FP8/INT4/INT8 行使用 `vllm-2080ti:0.3.8-vllm0.34.0`；仓库 Dockerfile 应用 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`，v0.3.8 镜像已包含修复后的 SM75 Humming INT8 epilogue。NVFP4 使用 Humming W4A16/W4A4，FP8 权重在 SM75 上使用 Marlin W8A16，INT4 使用 Humming W4A8 和融合 RMSNorm，INT8 使用 Humming W8A8。各档的实测版本、调度参数和数据来源见 [Muse 测速记录](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
 · **KV 与输入** · v0.3.8 的所有 Muse 档都支持图文输入。Muse 视觉 MLP 在 TP rank 间做张量并行分片；低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。2 × T10 在并发档位间共享 1,048,576 个原生位置，因此单路最高 1 × 1M，多路档位为 2 × 750K、4 × 375K 和 8 × 170K。图像通过 `MM_PROCESSOR_KWARGS` 限制为最多 512 token。自动 KV 分配在 TP2 × PP2 流水线上可能超过其报告的 fit（每级 0.15–0.49 GiB），8 路 profile 还需要为 CUDA Graph 捕获留出额外空间。因此所有 TP2 × PP2 自动 KV profile 使用 `GPU_UTIL=0.92`，其中 8 × 512K 使用 `0.90`，INT8 2 × 750K 使用 `0.91`；2 × T10 8 × 170K 使用 `0.93`，FP8 TP4 1 × 1M 使用 `0.92`，4 × T10 TP4 NVFP4 档使用 `0.90` 为 DFlash2 Graph 捕获留出余量，其余自动 KV 档使用 `0.94`。INT8 TP2 × PP2 使用 31/21 层分区和自动 KV 分配（`GPU_UTIL=0.91`），每级加载 10.57/10.65 GiB，KV 池 3.18 GiB；INT8 TP4 保留每卡 1,408 MiB 固定 KV 预算（`GPU_UTIL=0.94`）。INT4 的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
 
@@ -142,7 +142,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 4 x T10 16G | FP8（TP2 × PP2，DFlash2 增量档） | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
 | 4 x T10 16G | FP8（TP2 × PP2，DFlash2 增量档） | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
 
-· **测试版本** · T10 的 DCP2 档使用 v0.3.5-post4；TP2 × PP2 档使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`，fast 模式启用 SM75 QSA/GDN/PCIe tuning 但不启用运行时限定为 PP1 的 HC sequence parallelism；FP8 DFlash2 增量档还叠加了 `docker/sm75/qwen4/dflash2-pp2.patch`。双 2080 Ti 社区实测使用 v0.3.5-post4。
+· **测试版本** · T10 的 DCP2 档使用 v0.3.5-post4；TP2 × PP2 档使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`，fast 模式启用 SM75 QSA/GDN/PCIe tuning 但不启用运行时限定为 PP1 的 HC sequence parallelism；FP8 DFlash2 增量档还叠加了 `docker/sm75/patches/qwen4/dflash2-pp2.patch`。双 2080 Ti 社区实测使用 v0.3.5-post4。
 
 · **KV 与输入** · \* 标记 NVFP4 权重搭配 NVFP4 KV 的档位；NVFP4 TP2 × PP2 档的 MTP 草稿从旁边的 FP8 检查点加载，目标 KV 仍为 NVFP4。FP8 TP2 × PP2 档使用 FP8 权重和 FP8 KV；MTP 使用检查点自带的 MTP 权重，DFlash2 增量档使用 DFlash2 n=7 与 FP16 草稿 KV。其余档使用 FP8 KV，包括 NVFP4 权重的 DCP2 档。各档均开启图文，TP2 × PP2 档图像处理器限制为 50,176 像素；测速请求为纯文本。
 

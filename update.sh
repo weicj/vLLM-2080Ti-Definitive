@@ -157,12 +157,11 @@ download_archive() (
   done
   cp -a "$strip_root"/. "$ROOT"/
 
-  # The image build applies every patch in this directory. Drop patches the
-  # new release removed so they cannot be replayed on a newer upstream image.
-  for path in "$ROOT"/docker/sm75/patches/*.patch; do
-    [[ -f "$path" ]] || continue
+  # Drop patches the new release removed so they cannot be replayed on a
+  # newer upstream image.
+  while IFS= read -r -d '' path; do
     [[ -f "$strip_root/${path#"$ROOT"/}" ]] || rm -- "$path"
-  done
+  done < <(find "$ROOT/docker/sm75" -type f -name '*.patch' -print0)
 )
 
 main() {

@@ -114,7 +114,7 @@ Firworks W8A16 权重和 Meta BF16 DFlash2 草稿，支持 TP2 × PP2 与 TP4、
 - v0.3.8 的 NVFP4、FP8 KV、INT4 和 INT8 路线均为多模态（`MESSAGE_TYPE=text+image`）；NVFP4、FP8 KV、INT4 与 INT8 TP2 × PP2 使用自动 KV 分配（已移除 `KV_CACHE_MIB`），INT8 TP4 保留 1,408 MiB KV 预算。图像通过 `MM_PROCESSOR_KWARGS` 限制为最多 512 token。模型原生上下文为 1,048,576 token（`max_position_embeddings`）。
 - 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线拒绝磁盘 KV 缓存（`KV_DISK_CACHE_DIR`），因为 OffloadingConnector 的 `kv_both` 角色会膨胀多模态编码器预算并导致启动 OOM。见 [#324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
 - Muse 视觉 MLP 在 TP rank 间做张量并行分片：2 × T10 上每卡模型加载从 12.09 GiB 降到 10.68 GiB，自动 KV 容量高于 3.2 GiB；4 × T10 FP8 TP4 1 × 1M 每卡加载 10.58 GiB（原 12.68 GiB），配合 `SKIP_MM_PROFILING=1` 与 `GPU_UTIL=0.92` 可在视觉塔启用时准入 1M token。
-- v0.3.8 数据使用 `vllm-2080ti:0.3.8-vllm0.34.0` 镜像，在 Superserver 的 Tesla T10 上以 Launcher fast 模式、关闭前缀缓存、合成续写运行：三次顺序 4K/128（取中位数）、一次 32K/512，以及按 Profile 并发数执行一次满并发 128/8096。INT8 行使用该发布镜像并应用 `docker/sm75/humming-int8-epilogue-scale.patch`。4K/128 与 32K/512 为单路结果，最后一列为 N 路并发解码。所有行除特别说明外使用 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。2 × T10 单路 Profile 设置 `MAX_BATCHED_TOKENS=1024`，多路 Profile 为 512；4 × T10 Profile 为 1024，TP4 NVFP4 Profile 为 2048。启动 KV 容量来自引擎分配和并发准入检查。[测试方法与历史数据](../../docs/muse-glimmer-benchmarks.zh-CN.md)
+- v0.3.8 数据使用 `vllm-2080ti:0.3.8-vllm0.34.0` 镜像，在 Superserver 的 Tesla T10 上以 Launcher fast 模式、关闭前缀缓存、合成续写运行：三次顺序 4K/128（取中位数）、一次 32K/512，以及按 Profile 并发数执行一次满并发 128/8096。INT8 行使用由仓库 Dockerfile 构建的 v0.3.8 镜像，已包含 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`。4K/128 与 32K/512 为单路结果，最后一列为 N 路并发解码。所有行除特别说明外使用 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。2 × T10 单路 Profile 设置 `MAX_BATCHED_TOKENS=1024`，多路 Profile 为 512；4 × T10 Profile 为 1024，TP4 NVFP4 Profile 为 2048。启动 KV 容量来自引擎分配和并发准入检查。[测试方法与历史数据](../../docs/muse-glimmer-benchmarks.zh-CN.md)
 
 ### 2x16G 配置
 
@@ -132,7 +132,7 @@ Firworks W8A16 权重和 Meta BF16 DFlash2 草稿，支持 TP2 × PP2 与 TP4、
 ### 4x16G INT8 配置
 
 - Coder393-EfficientThink 权重对量化语言模型投影使用逐通道 INT8 权重和按 token 动态量化的 INT8 激活。目标检查点使用 `INT8` 目录，草稿使用 `INT8/DFlash-2`。
-- v0.3.8 镜像（vLLM 0.34.0、CUDA 13.0）配合仓库 Dockerfile 中的 Humming epilogue 补丁，通过 `QUANTIZATION=humming` 选择 Humming W8A8 引擎。SM75 补丁在将 INT32 累加器收窄为 FP16 之前，以 FP32 应用逐通道权重缩放；未打补丁的 v0.3.8 发布镜像会使 INT8 TP2 × PP2 输出崩坏。测试使用 Superserver 10–13 号 T10（TP4）和 6–9 号 T10（TP2 × PP2）、FP8 主 KV、FP16 草稿 KV、DFlash2/7 和 `FULL_DECODE_ONLY` 图捕获。TP4 保留每卡 1,408 MiB 固定 KV 预算。TP2 × PP2 使用 `GPU_UTIL=0.91`、31/21 层分区和自动 KV 分配；PP0/PP1 每卡模型加载分别为 10.57/10.65 GiB，KV 池 3.18 GiB（1,512,735 token，2.02× 750K）。31/21 分区在分区扫描中提供最高 KV 容量；`GPU_UTIL=0.91` 在 0.92 预热 OOM 后为激活显存留出余量。
+- 由仓库 Dockerfile 构建的 v0.3.8 镜像（vLLM 0.34.0、CUDA 13.0）已应用 Humming epilogue 补丁 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`，并通过 `QUANTIZATION=humming` 选择 Humming W8A8 引擎。SM75 补丁在将 INT32 累加器收窄为 FP16 之前，以 FP32 应用逐通道权重缩放；未打补丁的镜像会使 INT8 TP2 × PP2 输出崩坏。测试使用 Superserver 10–13 号 T10（TP4）和 6–9 号 T10（TP2 × PP2）、FP8 主 KV、FP16 草稿 KV、DFlash2/7 和 `FULL_DECODE_ONLY` 图捕获。TP4 保留每卡 1,408 MiB 固定 KV 预算。TP2 × PP2 使用 `GPU_UTIL=0.91`、31/21 层分区和自动 KV 分配；PP0/PP1 每卡模型加载分别为 10.57/10.65 GiB，KV 池 3.18 GiB（1,512,735 token，2.02× 750K）。31/21 分区在分区扫描中提供最高 KV 容量；`GPU_UTIL=0.91` 在 0.92 预热 OOM 后为激活显存留出余量。
 - 吞吐取每个长度预热后三次合成续写的中位数，关闭前缀缓存。每个实测请求均匹配预期 token 序列；输入、输出长度均为每路值，吞吐为合计 tok/s。并发解码使用完整共享解码窗口；上下文上限来自启动 KV 分配与准入。[测速辅助脚本](../../tools/profile_request.py)
 - 两档均通过图像卡片 OCR/颜色/形状检查；65,158-token 自然填充检索在 TP4 单路和 TP2 × PP2 双路并发下均通过，吞吐与探测运行的服务日志均无 KV 抢占记录。检索请求走 `/v1/chat/completions`，设置 `reasoning_effort=low` 和 `include_reasoning=false`，并要求最终回答字段包含指定密钥。
 
@@ -148,7 +148,7 @@ hf download nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink \
 
 ## 启动
 
-NVFP4、FP8 和 INT8 路线先运行 `./build.sh`；INT4 配置使用同一构建，并需匹配的 INT4 权重与草稿。INT8 档需要 `docker/sm75/Dockerfile` 应用的 Humming epilogue 补丁；v0.3.8 发布镜像早于该修复，因此部署 INT8 前请重新构建镜像，或在现有镜像上应用 `docker/sm75/humming-int8-epilogue-scale.patch`。
+NVFP4、FP8 和 INT8 路线先运行 `./build.sh`；INT4 配置使用同一构建，并需匹配的 INT4 权重与草稿。v0.3.8 镜像通过 `docker/sm75/Dockerfile` 应用 Humming epilogue 补丁（`docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`），默认构建已包含 INT8 修复。
 
 2 × T10 多模态 NVFP4 1 × 1M：
 

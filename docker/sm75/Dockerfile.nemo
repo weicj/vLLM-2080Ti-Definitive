@@ -26,8 +26,8 @@ RUN set -eux; \
     python3 -c 'from vllm_sm75_flashqla import _validate_extension; import flash_qla_legacy_gdn; _validate_extension(flash_qla_legacy_gdn)'; \
     rm -rf /tmp/flashqla-sm75
 
-RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
-    --mount=type=bind,source=docker/sm75/nemo/nightly,target=/nightly \
+RUN --mount=type=bind,source=docker/sm75/patches/shared,target=/vllm-sm75-patches \
+    --mount=type=bind,source=docker/sm75/patches/nemo/nightly,target=/nightly \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     for file in /vllm-sm75-patches/*.patch; do \
@@ -55,8 +55,8 @@ LABEL io.github.weicj.vllm.inkling-source="https://github.com/vllm-project/vllm/
       io.github.weicj.vllm.inkling-sm75-source="https://github.com/lvb-s/vllm-inkling-sm75/tree/811e9b7f40fd9c6990a6b7ed2a1016ef050f0c36"
 
 RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
-    --mount=type=bind,source=docker/sm75/nemo/nightly,target=/inkling-patches \
-    --mount=type=bind,source=docker/sm75/nemo/nightly/humming-nvfp4-gemm2.patch,target=/humming-nvfp4-gemm2.patch \
+    --mount=type=bind,source=docker/sm75/patches/nemo/nightly,target=/inkling-patches \
+    --mount=type=bind,source=docker/sm75/patches/nemo/nightly/humming-nvfp4-gemm2.patch,target=/humming-nvfp4-gemm2.patch \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     authors=/usr/share/doc/vllm-sm75; \
@@ -84,10 +84,11 @@ LABEL io.github.weicj.vllm.nemo-source="https://github.com/vllm-project/vllm/tre
       io.github.weicj.vllm.nemo-upstream-pr="https://github.com/vllm-project/vllm/pull/75326"
 
 RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
-    --mount=type=bind,source=docker/sm75/nemo,target=/nemo \
-    --mount=type=bind,source=docker/sm75/qwen4/qsa_nvfp4.py,target=/sm75_nvfp4.py \
-    --mount=type=bind,source=docker/sm75/qwen-flash/kv_spill.py,target=/kv_spill.py \
-    --mount=type=bind,source=docker/sm75/nemo/nightly,target=/nightly \
+    --mount=type=bind,source=docker/sm75/patches/nemo,target=/nemo-patches \
+    --mount=type=bind,source=docker/sm75/runtime/nemo,target=/nemo-runtime \
+    --mount=type=bind,source=docker/sm75/runtime/qwen4/qsa_nvfp4.py,target=/sm75_nvfp4.py \
+    --mount=type=bind,source=docker/sm75/runtime/qwen-flash/kv_spill.py,target=/kv_spill.py \
+    --mount=type=bind,source=docker/sm75/patches/nemo/nightly,target=/nightly \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     src=vllm-57966bc23dac7b3d50472cafc3ef7a5cd503ce71; \
@@ -95,18 +96,18 @@ RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
         "$src/vllm/models/mistral/mistral_large5" \
         "$src/vllm/models/mistral/common/layer_pattern.py"; \
     for name in upstream sm75 mtp host-kv prefill fp8 pipeline nvfp4 vision draft-head humming-overlap; do \
-        file="/nemo/$name.patch"; \
+        file="/nemo-patches/$name.patch"; \
         [ -f "/nightly/$name.patch" ] && file="/nightly/$name.patch"; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done; \
-    install -m 0644 /nemo/sm75_prefill.py "$site/vllm/models/mistral/mistral_large5/nvidia/"; \
-    install -m 0644 /nemo/sm75_indexer.py "$site/vllm/models/mistral/mistral_large5/nvidia/"; \
+    install -m 0644 /nemo-runtime/sm75_prefill.py "$site/vllm/models/mistral/mistral_large5/nvidia/"; \
+    install -m 0644 /nemo-runtime/sm75_indexer.py "$site/vllm/models/mistral/mistral_large5/nvidia/"; \
     install -m 0644 /sm75_nvfp4.py "$site/vllm/models/mistral/mistral_large5/nvidia/sm75_nvfp4.py"; \
-    install -m 0644 /nemo/nemo_kv_spill.py "$site/vllm/v1/worker/"; \
+    install -m 0644 /nemo-runtime/nemo_kv_spill.py "$site/vllm/v1/worker/"; \
     install -m 0644 /kv_spill.py "$site/vllm/v1/worker/gguf_kv_spill.py"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo/host-only.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo/humming-stream-k-order.patch; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo/humming-indexed-stream-k.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo-patches/host-only.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo-patches/humming-stream-k-order.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /nemo-patches/humming-indexed-stream-k.patch; \
     tar -xOf /nemo-sources/vllm.tar.gz "$src/LICENSE" > /usr/share/doc/vllm-sm75/nemo-upstream-LICENSE; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /nemo-sources/*.whl; \
     python3 -m compileall -q "$site/vllm/models/mistral/mistral_large5" "$site/vllm/v1/worker/nemo_kv_spill.py"
@@ -115,7 +116,7 @@ FROM nemo-runtime AS nemochonk-runtime
 LABEL io.github.weicj.vllm.activation-steering="per-request residual steering"
 
 # General per-request activation steering for NemoChonk wide-residual models.
-RUN --mount=type=bind,source=docker/sm75/steering,target=/steering \
+RUN --mount=type=bind,source=docker/sm75/patches/steering,target=/steering \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \

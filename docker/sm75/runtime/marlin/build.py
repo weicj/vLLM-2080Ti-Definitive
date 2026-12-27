@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import os
 import runpy
 import subprocess
 import sys
@@ -9,9 +10,12 @@ from torch.utils.cpp_extension import load
 source, build, destination = (Path(arg).resolve() for arg in sys.argv[1:])
 csrc = source / "csrc"
 moe = csrc / "moe" / "marlin_moe_wna16"
+patch_path = Path(
+    os.environ.get("MARLIN_EPILOGUE_PATCH", Path(__file__).with_name("epilogue.patch"))
+)
 subprocess.run(
     ["patch", "--directory", str(source), "-p1", "--batch", "--fuzz=0",
-     "-i", str(Path(__file__).with_name("epilogue.patch"))],
+     "-i", str(patch_path)],
     check=True,
 )
 
