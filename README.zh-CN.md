@@ -522,6 +522,7 @@ TurboQuant、Marlin、CUTLASS、Triton 及相关 vLLM kernel。
 Inkling 2 Mini 移植[上游实现](https://github.com/vllm-project/vllm/pull/69028)，
 并采用 [lvb-s 的 SM75 适配](https://github.com/lvb-s/vllm-inkling-sm75)。
 
-SWA 下一轮 KV 保留移植自
+SWA 下一轮 KV 保留、FlashInfer 64 行 Q tile 补丁以及可选的 DFlash 精确
+`seq_lens` 预取移植自
 [lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)，
 遵循 Apache-2.0 许可证（commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`）。

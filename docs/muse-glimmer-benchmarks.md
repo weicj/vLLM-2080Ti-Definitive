@@ -238,6 +238,36 @@ The 2 × 360K retest ran the images one at a time on the same GPUs. Each sample 
 | 1 × 900K | 1,156.87 / 146.98 → 1,342.50 / 141.79 | 1,096.49 / 94.25 → 1,274.84 / 91.56 |
 | 2 × 360K | 989.69 / 241.87 → 1,166.51 / 237.53 | 947.94 / 138.23 → 1,103.17 / 137.87 |
 
+<a id="dflash-prep-seq-lens"></a>
+
+### DFlash exact seq_lens prefetch (opt-in)
+
+The v0.3.8 image includes an opt-in FlashInfer metadata prefetch adapted from [lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet) commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7` (`docker/sm75/lepoulet/02-preparation-avancee.patch`, Apache-2.0). `VLLM_DFLASH_PREP_SEQ_LENS=0|1|2` defaults to `0` (off). Mode `1` reuses exact `seq_lens` copied to the host on a side stream after the previous decode step; mode `2` also verifies every reused value against the original synchronous read and raises on a mismatch. New, finished or preempted requests, prefill batches, pipeline/data parallelism, PCP and adaptive verification keep the original synchronous path. Enable it with `--set VLLM_DFLASH_PREP_SEQ_LENS=1` (use `2` for verification); the variable is registered in `vllm.envs`.
+
+Controlled A/B on 2 × T10 GPUs 8–9 with the 2 × 16G TP2 `dflash2-int4kv-1x1M-text-image.env` profile (`Muse-Glimmer-1.5-30B-INT4` and `-assistant`, DFlash2/7, FP16 draft KV, decode CUDA Graphs, prefix caching disabled). The baseline is the clean v0.3.8 image at `339292ec1e`; the candidate is the same image plus the patch. Requests use `/v1/completions` with greedy decoding, `ignore_eos`, a fixed prompt from repeated pangram text tokenized through `/tokenize`, one 512-token warm-up request, and medians of three runs at 4K/128 and two runs at 32K/512. Absolute decode here is lower than in the profile table above because prompt content changes draft acceptance; all paths were measured in the same session on the same GPU pair.
+
+| Path | 4K/128 prefill / decode tok/s | Decode | 32K/512 prefill / decode tok/s | Decode | Token parity |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Baseline (`VLLM_DFLASH_PREP_SEQ_LENS=0`) | 2,847.5 / 175.47 | — | 2,505.4 / 169.83 | — | reference |
+| Exact prefetch (`=1`) | 2,861.1 / 211.45 | +20.5% | 2,524.7 / 212.43 | +25.1% | 12/12 exact |
+| 3D split-KV attention, 32 segments (evaluated, not integrated) | 2,836.5 / 183.85 | +4.8% | 2,503.2 / 181.53 | +6.9% | 2/12 mismatches |
+| Exact prefetch (`=1`) + 3D split-KV, 32 segments | 2,833.1 / 211.58 | +20.6% | 2,501.1 / 212.05 | +24.9% | 2/12 mismatches |
+
+The token-level parity run covered 12 completion cases plus abort handling: a 5,861-token cold prompt, three cached repeats plus a 7,200-token cached prompt, 797-token cold and cached story prompts, a two-turn 5,467-token chat, short and streaming replies, and a post-abort request. Both modes 1 and 2 matched baseline prompt and completion token IDs in all 12 cases; mode 2 logged `DFlash exact seq_lens prefetch verified` with identical output. The fork's `03-attn-dflash-segments.patch` replaces non-causal Triton attention with a 3D split-KV kernel whose FP16 maximum difference from the 2D kernel is 4.88e-4. It changes greedy output: on multi-turn chats the first difference is token 36 of turn 1 and token 28 of turn 2, and 16 segments also changes token 129 of the 5,861-token cold prompt and fails abort handling. Because it adds no throughput over exact prefetch and fails token parity, it is not included in the image.
+
+Mode 2 also verified requests with activation steering enabled (`vllm_xargs`) and a two-stream concurrency run on the validated 2 × 650K profile; sequential, concurrent and sequential-after responses matched the clean baseline token-for-token, and repeated steering requests with the same vector were deterministic across cache states. The helper's standalone CPU check is [`tests/standalone_tests/test_dflash_prep_seq_lens.py`](../tests/standalone_tests/test_dflash_prep_seq_lens.py); it covers mode 1 reuse, mode 2 mismatch rejection, pointer/shape fallback and invalid environment values.
+
+With prefix caching enabled, the clean baseline image itself returned different greedy continuations for the same prompt when cold versus cached (5,861-token prompt first difference at token 33; 797-token story prompt at token 4; repeated cache hits were deterministic). Patch 02 preserved the baseline result for each cache state; it neither introduces nor removes this pre-existing sensitivity. Cached-prompt medians with prefix caching enabled (2 cached runs each, 4,032/4,096 and 32,704/32,768 tokens reused) were:
+
+| Path | 4K/128 cached TTFT / decode tok/s | 32K/512 cached TTFT / decode tok/s |
+| --- | ---: | ---: |
+| Baseline (`=0`) | 0.157 s / 181.93 | 0.464 s / 181.09 |
+| Exact prefetch (`=1`) | 0.156 s / 213.66 | 0.457 s / 212.18 |
+| 3D split-KV, 32 segments | 0.154 s / 190.64 | 0.461 s / 190.30 |
+| Exact prefetch (`=1`) + 3D split-KV, 32 segments | 0.148 s / 216.18 | 0.450 s / 215.62 |
+
+The rejected 3D-attention patch is kept only as an external evidence artifact, not in the tree.
+
 ## 4xT10 · NVFP4
 
 The TP4 profiles support text and image inputs, NVFP4 KV, DFlash2/7, FP16 draft KV and decode CUDA Graphs.

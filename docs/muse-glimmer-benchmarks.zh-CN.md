@@ -222,6 +222,36 @@ v0.3.8 分段路径在 2×T10 TP2 的 1 × 1M INT4 profile（DFlash2/7、32 MiB 
 | 1 × 900K | 1,156.87 / 146.98 → 1,342.50 / 141.79 | 1,096.49 / 94.25 → 1,274.84 / 91.56 |
 | 2 × 360K | 989.69 / 241.87 → 1,166.51 / 237.53 | 947.94 / 138.23 → 1,103.17 / 137.87 |
 
+<a id="dflash-prep-seq-lens"></a>
+
+### DFlash 精确 seq_lens 预取（可选）
+
+v0.3.8 镜像包含一个可选的 FlashInfer metadata 预取补丁，改编自 [lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet) 提交 `7851c990bcb4c087ba85b056b4084b5dc32e12e7`（`docker/sm75/lepoulet/02-preparation-avancee.patch`，Apache-2.0）。`VLLM_DFLASH_PREP_SEQ_LENS=0|1|2` 默认 `0`（关闭）。模式 `1` 复用上一步 decode 后在侧流中拷回主机的精确 `seq_lens`；模式 `2` 还会在每次复用时与原同步读取比对，不一致时抛错。新请求、结束或抢占的请求、prefill 批次、流水/数据并行、PCP 与自适应验证仍走原来的同步路径。通过 `--set VLLM_DFLASH_PREP_SEQ_LENS=1` 启用（验证用 `2`）；该变量已注册到 `vllm.envs`。
+
+在 2 × T10 的 8–9 号卡、2 × 16G TP2 `dflash2-int4kv-1x1M-text-image.env` profile（`Muse-Glimmer-1.5-30B-INT4` 与 `-assistant`、DFlash2/7、FP16 草稿 KV、decode CUDA Graph、关闭前缀缓存）上做同条件 A/B。baseline 为 `339292ec1e` 的干净 v0.3.8 镜像，候选为同镜像加补丁。请求使用 `/v1/completions`、贪心解码、`ignore_eos`，prompt 为重复英文绕口令文本经 `/tokenize` 得到的固定 token，先跑一次 512-token 预热，4K/128 取三次、32K/512 取两次的中位数。由于 prompt 内容影响草稿接受率，这里的绝对 decode 低于上方 Profile 表；所有路径在同一轮、同一对 GPU 上测量。
+
+| 路径 | 4K/128 prefill / decode tok/s | Decode | 32K/512 prefill / decode tok/s | Decode | Token 一致性 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Baseline（`VLLM_DFLASH_PREP_SEQ_LENS=0`） | 2,847.5 / 175.47 | — | 2,505.4 / 169.83 | — | 参考 |
+| 精确预取（`=1`） | 2,861.1 / 211.45 | +20.5% | 2,524.7 / 212.43 | +25.1% | 12/12 一致 |
+| 3D split-KV attention，32 段（已评估，未集成） | 2,836.5 / 183.85 | +4.8% | 2,503.2 / 181.53 | +6.9% | 2/12 不一致 |
+| 精确预取（`=1`）+ 3D split-KV，32 段 | 2,833.1 / 211.58 | +20.6% | 2,501.1 / 212.05 | +24.9% | 2/12 不一致 |
+
+Token 级一致性测试覆盖 12 个补全用例及 abort 处理：5,861-token 冷启动 prompt、三次缓存重复加一次 7,200-token 缓存 prompt、797-token 冷/缓存故事 prompt、5,467-token 两轮对话、短回复与流式回复、abort 后请求。模式 1 与模式 2 在 12 个用例里的 prompt 与 completion token ID 均与 baseline 完全一致；模式 2 日志出现 `DFlash exact seq_lens prefetch verified` 且输出不变。fork 的 `03-attn-dflash-segments.patch` 将非因果 Triton attention 换成 3D split-KV 内核，与 2D 内核的 FP16 最大差值为 4.88e-4，但会改变贪心输出：多轮对话第 1 轮在 token 36、第 2 轮在 token 28 首次分叉；16 段配置还会在 5,861-token 冷启动 prompt 的 token 129 分叉并导致 abort 处理失败。由于相对精确预取没有额外吞吐收益且未通过 token 一致性，该补丁未进入镜像。
+
+模式 2 也在启用 activation steering（`vllm_xargs`）的请求和已验证的 2 × 650K profile 双路并发测试中完成校验；顺序、并发与并发后的响应均与干净 baseline 逐 token 一致，同一向量的重复 steering 请求在缓存状态下保持确定。辅助函数的 CPU 独立测试见 [`tests/standalone_tests/test_dflash_prep_seq_lens.py`](../tests/standalone_tests/test_dflash_prep_seq_lens.py)，覆盖模式 1 复用、模式 2 不一致报错、指针/形状回退与非法环境变量值。
+
+开启前缀缓存后，干净 baseline 镜像自身对同一 prompt 在冷启动与缓存命中时就会给出不同的贪心续写（5,861-token prompt 在 token 33 首次不同，797-token 故事 prompt 在 token 4 首次不同；缓存重复之间是确定的）。补丁 02 在每个缓存状态下保持与 baseline 相同的结果，既不引入也不消除这一既有敏感性。开启前缀缓存后的缓存 prompt 中位数（各取两次缓存运行，分别复用 4,032/4,096 与 32,704/32,768 tokens）如下：
+
+| 路径 | 4K/128 缓存 TTFT / decode tok/s | 32K/512 缓存 TTFT / decode tok/s |
+| --- | ---: | ---: |
+| Baseline（`=0`） | 0.157 s / 181.93 | 0.464 s / 181.09 |
+| 精确预取（`=1`） | 0.156 s / 213.66 | 0.457 s / 212.18 |
+| 3D split-KV，32 段 | 0.154 s / 190.64 | 0.461 s / 190.30 |
+| 精确预取（`=1`）+ 3D split-KV，32 段 | 0.148 s / 216.18 | 0.450 s / 215.62 |
+
+被拒绝的 3D attention 补丁仅作为外部证据产物保留，不进入代码树。
+
 ## 4xT10 · NVFP4
 
 TP4 两档均支持图文输入、NVFP4 KV、DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。

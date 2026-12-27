@@ -1,0 +1,234 @@
+--- a/vllm/v1/attention/backends/flashinfer.py
++++ b/vllm/v1/attention/backends/flashinfer.py
+@@ -110,6 +110,49 @@
+ 
+ logger = init_logger(__name__)
+ 
++# DFlash exact seq_lens prefetch for FlashInfer metadata.
++# Adapted from lepoulet1/VLLM-SM75-lepoulet 7851c990bcb4c087ba85b056b4084b5dc32e12e7
++# (docker/sm75/lepoulet/02-preparation-avancee.patch, Apache-2.0).
++# Modes: 0 = off (default), 1 = reuse exact prefetched lengths,
++# 2 = reuse and verify them against the original GPU read every time.
++DFLASH_PREP_SEQ_LENS = int(envs.VLLM_DFLASH_PREP_SEQ_LENS)
++if DFLASH_PREP_SEQ_LENS not in (0, 1, 2):
++    raise ValueError("VLLM_DFLASH_PREP_SEQ_LENS must be 0, 1, or 2")
++_DFLASH_SEQ_LENS = None
++
++
++def clear_dflash_seq_lens() -> None:
++    global _DFLASH_SEQ_LENS
++    _DFLASH_SEQ_LENS = None
++
++
++def set_dflash_seq_lens(seq_lens_ptr: int, values: torch.Tensor) -> None:
++    global _DFLASH_SEQ_LENS
++    if DFLASH_PREP_SEQ_LENS:
++        _DFLASH_SEQ_LENS = (seq_lens_ptr, values)
++
++
++def _dflash_seq_lens(seq_lens: torch.Tensor) -> torch.Tensor:
++    cached = _DFLASH_SEQ_LENS
++    if (
++        cached is None
++        or not DFLASH_PREP_SEQ_LENS
++        or cached[0] != seq_lens.data_ptr()
++        or cached[1].shape[0] < seq_lens.shape[0]
++    ):
++        return seq_lens.cpu()
++    values = cached[1][: seq_lens.shape[0]]
++    if DFLASH_PREP_SEQ_LENS == 2:
++        actual = seq_lens.cpu()
++        if not torch.equal(actual, values.to(actual.dtype)):
++            raise RuntimeError(
++                "VLLM_DFLASH_PREP_SEQ_LENS verify failed: "
++                f"prefetched={values.tolist()} actual={actual.tolist()}"
++            )
++        logger.info_once("DFlash exact seq_lens prefetch verified")
++    logger.info_once("DFlash exact seq_lens prefetch active")
++    return values.to(seq_lens.dtype)
++
+ trtllm_workspace_buffer = None
+ 
+ 
+@@ -1702,7 +1745,7 @@
+                 seq_lens_cpu = common_attn_metadata.seq_lens_cpu_upper_bound
+             else:
+                 with gpu_sync_allowed():
+-                    seq_lens_cpu = common_attn_metadata.seq_lens.cpu()
++                    seq_lens_cpu = _dflash_seq_lens(common_attn_metadata.seq_lens)
+         else:
+             seq_lens_cpu = None
+ 
+--- a/vllm/envs.py
++++ b/vllm/envs.py
+@@ -200,7 +200,8 @@
+     VLLM_MUSE_NVFP4_FLASHINFER: bool = False
+     VLLM_ACTIVATION_STEERING_VECTORS: str = ""
+     VLLM_ACTIVATION_STEERING_CAPTURE: str = ""
++    VLLM_DFLASH_PREP_SEQ_LENS: int = 0
+     VLLM_SWA_NEXT_TURN_RETENTION: bool = False
+     VLLM_HUMMING_USE_F16_ACCUM: bool = False
+     VLLM_HUMMING_MOE_GEMM_TYPE: Literal["indexed", "grouped", "auto"] | None = None
+     VLLM_B12X_MOE_FP4_FORCE_A16: bool = False
+@@ -1668,10 +1669,15 @@
+     "VLLM_ACTIVATION_STEERING_CAPTURE": lambda: os.environ.get(
+         "VLLM_ACTIVATION_STEERING_CAPTURE", ""
+     ),
++    # DFlash exact seq_lens prefetch for FlashInfer metadata:
++    # 0 = off (default), 1 = reuse prefetched lengths, 2 = verify every use.
++    "VLLM_DFLASH_PREP_SEQ_LENS": lambda: int(
++        os.environ.get("VLLM_DFLASH_PREP_SEQ_LENS", "0") or 0
++    ),
+     # Keep sliding-window KV tails and retained checkpoints usable by the next
+     # turn of a conversation when the request releases its blocks.
+     "VLLM_SWA_NEXT_TURN_RETENTION": lambda: maybe_convert_bool(
+         os.environ.get("VLLM_SWA_NEXT_TURN_RETENTION", "0")
+     ),
+     # Whether to use fp16 accumulator mma
+     "VLLM_HUMMING_USE_F16_ACCUM": lambda: maybe_convert_bool(
+         os.environ.get("VLLM_HUMMING_USE_F16_ACCUM", "0")
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -247,6 +247,19 @@
+         self.is_encoder_decoder = self.model_config.is_encoder_decoder
+ 
+         self.output_copy_stream = new_d2h_stream(self.device)
++        # DFlash exact seq_lens prefetch for FlashInfer (optional, default off).
++        # Adapted from lepoulet1/VLLM-SM75-lepoulet 7851c990bcb4c087ba85b056b4084b5dc32e12e7
++        # (docker/sm75/lepoulet/02-preparation-avancee.patch, Apache-2.0).
++        from vllm.v1.attention.backends import flashinfer as _dflash_fi
++
++        self._dflash_fi = _dflash_fi
++        self._dflash_prefetch_mode = _dflash_fi.DFLASH_PREP_SEQ_LENS
++        self._dflash_stream = (
++            new_d2h_stream(self.device) if self._dflash_prefetch_mode else None
++        )
++        self._dflash_buffers: list[torch.Tensor] = []
++        self._dflash_round = 0
++        self._dflash_read = None
+         if current_platform.is_confidential_compute():
+             install_conf_compute_copy_patches()
+ 
+@@ -1271,6 +1284,9 @@
+         preempted_req_ids = scheduler_output.preempted_req_ids
+         if preempted_req_ids:
+             finished_req_ids = finished_req_ids.union(preempted_req_ids)
++        if finished_req_ids:
++            self._dflash_fi.clear_dflash_seq_lens()
++            self._dflash_read = None
+         # Sorted so every TP rank frees request slots in the same order.
+         # Features like batch-sharded sampling derive rank request ownership
+         # from the slot index.
+@@ -1282,6 +1298,37 @@
+             for mm_hash in scheduler_output.free_encoder_mm_hashes:
+                 self.encoder_cache.free_encoder_cache(mm_hash)
+ 
++    def _dflash_prefetch_seq_lens(self) -> None:
++        """Copy exact num_computed_tokens to the host on a side stream.
++
++        The copy runs after postprocessing and overlaps with draft proposal so
++        the next prepare_inputs step can hand exact seq_lens to FlashInfer
++        without a synchronous D2H read on the main stream.
++        """
++        self._dflash_fi.clear_dflash_seq_lens()
++        if (
++            self._dflash_stream is None
++            or not self.is_last_pp_rank
++            or self.use_pp
++            or self.pcp_manager is not None
++            or self.adaptive_verification is not None
++            or self.dp_size != 1
++        ):
++            return
++        source = self.req_states.num_computed_tokens.gpu
++        if not self._dflash_buffers:
++            self._dflash_buffers = [
++                torch.empty(source.shape, dtype=source.dtype, pin_memory=True)
++                for _ in range(3)
++            ]
++        self._dflash_round = (self._dflash_round + 1) % len(self._dflash_buffers)
++        buffer = self._dflash_buffers[self._dflash_round]
++        ready = self.main_stream.record_event()
++        self._dflash_stream.wait_event(ready)
++        with torch.cuda.stream(self._dflash_stream):
++            buffer.copy_(source, non_blocking=True)
++        self._dflash_read = (buffer, self._dflash_stream.record_event())
++
+     def update_pp_decode_requests(self):
+         # For non-last PP ranks, update decode requests with sampler output from
+         # the prior step in which they were scheduled (pp_size steps ago).
+@@ -1641,6 +1688,37 @@
+         )
+         seq_lens_cpu_upper_bound = torch.from_numpy(seq_lens_cpu_upper_bound_np)
+ 
++        # Reuse the exact num_computed_tokens prefetched after the previous step
++        # when the batch layout is unchanged. New/finished/preempted requests,
++        # prefill batches, adaptive verification, PCP, PP and DP fall back to
++        # the original synchronous read in FlashInfer.
++        self._dflash_fi.clear_dflash_seq_lens()
++        lecture, self._dflash_read = self._dflash_read, None
++        if (
++            self._dflash_prefetch_mode
++            and lecture is not None
++            and not scheduler_output.scheduled_new_reqs
++            and not scheduler_output.finished_req_ids
++            and not getattr(scheduler_output, "preempted_req_ids", None)
++            and not batch_req_state.has_prefill
++            and self.adaptive_verification is None
++            and self.pcp_manager is None
++            and not self.use_pp
++            and self.dp_size == 1
++            and self.is_last_pp_rank
++        ):
++            lecture[1].synchronize()
++            exact_np = np.zeros(num_reqs_padded, dtype=np.int32)
++            np.add(
++                lecture[0].numpy()[idx_mapping_np],
++                num_scheduled_tokens_upper_bound,
++                out=exact_np[:num_reqs],
++                casting="unsafe",
++            )
++            self._dflash_fi.set_dflash_seq_lens(
++                seq_lens.data_ptr(), torch.from_numpy(exact_np)
++            )
++
+         prompt_lens = None
+         if self.model_config.rswa_window is not None:
+             # prompt_lens is only used in R-SWA case.
+@@ -1864,6 +1942,9 @@
+         valid_dummy_state_slots: bool = False,
+         randomize_inputs: bool = False,
+     ) -> ModelRunnerOutput | IntermediateTensors | None:
++        if dummy_run:
++            self._dflash_fi.clear_dflash_seq_lens()
++            self._dflash_read = None
+         if not dummy_run:
+             self.draft_tokens_handler.begin_step(scheduler_output)
+             # Update the request states.
+@@ -1884,6 +1965,8 @@
+                 )
+             if scheduler_output.total_num_scheduled_tokens == 0:
+                 # No need to run the model.
++                self._dflash_fi.clear_dflash_seq_lens()
++                self._dflash_read = None
+                 empty_output = self.kv_connector.no_forward(scheduler_output)
+                 return self._merge_ec_connector_no_forward(
+                     scheduler_output, empty_output
+@@ -1941,6 +2024,8 @@
+ 
+         if batch_desc.num_tokens == 0:
+             # All DP ranks have zero tokens to run.
++            self._dflash_fi.clear_dflash_seq_lens()
++            self._dflash_read = None
+             empty_output = self.kv_connector.no_forward(scheduler_output)
+             return self._merge_ec_connector_no_forward(scheduler_output, empty_output)
+ 
+@@ -2403,6 +2488,8 @@
+             num_rejected,
+             input_batch.query_start_loc,
+         )
++        if self.speculator is not None:
++            self._dflash_prefetch_seq_lens()
+ 
+         if self.speculator is not None:
+             assert self.sampler is not None

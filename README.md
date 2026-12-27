@@ -550,6 +550,7 @@ Inkling 2 Mini support backports the
 [upstream implementation](https://github.com/vllm-project/vllm/pull/69028) and
 uses the [lvb-s SM75 port](https://github.com/lvb-s/vllm-inkling-sm75).
 
-SWA next-turn KV retention is adapted from
+SWA next-turn KV retention, the FlashInfer 64-row Q tile patch and the opt-in
+DFlash exact `seq_lens` prefetch are adapted from
 [lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)
 under Apache-2.0 (commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`).

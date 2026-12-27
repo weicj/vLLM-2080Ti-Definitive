@@ -47,6 +47,8 @@ W4A8 language projections with dynamic per-token INT8 activations, INT4 group32 
 
 With prefix caching enabled and the opt-in SWA next-turn retention (global launcher settings `--prefix-cache-retention-interval 17920 --prefix-cache-next-turn-retention 1`), the 1x1M route retained 7,040 of 7,094 turn-2 prompt tokens and 7,104 of 7,137–7,138 turn-3 prompt tokens in a 2xT10 greedy multi-turn test, reducing uncached turn-2 tokens from 246 to 54; see the [launch guide](../../docs/non-interactive-launch.md#swa-next-turn-prefix-retention). The option is off by default.
 
+DFlash routes also accept the opt-in `VLLM_DFLASH_PREP_SEQ_LENS` flag (`0` off by default, `1` reuse exact prefetched `seq_lens`, `2` verify every reuse). On the 2 × T10 INT4 route, mode 1 matched baseline token IDs in all 12 parity cases and raised decode by 20.5% at 4K/128 and 25.1% at 32K/512 in a fixed-token A/B without a prefill regression; enable it with `--set VLLM_DFLASH_PREP_SEQ_LENS=1`. Method, cached-prompt behavior and the rejected 3D-attention variant are documented in [DFlash exact seq_lens prefetch](../../docs/muse-glimmer-benchmarks.md#dflash-prep-seq-lens).
+
 ## nvfp4_w4a16
 
 Weights [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
