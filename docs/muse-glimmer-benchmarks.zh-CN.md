@@ -186,7 +186,7 @@ INT4 语言投影在 prefill 和 decode 都使用 Humming W4A8，激活按 token
 | [dflash2-int4kv-1x900K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,349 / 158 | 1,267 / 98 |
 | [dflash2-int4kv-2x360K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,163 / 267 | 1,101 / 148 |
 
-v0.3.8 分段路径在 2×T10 TP2 的 1 × 1M INT4 profile（DFlash2/7、32 MiB 暂存、关闭前缀缓存、合成 ` 1 2 3 4` 续写，TTFT 为请求发出到首 token）上测得 4K/128 prefill 2,358 → 2,398 tok/s（+1.7%，在轮次波动范围内）、32K/512 2,456 → 2,441 tok/s（-0.6%，在波动范围内）。128K/16 档从 175.3 tok/s（baseline 单次，747.80 s TTFT）提升到 1,712.1 tok/s（三次中位数，76.56 s TTFT，9.77×）；256K/16 档新路径测得 1,225.2 tok/s（213.97 s 中位数 TTFT）。baseline 在 128K 已需 12.5 分钟且 64K 以上走二次方 Triton 回退，故未实测 256K baseline。
+v0.3.8 分段路径在 2×T10 TP2 的 1 × 1M INT4 profile（DFlash2/7、32 MiB 暂存、关闭前缀缓存、合成 ` 1 2 3 4` 续写）上测得 4K/128 prefill 2,358 → 2,398 tok/s（+1.7%，在轮次波动范围内）、32K/512 2,456 → 2,441 tok/s（-0.6%，在波动范围内）。128K/16 档从 175.3 tok/s（baseline 单次）提升到 1,712.1 tok/s（三次中位数，9.77×）；256K/16 档新路径测得 1,225.2 tok/s。baseline 在 128K 时仅 175.3 tok/s，原因是 64K 以上走二次方 Triton 回退，故未实测 256K baseline。
 
 每档用同一对 T10 对照 W4A16 和 W4A8，使用同一套 `meta-models/Muse-Glimmer-1.5-30B-INT4` 权重与 `meta-models/Muse-Glimmer-1.5-30B-INT4-assistant` 草稿（DFlash2/7）、INT4/FP16 混合目标 KV、1,024-token 批预算、512-token 并发 prefill 上限和 1 步预填充间隔。900K 档用 8、9 号卡，双路 360K 档用 12、13 号卡。两档均通过原先的图像检查，所有测速轮次均通过逐 token 续写校验。上下文上限依照启动并发准入和分配的 KV 池，吞吐按表中输入长度实测。
 
