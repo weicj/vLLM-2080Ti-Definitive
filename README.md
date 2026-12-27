@@ -58,6 +58,7 @@ and 8.
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,290 / 182 | 2,473 / 183 | — |
 | 2 × T10 | TP2 | INT4 group32 | **2 × 650K** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
+| 2 × T10 | TP2 | FP8 | **2 × 262K** | 2 | 2,396 / 196 | 2,475 / 190 | 340 |
 
 #### NVFP4
 
@@ -89,7 +90,7 @@ and 8.
 | 4 × T10 | TP2 × PP2 | FP8 | **2 × 750K** | 2 | 1,576 / 110 | 2,188 / 110 | 188 |
 | 4 × T10 | TP4 | FP8 | **1 × 262K** | 1 | 1,278 / 151 | 1,475 / 153 | — |
 
-· **Runtime** · `vllm-2080ti:0.3.8-vllm0.34.0`, Launcher fast mode and decode CUDA Graphs.
+· **Runtime** · `vllm-2080ti:0.3.8-vllm0.34.0` (`vllm-2080ti:0.3.8-agent-muse-int4` for the INT4 FP8-KV row), Launcher fast mode and decode CUDA Graphs.
 
 · **KV and inputs** · KV precision is shown per row. All profiles accept text+image; images are capped at 512 tokens.
 

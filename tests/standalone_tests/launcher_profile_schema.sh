@@ -742,6 +742,30 @@ done
 )
 
 (
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env"
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 262144 "$MAX_MODEL_LEN" "Muse INT4 FP8-KV dual-stream context"
+  assert_eq 2 "$MAX_NUM_SEQS" "Muse INT4 FP8-KV concurrency"
+  assert_eq 0.91 "$GPU_UTIL" "Muse INT4 FP8-KV GPU utilization"
+  assert_eq "" "${KV_CACHE_MIB:-}" "Muse INT4 FP8-KV uses automatic KV memory"
+  muse_runtime_options
+  opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
+  ! grep -Fq 'VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=' <<<"$opts"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'fp8'
+  grep -Fxq -- '--skip-mm-profiling' <<<"$args"
+  ! grep -Fxq -- '--kv-cache-memory-bytes' <<<"$args"
+)
+
+(
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()

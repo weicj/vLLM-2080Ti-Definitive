@@ -41,8 +41,9 @@ profiles/muse15-30b/
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-int4kv-1x1M-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,561,356 | 2,290.12 / 181.97 | 2,472.57 / 182.78 | — |
 | [dflash2-int4kv-2x650K-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 2 × 650,000 | 1,381,687 | 2,337.94 / 177.87 | 2,474.87 / 180.01 | 314.56 |
+| [dflash2-fp8kv-2x262K-text-image.env](int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 262,144 | 873,434 | 2,396.41 / 195.51 | 2,474.94 / 189.76 | 339.89 |
 
-W4A8 语言投影配合按 token 动态量化的 INT8 激活，全局层使用 INT4 group32 KV；自动 KV 分配并支持图文输入。4K/128 取三次中位数，32K/512 测一次，最后一列为 N 路并发解码。
+W4A8 语言投影配合按 token 动态量化的 INT8 激活，全局层使用 INT4 group32 KV 或改用 FP8 KV；自动 KV 分配并支持图文输入。FP8 KV 2 × 262K 档改编自 [lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)（`7851c990`，Apache-2.0），并按本仓库 route schema 与自动 KV 分配调整。4K/128 取三次中位数，32K/512 测一次，最后一列为 N 路并发解码。该 FP8 KV 档通过 128K/16 冷 prefill（1,696.20 tok/s）；匹配的 INT4 group32 2 × 650K 基线通过 4K/32K/并发测试，两者均通过文本与图像卡片检查（见[测速参考](../../docs/muse-glimmer-benchmarks.zh-CN.md#2xt10--int4)）。
 
 开启前缀缓存并启用可选的 SWA 下一轮保留（全局 launcher 设置 `--prefix-cache-retention-interval 17920 --prefix-cache-next-turn-retention 1`）时，1x1M 路线在 2xT10 贪心多轮实测中第 2 轮复用 7,094 个提示中的 7,040 个 token，第 3 轮复用 7,137–7,138 个中的 7,104 个，未缓存第 2 轮 token 从 246 降至 54；见[启动指南](../../docs/non-interactive-launch.zh-CN.md#swa-下一轮前缀保留)。该选项默认关闭。
 
@@ -120,10 +121,10 @@ Firworks W8A16 权重和 Meta BF16 DFlash2 草稿，支持 TP2 × PP2 与 TP4、
 
 ### 2x16G 配置
 
-- 配置使用 2 × 16 GiB T10、TP2、DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。原生上下文为 1,048,576 token，单路档为 1 × 1M，多路档为 2 × 750K、4 × 375K 和 8 × 170K；FP8 KV 档为 1 × 900K。
-- INT4 语言投影使用 Humming W4A8 和按 token 动态量化的 INT8 激活；NVFP4 权重使用 Humming W4A16 和 W4A4。INT4 在全局层保存 group32 KV、滑窗层保存 FP16 KV；符合条件的 prefill 批次在每卡 `MUSE_INT4_FLASHINFER_STAGING_MIB` 预算内将 KV 页暂存为 FP16 交给 FlashInfer（TP2 默认 32 MiB，每块可容纳 4,096 个 FP16 页，即 65,536 个 token）。超过暂存预算的 KV 前缀会按页切分为不超过该预算的块，逐块交由 FlashInfer 计算，再以 float32、base-2 LSE 在线 softmax 合并（非因果前缀块加请求末尾的因果块）；解码及不满足条件的批次仍使用 Triton。
-- INT4 配置使用自动 KV 分配：`GPU_UTIL=0.92` 为 1 × 1M 提供 1,561,356 个启动 KV token（1.49×），`GPU_UTIL=0.91` 为 2 × 650K 提供 1,381,687 token（1.06×）。显存余量更大的机器可加 `--set MUSE_INT4_FLASHINFER_STAGING_MIB=64` 并用 `--print-config` 查看实际值；原生构建可设置 `VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB`。该值是每个分块的 FP16 暂存预算，默认 32 MiB。
-- NVFP4、FP8 KV 与 INT4 档设置 `SKIP_MM_PROFILING=1`，跳过多模态 profiling 峰值但推理时仍启用视觉塔。8 × 170K 档使用 `GPU_UTIL=0.93` 为 8 路 CUDA Graph 留出余量；其余自动 KV NVFP4/FP8 TP2 档使用 0.94，INT4 档使用 0.92（1 × 1M）和 0.91（2 × 650K）。图文 NVFP4 与 INT4 档均通过图像卡片 OCR/颜色/形状冒烟检查。早期 W4A8 对照见[测速参考](../../docs/muse-glimmer-benchmarks.zh-CN.md#2xt10--int4)。
+- 配置使用 2 × 16 GiB T10、TP2、DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。原生上下文为 1,048,576 token，单路档为 1 × 1M，多路档为 2 × 750K、4 × 375K 和 8 × 170K；FP8 KV 档为 1 × 900K，INT4 FP8 KV 档为 2 × 262K。
+- INT4 语言投影使用 Humming W4A8 和按 token 动态量化的 INT8 激活；NVFP4 权重使用 Humming W4A16 和 W4A4。INT4 在全局层保存 group32 KV、滑窗层保存 FP16 KV；符合条件的 prefill 批次在每卡 `MUSE_INT4_FLASHINFER_STAGING_MIB` 预算内将 KV 页暂存为 FP16 交给 FlashInfer（TP2 默认 32 MiB，每块可容纳 4,096 个 FP16 页，即 65,536 个 token）。超过暂存预算的 KV 前缀会按页切分为不超过该预算的块，逐块交由 FlashInfer 计算，再以 float32、base-2 LSE 在线 softmax 合并（非因果前缀块加请求末尾的因果块）；解码及不满足条件的批次仍使用 Triton。INT4 FP8 KV 档选择 `KV_CACHE_DTYPE=fp8`，走原生 FlashInfer FP8 prefill 路径，不使用 INT4 分页暂存路径。
+- INT4 group32 KV 档使用自动 KV 分配：`GPU_UTIL=0.92` 为 1 × 1M 提供 1,561,356 个启动 KV token（1.49×），`GPU_UTIL=0.91` 为 2 × 650K 提供 1,381,687 token（1.06×）。INT4 FP8 KV 2 × 262K 档在 `GPU_UTIL=0.91` 下分配 873,434 个启动 KV token（3.33× 262,144）；`GPU_UTIL=0.94` 会扩大到 1,007,175 token 并在首个 4K prefill OOM，因此采用与双路档一致的显存余量。显存余量更大的机器可加 `--set MUSE_INT4_FLASHINFER_STAGING_MIB=64` 并用 `--print-config` 查看实际值；原生构建可设置 `VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB`。该值是每个分块的 FP16 暂存预算，默认 32 MiB。
+- NVFP4、FP8 KV 与 INT4 档设置 `SKIP_MM_PROFILING=1`，跳过多模态 profiling 峰值但推理时仍启用视觉塔。8 × 170K 档使用 `GPU_UTIL=0.93` 为 8 路 CUDA Graph 留出余量；其余自动 KV NVFP4/FP8 TP2 档使用 0.94，INT4 档使用 0.92（1 × 1M）、0.91（2 × 650K）和 0.91（FP8 KV 2 × 262K）。图文 NVFP4 与 INT4 档（含 INT4 FP8 KV 档）均通过图像卡片 OCR/颜色/形状冒烟检查。FP8 KV 行及其匹配 INT4 KV 基线对照使用从当前 v0.3.8 工作树构建的 `vllm-2080ti:0.3.8-agent-muse-int4`。详见[测速参考](../../docs/muse-glimmer-benchmarks.zh-CN.md#2xt10--int4)。
 
 ### 4x16G FP8 与 NVFP4 配置
 
