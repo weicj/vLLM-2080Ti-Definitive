@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Check Muse INT4 staged-prefill segmentation and base-2 LSE merging."""
+
+import os
+from types import SimpleNamespace
+
+import torch
+
+from vllm.v1.attention.ops.int4_fi_prefill import (
+    Int4FlashInferPrefill,
+    merge_attention_state_,
+)
+
+
+def check_lse_merge() -> None:
+    torch.manual_seed(7)
+    queries, keys, dim = 5, 21, 16
+    q = torch.randn(queries, dim)
+    k = torch.randn(keys, dim)
+    v = torch.randn(keys, dim)
+    scale = dim**-0.5
+    scores = (q @ k.T) * scale
+    split = 9
+
+    def chunk_state(s, v_chunk):
+        lse = torch.log2(torch.exp(s).sum(dim=-1))
+        weights = torch.exp(s - lse.unsqueeze(-1) * torch.log(torch.tensor(2.0)))
+        return weights @ v_chunk, lse
+
+    out_a, lse_a = chunk_state(scores[:, :split], v[:split])
+    out_b, lse_b = chunk_state(scores[:, split:], v[split:])
+    acc_o = out_a.unsqueeze(1).clone()
+    acc_lse = lse_a.unsqueeze(1).clone()
+    merge_attention_state_(
+        acc_o, acc_lse, out_b.unsqueeze(1), lse_b.unsqueeze(1)
+    )
+    full_o, full_lse = chunk_state(scores, v)
+    torch.testing.assert_close(acc_o.squeeze(1), full_o, rtol=1e-5, atol=1e-6)
+    torch.testing.assert_close(acc_lse.squeeze(1), full_lse, rtol=1e-5, atol=1e-6)
+
+    # An empty chunk must not poison the accumulator with NaN.
+    empty_o = torch.zeros_like(acc_o)
+    empty_lse = torch.full_like(acc_lse, float("-inf"))
+    before_o, before_lse = acc_o.clone(), acc_lse.clone()
+    merge_attention_state_(acc_o, acc_lse, empty_o, empty_lse)
+    torch.testing.assert_close(acc_o, before_o, rtol=0, atol=0)
+    torch.testing.assert_close(acc_lse, before_lse, rtol=0, atol=0)
+    print("PASS base-2 LSE merge")
+
+
+def make_metadata(seq_lens, q_lens, block_table, *, is_prefilling=None):
+    qo = [0]
+    for q_len in q_lens:
+        qo.append(qo[-1] + q_len)
+    if is_prefilling is None:
+        is_prefilling = [True] * len(seq_lens)
+    return SimpleNamespace(
+        query_start_loc_cpu=torch.tensor(qo, dtype=torch.int32),
+        seq_lens_cpu_upper_bound=torch.tensor(seq_lens, dtype=torch.int32),
+        is_prefilling=torch.tensor(is_prefilling, dtype=torch.bool),
+        num_reqs=len(seq_lens),
+        num_actual_tokens=sum(q_lens),
+        max_seq_len=max(seq_lens),
+        block_table_tensor=block_table,
+    )
+
+
+def make_staged_case(seq_lens, q_lens, *, num_heads=16, page_size=16):
+    device = torch.device("cuda:0")
+    torch.cuda.set_device(device)
+    torch.manual_seed(101 + sum(seq_lens) + sum(q_lens))
+    max_pages_per_req = (max(seq_lens) + page_size - 1) // page_size
+    nb = len(seq_lens) * max_pages_per_req + 4
+
+    # Random packed INT4 group-32 pages, with a non-contiguous page table.
+    kv = torch.zeros((nb, 1, page_size, 160), dtype=torch.uint8, device=device)
+    kv_g = kv.view(nb, 1, page_size, 8, 20)
+    kv_g[:, :, :, :, :16] = torch.randint(
+        0, 256, (nb, 1, page_size, 8, 16), dtype=torch.uint8, device=device
+    )
+    scales = torch.rand((nb, 1, page_size, 8), device=device) * 0.1
+    mins = (torch.rand((nb, 1, page_size, 8), device=device) - 0.5) * 0.5
+    kv_g[:, :, :, :, 16:18] = (
+        scales.to(torch.float16).view(torch.uint8).view(nb, 1, page_size, 8, 2)
+    )
+    kv_g[:, :, :, :, 18:20] = (
+        mins.to(torch.float16).view(torch.uint8).view(nb, 1, page_size, 8, 2)
+    )
+    perm = torch.randperm(nb, dtype=torch.int32, device=device)
+    block_table = perm[: len(seq_lens) * max_pages_per_req].view(
+        len(seq_lens), max_pages_per_req
+    ).contiguous()
+
+    total_q = sum(q_lens)
+    q = torch.randn((total_q, num_heads, 128), dtype=torch.float16, device=device) * 0.5
+    key_cache, value_cache = kv.transpose(1, 2).chunk(2, dim=-1)
+    metadata = make_metadata(seq_lens, q_lens, block_table)
+    return device, q, key_cache, value_cache, metadata
+
+
+@torch.inference_mode()
+def check_segmented_case(seq_lens, q_lens) -> None:
+    device, q, key_cache, value_cache, metadata = make_staged_case(seq_lens, q_lens)
+    previous = os.environ.get("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB")
+    try:
+        os.environ["VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB"] = "32"
+        reference = Int4FlashInferPrefill(
+            device, 16, q.shape[1], 1, 128, 128**-0.5
+        )
+        assert reference.plan(metadata)
+        assert not reference.segmented
+        ref_out = torch.empty_like(q)
+        reference.run(q, key_cache, value_cache, ref_out)
+
+        os.environ["VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB"] = "1"
+        segmented = Int4FlashInferPrefill(
+            device, 16, q.shape[1], 1, 128, 128**-0.5
+        )
+        assert segmented.plan(metadata)
+        assert segmented.segmented
+        seg_out = torch.empty_like(q)
+        segmented.run(q, key_cache, value_cache, seg_out)
+        torch.cuda.synchronize()
+    finally:
+        if previous is None:
+            os.environ.pop("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB", None)
+        else:
+            os.environ["VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB"] = previous
+
+    assert torch.isfinite(seg_out).all()
+    diff = (seg_out.float() - ref_out.float()).abs().max().item()
+    rel = diff / (ref_out.float().abs().max().item() + 1e-8)
+    assert diff < 5e-3, (
+        f"segmented output differs: seq={seq_lens} q={q_lens} diff={diff} rel={rel}"
+    )
+    print(
+        f"PASS seq={seq_lens} q={q_lens}: max_diff={diff:.3e} rel={rel:.3e}"
+    )
+
+
+def check_mixed_batch_fallback() -> None:
+    block_table = torch.zeros((2, 2), dtype=torch.int32)
+    metadata = make_metadata(
+        [32, 32], [16, 1], block_table, is_prefilling=[True, False]
+    )
+    prefill = Int4FlashInferPrefill(
+        torch.device("cpu"), 16, 16, 1, 128, 128**-0.5
+    )
+    assert not prefill.plan(metadata)
+    print("PASS mixed prefill/decode batch falls back")
+
+
+if __name__ == "__main__":
+    check_lse_merge()
+    check_mixed_batch_fallback()
+    if torch.cuda.is_available():
+        check_segmented_case([6000], [512])
+        check_segmented_case([4097, 1024], [512, 128])
+        check_segmented_case([4097, 3000], [256, 512])
+        print("ALL SEGMENTED PREFILL TESTS PASSED")
