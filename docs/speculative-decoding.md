@@ -91,27 +91,7 @@ but MTP3 is stronger on Chinese prose (58.14 vs 55.31 tok/s). That is why MTP3
 remains the conservative mixed-workload default, while MTP4 is a code/science
 speed option.
 
-#### Gemma4-31B GPTQ-INT4
-
-| MTP | Prefill TTFT tok/s | Decode tok/s | vs noMTP | Code | Science | Prose | Weighted accept |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| noMTP | 1626.98 | 31.65 | 1.00x | 31.55 | 31.77 | 31.54 | — |
-| MTP1 | 1635.45 | 21.47 | 0.68x | 22.89 | 21.11 | 20.42 | 81.3% |
-| MTP2 | 1637.95 | 28.92 | 0.91x | 32.99 | 28.35 | 26.07 | 71.5% |
-| MTP3 | 1635.95 | 33.71 | 1.07x | 41.70 | 33.36 | 28.20 | 63.5% |
-| MTP4 | 1609.10 | 36.64 | 1.16x | 46.97 | 35.94 | 29.99 | 56.2% |
-| MTP5 | 1634.69 | 39.06 | 1.23x | 52.79 | 39.57 | 29.68 | 48.7% |
-| MTP6 | 1640.97 | 40.26 | 1.27x | 56.87 | 41.25 | 30.00 | 43.3% |
-| MTP7 | 1629.21 | 41.19 | 1.30x | 55.11 | 42.53 | 31.88 | 39.5% |
-| MTP8 | 1625.00 | 39.11 | 1.24x | 57.37 | 39.39 | 28.82 | 34.7% |
-| MTP9 | 1624.51 | 38.12 | 1.20x | 55.59 | 39.17 | 27.64 | 31.2% |
-| MTP10 | 1616.40 | 38.56 | 1.22x | 56.99 | 38.81 | 28.15 | 29.9% |
-
-Gemma benefits more gradually and is more workload-sensitive. MTP7 was the
-numeric best aggregate (41.19 tok/s, 1.30x), while MTP8 was the first decline.
-Code and science kept improving into higher K, whereas prose stayed weak and
-topped out around MTP7. Weighted acceptance fell from 87.0% at Qwen MTP1 to
-51.3% at MTP5, and from 81.3% at Gemma MTP1 to 29.9% at MTP10. Higher K adds
+Weighted acceptance fell from 87.0% at MTP1 to 51.3% at MTP5. Higher K adds
 draft and verification work even as acceptance falls, so high-K MTP is a tuned
 profile choice for structured workloads, not a universal default.
 
