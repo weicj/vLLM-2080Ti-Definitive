@@ -77,6 +77,7 @@ profiles/nemochonk-nano/
 - 在整合镜像上使用显存 NVFP4 KV 并开启 Prefix Cache 时，2 × 180K 自回归档在历史 576 MiB 预算下得到 347,852 个 KV token；调至 608 MiB 后得到 366,625 个 KV token，完成 PIECEWISE/FULL 图捕获，两条并发请求各命中 31,616 / 31,836 个 token。实验性 1 × 368K 档现使用每卡 640 MiB；4 × T10 开启 Prefix Cache 启动报告 406,309 个 KV token，四个 rank 完成图捕获并通过冒烟请求。表中吞吐保留关闭缓存时 576 MiB 的历史测试结果。
 - 使用显存 FP8 KV 并开启 Prefix Cache 时，1 × 56K MTP/3 档启动报告 56,811 个 KV token，完成 PIECEWISE/FULL 图捕获；文本前缀命中 14,976 / 15,636 个 token，图文前缀命中 5,760 / 6,613 个 token。同一文本请求冷、热缓存下 token ID 完全相同。
 - 测试使用 4 张 16 GiB Tesla T10、NVIDIA 驱动 615.71.09 和本仓库 v0.3.6 NemoChonk 技术验证运行时，其固定的 vLLM 0.36.0rc1.dev217 底座属于运行时来源信息。启动容量来自引擎 KV 池估算；固定预算独立于 GPU utilization；FP8 主存档每个 PP 阶段最多使用 4 GiB 锁页内存保存 KV。
+- 4×T10 PP4 暂存测速对比了基于父提交的 `vllm-2080ti:0.3.8` 镜像与 v0.3.8 分段运行时（关闭前缀缓存；`bench_chat` 流式测量、`max_tokens=1`，此时其 TTFT 回退为总耗时）。NVFP4 210K profile：4K（3,923 token）2,835 → 2,859 tok/s，32K（30,235 token）4,900 → 4,901 tok/s，116,972 token 2,105 → 3,392 tok/s（+61.1%，TTFT 55.56 s → 34.49 s，前后各一次）。FP8 56K profile：4K 2,966 → 2,908 tok/s（5 次中位数，含预热爬升；第 5 次稳态仅 +0.3%），8K（8,210 token）4,117 → 4,067 tok/s（TTFT +1.2%），32K 5,130 → 5,137 tok/s（+0.1%），46,803 token 2,272 → 4,738 tok/s（+108.5%，TTFT 20.60 s → 9.88 s，前后各一次）。两个 profile 的长上下文填充探针均回答 `PINEAPPLE`。
 - 速度单位为 tok/s，关闭前缀缓存。每请求使用 4,096/128 或 32,768/512 输入/输出 token。单路测试使用高命中 `1 2 3 4` 续写，4K/128 取三次中位数，32K/512 取一次。双路预填充以总输入 token 除以两路均得到首 token 的时间；解码取共同解码窗口内的合计吞吐，各端裁去 10% 最多 250 ms。双路各取三次中位数。
 - 图文质量用文本问答、480/512 像素纯色图和双色形状图验证。SM75 视觉编码器最后一层在 FP32 中保留 FFN 残差，经 RMSNorm 后转回 FP16。
 
