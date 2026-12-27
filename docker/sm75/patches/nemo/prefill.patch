@@ -1,6 +1,6 @@
 --- a/vllm/models/mistral/mistral_large5/nvidia/gdp.py
 +++ b/vllm/models/mistral/mistral_large5/nvidia/gdp.py
-@@ -188,6 +188,32 @@
+@@ -188,6 +188,32 @@ def gated_delta_net_prefill(
      """
      num_householder = k.shape[2]
      q, k, v, g, beta = _expand_householder_updates(q, k, v, g, beta)
@@ -35,7 +35,7 @@
          k=k,
 --- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
 +++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
-@@ -26,6 +26,7 @@
+@@ -26,6 +26,7 @@ partial outputs (see `SparseMQAImpl._forward_dcp`).
  """
  
  import functools
@@ -43,7 +43,7 @@
  from dataclasses import dataclass, field, replace
  from typing import Any, ClassVar, cast
  
-@@ -268,9 +269,10 @@
+@@ -268,6 +269,7 @@ class SparseMQAMetadata(AttentionMetadata):
      # prefills of long contexts), then those on the workspace.
      num_fp8_tokens: int = 0
      prefill: SparseMQAPrefill | None = None
@@ -51,10 +51,7 @@
  
  
  class SparseMQAMetadataBuilder(AttentionMetadataBuilder[SparseMQAMetadata]):
-     _cudagraph_support: ClassVar[AttentionCGSupport] = AttentionCGSupport.UNIFORM_BATCH
-     supports_update_block_table = True
- 
-@@ -319,6 +322,33 @@
+@@ -319,6 +321,33 @@ class SparseMQAMetadataBuilder(AttentionMetadataBuilder[SparseMQAMetadata]):
              ),
          )
          # The workspace route reads whole contexts, which DCP shards.
@@ -88,7 +85,8 @@
          if not self.is_fp8 or self.dcp_size > 1:
              return metadata
          assert self.reorder_batch_threshold is not None
-@@ -597,5 +627,41 @@
+@@ -592,6 +621,34 @@ class SparseMQAImpl(AttentionImpl[SparseMQAMetadata]):
+                 )
              )
              return output
 +        lengths = attn_metadata.sm75_prefill_lens
@@ -96,11 +94,6 @@
 +            lengths is not None
 +            and query.dtype == torch.float16
 +            and rows.dtype in (torch.uint8, torch.float16)
-+            and (
-+                (len(lengths) == 1 and lengths[0][-1] <= 32768)
-+                or os.getenv("VLLM_NEMO_KV_GPU_MIB") == "0"
-+            )
-+            and all(request_lengths[-1] <= 32768 for request_lengths in lengths)
 +            # At short contexts, keep the existing batched prefill path.
 +            and (
 +                len(lengths) == 1
@@ -108,29 +101,26 @@
 +            )
 +        ):
 +            from vllm.models.mistral.mistral_large5.nvidia.sm75_prefill import (
-+                flashinfer_staged_prefill,
++                flashinfer_prefill_requests,
 +            )
 +
-+            start = 0
-+            for request_index, request_lengths in enumerate(lengths):
-+                stop = start + len(request_lengths)
-+                flashinfer_staged_prefill(
-+                    query[start:stop],
-+                    rows,
-+                    topk_indices[start:stop],
-+                    request_lengths,
-+                    attn_metadata.block_table[request_index],
-+                    page_size,
-+                    block_stride_rows,
-+                    self.scale,
-+                    output[start:stop],
-+                )
-+                start = stop
++            flashinfer_prefill_requests(
++                query,
++                rows,
++                topk_indices,
++                lengths,
++                attn_metadata.block_table,
++                page_size,
++                block_stride_rows,
++                self.scale,
++                output,
++                self.sm75_prefill_staging_bytes,
++            )
 +            return output
          # Prefill tokens select rows of their chunk's workspace.
          prefill = attn_metadata.prefill
          global_indices, valid_counts = triton_convert_req_index_to_global_index(
-@@ -615,7 +681,24 @@
+@@ -615,7 +672,24 @@ class SparseMQAImpl(AttentionImpl[SparseMQAMetadata]):
          if prefill is None:
              # The kernel pads small head counts itself and splits the top-k of
              # small batches across CTAs.

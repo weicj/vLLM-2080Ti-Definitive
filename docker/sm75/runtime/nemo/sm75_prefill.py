@@ -75,17 +75,18 @@ def _stage_selected_pages(kv, pages, max_unique_pages, row_width):
     return staged, remapped_pages
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["length", "offset"])
 def _gather_paged_context(
-    cache, table, output, length, cache_stride,
+    cache, table, output, length, cache_stride, offset,
     PAGE: tl.constexpr, BLOCK_STRIDE: tl.constexpr, WIDTH: tl.constexpr,
     ROWS: tl.constexpr, FP8: tl.constexpr, NVFP4: tl.constexpr,
 ):
-    pos = tl.program_id(0) * ROWS + tl.arange(0, ROWS)
+    local = tl.program_id(0) * ROWS + tl.arange(0, ROWS)
+    pos = local + offset
     channels = tl.arange(0, WIDTH)
-    block = tl.load(table + pos // PAGE, pos < length, 0).to(tl.int64)
+    block = tl.load(table + pos // PAGE, local < length, 0).to(tl.int64)
     row = cache + (block * BLOCK_STRIDE + pos % PAGE) * cache_stride
-    valid = pos[:, None] < length
+    valid = local[:, None] < length
     if NVFP4:
         dim: tl.constexpr = WIDTH // 2
         half_row: tl.constexpr = dim // 2 + dim // 16
@@ -99,24 +100,227 @@ def _gather_paged_context(
             scales = (row + WIDTH).to(tl.pointer_type(tl.float32))
             scale = tl.load(scales[:, None] + channels[None, :] // 128, valid, 0)
             values = e4m3_to_fp32(values) * scale
-    tl.store(output + pos[:, None] * WIDTH + channels[None, :], values, valid)
+    tl.store(output + local[:, None] * WIDTH + channels[None, :], values, valid)
 
 
-def flashinfer_staged_prefill(
-    query, kv, indices, lengths, block_table, page_size, block_stride, scale, output
+def _length_tensor(lengths, device):
+    if isinstance(lengths, range):
+        return torch.arange(
+            lengths.start, lengths.stop, lengths.step,
+            dtype=torch.int32, device=device,
+        )
+    return torch.tensor(list(lengths), dtype=torch.int32, device=device)
+
+
+def _merge_lse_output(acc_out, acc_lse, rows, partial_out, partial_lse):
+    """Merge normalized chunk attention outputs using natural-log LSE."""
+    old_lse = acc_lse[rows]
+    new_lse = torch.logaddexp(old_lse, partial_lse)
+    old_scale = torch.exp(old_lse - new_lse)
+    part_scale = torch.exp(partial_lse - new_lse)
+    # Both inputs are finite for rows that selected at least one key. Guard the
+    # all-masked case so the merge stays finite and deterministic.
+    old_scale = torch.where(
+        torch.isneginf(old_lse), torch.zeros_like(old_scale), old_scale
+    )
+    part_scale = torch.where(
+        torch.isneginf(partial_lse),
+        torch.zeros_like(part_scale),
+        part_scale,
+    )
+    merged = (
+        acc_out[rows] * old_scale.unsqueeze(-1)
+        + partial_out.to(torch.float32) * part_scale.unsqueeze(-1)
+    )
+    acc_out[rows] = merged
+    acc_lse[rows] = new_lse
+
+
+def _staging_view(staging, rows, width, query):
+    if (
+        staging is None
+        or staging.shape[0] < rows
+        or staging.shape[-1] != width
+        or staging.dtype != query.dtype
+        or staging.device != query.device
+    ):
+        return torch.empty((rows, 1, width), dtype=query.dtype, device=query.device)
+    return staging[:rows]
+
+
+def _stage_context(
+    query, kv, block_table, page_size, block_stride, staged,
+    start, length,
 ):
-    # Gather once into bounded scratch and
-    # reuse the indexer's request-local row numbers for every query.
     width = 2 * query.shape[-1]
-    context = lengths[-1]
-    staged = torch.empty((context, 1, width), dtype=query.dtype, device=query.device)
     nvfp4 = kv.shape[-1] == NVFP4_MQA_ROW_BYTES
-    _gather_paged_context[(triton.cdiv(context, 8),)](
-        kv, block_table, staged, context, kv.stride(0), PAGE=page_size,
+    _gather_paged_context[(triton.cdiv(length, 8),)](
+        kv, block_table, staged, length, kv.stride(0), start, PAGE=page_size,
         BLOCK_STRIDE=block_stride, WIDTH=width, ROWS=8,
         FP8=kv.dtype == torch.uint8 and not nvfp4, NVFP4=nvfp4,
     )
-    _run_flashinfer_sparse_prefill(query, staged, indices, lengths, scale, output)
+
+
+def flashinfer_staged_prefill(
+    query, kv, indices, lengths, block_table, page_size, block_stride, scale,
+    output, *, staging_bytes=None, staging=None,
+):
+    # Gather once into bounded scratch and reuse the indexer's request-local
+    # row numbers for every query. When the full context exceeds the staging
+    # budget, run bounded context segments and merge partial outputs by LSE.
+    width = 2 * query.shape[-1]
+    context = lengths[-1] if isinstance(lengths, range) else max(lengths)
+    row_bytes = width * query.element_size()
+    chunk_rows = (
+        context
+        if staging_bytes is None
+        else max(1, staging_bytes // row_bytes)
+    )
+    if chunk_rows >= context:
+        staged = _staging_view(staging, context, width, query)
+        _stage_context(
+            query, kv, block_table, page_size, block_stride, staged, 0, context
+        )
+        _run_flashinfer_sparse_prefill(
+            query, staged, indices, lengths, scale, output
+        )
+        return
+
+    rows, heads, dim = query.shape
+    topk = indices.shape[-1]
+    positions = indices
+    if positions.dtype != torch.int32:
+        positions = positions.to(torch.int32)
+    if not positions.is_contiguous():
+        positions = positions.contiguous()
+    lengths_t = _length_tensor(lengths, query.device)
+    if lengths_t.shape[0] != rows:
+        raise ValueError("lengths must have one entry per query row")
+    columns = torch.arange(topk, dtype=torch.int32, device=query.device)
+    valid = (
+        (positions >= 0)
+        & (positions < lengths_t[:, None])
+        & (columns[None, :] < lengths_t.clamp(max=topk)[:, None])
+    )
+    positions_flat = positions.reshape(-1)
+    n_chunks = (context + chunk_rows - 1) // chunk_rows
+    counts = torch.zeros(
+        (rows, n_chunks), dtype=torch.int32, device=query.device
+    )
+    for chunk_index in range(n_chunks):
+        start = chunk_index * chunk_rows
+        end = min(start + chunk_rows, context)
+        mask = valid & (positions >= start) & (positions < end)
+        counts[:, chunk_index] = mask.sum(dim=1)
+    counts_cpu = counts.tolist()
+
+    acc_out = torch.zeros(
+        (rows, heads, dim), dtype=torch.float32, device=query.device
+    )
+    acc_lse = torch.full(
+        (rows, heads), -float("inf"), dtype=torch.float32,
+        device=query.device,
+    )
+    stage_rows = min(context, chunk_rows)
+    staged = _staging_view(staging, stage_rows, width, query)
+    wrapper = _flashinfer_wrapper(query.device)
+    for chunk_index in range(n_chunks):
+        active_rows = [
+            row for row in range(rows)
+            if counts_cpu[row][chunk_index] > 0
+        ]
+        if not active_rows:
+            continue
+        start = chunk_index * chunk_rows
+        end = min(start + chunk_rows, context)
+        chunk_length = end - start
+        mask = valid & (positions >= start) & (positions < end)
+        flat_indices = torch.nonzero(
+            mask.reshape(-1), as_tuple=False
+        ).squeeze(1)
+        pages = (positions_flat[flat_indices] - start).to(torch.int32)
+        request_counts = [
+            counts_cpu[row][chunk_index] for row in active_rows
+        ]
+        offsets = list(
+            itertools.accumulate(request_counts, initial=0)
+        )
+        if offsets[-1] != pages.numel():
+            raise RuntimeError("segmented prefill page count mismatch")
+        indptr = torch.tensor(offsets, dtype=torch.int32)
+        active_index = torch.tensor(
+            active_rows, dtype=torch.long, device=query.device
+        )
+        _stage_context(
+            query, kv, block_table, page_size, block_stride,
+            staged[:chunk_length], start, chunk_length,
+        )
+        active_query = query.index_select(0, active_index)
+        partial_out = torch.empty(
+            (len(active_rows), heads, dim),
+            dtype=query.dtype, device=query.device,
+        )
+        wrapper.plan(
+            torch.arange(len(active_rows) + 1, dtype=torch.int32),
+            indptr,
+            pages,
+            torch.ones(len(active_rows), dtype=torch.int32),
+            heads,
+            1,
+            dim,
+            1,
+            causal=False,
+            sm_scale=scale,
+            q_data_type=query.dtype,
+        )
+        _, partial_lse = wrapper.run(
+            active_query,
+            (staged[:chunk_length, None, :, :dim],
+             staged[:chunk_length, None, :, dim:]),
+            out=partial_out,
+            return_lse=True,
+            lse_base="ln",
+        )
+        _merge_lse_output(
+            acc_out, acc_lse, active_index, partial_out, partial_lse
+        )
+    output.copy_(acc_out)
+
+
+def flashinfer_prefill_requests(
+    query, kv, indices, request_lengths, block_table, page_size, block_stride,
+    scale, output, staging_bytes,
+):
+    """Run staged prefill for a batch of requests sharing one staging scratch."""
+    width = 2 * query.shape[-1]
+    row_bytes = width * query.element_size()
+    chunk_rows = max(1, staging_bytes // row_bytes)
+    max_context = max(
+        lengths[-1] if isinstance(lengths, range) else max(lengths)
+        for lengths in request_lengths
+    )
+    staging = torch.empty(
+        (min(max_context, chunk_rows), 1, width),
+        dtype=query.dtype,
+        device=query.device,
+    )
+    start = 0
+    for request_index, lengths in enumerate(request_lengths):
+        stop = start + len(lengths)
+        flashinfer_staged_prefill(
+            query[start:stop],
+            kv,
+            indices[start:stop],
+            lengths,
+            block_table[request_index],
+            page_size,
+            block_stride,
+            scale,
+            output[start:stop],
+            staging_bytes=staging_bytes,
+            staging=staging,
+        )
+        start = stop
 
 
 def flashinfer_sparse_prefill(query, kv, indices, request_lengths, scale, output):

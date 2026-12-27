@@ -63,8 +63,9 @@ profiles/nemochonk-nano/
 
 ### 快速 Prefill 设置
 
-- 4×T10 配置为 FlashInfer 整段 KV 暂存设置单卡预算：FP8 为 32 MiB，NVFP4 为 64 MiB。该临时 FP16 缓冲区每个上下文 token 占 1 KiB。GPU 驻留的 SM75 indexer 另有 32,768 token 的快速 prefill 阈值；超过阈值时分别走现有回退路径。
-- 显存余量更大的机器可调高参数测试长提示词 prefill。暂存预算覆盖 FP16 K/V 张量，CUDA Graph 捕获和其他工作区也需要显存。两项设置独立于模型上下文上限、持久 KV 分配和并发 prefill 调度。
+- 4×T10 配置为 FlashInfer KV 暂存设置单卡预算：FP8 为 32 MiB，NVFP4 为 64 MiB。该临时 FP16 缓冲区每个上下文 token 占 1 KiB，现作为单段预算使用：超过预算的长上下文会按有界分段处理 FP8 和 NVFP4 稀疏 MQA。每段把分页 KV 行收集到暂存缓冲区，运行 FlashInfer FA2 稀疏 MQA，并用自然对数 LSE 合并各段输出；未超出预算的短上下文保留单段路径。同一 prefill 批次内的多个请求共享一个可复用的暂存缓冲区。
+- GPU 驻留的 SM75 indexer 将 `NEMO_INDEXER_PREFILL_MAX_TOKENS`（默认 32,768）作为单次分组 prefill 路径的上下文 token 阈值。更长上下文会在固定宽度分数 tile 上流式计算精确 top-k，使用有界的 4 MiB 分数工作区和更大的分组查询批次，不再退化为单行批次；环境变量和 Launcher 覆盖方式保持有效。
+- 显存余量更大的机器可调高暂存预算，以减少长提示词的分段数与 LSE 合并次数。预算约束 FP16 K/V 暂存张量（以及请求的合并累加缓冲区），CUDA Graph 捕获和其他工作区也需要显存。两项设置独立于模型上下文上限、持久 KV 分配和并发 prefill 调度。
 - 可在 Launcher 参数中加入 `--set NEMO_FLASHINFER_STAGING_MIB=128 --set NEMO_INDEXER_PREFILL_MAX_TOKENS=131072` 覆盖 Profile；用 `--print-config` 查看实际值。未指定时默认 FP16/FP8 为 32 MiB、NVFP4 为 64 MiB、indexer 为 32,768 token。原生构建可在启动前设置 `VLLM_NEMO_FLASHINFER_STAGING_MIB` 和 `VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS`。
 
 ### 测试说明

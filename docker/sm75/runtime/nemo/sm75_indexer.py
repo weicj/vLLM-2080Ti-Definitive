@@ -577,7 +577,14 @@ def sm75_indexer(q, k, weights, cache, metadata, output):
     # Stream the exact top-k over fixed-width tiles. A full score matrix is
     # prohibitively large at long contexts and can exhaust the CUDA-graph pool.
     score_tile = 131072
-    batch_rows = 1 if width > 131072 else max(1, min(4, (1 * 1024 * 1024) // width))
+    tile_width_budget = min(score_tile, width)
+    # Keep the bounded score workspace large enough to fill the grouped
+    # prefill kernel's eight-row query tile. The previous tiny batches left
+    # most of each tensor-core tile padded at long contexts.
+    batch_rows = max(1, (4 * 1024 * 1024) // (tile_width_budget * 4))
+    if batch_rows >= 8:
+        batch_rows -= batch_rows % 8
+    batch_rows = min(64, batch_rows)
     table = metadata.block_table_tensor
     # Multi-token prefill runs by request so a CTA can share paged keys.
     # Short decode and draft verification use the existing per-query kernel.

@@ -61,3 +61,24 @@ context whitespace), place it under the matching `patches/` group, and add it
 to the appropriate `RUN` block with an explicit mount. Build helpers that need
 a patch file outside their runtime directory receive its path explicitly (for
 example `MARLIN_EPILOGUE_PATCH` and the third argument to `install-gguf.sh`).
+
+## NemoChonk SM75 prefill runtime
+
+`runtime/nemo/sm75_prefill.py` implements the FlashInfer FA2 sparse-MQA
+prefill path on Turing. `VLLM_NEMO_FLASHINFER_STAGING_MIB` (default 32 MiB for
+FP8/FP16 KV and 64 MiB for NVFP4 KV) is the per-segment FP16 K/V scratch budget
+(1 KiB per context token). Contexts up to the budget stage the full context
+once; longer contexts are split into bounded segments for both FP8 and NVFP4.
+Each segment gathers paged rows, runs FlashInfer sparse MQA, and returns
+natural-log LSE; the runtime merges partial outputs with LSE in FP32. A single
+staging buffer is reused across requests in a prefill batch, and queries with
+no selected pages in a segment are skipped. The `prefill` and `nvfp4` Nemo
+patches wire the metadata/dtype/rows gates to this segmented path and keep the
+Triton or selected-page fallbacks for unsupported shapes.
+
+`runtime/nemo/sm75_indexer.py` reads `VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS`
+(default 32,768) as the single-tile grouped-prefill threshold. Longer contexts
+stream exact top-k over 131,072-token score tiles with a bounded 4 MiB score
+workspace and grouped query batches instead of single-row batches. The
+standalone `tests/standalone_tests/nemo_segmented_prefill.py` exercises the
+LSE merge helper and segmented prefill parity for FP16, FP8 and NVFP4 KV.

@@ -56,3 +56,22 @@
 `patches/` 分组，并在相应 `RUN` 块中显式挂载；需要访问运行时代码目录之外
 补丁的构建脚本应显式接收补丁路径（例如 `MARLIN_EPILOGUE_PATCH` 和
 `install-gguf.sh` 的第三个参数）。
+
+## NemoChonk SM75 prefill 运行时
+
+`runtime/nemo/sm75_prefill.py` 实现 Turing 上的 FlashInfer FA2 稀疏 MQA
+prefill 路径。`VLLM_NEMO_FLASHINFER_STAGING_MIB`（FP8/FP16 KV 默认 32 MiB，
+NVFP4 KV 默认 64 MiB）是单段 FP16 K/V 暂存预算（每个上下文 token 1 KiB）。
+上下文未超出预算时整段暂存一次；更长的上下文对 FP8 和 NVFP4 都会拆成有界
+分段。每段收集分页 KV 行、运行 FlashInfer 稀疏 MQA 并返回自然对数 LSE，
+运行时在 FP32 中按 LSE 合并各段输出。同一 prefill 批次内的多个请求复用
+一个暂存缓冲区；某段没有选中页的查询会被跳过。`prefill` 与 `nvfp4` Nemo
+补丁将元数据/数据类型/行的判断接入该分段路径，并为不支持的形状保留
+Triton 或选中页回退路径。
+
+`runtime/nemo/sm75_indexer.py` 将 `VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS`
+（默认 32,768）作为单 tile 分组 prefill 的上下文阈值。更长上下文会在
+131,072-token 分数 tile 上流式计算精确 top-k，使用有界的 4 MiB 分数工作区
+和分组查询批次，不再使用单行批次。独立测试
+`tests/standalone_tests/nemo_segmented_prefill.py` 覆盖 LSE 合并辅助函数以及
+FP16、FP8 和 NVFP4 KV 的分段 prefill 一致性。
