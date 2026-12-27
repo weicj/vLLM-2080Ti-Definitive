@@ -150,7 +150,7 @@ hf download nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink \
 
 ## 启动
 
-NVFP4、FP8 和 INT8 路线先运行 `./build.sh`；INT4 配置使用同一构建，并需匹配的 INT4 权重与草稿。v0.3.8 镜像通过 `docker/sm75/Dockerfile` 应用 Humming epilogue 补丁（`docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`），并安装通用 SM75 W8A8/W4A8 算子（`docker/sm75/runtime/w_int8/`），默认构建已包含 INT8 修复和通用分发。Muse fractional-Q4 检查点保留现有 `libw4a8.so` W4A8 快速路径。
+NVFP4、FP8 和 INT8 路线先运行 `./build.sh`；INT4 配置使用同一构建，并需匹配的 INT4 权重与草稿。v0.3.8 镜像通过 `docker/sm75/Dockerfile` 应用 Humming epilogue 补丁（`docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`），并安装通用 SM75 W8A8/W4A8 算子（`docker/sm75/runtime/w_int8/`），默认构建已包含 INT8 修复和通用分发。同一默认镜像还应用 `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`，对 128 行的 FP8 校验步选择 64 行 SM75 FlashInfer FA2 Q tile（见[测速参考](../../docs/muse-glimmer-benchmarks.zh-CN.md)）。Muse fractional-Q4 检查点保留现有 `libw4a8.so` W4A8 快速路径。
 
 2 × T10 多模态 NVFP4 1 × 1M：
 

@@ -39,7 +39,8 @@
 8. 使用 `patches/marlin/epilogue.patch` 构建 Marlin，并应用
    `patches/marlin/runtime.patch`。
 9. 从 `runtime/muse/` 安装 Muse 运行时模块，按 `Dockerfile` 顺序应用
-   `patches/muse/*.patch`。
+   `patches/muse/` 中的 Muse vLLM 补丁；同目录下的 FlashInfer tile-Q 补丁在
+   第 14 步单独应用。
 10. 应用 Muse 运行时补丁（`fast-runtime`、`dflash-pipeline`、
     `int4-g32-gqa-mma`、`w4a8-runtime`）并运行 `runtime/muse/build.sh`。
 11. 应用 `patches/steering/activation-steering.patch`。
@@ -47,7 +48,16 @@
 13. 应用 `patches/humming/sm75-wint8.patch` 并运行 `runtime/w_int8/build.sh`，
     向默认镜像安装 `vllm_sm75_wint8`（含 `libsm75_wint8.so`）和
     `sm75_wint8.py`。
-14. 将 `patches/kv_cache/swa-next-turn-retention.patch` 应用到已安装的
+14. 将 `patches/muse/flashinfer-fp8-verify-tile-q.patch` 应用到 FlashInfer 的
+    `scheduler.cuh`，并把 FA2 `batch_prefill.cu` 和 `batch_prefill_paged.cu`
+    的 include 指向打过补丁头文件的版本化副本
+    （`scheduler_muse_tileq_v1.cuh`）。在 SM75 上，该补丁对打包 query 长度
+    65–128、128 维 head 和 1 字节（FP8/FP4）KV 选择 `cta_tile_q=64`；版本化
+    include 会使受影响模块的已有主机 JIT 对象失效并重编译。补丁改编自
+    `lepoulet1/VLLM-SM75-lepoulet` 提交
+    `7851c990bcb4c087ba85b056b4084b5dc32e12e7`（`07-attn-glimmer.patch`，
+    Apache-2.0）。`Dockerfile.nemo` 不包含这个默认镜像的 FlashInfer 层。
+15. 将 `patches/kv_cache/swa-next-turn-retention.patch` 应用到已安装的
     vLLM 源码。
 
 ## SM75 通用 W4/W8 INT8 后端
@@ -69,7 +79,8 @@ SM75 compressed-tensors 检查点加载时、Phase 1 权重转换之后且 Hummi
 预取和直接写码；Muse INT8 TP4 的匹配复测结果记录在
 `docs/muse-glimmer-benchmarks.zh-CN.md`。Muse fractional-Q4 检查点保留原有
 `libw4a8.so` 融合 W4A8 快速路径；通用算子也通过 Python API 暴露 W4A8。
-`Dockerfile.nemo` 不包含默认镜像的 Muse/通用运行时阶段。
+`Dockerfile.nemo` 不包含默认镜像的 Muse/通用运行时阶段，也不包含第 14 步的
+FlashInfer tile-Q 层。
 
 `Dockerfile.nemo` 使用自己的基础镜像复用共享和模型补丁：如果
 `patches/nemo/overrides/` 中存在同名共享补丁，则覆盖 `patches/shared/` 中的

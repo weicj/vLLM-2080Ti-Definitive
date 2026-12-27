@@ -41,8 +41,9 @@ Patch files and runtime sources are kept separate: only `patches/` contains
    and install `runtime/qwen4/dspine2/`.
 8. Build and install Marlin with `patches/marlin/epilogue.patch` and apply
    `patches/marlin/runtime.patch`.
-9. Install Muse runtime modules from `runtime/muse/` and apply
-   `patches/muse/*.patch` in `Dockerfile` order.
+9. Install Muse runtime modules from `runtime/muse/` and apply the Muse vLLM
+   patches from `patches/muse/` in `Dockerfile` order; the FlashInfer tile-Q
+   patch in the same directory is applied separately in step 14.
 10. Apply the Muse runtime patches (`fast-runtime`, `dflash-pipeline`,
     `int4-g32-gqa-mma`, `w4a8-runtime`) and run `runtime/muse/build.sh`.
 11. Apply `patches/steering/activation-steering.patch`.
@@ -50,7 +51,18 @@ Patch files and runtime sources are kept separate: only `patches/` contains
 13. Apply `patches/humming/sm75-wint8.patch` and run
     `runtime/w_int8/build.sh`, installing `vllm_sm75_wint8` (with
     `libsm75_wint8.so`) and `sm75_wint8.py` into the default-runtime image.
-14. Apply `patches/kv_cache/swa-next-turn-retention.patch` to the installed
+14. Apply `patches/muse/flashinfer-fp8-verify-tile-q.patch` to FlashInfer's
+    `scheduler.cuh` and point the FA2 `batch_prefill.cu` and
+    `batch_prefill_paged.cu` includes at a versioned copy of the patched
+    header (`scheduler_muse_tileq_v1.cuh`). On SM75 this selects
+    `cta_tile_q=64` for packed query lengths 65–128 with 128-dim heads and
+    1-byte (FP8/FP4) KV, and the versioned include invalidates existing host
+    JIT objects for the affected modules. Adapted from
+    `lepoulet1/VLLM-SM75-lepoulet` commit
+    `7851c990bcb4c087ba85b056b4084b5dc32e12e7` (`07-attn-glimmer.patch`,
+    Apache-2.0). `Dockerfile.nemo` does not include this default-runtime
+    FlashInfer layer.
+15. Apply `patches/kv_cache/swa-next-turn-retention.patch` to the installed
     vLLM sources.
 
 ## SM75 generic W4/W8 INT8 backend
@@ -78,7 +90,7 @@ and direct code stores; matched Muse INT8 TP4 follow-up results are recorded in
 existing `libw4a8.so` fused W4A8 Muse fast path; the generic operator also
 exposes W4A8 through its Python API.
 `Dockerfile.nemo` does not include this default-image Muse/generic runtime
-stage.
+stage or the step-14 FlashInfer tile-Q layer.
 
 `Dockerfile.nemo` reuses the shared and model patch sets with its own base
 image and overrides: shared filenames found in `patches/nemo/overrides/` replace

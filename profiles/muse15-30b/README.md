@@ -150,7 +150,7 @@ hf download nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink \
 
 ## Launch
 
-Run `./build.sh` first for the NVFP4, FP8 and INT8 routes; INT4 profiles use the same build and need the matching INT4 checkpoint and assistant. The v0.3.8 image applies the Humming epilogue patch (`docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`) and installs the generic SM75 W8A8/W4A8 operator (`docker/sm75/runtime/w_int8/`) in `docker/sm75/Dockerfile`, so the default build includes the INT8 fix and generic dispatch. Muse fractional-Q4 checkpoints keep their existing `libw4a8.so` W4A8 fast path.
+Run `./build.sh` first for the NVFP4, FP8 and INT8 routes; INT4 profiles use the same build and need the matching INT4 checkpoint and assistant. The v0.3.8 image applies the Humming epilogue patch (`docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`) and installs the generic SM75 W8A8/W4A8 operator (`docker/sm75/runtime/w_int8/`) in `docker/sm75/Dockerfile`, so the default build includes the INT8 fix and generic dispatch. The same default image applies `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch` to select 64-row SM75 FlashInfer FA2 Q tiles for 128-row FP8 verification steps (see the [benchmark reference](../../docs/muse-glimmer-benchmarks.md)). Muse fractional-Q4 checkpoints keep their existing `libw4a8.so` W4A8 fast path.
 
 Multimodal NVFP4 1 × 1M on 2 × T10:
 

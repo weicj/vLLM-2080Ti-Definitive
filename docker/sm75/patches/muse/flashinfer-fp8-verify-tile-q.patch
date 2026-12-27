@@ -1,0 +1,72 @@
+--- a/flashinfer/data/include/flashinfer/attention/scheduler.cuh
++++ b/flashinfer/data/include/flashinfer/attention/scheduler.cuh
+@@ -541,6 +541,20 @@
+       enable_cuda_graph, stream, work_estimation_func);
+ }
+ 
++// Adapted from lepoulet1/VLLM-SM75-lepoulet commit
++// 7851c990bcb4c087ba85b056b4084b5dc32e12e7 (Apache-2.0),
++// 07-attn-glimmer.patch. Packed query lengths 65..128 with 128-dim heads and
++// 1-byte (FP8/FP4) KV use two 64-row Q tiles instead of one 128-row tile on
++// SM75.
++inline uint32_t MuseTileQ(int64_t packed_qo_len, uint32_t head_dim, uint32_t head_dim_qk,
++                          uint32_t kv_dtype_bytes) {
++  if (packed_qo_len > 64 && packed_qo_len <= 128 && head_dim == 128 &&
++      (head_dim_qk == 0 || head_dim_qk == 128) && kv_dtype_bytes == 1) {
++    return 64;
++  }
++  return FA2DetermineCtaTileQ(packed_qo_len, head_dim, head_dim_qk, kv_dtype_bytes);
++}
++
+ template <typename IdType>
+ inline auto PrefillSplitQOKVIndptr(IdType* qo_indptr_h, IdType* kv_indptr_h,
+                                    uint32_t total_num_rows, uint32_t batch_size,
+@@ -594,7 +606,7 @@
+           FLASHINFER_ERROR(err_msg.str());
+         }
+       }
+-      cta_tile_q = FA2DetermineCtaTileQ(packed_uniform_len, head_dim, head_dim_qk, kv_dtype_bytes);
++      cta_tile_q = MuseTileQ(packed_uniform_len, head_dim, head_dim_qk, kv_dtype_bytes);
+       total_num_tiles_q = batch_size * ceil_div(packed_uniform_len, cta_tile_q);
+     } else {
+       // When CUDA graphs are enabled, the lengths of sequences determined by
+@@ -602,7 +614,7 @@
+       // the CUDA graph is created fixes the maximum number of tokens.
+       const uint64_t max_seq_len = total_num_rows - batch_size + 1;
+       uint64_t max_qo_len = uint64_t(max_seq_len) * gqa_group_size;
+-      cta_tile_q = FA2DetermineCtaTileQ(max_qo_len, head_dim, head_dim_qk, kv_dtype_bytes);
++      cta_tile_q = MuseTileQ(max_qo_len, head_dim, head_dim_qk, kv_dtype_bytes);
+ 
+       // Find an upper bound for the number of tiles, derived from the total
+       // number of rows and the batch size.  The sum of qo lengths rounded
+@@ -616,7 +628,7 @@
+       sum_packed_qo_len += packed_qo_len_arr[i];
+     }
+     const int64_t avg_packed_qo_len = sum_packed_qo_len / batch_size;
+-    cta_tile_q = FA2DetermineCtaTileQ(avg_packed_qo_len, head_dim, head_dim_qk, kv_dtype_bytes);
++    cta_tile_q = MuseTileQ(avg_packed_qo_len, head_dim, head_dim_qk, kv_dtype_bytes);
+ 
+     total_num_tiles_q = 0;
+     for (uint32_t i = 0; i < batch_size; ++i) {
+--- a/flashinfer/data/csrc/batch_prefill.cu
++++ b/flashinfer/data/csrc/batch_prefill.cu
+@@ -14,7 +14,7 @@
+  * limitations under the License.
+  */
+ #include <flashinfer/attention/mask.cuh>
+-#include <flashinfer/attention/scheduler.cuh>
++#include <flashinfer/attention/scheduler_muse_tileq_v1.cuh>
+ #include <flashinfer/pos_enc.cuh>
+ 
+ #include "batch_prefill_config.inc"
+--- a/flashinfer/data/csrc/batch_prefill_paged.cu
++++ b/flashinfer/data/csrc/batch_prefill_paged.cu
+@@ -14,7 +14,7 @@
+  * limitations under the License.
+  */
+ #include <flashinfer/attention/mask.cuh>
+-#include <flashinfer/attention/scheduler.cuh>
++#include <flashinfer/attention/scheduler_muse_tileq_v1.cuh>
+ #include <flashinfer/pos_enc.cuh>
+ 
+ #include "batch_prefill_config.inc"

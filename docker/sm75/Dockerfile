@@ -315,6 +315,25 @@ RUN --mount=type=bind,source=docker/sm75/runtime/w_int8,target=/w-int8 \
         "$site/vllm/model_executor/layers/quantization/__init__.py"; \
     python3 -c 'from vllm_sm75_wint8 import ops; assert ops.padded_k(65) == 128; from vllm.model_executor.layers.quantization.sm75_wint8 import Sm75Wint8Config, Sm75Wint8LinearMethod; from vllm.model_executor.layers.quantization.humming import HummingConfig; import vllm.model_executor.layers.quantization.humming'
 
+# FlashInfer FA2 packed query lengths 65..128 with 128-dim heads and 1-byte FP8
+# KV select 64-row Q tiles instead of one 128-row tile. This targets the
+# Muse-Glimmer DFlash2/7 target verification step (8 query tokens x GQA 16 =
+# 128 packed rows) without changing other Q tile shapes. Adapted from
+# lepoulet1/VLLM-SM75-lepoulet commit 7851c990bcb4c087ba85b056b4084b5dc32e12e7
+# (Apache-2.0), 07-attn-glimmer.patch.
+# The generated FA2 host sources include a versioned copy of the patched
+# scheduler header, so existing FlashInfer JIT caches notice the changed source
+# and rebuild the affected batch-prefill modules instead of reusing stale ones.
+RUN --mount=type=bind,source=docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch,target=/flashinfer-tile-q.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /flashinfer-tile-q.patch; \
+    cp "$site/flashinfer/data/include/flashinfer/attention/scheduler.cuh" \
+        "$site/flashinfer/data/include/flashinfer/attention/scheduler_muse_tileq_v1.cuh"; \
+    grep -q 'MuseTileQ' "$site/flashinfer/data/include/flashinfer/attention/scheduler.cuh"; \
+    grep -q 'scheduler_muse_tileq_v1.cuh' "$site/flashinfer/data/csrc/batch_prefill.cu"; \
+    grep -q 'scheduler_muse_tileq_v1.cuh' "$site/flashinfer/data/csrc/batch_prefill_paged.cu"
+
 # SWA next-turn KV retention, adapted from lepoulet1/VLLM-SM75-lepoulet
 # (01-swa-next-turn.patch, Apache-2.0). Opt-in with
 # VLLM_SWA_NEXT_TURN_RETENTION=1; off by default. Keep this layer last so

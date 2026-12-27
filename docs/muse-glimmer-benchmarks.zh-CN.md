@@ -47,6 +47,21 @@ Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 8、9
 
 优化后的强制通用 W8 路径的 prefill 仍比匹配 Humming 慢 2.7–2.9%，decode 慢 3.3–3.9%；因此默认 `auto` 让 W8 继续走 Humming，发布的 Muse INT8 档保持现有 Humming 路线。采用最终 W8 走 Humming 的默认策略后，测试镜像在 T10 6–9 上 4K/128 实测 1,317.77 / 151.39 tok/s、32K/512 为 1,452.18 / 153.06（启动 KV 410,974 tokens），日志中无 `SM75 generic` W8 分发记录，图像卡片与续写检查均通过。`VLLM_SM75_WINT8_LINEAR=off` 会让 Humming 配置强制走上游 Humming 路径，显式 `--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
 
+### SM75 FlashInfer FP8 verify tile-Q 对比
+
+默认 SM75 镜像应用 `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`，改编自 `lepoulet1/VLLM-SM75-lepoulet` 提交 `7851c990bcb4c087ba85b056b4084b5dc32e12e7`（`07-attn-glimmer.patch`，Apache-2.0；保留上游 FlashInfer 和 vLLM 声明）。在 SM75 上补丁通过 `MuseTileQ` 修改 FlashInfer FA2 planner：当打包 query 长度为 65–128、`head_dim`/`head_dim_qk` 为 128 且 KV 为 1 字节（FP8/FP4）时返回 `cta_tile_q=64`（上游为 128 行 tile）；其他形状保持上游 `FA2DetermineCtaTileQ` 结果。Muse-Glimmer DFlash2/7 校验步骤在 FP8 KV 上打包 8 query token × GQA 分组 16 = 128 行，因此 plan 从 128 变为 64。Dockerfile 还将 FA2 `batch_prefill.cu` 和 `batch_prefill_paged.cu` 的 include 指向打过补丁头文件的版本化副本（`scheduler_muse_tileq_v1.cuh`），使已有主机 FlashInfer JIT 缓存会重写生成的 host 源码并重编受影响的 batch-prefill 对象，而不会复用基线对象。
+
+匹配对比在 Superserver T10 12、13 号卡（2 × T10，TP2，PP1）进行：Muse-Glimmer-1.5-30B-NVFP4 及配套 DFlash2/7 草稿，`muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env`，fast 模式，目标 FP8 KV、草稿 FP16 KV，解码 CUDA Graph，关闭前缀缓存（`DISABLE_PREFIX_CACHING=1`），贪心采样，使用显式 token ID 提示（4K/32K 为合成 ` 1 2 3 4` 重复，另加四个自然提示）。基线和补丁镜像由同一份 v0.3.8 Dockerfile 构建（基线 56 层，补丁镜像增加最后的 FlashInfer 层，已核对共享前缀）。每个镜像在独立服务会话中各运行两轮（每轮先预热一次 4K/128）；表中给出 decode 均值 ± 样本标准差、中位数与样本数 `n`，以及 prefill 均值。切换镜像时复用保存的主机缓存中已编译 FP8 模块；最终带版本化 include 的镜像另行用对象 mtime 晚于镜像头文件的基线缓存验证（生成源码变化、对象重编译、probe plan 128→64）。
+
+| 测量（prompt / completion） | 基线 decode tok/s | 补丁后 decode tok/s | Decode 变化（均值 / 中位数） | 基线 → 补丁后 prefill tok/s |
+| --- | --- | --- | ---: | ---: |
+| 4K / 128 | 186.21 ± 3.21（中位 185.89，n=10） | 189.24 ± 1.77（中位 189.25，n=10） | +1.63% / +1.81% | 1,427.5 → 1,421.2 (-0.44%) |
+| 4K / 512 | 189.00 ± 1.96（中位 189.21，n=6） | 193.24 ± 2.07（中位 192.77，n=6） | +2.24% / +1.88% | 1,406.2 → 1,398.8 (-0.52%) |
+| 4K / 1,024 | 187.88 ± 0.97（中位 188.39，n=3） | 193.35 ± 2.18（中位 192.18，n=3） | +2.91% / +2.01% | 1,381.1 → 1,375.8 (-0.39%) |
+| 32K / 512 | 189.02 ± 3.09（中位 189.95，n=6） | 193.74 ± 2.11（中位 193.23，n=6） | +2.49% / +1.73% | 1,278.0 → 1,274.4 (-0.28%) |
+
+所有记录请求的 prompt/completion token 数与请求一致，缓存 token 为 0 且无错误；合成 4K/32K 请求在两个镜像上均接受全部草稿 token（接受率 1.0，平均接受长度 8.0）。直接 FlashInfer probe 验证 planner 条件：128 打包行、128 维 head、FP8 KV 在 full、SWA 和 batch-2 形状上 plan `cta_tile_q` 由 128 变为 64，输出有限，最大绝对误差 7.6e-6–1.1e-5；非目标 packed 64/144/16 行以及 16 query head/GQA-8 packed 64 形状保持上游 plan 且输出逐位一致。端到端贪心输出在全部五个会话（两轮基线、两轮补丁、另加一轮补丁复测）中对 4K/128（128 token）、32K/512（512 token）和四个 64-token 自然提示逐 token 一致。一个自然提示的草稿接受计数从基线 24/273（39 步）可重复地变为 25/266（38 步），但输出的 64 个 token ID 完全相同；其余三个自然提示的投机指标一致。单 kernel probe 计时在重复运行间波动较大，属于微基准噪声，不作为提速依据；上表端到端数据为实测收益。风险：此 planner 改动对 SM75 上所有 packed query 长度 65–128、128 维 head、1 字节 KV 的 FlashInfer FA2 调用生效（不限于 Muse）；数值扰动约 1e-5；升级 FlashInfer 时需复查补丁上下文。升级后首次运行会在 GPU 主机上编译受影响的 FP8 batch-prefill 模块，实测 JIT 编译约需 1–2 分钟。
+
 下方历史表格保留当时的 profile 版本和实测结果；已移除的 profile 文件可通过 v0.3.7-post3 标签链接查看。
 
 ## Post1 测试口径
