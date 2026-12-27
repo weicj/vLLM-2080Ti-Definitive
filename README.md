@@ -275,6 +275,7 @@ and 8.
 
 - **GGUF** — low-bit Qwen3.8 Flash Next and DeepSeek V4.1 Flash 1017 Coder routes: [Qwen guide](profiles/qwen38-flash-next/README.md) · [DeepSeek guide](profiles/deepseek-v41-flash-1017/README.md).
 - **Activation steering** — per-request control vectors via `vllm_xargs` for Muse-Glimmer, Qwen4Exp and NemoChonk: [guide](docs/activation-steering.md) · [issue #335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335).
+- **SWA next-turn prefix retention** — opt-in reuse of sliding-window KV tails across conversation turns, adapted from lepoulet1's SM75 fork: [guide](docs/non-interactive-launch.md#swa-next-turn-prefix-retention).
 - **Qwen4-35B-A3B** — MoE Top-K / Token Alpha ([results](docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-routed-expert-count)), loop mode, DCP1 and DSpine2 draft: [profiles](profiles/qwen4-35b-a3b/README.md) · [experiments](docs/qwen4-35b-a3b-4xt10-experiments.md).
 
 ## 🚀 Build And Launch
@@ -523,3 +524,7 @@ TurboQuant, Marlin, CUTLASS, Triton and related vLLM kernels.
 Inkling 2 Mini support backports the
 [upstream implementation](https://github.com/vllm-project/vllm/pull/69028) and
 uses the [lvb-s SM75 port](https://github.com/lvb-s/vllm-inkling-sm75).
+
+SWA next-turn KV retention is adapted from
+[lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)
+under Apache-2.0 (commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`).

@@ -38,6 +38,54 @@ Launcher 默认在有其他请求竞争时限制每条请求单步 prefill 最�
 上限设为 `0` 关闭限制，间隔设为 `1` 允许每步 prefill。调大间隔会给正在解码的
 请求留出更多调度步，新请求的首字延迟也会增加。请求积压时，调度器可以放宽间隔。
 
+## SWA 下一轮前缀保留
+
+前缀缓存通常只复用已完成请求的全注意力 KV 块；滑动窗口 KV 块在请求结束时释放，
+因此同一对话的下一轮会重新计算窗口。SM75 镜像包含一个可选补丁，移植自
+lepoulet1 的
+[VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)
+（Apache-2.0，commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`，
+`docker/sm75/patches/kv_cache/swa-next-turn-retention.patch`）。请求释放块之前，
+补丁会缓存滑动窗口尾部，并把前缀检查点刷新到空闲队列最近使用的一端。
+
+这是 Launcher 的全局设置，不是路线 Profile 字段，默认关闭。它要求开启前缀缓存，
+并在 EAGLE/MTP 投机解码时跳过；Muse INT4 上的 DFlash2 受支持。使用
+`--prefix-cache-next-turn-retention 1`（或
+`--set PREFIX_CACHE_NEXT_TURN_RETENTION=1`）开启；launcher 会向容器导出
+`VLLM_SWA_NEXT_TURN_RETENTION=1`。用
+`--prefix-cache-retention-interval N`（或
+`--set PREFIX_CACHE_RETENTION_INTERVAL=N`）设置检查点间隔；该值应为非负的
+block size 倍数，`0` 表示保留语义检查点。关闭前缀缓存时开启下一轮保留，或间隔
+不是数字时，launcher 会报错拒绝。
+
+```bash
+./launcher.sh \
+  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
+  --gpu-devices 6,7 --tp-size 2 --mode fast \
+  --prefix-cache-retention-interval 17920 \
+  --prefix-cache-next-turn-retention 1 \
+  --print-config
+```
+
+用 `--print-config` 核对效果：它会显示 `Prefix retention: next-turn on,
+interval 17920`，并在服务命令中加入 `--env VLLM_SWA_NEXT_TURN_RETENTION=1`。
+去掉 `--print-config` 即启动服务。
+
+在 Superserver 6–7 号 T10 上，以 Muse-Glimmer 1.5 30B INT4（TP2、DFlash2/7、
+`dflash2-int4kv-1x1M-text-image.env`、fast 模式、贪心解码、保留间隔 17,920、
+3 个随机种子）实测：在同一补丁镜像上开启下一轮保留后，第 2 轮 7,094-token
+提示的前缀复用从 6,848 提高到 7,040 tokens（未缓存 246 → 54，−78.0%；缓存
+占比 96.5% → 99.2%），第 3 轮复用从 7,040 提高到 7,104 tokens（未缓存
+97–98 → 33–34）。第 2 轮平均总耗时从 0.615 s 降到 0.545 s，第 3 轮从 0.382 s
+降到 0.320 s；两个冷启动的 150-token decode 用例为 159.9 与 160.5 tok/s，差异
+在噪声范围内。未打补丁的基线镜像在关闭保留时也得到 6,848/246 与 7,040/98 的
+缓存计数，且输出与补丁镜像关闭保留时逐 token 一致。第 1 轮 200-token 输出和
+decode 输出逐 token 一致；多轮贪心输出在第 2 轮共享前 24–26 个 token 后分叉，
+原因是缓存路径与重算路径的 KV 数值不完全相同。该功能仍是仅在上述路线验证过的
+实验性可选项，不是默认 Profile 设置。
+
 ## Qwen4 循环模式
 
 选择 Qwen4-35B-A3B 循环 Profile，在 Launcher 的 **Edit current runtime

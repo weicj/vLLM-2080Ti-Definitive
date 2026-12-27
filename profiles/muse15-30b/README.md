@@ -44,6 +44,8 @@ tested on 2xT10.
 
 W4A8 language projections with dynamic per-token INT8 activations and INT4 group32 KV in global layers; automatic KV sizing and text-and-image input. 4K/128 is a three-run median, 32K/512 is one run, and the last column is N-way concurrent decode.
 
+With prefix caching enabled and the opt-in SWA next-turn retention (global launcher settings `--prefix-cache-retention-interval 17920 --prefix-cache-next-turn-retention 1`), the 1x1M route retained 7,040 of 7,094 turn-2 prompt tokens and 7,104 of 7,137–7,138 turn-3 prompt tokens in a 2xT10 greedy multi-turn test, reducing uncached turn-2 tokens from 246 to 54; see the [launch guide](../../docs/non-interactive-launch.md#swa-next-turn-prefix-retention). The option is off by default.
+
 ## nvfp4_w4a16
 
 Weights [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)

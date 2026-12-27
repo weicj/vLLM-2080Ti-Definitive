@@ -44,6 +44,8 @@ profiles/muse15-30b/
 
 W4A8 语言投影配合按 token 动态量化的 INT8 激活，全局层使用 INT4 group32 KV；自动 KV 分配并支持图文输入。4K/128 取三次中位数，32K/512 测一次，最后一列为 N 路并发解码。
 
+开启前缀缓存并启用可选的 SWA 下一轮保留（全局 launcher 设置 `--prefix-cache-retention-interval 17920 --prefix-cache-next-turn-retention 1`）时，1x1M 路线在 2xT10 贪心多轮实测中第 2 轮复用 7,094 个提示中的 7,040 个 token，第 3 轮复用 7,137–7,138 个中的 7,104 个，未缓存第 2 轮 token 从 246 降至 54；见[启动指南](../../docs/non-interactive-launch.zh-CN.md#swa-下一轮前缀保留)。该选项默认关闭。
+
 ## nvfp4_w4a16
 
 权重 [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 草稿 [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)

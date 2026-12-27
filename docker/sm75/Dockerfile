@@ -314,3 +314,19 @@ RUN --mount=type=bind,source=docker/sm75/runtime/w_int8,target=/w-int8 \
         "$site/vllm/model_executor/layers/quantization/humming.py" \
         "$site/vllm/model_executor/layers/quantization/__init__.py"; \
     python3 -c 'from vllm_sm75_wint8 import ops; assert ops.padded_k(65) == 128; from vllm.model_executor.layers.quantization.sm75_wint8 import Sm75Wint8Config, Sm75Wint8LinearMethod; from vllm.model_executor.layers.quantization.humming import HummingConfig; import vllm.model_executor.layers.quantization.humming'
+
+# SWA next-turn KV retention, adapted from lepoulet1/VLLM-SM75-lepoulet
+# (01-swa-next-turn.patch, Apache-2.0). Opt-in with
+# VLLM_SWA_NEXT_TURN_RETENTION=1; off by default. Keep this layer last so
+# existing runtime stages stay cached.
+RUN --mount=type=bind,source=docker/sm75/patches/kv_cache/swa-next-turn-retention.patch,target=/swa-next-turn-retention.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /swa-next-turn-retention.patch; \
+    python3 -m compileall -q \
+        "$site/vllm/envs.py" \
+        "$site/vllm/v1/core/block_pool.py" \
+        "$site/vllm/v1/core/kv_cache_coordinator.py" \
+        "$site/vllm/v1/core/kv_cache_manager.py" \
+        "$site/vllm/v1/core/single_type_kv_cache_manager.py"; \
+    python3 -c 'import vllm.envs as envs; assert envs.VLLM_SWA_NEXT_TURN_RETENTION is False; from vllm.v1.core.block_pool import BlockPool; assert hasattr(BlockPool, "refresh_cached_blocks")'

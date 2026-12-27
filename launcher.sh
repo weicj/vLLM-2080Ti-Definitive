@@ -1095,6 +1095,8 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   TOOL_CALL_PARSER
   TOOL_PARSER_PLUGIN
   ENABLE_PREFIX_CACHING
+  PREFIX_CACHE_RETENTION_INTERVAL
+  PREFIX_CACHE_NEXT_TURN_RETENTION
   KV_DISK_CACHE_DIR
   KV_DISK_CPU_BYTES
   ENABLE_YARN
@@ -1123,6 +1125,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   SKIP_MM_PROFILING
   ENABLE_AUTO_TOOL_CHOICE
   ENABLE_PREFIX_CACHING
+  PREFIX_CACHE_NEXT_TURN_RETENTION
   ENABLE_YARN
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
@@ -2368,6 +2371,26 @@ apply_prefix_cache_defaults() {
     ENABLE_PREFIX_CACHING=0
   fi
 
+  if [[ -n "${PREFIX_CACHE_RETENTION_INTERVAL:-}" ]]; then
+    if [[ ! "$PREFIX_CACHE_RETENTION_INTERVAL" =~ ^(0|[1-9][0-9]*)$ ]]; then
+      echo "ERROR: PREFIX_CACHE_RETENTION_INTERVAL must be a non-negative integer." >&2
+      return 1
+    fi
+  fi
+  if [[ -n "${PREFIX_CACHE_NEXT_TURN_RETENTION:-}" ]]; then
+    PREFIX_CACHE_NEXT_TURN_RETENTION=$(normalize_bool "$PREFIX_CACHE_NEXT_TURN_RETENTION")
+    if [[ "$PREFIX_CACHE_NEXT_TURN_RETENTION" == "1" ]]; then
+      if [[ "$(current_prefix_cache_label)" != enabled ]]; then
+        echo "ERROR: PREFIX_CACHE_NEXT_TURN_RETENTION=1 requires prefix caching to be enabled." >&2
+        return 1
+      fi
+      VLLM_SWA_NEXT_TURN_RETENTION=1
+    else
+      VLLM_SWA_NEXT_TURN_RETENTION=0
+    fi
+    export VLLM_SWA_NEXT_TURN_RETENTION
+  fi
+
   if config_key_has_explicit_value MAMBA_CACHE_MODE; then
     return 0
   fi
@@ -2471,6 +2494,15 @@ current_prefix_cache_label() {
     printf 'disabled'
   else
     printf 'enabled'
+  fi
+}
+
+current_prefix_cache_next_turn_label() {
+  local value=${PREFIX_CACHE_NEXT_TURN_RETENTION:-${VLLM_SWA_NEXT_TURN_RETENTION:-0}}
+  if [[ "$(normalize_bool "$value")" == 1 ]]; then
+    printf 'on'
+  else
+    printf 'off'
   fi
 }
 
@@ -3705,6 +3737,12 @@ Notes:
   - Use --set KEY=VALUE for advanced envs such as VLLM_* or compiler paths.
   - Use --unset KEY to clear inherited profile/env values and fall back to
     launcher defaults; use --set KEY= to force an empty value when allowed.
+  - Prefix caching is enabled by default. --prefix-cache-retention-interval N
+    sets sparse sliding-window/Mamba checkpoint spacing (multiple of the block
+    size; 0 keeps semantic checkpoints). --prefix-cache-next-turn-retention 1
+    opts into retaining the SWA tail window for the next turn
+    (VLLM_SWA_NEXT_TURN_RETENTION=1; off by default). Both are global launcher
+    settings, not route-profile fields.
   - DFlash repo IDs auto-probe Hugging Face official vs mirror at launch.
     Use HF_ENDPOINT or HF_DOWNLOAD_ROUTE_MODE=official|mirror to pin a route.
   - Non-interactive precedence is CLI > ENV > PROFILE > default.
@@ -6414,7 +6452,12 @@ build_args() {
     enabled)
       VLLM_ARGS+=(--enable-prefix-caching)
       if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
-        VLLM_ARGS+=(--no-swa-bounded-replay --prefix-cache-retention-interval "$MAX_BATCHED_TOKENS")
+        VLLM_ARGS+=(--no-swa-bounded-replay)
+      fi
+      if [[ -n "${PREFIX_CACHE_RETENTION_INTERVAL:-}" ]]; then
+        VLLM_ARGS+=(--prefix-cache-retention-interval "$PREFIX_CACHE_RETENTION_INTERVAL")
+      elif [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
+        VLLM_ARGS+=(--prefix-cache-retention-interval "$MAX_BATCHED_TOKENS")
       fi
       ;;
   esac
@@ -6629,6 +6672,9 @@ server_command_summary() {
   fi
   if [[ "$MODEL_FAMILY" == inkling2 ]]; then
     printf '%q ' --env "VLLM_INKLING_PREFIX_TILE=$RESOLVED_INKLING_PREFIX_TILE"
+  fi
+  if [[ "$(current_prefix_cache_next_turn_label)" == on ]]; then
+    printf '%q ' --env VLLM_SWA_NEXT_TURN_RETENTION=1
   fi
   printf '%q ' "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE"
   printf '%q ' "${SERVER_COMMAND[@]}" "${VLLM_ARGS[@]}"
@@ -8075,7 +8121,7 @@ prepare_runtime_defaults() {
     export DISABLE_PREFIX_CACHING ENABLE_PREFIX_CACHING MAMBA_CACHE_MODE
   fi
   apply_speculative_runtime_defaults
-  apply_prefix_cache_defaults
+  apply_prefix_cache_defaults || return 1
   if is_docker_tp4_t10_qwen_profile && ! config_key_has_override GPU_UTIL; then
     # Refresh saved defaults when Prefix Cache was changed in the menu.
     GPU_UTIL=$(docker_profile_gpu_util "$(resolve_profile_file)" "$GPU_UTIL")
@@ -8197,6 +8243,7 @@ Launch summary:
   Optimization level:   $(if [[ -n "${OPTIMIZATION_LEVEL:-}" ]]; then printf -- '-O%s' "$OPTIMIZATION_LEVEL"; else printf 'default'; fi)
   TQ diagnostics:       $(current_tq_diagnostics_label)
   Prefix cache:         $(current_prefix_cache_label)
+  Prefix retention:     next-turn $(current_prefix_cache_next_turn_label), interval ${PREFIX_CACHE_RETENTION_INTERVAL:-default}
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}
   PLE placement:        $ple_label
   Looped Qwen4:         ${QWEN4_LOOP:-0}

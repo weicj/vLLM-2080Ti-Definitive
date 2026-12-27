@@ -57,6 +57,62 @@ of `1` allows prefill every step. A longer interval gives active decode more
 steps while new prompts wait longer for their first token. The scheduler
 can relax the interval when requests back up.
 
+## SWA next-turn prefix retention
+
+Prefix caching normally reuses only the full-attention KV blocks of a completed
+prompt; sliding-window KV blocks are freed when the request ends, so the next
+turn of the same conversation recomputes the window. The SM75 image includes
+an opt-in patch adapted from lepoulet1's
+[VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)
+(Apache-2.0, commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`,
+`docker/sm75/patches/kv_cache/swa-next-turn-retention.patch`). Before a
+request releases its blocks, the patch caches the sliding-window tail and
+refreshes the prefix checkpoints at the recently-used end of the free queue.
+
+This is a global launcher setting, not a route-profile field, and it is off
+by default. It requires prefix caching and is skipped for EAGLE/MTP
+speculative decoding; DFlash2 on Muse INT4 is supported. Enable it with
+`--prefix-cache-next-turn-retention 1` (or
+`--set PREFIX_CACHE_NEXT_TURN_RETENTION=1`); the launcher exports
+`VLLM_SWA_NEXT_TURN_RETENTION=1` to the container. Use
+`--prefix-cache-retention-interval N` (or
+`--set PREFIX_CACHE_RETENTION_INTERVAL=N`) to set the checkpoint interval;
+use a non-negative multiple of the block size (`0` keeps semantic
+checkpoints). The launcher rejects next-turn retention when prefix caching is
+disabled and rejects a non-numeric interval.
+
+```bash
+./launcher.sh \
+  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
+  --gpu-devices 6,7 --tp-size 2 --mode fast \
+  --prefix-cache-retention-interval 17920 \
+  --prefix-cache-next-turn-retention 1 \
+  --print-config
+```
+
+Validate the effect with `--print-config`: it reports `Prefix retention:
+next-turn on, interval 17920` and adds `--env VLLM_SWA_NEXT_TURN_RETENTION=1`
+to the server command. Without `--print-config`, the same command starts the
+service.
+
+On Superserver T10s 6–7 with Muse-Glimmer 1.5 30B INT4 (TP2, DFlash2/7,
+`dflash2-int4kv-1x1M-text-image.env`, fast mode, greedy decoding, retention
+interval 17,920, three seeds), enabling next-turn retention on the same
+patched image raised turn-2 prefix-cache reuse from 6,848 to 7,040 tokens on
+a 7,094-token prompt (uncached 246 → 54, −78.0%; cached share 96.5% → 99.2%)
+and turn-3 reuse from 7,040 to 7,104 tokens (uncached 97–98 → 33–34). Mean
+turn total fell from 0.615 s to 0.545 s (turn 2) and from 0.382 s to 0.320 s
+(turn 3); two cold 150-token decode cases measured 159.9 vs 160.5 tok/s,
+within noise. The baseline image with retention off also produced 6,848/246
+and 7,040/98 cache counts and token-identical outputs to the patched image
+with retention off. The 200-token turn-1 and decode outputs matched
+token-for-token; multi-turn greedy outputs shared 24–26 turn-2 prefix tokens
+and then diverged because cached and recomputed KV paths are not numerically
+identical. This is an experimental opt-in feature validated only on this
+route, not a default profile setting.
+
 ## Looped Qwen4
 
 Select a Qwen4-35B-A3B loop profile and set the path to
