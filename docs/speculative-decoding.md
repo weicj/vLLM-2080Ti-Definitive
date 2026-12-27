@@ -69,6 +69,59 @@ MTP is more sensitive to workload than DFlash2: each additional draft token adds
 
 The Qwen4 native MTP weights were updated during the evaluation; with the current weights, the native k=3 block reaches full acceptance on the synthetic continuation test and delivers the production profile speeds. The repository does not promote wide MTP settings such as MTP/16: the verification work grows faster than the useful token gain.
 
+### 0.1.x LongGen3 task-sensitivity sweep
+
+The 0.1.x line ran a fuller MTP depth sweep on dual RTX 2080 Ti TP=2. This
+LongGen3 4096/1024 test used three Chinese long-generation prompts of about
+4,096 prompt tokens and up to 1,024 generated tokens each; cold start, model
+load, graph capture and first-request JIT are excluded. `Prefill TTFT` is
+prompt tokens divided by TTFT; `Decode` is completion tokens divided by decode
+time after TTFT. The task columns are per-case decode tok/s: `Code` (simple
+Python generation), `Science` (scientific-computing analysis) and `Prose`
+(Chinese romance/natural prose). Weighted acceptance is the log-window
+`SpecDecoding` metric mapped back to the sequential requests, not a separate
+benchmark-runner field.
+
+#### Qwen3.6-27B GPTQ-INT4
+
+| MTP | Prefill TTFT tok/s | Decode tok/s | vs noMTP | Code | Science | Prose | Weighted accept |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| noMTP | 1788.36 | 43.59 | 1.00x | 43.27 | 44.11 | 43.27 | — |
+| MTP1 | 1740.58 | 42.94 | 0.99x | 44.05 | 46.35 | 38.98 | 87.0% |
+| MTP2 | 1735.05 | 49.11 | 1.13x | 48.01 | 55.19 | 45.04 | 77.2% |
+| MTP3 | 1729.25 | 60.62 | 1.39x | 59.95 | 63.87 | 58.14 | 67.9% |
+| MTP4 | 1738.42 | 60.77 | 1.39x | 63.10 | 64.57 | 55.31 | 57.7% |
+| MTP5 | 1732.00 | 59.55 | 1.37x | 61.16 | 66.67 | 52.41 | 51.3% |
+
+MTP3 and MTP4 are effectively tied on aggregate decode (60.62 vs 60.77 tok/s),
+but MTP3 is stronger on Chinese prose (58.14 vs 55.31 tok/s). That is why MTP3
+remains the conservative mixed-workload default, while MTP4 is a code/science
+speed option.
+
+#### Gemma4-31B GPTQ-INT4
+
+| MTP | Prefill TTFT tok/s | Decode tok/s | vs noMTP | Code | Science | Prose | Weighted accept |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| noMTP | 1626.98 | 31.65 | 1.00x | 31.55 | 31.77 | 31.54 | — |
+| MTP1 | 1635.45 | 21.47 | 0.68x | 22.89 | 21.11 | 20.42 | 81.3% |
+| MTP2 | 1637.95 | 28.92 | 0.91x | 32.99 | 28.35 | 26.07 | 71.5% |
+| MTP3 | 1635.95 | 33.71 | 1.07x | 41.70 | 33.36 | 28.20 | 63.5% |
+| MTP4 | 1609.10 | 36.64 | 1.16x | 46.97 | 35.94 | 29.99 | 56.2% |
+| MTP5 | 1634.69 | 39.06 | 1.23x | 52.79 | 39.57 | 29.68 | 48.7% |
+| MTP6 | 1640.97 | 40.26 | 1.27x | 56.87 | 41.25 | 30.00 | 43.3% |
+| MTP7 | 1629.21 | 41.19 | 1.30x | 55.11 | 42.53 | 31.88 | 39.5% |
+| MTP8 | 1625.00 | 39.11 | 1.24x | 57.37 | 39.39 | 28.82 | 34.7% |
+| MTP9 | 1624.51 | 38.12 | 1.20x | 55.59 | 39.17 | 27.64 | 31.2% |
+| MTP10 | 1616.40 | 38.56 | 1.22x | 56.99 | 38.81 | 28.15 | 29.9% |
+
+Gemma benefits more gradually and is more workload-sensitive. MTP7 was the
+numeric best aggregate (41.19 tok/s, 1.30x), while MTP8 was the first decline.
+Code and science kept improving into higher K, whereas prose stayed weak and
+topped out around MTP7. Weighted acceptance fell from 87.0% at Qwen MTP1 to
+51.3% at MTP5, and from 81.3% at Gemma MTP1 to 29.9% at MTP10. Higher K adds
+draft and verification work even as acceptance falls, so high-K MTP is a tuned
+profile choice for structured workloads, not a universal default.
+
 ## Choosing a setting
 
 - **General/code workload:** DFlash2 `n=7` where a DFlash2 draft is available; otherwise MTP/3.
