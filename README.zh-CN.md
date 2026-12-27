@@ -42,10 +42,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 ## 🧠 支持模型
 
-表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，
-decode 数值反映高命中率接受场景；各档的运行时版本、KV 布局与完整测试方法见对应
-Profile 说明。
-
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
 **v0.3.8 · 2 × / 4 × T10 · DFlash2 (n=7) · 图文输入**
@@ -73,13 +69,13 @@ Profile 说明。
 | 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,439 / 163 | 1,716 / 166 | 503 |
 | 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,530 / 164 | 1,766 / 166 | 721 |
 
-**测试口径** · 4K/128（4,096 输入 / 128 输出）取三次顺序测试的中位数，
-32K/512（32,768 输入 / 512 输出）为单次测试，两者均为单路。最后一列为按
-Profile 并发数发送 128 输入 / 8,096 输出请求时的 N 路并发解码。测试关闭
-前缀缓存。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映高命中率
-接受场景；真实任务的解码速度取决于草稿接受率。所有行使用 DFlash2（n=7，
-FP16 草稿 KV），在 `vllm-2080ti:0.3.8-vllm0.34.0` 上以 Launcher fast 模式与
-解码 CUDA Graph 运行。所有档支持图文输入，图像限制为 512 token。
+· **运行时** · `vllm-2080ti:0.3.8-vllm0.34.0`，Launcher fast 模式与解码 CUDA Graph。
+
+· **KV 与输入** · KV 精度见各行；所有档支持图文输入，图像限制为 512 token。
+
+· **投机解码** · 所有行使用 DFlash2 (n=7)，草稿 KV 为 FP16。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景。4K/128 取三次顺序测试的中位数，32K/512 为单次测试，两者均为单路。测试关闭前缀缓存。最后一列为按 Profile 并发数发送 128 输入 / 8,096 输出请求时的 N 路并发解码。
 
 **模型卡** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [Coder393 INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8) · [Profile 与测试方法](profiles/muse15-30b/README.zh-CN.md)
 
@@ -103,12 +99,13 @@ FP16 草稿 KV），在 `vllm-2080ti:0.3.8-vllm0.34.0` 上以 Launcher fast 模�
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-**测试口径** · 吞吐按 prefill / decode 显示，单位为 tok/s。每路请求按表头的
-4K/128 或 32K/512 输入/输出 token 数测试；测速请求为纯文本。并发 prefill
-统计到所有请求收到首 token 时的总输入吞吐；并发 decode 统计共同解码窗口内
-的总吞吐。MTP/3 启用三个投机 token，草稿 KV 使用 FP16；自回归档关闭投机解码。
-测试采用高接受率（高草稿命中率）合成续写，decode 数值反映高命中率接受场景；
-真实任务的解码速度取决于草稿接受率。运行时 v0.3.6。
+· **运行时** · v0.3.6 运行时，集成 Humming、FlashQLA、FlashInfer 与 FULL_AND_PIECEWISE CUDA Graph。
+
+· **KV 与输入** · 六个 Profile 包含五个显存 KV 档和一个锁页主存 KV 档；测速请求为纯文本。
+
+· **投机解码** · MTP/3 使用三个投机 token，草稿 attention KV 为 FP16；AR 档为自回归解码。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景。每路请求按表头的 4K/128 或 32K/512 输入/输出 token 数测试。并发 prefill 统计到所有请求收到首 token 时的总输入吞吐；并发 decode 统计共同解码窗口内的总吞吐。
 
 **模型卡** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) · [Profile 与测试方法](profiles/nemochonk-nano/README.zh-CN.md)
 
@@ -139,15 +136,13 @@ FP16 草稿 KV），在 `vllm-2080ti:0.3.8-vllm0.34.0` 上以 Launcher fast 模�
 | 4 x T10 16G | FP8（TP2 × PP2，DFlash2 增量档） | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
 | 4 x T10 16G | FP8（TP2 × PP2，DFlash2 增量档） | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
 
-**测试口径** · \* 表示 NVFP4 KV 搭配 NVFP4 权重，其余档使用 FP8 KV。所有档
-支持图文输入（TP2 × PP2 限制图像为 50,176 像素），测速使用纯文本。T10 每路
-按表头的输入/输出 token 数测试，单路结果采用引擎延迟。并发 prefill 统计首个
-请求发出到所有请求收到首 token 期间的总吞吐，并发 decode 统计共同解码窗口内
-的总吞吐。DCP2 档使用 DFlash2 (n=7)，TP2 × PP2 按表内标注使用 MTP3 或
-DFlash2。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映高命中率接受场景；
-真实任务的解码速度取决于草稿接受率。测试版本：v0.3.5-post4（双 2080 Ti /
-T10 DCP2）、v0.3.7-post3（TP2 × PP2；FP8 DFlash2 档还叠加
-`docker/sm75/patches/qwen4/dflash2-pp2.patch`）。
+· **测试版本** · 双 2080 Ti 与 T10 DCP2 使用 v0.3.5-post4；TP2 × PP2 使用 v0.3.7-post3，FP8 DFlash2 档还叠加 `docker/sm75/patches/qwen4/dflash2-pp2.patch`。
+
+· **KV 与输入** · \* 表示 NVFP4 KV 搭配 NVFP4 权重，其余档使用 FP8 KV。所有档支持图文输入（TP2 × PP2 限制图像为 50,176 像素），测速使用纯文本。
+
+· **投机解码** · DCP2 档使用 DFlash2 (n=7)，TP2 × PP2 按表内标注使用 MTP3 或 DFlash2。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景。T10 每路按表头的输入/输出 token 数测试，单路结果采用引擎延迟。并发 prefill 统计首个请求发出到所有请求收到首 token 期间的总吞吐；并发 decode 统计共同解码窗口内的总吞吐。
 
 **模型卡** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 草稿](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Profile 与测试方法](profiles/qwen4-35b-a3b/README.zh-CN.md)
 
@@ -168,12 +163,13 @@ T10 DCP2）、v0.3.7-post3（TP2 × PP2；FP8 DFlash2 档还叠加
 | 4 x T10 16G | FP8 | **2 x 220K** | 1 | 1340 / 210 | 1427 / 208 |
 | 4 x T10 16G | FP8 | **2 x 220K** | 2 | 1670 / 385 | 1487 / 355 |
 
-**测试口径** · 吞吐按 prefill / decode 显示，单位为 tok/s；并发 decode 统计
-共同解码窗口内的总吞吐。测速请求使用纯文本。KV：4 × T10 FP8 1 × 262K/240K
-为 FP16，4 × T10 NVFP4 为 TQK8V4，其余为 FP8。双 2080 Ti 和 4 × T10
-1 × 240K 支持图文输入（其余为纯文本档）。测试使用 DFlash2 (n=7) 与高接受率
-（高草稿命中率）合成续写，decode 数值反映高命中率接受场景；真实任务的解码速度
-取决于草稿接受率。运行时：v0.2.1（双 2080 Ti）、v0.3.0（4 × T10）。
+· **运行时** · v0.2.1（双 2080 Ti）、v0.3.0（4 × T10）。
+
+· **KV 与输入** · 4 × T10 FP8 1 × 262K/240K 为 FP16 KV，4 × T10 NVFP4 为 TQK8V4 KV，其余为 FP8 KV。双 2080 Ti 和 4 × T10 1 × 240K 支持图文输入（其余为纯文本档）；测速请求使用纯文本。
+
+· **投机解码** · 测试使用 DFlash2 (n=7)。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
 **模型卡** · [Unsloth NVFP4](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) · [DFlash2 草稿](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [Profile 与测试方法](profiles/qwen38-27b/README.zh-CN.md)
 
@@ -189,11 +185,13 @@ T10 DCP2）、v0.3.7-post3（TP2 × PP2；FP8 DFlash2 档还叠加
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-**测试口径** · 吞吐按 prefill / decode 显示，单位为 tok/s；并发 decode 统计
-共同解码窗口内的总吞吐。实验档 v0.3.5-post2 使用 FP8 KV、图文输入与
-DFlash2 (n=7)，测试采用高接受率（高草稿命中率）合成续写，decode 数值反映高命中率
-接受场景（真实任务的解码速度取决于草稿接受率），开启 SM75 GDN 与分页 QSA 优化
-并关闭 Prefix Cache。测速请求使用纯文本。
+· **运行时** · 实验档 v0.3.5-post2，开启 SM75 GDN 与分页 QSA 优化，关闭 Prefix Cache。
+
+· **KV 与输入** · FP8 KV；支持图文输入；测速请求使用纯文本。
+
+· **投机解码** · 测试使用 DFlash2 (n=7)。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
 **模型卡** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 草稿](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [Profile 与测试方法](profiles/qwen38-flash-next/README.zh-CN.md)
 
@@ -214,11 +212,13 @@ DFlash2 (n=7)，测试采用高接受率（高草稿命中率）合成续写，d
 | 4 x T10 16G | **2 x 512K** | 2 | 3398 / 444 | 3353 / 338 |
 | 4 x T10 16G | **4 x 250K** | 4 | 2966 / 653 | 2992 / 427 |
 
-**测试口径** · 吞吐按 prefill / decode 显示，单位为 tok/s；并发 decode 统计
-共同解码窗口内的总吞吐。全部档使用 FP8 KV 与 DFlash2 (n=7)，采用高接受率
-（高草稿命中率）合成续写，decode 数值反映高命中率接受场景（真实任务的解码速度取决于
-草稿接受率）。运行时 v0.3.0。双 T10 2 × 176K 为纯文本；其余档支持图文输入，
-测速每条请求包含一张图片。
+· **运行时** · v0.3.0。
+
+· **KV 与输入** · 全部档使用 FP8 KV。双 T10 2 × 176K 为纯文本；其余档支持图文输入，测速每条请求包含一张图片。
+
+· **投机解码** · 测试使用 DFlash2 (n=7)。Profile 指南中的 DSpark 测试也使用高接受率续写。真实任务的解码速度取决于草稿接受率。
+
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
 **模型卡** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 草稿](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2) · [Profile 与测试方法](profiles/inkling-2-mini/README.zh-CN.md)
 
