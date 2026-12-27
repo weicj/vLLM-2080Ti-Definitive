@@ -73,29 +73,33 @@ Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #331, #332,
 
 ### Launcher
 
-- **Scoped service stop (#336):** "Stop service" enumerates Launcher-managed
-  PID files and orphan vLLM API/worker processes, confirms the selected entry,
-  and stops only that service with token/PID checks and process-tree cleanup
-  instead of terminating every managed service.
-- **Read-only monitoring and KV visibility (#338):** adds the `--monitor` /
-  `--monitor-once` terminal dashboard (also `M` from the menu) with live
-  prefill/decode tok/s, recent throughput samples, KV-cache allocation and
-  usage, prefix-cache hits and per-route engine state. It reads `/metrics`,
-  service logs or state files and never starts, stops or changes a service;
-  the home service status also displays allocated KV.
-- **DP-aware topology selection (#339):** interactive and `--dp-size` flows
-  select DP before TP/PP, enforce `GPU count = DP × TP × PP`, check peer
-  access and show the rank layout; topology recommendations also account for
-  DP.
-- **Global runtime settings (#340):** Prefix Cache moves to a global Launcher
-  setting inherited by profiles (including Qwen4 and NemoChonk) instead of a
-  per-route field. Adds prefix-retention interval/next-turn switches, validates
-  and forwards `INKLING_PREFIX_TILE`, and resolves legacy Muse profile aliases.
-- **Activation steering (#337):** exposes opt-in per-request control vectors in
-  Advanced options and CLI (`--activation-steering`,
-  `--activation-steering-vectors`, `--activation-steering-capture`), with a
-  JSON/single-file vector registry, request-level `vllm_xargs` selection and
-  capture-based fitting. See [steering guide](docs/activation-steering.md).
+The Launcher received a systemic overhaul rather than a series of patch-level
+changes. Interactive startup now defaults to a new full-screen, mouse-aware,
+bilingual **Launcher Console** (`tools/launcher_console*.py`,
+`tools/launcher_ui.py`), while the classic numbered menu remains available via
+`--classic`. The console, classic menu, non-interactive CLI, `--print-config`
+and `--set` share one state file, profile schema and startup path, so settings
+and route decisions no longer diverge between entry points.
+
+- **Workspace-based console:** replaces the flat menu flow with dedicated
+  Home, Models, Profiles, GPU, Settings, Benchmark, System, Monitor, Chat and
+  Instance pages. Adds model-browser path discovery, live filtering,
+  deterministic `--snapshot` rendering, mouse/keyboard navigation, themes,
+  multi-instance management, in-console update and JIT-cache controls. Console
+  launches enable live metrics (`DISABLE_LOG_STATS=0`) for speed indicators by
+  default; settings can restore benchmark-matched behavior.
+- **Unified topology and service lifecycle:** DP is selected before TP/PP with
+  `GPU count = DP × TP × PP`, peer-access checks and rank-layout display
+  (#339). Service stop is scoped to the selected instance and cleans up its
+  orphan workers (#336). The read-only `--monitor` / `--monitor-once` dashboard
+  surfaces live prefill/decode throughput, KV allocation and prefix-cache
+  state (#338).
+- **Centralized runtime policy:** Prefix Cache moves from per-route fields to a
+  global Launcher setting inherited by profiles (#340); profile aliases and
+  `INKLING_PREFIX_TILE` validation/forwarding live in the Launcher. Prefix
+  retention flags and activation-steering options (#337) use the same launch
+  and environment-forwarding path. See the
+  [Launcher Console guide](docs/launcher-console.md).
 
 ### Profiles
 
