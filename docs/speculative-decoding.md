@@ -26,13 +26,6 @@ Native references:
 
 vLLM 2080 Ti Definitive Edition, TP4/DCP2, FP8 target KV, FP16 draft KV, 98,304-token window, 4,096-token prefill chunk, single stream, prefix caching and async scheduling disabled. Synthetic rows use one request per length; real-task rows use three paired tasks per depth.
 
-| Depth | Synthetic 4K/128 prefill / decode (tok/s) | Synthetic 32K/512 prefill / decode (tok/s) | Draft acceptance (32K) | 32K round time |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 2,851 / 77.2 | 5,922 / 78.7 | 100% | 25.37 ms |
-| 3 | 1,488 / 143.1 | 5,932 / 147.4 | 100% | 27.08 ms |
-| 5 | 2,369 / 215.9 | 5,927 / 198.9 | 100% | 29.88 ms |
-| 7 | 3,898 / 295.2 | 5,925 / 288.7 | 100% | 27.66 ms |
-
 Real tasks, off-thinking, temperature 0:
 
 | Depth | Python decode (tok/s) | Python committed/round | Chinese prose decode (tok/s) | Chinese prose committed/round |
