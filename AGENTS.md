@@ -41,9 +41,10 @@ benchmark guesses.
 - Keep profile files focused on route parameters only. Do not store global
   service settings such as GPU selection, port, chat template, or reasoning
   defaults inside route profiles.
-- Formal profiles must support the global Prefix Cache setting. Keep routes
-  that require it to be disabled under `profiles/experimental/`.
-- Use the hardware-specific README files under `profiles/` as the source of
+- Formal profiles must support the global Prefix Cache setting. Place routes
+  that require it to be disabled under `profiles/<model>/experimental/` and
+  mark them with `EXPERIMENTAL=1`.
+- Use the model README files under `profiles/<model>/` as the source of
   truth for shipped profiles.
 - If adding or promoting a profile, include capacity evidence and throughput
   evidence using the repository's documented benchmark口径.

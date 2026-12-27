@@ -26,6 +26,7 @@ assert_eq() {
 }}}}
 JSON
   assert_eq W8A8 "$(guess_precision_scheme "$checkpoint/weights" compressed-tensors)" "INT8 weights and activations"
+  assert_eq W8A8 "$(guess_precision_scheme "$checkpoint/weights" humming)" "Humming INT8 weights and activations"
   sed -i 's/"input_activations":.*/"input_activations":null/' "$checkpoint/weights/config.json"
   assert_eq auto "$(guess_precision_scheme "$checkpoint/weights" compressed-tensors)" "INT8 weights-only metadata is not W8A8"
   mv "$checkpoint/weights" "$checkpoint/INT8"
@@ -102,7 +103,7 @@ reset_message_type_test_state() {
 
 (
   unset PROFILE_FILE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
-  host_profile=experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
+  host_profile=nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   for old_context in 500K 524K; do
     PROFILE="4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x${old_context}-host-kv-text-image.env"
     assert_eq "$PROFILE_DIR/$host_profile" "$(resolve_profile_file)" "legacy NemoChonk host profile"
@@ -122,11 +123,11 @@ reset_message_type_test_state() {
 (
   unset PROFILE_FILE
   PROFILE=4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
-  assert_eq "$PROFILE_DIR/experimental/nemochonk-nano/4xT10/${PROFILE##*/}" \
+  assert_eq "$PROFILE_DIR/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/${PROFILE##*/}" \
     "$(resolve_profile_file)" "legacy NemoChonk NVFP4 368K profile"
 
   PROFILE=8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image.env
-  assert_eq "$PROFILE_DIR/experimental/qwen38-flash-next/8xT10/nvfp4/${PROFILE##*/}" \
+  assert_eq "$PROFILE_DIR/qwen38-flash-next/experimental/nvfp4_w4a16/8x16G/tp8/${PROFILE##*/}" \
     "$(resolve_profile_file)" "legacy Flash Next NVFP4 profile"
 )
 
@@ -419,7 +420,7 @@ SPECULATIVE_METHOD=dflash
 
   assert_eq 0 "$(is_dspine2_route; echo $?)" "DSpine2 architecture route"
   assert_eq 'dspine2/7 (dspine)' "$(current_speculative_label)" "DSpine2 current spec label"
-  assert_eq 'dspine2:7' "$(profile_speculative_label "$PROFILE_DIR/experimental/qwen4-35b-a3b-dspine2/4xT10/fp8/dspine2-fp8kv-1x131K-text-only.env")" "DSpine2 profile label"
+  assert_eq 'dspine2:7' "$(profile_speculative_label "$PROFILE_DIR/qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dspine2-fp8kv-1x131K-text-only.env")" "DSpine2 profile label"
   validate_dspine2_route
 
   SPECULATIVE_MODEL=/models/Qwen4-35B-A3B-DSpine2-b8
@@ -443,6 +444,68 @@ SPECULATIVE_METHOD=dflash
   SPECULATIVE_METHOD=none
   validate_dspine2_route
   assert_eq 1 "$(is_dspine2_route; echo $?)" "DSpine2 route requires DFlash method"
+)
+
+(
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  touch "$MODEL_DIR/params.json"
+  GPU_DEVICES=0,1,2,3
+  TP_SIZE=1
+  PP_SIZE=4
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  nvidia-smi() { printf 'GPU-test\n'; }
+
+  nemo_profile="$PROFILE_DIR/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env"
+  apply_profile_overrides "$nemo_profile"
+  prepare_nemochonk_profile
+  assert_eq 64 "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" "NemoChonk profile staging budget"
+  assert_eq 32768 "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS" "NemoChonk profile indexer limit"
+
+  parse_launcher_args --nemo-flashinfer-staging-mib 128 --set NEMO_INDEXER_PREFILL_MAX_TOKENS=131072
+  apply_profile_overrides "$nemo_profile"
+  prepare_nemochonk_profile
+  docker_server_options
+  args=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_NEMO_FLASHINFER_STAGING_MIB=128' <<< "$args"
+  grep -Fxq 'VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS=131072' <<< "$args"
+  assert_eq 368000 "$MAX_MODEL_LEN" "NemoChonk context length with prefill overrides"
+
+  LOG_DIR=$model_dir
+  STATE_FILE="$LOG_DIR/nemo.state"
+  save_manager_state
+  unset NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS
+  CONFIG_OVERRIDE_SOURCE=()
+  load_manager_state
+  assert_eq 128 "$NEMO_FLASHINFER_STAGING_MIB" "Saved NemoChonk staging budget"
+  assert_eq 131072 "$NEMO_INDEXER_PREFILL_MAX_TOKENS" "Saved NemoChonk indexer limit"
+
+  parse_launcher_args --set NEMO_FLASHINFER_STAGING_MIB= --set NEMO_INDEXER_PREFILL_MAX_TOKENS=
+  load_manager_state
+  apply_profile_overrides "$nemo_profile"
+  prepare_nemochonk_profile
+  assert_eq 64 "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" "NemoChonk NVFP4 staging default"
+  assert_eq 32768 "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS" "NemoChonk indexer default"
+  KV_CACHE_DTYPE=fp8_ds_mla
+  prepare_nemochonk_profile
+  assert_eq 32 "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" "NemoChonk FP8 staging default"
+
+  NEMO_INDEXER_PREFILL_MAX_TOKENS=0
+  if prepare_nemochonk_profile 2>/dev/null; then
+    echo "invalid NemoChonk indexer limit unexpectedly accepted" >&2
+    exit 1
+  fi
+  unset NEMO_INDEXER_PREFILL_MAX_TOKENS
+  NEMO_FLASHINFER_STAGING_MIB=1.5
+  if prepare_nemochonk_profile 2>/dev/null; then
+    echo "invalid NemoChonk staging budget unexpectedly accepted" >&2
+    exit 1
+  fi
+  CONFIG_OVERRIDE_SOURCE=()
+  apply_profile_overrides "$profile_without_mode"
+  assert_eq "" "${NEMO_FLASHINFER_STAGING_MIB:-}" "NemoChonk staging budget cleared on profile switch"
 )
 
 (
@@ -496,7 +559,7 @@ grep -Fxq -- 'auto' <<<"$args"
 (
   unset ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE
   GPU_DEVICES=0,1 TP_SIZE=2
-  apply_profile_overrides "$PROFILE_DIR/2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-text-image.env"
   apply_prefix_cache_defaults
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
@@ -513,9 +576,9 @@ grep -Fxq -- 'auto' <<<"$args"
 
 # Exercise the family-specific launch path with real profiles and local metadata fixtures.
 for route in \
-  experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env \
-  experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env \
-  experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env; do
+  qwen38-flash-next/experimental/nvfp4_w4a16/8x16G/tp8/dflash2-fp8kv-3x240K-text-image.env \
+  deepseek-v41-flash-1017/experimental/gguf_iq2_xxs/8x16G/tp8/gguf-iq2xxs-nvfp4kv-2x1048K-text-only.env \
+  nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env; do
   (
     unset PROFILE_FILE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE
     unset SPECULATIVE_MODEL SPECULATIVE_CONFIG GGUF_FILE DP_SIZE TP_SIZE PP_SIZE
@@ -560,30 +623,63 @@ done
 (
   unset PROFILE_FILE
   PROFILE=2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse INT4 profile name'
+  PROFILE=2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env" \
+    "$(resolve_profile_file)" 'Archived Muse INT4 profile name'
+  PROFILE=2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env" \
+    "$(resolve_profile_file)" 'Archived Muse INT4 dual profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x750K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse NVFP4 FP8 KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse NVFP4 KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
     "$(resolve_profile_file)" 'Superseded Muse text-only profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env
-  assert_eq "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x170K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env" \
     "$(resolve_profile_file)" 'Superseded Muse 8-stream text-only profile name'
 )
 
 (
-  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env"
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env"
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 profile staging budget"
+
+  parse_launcher_args --set MUSE_INT4_FLASHINFER_STAGING_MIB=64
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  muse_runtime_options
+  opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=64' <<< "$opts"
+  assert_eq "" "${KV_CACHE_MIB:-}" "Muse INT4 uses automatic KV memory"
+
+  MUSE_INT4_FLASHINFER_STAGING_MIB=0
+  if prepare_runtime_defaults 2>/dev/null; then
+    echo "invalid Muse INT4 staging budget unexpectedly accepted" >&2
+    exit 1
+  fi
+  MUSE_INT4_FLASHINFER_STAGING_MIB=
+  prepare_runtime_defaults
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 default staging budget"
+
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
@@ -597,7 +693,7 @@ done
   MODEL_DIR=$model_dir
   GPU_DEVICES=10,11,12,13
   MODE=fast
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
   prepare_runtime_defaults
   assert_eq 2 "$TP_SIZE" "Muse pipeline tensor parallelism"
   assert_eq 2 "$PP_SIZE" "Muse pipeline stage count"
@@ -609,14 +705,14 @@ done
   grep -Fxq 'VLLM_PP_LAYER_PARTITION=29,23' <<<"$opts"
 
   DISABLE_PREFIX_CACHING=1
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
   prepare_runtime_defaults
   assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline keeps global Prefix Cache off when switching profiles"
   assert_eq 560000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
   assert_eq 2 "$MAX_NUM_SEQS" "Muse pipeline dual-stream concurrency"
   assert_eq "" "${KV_CACHE_MIB:-}" "Muse pipeline uses automatic KV memory"
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
   assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
   assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "Muse pipeline partition does not carry over"
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
@@ -631,7 +727,7 @@ done
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  PROFILE=4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
+  PROFILE=muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
   PROFILE_FILE="$PROFILE_DIR/$PROFILE"
   apply_profile_overrides "$PROFILE_FILE"
   select_model_path() {
@@ -655,7 +751,7 @@ done
 )
 
 (
-  apply_profile_overrides "$PROFILE_DIR/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env"
   TP_SIZE=2
   PP_SIZE=1
   build_args 127.0.0.1
@@ -683,7 +779,7 @@ done
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 1024
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
   TP_SIZE=4
   select_model_runtime_image
   assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" 'Muse TP4 standard image'
@@ -695,7 +791,7 @@ done
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env"
   TP_SIZE=2
   PP_SIZE=2
   muse_runtime_options
@@ -710,6 +806,29 @@ done
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
+
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env"
+  TP_SIZE=4
+  PP_SIZE=1
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--quantization' <<<"$args" | grep -Fxq humming
+  ! grep -A1 -Fx -- '--kernel-config' <<<"$args" |
+    grep -Fxq '{"linear_backend_per_quant":{"int8_w8a8":"humming"}}'
+
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env"
+  TP_SIZE=2
+  PP_SIZE=2
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--quantization' <<<"$args" | grep -Fxq humming
+  ! grep -A1 -Fx -- '--kernel-config' <<<"$args" |
+    grep -Fxq '{"linear_backend_per_quant":{"int8_w8a8":"humming"}}'
+  assert_eq 31,21 "$MUSE_PP_LAYER_PARTITION" "Muse INT8 pipeline partition"
+  assert_eq 750000 "$MAX_MODEL_LEN" "Muse INT8 pipeline context"
+  assert_eq 2 "$MAX_NUM_SEQS" "Muse INT8 pipeline concurrency"
+  assert_eq "" "${KV_CACHE_MIB:-}" "Muse INT8 pipeline uses automatic KV memory"
+  assert_eq 0.91 "$GPU_UTIL" "Muse INT8 pipeline GPU utilization"
 
 )
 
@@ -733,7 +852,7 @@ done
     fi
   }
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/fp8/tp2pp2/mtp3-fp8kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/mtp3-fp8kv-1x1M-text-image.env"
   prepare_runtime_defaults
   if configure_gpu_parallel_layout "10,11,12" 2>/dev/null; then
     echo "Qwen4 TP2 x PP2 accepted three GPUs" >&2
@@ -779,7 +898,7 @@ done
     exit 1
   fi
   MODEL_DIR="$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk"
-  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env"
   prepare_runtime_defaults
   assert_eq 22,18 "$QWEN4_PP_LAYER_PARTITION" "Qwen4 NVFP4 pipeline partition"
   assert_eq 800000 "$MAX_MODEL_LEN" "Qwen4 NVFP4 pipeline four-stream context"
@@ -796,7 +915,7 @@ done
   grep -Fq "\"model\":\"$hybrid_root/Qwen4-35B-A3B-FP8\"" <<<"$args"
 
   MODEL_DIR="$hybrid_root/Qwen4-35B-A3B-FP8"
-  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
   prepare_runtime_defaults
   assert_eq 21,19 "$QWEN4_PP_LAYER_PARTITION" "Qwen4 FP8 DFlash2 pipeline partition"
   assert_eq 560000 "$MAX_MODEL_LEN" "Qwen4 FP8 DFlash2 pipeline dual-stream context"
@@ -812,7 +931,7 @@ done
   grep -Fq '"num_speculative_tokens":7' <<<"$args"
   grep -Fq "\"model\":\"$hybrid_root/Qwen4-35B-A3B-DFlash2\"" <<<"$args"
 
-  apply_profile_overrides "$PROFILE_DIR/4xT10/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
   assert_eq "" "${QWEN4_PARALLEL:-}" "Qwen4 pipeline preset does not carry over"
   assert_eq "" "${QWEN4_PP_LAYER_PARTITION:-}" "Qwen4 pipeline partition does not carry over"
 )
@@ -967,7 +1086,7 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
 
   # Explicit scheduling settings override a model profile and allow 0/1.
   parse_launcher_args --long-prefill-token-threshold 0 --prefill-schedule-interval 1
-  apply_profile_overrides "$PROFILE_DIR/2xT10/inkling-2-mini/dflash2-fp8kv-1x262K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/inkling-2-mini/inkling2/2x16G/tp2/dflash2-fp8kv-1x262K-text-image.env"
   assert_eq 0 "$LONG_PREFILL_TOKEN_THRESHOLD" "Explicit prefill threshold"
   assert_eq 1 "$PREFILL_SCHEDULE_INTERVAL" "Explicit prefill interval"
   validate_prefill_settings "$LONG_PREFILL_TOKEN_THRESHOLD" "$PREFILL_SCHEDULE_INTERVAL"

@@ -41,7 +41,7 @@ Start a route without entering the menu.
 ```bash
 ./launcher.sh \
   --model-dir /path/to/model \
-  --profile 2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env \
+  --profile qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env \
   --gpu-devices 0,1 --tp-size 2 --pp-size 1 --mode fast
 ```
 

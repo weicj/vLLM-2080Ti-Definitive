@@ -15,7 +15,7 @@
 @@ -1035,4 +1037,12 @@
          residual: torch.Tensor | None,
      ) -> tuple[torch.Tensor, torch.Tensor]:
-+        if self.use_sm75_muse_norm and hidden_states.size(0) < 512:
++        if self.use_sm75_muse_norm and hidden_states.size(0) < 1000000000:
 +            from vllm_sm75_muse.muse_fast import norm
 +
 +            x = self.self_attn(positions, norm(self.input_layernorm, hidden_states))
@@ -40,3 +40,16 @@
              embed_method = PackedMuseEmbedding()
          self.embed_tokens = VocabParallelEmbedding(
              config.vocab_size,
+--- a/vllm/model_executor/layers/linear.py
++++ b/vllm/model_executor/layers/linear.py
+@@ -1847,7 +1847,9 @@
+         bias_ = None if (self.tp_rank > 0 or self.skip_bias_add) else self.bias
+         output_parallel = self.quant_method.apply(self, input_parallel, bias_)
+
+-        if self.reduce_results and self.tp_size > 1:
++        if getattr(self.quant_method, "handles_tp_allreduce", False):
++            output = output_parallel
++        elif self.reduce_results and self.tp_size > 1:
+             output = tensor_model_parallel_all_reduce(output_parallel)
+         else:
+             output = output_parallel

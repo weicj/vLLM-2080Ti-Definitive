@@ -1,0 +1,147 @@
+--- a/vllm/model_executor/models/muse_glimmer.py
++++ b/vllm/model_executor/models/muse_glimmer.py
+@@ -903,8 +903,21 @@
+             )
+         self.act_fn = SiluAndMul()
+ 
+-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+-        gate_up, _ = self.gate_up_proj(x)
++    def forward(self, x: torch.Tensor | None, prequant=None) -> torch.Tensor:
++        if prequant is not None:
++            gate_up = self.gate_up_proj.quant_method.apply_prequant(
++                self.gate_up_proj, prequant
++            )
++        else:
++            gate_up, _ = self.gate_up_proj(x)
++        if getattr(self.down_proj.quant_method, "uses_custom_w4a8", False):
++            from vllm_sm75_muse.muse_fast import silu_quant
++
++            sq = silu_quant(gate_up)
++            if sq is not None:
++                return self.down_proj.quant_method.apply_prequant(
++                    self.down_proj, sq
++                )
+         x = self.act_fn(gate_up)
+         x, _ = self.down_proj(x)
+         return x
+@@ -1011,9 +1024,13 @@
+     def forward(
+         self,
+         positions: torch.Tensor,
+-        hidden_states: torch.Tensor,
++        hidden_states: torch.Tensor | None,
++        prequant=None,
+     ) -> torch.Tensor:
+-        qkv, _ = self.qkv_proj(hidden_states)
++        if prequant is not None:
++            qkv = self.qkv_proj.quant_method.apply_prequant(self.qkv_proj, prequant)
++        else:
++            qkv, _ = self.qkv_proj(hidden_states)
+         q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
+ 
+         # QK-norm over head_dim, fp32, applied BEFORE RoPE; then pre-scale q.
+@@ -1030,7 +1047,12 @@
+         attn_output = self.attn(q, k, v)
+ 
+         # Gate reads the layer input hidden states (not the attn output).
+-        gate, _ = self.output_gate_proj(hidden_states)
++        if prequant is not None:
++            gate = self.output_gate_proj.quant_method.apply_prequant(
++                self.output_gate_proj, prequant
++            )
++        else:
++            gate, _ = self.output_gate_proj(hidden_states)
+         attn_output = torch.sigmoid(gate) * attn_output
+ 
+         output, _ = self.o_proj(attn_output)
+@@ -1080,12 +1102,85 @@
+         residual: torch.Tensor | None,
+     ) -> tuple[torch.Tensor, torch.Tensor]:
+         if self.use_sm75_muse_norm and hidden_states.size(0) < 1000000000:
+-            from vllm_sm75_muse.muse_fast import norm
++            from vllm_sm75_muse.muse_fast import (
++                _fused_decoder_mlp_chunked,
++                norm,
++                norm_quant,
++                norm_residual_fused,
++                post_attn_norm_quant_fused,
++            )
+ 
+-            x = self.self_attn(positions, norm(self.input_layernorm, hidden_states))
+-            residual = norm(self.post_attention_layernorm, x, hidden_states)
+-            x = self.mlp(norm(self.pre_feedforward_layernorm, residual))
+-            return norm(self.post_feedforward_layernorm, x, residual), residual
++            o_proj = self.self_attn.o_proj
++            down_proj = self.mlp.down_proj
++            oq = getattr(o_proj, "quant_method", None)
++            dq = getattr(down_proj, "quant_method", None)
++            o_custom = bool(getattr(oq, "uses_custom_w4a8", False))
++            d_custom = bool(getattr(dq, "uses_custom_w4a8", False))
++            o_proj._muse_fuse_reduce = o_custom
++            down_proj._muse_fuse_reduce = d_custom
++
++            attn_q = None
++            if getattr(
++                self.self_attn.qkv_proj.quant_method, "uses_custom_w4a8", False
++            ) and getattr(
++                self.self_attn.output_gate_proj.quant_method,
++                "uses_custom_w4a8",
++                False,
++            ):
++                attn_q = norm_quant(self.input_layernorm, hidden_states)
++            if attn_q is not None:
++                x = self.self_attn(positions, None, prequant=attn_q)
++            else:
++                x = self.self_attn(
++                    positions, norm(self.input_layernorm, hidden_states)
++                )
++            chunked = None
++            if o_custom and d_custom:
++                chunked = _fused_decoder_mlp_chunked(
++                    self.post_attention_layernorm,
++                    self.pre_feedforward_layernorm,
++                    self.post_feedforward_layernorm,
++                    self.mlp,
++                    x,
++                    hidden_states,
++                    o_proj,
++                )
++                if chunked is not None:
++                    return chunked
++            fused_post = None
++            if o_custom:
++                fused_post = post_attn_norm_quant_fused(
++                    self.post_attention_layernorm,
++                    x,
++                    hidden_states,
++                    self.pre_feedforward_layernorm,
++                    o_proj,
++                )
++            mlp_q = None
++            if fused_post is not None:
++                residual, mlp_q = fused_post
++            else:
++                residual = norm(self.post_attention_layernorm, x, hidden_states)
++                if getattr(
++                    self.mlp.gate_up_proj.quant_method,
++                    "uses_custom_w4a8",
++                    False,
++                ):
++                    mlp_q = norm_quant(
++                        self.pre_feedforward_layernorm, residual
++                    )
++            if mlp_q is not None:
++                x = self.mlp(None, prequant=mlp_q)
++            else:
++                x = self.mlp(norm(self.pre_feedforward_layernorm, residual))
++            y = None
++            if d_custom:
++                y = norm_residual_fused(
++                    self.post_feedforward_layernorm, x, residual, down_proj
++                )
++            if y is None:
++                y = norm(self.post_feedforward_layernorm, x, residual)
++            return y, residual
+ 
+         # Gemma2-style sandwich, replicated explicitly (matches HF MuseGlimmer).
+         residual = hidden_states

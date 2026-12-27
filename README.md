@@ -28,10 +28,12 @@ The runtime targets the full NVIDIA Turing GPU family (SM75, CUDA compute
 capability 7.5). Choose a tested Profile as a starting point based on VRAM
 per GPU and the number of cards.
 
-- **16 GiB per GPU** includes Tesla T10, Tesla T4, and Quadro RTX 5000. Use the
-  T10 Profile guide for your card count. [2 x T10](profiles/2xT10/README.md) · [4 x T10](profiles/4xT10/README.md) · [8 x T10](profiles/8xT10/README.md)
+- **16 GiB per GPU** includes Tesla T10, Tesla T4, and Quadro RTX 5000. The
+  supported capacities are `2x16G`, `4x16G`, and `8x16G`; see the
+  [Profile guide](profiles/README.md) for model-first routes.
 - **24 GiB per GPU** includes TITAN RTX, Quadro RTX 6000, and the 24 GiB Tesla T40.
-  For a dual-GPU setup, start with the [2 x 2080 Ti Profile guide](profiles/2x2080Ti/README.md).
+  For a dual-GPU 2080 Ti 22 GiB setup, the capacity is `2x22G`; see the
+  [Profile guide](profiles/README.md).
 
 | Metric | 2 x 2080Ti 22G | 2 x T10 16G | 4 x T10 16G |
 | --- | ---: | ---: | ---: |
@@ -45,7 +47,7 @@ per GPU and the number of cards.
 | Qwen3.8-27B total All-Reduce traffic per decoded token | 2.50 MiB | 2.50 MiB | 7.50 MiB |
 | Link transfer time lower bound per token | 26.2 µs | 83.2 µs | 124.8 µs |
 | FP16 reduction arithmetic lower bound per token | 23 ns | 29 ns | 43 ns |
-| Recommended configurations | [Profile guide](profiles/2x2080Ti/README.md) | [Profile guide](profiles/2xT10/README.md) | [Profile guide](profiles/4xT10/README.md) |
+| Recommended configurations | [Profile guide](profiles/README.md) | [Profile guide](profiles/README.md) | [Profile guide](profiles/README.md) |
 
 ## 🧠 Supported Models
 
@@ -56,7 +58,7 @@ per GPU and the number of cards.
 - **2 × T10 NVFP4** · Multimodal (`text+image`) profiles remove `KV_CACHE_MIB` and use automatic KV sizing: 1 × 1M, 2 × 750K, 4 × 375K and 8 × 170K with NVFP4 KV; 1 × 900K with FP8 KV.
 - **4 × T10 NVFP4** · Multimodal profiles with automatic KV: TP2 × PP2 at 4 × 1M and 8 × 512K; TP4 at 2 × 1M, 4 × 512K and 8 × 256K.
 - **4 × T10 FP8** · Multimodal TP2 × PP2 at 1 × 1M and 2 × 560K; TP4 at 1 × 1M. Automatic KV replaces the previous fixed FP8 KV budgets.
-- **INT4 and INT8** · INT4 keeps its 2,048/1,792 MiB KV budgets for staged FlashInfer prefill; INT8 Coder393 profiles keep their v0.3.7-post3 validation.
+- **INT4 and INT8** · INT4 profiles use automatic KV sizing with staged FlashInfer prefill. INT8 Coder393 profiles use the Humming W8A8 engine and were retested on v0.3.8: TP4 at 1 × 262K keeps its fixed 1,408 MiB KV budget, while TP2 × PP2 uses automatic KV sizing with a 31/21 layer split at 2 × 750K (requires the Humming epilogue fix in the repo Dockerfile).
 
 <details>
 <summary>View benchmark results</summary>
@@ -68,26 +70,28 @@ per GPU and the number of cards.
 | 2 × T10 | NVFP4 | NVFP4 | text+image | **4 × 375,000** | 4 | 1,024 / 192 | 1,013 / 194 | 582 |
 | 2 × T10 | NVFP4 | NVFP4 | text+image | **8 × 170,000** | 8 | 1,058 / 191 | 1,011 / 191 | 793 |
 | 2 × T10 | NVFP4 | FP8 | text+image | **1 × 900,000** | 1 | 1,092 / 192 | 1,104 / 192 | — |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 900,000** | 1 | 1,254 / 175 | 1,263 / 174 | — |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,204 / 172 | 1,250 / 170 | 317 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 1,048,576** | 1 | 2,290 / 182 | 2,473 / 183 | — |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 650,000** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
 | 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,280 / 109 | 1,700 / 110 | — |
 | 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,337 / 110 | 1,672 / 110 | 201 |
 | 4 × T10 · TP4 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,154 / 150 | 1,244 / 155 | — |
+| 4 × T10 · TP2 × PP2 | INT8 (W8A8) | FP8 | text+image | **2 × 750,000** | 2 | 1,576 / 110 | 2,188 / 110 | 188 |
+| 4 × T10 · TP4 | INT8 (W8A8) | FP8 | text+image | **1 × 262,144** | 1 | 1,278 / 151 | 1,475 / 153 | — |
 | 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,229 / 197 | 1,366 / 197 | 347 |
 | 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,282 / 198 | 1,354 / 201 | 572 |
 | 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,271 / 194 | 1,353 / 202 | 826 |
 | 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,439 / 163 | 1,716 / 166 | 503 |
 | 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,530 / 164 | 1,766 / 166 | 721 |
 
-· **Runtime** · Benchmarks use Launcher fast mode and decode CUDA Graphs on `vllm-2080ti:0.3.8-vllm0.34.0`. NVFP4 uses Humming W4A16/W4A4, FP8 weights use Marlin W8A16 on SM75, and INT4 uses Humming W4A8 and fused RMSNorm. [Benchmark releases, scheduler settings and provenance](docs/muse-glimmer-benchmarks.md)
+· **Runtime** · Benchmarks use Launcher fast mode and decode CUDA Graphs. NVFP4/FP8/INT4 rows use `vllm-2080ti:0.3.8-vllm0.34.0`; INT8 rows use a local build from that release image with `docker/sm75/humming-int8-epilogue-scale.patch` applied (included in the repository Dockerfile). NVFP4 uses Humming W4A16/W4A4, FP8 weights use Marlin W8A16 on SM75, INT4 uses Humming W4A8 and fused RMSNorm, and INT8 uses Humming W8A8. [Benchmark releases, scheduler settings and provenance](docs/muse-glimmer-benchmarks.md)
 
-· **KV and inputs** · Every v0.3.8 Muse NVFP4/FP8 profile accepts text and images. The Muse vision MLP is tensor-parallel sharded across TP ranks; low-memory 2 × T10 and FP8 TP4 profiles set `SKIP_MM_PROFILING=1` to avoid the multimodal profiling peak while keeping the vision tower active at inference. 2 × T10 shares 1,048,576 native positions across its concurrency lanes, so its single-stream maximum is 1 × 1M while multi-stream routes use 2 × 750K, 4 × 375K and 8 × 170K. Images are capped at 512 tokens via `MM_PROCESSOR_KWARGS`. Automatic KV allocation can overshoot its reported fit on the TP2 × PP2 pipeline (0.15–0.49 GiB per stage), and 8-stream profiles need extra CUDA-graph headroom. All TP2 × PP2 automatic-KV profiles therefore use `GPU_UTIL=0.92`, except the 8 × 512K profile which uses `0.90`; the 2 × T10 8 × 170K profile uses `0.93`, the FP8 TP4 1 × 1M profile uses `0.92`, the 4 × T10 TP4 NVFP4 profiles use `0.90` for DFlash2 graph-capture headroom, and the remaining automatic-KV profiles use `0.94`. INT4 uses group32 INT4 KV for global attention and FP16 KV for sliding windows, with FlashInfer prefill staging.
+· **KV and inputs** · Every v0.3.8 Muse profile accepts text and images. The Muse vision MLP is tensor-parallel sharded across TP ranks; low-memory 2 × T10 and FP8 TP4 profiles set `SKIP_MM_PROFILING=1` to avoid the multimodal profiling peak while keeping the vision tower active at inference. 2 × T10 shares 1,048,576 native positions across its concurrency lanes, so its single-stream maximum is 1 × 1M while multi-stream routes use 2 × 750K, 4 × 375K and 8 × 170K. Images are capped at 512 tokens via `MM_PROCESSOR_KWARGS`. Automatic KV allocation can overshoot its reported fit on the TP2 × PP2 pipeline (0.15–0.49 GiB per stage), and 8-stream profiles need extra CUDA-graph headroom. All TP2 × PP2 automatic-KV profiles therefore use `GPU_UTIL=0.92`, except the 8 × 512K profile which uses `0.90` and the INT8 2 × 750K profile which uses `0.91`; the 2 × T10 8 × 170K profile uses `0.93`, the FP8 TP4 1 × 1M profile uses `0.92`, the 4 × T10 TP4 NVFP4 profiles use `0.90` for DFlash2 graph-capture headroom, and the remaining automatic-KV profiles use `0.94`. INT8 TP2 × PP2 uses automatic KV with a 31/21 layer split at `GPU_UTIL=0.91`, loading 10.57/10.65 GiB per stage with a 3.18 GiB KV pool; INT8 TP4 keeps a fixed 1,408 MiB KV budget at `GPU_UTIL=0.94`. INT4 uses group32 INT4 KV for global attention and FP16 KV for sliding windows, with FlashInfer prefill staging.
 
 · **Speculative decoding** · Every row uses its matching DFlash2 assistant with up to seven draft tokens and FP16 draft KV.
 
-· **Throughput** · Values are prefill / decode in tok/s. 4K/128 is the median of three sequential runs; 32K/512 is one run; both are single-stream. The last column reports concurrent decode for 128 input and 8,096 output tokens per request at the profile concurrency. Tests use synthetic continuation and disabled prefix caching; scheduler settings and full methods are in the [benchmark reference](docs/muse-glimmer-benchmarks.md). [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
+· **Throughput** · Values are prefill / decode in tok/s. 4K/128 is the median of three sequential runs; 32K/512 is one run; both are single-stream. The last column reports concurrent decode for 128 input and 8,096 output tokens per request at the profile concurrency. Tests use synthetic continuation and disabled prefix caching; scheduler settings and full methods are in the [benchmark reference](docs/muse-glimmer-benchmarks.md). [Muse-Glimmer profiles](profiles/muse15-30b/README.md)
 
-**Model cards** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8)
+**Model cards** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [Coder393 INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
 
 </details>
 
@@ -107,13 +111,13 @@ per GPU and the number of cards.
 | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | host RAM | text + image | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **Runtime** · Tests use this repository's dedicated v0.3.6 NemoChonk runtime, with the Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA Graph integration maintained by this fork. The 1 × 368K device-KV and 2 × 500K host-KV presets are experimental. [Test environment and provenance](profiles/4xT10/nemochonk-nano/README.md)
+· **Runtime** · Tests use this repository's dedicated v0.3.6 NemoChonk runtime, with the Humming, FlashQLA, FlashInfer and FULL_AND_PIECEWISE CUDA Graph integration maintained by this fork. The 1 × 368K device-KV and 2 × 500K host-KV presets are experimental. [Test environment and provenance](profiles/nemochonk-nano/README.md)
 
 · **KV and inputs** · The six profiles include five GPU-KV routes and one pinned host-KV route. Throughput tests use text prompts, with separate text and image quality checks.
 
 · **Speculative decoding** · MTP/3 uses three speculative tokens with FP16 draft attention KV. AR rows use autoregressive decoding. Tests use high-acceptance synthetic continuation. Actual decode throughput depends on acceptance.
 
-· **Throughput** · Throughput is prefill / decode in tok/s. Concurrent prefill counts all input tokens through the last first-token response. Concurrent decode reports aggregate throughput over the shared decode window. [Profiles and benchmark method](profiles/4xT10/nemochonk-nano/README.md)
+· **Throughput** · Throughput is prefill / decode in tok/s. Concurrent prefill counts all input tokens through the last first-token response. Concurrent decode reports aggregate throughput over the shared decode window. [Profiles and benchmark method](profiles/nemochonk-nano/README.md)
 
 **Model card** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
 
@@ -195,7 +199,7 @@ per GPU and the number of cards.
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-· **Runtime** · The experimental preset was benchmarked on v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled and Prefix Cache disabled. [Retest configuration](profiles/8xT10/qwen38-flash-next/README.md)
+· **Runtime** · The experimental preset was benchmarked on v0.3.5-post2 with SM75 GDN and paged QSA optimizations enabled and Prefix Cache disabled. [Retest configuration](profiles/qwen38-flash-next/README.md)
 
 · **KV and inputs** · The profile uses FP8 KV and enables text and image input. Throughput tests use text prompts.
 
@@ -238,7 +242,7 @@ per GPU and the number of cards.
 
 ### GGUF
 
-These profiles test how much context and throughput fit on SM75 GPUs when serving Qwen3.8 Flash Next and DeepSeek V4.1 Flash 1017 Coder with low-bit GGUF weights in vLLM. [Qwen3.8 Flash Next guide](profiles/experimental/qwen38-flash-next-gguf/README.md) · [DeepSeek V4.1 Flash 1017 Coder guide](profiles/experimental/deepseek-v41-flash-1017/README.md)
+These profiles test how much context and throughput fit on SM75 GPUs when serving Qwen3.8 Flash Next and DeepSeek V4.1 Flash 1017 Coder with low-bit GGUF weights in vLLM. [Qwen3.8 Flash Next guide](profiles/qwen38-flash-next/README.md) · [DeepSeek V4.1 Flash 1017 Coder guide](profiles/deepseek-v41-flash-1017/README.md)
 
 ### Activation steering
 
@@ -247,9 +251,9 @@ Per-request control vectors via `vllm_xargs` for Muse-Glimmer, Qwen4Exp, and Nem
 ### Qwen4-35B-A3B Experimental Features
 
 - **MoE Top-K and Token Alpha**. The Launcher lets you test different routed expert counts and optional Token Alpha calibration. [Profiles, throughput and quality results](docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-routed-expert-count)
-- **Loop mode** runs the same Qwen4 weights for three passes. The experiment measures whether this improves output quality and what it costs in throughput and KV memory. [Loop profiles and results](profiles/experimental/qwen4-35b-a3b-loop/README.md)
-- **DCP1** disables decode context sharding on four T10s to measure the trade-off between decode speed and context capacity compared with DCP2. [DCP1 profiles and results](profiles/experimental/qwen4-35b-a3b-dcp1/README.md)
-- **DSpine2** adds Tencent's Qwen4-35B-A3B-DSpine2-b8 draft model to the four-T10 FP8 route. On the same benchmark it accepted more Python and Chinese prose tokens per step than DFlash2, but its decode throughput remained below DFlash2; it is experimental. [DSpine2 profiles and comparison](profiles/experimental/qwen4-35b-a3b-dspine2/README.md)
+- **Loop mode** runs the same Qwen4 weights for three passes. The experiment measures whether this improves output quality and what it costs in throughput and KV memory. [Loop profiles and results](profiles/qwen4-35b-a3b/README.md)
+- **DCP1** disables decode context sharding on four T10s to measure the trade-off between decode speed and context capacity compared with DCP2. [DCP1 profiles and results](profiles/qwen4-35b-a3b/README.md)
+- **DSpine2** adds Tencent's Qwen4-35B-A3B-DSpine2-b8 draft model to the four-T10 FP8 route. On the same benchmark it accepted more Python and Chinese prose tokens per step than DFlash2, but its decode throughput remained below DFlash2; it is experimental. [DSpine2 comparison](docs/qwen4-35b-a3b-4xt10-experiments.md)
 
 ## 🚀 Build And Launch
 
@@ -329,7 +333,7 @@ To launch Muse NVFP4 on two T10s without the interactive menu, pass the checkpoi
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env \
+PROFILE=muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
 NON_INTERACTIVE=1 ./launcher.sh
 ```

@@ -1,0 +1,214 @@
+# Muse-Glimmer 1.5 30B
+
+[English](README.md) · 简体中文
+
+[返回 Profile 指南](../README.zh-CN.md)
+
+## 目录结构
+
+目录树末级目录存放下文表格链接的路线 `.env` 文件；正式路线与 `experimental/` 实验性路线统一位于同一模型目录树中。
+
+```text
+profiles/muse15-30b/
+├── int4_w4a8/
+│   └── 2x16G/
+│       └── tp2/
+├── nvfp4_w4a16/
+│   ├── 2x16G/
+│   │   └── tp2/
+│   └── 4x16G/
+│       ├── tp2pp2/
+│       └── tp4/
+├── int8_w8a8/
+│   └── 4x16G/
+│       ├── tp2pp2/
+│       └── tp4/
+└── fp8_w8a16/
+    └── 4x16G/
+        ├── tp2pp2/
+        └── tp4/
+```
+
+## int4_w4a8
+
+权重 [Muse-Glimmer-1.5-30B-INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · DFlash2 草稿 [Muse-Glimmer-1.5-30B-INT4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
+
+### 2x16G
+
+在 2xT10 上测试。
+
+| Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-int4kv-1x1M-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,561,356 | 2,290.12 / 181.97 | 2,472.57 / 182.78 | — |
+| [dflash2-int4kv-2x650K-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 2 × 650,000 | 1,381,687 | 2,337.94 / 177.87 | 2,474.87 / 180.01 | 314.56 |
+
+W4A8 语言投影配合按 token 动态量化的 INT8 激活，全局层使用 INT4 group32 KV；自动 KV 分配并支持图文输入。4K/128 取三次中位数，32K/512 测一次，最后一列为 N 路并发解码。
+
+## nvfp4_w4a16
+
+权重 [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 草稿 [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
+
+### 2x16G
+
+在 2xT10 上测试。
+
+| Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-nvfp4kv-1x1M-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env) | NVFP4 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,659,521 | 1,108.74 / 190.59 | 1,080.08 / 191.52 | — |
+| [dflash2-nvfp4kv-2x750K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 2 × 750,000 | 1,694,699 | 1,037.30 / 193.34 | 1,002.05 / 192.44 | 362.81 |
+| [dflash2-nvfp4kv-4x375K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 375,000 | 1,620,501 | 1,024.18 / 192.50 | 1,012.54 / 193.61 | 582.07 |
+| [dflash2-nvfp4kv-8x170K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,429,527 | 1,058.25 / 190.53 | 1,011.04 / 191.32 | 792.59 |
+| [dflash2-fp8kv-1x900K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 900,000 | 1,016,025 | 1,092.49 / 191.69 | 1,104.28 / 192.35 | — |
+
+NVFP4 权重搭配 NVFP4 或 FP8 目标 KV、DFlash2/7、FP16 草稿 KV 和自动 KV 分配，运行于 2 × T10。4K/128 与 32K/512 为单路结果，最后一列为 N 路并发解码。
+
+### 4x16G
+
+在 4xT10 上测试。
+
+| Profile | 目标 KV | 投机解码 | 并行 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 调度（tokens / step） | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-nvfp4kv-4x1M-text-image.env](nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | NVFP4 | DFlash2/7 | TP2 × PP2 | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,438.55 / 162.58 | 1,715.63 / 166.04 | 502.62 |
+| [dflash2-nvfp4kv-8x512K-text-image.env](nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | NVFP4 | DFlash2/7 | TP2 × PP2 | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,530.48 / 164.42 | 1,766.00 / 166.14 | 721.07 |
+| [dflash2-nvfp4kv-2x1M-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 2 × 1,048,576 | 4,099,284 | — | 1,229.40 / 196.58 | 1,366.50 / 196.77 | 347.41 |
+| [dflash2-nvfp4kv-4x512K-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 4 × 512,000 | 3,885,972 | — | 1,281.62 / 197.99 | 1,353.96 / 201.43 | 571.83 |
+| [dflash2-nvfp4kv-8x256K-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 8 × 256,000 | 3,530,452 | — | 1,270.79 / 194.34 | 1,352.81 / 202.29 | 825.87 |
+
+TP2 × PP2 与 TP4 NVFP4 路线，使用 DFlash2/7、FP16 草稿 KV、FULL decode CUDA Graph 和 512 图像 token 上限。4K/128 与 32K/512 为单路结果，最后一列为 N 路并发解码。
+
+## int8_w8a8
+
+权重与内置草稿 [Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
+
+### 4x16G
+
+在 4xT10 上测试。
+
+| Profile | 目标 KV | 投机解码 | 并行 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x750K-text-image.env](int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | 2 × 750,000 | 1,512,735 | 1,576.15 / 110.42 | 2,187.74 / 110.49 | 187.56 |
+| [dflash2-fp8kv-1x262K-text-image.env](int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 262,144 | 410,974 | 1,278.03 / 151.32 | 1,475.06 / 152.77 | — |
+
+Coder393-EfficientThink INT8 权重，搭配 v0.3.8 Humming W8A8 引擎（`QUANTIZATION=humming`）、FP8 主 KV、DFlash2/7 和 FULL decode CUDA Graph；需要仓库 Dockerfile 中的 Humming epilogue 补丁。TP2 × PP2 使用 31/21 层分区和自动 KV 分配（`GPU_UTIL=0.91`）；TP4 保留每卡 1,408 MiB 固定 KV 预算。4K/128 取预热后三次合成续写的中位数；两档均通过图像卡片 OCR/颜色/形状检查，并按标称并发通过 65,158-token 自然填充存档密钥检索检查（TP4 单路、TP2 × PP2 双路并发）。
+
+## fp8_w8a16
+
+权重 [Firworks Muse-Glimmer-1.5-30B-fp8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · DFlash2 草稿 [Muse-Glimmer-1.5-30B-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+
+### 4x16G
+
+在 4xT10 上测试。
+
+| Profile | 目标 KV | 投机解码 | 并行 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 1 × 1,048,576 | 1,351,229 | 1,279.98 / 108.77 | 1,700.39 / 110.16 | — |
+| [dflash2-fp8kv-2x560K-text-image.env](fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 2 × 560,000 | 1,283,030 | 1,337.19 / 109.86 | 1,672.24 / 110.07 | 201.17 |
+| [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | text+image | 1 × 1,048,576 | 1,067,528 | 1,153.82 / 150.18 | 1,244.45 / 154.59 | — |
+
+Firworks W8A16 权重和 Meta BF16 DFlash2 草稿，支持 TP2 × PP2 与 TP4、自动 KV 分配和 512 图像 token 上限。4K/128 与 32K/512 为单路结果；2 × 560K 行给出两路 128/8096 的 N 路并发解码。
+
+## 说明
+
+### 通用说明
+
+- v0.3.8 的 NVFP4、FP8 KV、INT4 和 INT8 路线均为多模态（`MESSAGE_TYPE=text+image`）；NVFP4、FP8 KV、INT4 与 INT8 TP2 × PP2 使用自动 KV 分配（已移除 `KV_CACHE_MIB`），INT8 TP4 保留 1,408 MiB KV 预算。图像通过 `MM_PROCESSOR_KWARGS` 限制为最多 512 token。模型原生上下文为 1,048,576 token（`max_position_embeddings`）。
+- 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线拒绝磁盘 KV 缓存（`KV_DISK_CACHE_DIR`），因为 OffloadingConnector 的 `kv_both` 角色会膨胀多模态编码器预算并导致启动 OOM。见 [#324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
+- Muse 视觉 MLP 在 TP rank 间做张量并行分片：2 × T10 上每卡模型加载从 12.09 GiB 降到 10.68 GiB，自动 KV 容量高于 3.2 GiB；4 × T10 FP8 TP4 1 × 1M 每卡加载 10.58 GiB（原 12.68 GiB），配合 `SKIP_MM_PROFILING=1` 与 `GPU_UTIL=0.92` 可在视觉塔启用时准入 1M token。
+- v0.3.8 数据使用 `vllm-2080ti:0.3.8-vllm0.34.0` 镜像，在 Superserver 的 Tesla T10 上以 Launcher fast 模式、关闭前缀缓存、合成续写运行：三次顺序 4K/128（取中位数）、一次 32K/512，以及按 Profile 并发数执行一次满并发 128/8096。INT8 行使用该发布镜像并应用 `docker/sm75/humming-int8-epilogue-scale.patch`。4K/128 与 32K/512 为单路结果，最后一列为 N 路并发解码。所有行除特别说明外使用 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。2 × T10 单路 Profile 设置 `MAX_BATCHED_TOKENS=1024`，多路 Profile 为 512；4 × T10 Profile 为 1024，TP4 NVFP4 Profile 为 2048。启动 KV 容量来自引擎分配和并发准入检查。[测试方法与历史数据](../../docs/muse-glimmer-benchmarks.zh-CN.md)
+
+### 2x16G 配置
+
+- 配置使用 2 × 16 GiB T10、TP2、DFlash2/7、FP16 草稿 KV 和解码 CUDA Graph。原生上下文为 1,048,576 token，单路档为 1 × 1M，多路档为 2 × 750K、4 × 375K 和 8 × 170K；FP8 KV 档为 1 × 900K。
+- INT4 语言投影使用 Humming W4A8 和按 token 动态量化的 INT8 激活；NVFP4 权重使用 Humming W4A16 和 W4A4。INT4 在全局层保存 group32 KV、滑窗层保存 FP16 KV；符合条件的 prefill 批次在每卡 `MUSE_INT4_FLASHINFER_STAGING_MIB` 预算内将 KV 页暂存为 FP16 交给 FlashInfer（TP2 默认 32 MiB，整批最多覆盖 65,536 个暂存 token），更大的批次和解码使用 Triton。
+- INT4 配置使用自动 KV 分配：`GPU_UTIL=0.92` 为 1 × 1M 提供 1,561,356 个启动 KV token（1.49×），`GPU_UTIL=0.91` 为 2 × 650K 提供 1,381,687 token（1.06×）。显存余量更大的机器可加 `--set MUSE_INT4_FLASHINFER_STAGING_MIB=64` 并用 `--print-config` 查看实际值；原生构建可设置 `VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB`，默认 32 MiB。
+- NVFP4、FP8 KV 与 INT4 档设置 `SKIP_MM_PROFILING=1`，跳过多模态 profiling 峰值但推理时仍启用视觉塔。8 × 170K 档使用 `GPU_UTIL=0.93` 为 8 路 CUDA Graph 留出余量；其余自动 KV NVFP4/FP8 TP2 档使用 0.94，INT4 档使用 0.92（1 × 1M）和 0.91（2 × 650K）。图文 NVFP4 与 INT4 档均通过图像卡片 OCR/颜色/形状冒烟检查。早期 W4A8 对照见[测速参考](../../docs/muse-glimmer-benchmarks.zh-CN.md#2xt10--int4)。
+
+### 4x16G FP8 与 NVFP4 配置
+
+- FP8 使用 Firworks W8A16 权重和 Meta BF16 DFlash2 草稿；NVFP4 使用 Meta 的 NVFP4 权重及对应 DFlash2 草稿。v0.3.8 配置移除固定 KV 预算，支持图文输入和 512 图像 token 上限；TP2 × PP2 使用 `GPU_UTIL=0.92` 为流水线 KV 和 CUDA Graph 留出余量，8 × 512K 与全部 TP4 NVFP4 档使用 0.90，FP8 TP4 1 × 1M 使用 `SKIP_MM_PROFILING=1` 和 0.92。
+- 4 × 1M NVFP4 档使用 32/20 分层，并发 prefill 上限 256 token、每步调度一次；8 × 512K 档使用 31/21 分层和 Launcher 默认的 128-token 上限、每 4 步间隔。两档均为图文输入，并分别使用 `GPU_UTIL=0.92` 和 0.90。视觉 MLP 在 TP2 × PP2 的两个 TP rank 间做张量并行分片，降低 PP0 模型加载并提高 FP8 TP2 × PP2 启动 KV 容量；NVFP4 TP2 × PP2 路线仍由第二级流水线限制共享 KV token 上限。全部 TP4 NVFP4 运行使用 10–13 号 T10、DFlash2/7 与 FP16 草稿 KV、`FULL_DECODE_ONLY` 解码 CUDA Graph、关闭前缀缓存、512 图像 token 上限、每步 512-token prefill 上限和 0.90 显存利用率为 DFlash2 图捕获留出余量。
+- v0.3.8 的 FP8 实测使用 Superserver 6–9 号 T10（TP2 × PP2）和 10–13 号 T10（TP4）、Launcher fast 模式、DFlash2/7 与 FP16 草稿 KV、`FULL_DECODE_ONLY` 解码 CUDA Graph、关闭前缀缓存、图文输入和每步 512-token prefill 上限。TP4 1 × 1M 每卡加载 10.58 GiB，准入 1,067,528 个 KV token（1.02×）。图文 FP8 TP4 路线通过图像卡片 OCR/颜色/形状冒烟检查；NVFP4 表格保留固定预算时期的历史实测，见[测速参考](../../docs/muse-glimmer-benchmarks.zh-CN.md)。
+
+### 4x16G INT8 配置
+
+- Coder393-EfficientThink 权重对量化语言模型投影使用逐通道 INT8 权重和按 token 动态量化的 INT8 激活。目标检查点使用 `INT8` 目录，草稿使用 `INT8/DFlash-2`。
+- v0.3.8 镜像（vLLM 0.34.0、CUDA 13.0）配合仓库 Dockerfile 中的 Humming epilogue 补丁，通过 `QUANTIZATION=humming` 选择 Humming W8A8 引擎。SM75 补丁在将 INT32 累加器收窄为 FP16 之前，以 FP32 应用逐通道权重缩放；未打补丁的 v0.3.8 发布镜像会使 INT8 TP2 × PP2 输出崩坏。测试使用 Superserver 10–13 号 T10（TP4）和 6–9 号 T10（TP2 × PP2）、FP8 主 KV、FP16 草稿 KV、DFlash2/7 和 `FULL_DECODE_ONLY` 图捕获。TP4 保留每卡 1,408 MiB 固定 KV 预算。TP2 × PP2 使用 `GPU_UTIL=0.91`、31/21 层分区和自动 KV 分配；PP0/PP1 每卡模型加载分别为 10.57/10.65 GiB，KV 池 3.18 GiB（1,512,735 token，2.02× 750K）。31/21 分区在分区扫描中提供最高 KV 容量；`GPU_UTIL=0.91` 在 0.92 预热 OOM 后为激活显存留出余量。
+- 吞吐取每个长度预热后三次合成续写的中位数，关闭前缀缓存。每个实测请求均匹配预期 token 序列；输入、输出长度均为每路值，吞吐为合计 tok/s。并发解码使用完整共享解码窗口；上下文上限来自启动 KV 分配与准入。[测速辅助脚本](../../tools/profile_request.py)
+- 两档均通过图像卡片 OCR/颜色/形状检查；65,158-token 自然填充检索在 TP4 单路和 TP2 × PP2 双路并发下均通过，吞吐与探测运行的服务日志均无 KV 抢占记录。检索请求走 `/v1/chat/completions`，设置 `reasoning_effort=low` 和 `include_reasoning=false`，并要求最终回答字段包含指定密钥。
+
+## 准备模型
+
+下载 Coder393-EfficientThink INT8 权重和内置草稿：
+
+```bash
+hf download nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink \
+  --revision c1d003d164cdfd63707f16b9da961f2ce5015018 \
+  --include 'INT8/*' --local-dir ./models/Muse-Coder393
+```
+
+## 启动
+
+NVFP4、FP8 和 INT8 路线先运行 `./build.sh`；INT4 配置使用同一构建，并需匹配的 INT4 权重与草稿。INT8 档需要 `docker/sm75/Dockerfile` 应用的 Humming epilogue 补丁；v0.3.8 发布镜像早于该修复，因此部署 INT8 前请重新构建镜像，或在现有镜像上应用 `docker/sm75/humming-int8-epilogue-scale.patch`。
+
+2 × T10 多模态 NVFP4 1 × 1M：
+
+```bash
+./launcher.sh --profile muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --gpu-devices 0,1 --tp-size 2 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
+```
+
+4 × T10 FP8（先 TP2 × PP2，后 TP4）：
+
+```bash
+./launcher.sh --profile muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env \
+  --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
+  --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
+```
+
+```bash
+./launcher.sh --profile muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env \
+  --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
+```
+
+4 × T10 NVFP4（先 TP2 × PP2，后 TP4）：
+
+```bash
+./launcher.sh --profile muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1
+```
+
+使用 `dflash2-nvfp4kv-4x1M-text-image.env` 时，传入 `--long-prefill-token-threshold 256 --prefill-schedule-interval 1` 复现四路测速调度设置。
+
+```bash
+./launcher.sh --profile muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
+```
+
+INT8 Coder393 TP2 × PP2（单路请选择表中的 TP4 Profile）：
+
+```bash
+profile=muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env
+model_dir="$PWD/models/Muse-Coder393/INT8"
+./launcher.sh --profile "$profile" --model-dir "$model_dir" \
+  --speculative-model "$model_dir/DFlash-2" --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
+  --prefill-schedule-interval 1
+```

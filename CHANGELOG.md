@@ -7,17 +7,17 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 2026-12-26
 
 - Integrates the 14 open PRs #331, #332, #333, #334, #336, #337, #338, #339, #340, #341, #342, #343, #345 and #347 into the `vllm-2080ti:0.3.8-vllm0.34.0` release image.
-- Muse-Glimmer 1.5 30B removes fixed `KV_CACHE_MIB` budgets from its NVFP4 and FP8 weight profiles and lets vLLM size the GPU KV cache from available memory. All shipped NVFP4/FP8 profiles accept text and images; the previous text-only presets are removed.
+- Muse-Glimmer 1.5 30B removes fixed `KV_CACHE_MIB` budgets from its NVFP4, FP8 and INT4 profiles and the INT8 TP2 × PP2 profile and lets vLLM size the GPU KV cache from available memory. All shipped NVFP4/FP8/INT4/INT8 profiles accept text and images; the previous text-only presets are removed.
   - The Muse vision MLP is tensor-parallel sharded across TP ranks (`vision-mlp-tp.patch`), reducing per-GPU model loading from 12.09 GiB to 10.68 GiB on 2 × T10 and from 12.68 GiB to 10.58 GiB on 4 × T10 FP8 TP4. Low-memory multimodal profiles set the new route profile key `SKIP_MM_PROFILING=1` to avoid the multimodal profiling peak while keeping the vision tower active at inference. Images are capped at 512 tokens via `MM_PROCESSOR_KWARGS`.
   - 2 × T10 TP2 NVFP4 KV (text and image): 1 × 1M, 2 × 750K, 4 × 375K and 8 × 170K; FP8 KV (text and image): 1 × 900K. The native model limit is 1,048,576 positions; the earlier 2M-token 2 × 1M/4 × 512K/8 × 256K presets required text-only execution and are replaced.
   - 4 × T10 NVFP4 KV (text and image): TP2 × PP2 at 4 × 1M and 8 × 512K; TP4 at 2 × 1M, 4 × 512K and 8 × 256K.
   - 4 × T10 FP8 weights and KV (text and image): TP2 × PP2 at 1 × 1M and 2 × 560K; TP4 at 1 × 1M.
-  - Automatic-KV profiles use `GPU_UTIL=0.94` unless headroom is needed: `0.93` for the 2 × T10 8 × 170K profile, `0.92` for the TP2 × PP2 4 × 1M and FP8 profiles and the FP8 TP4 1 × 1M profile; `0.90` for the TP2 × PP2 8 × 512K profile and all three 4 × T10 TP4 NVFP4 profiles.
-  - INT4 profiles retain the 2,048 MiB and 1,792 MiB KV budgets required by staged FlashInfer prefill. INT8 Coder393 profiles remain as validated in v0.3.7-post3.
-  - Image-card OCR/color/shape smoke checks passed on 2 × T10 NVFP4/INT4 and 4 × T10 FP8 TP4 routes. Measured startup capacities and launcher-standard 4K/128, 32K/512 and full-concurrency 128/8096 results are recorded in [Muse-Glimmer benchmark results](docs/muse-glimmer-benchmarks.md), [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) and [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md).
+  - Automatic-KV profiles use `GPU_UTIL=0.94` unless headroom is needed: `0.93` for the 2 × T10 8 × 170K profile, `0.92` for the TP2 × PP2 4 × 1M and FP8 profiles and the FP8 TP4 1 × 1M profile, `0.91` for the INT8 TP2 × PP2 2 × 750K profile, and `0.90` for the TP2 × PP2 8 × 512K profile and all three 4 × T10 TP4 NVFP4 profiles.
+  - INT4 profiles use automatic KV sizing with the staged FlashInfer prefill budget. INT8 Coder393 profiles select vLLM's Humming W8A8 engine (`QUANTIZATION=humming`), with an SM75 Humming epilogue patch that applies channel scales before narrowing INT32 accumulators to FP16; the patch is included in the Dockerfile because the v0.3.8 release image predates it and collapses INT8 TP2 × PP2 output. Both INT8 profiles were retested on 4 × T10; TP2 × PP2 adds a 31/21 layer split, automatic KV sizing at `GPU_UTIL=0.91` (10.57/10.65 GiB per stage, 3.18 GiB KV, 1,512,735 tokens) and 2 × 750K context, while TP4 keeps its fixed 1,408 MiB KV budget, and both profiles passed image-card, semantic and 65,158-token natural-filler chat retrieval checks at their configured concurrency.
+  - Image-card OCR/color/shape smoke checks passed on 2 × T10 NVFP4/INT4 and 4 × T10 FP8 TP4 routes. Measured startup capacities and launcher-standard 4K/128, 32K/512 and full-concurrency 128/8096 results are recorded in [Muse-Glimmer benchmark results](docs/muse-glimmer-benchmarks.md) and [Muse-Glimmer profiles](profiles/muse15-30b/README.md).
 - Qwen4 adds the experimental DSpine2 SM75 route (#331), tuned TP2 × PP2 and TP4 profiles with MTP/DFlash2 and NVFP4 KV (#333), and a scheduler guard for stripped multimodal encoder payloads (#347).
 - Launcher stops only the selected service (#336), adds a read-only CLI throughput monitor and allocated KV display on the home service status (#338), adds DP selection before TP/PP layout (#339), inherits the global Prefix Cache setting (#340), and adds general per-request activation steering via `vllm_xargs` (#337).
-- Muse and NemoChonk runtime fixes skip inactive quantized Muse vision tower weights (#334), keep the quantized DFlash2 draft residual in FP32 (#343), accelerate Muse INT4 group32 decode with SM75 MMA split-KV (#345), validate Muse Coder393 INT8 W8A8 4 × T10 profiles (#332), and fix NemoChonk SM75 host KV CUDA graph capture and output variation (#341, #342).
+- Muse and NemoChonk runtime fixes skip inactive quantized Muse vision tower weights (#334), keep the quantized DFlash2 draft residual in FP32 (#343), accelerate Muse INT4 group32 decode with SM75 MMA split-KV (#345), validate the original Muse Coder393 INT8 W8A8 4 × T10 profiles (#332) and retest them with the Humming engine and SM75 epilogue scale fix, and fix NemoChonk SM75 host KV CUDA graph capture and output variation (#341, #342).
 - Release metadata moves to `VERSION=0.3.8` and `PROJECT_RELEASE.env` release `0.3.8`; old Muse profile filenames remain resolvable through launcher aliases.
 
 ## v0.3.7-post3
@@ -25,7 +25,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 2026-12-23
 
 - Adds four-T10 Muse-Glimmer 1.5 30B DFlash2/7 text-and-image profiles. FP8 weights with FP8 KV support TP2 × PP2 at 1 × 1,048,576 and 2 × 525K, and TP4 at 1 × 180K. NVFP4 weights with NVFP4 KV add TP2 × PP2 at 4 × 1,048,576 and 8 × 500K.
-- Passes Muse DFlash2 auxiliary hidden states between pipeline stages and enables FP8 KV speculative verification during SM75 FlashInfer decode graph capture. [Four-T10 profiles and benchmark results](profiles/4xT10/muse15-30b/README.md) · [PR #329](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/329)
+- Passes Muse DFlash2 auxiliary hidden states between pipeline stages and enables FP8 KV speculative verification during SM75 FlashInfer decode graph capture. [Muse-Glimmer profiles and benchmark results](profiles/muse15-30b/README.md) · [PR #329](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/329)
 - Extends the optional Launcher startup benchmark with a 128-input/8,096-output test at the configured concurrency. It reports prefill and shared decode throughput when more than one request can run. [PR #330](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/330)
 
 ## v0.3.7-post2
@@ -48,7 +48,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
   FA2 for NVFP4 KV. The dual-stream TP2 profile uses a 2,048-token prefill
   batch to fit the two-T10 memory budget.
 - Adds four-T10 Muse NVFP4 KV profiles and stages eligible INT4 KV prefill
-  batches for FlashInfer on dual T10. [2 × T10 profiles](profiles/2xT10/muse15-30b/README.md) · [4 × T10 profiles](profiles/4xT10/muse15-30b/README.md)
+  batches for FlashInfer on dual T10. [Muse-Glimmer profiles](profiles/muse15-30b/README.md)
 
 ## v0.3.7
 
@@ -85,7 +85,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
   for two 500K streams. The latter passed capacity, standard throughput,
   concurrent throughput, and six text/image checks with experimental
   runtime overlays; validation on the integrated runtime remains pending.
-  [Profiles and benchmarks](profiles/4xT10/nemochonk-nano/README.md)
+  [Profiles and benchmarks](profiles/nemochonk-nano/README.md)
 - Defaults NemoChonk chat to the Mistral reasoning parser, which keeps
   `[THINK]` blocks out of the answer content in both chat response modes.
 - Restores browser access in Launcher LAN mode by default, including
@@ -173,13 +173,13 @@ Mistral AI's official preview checkpoint.
 
 - Improves Qwen4-35B-A3B long-context and concurrent throughput. On 4 × T10
   with FP8 weights, 32K/512 single-stream prefill rises 105% and dual-stream
-  prefill rises 126%. [v0.3.4-post1 benchmarks](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.4-post1/profiles/4xT10/README.md#qwen4-35b-a3b) · [v0.3.5 benchmarks](profiles/4xT10/qwen4-35b-a3b/README.md)
+  prefill rises 126%. [v0.3.4-post1 benchmarks](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.4-post1/profiles/4xT10/README.md#qwen4-35b-a3b) · [v0.3.5 benchmarks](profiles/qwen4-35b-a3b/README.md)
 - Expands the four-card FP8 profile lineup to 1 × 850K, 2 × 360K, and
-  3 × 200K. [4 × T10 profiles](profiles/4xT10/qwen4-35b-a3b/README.md)
+  3 × 200K. [Qwen4 profiles](profiles/qwen4-35b-a3b/README.md)
 - Speeds up the 2 × T10 AutoRound INT4 420K profile to 4,985 tok/s prefill
-  at 4K/128. [2 × T10 profile](profiles/2xT10/qwen4-35b-a3b/README.md)
+  at 4K/128. [Qwen4 profiles](profiles/qwen4-35b-a3b/README.md)
 - Adds experimental Looped Qwen4 to the Launcher and groups experimental
-  presets in a dedicated menu. [Experimental profiles](profiles/experimental/README.md) · [LoopedQwen by Jason Titus](https://github.com/jasontitus/loopedqwen)
+  presets in a dedicated menu. [Experimental profiles](profiles/README.md) · [LoopedQwen by Jason Titus](https://github.com/jasontitus/loopedqwen)
 
 Earlier dual RTX 2080 Ti Qwen4 profile validation was provided by Discord
 user `t_h_e_c_h_e_f` and Bilibili user **小田切十三**. [Community benchmark](https://www.bilibili.com/opus/1278196741390204982)
@@ -191,7 +191,7 @@ user `t_h_e_c_h_e_f` and Bilibili user **小田切十三**. [Community benchmark
 - Adds profiles for one 426,000-token conversation or two concurrent
   164,000-token conversations. At 32K/512, the profiles reach 1,744.88 /
   319.95 and 2,029.98 / 515.35 tok/s in prefill / decode, respectively.
-  Context limits are verified against the startup KV pool. [2 × T10 profiles](profiles/2xT10/qwen4-35b-a3b/README.md)
+  Context limits are verified against the startup KV pool. [Qwen4 profiles](profiles/qwen4-35b-a3b/README.md)
 - The launcher detects AutoRound weights and filters Qwen4 profiles by
   the detected quantization.
 
@@ -244,7 +244,7 @@ user `t_h_e_c_h_e_f` and Bilibili user **小田切十三**. [Community benchmark
   remains valid.
 - Fixes prefix-cache handling for DeepSeek, Inkling 2 Mini, and Qwen Flash
   Next. Validates Qwen Flash Next GGUF with TP2 × PP2 on four T10s.
-- Records DeepSeek cache validation and output quality checks in the [experiment guide](profiles/experimental/deepseek-v41-flash-1017/README.md).
+- Records DeepSeek cache validation and output quality checks in the [DeepSeek V4.1 guide](profiles/deepseek-v41-flash-1017/README.md).
 
 ## v0.3.1
 

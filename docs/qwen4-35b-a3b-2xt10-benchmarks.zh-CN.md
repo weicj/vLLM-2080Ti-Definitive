@@ -1,6 +1,6 @@
 # Qwen4 35B-A3B 测速参考 · 2 × T10
 
-[English](qwen4-35b-a3b-2xt10-benchmarks.md) · [Profile](../profiles/2xT10/qwen4-35b-a3b/README.zh-CN.md)
+[English](qwen4-35b-a3b-2xt10-benchmarks.md) · [Profile](../profiles/qwen4-35b-a3b/README.zh-CN.md)
 
 ### GDN 预填充的 warp 数
 
@@ -31,7 +31,7 @@ KV 常驻显存，长程 QSA 历史与有界模型状态分别使用独立的池
 
 ```bash
 ./build.sh
-./launcher.sh --profile 2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env \
+./launcher.sh --profile qwen4-35b-a3b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-text-image.env \
   --gpu-devices 0,1 --tp-size 2 --ple-placement ram \
   --model-dir /path/to/Qwen4-35B-A3B-NVFP4 \
   --speculative-model /path/to/Qwen4-35B-A3B-Dflash2
@@ -44,8 +44,8 @@ KV 常驻显存，长程 QSA 历史与有界模型状态分别使用独立的池
 | Profile | 启动 GPU KV tokens | 4K/128 吞吐 | 32K/512 吞吐 | 100K/512 吞吐 |
 | --- | ---: | ---: | ---: | ---: |
 | 默认 Top-8 | 208,896 | 5,355 / 314 | 4,695 / 307 | 4,389 / 292 |
-| [Top-4 + Token Alpha](../profiles/experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top4-text-image.env) | 208,896 | 5,882 / 312 | 5,096 / 308 | 4,749 / 292 |
-| [Top-16 + Token Alpha](../profiles/experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top16-text-image.env) | 208,896 | 4,681 / 284 | 4,146 / 274 | 3,893 / 261 |
+| [dflash2-nvfp4kv-1x208K-top4-text-image.env](../profiles/qwen4-35b-a3b/experimental/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-top4-text-image.env) | 208,896 | 5,882 / 312 | 5,096 / 308 | 4,749 / 292 |
+| [dflash2-nvfp4kv-1x208K-top16-text-image.env](../profiles/qwen4-35b-a3b/experimental/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-top16-text-image.env) | 208,896 | 4,681 / 284 | 4,146 / 274 | 3,893 / 261 |
 
 吞吐为 prefill / decode，单位 tok/s。实测使用 post5、同一组两张 T10 上的 TP2、Humming MoE 和单流合成续写。两组校准测试使用 Top-K 补丁。4K 取三次实测中位数，32K 和 100K 各测一次预热后的请求。[测试详情](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304)
 

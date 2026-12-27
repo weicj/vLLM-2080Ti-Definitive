@@ -1,0 +1,58 @@
+--- a/humming/include/humming/arith/epilogue_arith.cuh
++++ b/humming/include/humming/arith/epilogue_arith.cuh
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <type_traits>
++
+ #include <humming/arith/exp_offset.cuh>
+ #include <humming/datatype/base_conversion.cuh>
+ #include <humming/datatype/dequant.cuh>
+@@ -20,6 +22,7 @@
+ 
+   using scalar_t = typename F16Conversion<ElementC>::scalar_t;
+   using scalar_t2 = typename F16Conversion<ElementC>::scalar_t2;
++  using ValTypeC = typename MmaOpClass::ValTypeC;
+ 
+   static constexpr bool kUseStreamK = Ctx::kUseStreamK;
+   static constexpr bool kIsF16Accum = MmaOpClass::kCTypeBits == 16;
+@@ -32,6 +35,9 @@
+   static constexpr bool kIsGroupWeightScale = Ctx::kIsGroupWeightScale;
+   static constexpr bool kIsBlockWeightScale = Ctx::kIsBlockWeightScale;
+   static constexpr bool kIsChannelWeightScale = Ctx::kIsChannelWeightScale;
++  static constexpr bool kHasGroupScale = kIsGroupInputScale || kIsGroupWeightScale || kIsBlockWeightScale;
++  static constexpr bool kIsIntAccum = std::is_same<ValTypeC, int32_t>::value &&
++      (!kHasGroupScale || Ctx::kUseIntWeightScale || (Ctx::kUseFusedE8m0Scale && !kIsGroupInputScale));
+   static constexpr bool kIsChannelWeightScale2 = Ctx::kIsChannelWeightScale2;
+   static constexpr bool kIsGroupOrBlockWeightScale = kIsGroupWeightScale || kIsBlockWeightScale;
+   static constexpr bool kHasChannelWeightScale = Ctx::kHasChannelWeightScale;
+@@ -168,6 +174,17 @@
+       regs.x *= scale.x;
+       regs.y *= scale.y;
+     }
++    // Apply channel scales before narrowing to FP16: the unscaled INT32
++    // accumulator can exceed FP16's range even when the final output fits.
++    if constexpr (kIsIntAccum && kHasChannelWeightScale && !kUseNativeChannelScale &&
++                  !kUseF32Nvfp4ChannelScale) {
++      may_process_on_smem_write(row, col);
++      scalar_t2 *bs_half2 = reinterpret_cast<scalar_t2 *>(ElementBS::kBits == 8 ? dq_bs : bs);
++      scalar_t2 *cs_half2 = kIsChannelWeightScale2 ? reinterpret_cast<scalar_t2 *>(bs2) : bs_half2;
++      float2 scale = this->num22float2(cs_half2[col]);
++      regs.x *= scale.x;
++      regs.y *= scale.y;
++    }
+   };
+ 
+   CUDA_INLINE
+@@ -235,9 +252,9 @@
+       regs_half2[0] = __hmul2(regs_half2[0], gs_half2[0]);
+     }
+ 
+-    if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && kHasBias && !kIsF16Accum) {
++    if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && kHasBias && !kIsF16Accum && !kIsIntAccum) {
+       regs_half2[0] = __hfma2(regs_half2[0], cs_half2[col], bias_half2[col]);
+-    } else if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && !kUseF32Nvfp4ChannelScale) {
++    } else if constexpr (kHasChannelWeightScale && !kUseNativeChannelScale && !kUseF32Nvfp4ChannelScale && !kIsIntAccum) {
+       regs_half2[0] = __hmul2(regs_half2[0], cs_half2[col]);
+     } else if constexpr (kHasBias && !kIsF16Accum) {
+       regs_half2[0] = __hadd2(regs_half2[0], bias_half2[col]);

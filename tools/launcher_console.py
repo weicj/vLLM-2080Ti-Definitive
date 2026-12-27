@@ -2262,9 +2262,12 @@ class ConsoleApp(RenderMixin):
             self.settings_cat = 0
         category = categories[self.settings_cat]
         family = self.config.effective_family()
+        muse_int4 = self.config.get("KV_CACHE_DTYPE") == "int4_group32_swa_fp16"
         if category == "advanced":
             keys = set(self.config.known_keys()) | set(self.config.values) | set(self.config.base)
             excluded = set(data.META_KEYS) | {"LOG_DIR", "STATE_FILE", "RUNTIME_ROOT", "launcher_state_version"}
+            if not muse_int4:
+                excluded.add("MUSE_INT4_FLASHINFER_STAGING_MIB")
             keys = sorted(
                 key
                 for key in keys
@@ -2297,6 +2300,7 @@ class ConsoleApp(RenderMixin):
             for spec in data.FIELD_SPECS
             if spec.category == category
             and data.field_supported_for_family(spec.key, family)
+            and (spec.key != "MUSE_INT4_FLASHINFER_STAGING_MIB" or muse_int4)
         ]
         # Keep model-specific settings at the head of their functional group
         # so their special coloring is immediately visible.
@@ -2628,7 +2632,7 @@ class ConsoleApp(RenderMixin):
                 return "1" if direction > 0 else None
             kind = "float" if ("." in current_clean or "e" in current_clean.lower()) else "int"
             return data.step_numeric_value(key, current_clean, direction, kind=kind, allow_generic=True)
-        return data.step_numeric_value(key, current, direction, kind=spec.kind)
+        return self.setting_step_text(spec, current, direction)
 
     def setting_step_text(self, spec: data.FieldSpec, text: str, direction: int) -> str | None:
         if spec.key == "__ui_thought_lines__":
@@ -2644,6 +2648,13 @@ class ConsoleApp(RenderMixin):
             clean = str(text or "").strip()
             kind = "float" if ("." in clean or "e" in clean.lower()) else "int"
             return data.step_numeric_value(spec.key, clean, direction, kind=kind, allow_generic=True)
+        if (
+            spec.key == "NEMO_FLASHINFER_STAGING_MIB"
+            and not text.strip()
+            and direction > 0
+            and self.config.get("KV_CACHE_DTYPE") == "nvfp4"
+        ):
+            return "64"
         return data.step_numeric_value(spec.key, str(text or ""), direction, kind=spec.kind)
 
     def step_setting(self, idx: int, direction: int) -> bool:
@@ -2797,6 +2808,9 @@ class ConsoleApp(RenderMixin):
             "DECODE_CONTEXT_PARALLEL_SIZE",
             "QWEN4_MOE_TOP_K",
             "NEMO_KV_GPU_MIB",
+            "MUSE_INT4_FLASHINFER_STAGING_MIB",
+            "NEMO_FLASHINFER_STAGING_MIB",
+            "NEMO_INDEXER_PREFILL_MAX_TOKENS",
             "SPECULATIVE_TOKENS",
             "PREFILL_SCHEDULE_INTERVAL",
             "GGUF_QSA_CPU_GIB",
@@ -2825,7 +2839,14 @@ class ConsoleApp(RenderMixin):
                     return False, self.tr("field_invalid_int")
                 if key == "__ui_thought_lines__":
                     number = max(1, min(12, number))
-                if key in {"KV_DISK_CPU_BYTES", "QWEN4_MOE_TOP_K", "SPECULATIVE_DRAFT_TP_SIZE"} and number <= 0:
+                if key in {
+                    "KV_DISK_CPU_BYTES",
+                    "QWEN4_MOE_TOP_K",
+                    "SPECULATIVE_DRAFT_TP_SIZE",
+                    "MUSE_INT4_FLASHINFER_STAGING_MIB",
+                    "NEMO_FLASHINFER_STAGING_MIB",
+                    "NEMO_INDEXER_PREFILL_MAX_TOKENS",
+                } and number <= 0:
                     return False, self.tr("field_positive_int")
                 if key in {
                     "KV_CACHE_MIB",

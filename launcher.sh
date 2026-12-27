@@ -976,6 +976,7 @@ profile_speculative_label() {
 
 ROUTE_PROFILE_KEYS=(
   MODE
+  EXPERIMENTAL
   MODEL_FAMILY
   MODEL_VARIANT
   QUANTIZATION
@@ -985,7 +986,10 @@ ROUTE_PROFILE_KEYS=(
   MUSE_PP_LAYER_PARTITION
   QWEN4_PARALLEL
   QWEN4_PP_LAYER_PARTITION
+  MUSE_INT4_FLASHINFER_STAGING_MIB
   NEMO_KV_GPU_MIB
+  NEMO_FLASHINFER_STAGING_MIB
+  NEMO_INDEXER_PREFILL_MAX_TOKENS
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
@@ -1010,6 +1014,7 @@ ROUTE_PROFILE_KEYS=(
 )
 
 PROFILE_RESET_KEYS=(
+  EXPERIMENTAL
   MODEL_FAMILY
   MODEL_VARIANT
   QUANTIZATION
@@ -1019,7 +1024,10 @@ PROFILE_RESET_KEYS=(
   MUSE_PP_LAYER_PARTITION
   QWEN4_PARALLEL
   QWEN4_PP_LAYER_PARTITION
+  MUSE_INT4_FLASHINFER_STAGING_MIB
   NEMO_KV_GPU_MIB
+  NEMO_FLASHINFER_STAGING_MIB
+  NEMO_INDEXER_PREFILL_MAX_TOKENS
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
@@ -1393,7 +1401,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-MODE|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -1557,6 +1565,161 @@ apply_profile_overrides() {
   done < <(sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' "$file" | sort -u)
 }
 
+translate_legacy_profile_relative() {
+  local rel=$1
+  local -a parts dirs non_topo
+  local n old_hw model exp fname d q hw quant topo newrel
+
+  [[ "$rel" == *.env ]] || return 1
+  IFS='/' read -r -a parts <<< "$rel"
+  n=${#parts[@]}
+  (( n >= 3 )) || return 1
+
+  case "${parts[0]}" in
+    experimental)
+      (( n >= 4 )) || return 1
+      exp=${parts[1]}
+      old_hw=${parts[2]}
+      fname=${parts[$((n - 1))]}
+      if (( n > 4 )); then
+        dirs=("${parts[@]:3:$((n - 4))}")
+      fi
+      case "$exp" in
+        qwen4-35b-a3b-dcp1|qwen4-35b-a3b-dspine2|qwen4-35b-a3b-loop|qwen4-moe-topk)
+          model=qwen4-35b-a3b
+          ;;
+        qwen38-flash-next-gguf)
+          model=qwen38-flash-next
+          ;;
+        *)
+          model=$exp
+          ;;
+      esac
+      ;;
+    2x2080Ti|2xT10|4xT10|8xT10)
+      (( n >= 3 )) || return 1
+      old_hw=${parts[0]}
+      model=${parts[1]}
+      fname=${parts[$((n - 1))]}
+      if (( n > 3 )); then
+        dirs=("${parts[@]:2:$((n - 3))}")
+      fi
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+
+  case "$old_hw" in
+    2x2080Ti) hw=2x22G ;;
+    2xT10) hw=2x16G ;;
+    4xT10) hw=4x16G ;;
+    8xT10) hw=8x16G ;;
+    *) return 1 ;;
+  esac
+
+  case "$model" in
+    qwen27b) model=qwen38-27b ;;
+    qwen35b) model=qwen36-35b ;;
+  esac
+
+  topo=""
+  for d in "${dirs[@]}"; do
+    case "$d" in
+      tp2|tp4|tp8|tp2pp2|pp4) topo=$d ;;
+      official) ;;
+      *) non_topo+=("$d") ;;
+    esac
+  done
+
+  q=${non_topo[0]:-}
+  case "$model" in
+    qwen4-35b-a3b)
+      case "$q" in
+        int4) quant=int4_w4a16 ;;
+        nvfp4) quant=nvfp4_w4a16 ;;
+        fp8) quant=fp8_w8a16 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    qwen38-27b)
+      case "$q" in
+        w8a16) quant=fp8_w8a16 ;;
+        w4a16)
+          if [[ "$old_hw" == 2xT10 ]]; then
+            quant=int4_w4a16
+          else
+            quant=nvfp4_w4a16
+          fi
+          ;;
+        *) return 1 ;;
+      esac
+      ;;
+    qwen36-35b) quant=fp8_w8a16 ;;
+    inkling-2-mini) quant=inkling2 ;;
+    muse15-30b)
+      case "$q" in
+        int4) quant=int4_w4a8 ;;
+        nvfp4) quant=nvfp4_w4a16 ;;
+        fp8) quant=fp8_w8a16 ;;
+        int8) quant=int8_w8a8 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    nemochonk-nano) quant=mxfp8_mxfp4 ;;
+    qwen38-flash-next)
+      case "$q" in
+        nvfp4) quant=nvfp4_w4a16 ;;
+        iq1-m-coder) quant=gguf_iq1_m_coder ;;
+        ud-q2-0) quant=gguf_ud_q2_0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    deepseek-v41-flash-1017)
+      case "$q" in
+        iq2-xxs) quant=gguf_iq2_xxs ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+
+  if [[ -z "$topo" ]]; then
+    case "$model" in
+      nemochonk-nano) topo=pp4 ;;
+      *)
+        case "$hw" in
+          2x22G|2x16G) topo=tp2 ;;
+          4x16G) topo=tp4 ;;
+          8x16G) topo=tp8 ;;
+          *) return 1 ;;
+        esac
+        ;;
+    esac
+  fi
+
+  newrel="$model/$quant/$hw/$topo/$fname"
+  [[ "$newrel" != "$rel" ]] || return 1
+  if [[ ! -f "$PROFILE_DIR/$newrel" && -f "$PROFILE_DIR/$model/experimental/$quant/$hw/$topo/$fname" ]]; then
+    newrel="$model/experimental/$quant/$hw/$topo/$fname"
+  fi
+  printf '%s\n' "$newrel"
+}
+
+translate_legacy_profile_path() {
+  local file=${1%.env}.env
+  local rel newrel
+  if [[ "$file" == "$PROFILE_DIR/"* ]]; then
+    rel=${file#"$PROFILE_DIR"/}
+  elif [[ "$file" == /* ]]; then
+    return 1
+  else
+    rel=$file
+  fi
+  newrel=$(translate_legacy_profile_relative "$rel") || return 1
+  printf '%s\n' "$PROFILE_DIR/$newrel"
+}
+
 resolve_profile_file() {
   local file renamed="" relative
   if [[ -n "${PROFILE_FILE:-}" ]]; then
@@ -1574,13 +1737,26 @@ resolve_profile_file() {
     printf '%s\n' "${file%.env}.env"
     return 0
   fi
+  if [[ -z "${PROFILE_FILE:-}" && -z "${PROFILE:-}" ]]; then
+    return 1
+  fi
+  if local legacy; legacy=$(translate_legacy_profile_path "$file" 2>/dev/null) && [[ -f "$legacy" ]]; then
+    printf '%s\n' "$legacy"
+    return 0
+  fi
   # Resolve old shipped profile names in saved launcher state and scripts.
   case "${file%.env}" in
     "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash7-int4kv-1x1048K-text-image)
-      renamed="${file%/*}/dflash2-int4kv-1x900K-text-image.env"
+      renamed="${file%/*}/dflash2-int4kv-1x1M-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image)
-      renamed="${file%/*}/dflash2-int4kv-2x360K-text-image.env"
+      renamed="${file%/*}/dflash2-int4kv-2x650K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image)
+      renamed="${file%/*}/dflash2-int4kv-1x1M-text-image.env"
+      ;;
+    "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image)
+      renamed="${file%/*}/dflash2-int4kv-2x650K-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-1x900K-text-image.env"
@@ -1657,6 +1833,9 @@ resolve_profile_file() {
     */4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-*)
       renamed="${file%/*}/tp4/${file##*/}"
       ;;
+    */4xT10/muse15-30b/int8/dflash2-fp8kv-2x425K-text-image|"$PROFILE_DIR"/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x425K-text-image)
+      renamed="$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env"
+      ;;
     "$PROFILE_DIR"/2x2080Ti/qwen27b/*|"$PROFILE_DIR"/2xT10/qwen27b/*|"$PROFILE_DIR"/4xT10/qwen27b/*)
       renamed=${file#"$PROFILE_DIR"/}
       renamed="$PROFILE_DIR/${renamed/\/qwen27b\//\/qwen38-27b\/}"
@@ -1690,17 +1869,17 @@ resolve_profile_file() {
       ;;
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x524K-host-kv-text-image|\
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-fp8kv-pp4-2x500K-host-kv-text-image)
-      renamed="$PROFILE_DIR/experimental/nemochonk-nano/4xT10/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env"
+      renamed="$PROFILE_DIR/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env"
       ;;
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x49K-gpu-kv-text-only|\
     "$PROFILE_DIR"/4xT10/nemochonk-nano/mtp3-nvfp4kv-pp4-1x98K-gpu-kv-text-only)
       renamed="${file%/*}/mtp3-nvfp4kv-pp4-1x210K-gpu-kv-text-only.env"
       ;;
     "$PROFILE_DIR"/4xT10/nemochonk-nano/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only)
-      renamed="$PROFILE_DIR/experimental/nemochonk-nano/4xT10/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env"
+      renamed="$PROFILE_DIR/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env"
       ;;
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-3x240K-text-image-dcp1)
-      renamed="$PROFILE_DIR/experimental/qwen4-35b-a3b-dcp1/4xT10/nvfp4/dflash2-fp8kv-3x220K-text-image-dcp1.env"
+      renamed="$PROFILE_DIR/qwen4-35b-a3b/experimental/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-3x220K-text-image-dcp1.env"
       ;;
     "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/*/*-dcp1)
       relative=${file#"$PROFILE_DIR"/4xT10/qwen4-35b-a3b/}
@@ -1715,10 +1894,10 @@ resolve_profile_file() {
       renamed="$PROFILE_DIR/experimental/qwen38-flash-next-gguf/4xT10/$relative"
       ;;
     "$PROFILE_DIR"/8xT10/qwen38-flash-next/nvfp4/dflash2-fp8kv-3x240K-text-image)
-      renamed="$PROFILE_DIR/experimental/qwen38-flash-next/8xT10/nvfp4/dflash2-fp8kv-3x240K-text-image.env"
+      renamed="$PROFILE_DIR/qwen38-flash-next/experimental/nvfp4_w4a16/8x16G/tp8/dflash2-fp8kv-3x240K-text-image.env"
       ;;
     "$PROFILE_DIR"/8xT10/deepseek-v41-flash-1017/gguf-iq2xxs-nvfp4kv-2x1048K-text-only)
-      renamed="$PROFILE_DIR/experimental/deepseek-v41-flash-1017/8xT10/iq2-xxs/${file##*/}"
+      renamed="$PROFILE_DIR/deepseek-v41-flash-1017/experimental/gguf_iq2_xxs/8x16G/tp8/${file##*/}"
       ;;
     "$PROFILE_DIR"/2x2080Ti/qwen4-35b-a3b/nvfp4/dflash2-fp8kv-2x500K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-2x524K-text-image.env"
@@ -1730,9 +1909,16 @@ resolve_profile_file() {
       renamed="${file/\/inkling-2-mini\/official\//\/inkling-2-mini\/}"
       ;;
   esac
-  if [[ -n "$renamed" && -f "${renamed%.env}.env" ]]; then
-    printf '%s\n' "${renamed%.env}.env"
-    return 0
+  if [[ -n "$renamed" ]]; then
+    local candidate=${renamed%.env}.env
+    if [[ -f "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    if local legacy; legacy=$(translate_legacy_profile_path "$candidate" 2>/dev/null) && [[ -f "$legacy" ]]; then
+      printf '%s\n' "$legacy"
+      return 0
+    fi
   fi
   return 1
 }
@@ -1743,10 +1929,10 @@ is_qwen4_t10_dcp2_static_kv_profile() {
      "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 2 && -z "${KV_DISK_CACHE_DIR:-}" ]] || return 1
   profile_file=$(resolve_profile_file) || return 1
   if [[ "${QUANTIZATION:-}" == fp8 ]]; then
-    [[ "$profile_file" == "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/fp8/tp4/dflash2-fp8kv-@(1x850K|2x360K|3x200K)-text-image.env ]]
+    [[ "$profile_file" == "$PROFILE_DIR"/qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-@(1x850K|2x360K|3x200K)-text-image.env ]]
   else
     [[ "${QUANTIZATION:-}" == modelopt_mixed &&
-       "$profile_file" == "$PROFILE_DIR"/4xT10/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-4x262K-text-image.env ]]
+       "$profile_file" == "$PROFILE_DIR"/qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-4x262K-text-image.env ]]
   fi
 }
 
@@ -1755,7 +1941,7 @@ is_docker_tp4_t10_qwen_profile() {
      "${MODEL_FAMILY:-}" == qwen35 ]] || return 1
   local profile_file
   profile_file=$(resolve_profile_file) || return 1
-  [[ "$profile_file" == "$PROFILE_DIR"/4xT10/@(qwen38-27b|qwen27b)/* ]]
+  [[ "$profile_file" == "$PROFILE_DIR"/qwen38-27b/*/4x16G/tp4/* ]]
 }
 
 docker_t10_220k_prefix_cache() {
@@ -1763,20 +1949,20 @@ docker_t10_220k_prefix_cache() {
   if [[ -z "$profile_file" ]]; then
     profile_file=$(resolve_profile_file) || return 1
   fi
-  [[ "$profile_file" == "$PROFILE_DIR"/4xT10/@(qwen38-27b|qwen27b)/w8a16/dflash2-fp8kv-2x220K-text-only.env &&
+  [[ "$profile_file" == "$PROFILE_DIR"/qwen38-27b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-2x220K-text-only.env &&
      "$(current_prefix_cache_label)" == enabled ]]
 }
 
 docker_profile_gpu_util() {
   local file=$1 value=$2 route
-  if [[ "$file" == "$PROFILE_DIR"/4xT10/@(qwen38-27b|qwen27b)/* ]]; then
-    route=${file#"$PROFILE_DIR"/4xT10/}
-    case "${route#*/}:$value" in
-      w8a16/dflash2-fp16kv-1x240K-text-image.env:0.96|w8a16/dflash2-fp16kv-1x240K-text-image.env:0.965)
+  if [[ "$file" == "$PROFILE_DIR"/qwen38-27b/*/4x16G/tp4/* ]]; then
+    route=${file#"$PROFILE_DIR"/qwen38-27b/}
+    case "${route}:$value" in
+      fp8_w8a16/4x16G/tp4/dflash2-fp16kv-1x240K-text-image.env:0.96|fp8_w8a16/4x16G/tp4/dflash2-fp16kv-1x240K-text-image.env:0.965)
         value=0.96
         [[ "$(current_prefix_cache_label)" == enabled ]] && value=0.965
         ;;
-      w8a16/dflash2-fp8kv-2x220K-text-only.env:0.9[46]|w8a16/dflash2-fp8kv-2x220K-text-only.env:0.948)
+      fp8_w8a16/4x16G/tp4/dflash2-fp8kv-2x220K-text-only.env:0.9[46]|fp8_w8a16/4x16G/tp4/dflash2-fp8kv-2x220K-text-only.env:0.948)
         value=0.94
         docker_t10_220k_prefix_cache "$file" && value=0.948
         ;;
@@ -1791,7 +1977,8 @@ load_manager_state() {
   [[ -f "$STATE_FILE" ]] || return 0
   local key launcher_state_version=1
   local -A prefill_overrides=()
-  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL; do
+  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL \
+    MUSE_INT4_FLASHINFER_STAGING_MIB NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS; do
     config_key_has_override "$key" || continue
     prefill_overrides["$key"]=${!key-}
   done
@@ -1841,7 +2028,10 @@ save_manager_state() {
     printf 'MUSE_PP_LAYER_PARTITION=%q\n' "${MUSE_PP_LAYER_PARTITION:-}"
     printf 'QWEN4_PARALLEL=%q\n' "${QWEN4_PARALLEL:-}"
     printf 'QWEN4_PP_LAYER_PARTITION=%q\n' "${QWEN4_PP_LAYER_PARTITION:-}"
+    printf 'MUSE_INT4_FLASHINFER_STAGING_MIB=%q\n' "${MUSE_INT4_FLASHINFER_STAGING_MIB:-}"
     printf 'NEMO_KV_GPU_MIB=%q\n' "${NEMO_KV_GPU_MIB:-}"
+    printf 'NEMO_FLASHINFER_STAGING_MIB=%q\n' "${NEMO_FLASHINFER_STAGING_MIB:-}"
+    printf 'NEMO_INDEXER_PREFILL_MAX_TOKENS=%q\n' "${NEMO_INDEXER_PREFILL_MAX_TOKENS:-}"
     printf 'NEMO_PARALLEL=%q\n' "${NEMO_PARALLEL:-}"
     printf 'NEMO_PP_LAYER_PARTITION=%q\n' "${NEMO_PP_LAYER_PARTITION:-}"
     printf 'KV_CACHE_DTYPE=%q\n' "${KV_CACHE_DTYPE:-}"
@@ -1992,14 +2182,18 @@ model_families_match() {
 
 profile_family_dir() {
   if [[ -n "${PROFILE:-}" && "$PROFILE" == */* ]]; then
-    local profile_file selected=$PROFILE
+    local profile_file selected=$PROFILE first
     if profile_file=$(PROFILE_FILE= resolve_profile_file); then
       selected=${profile_file#"$PROFILE_DIR"/}
     fi
-    local parent=${selected%/*}
-    [[ "${parent##*/}" == "user" ]] && parent=${parent%/*}
-    printf '%s\n' "$parent"
-    return 0
+    first=${selected%%/*}
+    case "$first" in
+      2x2080Ti|2xT10|4xT10|8xT10) ;;
+      *)
+        printf '%s\n' "$first"
+        return 0
+        ;;
+    esac
   fi
   case "${MODEL_FAMILY:-}" in
     gemma*) echo gemma31b ;;
@@ -2853,6 +3047,9 @@ profile_summary() {
     MUSE_PP_LAYER_PARTITION
     QWEN4_PARALLEL
     QWEN4_PP_LAYER_PARTITION
+    MUSE_INT4_FLASHINFER_STAGING_MIB
+    NEMO_FLASHINFER_STAGING_MIB
+    NEMO_INDEXER_PREFILL_MAX_TOKENS
     NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
     DECODE_CONTEXT_PARALLEL_SIZE
@@ -3879,7 +4076,7 @@ apply_profile_preset_menu() {
     return 0
   fi
   for profile in "${profiles[@]}"; do
-    if [[ "$profile" == experimental/* ]]; then
+    if [[ "$(read_profile_value "$PROFILE_DIR/$profile" EXPERIMENTAL)" == 1 ]]; then
       experimental+=("$profile")
     else
       choices+=("$profile")
@@ -3892,7 +4089,9 @@ apply_profile_preset_menu() {
     current=${profile_file#"$PROFILE_DIR"/}
   fi
   local default="$current"
-  if [[ "$current" == experimental/* ]]; then
+  if [[ "$current" != "Return" && "$current" != "Experimental profiles" &&
+        -f "$PROFILE_DIR/$current" &&
+        "$(read_profile_value "$PROFILE_DIR/$current" EXPERIMENTAL)" == 1 ]]; then
     default="Experimental profiles"
   fi
   selected=$(menu_select "Profile preset" "$default" "${choices[@]}") || return 0
@@ -3959,8 +4158,13 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" MUSE_PP_LAYER_PARTITION "${MUSE_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" QWEN4_PARALLEL "${QWEN4_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" QWEN4_PP_LAYER_PARTITION "${QWEN4_PP_LAYER_PARTITION:-}"
+  if muse_int4_kv_selected; then
+    write_profile_entry "$target_file.tmp" MUSE_INT4_FLASHINFER_STAGING_MIB "${MUSE_INT4_FLASHINFER_STAGING_MIB:-}"
+  fi
   write_profile_entry "$target_file.tmp" NEMO_PARALLEL "${NEMO_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" NEMO_PP_LAYER_PARTITION "${NEMO_PP_LAYER_PARTITION:-}"
+  write_profile_entry "$target_file.tmp" NEMO_FLASHINFER_STAGING_MIB "${NEMO_FLASHINFER_STAGING_MIB:-}"
+  write_profile_entry "$target_file.tmp" NEMO_INDEXER_PREFILL_MAX_TOKENS "${NEMO_INDEXER_PREFILL_MAX_TOKENS:-}"
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
   write_profile_entry "$target_file.tmp" VLLM_KV_CACHE_LAYOUT "${VLLM_KV_CACHE_LAYOUT:-}"
   write_profile_entry "$target_file.tmp" DECODE_CONTEXT_PARALLEL_SIZE "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
@@ -4339,7 +4543,7 @@ edit_runtime_parameters() {
   MODEL_FAMILY=$(prompt_default "Model architecture (qwen35/qwen35moe/qwen4/qwen4_moe/gemma4)" "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}") || return 0
   MODEL_VARIANT=$(prompt_optional "Weight precision/profile variant" "${MODEL_VARIANT:-}") || return 0
   SERVED_NAME=$(prompt_default "Served model name" "${SERVED_NAME:-${MODEL_DIR:+$(basename "$MODEL_DIR")}}") || return 0
-  QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || return 0
+  QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, humming, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || return 0
 
   kv_choice=$(menu_select "KV precision" "${KV_CACHE_DTYPE:-fp16}" fp16 int8_per_token_head turboquant_k8v4 turboquant_4bit_nc) || return 0
   if [[ "$kv_choice" == "fp16" ]]; then
@@ -4839,7 +5043,7 @@ runtime_parameter_menu() {
         save_manager_state
         ;;
       "vLLM --quantization:"*)
-        QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || continue
+        QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, humming, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || continue
         save_manager_state
         ;;
       "KV precision:"*)
@@ -5598,7 +5802,7 @@ PY_QUANT
 guess_precision_scheme() {
   local dir=${1:-${MODEL_DIR:-}}
   local quantization=${2:-${QUANTIZATION:-$(guess_quantization "$dir")}}
-  if [[ "$quantization" == compressed-tensors && -r "$dir/config.json" ]] &&
+  if [[ ( "$quantization" == compressed-tensors || "$quantization" == humming ) && -r "$dir/config.json" ]] &&
      python3 - "$dir/config.json" <<'PY_PRECISION'
 import json
 import sys
@@ -6110,7 +6314,7 @@ build_args() {
             ( "$TP_SIZE" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
               ( "$QUANTIZATION" == modelopt_mixed ||
                 ( "$QUANTIZATION" == compressed-tensors && "$MODEL_VARIANT" == w4a16 &&
-                  "$qwen4_profile" == "$PROFILE_DIR"/2xT10/qwen4-35b-a3b/int4/* ) ) ) ) &&
+                  "$qwen4_profile" == "$PROFILE_DIR"/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/* ) ) ) ) &&
           "${NCCL_P2P_DISABLE:-0}" != 1 &&
           "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
           "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
@@ -6407,8 +6611,13 @@ server_command_summary() {
   if ((${#MUSE_RUNTIME_OPTIONS[@]})); then
     printf '%q ' "${MUSE_RUNTIME_OPTIONS[@]}"
   fi
-  if [[ "$MODEL_FAMILY" == nemochonk && -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
-    printf '%q ' --env "VLLM_PP_LAYER_PARTITION=$NEMO_PP_LAYER_PARTITION"
+  if [[ "$MODEL_FAMILY" == nemochonk ]]; then
+    printf '%q ' \
+      --env "VLLM_NEMO_FLASHINFER_STAGING_MIB=$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" \
+      --env "VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS=$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS"
+    if [[ -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
+      printf '%q ' --env "VLLM_PP_LAYER_PARTITION=$NEMO_PP_LAYER_PARTITION"
+    fi
   fi
   printf '%q ' "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE"
   printf '%q ' "${SERVER_COMMAND[@]}" "${VLLM_ARGS[@]}"
@@ -7521,6 +7730,18 @@ prepare_nemochonk_profile() {
     echo "ERROR: NemoChonk NVFP4 KV requires PP4 and GPU-resident KV." >&2
     return 1
   fi
+  local default_staging_mib=32
+  [[ "$KV_CACHE_DTYPE" != nvfp4 ]] || default_staging_mib=64
+  RESOLVED_NEMO_FLASHINFER_STAGING_MIB=${NEMO_FLASHINFER_STAGING_MIB:-$default_staging_mib}
+  RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS=${NEMO_INDEXER_PREFILL_MAX_TOKENS:-32768}
+  if [[ ! "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: NEMO_FLASHINFER_STAGING_MIB must be a positive integer." >&2
+    return 1
+  fi
+  if [[ ! "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: NEMO_INDEXER_PREFILL_MAX_TOKENS must be a positive integer." >&2
+    return 1
+  fi
   if [[ -n "${NEMO_PP_LAYER_PARTITION:-}" ]]; then
     local count total=0
     local -a layer_counts
@@ -7707,6 +7928,13 @@ prepare_runtime_defaults() {
         ! "$KV_CACHE_MIB" =~ ^[1-9][0-9]{0,6}$ ]]; then
     echo "ERROR: KV_CACHE_MIB must be a positive integer." >&2
     return 1
+  fi
+  if muse_int4_kv_selected; then
+    RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=${MUSE_INT4_FLASHINFER_STAGING_MIB:-32}
+    if [[ ! "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" =~ ^[1-9][0-9]*$ ]]; then
+      echo "ERROR: MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer." >&2
+      return 1
+    fi
   fi
   MAX_MODEL_LEN=${MAX_MODEL_LEN:-$(default_context_tokens)}
   GPU_UTIL=${GPU_UTIL:-$(default_gpu_util)}
@@ -7987,6 +8215,13 @@ EOF
   echo
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     printf '  Qwen4 routed experts: %s\n\n' "$(current_qwen4_moe_label)"
+  fi
+  if muse_int4_kv_selected; then
+    printf '  FlashInfer INT4 prefill staging budget: %s MiB/GPU\n\n' "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB"
+  fi
+  if [[ "$MODEL_FAMILY" == nemochonk ]]; then
+    printf '  FlashInfer prefill staging budget: %s MiB/GPU\n' "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB"
+    printf '  SM75 indexer fast prefill limit:   %s tokens\n\n' "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS"
   fi
 }
 

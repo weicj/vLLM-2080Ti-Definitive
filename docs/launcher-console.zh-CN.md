@@ -176,14 +176,14 @@ Profile、拓扑、运行参数）。
   DeepSeek GGUF Marlin（`DEEPSEEK_MARLIN`，仅 DeepSeek V4.1）。
 - **服务端点**：API 端口、对外模型名、服务范围（`local`/`lan`）、允许的 API Origin。
 - **上下文与并发**：上下文 token（`MAX_MODEL_LEN`）、YaRN 上下文扩展、GPU 显存比例、
-  最大并发序列、最大批处理 token、长 prefill 阈值、prefill 调度间隔。
-  `MAX_MODEL_LEN` 与 YaRN 相邻；两个 prefill 相关参数放在末尾。
+  最大并发序列、最大批处理 token、长 prefill 阈值、prefill 调度间隔，以及
+  NemoChonk 的 SM75 indexer 快速 prefill token 阈值。`MAX_MODEL_LEN` 与 YaRN 相邻。
 - **缓存**：KV 精度（含 `nvfp4`、`fp8_ds_mla`、`nvfp4_ds_mla`、TurboQuant 与
   int4/int8 变体）、KV 容量/布局、解码上下文并行度 `DECODE_CONTEXT_PARALLEL_SIZE`
   （仅支持的架构显示）、前缀缓存（只保留唯一的 `ENABLE_PREFIX_CACHING` 开关；
   旧 `DISABLE_PREFIX_CACHING` 状态会自动迁移，不再显示冲突的第二个开关）、
   混合 KV 管理切换、Mamba 缓存模式、磁盘 KV 缓存目录（打开目录浏览器）与 CPU
-  暂存字节数。
+  暂存字节数，以及 NemoChonk 和 Muse INT4 KV 的 FlashInfer 整段 KV 暂存预算（MiB）。
 - **投机解码**：投机方式（`none`/`mtp`/`dflash`/`dflash2`/`dspark`）、token 数、
   草稿模型路径（打开草稿浏览器）、草稿采样方式、草稿注意力后端/KV 精度、草稿 TP 大小、
   本地 argmax 归约；逐请求投机指标属于诊断项，放在最后。

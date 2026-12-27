@@ -5,7 +5,7 @@
 ```bash
 ./launcher.sh \
   --model-dir /path/to/Qwen3.8-27B-INT4 \
-  --profile 2xT10/qwen38-27b/w4a16/mtp3-fp8kv-1x262K-text-only.env \
+  --profile qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env \
   --mode fast \
   --gpu-devices 0,1 \
   --tp-size 2 \
@@ -48,7 +48,7 @@ parameters → Looped Qwen4** 中设置 `ckpt_best_alesha_v3.safetensors` 的路
 
 ```bash
 ./launcher.sh \
-  --profile experimental/qwen4-35b-a3b-loop/4xT10/nvfp4/dflash2-fp8kv-1x500K-text-image-loop.env \
+  --profile qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-1x500K-text-image-loop.env \
   --model-dir /path/to/Qwen4-35B-A3B-NVFP4 \
   --speculative-model /path/to/Qwen4-35B-A3B-Dflash2 \
   --qwen4-loop-adapter /path/to/ckpt_best_alesha_v3.safetensors \

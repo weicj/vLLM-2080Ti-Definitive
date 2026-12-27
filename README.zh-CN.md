@@ -26,8 +26,8 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 本项目的运行时覆盖 NVIDIA Turing（SM75，CUDA 计算能力 7.5）全系列显卡。
 可按单卡显存和卡数选用已有实测的 Profile 作为起点。
 
-- **单卡 16 GiB** 包括 Tesla T10、Tesla T4 和 Quadro RTX 5000。按卡数参考 T10 的配置指南。[2 x T10](profiles/2xT10/README.zh-CN.md) · [4 x T10](profiles/4xT10/README.zh-CN.md) · [8 x T10](profiles/8xT10/README.zh-CN.md)
-- **单卡 24 GiB** 包括 TITAN RTX、Quadro RTX 6000 和 24 GiB 版 Tesla T40。双卡可参考 [2 x 2080 Ti Profile 指南](profiles/2x2080Ti/README.zh-CN.md)。
+- **单卡 16 GiB** 包括 Tesla T10、Tesla T4 和 Quadro RTX 5000。支持 `2x16G`、`4x16G` 和 `8x16G` 三种容量；按模型组织的路线见 [Profile 指南](profiles/README.zh-CN.md)。
+- **单卡 24 GiB** 包括 TITAN RTX、Quadro RTX 6000 和 24 GiB 版 Tesla T40。双卡 2080 Ti 22 GiB 的容量名为 `2x22G`，见 [Profile 指南](profiles/README.zh-CN.md)。
 
 | 指标 | 2 x 2080Ti 22G | 2 x T10 16G | 4 x T10 16G |
 | --- | ---: | ---: | ---: |
@@ -41,7 +41,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | Qwen3.8-27B 每解码 token 的总归约流量 | 2.50 MiB | 2.50 MiB | 7.50 MiB |
 | 每 token 的链路传输时间下限 | 26.2 µs | 83.2 µs | 124.8 µs |
 | 每 token 的 FP16 归约加法时间下限 | 23 ns | 29 ns | 43 ns |
-| 推荐配置 | [Profile 指南](profiles/2x2080Ti/README.zh-CN.md) | [Profile 指南](profiles/2xT10/README.zh-CN.md) | [Profile 指南](profiles/4xT10/README.zh-CN.md) |
+| 推荐配置 | [Profile 指南](profiles/README.zh-CN.md) | [Profile 指南](profiles/README.zh-CN.md) | [Profile 指南](profiles/README.zh-CN.md) |
 
 ## 🧠 支持模型
 
@@ -52,7 +52,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 - **2 × T10 NVFP4** · 多模态（`text+image`）档移除 `KV_CACHE_MIB` 并使用自动 KV 分配：NVFP4 KV 支持 1 × 1M、2 × 750K、4 × 375K 和 8 × 170K，FP8 KV 支持 1 × 900K。
 - **4 × T10 NVFP4** · 多模态自动 KV 档：TP2 × PP2 支持 4 × 1M 和 8 × 512K；TP4 支持 2 × 1M、4 × 512K 和 8 × 256K。
 - **4 × T10 FP8** · 多模态档：TP2 × PP2 支持 1 × 1M 和 2 × 560K；TP4 支持 1 × 1M。自动 KV 取代原先固定的 FP8 KV 预算。
-- **INT4 与 INT8** · INT4 保留每卡 2,048/1,792 MiB KV 预算以支持 FlashInfer 暂存 prefill；INT8 Coder393 档沿用 v0.3.7-post3 的验证结果。
+- **INT4 与 INT8** · INT4 档使用自动 KV 分配和 FlashInfer 暂存 prefill；INT8 Coder393 档使用 Humming W8A8 引擎并在 v0.3.8 上复测：TP4 1 × 262K 保留每卡 1,408 MiB 固定 KV 预算，TP2 × PP2 采用 31/21 层分区、自动 KV 分配和 2 × 750K 上下文（需要仓库 Dockerfile 中的 Humming epilogue 修复）。
 
 <details>
 <summary>展开测速数据</summary>
@@ -64,26 +64,28 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 2 × T10 | NVFP4 | NVFP4 | text+image | **4 × 375,000** | 4 | 1,024 / 192 | 1,013 / 194 | 582 |
 | 2 × T10 | NVFP4 | NVFP4 | text+image | **8 × 170,000** | 8 | 1,058 / 191 | 1,011 / 191 | 793 |
 | 2 × T10 | NVFP4 | FP8 | text+image | **1 × 900,000** | 1 | 1,092 / 192 | 1,104 / 192 | — |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 900,000** | 1 | 1,254 / 175 | 1,263 / 174 | — |
-| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 360,000** | 2 | 1,204 / 172 | 1,250 / 170 | 317 |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **1 × 1,048,576** | 1 | 2,290 / 182 | 2,473 / 183 | — |
+| 2 × T10 | INT4 (W4A8) | INT4 group32 | text+image | **2 × 650,000** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
 | 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,280 / 109 | 1,700 / 110 | — |
 | 4 × T10 · TP2 × PP2 | FP8 (W8A16) | FP8 | text+image | **2 × 560,000** | 2 | 1,337 / 110 | 1,672 / 110 | 201 |
 | 4 × T10 · TP4 | FP8 (W8A16) | FP8 | text+image | **1 × 1,048,576** | 1 | 1,154 / 150 | 1,244 / 155 | — |
+| 4 × T10 · TP2 × PP2 | INT8 (W8A8) | FP8 | text+image | **2 × 750,000** | 2 | 1,576 / 110 | 2,188 / 110 | 188 |
+| 4 × T10 · TP4 | INT8 (W8A8) | FP8 | text+image | **1 × 262,144** | 1 | 1,278 / 151 | 1,475 / 153 | — |
 | 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **2 × 1,048,576** | 2 | 1,229 / 197 | 1,366 / 197 | 347 |
 | 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **4 × 512,000** | 4 | 1,282 / 198 | 1,354 / 201 | 572 |
 | 4 × T10 · TP4 | NVFP4 | NVFP4 | text+image | **8 × 256,000** | 8 | 1,271 / 194 | 1,353 / 202 | 826 |
 | 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **4 × 1,048,576** | 4 | 1,439 / 163 | 1,716 / 166 | 503 |
 | 4 × T10 · TP2 × PP2 | NVFP4 | NVFP4 | text+image | **8 × 512,000** | 8 | 1,530 / 164 | 1,766 / 166 | 721 |
 
-· **运行时** · 测速使用 Launcher fast 模式和解码 CUDA Graph，版本为 `vllm-2080ti:0.3.8-vllm0.34.0`。NVFP4 使用 Humming W4A16/W4A4，FP8 权重在 SM75 上使用 Marlin W8A16，INT4 使用 Humming W4A8 和融合 RMSNorm。各档的实测版本、调度参数和数据来源见 [Muse 测速记录](docs/muse-glimmer-benchmarks.zh-CN.md)。
+· **运行时** · 测速使用 Launcher fast 模式和解码 CUDA Graph。NVFP4/FP8/INT4 行使用 `vllm-2080ti:0.3.8-vllm0.34.0`；INT8 行使用基于该发布镜像并应用 `docker/sm75/humming-int8-epilogue-scale.patch` 的本地构建（仓库 Dockerfile 已包含该补丁）。NVFP4 使用 Humming W4A16/W4A4，FP8 权重在 SM75 上使用 Marlin W8A16，INT4 使用 Humming W4A8 和融合 RMSNorm，INT8 使用 Humming W8A8。各档的实测版本、调度参数和数据来源见 [Muse 测速记录](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
-· **KV 与输入** · v0.3.8 的所有 Muse NVFP4/FP8 档都支持图文输入。Muse 视觉 MLP 在 TP rank 间做张量并行分片；低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。2 × T10 在并发档位间共享 1,048,576 个原生位置，因此单路最高 1 × 1M，多路档位为 2 × 750K、4 × 375K 和 8 × 170K。图像通过 `MM_PROCESSOR_KWARGS` 限制为最多 512 token。自动 KV 分配在 TP2 × PP2 流水线上可能超过其报告的 fit（每级 0.15–0.49 GiB），8 路 profile 还需要为 CUDA Graph 捕获留出额外空间。因此所有 TP2 × PP2 自动 KV profile 使用 `GPU_UTIL=0.92`，其中 8 × 512K 使用 `0.90`；2 × T10 8 × 170K 使用 `0.93`，FP8 TP4 1 × 1M 使用 `0.92`，4 × T10 TP4 NVFP4 档使用 `0.90` 为 DFlash2 Graph 捕获留出余量，其余自动 KV 档使用 `0.94`。INT4 的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
+· **KV 与输入** · v0.3.8 的所有 Muse 档都支持图文输入。Muse 视觉 MLP 在 TP rank 间做张量并行分片；低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。2 × T10 在并发档位间共享 1,048,576 个原生位置，因此单路最高 1 × 1M，多路档位为 2 × 750K、4 × 375K 和 8 × 170K。图像通过 `MM_PROCESSOR_KWARGS` 限制为最多 512 token。自动 KV 分配在 TP2 × PP2 流水线上可能超过其报告的 fit（每级 0.15–0.49 GiB），8 路 profile 还需要为 CUDA Graph 捕获留出额外空间。因此所有 TP2 × PP2 自动 KV profile 使用 `GPU_UTIL=0.92`，其中 8 × 512K 使用 `0.90`，INT8 2 × 750K 使用 `0.91`；2 × T10 8 × 170K 使用 `0.93`，FP8 TP4 1 × 1M 使用 `0.92`，4 × T10 TP4 NVFP4 档使用 `0.90` 为 DFlash2 Graph 捕获留出余量，其余自动 KV 档使用 `0.94`。INT8 TP2 × PP2 使用 31/21 层分区和自动 KV 分配（`GPU_UTIL=0.91`），每级加载 10.57/10.65 GiB，KV 池 3.18 GiB；INT8 TP4 保留每卡 1,408 MiB 固定 KV 预算（`GPU_UTIL=0.94`）。INT4 的全局 attention 使用 group32 INT4 KV，滑窗层使用 FP16 KV，符合条件的 prefill 会使用 FlashInfer 暂存。
 
 · **投机解码** · 每个档位使用配套的 DFlash2 草稿模型，每步最多 7 个草稿 token，草稿 KV 为 FP16。
 
-· **吞吐统计** · 表中数值为 prefill / decode tok/s。4K/128 取三次顺序测试的中位数，32K/512 为单次测试，两者都是单路；最后一列为按 profile 并发数发送 128 输入 / 8,096 输出请求时的 N 路并发解码。测试使用合成续写并关闭前缀缓存；各档调度参数和完整口径见 [Muse 测速参考](docs/muse-glimmer-benchmarks.zh-CN.md)。 [双卡 Profile](profiles/2xT10/muse15-30b/README.zh-CN.md) · [四卡 Profile](profiles/4xT10/muse15-30b/README.zh-CN.md)
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。4K/128 取三次顺序测试的中位数，32K/512 为单次测试，两者都是单路；最后一列为按 profile 并发数发送 128 输入 / 8,096 输出请求时的 N 路并发解码。测试使用合成续写并关闭前缀缓存；各档调度参数和完整口径见 [Muse 测速参考](docs/muse-glimmer-benchmarks.zh-CN.md)。 [Muse-Glimmer Profile](profiles/muse15-30b/README.zh-CN.md)
 
-**模型卡** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8)
+**模型卡** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [Coder393 INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
 
 </details>
 
@@ -103,13 +105,13 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
 | FP8 | 主存 | 图文 | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
 
-· **运行时** · 测速使用本仓库 v0.3.6 定义的 NemoChonk 专用运行时，其中包含本 fork 集成的 Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。1 × 368K 显存 KV 档和 2 × 500K 主存 KV 档为实验配置。 [测试环境与数据来源](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
+· **运行时** · 测速使用本仓库 v0.3.6 定义的 NemoChonk 专用运行时，其中包含本 fork 集成的 Humming、FlashQLA、FlashInfer 和 FULL_AND_PIECEWISE CUDA Graph。1 × 368K 显存 KV 档和 2 × 500K 主存 KV 档为实验配置。 [测试环境与数据来源](profiles/nemochonk-nano/README.zh-CN.md)
 
 · **KV 与输入** · 六个 profile 包含五个显存 KV 档和一个锁页主存 KV 档。测速请求为纯文本，另行验证文本和图文质量。
 
 · **投机解码** · MTP/3 启用三 token 投机解码，草稿 attention KV 使用 FP16。自回归档关闭投机解码。测试采用高接受率合成续写，真实任务的解码速度取决于接受率。
 
-· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。并发 prefill 统计到所有请求收到首 token 时的总输入吞吐，decode 统计共同解码窗口内的总吞吐。[Profile 与测试口径](profiles/4xT10/nemochonk-nano/README.zh-CN.md)
+· **吞吐统计** · 吞吐按 prefill / decode 显示，单位为 tok/s。并发 prefill 统计到所有请求收到首 token 时的总输入吞吐，decode 统计共同解码窗口内的总吞吐。[Profile 与测试口径](profiles/nemochonk-nano/README.zh-CN.md)
 
 **模型卡** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
 
@@ -191,7 +193,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 1 | 3080 / 257 | 2292 / 233 |
 | 8 x T10 16G | NVFP4 | **3 x 240K** | 3 | 2848 / 498 | 2245 / 445 |
 
-· **运行时** · 实验档测速使用 v0.3.5-post2，开启 SM75 GDN 和分页 QSA 优化，关闭 Prefix Cache。 [复测配置](profiles/8xT10/qwen38-flash-next/README.zh-CN.md)
+· **运行时** · 实验档测速使用 v0.3.5-post2，开启 SM75 GDN 和分页 QSA 优化，关闭 Prefix Cache。 [复测配置](profiles/qwen38-flash-next/README.zh-CN.md)
 
 · **KV 与输入** · 使用 FP8 KV，开启图文，测速请求为纯文本。
 
@@ -234,7 +236,7 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 
 ### GGUF
 
-在 SM75 显卡上用 vLLM 运行 Qwen3.8 Flash Next 和 DeepSeek V4.1 Flash 1017 Coder 的低比特 GGUF 权重，评估有限显存下的可用上下文和吞吐。 [Qwen3.8 Flash Next 指南](profiles/experimental/qwen38-flash-next-gguf/README.zh-CN.md) · [DeepSeek V4.1 Flash 1017 Coder 指南](profiles/experimental/deepseek-v41-flash-1017/README.zh-CN.md)
+在 SM75 显卡上用 vLLM 运行 Qwen3.8 Flash Next 和 DeepSeek V4.1 Flash 1017 Coder 的低比特 GGUF 权重，评估有限显存下的可用上下文和吞吐。 [Qwen3.8 Flash Next 指南](profiles/qwen38-flash-next/README.zh-CN.md) · [DeepSeek V4.1 Flash 1017 Coder 指南](profiles/deepseek-v41-flash-1017/README.zh-CN.md)
 
 ### 激活引导
 
@@ -243,9 +245,9 @@ profile 和验证资料。它基于上游 vLLM。再发布派生版本时必须�
 ### Qwen4-35B-A3B 实验性功能
 
 - **MoE Top-K 与 Token Alpha**。可在 Launcher 中调整路由专家数，测试不同专家数和 Token Alpha 校准的效果。 [配置、吞吐与质量实测](docs/qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md#实验性路由专家数量)
-- **循环模式**用同一套 Qwen4 权重执行三轮前向，评估输出质量是否改善，以及对吞吐和 KV 显存占用的影响。 [循环配置与实测](profiles/experimental/qwen4-35b-a3b-loop/README.zh-CN.md)
-- **DCP1** 在四张 T10 上停用解码上下文分片，对照 DCP2，评估解码速度与上下文容量的取舍。 [DCP1 配置与实测](profiles/experimental/qwen4-35b-a3b-dcp1/README.zh-CN.md)
-- **DSpine2** 为四张 T10 的 FP8 路线加入 Tencent Qwen4-35B-A3B-DSpine2-b8 草稿模型。同一基准下，Python 与中文散文的每步接受长度高于 DFlash2，但 decode 吞吐仍低于 DFlash2，属于实验性支持。 [DSpine2 配置与对比](profiles/experimental/qwen4-35b-a3b-dspine2/README.zh-CN.md)
+- **循环模式**用同一套 Qwen4 权重执行三轮前向，评估输出质量是否改善，以及对吞吐和 KV 显存占用的影响。 [循环配置与实测](profiles/qwen4-35b-a3b/README.zh-CN.md)
+- **DCP1** 在四张 T10 上停用解码上下文分片，对照 DCP2，评估解码速度与上下文容量的取舍。 [DCP1 配置与实测](profiles/qwen4-35b-a3b/README.zh-CN.md)
+- **DSpine2** 为四张 T10 的 FP8 路线加入 Tencent Qwen4-35B-A3B-DSpine2-b8 草稿模型。同一基准下，Python 与中文散文的每步接受长度高于 DFlash2，但 decode 吞吐仍低于 DFlash2，属于实验性支持。 [DSpine2 对比](docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)
 
 ## 🚀 构建与启动
 
@@ -306,7 +308,7 @@ Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP �
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env \
+PROFILE=muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
 NON_INTERACTIVE=1 ./launcher.sh
 ```

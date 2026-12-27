@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Staged FlashInfer prefill over the Muse INT4 group32 cache."""
+import os
+
 import torch
 
 from vllm.triton_utils import tl, triton
 from vllm.v1.attention.ops.int4_group32 import load_int4_group32
 
 
-MAX_STAGE_TOKENS = 65536
 STAGED_PREFILL_WORKSPACE_BYTES = 64 << 20
 
 
@@ -39,18 +40,18 @@ def _stage_pages(
 
 class Int4FlashInferPrefill:
     def __init__(self, device, page_size, num_heads, num_kv_heads, head_dim, scale):
-        from flashinfer import BatchPrefillWithPagedKVCacheWrapper
-
         self.device = device
         self.page_size = page_size
         self.num_heads = num_heads
         self.num_kv_heads = num_kv_heads
         self.head_dim = head_dim
         self.scale = scale
-        workspace = torch.empty(
-            STAGED_PREFILL_WORKSPACE_BYTES, dtype=torch.uint8, device=device,
-        )
-        self.wrapper = BatchPrefillWithPagedKVCacheWrapper(workspace, "NHD", backend="fa2")
+        staging_mib = int(os.getenv("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB", "32"))
+        if staging_mib < 1:
+            raise ValueError("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer")
+        fp16_page_bytes = 2 * page_size * num_kv_heads * head_dim * torch.float16.itemsize
+        self.max_pages = (staging_mib << 20) // fp16_page_bytes
+        self.wrapper = None
         self.staged = None
 
     def plan(self, metadata):
@@ -63,10 +64,11 @@ class Int4FlashInferPrefill:
             return False
         lengths = lengths[:count]
         page_size = self.page_size
+        if metadata.max_seq_len > self.max_pages * page_size:
+            return False
         num_pages = ((lengths + page_size - 1) // page_size).tolist()
         total_pages = sum(num_pages)
-        max_pages = MAX_STAGE_TOKENS // page_size
-        if total_pages > max_pages or min(num_pages) <= 0:
+        if total_pages > self.max_pages or min(num_pages) <= 0:
             return False
 
         last = ((lengths - 1) % page_size + 1).to(torch.int32)
@@ -78,12 +80,19 @@ class Int4FlashInferPrefill:
         self.valid_tokens = full_pages.to(self.device)
         self.total_pages = total_pages
         if self.staged is None or self.staged.shape[1] < total_pages:
-            capacity = min(max_pages, triton.next_power_of_2(total_pages))
+            capacity = min(self.max_pages, triton.next_power_of_2(total_pages))
             self.staged = None
             self.staged = torch.empty(
                 (2, capacity, page_size, self.num_kv_heads, self.head_dim),
                 device=self.device, dtype=torch.float16,
             )
+        if self.wrapper is None:
+            from flashinfer import BatchPrefillWithPagedKVCacheWrapper
+
+            workspace = torch.empty(
+                STAGED_PREFILL_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device,
+            )
+            self.wrapper = BatchPrefillWithPagedKVCacheWrapper(workspace, "NHD", backend="fa2")
         self.wrapper.plan(
             qo[:count + 1], indptr, torch.arange(total_pages, dtype=torch.int32, device=self.device),
             last, self.num_heads, self.num_kv_heads, self.head_dim, page_size,

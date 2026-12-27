@@ -1,6 +1,6 @@
 # Qwen4 35B-A3B benchmark reference · 2 × T10
 
-[简体中文](qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md) · [Profile](../profiles/2xT10/qwen4-35b-a3b/README.md)
+[简体中文](qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md) · [Profile](../profiles/qwen4-35b-a3b/README.md)
 
 ### GDN prefill warp count
 
@@ -31,7 +31,7 @@ A separate request with 204,004 input tokens, including 49 image tokens, correct
 
 ```bash
 ./build.sh
-./launcher.sh --profile 2xT10/qwen4-35b-a3b/nvfp4/dflash2-nvfp4kv-1x208K-text-image.env \
+./launcher.sh --profile qwen4-35b-a3b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-text-image.env \
   --gpu-devices 0,1 --tp-size 2 --ple-placement ram \
   --model-dir /path/to/Qwen4-35B-A3B-NVFP4 \
   --speculative-model /path/to/Qwen4-35B-A3B-Dflash2
@@ -44,8 +44,8 @@ Both experimental presets use RadixArk NVFP4 weights, NVFP4 target KV, DFlash2 n
 | Profile | Startup GPU KV tokens | 4K/128 throughput | 32K/512 throughput | 100K/512 throughput |
 | --- | ---: | ---: | ---: | ---: |
 | Default Top-8 | 208,896 | 5,355 / 314 | 4,695 / 307 | 4,389 / 292 |
-| [Top-4 + Token Alpha](../profiles/experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top4-text-image.env) | 208,896 | 5,882 / 312 | 5,096 / 308 | 4,749 / 292 |
-| [Top-16 + Token Alpha](../profiles/experimental/qwen4-moe-topk/2xT10/nvfp4/dflash2-nvfp4kv-1x208K-top16-text-image.env) | 208,896 | 4,681 / 284 | 4,146 / 274 | 3,893 / 261 |
+| [dflash2-nvfp4kv-1x208K-top4-text-image.env](../profiles/qwen4-35b-a3b/experimental/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-top4-text-image.env) | 208,896 | 5,882 / 312 | 5,096 / 308 | 4,749 / 292 |
+| [dflash2-nvfp4kv-1x208K-top16-text-image.env](../profiles/qwen4-35b-a3b/experimental/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-top16-text-image.env) | 208,896 | 4,681 / 284 | 4,146 / 274 | 3,893 / 261 |
 
 Values are prefill / decode in tok/s. These measurements used post5, TP2 on the same two T10s, Humming MoE and single-stream synthetic continuation. Both calibrated runs used the Top-K patch. The 4K result is the median of three measured runs. The 32K and 100K results each use one warmed measurement. [Benchmark details](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304)
 

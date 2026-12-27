@@ -13,13 +13,19 @@ preserves the checkpoint's fractional offsets.
 from __future__ import annotations
 
 import json
+import weakref
 from dataclasses import replace
 from typing import Any
 
 import torch
 import triton
 import triton.language as tl
-from vllm.model_executor.layers.linear import LinearBase, UnquantizedLinearMethod
+from vllm.distributed import tensor_model_parallel_all_reduce
+from vllm.model_executor.layers.linear import (
+    LinearBase,
+    RowParallelLinear,
+    UnquantizedLinearMethod,
+)
 from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
 from vllm.model_executor.layers.quantization.humming import (
     HummingConfig,
@@ -34,6 +40,44 @@ from vllm.model_executor.layers.vocab_parallel_embedding import (
 from vllm.model_executor.parameter import ModelWeightParameter
 
 import vllm.utils.humming as _hm
+from vllm.logger import init_logger
+
+_MUSE_LOGGER = init_logger(__name__)
+
+try:
+    from vllm_sm75_muse import w4a8 as _muse_w4a8
+except Exception:  # Keep the Humming fallback when the experimental .so is absent.
+    _muse_w4a8 = None
+
+# Reuse the quantized activation workspace when two projections consume the
+# exact same immutable tensor (Muse computes qkv_proj and output_gate_proj from
+# the same hidden_states).  The weakref + version + workspace pointer checks
+# keep this safe across allocation reuse and CUDA graph capture.
+_LAST_QUANT = None
+_QUANT_GEN = 0
+
+
+def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales) -> bool:
+    cache = _LAST_QUANT
+    if cache is None or cache["gen"] != _QUANT_GEN:
+        return False
+    if cache["x"]() is not x:
+        return False
+    if inputs.data_ptr() != cache["ptr"] or x.data_ptr() != cache["ptr"]:
+        return False
+    if x.shape != cache["x_shape"] or x.stride() != cache["x_stride"]:
+        return False
+    if x.dtype != cache["dtype"]:
+        return False
+    if (rows, width) != cache["shape"]:
+        return False
+    if (
+        codes.data_ptr() != cache["codes_ptr"]
+        or sums.data_ptr() != cache["sums_ptr"]
+        or scales.data_ptr() != cache["scales_ptr"]
+    ):
+        return False
+    return True
 
 
 class MuseFractionalEmbeddingMethod(QuantizeMethodBase):
@@ -133,9 +177,288 @@ def _quantize_and_sum(
 class MuseW4A8LinearMethod(HummingLinearMethod):
     """Dynamic INT8 activation with the original fractional Q4 weight grid."""
 
+    def __init__(self, quant_config: HummingLayerQuantizationConfig) -> None:
+        super().__init__(quant_config)
+        self.uses_custom_w4a8 = False
+        self._row_parallel = False
+        self.handles_tp_allreduce = False
+        self._peer_comm = None
+        self._peer_tried = False
+
+    def _try_repack_custom(self, layer: torch.nn.Module) -> bool:
+        if _muse_w4a8 is None:
+            return False
+        k = layer.input_size_per_partition
+        n = layer.output_partition_sizes_sum
+        group_size = self.weight_schema.weight_scale_group_size
+        if (
+            k < 256
+            or k % 256 != 0
+            or group_size != 256
+            or layer.param_dtype != torch.float16
+        ):
+            return False
+        if getattr(layer, "has_bias", False) or getattr(layer, "is_fallback", False):
+            return False
+        for name in ("bias", "zero_bias"):
+            live = get_live_param(layer, name)
+            if live is not None and live.numel() > 0:
+                return False
+        weight = layer.weight
+        scale = layer.weight_scale
+        zp = layer.zero_point
+        if weight is None or scale is None or zp is None:
+            return False
+        if not weight.is_cuda:
+            return False
+        if scale.shape != (n, k // 256) or zp.shape != (n, k // 256):
+            raise RuntimeError(
+                f"Unexpected Muse W4A8 param shapes: scale={tuple(scale.shape)} "
+                f"zero_point={tuple(zp.shape)} expected {(n, k // 256)}"
+            )
+        if weight.numel() * weight.element_size() != n * (k // 2):
+            raise RuntimeError(
+                f"Unexpected Muse W4A8 packed weight bytes: "
+                f"{weight.numel() * weight.element_size()} expected {n * (k // 2)}"
+            )
+        device = weight.device
+        with torch.cuda.device(device):
+            packed = weight.contiguous()
+            scales = scale.contiguous()
+            offsets = (-zp).contiguous()
+            npad = _muse_w4a8.padded_n(n)
+            codes = torch.empty(
+                (k // 64) * npad * 32, dtype=torch.uint8, device=device
+            )
+            params = torch.empty(
+                (k // 256) * npad, dtype=torch.int32, device=device
+            )
+            stream = torch.cuda.current_stream(device).cuda_stream
+            _muse_w4a8.repack_weights(
+                packed, scales, offsets, codes, params, n, npad, k, stream
+            )
+            torch.cuda.current_stream(device).synchronize()
+        layer.register_buffer("_w4a8_codes", codes)
+        layer.register_buffer("_w4a8_params", params)
+        layer._w4a8_npad = npad
+        layer._w4a8_n = n
+        layer._w4a8_k = k
+        layer.weight = torch.nn.Parameter(
+            torch.empty(0, dtype=torch.uint8, device=device), requires_grad=False
+        )
+        layer.weight_scale = torch.nn.Parameter(
+            torch.empty(0, dtype=torch.float16, device=device), requires_grad=False
+        )
+        layer.zero_point = torch.nn.Parameter(
+            torch.empty(0, dtype=torch.float16, device=device), requires_grad=False
+        )
+        return True
+
+    def _try_peer_pipeline(
+        self,
+        layer: torch.nn.Module,
+        codes: torch.Tensor,
+        sums: torch.Tensor,
+        scales: torch.Tensor,
+        out: torch.Tensor,
+        rows: int,
+        n: int,
+        width: int,
+        stream: int,
+    ) -> bool:
+        if _muse_w4a8 is None:
+            return False
+        min_rows = 128 if getattr(layer, "_muse_fuse_reduce", False) else 512
+        if rows < min_rows or rows > 2048 or n > 8192:
+            return False
+        if torch.cuda.is_current_stream_capturing():
+            return False
+        if self._peer_comm is None and not self._peer_tried:
+            self._peer_tried = True
+            try:
+                import torch.distributed as dist
+
+                di = dist.is_initialized()
+                ws = dist.get_world_size() if di else 0
+                dc = torch.cuda.device_count()
+                cu = int(torch.cuda.current_device())
+                if di and ws == 2 and dc >= 2:
+                    device_idx = int(
+                        out.device.index
+                        if out.device.index is not None
+                        else cu
+                    )
+                    self._peer_comm = _muse_w4a8.get_peer_comm(
+                        device_idx, cu, 1 - cu
+                    )
+            except Exception:
+                self._peer_comm = None
+        comm = self._peer_comm
+        if comm is None or not comm.fits(rows, n):
+            return False
+        if getattr(layer, "_muse_fuse_reduce", False):
+            layer._w4a8_pending = comm.run_fused(
+                layer,
+                codes,
+                sums,
+                scales,
+                out,
+                rows,
+                n,
+                width,
+                layer._w4a8_npad,
+                stream,
+            )
+        else:
+            layer._w4a8_pending = None
+            comm.run(
+                layer,
+                codes,
+                sums,
+                scales,
+                out,
+                rows,
+                n,
+                width,
+                layer._w4a8_npad,
+                stream,
+            )
+        return True
+
+    def _apply_custom(
+        self, layer: torch.nn.Module, x: torch.Tensor, bias: torch.Tensor | None
+    ) -> torch.Tensor:
+        inputs = x.reshape(-1, x.size(-1))
+        if not inputs.is_contiguous():
+            inputs = inputs.contiguous()
+        rows, width = inputs.shape
+        n = layer._w4a8_n
+        if rows == 0:
+            return x.new_empty((*x.shape[:-1], n))
+        if inputs.dtype != torch.float16:
+            raise ValueError(f"Muse W4A8 requires FP16 input, got {inputs.dtype}")
+        if width != layer._w4a8_k:
+            raise ValueError(f"Muse W4A8 width mismatch: {width} != {layer._w4a8_k}")
+        global _LAST_QUANT, _QUANT_GEN
+        codes, sums, scales = _muse_w4a8.get_workspace(inputs, rows, width)
+        out = torch.empty((rows, n), dtype=torch.float16, device=inputs.device)
+        reduce_row = bool(
+            self._row_parallel
+            and getattr(layer, "reduce_results", False)
+            and getattr(layer, "tp_size", 1) > 1
+        )
+        if reduce_row:
+            layer._w4a8_pending = None
+        cacheable = inputs.data_ptr() == x.data_ptr()
+        reused = cacheable and _try_reuse_quant(
+            x, inputs, rows, width, codes, sums, scales
+        )
+        with torch.cuda.device(inputs.device):
+            stream = torch.cuda.current_stream(inputs.device).cuda_stream
+            if not reused:
+                _muse_w4a8.quantize_activations(
+                    inputs, codes, sums, scales, rows, width, stream
+                )
+                _QUANT_GEN += 1
+                if cacheable:
+                    _LAST_QUANT = {
+                        "x": weakref.ref(x),
+                        "ptr": inputs.data_ptr(),
+                        "x_shape": x.shape,
+                        "x_stride": x.stride(),
+                        "dtype": x.dtype,
+                        "shape": (rows, width),
+                        "codes_ptr": codes.data_ptr(),
+                        "sums_ptr": sums.data_ptr(),
+                        "scales_ptr": scales.data_ptr(),
+                        "gen": _QUANT_GEN,
+                    }
+                else:
+                    _LAST_QUANT = None
+            pipelined = False
+            if reduce_row:
+                pipelined = self._try_peer_pipeline(
+                    layer, codes, sums, scales, out, rows, n, width, stream
+                )
+            if not pipelined:
+                _muse_w4a8.gemm(
+                    layer._w4a8_codes,
+                    layer._w4a8_params,
+                    codes,
+                    sums,
+                    scales,
+                    out,
+                    rows,
+                    n,
+                    width,
+                    layer._w4a8_npad,
+                    stream,
+                )
+                if reduce_row:
+                    out = tensor_model_parallel_all_reduce(out)
+        live_bias = get_live_param(layer, "bias" if bias is not None else "zero_bias")
+        if live_bias is not None and live_bias.numel() > 0:
+            out = out + live_bias
+        return out.view(*x.shape[:-1], n)
+
+    def apply_prequant(
+        self, layer: torch.nn.Module, prequant: tuple
+    ) -> torch.Tensor:
+        """Consume activation codes produced by a fused norm+quantize kernel."""
+        if not self.uses_custom_w4a8 or _muse_w4a8 is None:
+            raise RuntimeError("Muse W4A8 prequant requires custom weights")
+        x_shape, rows, width, codes, sums, scales = prequant
+        n = layer._w4a8_n
+        if width != layer._w4a8_k:
+            raise ValueError(
+                f"Muse W4A8 prequant width mismatch: {width} != {layer._w4a8_k}"
+            )
+        out = torch.empty((rows, n), dtype=torch.float16, device=codes.device)
+        reduce_row = bool(
+            self._row_parallel
+            and getattr(layer, "reduce_results", False)
+            and getattr(layer, "tp_size", 1) > 1
+        )
+        if reduce_row:
+            layer._w4a8_pending = None
+        with torch.cuda.device(codes.device):
+            stream = torch.cuda.current_stream(codes.device).cuda_stream
+            pipelined = False
+            if reduce_row:
+                pipelined = self._try_peer_pipeline(
+                    layer, codes, sums, scales, out, rows, n, width, stream
+                )
+            if not pipelined:
+                _muse_w4a8.gemm(
+                    layer._w4a8_codes,
+                    layer._w4a8_params,
+                    codes,
+                    sums,
+                    scales,
+                    out,
+                    rows,
+                    n,
+                    width,
+                    layer._w4a8_npad,
+                    stream,
+                )
+                if reduce_row:
+                    out = tensor_model_parallel_all_reduce(out)
+        return out.view(*x_shape[:-1], n)
+
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
         if layer.is_fallback:
             raise RuntimeError("Muse W4A8 selected an unquantized linear fallback")
+        self.uses_custom_w4a8 = False
+        if self._try_repack_custom(layer):
+            self.uses_custom_w4a8 = True
+            self._row_parallel = isinstance(layer, RowParallelLinear)
+            self.handles_tp_allreduce = bool(
+                self._row_parallel and getattr(layer, "tp_size", 1) > 1
+            )
+            self.layer_config = None
+            self.locks = None
+            return
 
         # The loader negates the checkpoint offset for Humming's subtraction.
         # Decompose (q - zp) * scale into (q - 8) * scale and (8 - zp) * scale.
@@ -166,6 +489,8 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         x: torch.Tensor,
         bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        if self.uses_custom_w4a8:
+            return self._apply_custom(layer, x, bias)
         inputs = x.reshape(-1, x.size(-1)).contiguous()
         rows, width = inputs.shape
         if rows == 0:

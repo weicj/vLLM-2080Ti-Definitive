@@ -30,11 +30,10 @@
          self.rswa_window = model_config.rswa_window
          # R-SWA restages prefix lengths in build(), which the no-op
          # update_draft_decode_metadata() does not refresh.
-@@ -345,6 +361,18 @@
-                     )
-                 if self.staged_int4_prefill.plan(common_attn_metadata):
-                     attn_metadata.staged_int4_prefill = self.staged_int4_prefill
-+
+@@ -342,6 +358,18 @@
+             if self.staged_int4_prefill.plan(common_attn_metadata):
+                 attn_metadata.staged_int4_prefill = self.staged_int4_prefill
+
 +        if (
 +            self.int4_mma_scratch is not None
 +            and common_attn_metadata.causal is True
@@ -46,10 +45,11 @@
 +            and num_reqs <= self.seq_threshold_3D
 +        ):
 +            attn_metadata.int4_mma_scratch = self.int4_mma_scratch
- 
++
          return attn_metadata
  
-@@ -800,6 +828,39 @@
+     def update_draft_decode_metadata(self, _metadata: TritonAttentionMetadata) -> None:
+@@ -796,6 +824,39 @@
              )
              return output
  

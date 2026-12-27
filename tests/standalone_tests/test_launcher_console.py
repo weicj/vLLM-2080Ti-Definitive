@@ -3217,6 +3217,57 @@ class ConsoleAppTests(unittest.TestCase):
                 lines = app.snapshot_lines(118, 34, "none")
                 self.assertEqual(len(lines), 34)
 
+    def test_model_prefill_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="settings")
+            nemo_staging = "NEMO_FLASHINFER_STAGING_MIB"
+            nemo_indexer = "NEMO_INDEXER_PREFILL_MAX_TOKENS"
+            muse_staging = "MUSE_INT4_FLASHINFER_STAGING_MIB"
+
+            app.config.values.update(MODEL_FAMILY="nemochonk", KV_CACHE_DTYPE="nvfp4")
+            app.select_setting_category(app.settings_categories().index("kv"))
+            fields = {spec.key: spec for spec in app.settings_fields()}
+            self.assertIn(nemo_staging, fields)
+            self.assertNotIn(muse_staging, fields)
+            spec = fields[nemo_staging]
+            self.assertEqual(app.field_display_value(spec), (app.tr("settings_empty_hint"), "empty"))
+            self.assertEqual(app.setting_step_value(spec, 1), "64")
+            app.open_input_for_spec(spec)
+            self.assertFalse(app.modal["validator"]("0")[0])
+            self.assertTrue(app.modal["validator"]("")[0])
+            app.handle_text("96")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.config.get(nemo_staging), "96")
+            self.assertEqual(app.setting_step_value(spec, 1), "128")
+
+            app.select_setting_category(app.settings_categories().index("context"))
+            fields = {spec.key: spec for spec in app.settings_fields()}
+            self.assertEqual(app.setting_step_value(fields[nemo_indexer], 1), "32768")
+            app.handle_text("A")
+            app.handle_text(f"{nemo_indexer}=131072")
+            app.handle_key(ui.KeyEvent("enter"))
+            args, _ = app.config.build_launch_command()
+            self.assertIn(f"{nemo_staging}=96", args)
+            self.assertIn(f"{nemo_indexer}=131072", args)
+            data_map = data.read_env_profile(app.config.save_as_profile("nemo-prefill"))
+            self.assertEqual(data_map[nemo_staging], "96")
+            self.assertEqual(data_map[nemo_indexer], "131072")
+
+            app.config.set("MODEL_FAMILY", "muse_glimmer")
+            app.config.set("KV_CACHE_DTYPE", "fp8")
+            app.select_setting_category(app.settings_categories().index("kv"))
+            self.assertNotIn(muse_staging, {spec.key for spec in app.settings_fields()})
+            self.assertNotIn(nemo_staging, {spec.key for spec in app.settings_fields()})
+            app.config.values["KV_CACHE_DTYPE"] = "int4_group32_swa_fp16"
+            spec = next(spec for spec in app.settings_fields() if spec.key == muse_staging)
+            self.assertEqual(app.setting_step_value(spec, 1), "32")
+            app.apply_config_value(muse_staging, "64")
+            args, _ = app.config.build_launch_command()
+            self.assertIn(f"{muse_staging}=64", args)
+            self.assertNotIn(f"{nemo_staging}=96", args)
+            data_map = data.read_env_profile(app.config.save_as_profile("muse-prefill"))
+            self.assertEqual(data_map[muse_staging], "64")
+
     def test_numeric_steppers_custom_overrides_and_vertical_ranks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="settings")
@@ -5148,7 +5199,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("Apache License 2.0", about_text)
             self.assertIn("https://github.com/weicj/vLLM-2080Ti-Definitive", about_text)
             self.assertIn(str(app.state_file), about_text)
-            self.assertIn("0.3.7-post3", about_text)
+            self.assertIn((Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip(), about_text)
             self.assertIn("vLLM 0.34.0", about_text)
             self.assertEqual(
                 app._project_metadata().get("PROJECT_NAME"),

@@ -38,6 +38,7 @@ docker_runtime_options() {
       VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC|VLLM_USE_BREAKABLE_CUDAGRAPH|\
       VLLM_SM75_QSA_INDEXER_CUBLAS|VLLM_SM75_QSA_ATTN_CUDA|VLLM_QWEN4_SM75_GDN_WARPS)
         DOCKER_RUNTIME_OPTIONS+=(--env "$var=${!var}") ;;
+      VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB|VLLM_NEMO_FLASHINFER_STAGING_MIB|VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS) ;;
       VLLM_*) DOCKER_RUNTIME_OPTIONS+=(--env "$var") ;;
     esac
   done < <(compgen -e)
@@ -110,8 +111,15 @@ muse_fast_runtime_selected() {
   esac
 }
 
+muse_int4_kv_selected() {
+  [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${KV_CACHE_DTYPE:-}" == int4_group32_swa_fp16 ]]
+}
+
 muse_runtime_options() {
   MUSE_RUNTIME_OPTIONS=()
+  if muse_int4_kv_selected; then
+    MUSE_RUNTIME_OPTIONS+=(--env "VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB")
+  fi
   if muse_fast_runtime_selected; then
     MUSE_RUNTIME_OPTIONS+=(--env SM75_MUSE_TP2=1 --env VLLM_USE_FLASHINFER_SAMPLER=0)
     if [[ "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
@@ -164,6 +172,8 @@ docker_server_options() {
     DOCKER_RUNTIME_OPTIONS+=(
       --env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
       --env VLLM_NEMO_FLASHINFER_PREFILL=1
+      --env "VLLM_NEMO_FLASHINFER_STAGING_MIB=$RESOLVED_NEMO_FLASHINFER_STAGING_MIB"
+      --env "VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS=$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS"
       --env VLLM_NEMO_FLASHQLA_PREFILL=1
       --env VLLM_USE_BREAKABLE_CUDAGRAPH=1
     )

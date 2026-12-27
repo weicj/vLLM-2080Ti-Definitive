@@ -9,6 +9,8 @@ for unit in norm embed; do
   "${CUDA_HOME:-/usr/local/cuda}/bin/nvcc" -O3 -std=c++17 -arch=sm_75 --shared -Xcompiler -fPIC \
       "vllm_sm75_muse/$unit.cu" -o "$out/$unit.so"
 done
+"${CUDA_HOME:-/usr/local/cuda}/bin/nvcc" -O3 -std=c++17 -arch=sm_75 --shared -Xcompiler -fPIC \
+    "vllm_sm75_muse/w4a8.cu" -o "$out/libw4a8.so"
 python3 -m compileall -q "$out"
 
 ops="$site/vllm/v1/attention/ops"

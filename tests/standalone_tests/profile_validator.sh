@@ -8,7 +8,8 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 write_valid_profile() {
   local dir=$1
   local name=${2:-nomtp-fp16kv-1x131k-text-only.env}
-  mkdir -p "$dir"
+  local target_dir="$dir/qwen36-35b/fp8_w8a16/2x22G/tp2"
+  mkdir -p "$target_dir"
   printf '%s\n' \
     'MODEL_FAMILY=qwen35moe' \
     'MODEL_VARIANT=fp8' \
@@ -19,8 +20,8 @@ write_valid_profile() {
     'MAX_NUM_SEQS=1' \
     'MESSAGE_TYPE=text-only' \
     'SPECULATIVE_METHOD=none' \
-    'SPECULATIVE_TOKENS=0' > "$dir/$name"
-  printf '%s\n' "$dir/$name"
+    'SPECULATIVE_TOKENS=0' > "$target_dir/$name"
+  printf '%s\n' "$target_dir/$name"
 }
 
 expect_valid() {
@@ -67,9 +68,24 @@ for key in PROFILE_GROUP COMPATIBLE_MODES SERVED_NAME ENABLE_PREFIX_CACHING DISA
 done
 
 case_dir="$TEST_ROOT/nemochonk-host-kv"
-mkdir -p "$case_dir/4xT10/nemochonk-nano"
-cp "$ROOT"/profiles/experimental/nemochonk-nano/4xT10/*.env "$case_dir/4xT10/nemochonk-nano/"
-expect_invalid "$case_dir" "NemoChonk host KV belongs under experimental/"
+mkdir -p "$case_dir/nemochonk-nano/mxfp8_mxfp4/4x16G/pp4"
+cp "$ROOT"/profiles/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env \
+  "$case_dir/nemochonk-nano/mxfp8_mxfp4/4x16G/pp4/"
+expect_invalid "$case_dir" 'profiles with EXPERIMENTAL=1 must be placed under <model>/experimental/'
+
+case_dir="$TEST_ROOT/nemochonk-experimental-flag"
+mkdir -p "$case_dir/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4"
+cp "$ROOT"/profiles/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env \
+  "$case_dir/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/"
+sed -i '/^EXPERIMENTAL=/d' \
+  "$case_dir/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env"
+expect_invalid "$case_dir" 'profiles under <model>/experimental/ must set EXPERIMENTAL=1'
+
+case_dir="$TEST_ROOT/nemochonk-experimental-valid"
+mkdir -p "$case_dir/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4"
+cp "$ROOT"/profiles/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env \
+  "$case_dir/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/"
+expect_valid "$case_dir"
 
 case_dir="$TEST_ROOT/duplicate"
 profile=$(write_valid_profile "$case_dir")

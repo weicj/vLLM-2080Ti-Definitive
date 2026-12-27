@@ -45,8 +45,14 @@ def check_projection(group_size: int) -> None:
     layer.weight_scale = torch.nn.Parameter(scales.clone(), requires_grad=False)
     layer.zero_point = torch.nn.Parameter(-offsets, requires_grad=False)
     method.process_weights_after_loading(layer)
-    assert method.layer_config.a_dtype == dtypes.int8
-    assert method.layer_config.b_dtype == dtypes.uint4
+    if getattr(method, "uses_custom_w4a8", False):
+        assert layer._w4a8_npad >= outputs
+        assert layer._w4a8_codes.dtype == torch.uint8
+        assert layer._w4a8_params.dtype == torch.int32
+        assert layer.weight.numel() == 0
+    else:
+        assert method.layer_config.a_dtype == dtypes.int8
+        assert method.layer_config.b_dtype == dtypes.uint4
 
     inputs = torch.randn(8, width, dtype=dtype, device=device)
     inputs[:, :group_size] += 0.5

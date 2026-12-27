@@ -1,34 +1,36 @@
 # Muse-Glimmer 1.5 30B 测速参考
 
-[English](muse-glimmer-benchmarks.md) · [2 × T10](../profiles/2xT10/muse15-30b/README.zh-CN.md) · [4 × T10](../profiles/4xT10/muse15-30b/README.zh-CN.md)
+[English](muse-glimmer-benchmarks.md) · [Muse-Glimmer Profile](../profiles/muse15-30b/README.zh-CN.md)
 
 当前配置与吞吐见模型指南。本文记录测试口径、v0.3.8 自动 KV 实测，并保留 v0.3.7 和早期 post1 的实测结果。
 
 ## v0.3.8 自动 KV 档实测
 
-v0.3.8 移除 Muse-Glimmer NVFP4 和 FP8 权重 profile 的固定 `KV_CACHE_MIB` 预算，让 vLLM 根据可用显存分配每张卡的 KV 池。所有发布的 NVFP4/FP8 档都支持图文输入；Muse 视觉 MLP 在 TP rank 间做张量并行分片，低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。以下数据使用 v0.3.8 镜像（`vllm-2080ti:0.3.8-vllm0.34.0`，vLLM 0.34.0，CUDA 13.0，FlashInfer 0.7.3），在 Superserver 的 Tesla T10 上测得：2 × T10 TP2 使用 8、9 号卡（8 × 170K 档使用 6、7 号卡），4 × T10 TP2 × PP2 使用 6–9 号卡，4 × T10 TP4 使用 10–13 号卡。测试使用 fast 模式、配套 DFlash2/7 草稿和 FP16 草稿 KV、解码 CUDA Graph、表中目标 KV 精度，关闭前缀缓存，并使用 ` 1 2 3 4` 合成续写。Launcher 标准测试流程为：预热一次 4K/128，随后连续三次 4K/128（取中位数）、一次 32K/512；当 profile 允许一路以上并发时，再按 profile 并发数发送一次 128/8096（报告 N 路并发解码）。N 路并发解码在重叠区间两端各裁去 10%，每端最多 250 ms。所有正式采样均通过 token 数与重复续写校验。除特别注明外，调度参数为 512-token prefill 上限和 1 步间隔（`512 / 1`）；TP2 × PP2 NVFP4 4 × 1M 使用 `256 / 1`，8 × 512K 使用 Launcher 默认的 `128 / 4`。
+v0.3.8 移除 Muse-Glimmer NVFP4、FP8 KV、INT4 和 INT8 TP2 × PP2 profile 的固定 `KV_CACHE_MIB` 预算，让 vLLM 根据可用显存分配每张卡的 KV 池。所有发布的 NVFP4、FP8 KV、INT4 与 INT8 档都支持图文输入；Muse 视觉 MLP 在 TP rank 间做张量并行分片，低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。以下数据使用 v0.3.8 镜像（`vllm-2080ti:0.3.8-vllm0.34.0`，vLLM 0.34.0，CUDA 13.0，FlashInfer 0.7.3），在 Superserver 的 Tesla T10 上测得；INT8 行使用基于该发布镜像并应用 `docker/sm75/humming-int8-epilogue-scale.patch` 的本地测试镜像（仓库 Dockerfile 已应用该补丁）。2 × T10 TP2 使用 8、9 号卡（本次复测的 INT4 档使用 10、11 号卡；8 × 170K 档使用 6、7 号卡），4 × T10 TP2 × PP2 使用 6–9 号卡，4 × T10 TP4 使用 10–13 号卡。测试使用 fast 模式、配套 DFlash2/7 草稿和 FP16 草稿 KV、解码 CUDA Graph、表中目标 KV 精度，关闭前缀缓存，并使用 ` 1 2 3 4` 合成续写。Launcher 标准测试流程为：预热一次 4K/128，随后连续三次 4K/128（取中位数）、一次 32K/512；当 profile 允许一路以上并发时，再按 profile 并发数发送一次 128/8096（报告 N 路并发解码）。N 路并发解码在重叠区间两端各裁去 10%，每端最多 250 ms。所有正式采样均通过 token 数与重复续写校验。除特别注明外，调度参数为 512-token prefill 上限和 1 步间隔（`512 / 1`）；TP2 × PP2 NVFP4 4 × 1M 使用 `256 / 1`，8 × 512K 使用 Launcher 默认的 `128 / 4`。
 
-2 × T10 通过视觉 MLP 张量并行分片把每卡模型加载从 12.09 GiB 降到 10.68 GiB；配合 `SKIP_MM_PROFILING=1`，自动 KV 分配可提供 3.1–3.4 GiB KV（每行启动容量见表格）。模型原生 `max_position_embeddings` 为 1,048,576，因此单路档为 1 × 1M；多路档在共享 KV 池中分配 2 × 750K、4 × 375K 和 8 × 170K，FP8 KV 档为 1 × 900K。早期 2 × 1M/4 × 512K/8 × 256K 档需要约 2M token，在 16 GiB 卡上只能以纯文本运行，因此改为上述多模态档位。4 × T10 FP8 TP4 通过视觉 MLP 分片把每卡加载从 12.68 GiB 降到 10.58 GiB；配合 `SKIP_MM_PROFILING=1` 和 `GPU_UTIL=0.92`，准入 1,067,528 KV token（1.02×），可启用视觉塔运行 1 × 1M。其余 4 × T10 NVFP4 与 FP8 TP2 × PP2 档同样使用图文输入。图像通过 `MM_PROCESSOR_KWARGS` 限制为最多 512 token；2 × T10 NVFP4/INT4 与 4 × T10 FP8 TP4 节点均通过图像卡片 OCR/颜色/形状冒烟检查。自动 KV 分配在 TP2 × PP2 流水线上可能超过其报告的 fit（每级 0.15–0.49 GiB），8 路 profile 还需要为 CUDA Graph 捕获留出额外空间。因此所有 TP2 × PP2 自动 KV profile 使用 `GPU_UTIL=0.92`，其中 8 × 512K 使用 `0.90`；2 × T10 8 × 170K 使用 `0.93`，FP8 TP4 1 × 1M 使用 `0.92`，4 × T10 TP4 NVFP4 档使用 `0.90` 为 DFlash2 Graph 捕获留出余量，其余自动 KV 档使用 `0.94`。
+2 × T10 通过视觉 MLP 张量并行分片把每卡模型加载从 12.09 GiB 降到 10.68 GiB；配合 `SKIP_MM_PROFILING=1`，自动 KV 分配可提供 3.1–3.4 GiB KV（每行启动容量见表格）。模型原生 `max_position_embeddings` 为 1,048,576，因此单路档为 1 × 1M；NVFP4 多路档在共享 KV 池中分配 2 × 750K、4 × 375K 和 8 × 170K，FP8 KV 档为 1 × 900K，INT4 档为 1 × 1M 和 2 × 650K。1 × 1M INT4 档分配 3.2 GiB（1,561,356 token），2 × 650K 档分配 2.9 GiB（1,381,687 token）。早期 2 × 1M/4 × 512K/8 × 256K 档需要约 2M token，在 16 GiB 卡上只能以纯文本运行，因此改为上述多模态档位。4 × T10 FP8 TP4 通过视觉 MLP 分片把每卡加载从 12.68 GiB 降到 10.58 GiB；配合 `SKIP_MM_PROFILING=1` 和 `GPU_UTIL=0.92`，准入 1,067,528 KV token（1.02×），可启用视觉塔运行 1 × 1M。其余 4 × T10 NVFP4、FP8 与 INT8 TP2 × PP2 档同样使用图文输入。图像通过 `MM_PROCESSOR_KWARGS` 限制为最多 512 token；2 × T10 NVFP4/INT4、4 × T10 FP8 TP4 和两个 INT8 档均通过图像卡片 OCR/颜色/形状冒烟检查。自动 KV 分配在 TP2 × PP2 流水线上可能超过其报告的 fit（每级 0.15–0.49 GiB），8 路 profile 还需要为 CUDA Graph 捕获留出额外空间。因此所有 TP2 × PP2 自动 KV profile 使用 `GPU_UTIL=0.92`，其中 8 × 512K 使用 `0.90`，INT8 2 × 750K 使用 `0.91`；2 × T10 8 × 170K 使用 `0.93`，FP8 TP4 1 × 1M 使用 `0.92`，4 × T10 TP4 NVFP4 档使用 `0.90` 为 DFlash2 Graph 捕获留出余量，其余自动 KV NVFP4/FP8 档使用 `0.94`。INT4 档 1 × 1M 使用 `GPU_UTIL=0.92`，2 × 650K 使用 `0.91`，为两路并发和暂存 prefill 留出激活显存余量。
 
-INT4 profile 保留每卡 2,048 MiB 和 1,792 MiB 的固定 KV 预算，因为符合条件的 prefill 批次需要把 KV 页暂存给 FlashInfer；取消预算会关闭这条暂存路径。下表中的 v0.3.8 数据同时验证了已合入的 INT4 MMA 解码路径。INT8 Coder393 profile 未作修改，沿用 v0.3.7-post3 的验证结果。
+INT4 档同样使用自动 KV 分配。符合条件的 prefill 批次在每卡 `MUSE_INT4_FLASHINFER_STAGING_MIB` 预算内将 KV 页暂存为 FP16 交给 FlashInfer（TP2 默认 32 MiB，整批最多覆盖 65,536 个暂存 token）；更大的批次和解码使用 Triton。1 × 1M 档通过了 4K/128、32K/512、70,000-token fallback、图像卡片 OCR/颜色/形状和文本检查；2 × 650K 档通过了 4K/128、32K/512、2 路 128/8096 并发和图像卡片 OCR/颜色/形状检查。下表记录复测的 v0.3.8 INT4 数据，并验证已合入的 INT4 MMA 解码路径。INT8 Coder393 profile 现通过 `QUANTIZATION=humming` 选择 vLLM 的 Humming W8A8 引擎，并在基于 v0.3.8 发布镜像应用 `docker/sm75/humming-int8-epilogue-scale.patch` 的本地镜像上复测；SM75 补丁在收窄为 FP16 前以 FP32 将逐通道权重缩放应用到 INT32 累加器，而未打补丁的发布镜像会使 INT8 TP2 × PP2 输出崩坏。TP2 × PP2 从固定的 29/23 层分区和 2,200 MiB KV 预算改为 31/21 分区、自动 KV 分配（`GPU_UTIL=0.91`）和 2 × 750K 上下文；PP0/PP1 每卡加载分别为 10.57/10.65 GiB，KV 池为 3.18 GiB（1,512,735 token，2.02× 750K）。TP4 保留 1 × 262K 档的每卡 1,408 MiB 固定 KV 预算。两档均通过图像卡片 OCR/颜色/形状、语义和 65,158-token 自然填充聊天检索检查；检索按标称并发运行（TP4 单路、TP2 × PP2 双路），设置 `reasoning_effort=low` 和 `include_reasoning=false`，每条最终回答字段都包含指定密钥。
 
 | Route | Profile | Weights / target KV | Input | Context × concurrency | Startup KV tokens | Sched | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 · TP2 | [dflash2-nvfp4kv-1x1M-text-image.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 1 × 1,048,576 | 1,659,521 | 512 / 1 | 1,108.74 / 190.59 | 1,080.08 / 191.52 | — |
-| 2 × T10 · TP2 | [dflash2-nvfp4kv-2x750K-text-image.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x750K-text-image.env) | NVFP4 / NVFP4 | text+image | 2 × 750,000 | 1,694,699 | 512 / 1 | 1,037.30 / 193.34 | 1,002.05 / 192.44 | 362.81 |
-| 2 × T10 · TP2 | [dflash2-nvfp4kv-4x375K-text-image.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 375,000 | 1,620,501 | 512 / 1 | 1,024.18 / 192.50 | 1,012.54 / 193.61 | 582.07 |
-| 2 × T10 · TP2 | [dflash2-nvfp4kv-8x170K-text-image.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 170,000 | 1,429,527 | 512 / 1 | 1,058.25 / 190.53 | 1,011.04 / 191.32 | 792.59 |
-| 2 × T10 · TP2 | [dflash2-fp8kv-1x900K-text-image.env](../profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x900K-text-image.env) | NVFP4 / FP8 | text+image | 1 × 900,000 | 1,016,025 | 512 / 1 | 1,092.49 / 191.69 | 1,104.28 / 192.35 | — |
-| 2 × T10 · TP2 | [dflash2-int4kv-1x900K-text-image.env](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 1 × 900,000 | 965,414 | 512 / 1 | 1,254.09 / 174.56 | 1,262.93 / 174.41 | — |
-| 2 × T10 · TP2 | [dflash2-int4kv-2x360K-text-image.env](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 2 × 360,000 | 769,909 | 512 / 1 | 1,203.94 / 172.33 | 1,250.02 / 169.76 | 317.46 |
-| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-1x1M-text-image.env](../profiles/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 (W8A16) / FP8 | text+image | 1 × 1,048,576 | 1,351,229 | 512 / 1 | 1,279.98 / 108.77 | 1,700.39 / 110.16 | — |
-| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x560K-text-image.env](../profiles/4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 (W8A16) / FP8 | text+image | 2 × 560,000 | 1,283,030 | 512 / 1 | 1,337.19 / 109.86 | 1,672.24 / 110.07 | 201.17 |
-| 4 × T10 · TP4 | [dflash2-fp8kv-1x1M-text-image.env](../profiles/4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 (W8A16) / FP8 | text+image | 1 × 1,048,576 | 1,067,528 | 512 / 1 | 1,153.82 / 150.18 | 1,244.45 / 154.59 | — |
-| 4 × T10 · TP4 | [dflash2-nvfp4kv-2x1M-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 2 × 1,048,576 | 4,099,284 | 512 / 1 | 1,229.40 / 196.58 | 1,366.50 / 196.77 | 347.41 |
-| 4 × T10 · TP4 | [dflash2-nvfp4kv-4x512K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 512,000 | 3,885,972 | 512 / 1 | 1,281.62 / 197.99 | 1,353.96 / 201.43 | 571.83 |
-| 4 × T10 · TP4 | [dflash2-nvfp4kv-8x256K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 256,000 | 3,530,452 | 512 / 1 | 1,270.79 / 194.34 | 1,352.81 / 202.29 | 825.87 |
-| 4 × T10 · TP2 × PP2 | [dflash2-nvfp4kv-4x1M-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,438.55 / 162.58 | 1,715.63 / 166.04 | 502.62 |
-| 4 × T10 · TP2 × PP2 | [dflash2-nvfp4kv-8x512K-text-image.env](../profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,530.48 / 164.42 | 1,766.00 / 166.14 | 721.07 |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-1x1M-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 1 × 1,048,576 | 1,659,521 | 512 / 1 | 1,108.74 / 190.59 | 1,080.08 / 191.52 | — |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-2x750K-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env) | NVFP4 / NVFP4 | text+image | 2 × 750,000 | 1,694,699 | 512 / 1 | 1,037.30 / 193.34 | 1,002.05 / 192.44 | 362.81 |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-4x375K-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 375,000 | 1,620,501 | 512 / 1 | 1,024.18 / 192.50 | 1,012.54 / 193.61 | 582.07 |
+| 2 × T10 · TP2 | [dflash2-nvfp4kv-8x170K-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 170,000 | 1,429,527 | 512 / 1 | 1,058.25 / 190.53 | 1,011.04 / 191.32 | 792.59 |
+| 2 × T10 · TP2 | [dflash2-fp8kv-1x900K-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | NVFP4 / FP8 | text+image | 1 × 900,000 | 1,016,025 | 512 / 1 | 1,092.49 / 191.69 | 1,104.28 / 192.35 | — |
+| 2 × T10 · TP2 | [dflash2-int4kv-1x1M-text-image.env](../profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 1 × 1,048,576 | 1,561,356 | 512 / 1 | 2,290.12 / 181.97 | 2,472.57 / 182.78 | — |
+| 2 × T10 · TP2 | [dflash2-int4kv-2x650K-text-image.env](../profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 2 × 650,000 | 1,381,687 | 512 / 1 | 2,337.94 / 177.87 | 2,474.87 / 180.01 | 314.56 |
+| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-1x1M-text-image.env](../profiles/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 (W8A16) / FP8 | text+image | 1 × 1,048,576 | 1,351,229 | 512 / 1 | 1,279.98 / 108.77 | 1,700.39 / 110.16 | — |
+| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x560K-text-image.env](../profiles/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 (W8A16) / FP8 | text+image | 2 × 560,000 | 1,283,030 | 512 / 1 | 1,337.19 / 109.86 | 1,672.24 / 110.07 | 201.17 |
+| 4 × T10 · TP4 | [dflash2-fp8kv-1x1M-text-image.env](../profiles/muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 (W8A16) / FP8 | text+image | 1 × 1,048,576 | 1,067,528 | 512 / 1 | 1,153.82 / 150.18 | 1,244.45 / 154.59 | — |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-2x1M-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 2 × 1,048,576 | 4,099,284 | 512 / 1 | 1,229.40 / 196.58 | 1,366.50 / 196.77 | 347.41 |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-4x512K-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 512,000 | 3,885,972 | 512 / 1 | 1,281.62 / 197.99 | 1,353.96 / 201.43 | 571.83 |
+| 4 × T10 · TP4 | [dflash2-nvfp4kv-8x256K-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 256,000 | 3,530,452 | 512 / 1 | 1,270.79 / 194.34 | 1,352.81 / 202.29 | 825.87 |
+| 4 × T10 · TP2 × PP2 | [dflash2-nvfp4kv-4x1M-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | NVFP4 / NVFP4 | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,438.55 / 162.58 | 1,715.63 / 166.04 | 502.62 |
+| 4 × T10 · TP2 × PP2 | [dflash2-nvfp4kv-8x512K-text-image.env](../profiles/muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | NVFP4 / NVFP4 | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,530.48 / 164.42 | 1,766.00 / 166.14 | 721.07 |
+| 4 × T10 · TP4 | [dflash2-fp8kv-1x262K-text-image.env](../profiles/muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env) | INT8 (W8A8) / FP8 | text+image | 1 × 262,144 | 410,974 | 512 / 1 | 1,278.03 / 151.32 | 1,475.06 / 152.77 | — |
+| 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x750K-text-image.env](../profiles/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env) | INT8 (W8A8) / FP8 | text+image | 2 × 750,000 | 1,512,735 | 512 / 1 | 1,576.15 / 110.42 | 2,187.74 / 110.49 | 187.56 |
 
 下方历史表格保留当时的 profile 版本和实测结果；已移除的 profile 文件可通过 v0.3.7-post3 标签链接查看。
 
@@ -40,7 +42,7 @@ INT4 profile 保留每卡 2,048 MiB 和 1,792 MiB 的固定 KV 预算，因为�
 
 4K/128 取预热后三轮的中位数，32K/512 的轮数见各组结果。每条请求使用不同前缀，检查合成续写的实际 token。Prefill 为输入 token 总数除以从发送首条请求到所有请求各收到首个 token 的时间。单路 decode 统计首批输出之后的吞吐。并发 decode 统计所有请求重叠的解码区间，两端各裁去区间的 10%，每端最多 250 ms。图像检查在各档标称并发下同时发送不同颜色的图片。
 
-四卡档的上下文以启动分配和并发准入核定，吞吐和内容检查覆盖表格中的输入长度。INT4 全局 attention 的 FlashInfer prefill 路径每次最多暂存 65,536 个 KV token（按页取整的批内合计）。更大的批次及解码复用打包 KV 的 Triton 路径。将原单路和双路 INT4 KV 预算分别降至每卡 2,048 MiB 和 1,792 MiB，为暂存缓冲留出空间，滑窗 attention 的 FlashInfer workspace 使用运行时默认值。 分块或 KV 预算超出这些实测配置时，INT4 全局层继续使用 Triton。
+四卡档的上下文以启动分配和并发准入核定，吞吐和内容检查覆盖表格中的输入长度。INT4 全局 attention 的 FlashInfer prefill 路径每次最多暂存 65,536 个 KV token（按页取整的批内合计）；更大的批次及解码复用打包 KV 的 Triton 路径。历史上原单路和双路 INT4 KV 预算分别设为每卡 2,048 MiB 和 1,792 MiB，为暂存缓冲留出空间，滑窗 attention 的 FlashInfer workspace 使用运行时默认值。v0.3.8 profile 改为上文所述的自动 KV 分配与 `MUSE_INT4_FLASHINFER_STAGING_MIB` 暂存预算；分块或 KV 预算超出这些实测配置时，INT4 全局层继续使用 Triton。
 
 > 历史对照保留当时的 profile 和测试设置。INT4 一节包含 W4A8 复测。
 
@@ -52,9 +54,9 @@ INT4 profile 保留每卡 2,048 MiB 和 1,792 MiB 的固定 KV 预算，因为�
 
 | Profile | Prefill token 预算 | 启动 KV token | 并发 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 1 × 600,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
-| [NVFP4 KV · 2 × 260,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
-| [FP8 KV · 1 × 320,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
+| [dflash2-nvfp4kv-1x600K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env) | 2,048 | 665,786 | 1 | 754 / 160.6 | 447 / 127.2 |
+| [dflash2-nvfp4kv-2x260K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env) | 2,048 | 605,215 | 2 | 1,197 / 366.0 | 1,077 / 347.8 |
+| [dflash2-fp8kv-1x320K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env) | 2,048 | 383,988 | 1 | 1,031 / 160.6 | 972 / 161.7 |
 
 测速关闭前缀缓存，使用独立前缀和合成续写，单位为 tok/s。单路 4K/128 取三次中位数，32K/512 取一次长测。并发档取三次中位数。并发 prefill 统计所有请求收到首个 token 前的总输入吞吐，并发 decode 统计共同解码区间的总输出吞吐。区间两端各裁去 10%，每端最多 250 ms。所有正式测速请求都生成了预期 token 序列，此负载的草稿 token 接受率为 100%。
 
@@ -151,7 +153,7 @@ decode 都包含思考 token。Python 三轮都达到输出上限，散文三轮
 在仓库根目录执行 `./build.sh` 构建包含 post1 Muse 解码优化的默认镜像。示例使用当前多模态 NVFP4 KV profile，并关闭前缀缓存、开启统计日志以复现测速配置；post1 表格使用的 320K profile 链接在 v0.3.7-post3 标签下。选择 profile，配置本地路径和 GPU 编号，检查后去掉 `--print-config` 启动。
 
 ```bash
-./launcher.sh --profile 2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x1M-text-image.env \
+./launcher.sh --profile muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
   --gpu-devices 0,1 --tp-size 2 --mode fast \
@@ -166,8 +168,8 @@ INT4 语言投影在 prefill 和 decode 都使用 Humming W4A8，激活按 token
 
 | Profile | 上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [INT4 KV · 1 × 900,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,349 / 158 | 1,267 / 98 |
-| [INT4 KV · 2 × 360,000](../profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,163 / 267 | 1,101 / 148 |
+| [dflash2-int4kv-1x900K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env) | 1 × 900,000 | 965,414 | 1,349 / 158 | 1,267 / 98 |
+| [dflash2-int4kv-2x360K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env) | 2 × 360,000 | 769,909 | 1,163 / 267 | 1,101 / 148 |
 
 每档用同一对 T10 对照 W4A16 和 W4A8，使用同一套 `meta-models/Muse-Glimmer-1.5-30B-INT4` 权重与 `meta-models/Muse-Glimmer-1.5-30B-INT4-assistant` 草稿（DFlash2/7）、INT4/FP16 混合目标 KV、1,024-token 批预算、512-token 并发 prefill 上限和 1 步预填充间隔。900K 档用 8、9 号卡，双路 360K 档用 12、13 号卡。两档均通过原先的图像检查，所有测速轮次均通过逐 token 续写校验。上下文上限依照启动并发准入和分配的 KV 池，吞吐按表中输入长度实测。
 
@@ -184,8 +186,8 @@ TP4 两档均支持图文输入、NVFP4 KV、DFlash2/7、FP16 草稿 KV 和解�
 
 | Profile | 上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| [NVFP4 KV · 2 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
-| [NVFP4 KV · 4 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
+| [dflash2-nvfp4kv-2x1048K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env) | 2 × 1,048,576 | 2,327,459 | 1,394 / 349 | 1,313 / 338 |
+| [dflash2-nvfp4kv-4x500K-text-image.env](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env) | 4 × 500,000 | 2,217,312 | 1,465 / 570 | 1,388 / 550 |
 
 ### TP2 × PP2
 

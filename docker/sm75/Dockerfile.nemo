@@ -33,6 +33,9 @@ RUN --mount=type=bind,source=docker/sm75/patches,target=/vllm-sm75-patches \
     for file in /vllm-sm75-patches/*.patch; do \
         name=${file##*/}; \
         [ "$name" = 0016-mamba-mid-block-cache-mask.patch ] && continue; \
+        # 0019 patches vLLM 0.34's strip_covered_mm_data path; the pinned
+        # 0.36 Nemo base does not contain that scheduler API. \
+        [ "$name" = 0019-scheduler-stripped-mm-encoder-guard.patch ] && continue; \
         if [ -f "/nightly/$name" ]; then file="/nightly/$name"; fi; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done

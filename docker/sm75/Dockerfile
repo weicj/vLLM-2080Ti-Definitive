@@ -255,6 +255,7 @@ RUN --mount=type=bind,source=docker/sm75/muse,target=/muse \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/fast-runtime.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/dflash-pipeline.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/int4-g32-gqa-mma.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /muse/w4a8-runtime.patch; \
     bash /muse/build.sh "$site"; \
     python3 -c 'from vllm_sm75_muse import muse_embed, muse_fast; from vllm.v1.attention.ops.int4_g32_gqa_mma import get_ext; assert get_ext() is not None'
 
@@ -282,3 +283,11 @@ RUN --mount=type=bind,source=docker/sm75/steering,target=/steering \
         "$site/vllm/model_executor/models/muse_glimmer.py" \
         "$site/vllm/models/qwen4_exp/nvidia/model.py"; \
     python3 -c 'from vllm.activation_steering import ActivationSteeringRegistry, parse_activation_steering_xargs'
+
+# Humming's SM75 INT32 accumulator epilogue must apply channel scales before
+# narrowing to FP16; otherwise representable INT8 outputs overflow to inf.
+# Keep this final layer small so existing runtime stages remain cached.
+RUN --mount=type=bind,source=docker/sm75/humming-int8-epilogue-scale.patch,target=/humming-int8-epilogue-scale.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-int8-epilogue-scale.patch

@@ -1,0 +1,214 @@
+# Muse-Glimmer 1.5 30B
+
+Language: English | [简体中文](README.zh-CN.md)
+
+[Back to Profile guide](../README.md)
+
+## Layout
+
+The leaf directories in this tree hold the route `.env` files linked in the sections below. Formal routes and `experimental/` routes share the same model tree.
+
+```text
+profiles/muse15-30b/
+├── int4_w4a8/
+│   └── 2x16G/
+│       └── tp2/
+├── nvfp4_w4a16/
+│   ├── 2x16G/
+│   │   └── tp2/
+│   └── 4x16G/
+│       ├── tp2pp2/
+│       └── tp4/
+├── int8_w8a8/
+│   └── 4x16G/
+│       ├── tp2pp2/
+│       └── tp4/
+└── fp8_w8a16/
+    └── 4x16G/
+        ├── tp2pp2/
+        └── tp4/
+```
+
+## int4_w4a8
+
+Weights [Muse-Glimmer-1.5-30B-INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-INT4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
+
+### 2x16G
+
+tested on 2xT10.
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-int4kv-1x1M-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,561,356 | 2,290.12 / 181.97 | 2,472.57 / 182.78 | — |
+| [dflash2-int4kv-2x650K-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 2 × 650,000 | 1,381,687 | 2,337.94 / 177.87 | 2,474.87 / 180.01 | 314.56 |
+
+W4A8 language projections with dynamic per-token INT8 activations and INT4 group32 KV in global layers; automatic KV sizing and text-and-image input. 4K/128 is a three-run median, 32K/512 is one run, and the last column is N-way concurrent decode.
+
+## nvfp4_w4a16
+
+Weights [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
+
+### 2x16G
+
+tested on 2xT10.
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-nvfp4kv-1x1M-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env) | NVFP4 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,659,521 | 1,108.74 / 190.59 | 1,080.08 / 191.52 | — |
+| [dflash2-nvfp4kv-2x750K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 2 × 750,000 | 1,694,699 | 1,037.30 / 193.34 | 1,002.05 / 192.44 | 362.81 |
+| [dflash2-nvfp4kv-4x375K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 375,000 | 1,620,501 | 1,024.18 / 192.50 | 1,012.54 / 193.61 | 582.07 |
+| [dflash2-nvfp4kv-8x170K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,429,527 | 1,058.25 / 190.53 | 1,011.04 / 191.32 | 792.59 |
+| [dflash2-fp8kv-1x900K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 900,000 | 1,016,025 | 1,092.49 / 191.69 | 1,104.28 / 192.35 | — |
+
+NVFP4 weights with NVFP4 or FP8 target KV, DFlash2/7, FP16 draft KV and automatic KV sizing on 2 × T10. 4K/128 and 32K/512 are single-stream; the last column is N-way concurrent decode.
+
+### 4x16G
+
+tested on 4xT10.
+
+| Profile | Target KV | Speculative | Parallelism | Input | Concurrency × context per request | Startup KV tokens | Scheduler (tokens / step) | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-nvfp4kv-4x1M-text-image.env](nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | NVFP4 | DFlash2/7 | TP2 × PP2 | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,438.55 / 162.58 | 1,715.63 / 166.04 | 502.62 |
+| [dflash2-nvfp4kv-8x512K-text-image.env](nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | NVFP4 | DFlash2/7 | TP2 × PP2 | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,530.48 / 164.42 | 1,766.00 / 166.14 | 721.07 |
+| [dflash2-nvfp4kv-2x1M-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 2 × 1,048,576 | 4,099,284 | — | 1,229.40 / 196.58 | 1,366.50 / 196.77 | 347.41 |
+| [dflash2-nvfp4kv-4x512K-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 4 × 512,000 | 3,885,972 | — | 1,281.62 / 197.99 | 1,353.96 / 201.43 | 571.83 |
+| [dflash2-nvfp4kv-8x256K-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 8 × 256,000 | 3,530,452 | — | 1,270.79 / 194.34 | 1,352.81 / 202.29 | 825.87 |
+
+TP2 × PP2 and TP4 NVFP4 routes with DFlash2/7, FP16 draft KV, FULL decode CUDA Graphs and a 512-image-token cap. 4K/128 and 32K/512 are single-stream; the last column is N-way concurrent decode.
+
+## int8_w8a8
+
+Checkpoint and bundled draft [Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
+
+### 4x16G
+
+tested on 4xT10.
+
+| Profile | Target KV | Speculative | Parallelism | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x750K-text-image.env](int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | 2 × 750,000 | 1,512,735 | 1,576.15 / 110.42 | 2,187.74 / 110.49 | 187.56 |
+| [dflash2-fp8kv-1x262K-text-image.env](int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 262,144 | 410,974 | 1,278.03 / 151.32 | 1,475.06 / 152.77 | — |
+
+Coder393-EfficientThink INT8 checkpoint served with the v0.3.8 Humming W8A8 engine (`QUANTIZATION=humming`), FP8 target KV, DFlash2/7 and FULL decode CUDA Graphs; requires the Humming epilogue patch in the repository Dockerfile. TP2 × PP2 uses a 31/21 layer split with automatic KV sizing at `GPU_UTIL=0.91`; TP4 keeps a fixed 1,408 MiB KV budget. 4K/128 is the median of three warmed synthetic continuation runs. An image-card OCR/color/shape check passed on both profiles, and a 65,158-token natural-filler archive-key retrieval check passed at the configured concurrency (one TP4 stream, two TP2 × PP2 streams).
+
+## fp8_w8a16
+
+Weights [Firworks Muse-Glimmer-1.5-30B-fp8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · DFlash2 assistant [Muse-Glimmer-1.5-30B-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+
+### 4x16G
+
+tested on 4xT10.
+
+| Profile | Target KV | Speculative | Parallelism | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 1 × 1,048,576 | 1,351,229 | 1,279.98 / 108.77 | 1,700.39 / 110.16 | — |
+| [dflash2-fp8kv-2x560K-text-image.env](fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 2 × 560,000 | 1,283,030 | 1,337.19 / 109.86 | 1,672.24 / 110.07 | 201.17 |
+| [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | text+image | 1 × 1,048,576 | 1,067,528 | 1,153.82 / 150.18 | 1,244.45 / 154.59 | — |
+
+Firworks W8A16 weights with Meta's BF16 DFlash2 assistant on TP2 × PP2 and TP4, with automatic KV sizing and a 512-image-token cap. 4K/128 and 32K/512 are single-stream; the 2 × 560K row reports N-way concurrent decode for its two-stream 128/8096 lane.
+
+## Notes
+
+### General
+
+- All v0.3.8 NVFP4, FP8-KV, INT4 and INT8 routes are multimodal (`MESSAGE_TYPE=text+image`); NVFP4, FP8-KV, INT4 and the INT8 TP2 × PP2 route use automatic KV sizing (`KV_CACHE_MIB` removed), while the INT8 TP4 route keeps a 1,408 MiB KV budget. Images are capped at 512 tokens via `MM_PROCESSOR_KWARGS`. The native model context is 1,048,576 tokens (`max_position_embeddings`).
+- Disk KV caching (`KV_DISK_CACHE_DIR`) is rejected for Muse-Glimmer text and image routes on vLLM 0.34.0 because the OffloadingConnector `kv_both` role inflates the multimodal encoder budget and causes startup OOM. See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324).
+- The Muse vision MLP is tensor-parallel sharded: on 2 × T10 it reduces model loading from 12.09 GiB to 10.68 GiB per GPU and raises automatic KV capacity above 3.2 GiB; on 4 × T10 FP8 TP4 1 × 1M it loads 10.58 GiB per GPU instead of 12.68 GiB and admits 1M tokens with the vision tower active (`SKIP_MM_PROFILING=1`, `GPU_UTIL=0.92`).
+- The v0.3.8 rows use `vllm-2080ti:0.3.8-vllm0.34.0` on Superserver Tesla T10s with Launcher fast mode, prefix caching disabled, synthetic continuation, and the standard launcher benchmark lanes: three sequential 4K/128 runs (median), one 32K/512 run, and one full-concurrency 128/8096 run at the profile concurrency. The INT8 rows use that release image with `docker/sm75/humming-int8-epilogue-scale.patch` applied. 4K/128 and 32K/512 are single-stream; the last column is N-way concurrent decode. All rows use `--long-prefill-token-threshold 512 --prefill-schedule-interval 1` unless noted. The 2 × T10 single-stream profiles set `MAX_BATCHED_TOKENS=1024` and its multi-stream profiles set 512; 4 × T10 profiles set 1024 except the TP4 NVFP4 profiles, which set 2048. Startup KV capacity comes from the engine allocation and admission check. [Benchmark method and historical results](../../docs/muse-glimmer-benchmarks.md)
+
+### 2x16G profiles
+
+- These profiles use TP2 on 2 × 16 GiB T10, DFlash2/7, FP16 draft KV and decode CUDA Graphs. The single request stays at 1 × 1M (native 1,048,576-token context), while multi-stream profiles use 2 × 750K, 4 × 375K and 8 × 170K; FP8 KV uses 1 × 900K.
+- INT4 language projections use Humming W4A8 with dynamic per-token INT8 activations; NVFP4 weights use Humming W4A16 and W4A4. INT4 stores group32 KV in global layers and FP16 KV in sliding-window layers; eligible prefill batches stage KV pages in FP16 for FlashInfer within `MUSE_INT4_FLASHINFER_STAGING_MIB` (32 MiB at TP2 covers up to 65,536 staged tokens across the batch, rounded up to whole pages per request), while longer prefill batches and decode use Triton for those layers.
+- INT4 profiles use automatic KV sizing: `GPU_UTIL=0.92` yields 1,561,356 startup KV tokens for 1 × 1M (1.49×), and `GPU_UTIL=0.91` yields 1,381,687 tokens for 2 × 650K (1.06×). To experiment on GPUs with more free VRAM, add `--set MUSE_INT4_FLASHINFER_STAGING_MIB=64` and verify with `--print-config`; native builds can set `VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB`, default 32 MiB.
+- The NVFP4, FP8-KV and INT4 rows set `SKIP_MM_PROFILING=1` to avoid the multimodal profiling peak while keeping the vision tower active at inference. The 8 × 170K row uses `GPU_UTIL=0.93` for 8-stream CUDA-graph headroom; other automatic-KV NVFP4/FP8 TP2 rows use 0.94, and INT4 rows use 0.92 (1 × 1M) and 0.91 (2 × 650K). The image-card OCR/color/shape smoke check passes on the multimodal NVFP4 and INT4 profiles. See the [historical benchmark reference](../../docs/muse-glimmer-benchmarks.md#2xt10--int4).
+
+### 4x16G FP8 and NVFP4 profiles
+
+- FP8 uses Firworks W8A16 weights and Meta's BF16 DFlash2 assistant; NVFP4 uses Meta's NVFP4 weights and matching DFlash2 assistant. The v0.3.8 profiles remove fixed KV budgets, accept text and images with a 512-image-token cap, and use `GPU_UTIL=0.92` for TP2 × PP2 pipeline KV and CUDA-graph headroom, 0.90 for 8 × 512K and 0.90 for all TP4 NVFP4 profiles; the FP8 TP4 1 × 1M profile uses `SKIP_MM_PROFILING=1` and 0.92.
+- The 4 × 1M NVFP4 profile uses a 32/20 layer split with a 256-token concurrent prefill cap every scheduler step; the 8 × 512K profile uses a 31/21 split and the launcher defaults of a 128-token cap every four steps. Both use text-and-image inputs and `GPU_UTIL=0.92` (4 × 1M) or 0.90 (8 × 512K). The vision MLP is tensor-parallel sharded across two TP ranks on TP2 × PP2, lowering PP0 model loading and raising FP8 TP2 × PP2 startup capacity; on NVFP4 TP2 × PP2 routes the second pipeline stage still sets the shared KV token limit. All TP4 NVFP4 runs use T10s 10–13, DFlash2/7 with FP16 draft KV, `FULL_DECODE_ONLY` decode CUDA Graphs, prefix caching disabled, text-and-image inputs with a 512-image-token cap, a 512-token prefill cap every scheduler step, and 0.90 GPU utilization for DFlash2 graph-capture headroom.
+- FP8 v0.3.8 runs used Superserver T10s 6–9 for TP2 × PP2 and 10–13 for TP4, Launcher fast mode, DFlash2/7 with FP16 draft KV, `FULL_DECODE_ONLY` decode CUDA Graphs, prefix caching disabled, text-and-image inputs, and a 512-token prefill cap every scheduler step. TP4 1 × 1M loads 10.58 GiB per GPU and admits 1,067,528 KV tokens (1.02×). The image-card OCR/color/shape smoke check passes on the multimodal FP8 TP4 route; the NVFP4 tables retain historical fixed-budget runs in the [benchmark reference](../../docs/muse-glimmer-benchmarks.md).
+
+### 4x16G INT8 profiles
+
+- The Coder393-EfficientThink checkpoint uses per-channel INT8 weights and dynamic per-token INT8 activations for quantized language-model projections. Use the `INT8` directory as the target checkpoint and `INT8/DFlash-2` as the draft.
+- The v0.3.8 image (vLLM 0.34.0, CUDA 13.0) with the repository Dockerfile's Humming epilogue patch selects the Humming W8A8 engine via `QUANTIZATION=humming`. On SM75 the patch applies per-channel weight scales to INT32 accumulators in FP32 before narrowing to FP16; the unpatched v0.3.8 release image collapses INT8 TP2 × PP2 output. Tests used Superserver T10s 10–13 for TP4 and 6–9 for TP2 × PP2, FP8 target KV, FP16 draft KV, DFlash2/7 and `FULL_DECODE_ONLY` graphs. TP4 keeps a fixed 1,408 MiB KV budget. TP2 × PP2 uses automatic KV sizing at `GPU_UTIL=0.91` and a 31/21 layer split; its PP0/PP1 model loading is 10.57/10.65 GiB per GPU and the KV pool is 3.18 GiB (1,512,735 tokens, 2.02× 750K). The 31/21 split gave the highest KV capacity in the partition sweep, and `GPU_UTIL=0.91` leaves activation headroom after `0.92` failed during warm-up.
+- Throughput is the median of three warmed synthetic continuation runs per length with prefix caching disabled. Every measured request matched the expected token sequence; input and output lengths are per request and throughput is aggregate tok/s. Concurrent decode uses the full shared decode window; context limits come from startup KV allocation and admission. [Benchmark helper](../../tools/profile_request.py)
+- An image-card OCR/color/shape check passed on both profiles; the 65,158-token natural-filler retrieval check passed for one TP4 stream and two concurrent TP2 × PP2 streams. Throughput and probe server logs recorded zero KV preemptions. The retrieval check used `/v1/chat/completions` with `reasoning_effort=low` and `include_reasoning=false` and required the requested key in the final answer field.
+
+## Setup
+
+Download the Coder393-EfficientThink INT8 checkpoint and bundled draft:
+
+```bash
+hf download nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink \
+  --revision c1d003d164cdfd63707f16b9da961f2ce5015018 \
+  --include 'INT8/*' --local-dir ./models/Muse-Coder393
+```
+
+## Launch
+
+Run `./build.sh` first for the NVFP4, FP8 and INT8 routes; INT4 profiles use the same build and need the matching INT4 checkpoint and assistant. The INT8 profiles require the Humming epilogue patch applied by `docker/sm75/Dockerfile`; the v0.3.8 release image predates this fix, so rebuild the image (or apply `docker/sm75/humming-int8-epilogue-scale.patch` to it) before serving INT8.
+
+Multimodal NVFP4 1 × 1M on 2 × T10:
+
+```bash
+./launcher.sh --profile muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --gpu-devices 0,1 --tp-size 2 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
+```
+
+FP8 on 4 × T10 (TP2 × PP2, then TP4):
+
+```bash
+./launcher.sh --profile muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env \
+  --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
+  --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
+```
+
+```bash
+./launcher.sh --profile muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env \
+  --model-dir /path/to/Firworks-Muse-Glimmer-1.5-30B-fp8 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-assistant \
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
+```
+
+NVFP4 on 4 × T10 (TP2 × PP2, then TP4):
+
+```bash
+./launcher.sh --profile muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1
+```
+
+With `dflash2-nvfp4kv-4x1M-text-image.env`, pass `--long-prefill-token-threshold 256 --prefill-schedule-interval 1` to reproduce the four-stream benchmark scheduler settings.
+
+```bash
+./launcher.sh --profile muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 \
+  --long-prefill-token-threshold 512 --prefill-schedule-interval 1
+```
+
+INT8 Coder393 TP2 × PP2 (select the TP4 profile for a single stream):
+
+```bash
+profile=muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env
+model_dir="$PWD/models/Muse-Coder393/INT8"
+./launcher.sh --profile "$profile" --model-dir "$model_dir" \
+  --speculative-model "$model_dir/DFlash-2" --gpu-devices 0,1,2,3 --mode fast \
+  --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
+  --prefill-schedule-interval 1
+```
