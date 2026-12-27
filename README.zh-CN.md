@@ -368,30 +368,24 @@ MTP/3–4 或 DFlash2 `n=7`，以及文档中的 KV/激活设置；如果只为�
 </details>
 
 <details>
-<summary>推荐的投机解码深度是多少？</summary>
+<summary>推荐的投机解码深度是多少？DFlash2 为什么用 n=7？</summary>
 
 有原生 MTP 的模型使用 **MTP `k=3–4`**；提供 DFlash2 草稿的路线使用
 **DFlash2 `n=7`**（`b=8`：1 个 anchor 加 7 个候选）。仓库交付路线遵循这些
 默认值：Qwen4 TP2 × PP2 和 NemoChonk 使用 MTP/3，Qwen3.8-27B 使用 MTP/3 或
 MTP/4，DFlash2 路线使用 `n=7`。更宽的 MTP 会增加串行草稿与验证成本，却无法
-突破接受率平台期。实测扫描和生产设置见
-[投机解码参考](docs/speculative-decoding.zh-CN.md)。
+突破接受率平台期。
 
-</details>
-
-<details>
-<summary>DFlash2 为什么用 n=7（b=8）？是为了刷速度分吗？</summary>
-
-不是。`n=7` 是 DFlash2 原生草稿宽度：一个草稿块为 8 个 token（1 个 anchor
-加 7 个候选），Qwen4 与 Qwen3.8 的 DFlash2 草稿 checkpoint 均声明
-`block_size: 8`，官方 [DFlash2](https://inco.ai/blog/dflash2/) 与 Qwen3.8 的
-vLLM 指引也使用 7 个候选。DFlash2 会并行验证多个位置，单步验证成本高于
-自回归 MTP；其选择器/Markov 式设计让增加候选的边际成本相对平缓，因此把 `n`
-调低通常没有可感知的加速，反而可能降低真实任务吞吐。四卡 T10 的 Qwen4 FP8
-实测中，Python 解码在 `n=1/3/5/7` 时为 80.4 → 140.5 → 155.9 → 193.1 tok/s；
-中文创作为 59.6 → 65.7 → 61.6 → 64.7 tok/s（`n=3` 附近饱和，`n=7` 仍接近
-最佳）。Qwen3.8 FP8 的 32K/512 合成解码为 70.0 → 132.5 → 198.2 → 261.3 tok/s。
-完整表格与图表见[投机解码参考](docs/speculative-decoding.zh-CN.md)。
+`DFlash2 n=7` 也不是刷分选择：一个草稿块为 8 个 token（1 个 anchor 加 7 个
+候选），Qwen4 与 Qwen3.8 的草稿 checkpoint 均声明 `block_size: 8`，官方
+[DFlash2](https://inco.ai/blog/dflash2/) 与 Qwen3.8 的 vLLM 指引也使用 7 个
+候选。DFlash2 会并行验证多个位置，单步验证成本高于自回归 MTP；其选择器/
+Markov 式设计让增加候选的边际成本相对平缓，因此把 `n` 调低通常没有可感知的
+加速，反而可能降低真实任务吞吐。四卡 T10 的 Qwen4 FP8 实测中，Python 解码在
+`n=1/3/5/7` 时为 80.4 → 140.5 → 155.9 → 193.1 tok/s；中文创作为
+59.6 → 65.7 → 61.6 → 64.7 tok/s（`n=3` 附近饱和，`n=7` 仍接近最佳）。
+Qwen3.8 FP8 的 32K/512 合成解码为 70.0 → 132.5 → 198.2 → 261.3 tok/s。
+完整实测扫描、表格与图表见[投机解码参考](docs/speculative-decoding.zh-CN.md)。
 
 </details>
 

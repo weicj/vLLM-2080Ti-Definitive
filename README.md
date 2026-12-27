@@ -378,23 +378,17 @@ synthetic ceiling.
 </details>
 
 <details>
-<summary>What are the recommended speculative decoding depths?</summary>
+<summary>What speculative decoding depth is recommended, and why does DFlash2 use n=7?</summary>
 
 Use **MTP `k=3–4`** where native MTP is available and **DFlash2 `n=7`**
 (`b=8`: one anchor plus seven candidates) where a DFlash2 draft is shipped.
 The shipped routes follow those defaults: Qwen4 TP2 × PP2 and NemoChonk use
 MTP/3, Qwen3.8-27B uses MTP/3 or MTP/4, and DFlash2 routes use `n=7`. Wider
 MTP settings add sequential draft/verify cost without a useful acceptance
-plateau. See the [speculative decoding reference](docs/speculative-decoding.md)
-for the measured depth sweeps and the production settings.
+plateau.
 
-</details>
-
-<details>
-<summary>Why does DFlash2 use n=7 (b=8)? Is it for benchmark gaming?</summary>
-
-No — `n=7` is the native DFlash2 draft width. The draft block is 8 tokens (one
-anchor plus seven candidates), the Qwen4 and Qwen3.8 DFlash2 draft checkpoints
+`DFlash2 n=7` is not a benchmark-gaming choice: the draft block is 8 tokens
+(one anchor plus seven candidates), the Qwen4 and Qwen3.8 draft checkpoints
 declare `block_size: 8`, and the official [DFlash2](https://inco.ai/blog/dflash2/)
 and Qwen3.8 vLLM guidance use seven candidates. DFlash2 verifies positions in
 parallel and has a higher per-step verification cost than autoregressive MTP;
@@ -404,8 +398,9 @@ lowers real-task throughput. In our measurements on Qwen4 FP8 4 × T10, Python
 decode rose 80.4 → 140.5 → 155.9 → 193.1 tok/s at `n=1/3/5/7`, while Chinese
 prose was 59.6 → 65.7 → 61.6 → 64.7 tok/s (saturating near `n=3`, with `n=7`
 still near the best). On Qwen3.8 FP8, 32K/512 synthetic decode rose
-70.0 → 132.5 → 198.2 → 261.3 tok/s over the same depths. Full tables and chart:
-[speculative decoding reference](docs/speculative-decoding.md).
+70.0 → 132.5 → 198.2 → 261.3 tok/s over the same depths. See the
+[speculative decoding reference](docs/speculative-decoding.md) for the full
+measured depth sweeps, tables and chart.
 
 </details>
 
