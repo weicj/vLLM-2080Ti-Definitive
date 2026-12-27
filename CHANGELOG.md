@@ -73,13 +73,29 @@ Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #331, #332,
 
 ### Launcher
 
-- Stops only the selected service (#336); adds a read-only CLI throughput
-  monitor and allocated-KV display (#338); selects DP before TP/PP layout
-  (#339); inherits the global Prefix Cache setting (#340); adds general
-  per-request activation steering via `vllm_xargs` (#337).
-- Adds `--prefix-cache-retention-interval` and
-  `--prefix-cache-next-turn-retention`, validates/forwards
-  `INKLING_PREFIX_TILE`, and resolves old Muse profile aliases.
+- **Scoped service stop (#336):** "Stop service" enumerates Launcher-managed
+  PID files and orphan vLLM API/worker processes, confirms the selected entry,
+  and stops only that service with token/PID checks and process-tree cleanup
+  instead of terminating every managed service.
+- **Read-only monitoring and KV visibility (#338):** adds the `--monitor` /
+  `--monitor-once` terminal dashboard (also `M` from the menu) with live
+  prefill/decode tok/s, recent throughput samples, KV-cache allocation and
+  usage, prefix-cache hits and per-route engine state. It reads `/metrics`,
+  service logs or state files and never starts, stops or changes a service;
+  the home service status also displays allocated KV.
+- **DP-aware topology selection (#339):** interactive and `--dp-size` flows
+  select DP before TP/PP, enforce `GPU count = DP × TP × PP`, check peer
+  access and show the rank layout; topology recommendations also account for
+  DP.
+- **Global runtime settings (#340):** Prefix Cache moves to a global Launcher
+  setting inherited by profiles (including Qwen4 and NemoChonk) instead of a
+  per-route field. Adds prefix-retention interval/next-turn switches, validates
+  and forwards `INKLING_PREFIX_TILE`, and resolves legacy Muse profile aliases.
+- **Activation steering (#337):** exposes opt-in per-request control vectors in
+  Advanced options and CLI (`--activation-steering`,
+  `--activation-steering-vectors`, `--activation-steering-capture`), with a
+  JSON/single-file vector registry, request-level `vllm_xargs` selection and
+  capture-based fitting. See [steering guide](docs/activation-steering.md).
 
 ### Profiles
 
