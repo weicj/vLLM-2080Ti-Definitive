@@ -352,7 +352,7 @@ Muse 模型使用 `profiles/<硬件>/<模型>/<权重>/`。
 更高）、`safe`（保守回退）。Profile 只选择路线参数；GPU、端口、模型路径、
 chat template 和 reasoning 默认值由 launcher 管理。
 
-## ❓ 硬件 Q&A
+## ❓ Q&A
 
 <details>
 <summary>为什么测速使用高草稿接受率的合成续写？</summary>

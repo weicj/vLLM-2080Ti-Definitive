@@ -358,7 +358,7 @@ higher quality risk) and `safe` (conservative fallback). Profiles select route
 parameters only; the launcher owns GPU selection, port, model paths, chat
 template and reasoning defaults.
 
-## ❓ Hardware Q&A
+## ❓ Q&A
 
 <details>
 <summary>Why do benchmark speeds use high-draft-acceptance synthetic continuation?</summary>
