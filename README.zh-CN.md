@@ -357,126 +357,151 @@ chat template 和 reasoning 默认值由 launcher 管理。
 <details>
 <summary>为什么测速使用高草稿接受率的合成续写？</summary>
 
-真实任务速度受 prompt、输出类型和任务难度影响很大；同一个需求在中英文下的
-草稿接受率也可能完全不同。因此 Profile 标称速度统一采用连续复读、高草稿接受
-率的合成续写，给出运行时在当前配置下的极限吞吐，让不同模型、量化和激活路线
-可以在同一绝对口径下比较。这些是生产配置，不是刷分配置：仓库路线保持
-MTP/3–4 或 DFlash2 `n=7`，以及文档中的 KV/激活设置；如果只为刷分，完全可以
-采用 MTP 宽度 16 等低验证成本的非生产设置。
-[Launcher 性能测试工作区](docs/launcher-console.zh-CN.md#性能测试)还提供代码、
-科学计算、英文科幻小说和中文创作的实测，可观察真实任务速度与合成上限的差距。
+Profile 标称速度统一采用连续复读的高草稿接受率合成续写，以便在统一、可复现的绝对
+口径下对比不同模型、量化和激活路线的吞吐上限。真实任务速度高度依赖 prompt 风格、
+输出形态与任务难度——同一需求在中英文下的草稿接受率也可能相差甚远——因此需要固定合
+成基线来隔离运行时在满草稿条件下的吞吐能力。
+
+标称数据均基于交付的生产配置测得（MTP 采用 `k=3–4`、DFlash2 采用 `n=7`，并保持文
+档中的 KV/激活设置），不是刷分配置；若仅追求分数，完全可以使用 MTP 宽度 16 等低
+验证成本的非生产参数。
+
+如需观察真实任务速度与合成上限的差距，可使用
+[Launcher 性能测试工作区](docs/launcher-console.zh-CN.md#性能测试)运行代码、科学
+计算、英文科幻小说和中文创作实测。
 
 </details>
 
 <details>
-<summary>推荐的投机解码深度是多少？DFlash2 为什么用 n=7？</summary>
+<summary>DFlash2 为什么用 n=7，而 MTP 只用 k=3？</summary>
 
-有原生 MTP 的模型使用 **MTP `k=3–4`**；提供 DFlash2 草稿的路线使用
-**DFlash2 `n=7`**（`b=8`：1 个 anchor 加 7 个候选）。仓库交付路线遵循这些
-默认值：Qwen4 TP2 × PP2 和 NemoChonk 使用 MTP/3，Qwen3.8-27B 使用 MTP/3 或
-MTP/4，DFlash2 路线使用 `n=7`。更宽的 MTP 会增加串行草稿与验证成本，却无法
-突破接受率平台期。
+具备原生 MTP 的模型推荐使用 **MTP `k=3–4`**，提供 DFlash2 草稿的路线推荐使用
+**DFlash2 `n=7`**（`b=8`：1 个 anchor 加 7 个候选）。仓库交付路线均遵循这一默认
+配置：Qwen4 TP2 × PP2 和 NemoChonk 使用 MTP/3，Qwen3.8-27B 使用 MTP/3 或 MTP/4，
+DFlash2 路线统一使用 `n=7`。
 
-`DFlash2 n=7` 也不是刷分选择：一个草稿块为 8 个 token（1 个 anchor 加 7 个
-候选），Qwen4 与 Qwen3.8 的草稿 checkpoint 均声明 `block_size: 8`，官方
-[DFlash2](https://inco.ai/blog/dflash2/) 与 Qwen3.8 的 vLLM 指引也使用 7 个
-候选。DFlash2 会并行验证多个位置，单步验证成本高于自回归 MTP；其选择器/
-Markov 式设计让增加候选的边际成本相对平缓，因此把 `n` 调低通常没有可感知的
-加速，反而可能降低真实任务吞吐。四卡 T10 的 Qwen4 FP8 实测中，Python 解码在
-`n=1/3/5/7` 时为 80.4 → 140.5 → 155.9 → 193.1 tok/s；中文创作为
-59.6 → 65.7 → 61.6 → 64.7 tok/s（`n=3` 附近饱和，`n=7` 仍接近最佳）。
-Qwen3.8 FP8 的 32K/512 合成解码为 70.0 → 132.5 → 198.2 → 261.3 tok/s。
-完整实测扫描、表格与图表见[投机解码参考](docs/speculative-decoding.zh-CN.md)。
+两个深度看起来不同，是因为草稿机制不同。MTP 串行逐 token 草稿，每多一个 token
+就多一轮草稿/验证开销，接受率在 `k=3–4` 已进入平台期。DFlash2 并行验证一组候选
+位置，其选择器/Markov 式设计使增加候选的边际成本相对平缓，所以调低 `n` 很少带来
+可感知的提速，反而往往降低真实任务吞吐。因此 `DFlash2 n=7` 是模型原生块宽，并非
+面向合成测速的调参：Qwen4 与 Qwen3.8 的草稿 checkpoint 均声明
+`block_size: 8`，与官方 [DFlash2](https://inco.ai/blog/dflash2/) 及 Qwen3.8 的
+vLLM 指引一致（每块 7 个候选）。两者的计数对象也不同：MTP 的 `k` 是每步串行
+草稿 token 数，DFlash2 的 `n` 是一个并行验证块中的候选数
+（`block_size = n + 1`）。所以 `k=3` 与 `n=7` 看似深度不同，实际对应不同的
+权衡，并不矛盾。
+
+`n=1 / 3 / 5 / 7` 的实测扫描印证了这一权衡：
+
+- **Qwen4 FP8（四卡 T10），Python 解码：** `80.4 → 140.5 → 155.9 → 193.1 tok/s`
+- **Qwen4 FP8（四卡 T10），中文创作：** `59.6 → 65.7 → 61.6 → 64.7 tok/s`（`n=3`
+  附近饱和，`n=7` 仍接近峰值）
+- **Qwen3.8 FP8（单卡 170HX），32K/512 合成解码：**
+  `70.0 → 132.5 → 198.2 → 261.3 tok/s`
+
+完整的深度扫描、数据表与图表见
+[投机解码参考](docs/speculative-decoding.zh-CN.md)。
 
 </details>
 
 <details>
 <summary>权重、KV 和激活精度如何权衡质量与速度？</summary>
 
-在同类实现与相同校准条件下，质量/精度大致为
-**FP16 > FP8 > INT8 > NVFP4 > INT4**；精度越高通常质量越好，但显存占用、
-带宽和算力要求也越高。INT8 激活（W4A8/W8A8）可以利用图灵整数加速，尤其
-prefill 阶段提速明显，但推理质量相比 NVFP4 W4A16、FP8 W8A16、INT8 W8A16
-等 FP16 激活路线通常会有降低；具体差距取决于 checkpoint、校准数据、量化
-算法和任务。质量敏感场景优先选 W4A16/W8A16；性能敏感且模型原生提供时可
-使用 W4A8/W8A8（例如 Muse INT4）。仓库默认推荐 FP8 KV 以平衡质量与速度；
-上下文敏感场景可选择模型支持的 NVFP4 或 INT4 KV（Qwen4 的 NVFP4 KV、
-Muse 的 INT4 KV）。KLD/PPL 对比依赖参考模型和评测集，可参考
-[公开的 Qwen3.8-27B NVFP4/INT4 质量与速度对比](https://huggingface.co/Qwen/Qwen3.8-27B/discussions/192)
-以及各模型/量化卡片的实测说明。
+在同类实现和相同校准条件下，质量大致遵循 **FP16 > FP8 > INT8 > NVFP4 > INT4**；
+精度越高，对显存容量、带宽和算力的需求也越高。
+
+- **权重与激活：** INT8 激活路线（`W4A8` / `W8A8`）可利用图灵整数加速显著提升
+  prefill 吞吐，但推理质量通常低于 FP16 激活路线（如 `NVFP4 W4A16`、
+  `FP8 W8A16`、`INT8 W8A16`），具体差距取决于 checkpoint、校准数据、量化器与任务
+  类型。质量敏感场景优先选择 `W4A16` 或 `W8A16`；性能优先且质量满足需求时，可选
+  用模型原生的 `W4A8` / `W8A8` 路线（例如 `Muse INT4`）。
+- **KV 缓存：** 默认推荐 **FP8 KV** 以平衡质量与速度；上下文长度或容量吃紧时，可
+  选用模型支持的 **NVFP4 KV** 或 **INT4 KV**（如 Qwen4 NVFP4 KV、Muse INT4
+  KV）。
+- **质量指标：** KLD 和 PPL 结果依赖参考模型、checkpoint、量化器与评测集，请参考
+  [公开的 Qwen3.8-27B NVFP4/INT4 质量与速度对比](https://huggingface.co/Qwen/Qwen3.8-27B/discussions/192)
+  以及各模型与量化卡片的实测说明。
 
 </details>
 
 <details>
 <summary>哪些图灵显卡可以使用仓库 Profile？</summary>
 
-仓库面向显存 16 GB 及以上的图灵显卡。Tesla T10/T4、Quadro RTX 6000 等
-16 GB 以上显卡可以使用 `Nx16G` Profile；2080 Ti 22G、TITAN RTX、RTX 8000
-除 `2x16G` 外，在容量允许时还可使用 `2x22G` Profile。请按显存和 TP/PP
-拓扑选择路线；非参考卡在部署前先做 smoke test 和短测速。
+仓库主要面向两张及以上、每张至少 16 GB 显存的图灵显卡系统，按 Profile 的显存档位
+与 TP/PP 拓扑选择对应路线：
+
+- **`Nx16G` Profile：** Tesla T10/T4、Quadro RTX 6000 及其他 16 GB 以上图灵显
+  卡。
+- **`2x22G` Profile：** 2080 Ti 22 GB、TITAN RTX 与 RTX 8000（容量满足时同样可使
+  用 `2x16G` Profile）。
+
+非参考卡在部署前请先执行 smoke test 和短测速。
 
 </details>
 
 <details>
 <summary>卡间互联有什么要求？</summary>
 
-推荐使用 NVLink，以获得最佳的 prefill、多流和并发吞吐。PCIe P2P 是支持的
-基线；使用前请确认 P2P 已启用，并按实际平台拓扑测速后再选择 Profile。如果
-机器既没有 P2P 也没有 NVLink，请看下一条解答。
+**PCIe P2P** 是受支持的基线，推荐 **NVLink** 以获得最佳的 prefill、多流和高并发
+吞吐。
+
+选择 Profile 前请确认平台 P2P 已实际启用，并按真实拓扑测速验证。如果机器既没有
+PCIe P2P 也没有 NVLink，请看下一条。
 
 </details>
 
 <details>
 <summary>没有 PCIe P2P 或 NVLink 可以用吗？影响多大？</summary>
 
-可以。运行时会根据当前平台适配可用的通信路径。现代 CPU 平台上，小并发
-decode 在有无卡间直连时的速度差异通常在测量误差级别。仍然推荐满速 PCIe
-P2P 或 NVLink：prefill、大 batch/高并发和多实例流量会明显受益，直连也能
-降低 CPU 负担。不同拓扑下 Profile 能达到的吞吐可能不同，生产部署前建议按
-实际连接做一次 smoke test 和短测速。
+可以。运行时会按当前平台条件自动适配最佳卡间通信路径。
+
+在现代 CPU 平台上，低并发 decode 有无卡间直连的速度差异通常处于测量误差范围内。
+满速 PCIe P2P 或 NVLink 的优势主要体现在高通信负载场景：prefill、大 batch/高并发
+以及多实例流量会明显受益，直连同时也能降低宿主机 CPU 负担。
+
+不同拓扑下 Profile 可达到的吞吐存在差异，生产部署前建议按实际互联状态做一次
+smoke test 和短测速。
 
 </details>
 
 <details>
-<summary>宿主机需要强 CPU 或大内存吗？</summary>
+<summary>宿主机需要什么样的 CPU 和系统内存？</summary>
 
-现代单核性能和较低平台延迟会影响调度与 prefill；额外内存主要帮助构建、
-下载和 compile cache。模型相关的内存需求见下一条。
+常规模型对宿主机要求不高；针对较新的 N-gram/PLE 架构模型（如 Qwen4、DeepSeek），
+建议配备**至少 32 GB 系统内存**。
 
-</details>
-
-<details>
-<summary>系统内存需要多少？</summary>
-
-取决于模型。带 N-gram/PLE 的模型（例如 Qwen4 架构、DeepSeek 架构）内存需求
-更高，因为 N-gram 查找数据常驻主机内存；内存越大越好，最优是把尽可能完整
-的 N-gram 数据放进内存。仓库也提供 SSD 直读机制，可显著降低内存需求，但仍
-需要一部分内存作为 N-gram 查找表的缓存区域。新架构模型建议至少 32 GB 系统
-内存；DDR3 或更新平台即可，内存代际不是主要瓶颈，更快的内存有助于降低查找
-与调度延迟。
+- **CPU：** 优先关注现代单核性能与较低的平台延迟，这直接影响调度与 prefill。
+- **常规内存：** 额外内存主要有助于构建、下载和编译缓存（compile cache）。
+- **模型相关内存（N-gram/PLE）：** Qwen4、DeepSeek 等架构的 N-gram 查找数据常驻
+  主机内存，尽可能多地将数据保留在内存中效果最佳。SSD 直读路径可显著降低内存需
+  求，但查找表仍需保留一部分内存缓存区域，因此建议至少 32 GB 内存。DDR3 或更新平
+  台即可——内存代际并非主要瓶颈，不过更快的内存有助于降低查找与调度延迟。
 
 </details>
 
 <details>
 <summary>可以混用 11 GB 和 22 GB 卡吗？</summary>
 
-文档中的 27B/35B TP=2 路线不行：这些路线使用同规格卡，TP 受较小 rank 限制；
-建议成对使用高显存 TU102 卡。
+文档中的 27B/35B TP=2 路线不支持混用。张量并行要求同规格卡对称切分，可用显存会受
+限于较小 rank，因此请成对使用高显存 TU102 显卡。
 
 </details>
 
 <details>
 <summary>CUDA 和 PyTorch 版本有什么要求？</summary>
 
-宿主机需要 Python 3、NVIDIA Container Toolkit 和兼容驱动。默认镜像使用
-PyTorch 2.14.0 与 CUDA 13.0；NemoChonk 使用 PyTorch 2.14.0 与 CUDA 13.2。
+宿主机需要 **Python 3**、**NVIDIA Container Toolkit** 和兼容的 NVIDIA 驱动；
+PyTorch 与 CUDA 版本由容器镜像提供：
+
+- **默认镜像：** PyTorch 2.14.0 与 CUDA 13.0
+- **NemoChonk 镜像：** PyTorch 2.14.0 与 CUDA 13.2
 
 </details>
 
 <details>
 <summary>散热和存储有什么要求？</summary>
 
-保持散热与供电稳定，并为模型权重和编译缓存预留足够的 SSD 空间。
+确保多卡持续负载下的散热与供电稳定，并为模型权重和编译缓存预留充足的 SSD 空间。
 
 </details>
 
