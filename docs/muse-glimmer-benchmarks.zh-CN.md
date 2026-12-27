@@ -45,7 +45,7 @@ Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 8、9
 | Humming W8A8 基线（匹配对照） | 410,974 | 1,320.28 / 143.56 | 1,477.88 / 145.34 |
 | 通用 `vllm_sm75_wint8`（强制 W8；`VLLM_SM75_WINT8_LINEAR=force` 或显式配置） | 410,974 | 1,285.13 / 137.91 | 1,435.75 / 140.48 |
 
-优化后的强制通用 W8 路径的 prefill 仍比匹配 Humming 慢 2.7–2.9%，decode 慢 3.3–3.9%；因此默认 `auto` 让 W8 继续走 Humming，发布的 Muse INT8 档保持现有 Humming 路线。`VLLM_SM75_WINT8_LINEAR=off` 会让 Humming 配置强制走上游 Humming 路径，显式 `--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
+优化后的强制通用 W8 路径的 prefill 仍比匹配 Humming 慢 2.7–2.9%，decode 慢 3.3–3.9%；因此默认 `auto` 让 W8 继续走 Humming，发布的 Muse INT8 档保持现有 Humming 路线。采用最终 W8 走 Humming 的默认策略后，测试镜像在 T10 6–9 上 4K/128 实测 1,317.77 / 151.39 tok/s、32K/512 为 1,452.18 / 153.06（启动 KV 410,974 tokens），日志中无 `SM75 generic` W8 分发记录，图像卡片与续写检查均通过。`VLLM_SM75_WINT8_LINEAR=off` 会让 Humming 配置强制走上游 Humming 路径，显式 `--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
 
 下方历史表格保留当时的 profile 版本和实测结果；已移除的 profile 文件可通过 v0.3.7-post3 标签链接查看。
 
