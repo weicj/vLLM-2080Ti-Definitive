@@ -13,7 +13,7 @@
 | `Dockerfile`、`Dockerfile.nemo` | 镜像阶段和显式补丁顺序。 |
 | `patches/shared/` | 按顺序应用到 site-packages 的共享 vLLM 补丁，文件名保留 `0001`–`0019` 顺序。 |
 | `patches/humming/` | Humming 内核补丁，包括默认镜像最后的 SM75 INT8 epilogue 修复。 |
-| `patches/<model>/` | 各模型补丁：`muse`、`qwen4`、`qwen-flash`、`nemo`、`deepseek-v41`、`inkling`、`marlin` 和 `steering`。`qwen4/dspine2`、`qwen-flash/gguf`、`nemo/nightly` 保留各自子目录分组。 |
+| `patches/<model>/` | 各模型补丁：`muse`、`qwen4`、`qwen-flash`、`nemo`、`deepseek-v41`、`inkling`、`marlin` 和 `steering`。`qwen4/dspine2`、`qwen-flash/gguf`、`nemo/overrides` 保留各自子目录分组。 |
 | `runtime/<model>/` | 构建时拷入镜像的源码、CUDA 文件、Python 模块和构建脚本。 |
 | `flashqla-LICENSE` | FlashQLA 源码的上游许可证。 |
 
@@ -44,8 +44,8 @@
     的最后一层。
 
 `Dockerfile.nemo` 使用自己的基础镜像复用共享和模型补丁：如果
-`patches/nemo/nightly/` 中存在同名共享补丁，则覆盖 `patches/shared/` 中的
-版本；同时 `patches/nemo/nightly/` 提供 Nemo/Inkling 的 nightly 补丁。移动或
+`patches/nemo/overrides/` 中存在同名共享补丁，则覆盖 `patches/shared/` 中的
+版本；同时 `patches/nemo/overrides/` 提供 Nemo/Inkling 覆盖补丁。移动或
 重命名补丁时，必须同时更新 `Dockerfile` 和 `Dockerfile.nemo`。
 
 新增补丁时，请原样保留 unified diff 内容（包括上下文空白），放入对应的

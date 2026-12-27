@@ -62,7 +62,7 @@ RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
     install -m 0644 /inkling-sources/upstream/speculator_config.py "$site/vllm/models/inkling2/"; \
     tar -xOf /inkling-sources/community.tar.gz "$community/LICENSE" > "$authors/inkling-sm75-LICENSE"; \
     install -m 0644 /inkling-sources/upstream/LICENSE "$authors/inkling-upstream-LICENSE"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-v0.34.0.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-runtime.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-dflash2.patch; \
     python3 -m pip install --no-deps --no-index --no-cache-dir /inkling-sources/humming_kernels-*.whl; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-nvfp4-gemm2.patch; \
@@ -194,8 +194,8 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4/dspine2,target=/dspine2-p
     install -m 0644 /dspine2-runtime/LICENSE /usr/share/doc/vllm-sm75/tencent-dspine-LICENSE; \
     python3 -m compileall -q "$draft"
 
-# Muse-Glimmer 1.5 uses the post8 v0.34 runtime. Keep its weight and KV
-# extensions in the default image so Muse does not require the Nemo nightly.
+# Muse-Glimmer 1.5 uses the vLLM 0.34 runtime. Keep its weight and KV
+# extensions in the default image so Muse does not require the NemoChonk image.
 RUN --mount=type=bind,source=docker/sm75/patches/muse,target=/muse-patches \
     --mount=type=bind,source=docker/sm75/runtime/muse,target=/muse-runtime \
     set -eux; \
@@ -217,11 +217,11 @@ RUN --mount=type=bind,source=docker/sm75/patches/muse,target=/muse-patches \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse-patches/int4-group32-kv.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
-        < /muse-patches/post8-int4-registration.patch; \
+        < /muse-patches/int4-group32-registration.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
-        < /muse-patches/post8-registration.patch; \
+        < /muse-patches/fractional-q4-registration.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
-        < /muse-patches/post8-compat.patch; \
+        < /muse-patches/muse-glimmer-compat.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /muse-patches/dflash-swa-pages.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \

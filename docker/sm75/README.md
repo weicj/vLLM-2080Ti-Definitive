@@ -14,7 +14,7 @@ which source tree, and in what order.
 | `Dockerfile`, `Dockerfile.nemo` | Image stages and explicit patch order. |
 | `patches/shared/` | Ordered shared vLLM patches applied to site-packages; the filenames keep the `0001`–`0019` order. |
 | `patches/humming/` | Humming kernel patches, including the final SM75 INT8 epilogue fix. |
-| `patches/<model>/` | Model-specific patches for `muse`, `qwen4`, `qwen-flash`, `nemo`, `deepseek-v41`, `inkling`, `marlin` and `steering`. Variant subdirectories (`qwen4/dspine2`, `qwen-flash/gguf`, `nemo/nightly`) preserve their own groups. |
+| `patches/<model>/` | Model-specific patches for `muse`, `qwen4`, `qwen-flash`, `nemo`, `deepseek-v41`, `inkling`, `marlin` and `steering`. Variant subdirectories (`qwen4/dspine2`, `qwen-flash/gguf`, `nemo/overrides`) preserve their own groups. |
 | `runtime/<model>/` | Build-time sources, CUDA files, Python modules and build scripts copied into the image. |
 | `flashqla-LICENSE` | Upstream license for the FlashQLA sources. |
 
@@ -47,9 +47,9 @@ Patch files and runtime sources are kept separate: only `patches/` contains
     default-runtime layer.
 
 `Dockerfile.nemo` reuses the shared and model patch sets with its own base
-image and overrides: shared filenames found in `patches/nemo/nightly/` replace
-the corresponding shared patch, and `patches/nemo/nightly/` also supplies the
-Nemo/Inkling nightly patches. Keep `Dockerfile` and `Dockerfile.nemo` in sync
+image and overrides: shared filenames found in `patches/nemo/overrides/` replace
+the corresponding shared patch, and `patches/nemo/overrides/` also supplies the
+Nemo/Inkling override patches. Keep `Dockerfile` and `Dockerfile.nemo` in sync
 when moving or renaming patches.
 
 When adding a patch, preserve the unified-diff content exactly (including

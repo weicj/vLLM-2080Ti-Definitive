@@ -27,7 +27,7 @@ RUN set -eux; \
     rm -rf /tmp/flashqla-sm75
 
 RUN --mount=type=bind,source=docker/sm75/patches/shared,target=/vllm-sm75-patches \
-    --mount=type=bind,source=docker/sm75/patches/nemo/nightly,target=/nightly \
+    --mount=type=bind,source=docker/sm75/patches/nemo/overrides,target=/overrides \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     for file in /vllm-sm75-patches/*.patch; do \
@@ -36,7 +36,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/shared,target=/vllm-sm75-patche
         # 0019 patches vLLM 0.34's strip_covered_mm_data path; the pinned
         # 0.36 Nemo base does not contain that scheduler API. \
         [ "$name" = 0019-scheduler-stripped-mm-encoder-guard.patch ] && continue; \
-        if [ -f "/nightly/$name" ]; then file="/nightly/$name"; fi; \
+        if [ -f "/overrides/$name" ]; then file="/overrides/$name"; fi; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done
 
@@ -55,8 +55,8 @@ LABEL io.github.weicj.vllm.inkling-source="https://github.com/vllm-project/vllm/
       io.github.weicj.vllm.inkling-sm75-source="https://github.com/lvb-s/vllm-inkling-sm75/tree/811e9b7f40fd9c6990a6b7ed2a1016ef050f0c36"
 
 RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
-    --mount=type=bind,source=docker/sm75/patches/nemo/nightly,target=/inkling-patches \
-    --mount=type=bind,source=docker/sm75/patches/nemo/nightly/humming-nvfp4-gemm2.patch,target=/humming-nvfp4-gemm2.patch \
+    --mount=type=bind,source=docker/sm75/patches/nemo/overrides,target=/inkling-patches \
+    --mount=type=bind,source=docker/sm75/patches/nemo/overrides/humming-nvfp4-gemm2.patch,target=/humming-nvfp4-gemm2.patch \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     authors=/usr/share/doc/vllm-sm75; \
@@ -67,7 +67,7 @@ RUN --mount=type=bind,from=inkling-sources,source=/,target=/inkling-sources \
     install -m 0644 /inkling-sources/upstream/speculator_config.py "$site/vllm/models/inkling2/"; \
     tar -xOf /inkling-sources/community.tar.gz "$community/LICENSE" > "$authors/inkling-sm75-LICENSE"; \
     install -m 0644 /inkling-sources/upstream/LICENSE "$authors/inkling-upstream-LICENSE"; \
-    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-v0.34.0.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-runtime.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /inkling-patches/inkling-dflash2.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-nvfp4-gemm2.patch; \
     python3 -m compileall -q "$site/vllm/models/inkling2"
@@ -88,7 +88,7 @@ RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
     --mount=type=bind,source=docker/sm75/runtime/nemo,target=/nemo-runtime \
     --mount=type=bind,source=docker/sm75/runtime/qwen4/qsa_nvfp4.py,target=/sm75_nvfp4.py \
     --mount=type=bind,source=docker/sm75/runtime/qwen-flash/kv_spill.py,target=/kv_spill.py \
-    --mount=type=bind,source=docker/sm75/patches/nemo/nightly,target=/nightly \
+    --mount=type=bind,source=docker/sm75/patches/nemo/overrides,target=/overrides \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     src=vllm-57966bc23dac7b3d50472cafc3ef7a5cd503ce71; \
@@ -97,7 +97,7 @@ RUN --mount=type=bind,from=nemo-sources,source=/,target=/nemo-sources \
         "$src/vllm/models/mistral/common/layer_pattern.py"; \
     for name in upstream sm75 mtp host-kv prefill fp8 pipeline nvfp4 vision draft-head humming-overlap; do \
         file="/nemo-patches/$name.patch"; \
-        [ -f "/nightly/$name.patch" ] && file="/nightly/$name.patch"; \
+        [ -f "/overrides/$name.patch" ] && file="/overrides/$name.patch"; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done; \
     install -m 0644 /nemo-runtime/sm75_prefill.py "$site/vllm/models/mistral/mistral_large5/nvidia/"; \
