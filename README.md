@@ -25,8 +25,10 @@ Targets NVIDIA Turing (SM75, compute capability 7.5) with validated TP sizes 2, 
 and 8.
 
 - **16 GiB per GPU** (Tesla T10/T4, Quadro RTX 5000): `2x16G`, `4x16G`, `8x16G`.
-- **24 GiB per GPU** (TITAN RTX, Quadro RTX 6000, 24 GiB Tesla T40): dual 2080 Ti
-  22 GiB is `2x22G`.
+- **24 GiB per GPU** (TITAN RTX, Quadro RTX 6000, 24 GiB Tesla T40), plus 22 GiB
+  modded 2080 Ti cards: dual 2080 Ti is `2x22G`; quad 2080 Ti is `4x22G` (TP4
+  across two NVLink islands, requiring BAR1 P2P kernel modules and
+  `NCCL_P2P_LEVEL=SYS`).
 - Pick a tested route in the [Profile guide](profiles/README.md).
 
 | Metric | 2 x 2080Ti 22G | 2 x T10 16G | 4 x T10 16G |
@@ -56,9 +58,9 @@ and 8.
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,290 / 182 | 2,473 / 183 | — |
+| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,401 / 180 | 2,484 / 179 | — |
 | 2 × T10 | TP2 | INT4 group32 | **2 × 650K** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
-| 2 × T10 | TP2 | FP8 | **2 × 262K** | 2 | 2,396 / 196 | 2,475 / 190 | 340 |
+| 2 × T10 | TP2 | FP8 | **2 × 262K** | 2 | 2,297 / 198 | 2,418 / 199 | 349 |
 
 #### NVFP4
 
@@ -68,7 +70,7 @@ and 8.
 | 2 × T10 | TP2 | NVFP4 | **2 × 750K** | 2 | 1,037 / 193 | 1,002 / 192 | 363 |
 | 2 × T10 | TP2 | NVFP4 | **4 × 375K** | 4 | 1,024 / 192 | 1,013 / 194 | 582 |
 | 2 × T10 | TP2 | NVFP4 | **8 × 170K** | 8 | 1,058 / 191 | 1,011 / 191 | 793 |
-| 2 × T10 | TP2 | FP8 | **1 × 900K** | 1 | 1,092 / 192 | 1,104 / 192 | — |
+| 2 × T10 | TP2 | FP8 | **1 × 900K** | 1 | 1,311 / 192 | 1,311 / 196 | — |
 | 4 × T10 | TP4 | NVFP4 | **2 × 1M** | 2 | 1,229 / 197 | 1,366 / 197 | 347 |
 | 4 × T10 | TP4 | NVFP4 | **4 × 512K** | 4 | 1,282 / 198 | 1,354 / 201 | 572 |
 | 4 × T10 | TP4 | NVFP4 | **8 × 256K** | 8 | 1,271 / 194 | 1,353 / 202 | 826 |
@@ -88,11 +90,11 @@ and 8.
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 4 × T10 | TP2 × PP2 | FP8 | **2 × 750K** | 2 | 1,576 / 110 | 2,188 / 110 | 188 |
-| 4 × T10 | TP4 | FP8 | **1 × 262K** | 1 | 1,278 / 151 | 1,475 / 153 | — |
+| 4 × T10 | TP4 | FP8 | **1 × 262K** | 1 | 1,287 / 152 | 1,428 / 154 | — |
 
-· **Runtime** · `vllm-2080ti:0.3.8-vllm0.34.0` (`vllm-2080ti:0.3.8-agent-muse-int4` for the INT4 FP8-KV row), Launcher fast mode and decode CUDA Graphs.
+· **Runtime** · `vllm-2080ti:0.3.8-vllm0.34.0`, Launcher fast mode and decode CUDA Graphs.
 
-· **KV and inputs** · KV precision is shown per row. All profiles accept text+image; images are capped at 512 tokens.
+· **KV and inputs** · KV precision is shown per row. All profiles accept text+image and use the checkpoint's default image tokenization.
 
 · **Speculative decoding** · Every row uses DFlash2 (n=7) with FP16 draft KV. Real-task decode depends on draft acceptance.
 
@@ -101,6 +103,8 @@ and 8.
 **Model cards** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [Coder393 INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8) · [Profiles & methods](profiles/muse15-30b/README.md)
 
 </details>
+
+**v0.3.8 highlights:** Self-developed SM75 W4A8 Muse kernel and local runtime optimizations; segmented FlashInfer prefill lifts the 2 × T10 INT4 1 × 1M 128K/16 cold prefill from 175.3 to **1,712.1 tok/s (9.77×)**, and 256K/16 reaches 1,225.2 tok/s. Automatic KV sizing replaces fixed `KV_CACHE_MIB` budgets and exposes 3.1–3.4 GiB of KV on 2 × T10 (INT4 1 × 1M: 1,561,356 tokens; 2 × 650K: 1,381,687; FP8 KV 2 × 262K: 873,434). New INT4 FP8-KV 2 × 262K (adapted from @lepoulet1) adds about +7–12% decode versus INT4 group32 2 × 650K; opt-in exact DFlash `seq_lens` prefetch adds +20.5% at 4K/128 and +25.1% at 32K/512 in A/B (`VLLM_DFLASH_PREP_SEQ_LENS=1`, off by default; adapted from @lepoulet1). All routes use checkpoint-default image tokenization (512-token cap removed); vision MLP TP sharding cuts per-GPU loading 12.09 → 10.68 GiB on 2 × T10. See [Muse benchmarks](docs/muse-glimmer-benchmarks.md).
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
@@ -134,6 +138,8 @@ and 8.
 
 </details>
 
+**v0.3.8 highlights:** Staged sparse-MQA prefill raises 4 × T10 116,972-token NVFP4 prefill from 2,105 to **3,392 tok/s (+61.1%)** and 46,803-token FP8 prefill from 2,272 to **4,738 tok/s (+108.5%)**. With Prefix Cache enabled, the 2 × 180K profile at 608 MiB per GPU reports 366,625 KV tokens (up from 347,852 at 576 MiB), and the experimental 1 × 368K profile at 640 MiB reports 406,309 tokens; host-KV CUDA graph capture and output variation are fixed (#341, #342). See [NemoChonk profiles](profiles/nemochonk-nano/README.md).
+
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
 <details>
@@ -150,6 +156,13 @@ and 8.
 | Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
 | 2 x 2080Ti 22G | TP2 | FP8 | DFlash2 (n=7) | **2 x 512K** | 1 | [6261 / 434](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | [5710 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) |
+| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 1M** | 1 | 6199 / 374.0 | 6350 / 360.0 |
+| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **2 x 524K** | 2 | 6509 / 626.5 | 6148 / 614.5 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | 9502 / 462 | 7978 / 452 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6923 / 441 | 6168 / 430 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 950K** | 2 | 3907 / 827 | 4676 / 727 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 650K** | 3 | 5438 / 992 | 5433 / 850 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 490K** | 4 | 5937 / 983 | 5825 / 813 |
 | 2 x T10 16G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
@@ -162,6 +175,11 @@ and 8.
 
 | Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | 6886 / 431 | 6148 / 420 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6865 / 435 | 6144 / 422 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 700K** | 2 | 4100 / 810 | 4604 / 714 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 470K** | 3 | 6185 / 1021 | 6602 / 870 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 350K** | 4 | 6063 / 982 | 5811 / 809 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
@@ -171,9 +189,9 @@ and 8.
 | 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) incremental | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
 | 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) incremental | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
 
-· **Test versions** · v0.3.5-post4 for 2 × 2080 Ti and T10 DCP2; v0.3.7-post3 for TP2 × PP2. FP8 DFlash2 routes also apply `docker/sm75/patches/qwen4/dflash2-pp2.patch`.
+· **Test versions** · v0.3.5-post4 for 2 × 2080 Ti and T10 DCP2; v0.3.7-post3 for TP2 × PP2; 4 × 2080 Ti and 2 × 2080 Ti NVFP4-KV rows are contributor reference measurements from [@JohnieBraaf](https://github.com/JohnieBraaf) in [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302) on v0.3.5-post8, not independently re-measured. FP8 DFlash2 routes also apply `docker/sm75/patches/qwen4/dflash2-pp2.patch`.
 
-· **KV and inputs** · All profiles accept text+image (TP2 × PP2 caps images at 50,176 pixels); throughput tests use text prompts.
+· **KV and inputs** · All profiles accept text+image (TP2 × PP2 caps images at 50,176 pixels; NVFP4-KV routes keep the launcher's four-image prompt limit); throughput tests use text prompts. 4 × 2080 Ti routes require BAR1 P2P kernel modules and `NCCL_P2P_LEVEL=SYS`.
 
 · **Speculative decoding** · MTP/3 uses three draft tokens; DFlash2 uses n=7 (incremental routes require the PP2 patch above). Real-task decode depends on draft acceptance.
 
@@ -182,6 +200,8 @@ and 8.
 **Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Profile & methods](profiles/qwen4-35b-a3b/README.md)
 
 </details>
+
+**v0.3.8 highlights:** Adds 10 × 4 × 2080 Ti TP4 profiles and 2 × 2 × 2080 Ti NVFP4-KV routes from [@JohnieBraaf](https://github.com/JohnieBraaf) in [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302). Contributor reference reaches **9,502 tok/s prefill** at 4K/128 (4 × 2080 Ti, NVFP4 weights, FP8 KV 1 × 524K) and **1,021 tok/s aggregate decode** at 3-way concurrency (FP8 weights, 3 × 470K), with 1M context available on 4 × 2080 Ti; 4 × 2080 Ti requires BAR1 P2P kernel modules and `NCCL_P2P_LEVEL=SYS`. The experimental DSpine2 DFlash2 draft route adds a 131,072-token single-stream option. See [Qwen4 profiles](profiles/qwen4-35b-a3b/README.md).
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
@@ -219,6 +239,8 @@ and 8.
 
 </details>
 
+**v0.3.8 highlights:** No model-specific runtime or profile changes; the rows above are carried forward unchanged.
+
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
 <details>
@@ -242,6 +264,8 @@ and 8.
 **Model cards** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [Profile & methods](profiles/qwen38-flash-next/README.md)
 
 </details>
+
+**v0.3.8 highlights:** No model-specific runtime or profile changes in v0.3.8; the experimental rows above are carried forward unchanged.
 
 ### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
@@ -271,6 +295,8 @@ and 8.
 **Model cards** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 draft](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2) · [Profile & methods](profiles/inkling-2-mini/README.md)
 
 </details>
+
+**v0.3.8 highlights:** `INKLING_PREFIX_TILE` is now a validated route key (`VLLM_INKLING_PREFIX_TILE`, default `16384`) for full-attention prefix prefill, with the Launcher and Nemo override patch forwarding the same value; no throughput change is claimed for unchanged profiles.
 
 ## 🧪 Experimental Features
 

@@ -191,7 +191,7 @@ Profile、拓扑、运行参数）。
   本地 argmax 归约；逐请求投机指标属于诊断项，放在最后。
 - **并行**：Qwen4 布局与 PP 层切分（校验合计 40）、Muse 布局与层切分（校验合计 52）、
   NemoChonk 布局与层切分（校验 4 段合计 40）、自定义 all-reduce 模式（`auto`/`off`）、
-  以及支持架构的解码上下文并行。界面只保留这一个 all-reduce 控件；旧的
+  支持架构的解码上下文并行，以及 NCCL P2P 级别（`NCCL_P2P_LEVEL`）。界面只保留这一个 all-reduce 控件；旧的
   `DISABLE_CUSTOM_ALL_REDUCE` 状态会自动迁移为 `CUSTOM_ALL_REDUCE_MODE=off`，
   不再显示冲突的第二个开关。
 - **对话**：chat template 预设/文件、默认模板参数、reasoning 模式/解析器、

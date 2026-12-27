@@ -15,12 +15,16 @@ profiles/
 │   │   │   └── tp2/
 │   │   ├── 2x22G/
 │   │   │   └── tp2/
-│   │   └── 4x16G/
-│   │       ├── tp2pp2/
+│   │   ├── 4x16G/
+│   │   │   ├── tp2pp2/
+│   │   │   └── tp4/
+│   │   └── 4x22G/
 │   │       └── tp4/
 │   ├── fp8_w8a16/
-│   │   └── 4x16G/
-│   │       ├── tp2pp2/
+│   │   ├── 4x16G/
+│   │   │   ├── tp2pp2/
+│   │   │   └── tp4/
+│   │   └── 4x22G/
 │   │       └── tp4/
 │   └── experimental/
 │       ├── nvfp4_w4a16/
@@ -107,14 +111,14 @@ profiles/
 
 - **模型**：模型目录名，例如 `qwen4-35b-a3b`、`qwen38-27b`、`muse15-30b` 或 `nemochonk-nano`。
 - **量化**：检查点权重格式及运行时权重/激活方案，例如 `int4_w4a8`、`nvfp4_w4a16`、`fp8_w8a16`、`int4_w4a16`、`int8_w8a8`、`mxfp8_mxfp4`、`inkling2` 或 `gguf_iq2_xxs`。KV cache 精度仍是路线参数（`KV_CACHE_DTYPE`），并继续编码在路线文件名中。
-- **硬件容量**：`<卡数>x<每卡容量>G`。`2x22G` 表示两张 22 GiB RTX 2080 Ti；`2x16G`、`4x16G` 和 `8x16G` 分别表示 2、4、8 张 16 GiB Tesla T10。
+- **硬件容量**：`<卡数>x<每卡容量>G`。`2x22G` 与 `4x22G` 分别表示两张和四张 22 GiB RTX 2080 Ti；`2x16G`、`4x16G` 和 `8x16G` 分别表示 2、4、8 张 16 GiB Tesla T10。四卡 2080 Ti TP4 配置跨两个 NVLink 岛，需要 BAR1 P2P 内核模块和 `NCCL_P2P_LEVEL=SYS`；2x22G 配置位于单个桥内，无需上述设置。
 - **拓扑**：张量并行/流水线并行布局，例如 `tp2`、`tp4`、`tp8`、`tp2pp2` 或 `pp4`。
 
 选择对应模型指南查看模型权重、Profile 文件和基准数据：
 
 | 模型 | 量化 | 硬件与拓扑 |
 | --- | --- | --- |
-| [Qwen4 35B-A3B](qwen4-35b-a3b/README.zh-CN.md) | INT4 W4A16、NVFP4 W4A16、FP8 W8A16 | 2x22G TP2；2x16G TP2；4x16G TP4 / TP2 × PP2 |
+| [Qwen4 35B-A3B](qwen4-35b-a3b/README.zh-CN.md) | INT4 W4A16、NVFP4 W4A16、FP8 W8A16 | 2x22G TP2；4x22G TP4；2x16G TP2；4x16G TP4 / TP2 × PP2 |
 | [Qwen3.8-27B](qwen38-27b/README.zh-CN.md) | INT4 W4A16、NVFP4 W4A16、FP8 W8A16 | 2x22G TP2；2x16G TP2；4x16G TP4 |
 | [Qwen3.6-35B-A3B](qwen36-35b/README.zh-CN.md) | FP8 W8A16 | 2x22G TP2 |
 | [Inkling 2 Mini](inkling-2-mini/README.zh-CN.md) | Inkling 2 官方权重 | 2x22G TP2；2x16G TP2；4x16G TP4 |

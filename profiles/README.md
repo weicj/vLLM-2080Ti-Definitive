@@ -16,12 +16,16 @@ profiles/
 │   │   │   └── tp2/
 │   │   ├── 2x22G/
 │   │   │   └── tp2/
-│   │   └── 4x16G/
-│   │       ├── tp2pp2/
+│   │   ├── 4x16G/
+│   │   │   ├── tp2pp2/
+│   │   │   └── tp4/
+│   │   └── 4x22G/
 │   │       └── tp4/
 │   ├── fp8_w8a16/
-│   │   └── 4x16G/
-│   │       ├── tp2pp2/
+│   │   ├── 4x16G/
+│   │   │   ├── tp2pp2/
+│   │   │   └── tp4/
+│   │   └── 4x22G/
 │   │       └── tp4/
 │   └── experimental/
 │       ├── nvfp4_w4a16/
@@ -115,9 +119,12 @@ notes under `profiles/<model>/README.md` (and `README.zh-CN.md`).
   `int8_w8a8`, `mxfp8_mxfp4`, `inkling2`, or `gguf_iq2_xxs`. KV cache precision
   remains a route parameter (`KV_CACHE_DTYPE`) and is also encoded in the route
   filename.
-- **Hardware capacity**: `<count>x<per-GPU capacity>G`. `2x22G` is two 22 GiB
-  RTX 2080 Ti cards; `2x16G`, `4x16G`, and `8x16G` are 2, 4, and 8 × 16 GiB
-  Tesla T10 cards.
+- **Hardware capacity**: `<count>x<per-GPU capacity>G`. `2x22G` and `4x22G`
+  are two and four 22 GiB RTX 2080 Ti cards; `2x16G`, `4x16G`, and `8x16G` are
+  2, 4, and 8 × 16 GiB Tesla T10 cards. Four-card 2080 Ti TP4 profiles span
+  two NVLink islands and require BAR1 P2P kernel modules plus
+  `NCCL_P2P_LEVEL=SYS`; the 2x22G profiles stay inside one bridge and need
+  neither.
 - **Topology**: tensor/pipeline layout, such as `tp2`, `tp4`, `tp8`, `tp2pp2`,
   or `pp4`.
 
@@ -125,7 +132,7 @@ Select a model guide for model weights, Profile files, and benchmarks:
 
 | Model | Quantizations | Hardware and topology |
 | --- | --- | --- |
-| [Qwen4 35B-A3B](qwen4-35b-a3b/README.md) | INT4 W4A16, NVFP4 W4A16, FP8 W8A16 | 2x22G TP2; 2x16G TP2; 4x16G TP4 / TP2 × PP2 |
+| [Qwen4 35B-A3B](qwen4-35b-a3b/README.md) | INT4 W4A16, NVFP4 W4A16, FP8 W8A16 | 2x22G TP2; 4x22G TP4; 2x16G TP2; 4x16G TP4 / TP2 × PP2 |
 | [Qwen3.8-27B](qwen38-27b/README.md) | INT4 W4A16, NVFP4 W4A16, FP8 W8A16 | 2x22G TP2; 2x16G TP2; 4x16G TP4 |
 | [Qwen3.6-35B-A3B](qwen36-35b/README.md) | FP8 W8A16 | 2x22G TP2 |
 | [Inkling 2 Mini](inkling-2-mini/README.md) | Inkling 2 official | 2x22G TP2; 2x16G TP2; 4x16G TP4 |

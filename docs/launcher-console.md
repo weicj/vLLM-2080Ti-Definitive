@@ -250,8 +250,8 @@ right pane already names the selected model family):
   per-request speculative metrics.
 - **Parallel**: Qwen4 layout/layer partition (validated to total 40), Muse
   layout/layer partition (validated to 52), NemoChonk layout/layer partition
-  (validated to 4×40), custom all-reduce mode (`auto`/`off`), and decode context
-  parallel sizing when supported. This is the only custom all-reduce control
+  (validated to 4×40), custom all-reduce mode (`auto`/`off`), decode context
+  parallel sizing when supported, and NCCL P2P level (`NCCL_P2P_LEVEL`). This is the only custom all-reduce control
   in the UI; a legacy `DISABLE_CUSTOM_ALL_REDUCE` state value is migrated to
   `CUSTOM_ALL_REDUCE_MODE=off` instead of being exposed as a conflicting
   second toggle.

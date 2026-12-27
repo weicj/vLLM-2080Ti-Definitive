@@ -296,7 +296,7 @@ docker_server_options() {
     done
     DOCKER_RUNTIME_OPTIONS+=(--env OMP_NUM_THREADS=1 --env OPENBLAS_NUM_THREADS=1
       --env VLLM_USE_FLASHINFER_SAMPLER=0)
-    if [[ ! -v NCCL_P2P_LEVEL && "${NCCL_P2P_DISABLE:-0}" != 1 ]]; then
+    if [[ -z "${NCCL_P2P_LEVEL:-}" && "${NCCL_P2P_DISABLE:-0}" != 1 ]]; then
       DOCKER_RUNTIME_OPTIONS+=(--env NCCL_P2P_LEVEL=PHB)
     fi
   fi
@@ -336,7 +336,7 @@ docker_server_options() {
     --env "TRITON_CACHE_DIR=$cache_dir/triton")
   local nccl_var
   for nccl_var in NCCL_P2P_DISABLE NCCL_P2P_LEVEL NCCL_DEBUG NCCL_DEBUG_SUBSYS PYTORCH_ALLOC_CONF PYTORCH_CUDA_ALLOC_CONF; do
-    if [[ -v "$nccl_var" ]]; then
+    if [[ -n "${!nccl_var:-}" ]]; then
       DOCKER_RUNTIME_OPTIONS+=(--env "$nccl_var=${!nccl_var}")
     fi
   done

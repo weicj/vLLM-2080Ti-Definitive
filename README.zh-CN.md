@@ -22,8 +22,9 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 覆盖 NVIDIA Turing（SM75，计算能力 7.5），已验证 TP 大小为 2、4、8。
 
 - **单卡 16 GiB**（Tesla T10/T4、Quadro RTX 5000）：`2x16G`、`4x16G`、`8x16G`。
-- **单卡 24 GiB**（TITAN RTX、Quadro RTX 6000、24 GiB 版 Tesla T40）：双
-  2080 Ti 22 GiB 为 `2x22G`。
+- **单卡 24 GiB**（TITAN RTX、Quadro RTX 6000、24 GiB 版 Tesla T40），以及
+  22 GiB 魔改 2080 Ti：双卡为 `2x22G`；四卡为 `4x22G`（TP4 跨两个 NVLink 岛，
+  需要 BAR1 P2P 内核模块与 `NCCL_P2P_LEVEL=SYS`）。
 - 路线选择见 [Profile 指南](profiles/README.zh-CN.md)。
 
 | 指标 | 2 x 2080Ti 22G | 2 x T10 16G | 4 x T10 16G |
@@ -53,9 +54,9 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,290 / 182 | 2,473 / 183 | — |
+| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,401 / 180 | 2,484 / 179 | — |
 | 2 × T10 | TP2 | INT4 group32 | **2 × 650K** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
-| 2 × T10 | TP2 | FP8 | **2 × 262K** | 2 | 2,396 / 196 | 2,475 / 190 | 340 |
+| 2 × T10 | TP2 | FP8 | **2 × 262K** | 2 | 2,297 / 198 | 2,418 / 199 | 349 |
 
 #### NVFP4
 
@@ -65,7 +66,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 | 2 × T10 | TP2 | NVFP4 | **2 × 750K** | 2 | 1,037 / 193 | 1,002 / 192 | 363 |
 | 2 × T10 | TP2 | NVFP4 | **4 × 375K** | 4 | 1,024 / 192 | 1,013 / 194 | 582 |
 | 2 × T10 | TP2 | NVFP4 | **8 × 170K** | 8 | 1,058 / 191 | 1,011 / 191 | 793 |
-| 2 × T10 | TP2 | FP8 | **1 × 900K** | 1 | 1,092 / 192 | 1,104 / 192 | — |
+| 2 × T10 | TP2 | FP8 | **1 × 900K** | 1 | 1,311 / 192 | 1,311 / 196 | — |
 | 4 × T10 | TP4 | NVFP4 | **2 × 1M** | 2 | 1,229 / 197 | 1,366 / 197 | 347 |
 | 4 × T10 | TP4 | NVFP4 | **4 × 512K** | 4 | 1,282 / 198 | 1,354 / 201 | 572 |
 | 4 × T10 | TP4 | NVFP4 | **8 × 256K** | 8 | 1,271 / 194 | 1,353 / 202 | 826 |
@@ -85,11 +86,11 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 4 × T10 | TP2 × PP2 | FP8 | **2 × 750K** | 2 | 1,576 / 110 | 2,188 / 110 | 188 |
-| 4 × T10 | TP4 | FP8 | **1 × 262K** | 1 | 1,278 / 151 | 1,475 / 153 | — |
+| 4 × T10 | TP4 | FP8 | **1 × 262K** | 1 | 1,287 / 152 | 1,428 / 154 | — |
 
-· **运行时** · `vllm-2080ti:0.3.8-vllm0.34.0`（INT4 FP8-KV 行使用 `vllm-2080ti:0.3.8-agent-muse-int4`），Launcher fast 模式与解码 CUDA Graph。
+· **运行时** · `vllm-2080ti:0.3.8-vllm0.34.0`，Launcher fast 模式与解码 CUDA Graph。
 
-· **KV 与输入** · KV 精度见各行；所有档支持图文输入，图像限制为 512 token。
+· **KV 与输入** · KV 精度见各行；所有档支持图文输入，使用检查点默认图像 token 处理。
 
 · **投机解码** · 所有行使用 DFlash2 (n=7)，草稿 KV 为 FP16。真实任务的解码速度取决于草稿接受率。
 
@@ -98,6 +99,8 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 **模型卡** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [Coder393 INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8) · [Profile 与测试方法](profiles/muse15-30b/README.zh-CN.md)
 
 </details>
+
+**v0.3.8 重点提升：** 自研 SM75 W4A8 Muse kernel 与本地运行时优化；分段 FlashInfer prefill 将 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 prefill 从 175.3 提升到 **1,712.1 tok/s（9.77×）**，256K/16 达到 1,225.2 tok/s。自动 KV 分配取代固定 `KV_CACHE_MIB`，在 2 × T10 上提供 3.1–3.4 GiB KV（INT4 1 × 1M：1,561,356 token；2 × 650K：1,381,687；FP8 KV 2 × 262K：873,434）。新增 INT4 FP8-KV 2 × 262K 档（改编自 @lepoulet1）相对 INT4 group32 2 × 650K 解码约提升 +7–12%；可选的精确 DFlash `seq_lens` 预取在 A/B 中使 4K/128、32K/512 解码分别提升 +20.5%、+25.1%（`VLLM_DFLASH_PREP_SEQ_LENS=1`，默认关闭；改编自 @lepoulet1）。所有档使用检查点默认图像 token 处理（已移除 512 token 上限）；视觉 MLP 张量并行分片将 2 × T10 每卡加载显存从 12.09 GiB 降到 10.68 GiB。详见 [Muse 测速](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
@@ -131,6 +134,8 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 </details>
 
+**v0.3.8 重点提升：** 分段稀疏 MQA prefill 将 4 × T10 的 116,972-token NVFP4 prefill 从 2,105 提升到 **3,392 tok/s（+61.1%）**，46,803-token FP8 prefill 从 2,272 提升到 **4,738 tok/s（+108.5%）**。开启 Prefix Cache 时，2 × 180K 档每卡 608 MiB 报告 366,625 个 KV token（576 MiB 时为 347,852），实验性 1 × 368K 档每卡 640 MiB 报告 406,309 个 token；已修复 host-KV CUDA Graph 捕获与输出波动（#341、#342）。详见 [NemoChonk Profile](profiles/nemochonk-nano/README.zh-CN.md)。
+
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
 <details>
@@ -147,6 +152,13 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 | 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
 | 2 x 2080Ti 22G | TP2 | FP8 | DFlash2 (n=7) | **2 x 512K** | 1 | [6261 / 434](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | [5710 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) |
+| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 1M** | 1 | 6199 / 374.0 | 6350 / 360.0 |
+| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **2 x 524K** | 2 | 6509 / 626.5 | 6148 / 614.5 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | 9502 / 462 | 7978 / 452 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6923 / 441 | 6168 / 430 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 950K** | 2 | 3907 / 827 | 4676 / 727 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 650K** | 3 | 5438 / 992 | 5433 / 850 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 490K** | 4 | 5937 / 983 | 5825 / 813 |
 | 2 x T10 16G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
@@ -159,6 +171,11 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 | 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | 6886 / 431 | 6148 / 420 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6865 / 435 | 6144 / 422 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 700K** | 2 | 4100 / 810 | 4604 / 714 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 470K** | 3 | 6185 / 1021 | 6602 / 870 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 350K** | 4 | 6063 / 982 | 5811 / 809 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
@@ -168,9 +185,9 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 | 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) 增量档 | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
 | 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) 增量档 | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
 
-· **测试版本** · 双 2080 Ti 与 T10 DCP2 使用 v0.3.5-post4；TP2 × PP2 使用 v0.3.7-post3，FP8 DFlash2 档还叠加 `docker/sm75/patches/qwen4/dflash2-pp2.patch`。
+· **测试版本** · 双 2080 Ti 与 T10 DCP2 使用 v0.3.5-post4；TP2 × PP2 使用 v0.3.7-post3；4 × 2080 Ti 与 2 × 2080 Ti NVFP4-KV 行为 [@JohnieBraaf](https://github.com/JohnieBraaf) 在 [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302) 中提供的 v0.3.5-post8 参考数据，未经本仓库独立复测。FP8 DFlash2 档还叠加 `docker/sm75/patches/qwen4/dflash2-pp2.patch`。
 
-· **KV 与输入** · 所有档支持图文输入（TP2 × PP2 限制图像为 50,176 像素），测速使用纯文本。
+· **KV 与输入** · 所有档支持图文输入（TP2 × PP2 限制图像为 50,176 像素；NVFP4-KV 档保留 Launcher 的四图提示限制），测速使用纯文本。4 × 2080 Ti 档需要 BAR1 P2P 内核模块与 `NCCL_P2P_LEVEL=SYS`。
 
 · **投机解码** · MTP/3 使用三个草稿 token，DFlash2 使用 n=7（增量档需叠加上述 PP2 补丁）。真实任务的解码速度取决于草稿接受率。
 
@@ -179,6 +196,8 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 **模型卡** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 草稿](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Profile 与测试方法](profiles/qwen4-35b-a3b/README.zh-CN.md)
 
 </details>
+
+**v0.3.8 重点提升：** 合并 [@JohnieBraaf](https://github.com/JohnieBraaf) 在 [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302) 贡献的 10 个 4 × 2080 Ti TP4 Profile 与 2 个 2 × 2080 Ti NVFP4-KV Profile。作者参考数据显示 4 × 2080 Ti 在 4K/128 最高 **9,502 tok/s prefill**（NVFP4 权重、FP8 KV 1 × 524K），3 路并发下聚合解码最高 **1,021 tok/s**（FP8 权重、3 × 470K），并支持 1M 上下文；4 × 2080 Ti 需要 BAR1 P2P 内核模块与 `NCCL_P2P_LEVEL=SYS`。实验性 DSpine2 DFlash2 草稿档增加 131,072-token 单路选项。详见 [Qwen4 Profile](profiles/qwen4-35b-a3b/README.zh-CN.md)。
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
@@ -216,6 +235,8 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 </details>
 
+**v0.3.8 重点说明：** 本版本无该模型的运行时或 Profile 调整，上表数据沿用既有测试。
+
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
 <details>
@@ -239,6 +260,8 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 **模型卡** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 草稿](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [Profile 与测试方法](profiles/qwen38-flash-next/README.zh-CN.md)
 
 </details>
+
+**v0.3.8 重点说明：** 本版本无该模型的运行时或 Profile 调整，上表实验档数据沿用既有测试。
 
 ### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
@@ -268,6 +291,8 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 **模型卡** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 草稿](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2) · [Profile 与测试方法](profiles/inkling-2-mini/README.zh-CN.md)
 
 </details>
+
+**v0.3.8 重点说明：** `INKLING_PREFIX_TILE` 现为受校验的路线字段（`VLLM_INKLING_PREFIX_TILE`，默认 `16384`），用于全注意力前缀 prefill，Launcher 与 Nemo override 补丁传递相同值；未改动 Profile 的吞吐不作提升声明。
 
 ## 🧪 实验性功能
 

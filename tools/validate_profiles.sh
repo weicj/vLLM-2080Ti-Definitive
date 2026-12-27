@@ -39,7 +39,7 @@ required_keys=(
 
 allowed_key() {
   case "$1" in
-    MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|MAX_MODEL_LEN|GPU_UTIL|\
+    MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|MAX_MODEL_LEN|GPU_UTIL|\
 MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
@@ -152,12 +152,24 @@ expected_profiles=(
   qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x850K-text-image.env
   qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-2x360K-text-image.env
   qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-3x200K-text-image.env
+  qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env
+  qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x1M-text-image.env
+  qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-2x700K-text-image.env
+  qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-3x470K-text-image.env
+  qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-4x350K-text-image.env
   qwen4-35b-a3b/int4_w4a16/2x16G/tp2/dflash2-fp8kv-1x420K-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-2x524K-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-3x300K-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-4x262K-text-image.env
+  qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-nvfp4kv-1x1M-text-image.env
+  qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-nvfp4kv-2x524K-text-image.env
+  qwen4-35b-a3b/nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env
+  qwen4-35b-a3b/nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-1x1M-text-image.env
+  qwen4-35b-a3b/nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-2x950K-text-image.env
+  qwen4-35b-a3b/nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-3x650K-text-image.env
+  qwen4-35b-a3b/nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-4x490K-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp2pp2/mtp3-fp8draft-nvfp4kv-3x1M-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp2pp2/mtp3-fp8draft-nvfp4kv-4x800K-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp2pp2/mtp3-fp8draft-nvfp4kv-8x400K-text-image.env
@@ -219,8 +231,8 @@ while IFS= read -r -d '' file; do
           ;;
       esac
       case "$rel_hardware" in
-        2x22G|2x16G|4x16G|8x16G) ;;
-        *) profile_error "$rel" "hardware directory must be 2x22G, 2x16G, 4x16G, or 8x16G" ;;
+        2x22G|4x22G|2x16G|4x16G|8x16G) ;;
+        *) profile_error "$rel" "hardware directory must be 2x22G, 4x22G, 2x16G, 4x16G, or 8x16G" ;;
       esac
       case "$rel_topology" in
         tp2|tp4|tp8|tp2pp2|pp4) ;;
@@ -288,6 +300,15 @@ while IFS= read -r -d '' file; do
     ""|LBHNC|LBNHC|LHBNC|BLHNC|BLNHC|BHLNC) ;;
     *) profile_error "$rel" "unsupported VLLM_KV_CACHE_LAYOUT=$layout" ;;
   esac
+
+  nccl_p2p=$(read_profile_value "$file" NCCL_P2P_LEVEL)
+  case "$nccl_p2p" in
+    ""|LOC|NVL|PIX|PXB|PHB|NODE|SYS) ;;
+    *) profile_error "$rel" "unsupported NCCL_P2P_LEVEL=$nccl_p2p" ;;
+  esac
+  if [[ "$path_rel" == qwen4-35b-a3b/*/4x22G/* && "$nccl_p2p" != SYS ]]; then
+    profile_error "$rel" "4x22G profiles require NCCL_P2P_LEVEL=SYS"
+  fi
 
   draft_sampling=$(read_profile_value "$file" SPECULATIVE_DRAFT_SAMPLE_METHOD)
   case "$draft_sampling" in
@@ -408,6 +429,15 @@ while IFS= read -r -d '' file; do
            "$(read_profile_value "$file" SPECULATIVE_TOKENS)" == 7 ]] ||
           profile_error "$rel" "Qwen4 TP4 4xT10 profiles require DFlash2 with seven draft tokens"
       fi
+      ;;
+    qwen4-35b-a3b/*/4x22G/tp4/*)
+      [[ -z "$qwen4_parallel" && -z "$qwen4_partition" ]] ||
+        profile_error "$rel" "the tp4 directory uses TP4 x PP1 without Qwen4 TP2 x PP2 fields"
+      [[ "$(read_profile_value "$file" DECODE_CONTEXT_PARALLEL_SIZE)" == 2 ]] ||
+        profile_error "$rel" "Qwen4 TP4 4x22G profiles require DECODE_CONTEXT_PARALLEL_SIZE=2"
+      [[ "$(read_profile_value "$file" SPECULATIVE_METHOD)" == dflash &&
+         "$(read_profile_value "$file" SPECULATIVE_TOKENS)" == 7 ]] ||
+        profile_error "$rel" "Qwen4 TP4 4x22G profiles require DFlash2 with seven draft tokens"
       ;;
     qwen4-35b-a3b/*/4x16G/*)
       profile_error "$rel" "Qwen4 4xT10 profiles must be placed under tp2pp2/ or tp4/"

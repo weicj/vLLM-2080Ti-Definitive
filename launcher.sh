@@ -995,6 +995,7 @@ ROUTE_PROFILE_KEYS=(
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
   DECODE_CONTEXT_PARALLEL_SIZE
+  NCCL_P2P_LEVEL
   ENABLE_YARN
   MAX_MODEL_LEN
   GPU_UTIL
@@ -1034,6 +1035,7 @@ PROFILE_RESET_KEYS=(
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
   DECODE_CONTEXT_PARALLEL_SIZE
+  NCCL_P2P_LEVEL
   ENABLE_YARN
   MAX_MODEL_LEN
   GPU_UTIL
@@ -1406,12 +1408,24 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-    MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+    MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
       ;;
     *)
+      return 1
+      ;;
+  esac
+}
+
+validate_nccl_p2p_level() {
+  case "${NCCL_P2P_LEVEL:-}" in
+    ""|LOC|NVL|PIX|PXB|PHB|NODE|SYS)
+      return 0
+      ;;
+    *)
+      echo "ERROR: NCCL_P2P_LEVEL must be one of LOC, NVL, PIX, PXB, PHB, NODE, SYS." >&2
       return 1
       ;;
   esac
@@ -1601,7 +1615,7 @@ translate_legacy_profile_relative() {
           ;;
       esac
       ;;
-    2x2080Ti|2xT10|4xT10|8xT10)
+    2x2080Ti|4x2080Ti|2xT10|4xT10|8xT10)
       (( n >= 3 )) || return 1
       old_hw=${parts[0]}
       model=${parts[1]}
@@ -1617,6 +1631,7 @@ translate_legacy_profile_relative() {
 
   case "$old_hw" in
     2x2080Ti) hw=2x22G ;;
+    4x2080Ti) hw=4x22G ;;
     2xT10) hw=2x16G ;;
     4xT10) hw=4x16G ;;
     8xT10) hw=8x16G ;;
@@ -1695,7 +1710,7 @@ translate_legacy_profile_relative() {
       *)
         case "$hw" in
           2x22G|2x16G) topo=tp2 ;;
-          4x16G) topo=tp4 ;;
+          4x16G|4x22G) topo=tp4 ;;
           8x16G) topo=tp8 ;;
           *) return 1 ;;
         esac
@@ -2044,6 +2059,7 @@ save_manager_state() {
     printf 'KV_CACHE_DTYPE=%q\n' "${KV_CACHE_DTYPE:-}"
     printf 'VLLM_KV_CACHE_LAYOUT=%q\n' "${VLLM_KV_CACHE_LAYOUT:-}"
     printf 'DECODE_CONTEXT_PARALLEL_SIZE=%q\n' "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
+    printf 'NCCL_P2P_LEVEL=%q\n' "${NCCL_P2P_LEVEL:-}"
     printf 'MAMBA_CACHE_MODE=%q\n' "${MAMBA_CACHE_MODE:-}"
     printf 'ENABLE_PREFIX_CACHING=%q\n' "${ENABLE_PREFIX_CACHING:-1}"
     printf 'KV_DISK_CACHE_DIR=%q\n' "${KV_DISK_CACHE_DIR:-}"
@@ -2195,7 +2211,7 @@ profile_family_dir() {
     fi
     first=${selected%%/*}
     case "$first" in
-      2x2080Ti|2xT10|4xT10|8xT10) ;;
+      2x2080Ti|4x2080Ti|2xT10|4xT10|8xT10) ;;
       *)
         printf '%s\n' "$first"
         return 0
@@ -3090,6 +3106,7 @@ profile_summary() {
     NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
     DECODE_CONTEXT_PARALLEL_SIZE
+    NCCL_P2P_LEVEL
     MAX_MODEL_LEN
     GPU_UTIL
     MAX_BATCHED_TOKENS
@@ -4214,6 +4231,7 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
   write_profile_entry "$target_file.tmp" VLLM_KV_CACHE_LAYOUT "${VLLM_KV_CACHE_LAYOUT:-}"
   write_profile_entry "$target_file.tmp" DECODE_CONTEXT_PARALLEL_SIZE "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
+  write_profile_entry "$target_file.tmp" NCCL_P2P_LEVEL "${NCCL_P2P_LEVEL:-}"
   write_profile_entry "$target_file.tmp" MAX_MODEL_LEN "${MAX_MODEL_LEN:-}"
   write_profile_entry "$target_file.tmp" GPU_UTIL "${GPU_UTIL:-}"
   write_profile_entry "$target_file.tmp" MAX_BATCHED_TOKENS "${MAX_BATCHED_TOKENS:-}"
@@ -6673,6 +6691,9 @@ server_command_summary() {
   if [[ "$MODEL_FAMILY" == inkling2 ]]; then
     printf '%q ' --env "VLLM_INKLING_PREFIX_TILE=$RESOLVED_INKLING_PREFIX_TILE"
   fi
+  if [[ -n "${NCCL_P2P_LEVEL:-}" ]]; then
+    printf '%q ' --env "NCCL_P2P_LEVEL=$NCCL_P2P_LEVEL"
+  fi
   if [[ "$(current_prefix_cache_next_turn_label)" == on ]]; then
     printf '%q ' --env VLLM_SWA_NEXT_TURN_RETENTION=1
   fi
@@ -8173,6 +8194,7 @@ prepare_runtime_defaults() {
       ;;
     *) echo "ERROR: QWEN4_LOOP must be 0 or 1." >&2; return 1 ;;
   esac
+  validate_nccl_p2p_level || return 1
   if [[ -n "${DECODE_CONTEXT_PARALLEL_SIZE:-}" ]]; then
     if [[ "$DECODE_CONTEXT_PARALLEL_SIZE" != 2 || "$MODEL_FAMILY" != qwen4_moe ||
           "$TP_SIZE" != 4 || "${PP_SIZE:-1}" != 1 || "$(docker_resolved_kv_cache_layout)" != BLNHC ||
@@ -8240,6 +8262,7 @@ Launch summary:
   DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-$(detect_default_gpu_devices)}" "$TP_SIZE" "${DP_SIZE:-1}")
   KV precision:         ${KV_CACHE_DTYPE:-fp16}
   KV page layout:       ${kv_layout:-auto}${DECODE_CONTEXT_PARALLEL_SIZE:+ (DCP=${DECODE_CONTEXT_PARALLEL_SIZE})}
+  NCCL P2P level:       ${NCCL_P2P_LEVEL:-default}
   Optimization level:   $(if [[ -n "${OPTIMIZATION_LEVEL:-}" ]]; then printf -- '-O%s' "$OPTIMIZATION_LEVEL"; else printf 'default'; fi)
   TQ diagnostics:       $(current_tq_diagnostics_label)
   Prefix cache:         $(current_prefix_cache_label)

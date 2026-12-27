@@ -18,12 +18,16 @@ profiles/qwen4-35b-a3b/
 │   │   └── tp2/
 │   ├── 2x22G/
 │   │   └── tp2/
-│   └── 4x16G/
-│       ├── tp2pp2/
+│   ├── 4x16G/
+│   │   ├── tp2pp2/
+│   │   └── tp4/
+│   └── 4x22G/
 │       └── tp4/
 ├── fp8_w8a16/
-│   └── 4x16G/
-│       ├── tp2pp2/
+│   ├── 4x16G/
+│   │   ├── tp2pp2/
+│   │   └── tp4/
+│   └── 4x22G/
 │       └── tp4/
 └── experimental/
     ├── nvfp4_w4a16/
@@ -74,8 +78,20 @@ profiles/qwen4-35b-a3b/
 | [dflash2-fp8kv-2x524K-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-2x524K-text-image.env) | FP8 | DFlash2/7 | 2 x 524K | text+image |
 | [dflash2-fp8kv-3x300K-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-3x300K-text-image.env) | FP8 | DFlash2/7 | 3 x 300K | text+image |
 | [dflash2-fp8kv-4x262K-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-4x262K-text-image.env) | FP8 | DFlash2/7 | 4 x 262K | text+image |
+| [dflash2-nvfp4kv-1x1M-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-nvfp4kv-1x1M-text-image.env) | NVFP4 | DFlash2/7 | 1 x 1M | text+image |
+| [dflash2-nvfp4kv-2x524K-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-nvfp4kv-2x524K-text-image.env) | NVFP4 | DFlash2/7 | 2 x 524K | text+image |
 
-使用 NVFP4 权重、FP8 主 KV 和 DFlash2 n=7，运行于 2 × RTX 2080 Ti 22 GiB、TP2。
+使用 NVFP4 权重、FP8 或 NVFP4 主 KV 和 DFlash2 n=7，运行于 2 × RTX 2080 Ti 22 GiB、TP2。两档 NVFP4 KV 路线由 [@JohnieBraaf](https://github.com/JohnieBraaf) 在 [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302) 中贡献，并按本仓库路线结构适配；NVFP4 KV 路线沿用 Launcher 默认的每请求四张图像上限，并使用与现有 2 × 2080 Ti FP8 KV 路线相同的图像尺寸处理器参数；前缀缓存由全局 Launcher 设置控制（默认开启）。
+
+PR 作者在 2 × RTX 2080 Ti 22 GiB 配置上的参考实测（驱动 620.85.02、SM 频率锁定 1500 MHz、显存利用率 0.95、v0.3.5-post8 镜像、DFlash2 k=7、开启前缀缓存）如下：
+
+| 路线 | 启动 GPU KV tokens | 4K/128 | 10K/400 | 32K/512 |
+| --- | ---: | ---: | ---: | ---: |
+| FP8 KV 1x1M | 1,132,630 | 6,362 / 388.0 | 5,816 / 387.5 | 5,657 / 376.0 |
+| NVFP4 KV 1x1M | 1,048,576 | 6,199 / 374.0 | 6,526 / 371.0 | 6,350 / 360.0 |
+| NVFP4 KV 2x524K | 1,048,576 | 6,509 / 626.5 | 6,207 / 622.0 | 6,148 / 614.5 |
+
+数值为 prefill / decode tok/s；并发大于 1 的行为聚合吞吐。作者在 101,982、256,982、515,982 与 937,982 token 提示中正确检索了埋入的 vault code，并报告开启前缀缓存时的缓存命中。以上为贡献者的参考数据，本仓库未独立复测。
 
 ### 4x16G
 
@@ -91,6 +107,22 @@ profiles/qwen4-35b-a3b/
 | [dflash2-fp8kv-4x262K-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-4x262K-text-image.env) | FP8 | DFlash2/7 | TP4 | 4 × 262,144 | 1,383,802 | 4591.09 / 790.52 | 4091.87 / 676.36 |
 
 TP2 × PP2 配置以 NVFP4 KV 搭配 MTP n=3，草稿使用同级 FP8 检查点的 MTP 权重；TP4 配置以 FP8 KV 搭配 DCP2 与 DFlash2 n=7。
+
+### 4x22G
+
+在 4x2080Ti 22 GiB 上测试。
+
+由 [@JohnieBraaf](https://github.com/JohnieBraaf) 在 [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302) 中贡献。所有 4 × 2080 Ti 配置都以 TP4 跨两个 NVLink 岛运行，需要启用 BAR1 P2P 内核模块、`NCCL_P2P_LEVEL=SYS`（每个 profile 均已设置），并确认 `nvidia-smi topo -p2p r` 对所有配对返回 `OK`；没有 peer access 时启动会报 `CUDART error: peer access is not supported between these two devices`。2 × 2080 Ti 配置位于单个 NVLink 桥内，无需上述设置。参考实测使用作者的 4 × RTX 2080 Ti 22 GiB 机器（驱动 620.85.02、BAR1-P2P 内核模块、SM 频率锁定 1500 MHz、显存利用率 0.96、v0.3.5-post8 镜像、DFlash2 k=7、temperature 0；独立提示前缀，4K/128、10K/400 与 32K/512；prefill / decode tok/s 中位数，并发大于 1 为聚合吞吐）。这些是贡献者参考实测，未经本仓库独立复测。
+
+| Profile | 目标 KV | 投机解码 | 并行 | 并发 × 每路上下文 | 启动 GPU KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x524K-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 524,288 | 2,955,077 | 9,502 / 462 | 7,978 / 452 |
+| [dflash2-fp8kv-1x1M-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 1,048,576 | 3,216,605 | 6,923 / 441 | 6,168 / 430 |
+| [dflash2-fp8kv-2x950K-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-2x950K-text-image.env) | FP8 | DFlash2/7 | TP4 | 2 × 950,000 | 3,176,304 | 3,907 / 827 | 4,676 / 727 |
+| [dflash2-fp8kv-3x650K-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-3x650K-text-image.env) | FP8 | DFlash2/7 | TP4 | 3 × 650,000 | 3,019,545 | 5,438 / 992 | 5,433 / 850 |
+| [dflash2-fp8kv-4x490K-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-4x490K-text-image.env) | FP8 | DFlash2/7 | TP4 | 4 × 490,000 | 2,826,923 | 5,937 / 983 | 5,825 / 813 |
+
+作者对上述五档 NVFP4 权重配置另有 10K/400 参考数据：8,211 / 460、6,254 / 441、4,377 / 766、5,453 / 904 与 5,831 / 869 tok/s。在他的机器上，1M 上下文的 4K prefill 比 524K 低约 27%（同 NVFP4 权重、FP8 KV、DCP2），因此除非确实需要 1M 上下文，否则优先选择 524K 路线。
 
 ## fp8_w8a16
 
@@ -112,6 +144,22 @@ TP2 × PP2 配置以 NVFP4 KV 搭配 MTP n=3，草稿使用同级 FP8 检查点�
 | [dflash2-fp8kv-3x200K-text-image.env](fp8_w8a16/4x16G/tp4/dflash2-fp8kv-3x200K-text-image.env) | FP8 | DFlash2/7 | TP4 | 3 × 200,000 | 610,144 | 6030.23 / 723.59 | 6065.65 / 738.24 |
 
 TP2 × PP2 配置使用 MTP n=3 或增量 DFlash2 n=7，并启用 fast 模式 SM75 tuned 内核；TP4 配置使用 DCP2、DFlash2 n=7 与 FP8 KV。
+
+### 4x22G
+
+在 4x2080Ti 22 GiB 上测试。
+
+由 [@JohnieBraaf](https://github.com/JohnieBraaf) 在 [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302) 中贡献。这些 FP8 权重 TP4 路线使用 DCP2（`DECODE_CONTEXT_PARALLEL_SIZE=2`），并需要与 NVFP4 权重 4 × 2080 Ti 路线相同的 BAR1 P2P 设置和 `NCCL_P2P_LEVEL=SYS`。参考实测使用他的 4 × RTX 2080 Ti 22 GiB 机器与上述方法；这些是贡献者参考实测，未经本仓库独立复测。
+
+| Profile | 目标 KV | 投机解码 | 并行 | 并发 × 每路上下文 | 启动 GPU KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x524K-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 524,288 | 2,051,395 | 6,886 / 431 | 6,148 / 420 |
+| [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 1,048,576 | 2,243,077 | 6,865 / 435 | 6,144 / 422 |
+| [dflash2-fp8kv-2x700K-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-2x700K-text-image.env) | FP8 | DFlash2/7 | TP4 | 2 × 700,000 | 2,125,925 | 4,100 / 810 | 4,604 / 714 |
+| [dflash2-fp8kv-3x470K-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-3x470K-text-image.env) | FP8 | DFlash2/7 | TP4 | 3 × 470,000 | 1,999,840 | 6,185 / 1,021 | 6,602 / 870 |
+| [dflash2-fp8kv-4x350K-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-4x350K-text-image.env) | FP8 | DFlash2/7 | TP4 | 4 × 350,000 | 1,808,040 | 6,063 / 982 | 5,811 / 809 |
+
+作者对这五档 FP8 配置的 10K/400 参考数据为 6,233 / 430、6,215 / 434、4,348 / 755、6,634 / 929 与 5,802 / 869 tok/s。参考启动后每卡剩余显存为 2,458–2,538 MiB，符合 0.96 显存利用率目标。
 
 ## 实验性
 
@@ -227,4 +275,22 @@ TP4 DFlash2 参考：
   --model-dir /path/to/Qwen4-35B-A3B-NVFP4-RadixArk \
   --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
   --gpu-devices 0,1,2,3 --tp-size 4 --mode fast --set DISABLE_PREFIX_CACHING=1
+```
+
+四卡 2080 Ti TP4 参考命令（profile 已设置 `NCCL_P2P_LEVEL=SYS`；需要 BAR1 P2P 内核模块，且 `nvidia-smi topo -p2p r` 所有配对为 `OK`）：
+
+```bash
+./launcher.sh --profile qwen4-35b-a3b/nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env \
+  --model-dir /path/to/Qwen4-35B-A3B-NVFP4-RadixArk \
+  --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast
+```
+
+双卡 2080 Ti NVFP4-KV 参考命令：
+
+```bash
+./launcher.sh --profile qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
+  --model-dir /path/to/Qwen4-35B-A3B-NVFP4-RadixArk \
+  --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
+  --gpu-devices 0,1 --tp-size 2 --mode fast
 ```

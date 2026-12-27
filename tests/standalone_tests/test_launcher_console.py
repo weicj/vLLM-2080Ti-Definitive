@@ -1011,6 +1011,7 @@ class ConsoleDataTests(unittest.TestCase):
             "ACTIVATION_STEERING_CAPTURE",
             "VLLM_KV_CACHE_LAYOUT",
             "DECODE_CONTEXT_PARALLEL_SIZE",
+            "NCCL_P2P_LEVEL",
             "OPTIMIZATION_LEVEL",
         }
         self.assertTrue(required <= set(data.FIELD_BY_KEY))
@@ -1038,7 +1039,8 @@ class ConsoleDataTests(unittest.TestCase):
                 "MUSE_PARALLEL=tp2pp2\nMUSE_PP_LAYER_PARTITION=29,23\n"
                 "NEMO_PARALLEL=pp4\nNEMO_PP_LAYER_PARTITION=12,10,10,8\nNEMO_KV_GPU_MIB=1024\n"
                 "ACTIVATION_STEERING=1\nACTIVATION_STEERING_VECTORS=/vectors/steer.json\n"
-                "ACTIVATION_STEERING_CAPTURE=capture-1\nVLLM_KV_CACHE_LAYOUT=LBNHC\n",
+                "ACTIVATION_STEERING_CAPTURE=capture-1\nVLLM_KV_CACHE_LAYOUT=LBNHC\n"
+                "NCCL_P2P_LEVEL=SYS\n",
                 encoding="utf-8",
             )
             config = data.LauncherConfig(
@@ -1062,6 +1064,7 @@ class ConsoleDataTests(unittest.TestCase):
                 "ACTIVATION_STEERING_VECTORS=/vectors/steer.json",
                 "ACTIVATION_STEERING_CAPTURE=capture-1",
                 "VLLM_KV_CACHE_LAYOUT=LBNHC",
+                "NCCL_P2P_LEVEL=SYS",
             ):
                 self.assertIn(item, args)
 

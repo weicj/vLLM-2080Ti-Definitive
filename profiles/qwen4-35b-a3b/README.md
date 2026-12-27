@@ -18,12 +18,16 @@ profiles/qwen4-35b-a3b/
 │   │   └── tp2/
 │   ├── 2x22G/
 │   │   └── tp2/
-│   └── 4x16G/
-│       ├── tp2pp2/
+│   ├── 4x16G/
+│   │   ├── tp2pp2/
+│   │   └── tp4/
+│   └── 4x22G/
 │       └── tp4/
 ├── fp8_w8a16/
-│   └── 4x16G/
-│       ├── tp2pp2/
+│   ├── 4x16G/
+│   │   ├── tp2pp2/
+│   │   └── tp4/
+│   └── 4x22G/
 │       └── tp4/
 └── experimental/
     ├── nvfp4_w4a16/
@@ -74,8 +78,20 @@ tested on 2x2080Ti 22 GiB.
 | [dflash2-fp8kv-2x524K-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-2x524K-text-image.env) | FP8 | DFlash2/7 | 2 x 524K | text+image |
 | [dflash2-fp8kv-3x300K-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-3x300K-text-image.env) | FP8 | DFlash2/7 | 3 x 300K | text+image |
 | [dflash2-fp8kv-4x262K-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-4x262K-text-image.env) | FP8 | DFlash2/7 | 4 x 262K | text+image |
+| [dflash2-nvfp4kv-1x1M-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-nvfp4kv-1x1M-text-image.env) | NVFP4 | DFlash2/7 | 1 x 1M | text+image |
+| [dflash2-nvfp4kv-2x524K-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-nvfp4kv-2x524K-text-image.env) | NVFP4 | DFlash2/7 | 2 x 524K | text+image |
 
-NVFP4 weights with FP8 target KV and DFlash2 n=7 on 2 × RTX 2080 Ti 22 GiB in TP2.
+NVFP4 weights with FP8 or NVFP4 target KV and DFlash2 n=7 on 2 × RTX 2080 Ti 22 GiB in TP2. The two NVFP4-KV routes were contributed by [@JohnieBraaf](https://github.com/JohnieBraaf) in [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302), adapted to this repository's route layout. The NVFP4-KV routes keep the launcher's four-image prompt limit and use the same image-size processor kwargs as the existing 2 × 2080 Ti FP8-KV routes; prefix caching is left to the global Launcher setting (enabled by default).
+
+Reference measurements from the PR author on a 2 × RTX 2080 Ti 22 GiB pair (driver 620.85.02, SM clocks locked at 1500 MHz, 0.95 utilisation, v0.3.5-post8 image, DFlash2 k=7, prefix caching enabled) are:
+
+| Route | Startup GPU KV tokens | 4K/128 | 10K/400 | 32K/512 |
+| --- | ---: | ---: | ---: | ---: |
+| FP8 KV 1x1M | 1,132,630 | 6,362 / 388.0 | 5,816 / 387.5 | 5,657 / 376.0 |
+| NVFP4 KV 1x1M | 1,048,576 | 6,199 / 374.0 | 6,526 / 371.0 | 6,350 / 360.0 |
+| NVFP4 KV 2x524K | 1,048,576 | 6,509 / 626.5 | 6,207 / 622.0 | 6,148 / 614.5 |
+
+Values are prefill / decode tok/s; rows above concurrency 1 are aggregate. The author retrieved a planted vault code at 101,982, 256,982, 515,982 and 937,982 prompt tokens, and reported cached-token hits with prefix caching enabled. These are reference measurements from the contributor, not independently re-measured by this repository.
 
 ### 4x16G
 
@@ -91,6 +107,22 @@ tested on 4xT10.
 | [dflash2-fp8kv-4x262K-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-4x262K-text-image.env) | FP8 | DFlash2/7 | TP4 | 4 × 262,144 | 1,383,802 | 4591.09 / 790.52 | 4091.87 / 676.36 |
 
 TP2 × PP2 profiles pair NVFP4 KV with MTP n=3 using the sibling FP8 checkpoint's MTP weights; TP4 profiles pair FP8 KV with DCP2 and DFlash2 n=7.
+
+### 4x22G
+
+tested on 4x2080Ti 22 GiB.
+
+Contributed by [@JohnieBraaf](https://github.com/JohnieBraaf) in [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302). Every 4 × 2080 Ti profile runs TP4 across two NVLink islands and requires BAR1 P2P kernel modules, `NCCL_P2P_LEVEL=SYS` (set in each profile), and `nvidia-smi topo -p2p r` reporting `OK` for every pair; without peer access startup fails with `CUDART error: peer access is not supported between these two devices`. The 2 × 2080 Ti profiles stay within one NVLink pair and need neither. Reference measurements use the author's 4 × RTX 2080 Ti 22 GiB box (driver 620.85.02, BAR1-P2P kernel modules, SM clocks locked at 1500 MHz, 0.96 utilisation, v0.3.5-post8 image, DFlash2 k=7, temperature 0; unique prompt prefixes, 4K/128, 10K/400 and 32K/512; median prefill / decode tok/s, aggregate above concurrency 1). These are contributor reference measurements, not independently re-measured by this repository.
+
+| Profile | Target KV | Speculative | Parallelism | Concurrency × context per request | Startup GPU KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x524K-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 524,288 | 2,955,077 | 9,502 / 462 | 7,978 / 452 |
+| [dflash2-fp8kv-1x1M-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 1,048,576 | 3,216,605 | 6,923 / 441 | 6,168 / 430 |
+| [dflash2-fp8kv-2x950K-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-2x950K-text-image.env) | FP8 | DFlash2/7 | TP4 | 2 × 950,000 | 3,176,304 | 3,907 / 827 | 4,676 / 727 |
+| [dflash2-fp8kv-3x650K-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-3x650K-text-image.env) | FP8 | DFlash2/7 | TP4 | 3 × 650,000 | 3,019,545 | 5,438 / 992 | 5,433 / 850 |
+| [dflash2-fp8kv-4x490K-text-image.env](nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-4x490K-text-image.env) | FP8 | DFlash2/7 | TP4 | 4 × 490,000 | 2,826,923 | 5,937 / 983 | 5,825 / 813 |
+
+The author also measured 10K/400 at 8,211 / 460, 6,254 / 441, 4,377 / 766, 5,453 / 904 and 5,831 / 869 tok/s for the five NVFP4-weight rows in the order above. On his box, 1M context costs about 27% prefill at 4K compared with 524K (same NVFP4 weights, FP8 KV, DCP2), so take a 524K route unless 1M context is needed.
 
 ## fp8_w8a16
 
@@ -112,6 +144,22 @@ tested on 4xT10.
 | [dflash2-fp8kv-3x200K-text-image.env](fp8_w8a16/4x16G/tp4/dflash2-fp8kv-3x200K-text-image.env) | FP8 | DFlash2/7 | TP4 | 3 × 200,000 | 610,144 | 6030.23 / 723.59 | 6065.65 / 738.24 |
 
 TP2 × PP2 profiles use MTP n=3 or incremental DFlash2 n=7 with fast-mode SM75 tuned kernels; TP4 profiles use DCP2 and DFlash2 n=7 with FP8 KV.
+
+### 4x22G
+
+tested on 4x2080Ti 22 GiB.
+
+Contributed by [@JohnieBraaf](https://github.com/JohnieBraaf) in [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302). These FP8-weight TP4 routes use DCP2 (`DECODE_CONTEXT_PARALLEL_SIZE=2`) and require the same BAR1 P2P setup and `NCCL_P2P_LEVEL=SYS` as the NVFP4-weight 4 × 2080 Ti routes. Reference measurements use his 4 × RTX 2080 Ti 22 GiB box and method described above; these are contributor reference measurements, not independently re-measured by this repository.
+
+| Profile | Target KV | Speculative | Parallelism | Concurrency × context per request | Startup GPU KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x524K-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 524,288 | 2,051,395 | 6,886 / 431 | 6,148 / 420 |
+| [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 1,048,576 | 2,243,077 | 6,865 / 435 | 6,144 / 422 |
+| [dflash2-fp8kv-2x700K-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-2x700K-text-image.env) | FP8 | DFlash2/7 | TP4 | 2 × 700,000 | 2,125,925 | 4,100 / 810 | 4,604 / 714 |
+| [dflash2-fp8kv-3x470K-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-3x470K-text-image.env) | FP8 | DFlash2/7 | TP4 | 3 × 470,000 | 1,999,840 | 6,185 / 1,021 | 6,602 / 870 |
+| [dflash2-fp8kv-4x350K-text-image.env](fp8_w8a16/4x22G/tp4/dflash2-fp8kv-4x350K-text-image.env) | FP8 | DFlash2/7 | TP4 | 4 × 350,000 | 1,808,040 | 6,063 / 982 | 5,811 / 809 |
+
+The author's 10K/400 reference for these five FP8 rows is 6,233 / 430, 6,215 / 434, 4,348 / 755, 6,634 / 929 and 5,802 / 869 tok/s. Reference startup headroom was 2,458–2,538 MiB free VRAM per card after startup and smoke, within the 0.96 utilisation target.
 
 ## Experimental
 
@@ -227,4 +275,22 @@ TP4 DFlash2 reference:
   --model-dir /path/to/Qwen4-35B-A3B-NVFP4-RadixArk \
   --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
   --gpu-devices 0,1,2,3 --tp-size 4 --mode fast --set DISABLE_PREFIX_CACHING=1
+```
+
+Four-2080Ti TP4 reference (the profile sets `NCCL_P2P_LEVEL=SYS`; BAR1 P2P kernel modules and `nvidia-smi topo -p2p r` peer access are required):
+
+```bash
+./launcher.sh --profile qwen4-35b-a3b/nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env \
+  --model-dir /path/to/Qwen4-35B-A3B-NVFP4-RadixArk \
+  --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
+  --gpu-devices 0,1,2,3 --tp-size 4 --mode fast
+```
+
+Dual-2080Ti NVFP4-KV reference:
+
+```bash
+./launcher.sh --profile qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
+  --model-dir /path/to/Qwen4-35B-A3B-NVFP4-RadixArk \
+  --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
+  --gpu-devices 0,1 --tp-size 2 --mode fast
 ```

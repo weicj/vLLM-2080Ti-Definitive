@@ -132,4 +132,17 @@ profile=$(write_valid_profile "$case_dir" 'nomtp-fp16kv-1x262K-text-only.env')
 sed -i 's/MAX_MODEL_LEN=131072/MAX_MODEL_LEN=268288/' "$profile"
 expect_invalid "$case_dir" 'filename context does not match MAX_MODEL_LEN'
 
+case_dir="$TEST_ROOT/nccl-p2p-invalid"
+profile=$(write_valid_profile "$case_dir")
+printf 'NCCL_P2P_LEVEL=BOGUS\n' >> "$profile"
+expect_invalid "$case_dir" 'unsupported NCCL_P2P_LEVEL=BOGUS'
+
+case_dir="$TEST_ROOT/nccl-p2p-missing-on-4x22g"
+mkdir -p "$case_dir/qwen4-35b-a3b/fp8_w8a16/4x22G/tp4"
+cp "$ROOT/profiles/qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env" \
+  "$case_dir/qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/"
+sed -i '/^NCCL_P2P_LEVEL=/d' \
+  "$case_dir/qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env"
+expect_invalid "$case_dir" '4x22G profiles require NCCL_P2P_LEVEL=SYS'
+
 echo "profile_validator_ok"

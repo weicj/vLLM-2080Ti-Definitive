@@ -1374,4 +1374,50 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   assert_eq qwen4 "$(guess_model_family "$model_tmp/Qwen3.8-Flash-Next-DFlash2")" "Qwen DFlash draft family detection"
 )
 
+(
+  PROFILE_DIR=$(mktemp -d)
+  trap 'rm -rf "$PROFILE_DIR"' EXIT
+  translated=$(translate_legacy_profile_relative \
+    "4x2080Ti/qwen4-35b-a3b/nvfp4/tp4/dflash2-fp8kv-2x700K-text-image.env")
+  assert_eq "qwen4-35b-a3b/nvfp4_w4a16/4x22G/tp4/dflash2-fp8kv-2x700K-text-image.env" \
+    "$translated" "4x2080Ti legacy alias"
+)
+
+(
+  state_dir=$(mktemp -d)
+  profile_file=$(mktemp)
+  trap 'rm -rf "$state_dir"; rm -f "$profile_file"' EXIT
+  LOG_DIR=$state_dir
+  STATE_FILE=$state_dir/start-manager.state
+  printf '%s\n' \
+    'MODEL_FAMILY=qwen4_moe' \
+    'NCCL_P2P_LEVEL=SYS' > "$profile_file"
+  unset NCCL_P2P_LEVEL
+  apply_profile_overrides "$profile_file"
+  assert_eq SYS "${NCCL_P2P_LEVEL:-}" "profile NCCL P2P level"
+  summary=$(profile_summary "$profile_file")
+  grep -Eq 'NCCL_P2P_LEVEL[[:space:]]+SYS' <<<"$summary" || {
+    echo "profile summary did not include NCCL_P2P_LEVEL=SYS" >&2
+    exit 1
+  }
+  save_manager_state
+  grep -Fxq 'NCCL_P2P_LEVEL=SYS' "$STATE_FILE"
+  unset NCCL_P2P_LEVEL
+  load_manager_state
+  assert_eq SYS "${NCCL_P2P_LEVEL:-}" "NCCL P2P level restored from manager state"
+  validate_nccl_p2p_level
+
+  NCCL_P2P_LEVEL=BOGUS
+  if validate_nccl_p2p_level 2>/dev/null; then
+    echo "invalid NCCL_P2P_LEVEL unexpectedly accepted" >&2
+    exit 1
+  fi
+
+  parse_set_assignment 'NCCL_P2P_LEVEL=' cli
+  unset NCCL_P2P_LEVEL
+  apply_profile_overrides "$profile_file"
+  assert_eq '' "${NCCL_P2P_LEVEL:-}" "empty CLI NCCL P2P override clears profile value"
+  validate_nccl_p2p_level
+)
+
 echo "launcher_profile_schema_ok"
