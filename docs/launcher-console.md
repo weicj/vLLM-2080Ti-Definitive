@@ -511,6 +511,10 @@ It has seven panels with the same category-focus navigation as Settings:
 
 ### Monitor
 
+![Simulated Launcher Console Monitor workspace with four concurrent Muse NVFP4 decodes](assets/launcher-console-monitor.png)
+
+*Simulated preview of four concurrent Muse NVFP4 streams with illustrative decode/prefill speeds; not a live benchmark capture.*
+
 The console monitor reads `MonitorController` (the same `/metrics` and log
 fallback used by the standalone monitor) and adds mouse interaction:
 

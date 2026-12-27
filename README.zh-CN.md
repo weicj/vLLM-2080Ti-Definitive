@@ -297,6 +297,10 @@ Profile 浏览器（支持“显示全部”切换）、GPU 选择与 DP/TP/PP �
 
 ![Launcher 控制台首页工作区](docs/assets/launcher-console-home.zh-CN.png)
 
+**监控**工作区模拟预览：4 路并发 Muse NVFP4 解码速度（示意数值，非实测截图）：
+
+![Launcher 控制台监控工作区四路并发模拟预览](docs/assets/launcher-console-monitor.zh-CN.png)
+
 在经典菜单按 `M`，或运行 `./launcher.sh --monitor`，可打开只读 CLI 监控台。
 它显示每条运行中路线实时的 prefill/decode 吞吐、填充式多行波形、根据 `/metrics`
 计数器差值重建的最近已完成请求、按槽位的上下文进度与 p/d 速度、KV/Prefix Cache

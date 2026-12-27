@@ -3606,7 +3606,8 @@ class RenderMixin:
             label_w = max(4, ix + iw - label_x)
             cv.put_text(label_x, iy, t("decode").upper(), fg=theme.muted, bg=theme.panel, bold=True, max_width=label_w)
             cv.put_text(label_x, iy + 1, "tok/s", fg=theme.ink_soft, bg=theme.panel, max_width=label_w)
-            cv.put_text(label_x, iy + 2, ui.clip_text(f"peak {_monitor_rate(route.peak_decode)}", label_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=label_w)
+            peak_label = t("monitor_wave_peak", rate=_monitor_rate(route.peak_decode))
+            cv.put_text(label_x, iy + 2, ui.clip_text(peak_label, label_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel, max_width=label_w)
             stats_x = ix + max(
                 digit_w + 10,
                 min(int(iw * 0.44), iw - 51),

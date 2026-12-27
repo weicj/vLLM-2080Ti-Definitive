@@ -364,6 +364,10 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
 
 ### 监控
 
+![Launcher 控制台监控工作区四路并发模拟预览](assets/launcher-console-monitor.zh-CN.png)
+
+*4 路并发 Muse NVFP4 监控工作区模拟预览；吞吐与延迟为示意数值，非实测截图。*
+
 控制台监控复用 `MonitorController`（与独立监控台相同的 `/metrics` 与日志回退），
 并增加鼠标交互：
 

@@ -320,6 +320,10 @@ menu below, or `./launcher.sh --console` to force the console from scripts.
 
 ![Launcher Console home workspace](docs/assets/launcher-console-home.png)
 
+Simulated **Monitor** workspace preview of four concurrent Muse NVFP4 streams (illustrative speeds, not a benchmark capture):
+
+![Simulated Launcher Console Monitor workspace with four concurrent decodes](docs/assets/launcher-console-monitor.png)
+
 Press `M` in the classic menu, or run `./launcher.sh --monitor`, to open the
 read-only CLI monitor. It shows each running route's live prefill/decode
 throughput, recent completed requests reconstructed from `/metrics` counter
