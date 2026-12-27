@@ -1,0 +1,919 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "wint8_kernel.h"
+
+#include <cuda_runtime.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+
+namespace sm75_wint8 {
+namespace {
+
+constexpr int kMaxQuantGroups = 8000;
+constexpr int kSmallThreads = 128;
+constexpr int kBigThreads = 512;
+constexpr int kEpiStride = kRowBlock + 8;
+
+#define CHECK_CUDA(expr)                                                     \
+    do {                                                                     \
+        cudaError_t err__ = (expr);                                          \
+        if (err__ != cudaSuccess) return static_cast<int>(err__);            \
+    } while (0)
+
+__device__ __forceinline__ void mma_s8_k16(int& c0, int& c1, unsigned a,
+                                           unsigned b) {
+    asm volatile(
+        "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 "
+        "{%0,%1}, {%2}, {%3}, {%0,%1};\n"
+        : "+r"(c0), "+r"(c1)
+        : "r"(a), "r"(b));
+}
+
+// Four SM75 m8n8k16 instructions form one logical m16n8k32 tile.
+// a0/a2 are weight rows 0..7 at even/odd K; a1/a3 are rows 8..15.
+// b0/b1 are the matching activation registers.
+__device__ __forceinline__ void mma_s8(int& c0, int& c1, int& c2, int& c3,
+                                       unsigned a0, unsigned a1, unsigned a2,
+                                       unsigned a3, unsigned b0, unsigned b1) {
+    mma_s8_k16(c0, c1, a0, b0);
+    mma_s8_k16(c0, c1, a2, b1);
+    mma_s8_k16(c2, c3, a1, b0);
+    mma_s8_k16(c2, c3, a3, b1);
+}
+
+__device__ __forceinline__ int clamp_quant_code(float ratio) {
+    ratio = fminf(fmaxf(ratio, -127.0f), 127.0f);
+    return static_cast<int>(ratio);
+}
+
+// Muse's W4 recipe divides by the FP16-rounded scale; Humming's FP32 recipe
+// multiplies by the reciprocal. Keep both exact so the generic W8 path matches
+// Humming's dynamic-token quantization codes bit-for-bit.
+__device__ __forceinline__ int quant_code(float v, float scale,
+                                          float inv_scale,
+                                          int round_scale_fp16) {
+    const float ratio =
+        round_scale_fp16 ? rintf(v / scale) : rintf(v * inv_scale);
+    return clamp_quant_code(ratio);
+}
+
+// Permute a K index (0..63) inside a 64-K chunk into the activation byte
+// order consumed by the INT8 MMA fragment loads.
+__device__ __forceinline__ int act_perm_index(int kl) {
+    const int half = kl >> 5;
+    const int r = kl & 31;
+    const int pos = ((r & 1) << 4) | (((r >> 1) & 3) << 2) | (r >> 3);
+    const int code_off = half * 32 + pos;
+    const int tq = (code_off >> 2) & 3;
+    const int reg = code_off >> 4;
+    const int b = code_off & 3;
+    return tq * 16 + reg * 4 + b;
+}
+
+__device__ __forceinline__ uint4 load_uint4(const void* ptr) {
+    return *reinterpret_cast<const uint4*>(ptr);
+}
+
+__device__ __forceinline__ float load_bias_or_zero(const __half* bias, int row,
+                                                    int n) {
+    if (bias != nullptr && row >= 0 && row < n) {
+        return __half2float(bias[row]);
+    }
+    return 0.0f;
+}
+
+// ---------------------------------------------------------------------------
+// Repack kernels
+// ---------------------------------------------------------------------------
+
+__global__ void repack_w4_kernel(const uint8_t* __restrict__ packed,
+                                 uint8_t* __restrict__ out_codes,
+                                 int64_t total_bytes, int64_t total_frags,
+                                 int n, int npad, int k, int packed_stride,
+                                 int row_tiles) {
+    const int64_t tid = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                        threadIdx.x;
+    const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+    for (int64_t idx = tid; idx < total_bytes; idx += stride) {
+        const int64_t frag = idx >> 9;  // 512 bytes per (chunk, row tile)
+        const int inner = static_cast<int>(idx & 511);
+        const int rt = static_cast<int>(frag % row_tiles);
+        const int c = static_cast<int>(frag / row_tiles);
+        const int lane = inner >> 4;
+        const int bpos = inner & 15;
+        const int word = bpos >> 2;
+        const int j = bpos & 3;
+        const int g = lane >> 2;
+        const int t = lane & 3;
+        const int row = rt * 16 + g + ((word & 1) ? 8 : 0);
+        const int half = (word >= 2) ? 32 : 0;
+        const int k_even = c * 64 + half + 8 * j + 2 * t;
+        uint8_t val = 0;
+        if (row < n && k_even < k) {
+            val = packed[static_cast<int64_t>(row) * packed_stride +
+                         (k_even >> 1)];
+        }
+        out_codes[idx] = val;
+    }
+    (void)total_frags;
+    (void)npad;
+}
+
+__global__ void repack_w8_kernel(const int8_t* __restrict__ weight,
+                                 uint8_t* __restrict__ out_codes,
+                                 int64_t total_bytes, int n, int n_pad,
+                                 int k, int kpad, int row_tiles) {
+    const int64_t tid = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                        threadIdx.x;
+    const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+    for (int64_t idx = tid; idx < total_bytes; idx += stride) {
+        const int64_t frag = idx >> 10;  // 1024 bytes per (chunk, row tile)
+        const int inner = static_cast<int>(idx & 1023);
+        const int rt = static_cast<int>(frag % row_tiles);
+        const int c = static_cast<int>(frag / row_tiles);
+        const int lane = inner >> 5;
+        const int bpos = inner & 31;
+        const int word = bpos >> 2;
+        const int b = bpos & 3;
+        const int g = lane >> 2;
+        const int t = lane & 3;
+        const int row = rt * 16 + g + ((word & 1) ? 8 : 0);
+        const int half = (word >= 4) ? 32 : 0;
+        const int parity = (word >> 1) & 1;
+        const int kk = c * 64 + half + 8 * b + 2 * t + parity;
+        uint8_t val = 0;
+        if (row < n && kk < k) {
+            val = static_cast<uint8_t>(weight[static_cast<int64_t>(row) * k + kk]);
+        }
+        out_codes[idx] = val;
+    }
+    (void)n_pad;
+    (void)kpad;
+}
+
+__global__ void repack_params_kernel(const float* __restrict__ scales,
+                                     const float* __restrict__ offsets,
+                                     float* __restrict__ out_params, int n,
+                                     int npad, int groups) {
+    const int64_t total = static_cast<int64_t>(groups) * npad;
+    const int64_t tid = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                        threadIdx.x;
+    const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+    float2* dst = reinterpret_cast<float2*>(out_params);
+    for (int64_t idx = tid; idx < total; idx += stride) {
+        const int g = static_cast<int>(idx / npad);
+        const int row = static_cast<int>(idx - static_cast<int64_t>(g) * npad);
+        float2 p = make_float2(0.0f, 0.0f);
+        if (row < n) {
+            const int64_t src = static_cast<int64_t>(row) * groups + g;
+            p.x = scales ? scales[src] : 0.0f;
+            p.y = offsets ? offsets[src] : 0.0f;
+        }
+        dst[idx] = p;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Activation quantization
+// ---------------------------------------------------------------------------
+
+__global__ __launch_bounds__(256) void quantize_kernel(
+    const __half* __restrict__ x, int8_t* __restrict__ codes,
+    int32_t* __restrict__ sums, float* __restrict__ scales, int m, int k,
+    int kpad, int groups, int group_size, int round_scale_fp16) {
+    extern __shared__ __align__(16) int smem[];
+    int* s_codes = smem;                 // 8 warps * 64 ints (int8 bytes)
+    int* s_sums = smem + 8 * 64;         // groups ints
+    const int token = blockIdx.x;
+    if (token >= m) return;
+    const int tid = threadIdx.x;
+    const int lane = tid & 31;
+    const int warp = tid >> 5;
+    const int warp_count = blockDim.x >> 5;
+    const __half* row = x + static_cast<int64_t>(token) * k;
+
+    float local_max = 0.0f;
+    const int vecs = k >> 3;
+    const bool aligned_rows =
+        ((k & 7) == 0) &&
+        ((reinterpret_cast<uintptr_t>(x) & 15u) == 0u);
+    if (aligned_rows) {
+        for (int v = tid; v < vecs; v += blockDim.x) {
+            uint4 raw = *reinterpret_cast<const uint4*>(row + v * 8);
+            const __half* h = reinterpret_cast<const __half*>(&raw);
+#pragma unroll
+            for (int i = 0; i < 8; ++i) {
+                local_max = fmaxf(local_max, fabsf(__half2float(h[i])));
+            }
+        }
+        for (int i = (vecs << 3) + tid; i < k; i += blockDim.x) {
+            local_max = fmaxf(local_max, fabsf(__half2float(row[i])));
+        }
+    } else {
+        for (int i = tid; i < k; i += blockDim.x) {
+            local_max = fmaxf(local_max, fabsf(__half2float(row[i])));
+        }
+    }
+#pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        local_max =
+            fmaxf(local_max, __shfl_xor_sync(0xffffffffu, local_max, off));
+    }
+    __shared__ float warp_max[8];
+    __shared__ float s_scale;
+    if (lane == 0) warp_max[warp] = local_max;
+    for (int g = tid; g < groups; g += blockDim.x) s_sums[g] = 0;
+    __syncthreads();
+    float amax = warp_max[0];
+    for (int i = 1; i < warp_count; ++i) amax = fmaxf(amax, warp_max[i]);
+    if (tid == 0) {
+        float scale;
+        if (round_scale_fp16) {
+            const float raw_scale =
+                fmaxf(amax / 127.0f, 5.9604644775390625e-8f);  // 2^-24
+            scale = __half2float(__float2half_rn(raw_scale));
+        } else {
+            // Match Humming's FP32 dynamic-token INT8 scale recipe.
+            scale = fmaxf(amax / 127.0f, 1e-30f);
+        }
+        s_scale = scale;
+        scales[token] = scale;
+    }
+    __syncthreads();
+    const float scale = s_scale;
+    const float inv_scale = 1.0f / scale;
+
+    const int code_mpad = (m + 63) & ~63;
+    const int64_t chunk_stride = static_cast<int64_t>(code_mpad) * 64;
+    const int total_chunks = kpad >> 6;
+    const int group_width =
+        (group_size == 0 || group_size >= 64) ? 32 : 16;
+    for (int c = warp; c < total_chunks; c += warp_count) {
+        int8_t* sbuf = reinterpret_cast<int8_t*>(&s_codes[warp * 64]);
+        const int g_of_pair =
+            (group_size == 0) ? 0 : ((c * 64 + lane * 2) / group_size);
+        int local_sum = 0;
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {
+            const int kl_local = lane * 2 + j;
+            const int kl = c * 64 + kl_local;
+            int code = 0;
+            if (kl < k) {
+                code = quant_code(__half2float(row[kl]), scale, inv_scale,
+                                  round_scale_fp16);
+            }
+            local_sum += code;
+            sbuf[act_perm_index(kl_local)] = static_cast<int8_t>(code);
+        }
+        int group_sum = local_sum;
+        for (int off = group_width >> 1; off > 0; off >>= 1) {
+            group_sum += __shfl_down_sync(0xffffffffu, group_sum, off,
+                                          group_width);
+        }
+        if ((lane & (group_width - 1)) == 0) {
+            int g = g_of_pair;
+            if (g >= groups) g = groups - 1;
+            if (g >= 0) atomicAdd(&s_sums[g], group_sum);
+        }
+        __syncwarp();
+        if (lane < 4) {
+            const uint4 val =
+                *reinterpret_cast<const uint4*>(sbuf + lane * 16);
+            const int64_t off = static_cast<int64_t>(c) * chunk_stride +
+                                static_cast<int64_t>(token) * 64 +
+                                lane * 16;
+            *reinterpret_cast<uint4*>(codes + off) = val;
+        }
+        __syncwarp();
+    }
+    __syncthreads();
+    const int sum_stride = (m + 7) & ~7;
+    for (int g = tid; g < groups; g += blockDim.x) {
+        sums[static_cast<int64_t>(g) * sum_stride + token] = s_sums[g];
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Weight fragments and group epilogue
+// ---------------------------------------------------------------------------
+
+struct WeightFrag {
+    unsigned a0[4];
+    unsigned a1[4];
+};
+
+template <bool W8>
+__device__ __forceinline__ WeightFrag load_weight_frag(
+    const uint8_t* __restrict__ weight_codes, int chunk, int rt,
+    int row_tiles, int lane) {
+    WeightFrag f;
+    if constexpr (W8) {
+        const int64_t base =
+            (static_cast<int64_t>(chunk) * row_tiles + rt) * 1024 +
+            static_cast<int64_t>(lane) * 32;
+        const uint4 lo = load_uint4(weight_codes + base);
+        const uint4 hi = load_uint4(weight_codes + base + 16);
+        f.a0[0] = lo.x;
+        f.a0[1] = lo.y;
+        f.a0[2] = lo.z;
+        f.a0[3] = lo.w;
+        f.a1[0] = hi.x;
+        f.a1[1] = hi.y;
+        f.a1[2] = hi.z;
+        f.a1[3] = hi.w;
+    } else {
+        const int64_t base =
+            (static_cast<int64_t>(chunk) * row_tiles + rt) * 512 +
+            static_cast<int64_t>(lane) * 16;
+        const uint4 w = load_uint4(weight_codes + base);
+        constexpr unsigned kMask = 0x0f0f0f0fu;
+        f.a0[0] = w.x & kMask;
+        f.a0[1] = w.y & kMask;
+        f.a0[2] = (w.x >> 4) & kMask;
+        f.a0[3] = (w.y >> 4) & kMask;
+        f.a1[0] = w.z & kMask;
+        f.a1[1] = w.w & kMask;
+        f.a1[2] = (w.z >> 4) & kMask;
+        f.a1[3] = (w.w >> 4) & kMask;
+    }
+    return f;
+}
+
+template <int MSTEPS>
+__device__ __forceinline__ int2 load_group_sum_pair(
+    const int32_t* __restrict__ group_sums, int group, int sum_stride, int m,
+    int warp_tok_base, int lane) {
+    int2 v = make_int2(0, 0);
+    if (lane >= MSTEPS * 4) return v;
+    const int t0 = warp_tok_base + 2 * lane;
+    const int32_t* sp =
+        group_sums + static_cast<int64_t>(group) * sum_stride;
+    if (t0 + 1 < m) {
+        v = *reinterpret_cast<const int2*>(sp + t0);
+    } else if (t0 < m) {
+        v.x = sp[t0];
+    }
+    return v;
+}
+
+template <int MSTEPS>
+__device__ __forceinline__ void apply_affine_group(
+    const float2* __restrict__ params,
+    const int32_t* __restrict__ group_sums, int m, int npad, int sum_stride,
+    int group, int row_l0, int row_l1, int warp_tok_base, int lane, int t,
+    int (&dot)[MSTEPS][4], float (&res)[MSTEPS][4]) {
+    const float2 p0 =
+        params[static_cast<int64_t>(group) * npad + row_l0];
+    const float2 p1 =
+        params[static_cast<int64_t>(group) * npad + row_l1];
+    const int2 sp = load_group_sum_pair<MSTEPS>(group_sums, group, sum_stride,
+                                                m, warp_tok_base, lane);
+#pragma unroll
+    for (int mi = 0; mi < MSTEPS; ++mi) {
+        const int src = mi * 4 + t;
+        const float f0 =
+            static_cast<float>(__shfl_sync(0xffffffffu, sp.x, src));
+        const float f1 =
+            static_cast<float>(__shfl_sync(0xffffffffu, sp.y, src));
+        res[mi][0] = fmaf(p0.x, fmaf(p0.y, f0, static_cast<float>(dot[mi][0])),
+                          res[mi][0]);
+        res[mi][1] = fmaf(p0.x, fmaf(p0.y, f1, static_cast<float>(dot[mi][1])),
+                          res[mi][1]);
+        res[mi][2] = fmaf(p1.x, fmaf(p1.y, f0, static_cast<float>(dot[mi][2])),
+                          res[mi][2]);
+        res[mi][3] = fmaf(p1.x, fmaf(p1.y, f1, static_cast<float>(dot[mi][3])),
+                          res[mi][3]);
+#pragma unroll
+        for (int j = 0; j < 4; ++j) dot[mi][j] = 0;
+    }
+}
+
+template <bool W8, int MSTEPS>
+__device__ __forceinline__ void gemm_body(
+    const uint8_t* __restrict__ weight_codes,
+    const float2* __restrict__ params,
+    const int8_t* __restrict__ act_codes,
+    const int32_t* __restrict__ group_sums,
+    const float* __restrict__ token_scales, const __half* __restrict__ bias,
+    __half* __restrict__ out, int m, int n, int kpad, int npad, int groups,
+    int group_size, int row0, int token0, int row_warp, int tok_warp,
+    int warp_tok_base, int64_t act_tile_base) {
+    const int tid = threadIdx.x;
+    const int lane = tid & 31;
+    const int g = lane >> 2;
+    const int t = lane & 3;
+    const int row_tiles = npad >> 4;
+    const int row_base = row0 + row_warp * 16;
+    const int rt = row_base >> 4;
+    const int row_l0 = row_base + g;
+    const int row_l1 = row_l0 + 8;
+    const int total_chunks = kpad >> 6;
+    const int total_sub = kpad >> 5;
+    const int group_units = group_size > 0 ? (group_size >> 5) : 0;
+    const int sum_stride = (m + 7) & ~7;
+    const int code_mpad = (m + 63) & ~63;
+    const int64_t chunk_stride = static_cast<int64_t>(code_mpad) * 64;
+
+    int dot[MSTEPS][4];
+    float res[MSTEPS][4];
+#pragma unroll
+    for (int mi = 0; mi < MSTEPS; ++mi) {
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            dot[mi][j] = 0;
+            res[mi][j] = 0.0f;
+        }
+    }
+
+    WeightFrag frag =
+        load_weight_frag<W8>(weight_codes, 0, rt, row_tiles, lane);
+    for (int c = 0; c < total_chunks; ++c) {
+        WeightFrag next;
+        if (c + 1 < total_chunks) {
+            next = load_weight_frag<W8>(weight_codes, c + 1, rt, row_tiles,
+                                        lane);
+        }
+        const int8_t* act_base =
+            act_codes + static_cast<int64_t>(c) * chunk_stride +
+            act_tile_base;
+        uint4 bv[MSTEPS];
+#pragma unroll
+        for (int mi = 0; mi < MSTEPS; ++mi) {
+            bv[mi] = load_uint4(act_base + mi * 512 + lane * 16);
+        }
+        // First 32-K subblock.
+#pragma unroll
+        for (int mi = 0; mi < MSTEPS; ++mi) {
+            mma_s8(dot[mi][0], dot[mi][1], dot[mi][2], dot[mi][3],
+                   frag.a0[0], frag.a0[1], frag.a0[2], frag.a0[3], bv[mi].x,
+                   bv[mi].y);
+        }
+        {
+            const int sub_end = c * 2 + 1;
+            const bool boundary =
+                (sub_end == total_sub) ||
+                (group_size > 0 && (sub_end % group_units) == 0);
+            if (boundary) {
+                const int grp =
+                    group_size > 0 ? (sub_end - 1) / group_units : 0;
+                if (grp < groups) {
+                    apply_affine_group<MSTEPS>(
+                        params, group_sums, m, npad, sum_stride, grp, row_l0,
+                        row_l1, warp_tok_base, lane, t, dot, res);
+                } else {
+#pragma unroll
+                    for (int mi = 0; mi < MSTEPS; ++mi) {
+#pragma unroll
+                        for (int j = 0; j < 4; ++j) dot[mi][j] = 0;
+                    }
+                }
+            }
+        }
+        // Second 32-K subblock.
+#pragma unroll
+        for (int mi = 0; mi < MSTEPS; ++mi) {
+            mma_s8(dot[mi][0], dot[mi][1], dot[mi][2], dot[mi][3],
+                   frag.a1[0], frag.a1[1], frag.a1[2], frag.a1[3], bv[mi].z,
+                   bv[mi].w);
+        }
+        {
+            const int sub_end = c * 2 + 2;
+            const bool boundary =
+                (sub_end == total_sub) ||
+                (group_size > 0 && (sub_end % group_units) == 0);
+            if (boundary) {
+                const int grp =
+                    group_size > 0 ? (sub_end - 1) / group_units : 0;
+                if (grp < groups) {
+                    apply_affine_group<MSTEPS>(
+                        params, group_sums, m, npad, sum_stride, grp, row_l0,
+                        row_l1, warp_tok_base, lane, t, dot, res);
+                } else {
+#pragma unroll
+                    for (int mi = 0; mi < MSTEPS; ++mi) {
+#pragma unroll
+                        for (int j = 0; j < 4; ++j) dot[mi][j] = 0;
+                    }
+                }
+            }
+        }
+        frag = next;
+    }
+
+    // Write token-scaled outputs (with optional bias) into shared epilogue.
+    extern __shared__ __align__(16) __half epi[];
+    const int local_l0 = row_warp * 16 + g;
+    const int local_l1 = local_l0 + 8;
+    const float bias0 = load_bias_or_zero(bias, row_l0, n);
+    const float bias1 = load_bias_or_zero(bias, row_l1, n);
+    float ts0 = 0.0f, ts1 = 0.0f;
+    if (lane < MSTEPS * 4) {
+        const int t0 = warp_tok_base + 2 * lane;
+        if (t0 + 1 < m) {
+            const float2 v =
+                *reinterpret_cast<const float2*>(token_scales + t0);
+            ts0 = v.x;
+            ts1 = v.y;
+        } else if (t0 < m) {
+            ts0 = token_scales[t0];
+        }
+    }
+#pragma unroll
+    for (int mi = 0; mi < MSTEPS; ++mi) {
+        const int src = mi * 4 + t;
+        const float sc0 = __shfl_sync(0xffffffffu, ts0, src);
+        const float sc1 = __shfl_sync(0xffffffffu, ts1, src);
+        const int tl0 = tok_warp * 32 + mi * 8 + 2 * t;
+        const int tg0 = token0 + tl0;
+        if (tg0 < m) {
+            const int64_t e0 = static_cast<int64_t>(tl0) * kEpiStride;
+            epi[e0 + local_l0] =
+                __float2half_rn(res[mi][0] * sc0 + bias0);
+            epi[e0 + local_l1] =
+                __float2half_rn(res[mi][2] * sc0 + bias1);
+        }
+        if (tg0 + 1 < m) {
+            const int64_t e1 = static_cast<int64_t>(tl0 + 1) * kEpiStride;
+            epi[e1 + local_l0] =
+                __float2half_rn(res[mi][1] * sc1 + bias0);
+            epi[e1 + local_l1] =
+                __float2half_rn(res[mi][3] * sc1 + bias1);
+        }
+    }
+    (void)out;
+}
+
+// ---------------------------------------------------------------------------
+// Small-M kernel (decode / speculative verification, m <= 64)
+// ---------------------------------------------------------------------------
+
+template <bool W8, int MSTEPS>
+__global__ __launch_bounds__(kSmallThreads) void gemm_small_kernel(
+    const uint8_t* __restrict__ weight_codes,
+    const float2* __restrict__ params,
+    const int8_t* __restrict__ act_codes,
+    const int32_t* __restrict__ group_sums,
+    const float* __restrict__ token_scales, const __half* __restrict__ bias,
+    __half* __restrict__ out, int m, int n, int kpad, int npad, int groups,
+    int group_size) {
+    extern __shared__ __align__(16) __half epi[];
+    const int row0 = blockIdx.x * kRowBlock;
+    const int tid = threadIdx.x;
+    const int warp = tid >> 5;  // 4 row warps, 16 rows each
+    gemm_body<W8, MSTEPS>(weight_codes, params, act_codes, group_sums,
+                          token_scales, bias, out, m, n, kpad, npad, groups,
+                          group_size, row0, 0, warp, 0, 0, 0);
+    __syncthreads();
+    const bool aligned16 = ((n & 7) == 0);
+    constexpr int kRowChunks = kRowBlock / 8;
+    const int token_count = min(m, MSTEPS * 8);
+    const int total_vec = token_count * kRowChunks;
+    for (int v = tid; v < total_vec; v += kSmallThreads) {
+        const int tl = v / kRowChunks;
+        const int rc = v % kRowChunks;
+        const int rl = rc * 8;
+        const int rg = row0 + rl;
+        if (rg >= n) continue;
+        if (aligned16 && rg + 8 <= n) {
+            const uint4 vdata = *reinterpret_cast<const uint4*>(
+                epi + static_cast<int64_t>(tl) * kEpiStride + rl);
+            *reinterpret_cast<uint4*>(out + static_cast<int64_t>(tl) * n + rg) =
+                vdata;
+        } else {
+            const int lim = (rg + 8 <= n) ? 8 : (n - rg);
+            for (int j = 0; j < lim; ++j) {
+                out[static_cast<int64_t>(tl) * n + rg + j] =
+                    epi[static_cast<int64_t>(tl) * kEpiStride + rl + j];
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Large-M kernel (prefill, m > 64)
+// ---------------------------------------------------------------------------
+
+template <bool W8>
+__global__ __launch_bounds__(kBigThreads) void gemm_big_kernel(
+    const uint8_t* __restrict__ weight_codes,
+    const float2* __restrict__ params,
+    const int8_t* __restrict__ act_codes,
+    const int32_t* __restrict__ group_sums,
+    const float* __restrict__ token_scales, const __half* __restrict__ bias,
+    __half* __restrict__ out, int m, int n, int kpad, int npad, int groups,
+    int group_size) {
+    extern __shared__ __align__(16) __half epi[];
+    const int tid = threadIdx.x;
+    const int warp = tid >> 5;
+    const int row_warp = warp >> 2;  // 0..3 -> 64 rows
+    const int tok_warp = warp & 3;   // 0..3 -> 128 tokens
+    // Token tiles vary fastest inside a row tile so the 64-row weight
+    // fragment stays hot in L2 across all token tiles of the prefill batch.
+    const int row0 = blockIdx.y * kRowBlock;
+    const int token0 = blockIdx.x * kTokenBlock;
+    const int code_mpad = (m + 63) & ~63;
+    const int max_tile64 = (code_mpad >> 6) - 1;
+    int tile64 = (token0 >> 6) + (tok_warp >> 1);
+    if (tile64 > max_tile64) tile64 = max_tile64;
+    const int64_t act_tile_base =
+        static_cast<int64_t>(tile64) * 4096 + (tok_warp & 1) * 2048;
+    gemm_body<W8, 4>(weight_codes, params, act_codes, group_sums, token_scales,
+                     bias, out, m, n, kpad, npad, groups, group_size, row0,
+                     token0, row_warp, tok_warp, token0 + tok_warp * 32,
+                     act_tile_base);
+    __syncthreads();
+    const int kRowChunks = kRowBlock / 8;
+    const bool aligned16 = ((n & 7) == 0);
+    const int total_vec = kTokenBlock * kRowChunks;
+    for (int v = tid; v < total_vec; v += kBigThreads) {
+        const int tl = v / kRowChunks;
+        const int rc = v % kRowChunks;
+        const int tg = token0 + tl;
+        if (tg >= m) continue;
+        const int rl = rc * 8;
+        const int rg = row0 + rl;
+        if (rg >= n) continue;
+        if (aligned16 && rg + 8 <= n) {
+            const uint4 vdata = *reinterpret_cast<const uint4*>(
+                epi + static_cast<int64_t>(tl) * kEpiStride + rl);
+            *reinterpret_cast<uint4*>(out + static_cast<int64_t>(tg) * n + rg) =
+                vdata;
+        } else {
+            const int lim = (rg + 8 <= n) ? 8 : (n - rg);
+            for (int j = 0; j < lim; ++j) {
+                out[static_cast<int64_t>(tg) * n + rg + j] =
+                    epi[static_cast<int64_t>(tl) * kEpiStride + rl + j];
+            }
+        }
+    }
+}
+
+template <bool W8, int MSTEPS>
+int launch_small(const uint8_t* weight_codes, const float2* params,
+                 const int8_t* act_codes, const int32_t* group_sums,
+                 const float* token_scales, const __half* bias, __half* out,
+                 int m, int n, int kpad, int npad, int groups, int group_size,
+                 cudaStream_t stream) {
+    const int grid = npad / kRowBlock;
+    const size_t smem = static_cast<size_t>(MSTEPS * 8) * kEpiStride *
+                        sizeof(__half);
+    gemm_small_kernel<W8, MSTEPS><<<grid, kSmallThreads, smem, stream>>>(
+        weight_codes, params, act_codes, group_sums, token_scales, bias, out,
+        m, n, kpad, npad, groups, group_size);
+    return static_cast<int>(cudaGetLastError());
+}
+
+template <bool W8>
+int launch_big(const uint8_t* weight_codes, const float2* params,
+               const int8_t* act_codes, const int32_t* group_sums,
+               const float* token_scales, const __half* bias, __half* out,
+               int m, int n, int kpad, int npad, int groups, int group_size,
+               cudaStream_t stream) {
+    const dim3 grid((m + kTokenBlock - 1) / kTokenBlock, npad / kRowBlock);
+    const size_t smem = static_cast<size_t>(kTokenBlock) * kEpiStride *
+                        sizeof(__half);
+    gemm_big_kernel<W8><<<grid, kBigThreads, smem, stream>>>(
+        weight_codes, params, act_codes, group_sums, token_scales, bias, out,
+        m, n, kpad, npad, groups, group_size);
+    return static_cast<int>(cudaGetLastError());
+}
+
+}  // namespace
+
+int padded_k(int k) { return (k + 63) & ~63; }
+int padded_n(int n) { return (n + 63) & ~63; }
+
+int repack_w4(const uint8_t* weight_packed, const float* scales,
+              const float* offsets, uint8_t* out_codes, float* out_params,
+              int n, int npad, int k, int kpad, int groups, int group_size,
+              cudaStream_t stream) {
+    if (n < 0 || k <= 0 || npad != padded_n(n) || kpad != padded_k(k) ||
+        npad < 16 || (npad & 15) != 0 || (kpad & 63) != 0 || groups < 1 ||
+        (group_size != 0 &&
+         (group_size < 32 || (group_size & 31) != 0))) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    if (group_size == 0 && groups != 1) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    const int row_tiles = npad >> 4;
+    const int64_t total_bytes =
+        static_cast<int64_t>(kpad >> 6) * row_tiles * 512;
+    const int packed_stride = (k + 1) >> 1;
+    if (total_bytes > 0) {
+        const int threads = 256;
+        int64_t blocks = (total_bytes + threads - 1) / threads;
+        if (blocks > 65535) blocks = 65535;
+        repack_w4_kernel<<<static_cast<int>(blocks), threads, 0, stream>>>(
+            weight_packed, out_codes, total_bytes, 0, n, npad, k,
+            packed_stride, row_tiles);
+        CHECK_CUDA(cudaGetLastError());
+    }
+    const int64_t param_total = static_cast<int64_t>(groups) * npad;
+    if (param_total > 0) {
+        const int threads = 256;
+        int64_t blocks = (param_total + threads - 1) / threads;
+        if (blocks > 65535) blocks = 65535;
+        repack_params_kernel<<<static_cast<int>(blocks), threads, 0, stream>>>(
+            scales, offsets, out_params, n, npad, groups);
+        CHECK_CUDA(cudaGetLastError());
+    }
+    return 0;
+}
+
+int repack_w8(const int8_t* weight, const float* scales, const float* offsets,
+              uint8_t* out_codes, float* out_params, int n, int npad, int k,
+              int kpad, int groups, int group_size, cudaStream_t stream) {
+    if (n < 0 || k <= 0 || npad != padded_n(n) || kpad != padded_k(k) ||
+        npad < 16 || (npad & 15) != 0 || (kpad & 63) != 0 || groups < 1 ||
+        (group_size != 0 &&
+         (group_size < 32 || (group_size & 31) != 0))) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    if (group_size == 0 && groups != 1) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    const int row_tiles = npad >> 4;
+    const int64_t total_bytes =
+        static_cast<int64_t>(kpad >> 6) * row_tiles * 1024;
+    if (total_bytes > 0) {
+        const int threads = 256;
+        int64_t blocks = (total_bytes + threads - 1) / threads;
+        if (blocks > 65535) blocks = 65535;
+        repack_w8_kernel<<<static_cast<int>(blocks), threads, 0, stream>>>(
+            weight, out_codes, total_bytes, n, npad, k, kpad, row_tiles);
+        CHECK_CUDA(cudaGetLastError());
+    }
+    const int64_t param_total = static_cast<int64_t>(groups) * npad;
+    if (param_total > 0) {
+        const int threads = 256;
+        int64_t blocks = (param_total + threads - 1) / threads;
+        if (blocks > 65535) blocks = 65535;
+        repack_params_kernel<<<static_cast<int>(blocks), threads, 0, stream>>>(
+            scales, offsets, out_params, n, npad, groups);
+        CHECK_CUDA(cudaGetLastError());
+    }
+    return 0;
+}
+
+int quantize_activations(const __half* x, int8_t* codes, int32_t* sums,
+                         float* scales, int m, int k, int kpad, int groups,
+                         int group_size, int round_scale_fp16,
+                         cudaStream_t stream) {
+    if (m < 0 || k <= 0 || kpad != padded_k(k) || groups < 1 ||
+        groups > kMaxQuantGroups ||
+        (group_size != 0 &&
+         (group_size < 32 || (group_size & 31) != 0))) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    if (group_size == 0 && groups != 1) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    if (m == 0) return 0;
+    const size_t smem =
+        static_cast<size_t>(8 * 64 + groups) * sizeof(int);
+    quantize_kernel<<<m, 256, smem, stream>>>(
+        x, codes, sums, scales, m, k, kpad, groups, group_size,
+        round_scale_fp16);
+    return static_cast<int>(cudaGetLastError());
+}
+
+int gemm(const uint8_t* weight_codes, const float* params,
+         const int8_t* act_codes, const int32_t* group_sums,
+         const float* token_scales, const __half* bias, __half* out, int m,
+         int n, int kpad, int npad, int groups, int group_size, int is_w8,
+         cudaStream_t stream) {
+    if (m < 0 || n < 0 || kpad <= 0 || (kpad & 63) != 0 || groups < 1 ||
+        (npad & 63) != 0 || npad < n ||
+        (group_size != 0 &&
+         (group_size < 32 || (group_size & 31) != 0))) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    if (group_size == 0 && groups != 1) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    if (m == 0 || n == 0) return 0;
+    const float2* fparams = reinterpret_cast<const float2*>(params);
+    int rc;
+    if (m <= 8) {
+        if (is_w8) {
+            rc = launch_small<true, 1>(weight_codes, fparams, act_codes,
+                                       group_sums, token_scales, bias, out, m,
+                                       n, kpad, npad, groups, group_size,
+                                       stream);
+        } else {
+            rc = launch_small<false, 1>(weight_codes, fparams, act_codes,
+                                        group_sums, token_scales, bias, out, m,
+                                        n, kpad, npad, groups, group_size,
+                                        stream);
+        }
+    } else if (m <= 16) {
+        if (is_w8) {
+            rc = launch_small<true, 2>(weight_codes, fparams, act_codes,
+                                       group_sums, token_scales, bias, out, m,
+                                       n, kpad, npad, groups, group_size,
+                                       stream);
+        } else {
+            rc = launch_small<false, 2>(weight_codes, fparams, act_codes,
+                                        group_sums, token_scales, bias, out, m,
+                                        n, kpad, npad, groups, group_size,
+                                        stream);
+        }
+    } else if (m <= 32) {
+        if (is_w8) {
+            rc = launch_small<true, 4>(weight_codes, fparams, act_codes,
+                                       group_sums, token_scales, bias, out, m,
+                                       n, kpad, npad, groups, group_size,
+                                       stream);
+        } else {
+            rc = launch_small<false, 4>(weight_codes, fparams, act_codes,
+                                        group_sums, token_scales, bias, out, m,
+                                        n, kpad, npad, groups, group_size,
+                                        stream);
+        }
+    } else if (m <= 64) {
+        if (is_w8) {
+            rc = launch_small<true, 8>(weight_codes, fparams, act_codes,
+                                       group_sums, token_scales, bias, out, m,
+                                       n, kpad, npad, groups, group_size,
+                                       stream);
+        } else {
+            rc = launch_small<false, 8>(weight_codes, fparams, act_codes,
+                                        group_sums, token_scales, bias, out, m,
+                                        n, kpad, npad, groups, group_size,
+                                        stream);
+        }
+    } else {
+        if (is_w8) {
+            rc = launch_big<true>(weight_codes, fparams, act_codes, group_sums,
+                                  token_scales, bias, out, m, n, kpad, npad,
+                                  groups, group_size, stream);
+        } else {
+            rc = launch_big<false>(weight_codes, fparams, act_codes,
+                                   group_sums, token_scales, bias, out, m, n,
+                                   kpad, npad, groups, group_size, stream);
+        }
+    }
+    return rc;
+}
+
+}  // namespace sm75_wint8
+
+extern "C" {
+
+int sm75_wint8_padded_k(int k) { return sm75_wint8::padded_k(k); }
+int sm75_wint8_padded_n(int n) { return sm75_wint8::padded_n(n); }
+
+int sm75_wint8_repack_w4(const void* weight_packed, const void* scales,
+                         const void* offsets, void* out_codes,
+                         void* out_params, int n, int npad, int k, int kpad,
+                         int groups, int group_size, void* stream) {
+    return sm75_wint8::repack_w4(
+        static_cast<const uint8_t*>(weight_packed),
+        static_cast<const float*>(scales),
+        static_cast<const float*>(offsets),
+        static_cast<uint8_t*>(out_codes), static_cast<float*>(out_params), n,
+        npad, k, kpad, groups, group_size,
+        reinterpret_cast<cudaStream_t>(stream));
+}
+
+int sm75_wint8_repack_w8(const void* weight, const void* scales,
+                         const void* offsets, void* out_codes,
+                         void* out_params, int n, int npad, int k, int kpad,
+                         int groups, int group_size, void* stream) {
+    return sm75_wint8::repack_w8(
+        static_cast<const int8_t*>(weight), static_cast<const float*>(scales),
+        static_cast<const float*>(offsets),
+        static_cast<uint8_t*>(out_codes), static_cast<float*>(out_params), n,
+        npad, k, kpad, groups, group_size,
+        reinterpret_cast<cudaStream_t>(stream));
+}
+
+int sm75_wint8_quantize(const void* x, void* codes, void* sums, void* scales,
+                        int m, int k, int kpad, int groups, int group_size,
+                        int round_scale_fp16, void* stream) {
+    return sm75_wint8::quantize_activations(
+        static_cast<const __half*>(x), static_cast<int8_t*>(codes),
+        static_cast<int32_t*>(sums), static_cast<float*>(scales), m, k, kpad,
+        groups, group_size, round_scale_fp16,
+        reinterpret_cast<cudaStream_t>(stream));
+}
+
+int sm75_wint8_gemm(const void* weight_codes, const void* params,
+                    const void* act_codes, const void* group_sums,
+                    const void* token_scales, const void* bias, void* out,
+                    int m, int n, int kpad, int npad, int groups,
+                    int group_size, int is_w8, void* stream) {
+    return sm75_wint8::gemm(
+        static_cast<const uint8_t*>(weight_codes),
+        static_cast<const float*>(params),
+        static_cast<const int8_t*>(act_codes),
+        static_cast<const int32_t*>(group_sums),
+        static_cast<const float*>(token_scales),
+        static_cast<const __half*>(bias), static_cast<__half*>(out), m, n,
+        kpad, npad, groups, group_size, is_w8,
+        reinterpret_cast<cudaStream_t>(stream));
+}
+
+}  // extern "C"

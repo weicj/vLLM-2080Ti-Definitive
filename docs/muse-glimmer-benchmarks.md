@@ -32,6 +32,19 @@ INT4 profiles now use automatic KV sizing as well. Eligible prefill batches stag
 | 4 × T10 · TP4 | [dflash2-fp8kv-1x262K-text-image.env](../profiles/muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env) | INT8 (W8A8) / FP8 | text+image | 1 × 262,144 | 410,974 | 512 / 1 | 1,278.03 / 151.32 | 1,475.06 / 152.77 | — |
 | 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x750K-text-image.env](../profiles/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env) | INT8 (W8A8) / FP8 | text+image | 2 × 750,000 | 1,512,735 | 512 / 1 | 1,576.15 / 110.42 | 2,187.74 / 110.49 | 187.56 |
 
+### SM75 generic W8A8/W4A8 backend comparison
+
+The default SM75 image also installs the model-agnostic `vllm_sm75_wint8` operator (`docker/sm75/runtime/w_int8/`) and the `sm75-wint8.patch` Humming dispatch patch. The branch comparison below used two images built from the same v0.3.8 `Dockerfile`: `vllm-2080ti:0.3.8-agent-baseline` without the new runtime and `vllm-2080ti:0.3.8-agent-w4a8-test` with only `runtime/w_int8/` and `patches/humming/sm75-wint8.patch` added. Both used Launcher-equivalent direct launch, fast mode, DFlash2/7, FP16 draft KV, decode CUDA Graphs, prefix caching disabled, `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`, and the same 4K/128 (warm-up plus three-run median) and 32K/512 (one run) synthetic continuation method. Every measured request generated the expected `1 2 3 4` tokens; both images passed the image-card OCR/color/shape probe and the startup KV capacity check.
+
+Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8, TP4, FP8 target KV, T10s 6–9 (same four cards for both images), `dflash2-fp8kv-1x262K-text-image.env`:
+
+| Backend | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: |
+| Humming W8A8 baseline | 410,974 | 1,262.16 / 149.08 | 1,471.29 / 153.33 |
+| Generic `vllm_sm75_wint8` (`VLLM_SM75_WINT8_LINEAR=auto`) | 410,974 | 1,236.95 / 143.65 | 1,438.42 / 147.90 |
+
+The generic path was 2.0–2.2% slower in prefill and 3.5–3.6% slower in decode than the Humming baseline on this TP4 route; `VLLM_SM75_WINT8_LINEAR=off` restores upstream Humming, and `--quantization sm75_wint8` forces the generic path for eligible layers. Muse-Glimmer-1.5-30B-INT4 uses the unchanged fractional-Q4 `libw4a8.so` fast path: on T10s 8–9 with `dflash2-int4kv-1x1M-text-image.env`, the test image measured 2,508.28 / 180.03 at 4K/128 and 2,487.50 / 179.86 at 32K/512 versus baseline 2,439.53 / 178.05 and 2,457.83 / 180.47, with identical 1,561,356 startup KV tokens and passing image-card and continuation checks (within run-to-run variation).
+
 The historical tables below retain their original profile revisions and measurements; superseded profile files are linked from the v0.3.7-post3 tag.
 
 ## Post1 benchmark method

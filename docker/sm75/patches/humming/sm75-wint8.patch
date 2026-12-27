@@ -1,0 +1,43 @@
+--- a/vllm/model_executor/layers/quantization/__init__.py
++++ b/vllm/model_executor/layers/quantization/__init__.py
+@@ -28,6 +28,7 @@
+     "awq_marlin",
+     "humming",
+     "fractional_q4",
++    "sm75_wint8",
+     "compressed-tensors",
+     "experts_int8",
+     "quark",
+@@ -146,6 +147,7 @@
+     from .fp8 import Fp8Config
+     from .humming import HummingConfig
+     from .fractional_q4 import MuseGlimmerFractionalQ4Config
++    from .sm75_wint8 import Sm75Wint8Config
+     from .inc import INCConfig
+     from .modelopt import (
+         ModelOptFp8Config,
+@@ -185,6 +187,7 @@
+         "inkling2": Inkling2QuantConfig,
+         "humming": HummingConfig,
+         "fractional_q4": MuseGlimmerFractionalQ4Config,
++        "sm75_wint8": Sm75Wint8Config,
+         "online": OnlineQuantizationConfig,
+         # MiniMax-style checkpoints tag `quant_method: "mxfp8"`; load with the
+         # ModelOpt MXFP8 config (same format). The "mxfp8" online shorthand
+--- a/vllm/model_executor/layers/quantization/humming.py
++++ b/vllm/model_executor/layers/quantization/humming.py
+@@ -335,6 +335,14 @@
+             is_online_quant = quant_config.is_online_quant
+             if is_online_quant and (input_size % 32 != 0 or partition_size % 32 != 0):
+                 return UnquantizedLinearMethod()
++            try:
++                from .sm75_wint8 import maybe_take_sm75_wint8
++
++                sm75_method = maybe_take_sm75_wint8(layer, quant_config)
++                if sm75_method is not None:
++                    return sm75_method
++            except Exception:
++                pass
+             return HummingLinearMethod(quant_config)
+         elif isinstance(layer, RoutedExperts):
+             return HummingMoEMethod(quant_config, layer.moe_config)

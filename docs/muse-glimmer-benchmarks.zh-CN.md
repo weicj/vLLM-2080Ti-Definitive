@@ -32,6 +32,19 @@ INT4 档同样使用自动 KV 分配。符合条件的 prefill 批次在每卡 `
 | 4 × T10 · TP4 | [dflash2-fp8kv-1x262K-text-image.env](../profiles/muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env) | INT8 (W8A8) / FP8 | text+image | 1 × 262,144 | 410,974 | 512 / 1 | 1,278.03 / 151.32 | 1,475.06 / 152.77 | — |
 | 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x750K-text-image.env](../profiles/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env) | INT8 (W8A8) / FP8 | text+image | 2 × 750,000 | 1,512,735 | 512 / 1 | 1,576.15 / 110.42 | 2,187.74 / 110.49 | 187.56 |
 
+### SM75 通用 W8A8/W4A8 后端对比
+
+默认 SM75 镜像还安装与模型无关的 `vllm_sm75_wint8` 算子（`docker/sm75/runtime/w_int8/`）以及 `sm75-wint8.patch` Humming 分发补丁。下列分支对比使用同一份 v0.3.8 `Dockerfile` 构建的两个镜像：未加入新运行时的 `vllm-2080ti:0.3.8-agent-baseline`，以及仅额外加入 `runtime/w_int8/` 和 `patches/humming/sm75-wint8.patch` 的 `vllm-2080ti:0.3.8-agent-w4a8-test`。两者均使用等价的 Launcher 直接启动参数、fast 模式、DFlash2/7、FP16 草稿 KV、解码 CUDA Graph、关闭前缀缓存、`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`，并采用相同的 4K/128（预热加三次中位数）与 32K/512（单次）合成续写口径。每个实测请求均生成预期的 `1 2 3 4` 续写 token；两个镜像均通过图像卡片 OCR/颜色/形状检查与启动 KV 容量检查。
+
+Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 6–9（两个镜像使用同一组四卡），`dflash2-fp8kv-1x262K-text-image.env`：
+
+| 后端 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
+| --- | ---: | ---: | ---: |
+| Humming W8A8 基线 | 410,974 | 1,262.16 / 149.08 | 1,471.29 / 153.33 |
+| 通用 `vllm_sm75_wint8`（`VLLM_SM75_WINT8_LINEAR=auto`） | 410,974 | 1,236.95 / 143.65 | 1,438.42 / 147.90 |
+
+在该 TP4 路线上，通用路径的 prefill 比 Humming 基线慢 2.0–2.2%，decode 慢 3.5–3.6%；设置 `VLLM_SM75_WINT8_LINEAR=off` 可恢复上游 Humming，显式 `--quantization sm75_wint8` 可对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
+
 下方历史表格保留当时的 profile 版本和实测结果；已移除的 profile 文件可通过 v0.3.7-post3 标签链接查看。
 
 ## Post1 测试口径

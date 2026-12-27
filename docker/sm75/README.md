@@ -13,9 +13,9 @@ which source tree, and in what order.
 | --- | --- |
 | `Dockerfile`, `Dockerfile.nemo` | Image stages and explicit patch order. |
 | `patches/shared/` | Ordered shared vLLM patches applied to site-packages; the filenames keep the `0001`–`0019` order. |
-| `patches/humming/` | Humming kernel patches, including the final SM75 INT8 epilogue fix. |
+| `patches/humming/` | Humming kernel patches, the final SM75 INT8 epilogue fix, and `sm75-wint8.patch` (generic SM75 W4/W8 INT8 linear registration and dispatch). |
 | `patches/<model>/` | Model-specific patches for `muse`, `qwen4`, `qwen-flash`, `nemo`, `deepseek-v41`, `inkling`, `marlin` and `steering`. Variant subdirectories (`qwen4/dspine2`, `qwen-flash/gguf`, `nemo/overrides`) preserve their own groups. |
-| `runtime/<model>/` | Build-time sources, CUDA files, Python modules and build scripts copied into the image. |
+| `runtime/<model>/` | Build-time sources, CUDA files, Python modules and build scripts copied into the image. `runtime/w_int8/` is the model-agnostic SM75 W4/W8 x INT8 linear operator (`vllm_sm75_wint8` package plus `sm75_wint8.py` vLLM glue). |
 | `flashqla-LICENSE` | Upstream license for the FlashQLA sources. |
 
 Patch files and runtime sources are kept separate: only `patches/` contains
@@ -45,8 +45,30 @@ Patch files and runtime sources are kept separate: only `patches/` contains
 10. Apply the Muse runtime patches (`fast-runtime`, `dflash-pipeline`,
     `int4-g32-gqa-mma`, `w4a8-runtime`) and run `runtime/muse/build.sh`.
 11. Apply `patches/steering/activation-steering.patch`.
-12. Apply `patches/humming/humming-int8-epilogue-scale.patch` as the final
-    default-runtime layer.
+12. Apply `patches/humming/humming-int8-epilogue-scale.patch`.
+13. Apply `patches/humming/sm75-wint8.patch` and run
+    `runtime/w_int8/build.sh`, installing `vllm_sm75_wint8` (with
+    `libsm75_wint8.so`) and `sm75_wint8.py` into the default-runtime image.
+
+## SM75 generic W4/W8 INT8 backend
+
+`runtime/w_int8/` provides a model-agnostic SM75 operator for affine W4
+(nibble-packed) and signed W8 weights with dynamic per-token INT8
+activations, plus a thin vLLM glue module. On the default SM75 image,
+`sm75-wint8.patch` lets eligible FP16 Humming linear layers in SM75
+compressed-tensors checkpoints dispatch to this operator after Phase 1 weight
+loading and before Humming's opaque transform. This integration pass handles
+symmetric W8 (`int-quantized`) and symmetric offset-binary W4
+(`pack-quantized`) with channel, group, or tensor scales and dynamic per-token
+INT8 activations. Unsupported schemas fall back to upstream Humming unchanged.
+
+`VLLM_SM75_WINT8_LINEAR=auto` (default) enables the eligible path,
+`VLLM_SM75_WINT8_LINEAR=off` forces the upstream Humming path, and the explicit
+`--quantization sm75_wint8` config forces the generic path for eligible layers.
+Muse fractional-Q4 checkpoints keep their existing `libw4a8.so` fused W4A8
+Muse fast path; the generic operator also exposes W4A8 through its Python API.
+`Dockerfile.nemo` does not include this default-image Muse/generic runtime
+stage.
 
 `Dockerfile.nemo` reuses the shared and model patch sets with its own base
 image and overrides: shared filenames found in `patches/nemo/overrides/` replace

@@ -298,3 +298,19 @@ RUN --mount=type=bind,source=docker/sm75/patches/humming/humming-int8-epilogue-s
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-int8-epilogue-scale.patch
+
+# Generic SM75 W4/W8 x INT8-activation linear backend. The operator package is
+# model-agnostic; the patch registers the explicit `sm75_wint8` config and lets
+# eligible SM75 FP16 Humming W8/W4 INT8-activation layers opt into it automatically.
+RUN --mount=type=bind,source=docker/sm75/runtime/w_int8,target=/w-int8 \
+    --mount=type=bind,source=docker/sm75/patches/humming/sm75-wint8.patch,target=/sm75-wint8.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /sm75-wint8.patch; \
+    bash /w-int8/build.sh "$site"; \
+    python3 -m compileall -q \
+        "$site/vllm_sm75_wint8" \
+        "$site/vllm/model_executor/layers/quantization/sm75_wint8.py" \
+        "$site/vllm/model_executor/layers/quantization/humming.py" \
+        "$site/vllm/model_executor/layers/quantization/__init__.py"; \
+    python3 -c 'from vllm_sm75_wint8 import ops; assert ops.padded_k(65) == 128; from vllm.model_executor.layers.quantization.sm75_wint8 import Sm75Wint8Config, Sm75Wint8LinearMethod; from vllm.model_executor.layers.quantization.humming import HummingConfig; import vllm.model_executor.layers.quantization.humming'

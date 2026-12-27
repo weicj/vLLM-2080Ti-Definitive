@@ -12,9 +12,9 @@
 | --- | --- |
 | `Dockerfile`、`Dockerfile.nemo` | 镜像阶段和显式补丁顺序。 |
 | `patches/shared/` | 按顺序应用到 site-packages 的共享 vLLM 补丁，文件名保留 `0001`–`0019` 顺序。 |
-| `patches/humming/` | Humming 内核补丁，包括默认镜像最后的 SM75 INT8 epilogue 修复。 |
+| `patches/humming/` | Humming 内核补丁、默认镜像最后的 SM75 INT8 epilogue 修复，以及 `sm75-wint8.patch`（通用 SM75 W4/W8 INT8 线性层注册与分发）。 |
 | `patches/<model>/` | 各模型补丁：`muse`、`qwen4`、`qwen-flash`、`nemo`、`deepseek-v41`、`inkling`、`marlin` 和 `steering`。`qwen4/dspine2`、`qwen-flash/gguf`、`nemo/overrides` 保留各自子目录分组。 |
-| `runtime/<model>/` | 构建时拷入镜像的源码、CUDA 文件、Python 模块和构建脚本。 |
+| `runtime/<model>/` | 构建时拷入镜像的源码、CUDA 文件、Python 模块和构建脚本。`runtime/w_int8/` 是与模型无关的 SM75 W4/W8 × INT8 线性算子（`vllm_sm75_wint8` 包和 `sm75_wint8.py` vLLM 适配层）。 |
 | `flashqla-LICENSE` | FlashQLA 源码的上游许可证。 |
 
 补丁与运行时代码严格分开：`patches/` 下只放 `.patch`，`runtime/` 下只放源码
@@ -42,8 +42,27 @@
 10. 应用 Muse 运行时补丁（`fast-runtime`、`dflash-pipeline`、
     `int4-g32-gqa-mma`、`w4a8-runtime`）并运行 `runtime/muse/build.sh`。
 11. 应用 `patches/steering/activation-steering.patch`。
-12. 最后应用 `patches/humming/humming-int8-epilogue-scale.patch` 作为默认镜像
-    的最后一层。
+12. 应用 `patches/humming/humming-int8-epilogue-scale.patch`。
+13. 应用 `patches/humming/sm75-wint8.patch` 并运行 `runtime/w_int8/build.sh`，
+    向默认镜像安装 `vllm_sm75_wint8`（含 `libsm75_wint8.so`）和
+    `sm75_wint8.py`。
+
+## SM75 通用 W4/W8 INT8 后端
+
+`runtime/w_int8/` 提供与模型无关的 SM75 算子，支持仿射 W4（nibble 打包）
+和有符号 W8 权重及动态逐 token INT8 激活，并附带轻量 vLLM 适配层。默认
+SM75 镜像中的 `sm75-wint8.patch` 让符合条件的 FP16 Humming 线性层在
+SM75 compressed-tensors 检查点加载时、Phase 1 权重转换之后且 Humming 不透明
+布局转换之前，分发到该算子。本集成阶段支持对称 W8（`int-quantized`）和
+对称 offset-binary W4（`pack-quantized`），支持逐通道、逐组或逐张量 scale
+以及动态逐 token INT8 激活；不支持的 schema 保持上游 Humming 回退行为。
+
+`VLLM_SM75_WINT8_LINEAR=auto`（默认）启用符合条件的路径，
+`VLLM_SM75_WINT8_LINEAR=off` 强制走上游 Humming 路径；显式
+`--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse
+fractional-Q4 检查点保留原有 `libw4a8.so` 融合 W4A8 快速路径；通用算子也
+通过 Python API 暴露 W4A8。`Dockerfile.nemo` 不包含默认镜像的 Muse/通用
+运行时阶段。
 
 `Dockerfile.nemo` 使用自己的基础镜像复用共享和模型补丁：如果
 `patches/nemo/overrides/` 中存在同名共享补丁，则覆盖 `patches/shared/` 中的

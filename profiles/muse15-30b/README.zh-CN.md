@@ -89,7 +89,7 @@ TP2 × PP2 与 TP4 NVFP4 路线，使用 DFlash2/7、FP16 草稿 KV、FULL decod
 | [dflash2-fp8kv-2x750K-text-image.env](int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | 2 × 750,000 | 1,512,735 | 1,576.15 / 110.42 | 2,187.74 / 110.49 | 187.56 |
 | [dflash2-fp8kv-1x262K-text-image.env](int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env) | FP8 | DFlash2/7 | TP4 | 1 × 262,144 | 410,974 | 1,278.03 / 151.32 | 1,475.06 / 152.77 | — |
 
-Coder393-EfficientThink INT8 权重，搭配 v0.3.8 Humming W8A8 引擎（`QUANTIZATION=humming`）、FP8 主 KV、DFlash2/7 和 FULL decode CUDA Graph；需要仓库 Dockerfile 中的 Humming epilogue 补丁。TP2 × PP2 使用 31/21 层分区和自动 KV 分配（`GPU_UTIL=0.91`）；TP4 保留每卡 1,408 MiB 固定 KV 预算。4K/128 取预热后三次合成续写的中位数；两档均通过图像卡片 OCR/颜色/形状检查，并按标称并发通过 65,158-token 自然填充存档密钥检索检查（TP4 单路、TP2 × PP2 双路并发）。
+Coder393-EfficientThink INT8 权重，搭配 v0.3.8 W8A8 路径（`QUANTIZATION=humming`；符合条件的 SM75 compressed-tensors W8A8 层在 `VLLM_SM75_WINT8_LINEAR=auto` 下分发到通用 `vllm_sm75_wint8` 后端，设为 `off` 强制 Humming）、FP8 主 KV、DFlash2/7 和 FULL decode CUDA Graph；需要仓库 Dockerfile 中的 Humming epilogue 补丁。TP2 × PP2 使用 31/21 层分区和自动 KV 分配（`GPU_UTIL=0.91`）；TP4 保留每卡 1,408 MiB 固定 KV 预算。上表记录 v0.3.8 Humming 基线；在 TP4（T10 6–9）上通用后端的 4K/128 实测为 1,236.95 / 143.65 tok/s，32K/512 为 1,438.42 / 147.90，Humming 基线为 1,262.16 / 149.08 与 1,471.29 / 153.33。4K/128 取预热后三次合成续写的中位数；两档均通过图像卡片 OCR/颜色/形状检查，并按标称并发通过 65,158-token 自然填充存档密钥检索检查（TP4 单路、TP2 × PP2 双路并发）。完整对比与 Muse INT4 测试镜像回归结果见[测速参考](../../docs/muse-glimmer-benchmarks.zh-CN.md#sm75-通用-w8a8w4a8-后端对比)。
 
 ## fp8_w8a16
 
@@ -132,7 +132,7 @@ Firworks W8A16 权重和 Meta BF16 DFlash2 草稿，支持 TP2 × PP2 与 TP4、
 ### 4x16G INT8 配置
 
 - Coder393-EfficientThink 权重对量化语言模型投影使用逐通道 INT8 权重和按 token 动态量化的 INT8 激活。目标检查点使用 `INT8` 目录，草稿使用 `INT8/DFlash-2`。
-- 由仓库 Dockerfile 构建的 v0.3.8 镜像（vLLM 0.34.0、CUDA 13.0）已应用 Humming epilogue 补丁 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`，并通过 `QUANTIZATION=humming` 选择 Humming W8A8 引擎。SM75 补丁在将 INT32 累加器收窄为 FP16 之前，以 FP32 应用逐通道权重缩放；未打补丁的镜像会使 INT8 TP2 × PP2 输出崩坏。测试使用 Superserver 10–13 号 T10（TP4）和 6–9 号 T10（TP2 × PP2）、FP8 主 KV、FP16 草稿 KV、DFlash2/7 和 `FULL_DECODE_ONLY` 图捕获。TP4 保留每卡 1,408 MiB 固定 KV 预算。TP2 × PP2 使用 `GPU_UTIL=0.91`、31/21 层分区和自动 KV 分配；PP0/PP1 每卡模型加载分别为 10.57/10.65 GiB，KV 池 3.18 GiB（1,512,735 token，2.02× 750K）。31/21 分区在分区扫描中提供最高 KV 容量；`GPU_UTIL=0.91` 在 0.92 预热 OOM 后为激活显存留出余量。
+- 由仓库 Dockerfile 构建的 v0.3.8 镜像（vLLM 0.34.0、CUDA 13.0）已应用 Humming epilogue 补丁 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`，并通过 `QUANTIZATION=humming` 选择 Humming。SM75 补丁在将 INT32 累加器收窄为 FP16 之前，以 FP32 应用逐通道权重缩放；未打补丁的镜像会使 INT8 TP2 × PP2 输出崩坏。默认镜像还安装通用 `vllm_sm75_wint8` 后端（`docker/sm75/runtime/w_int8/`）；符合条件的 FP16 compressed-tensors W8A8 层会自动分发到该后端（`VLLM_SM75_WINT8_LINEAR=auto`），设置 `VLLM_SM75_WINT8_LINEAR=off` 可强制走上游 Humming，显式 `--quantization sm75_wint8` 可对符合条件的层强制启用通用路径；不支持的 schema 保持 Humming 回退。测试使用 Superserver 10–13 号 T10（TP4）和 6–9 号 T10（TP2 × PP2）、FP8 主 KV、FP16 草稿 KV、DFlash2/7 和 `FULL_DECODE_ONLY` 图捕获。TP4 保留每卡 1,408 MiB 固定 KV 预算。TP2 × PP2 使用 `GPU_UTIL=0.91`、31/21 层分区和自动 KV 分配；PP0/PP1 每卡模型加载分别为 10.57/10.65 GiB，KV 池 3.18 GiB（1,512,735 token，2.02× 750K）。31/21 分区在分区扫描中提供最高 KV 容量；`GPU_UTIL=0.91` 在 0.92 预热 OOM 后为激活显存留出余量。
 - 吞吐取每个长度预热后三次合成续写的中位数，关闭前缀缓存。每个实测请求均匹配预期 token 序列；输入、输出长度均为每路值，吞吐为合计 tok/s。并发解码使用完整共享解码窗口；上下文上限来自启动 KV 分配与准入。[测速辅助脚本](../../tools/profile_request.py)
 - 两档均通过图像卡片 OCR/颜色/形状检查；65,158-token 自然填充检索在 TP4 单路和 TP2 × PP2 双路并发下均通过，吞吐与探测运行的服务日志均无 KV 抢占记录。检索请求走 `/v1/chat/completions`，设置 `reasoning_effort=low` 和 `include_reasoning=false`，并要求最终回答字段包含指定密钥。
 
@@ -148,7 +148,7 @@ hf download nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink \
 
 ## 启动
 
-NVFP4、FP8 和 INT8 路线先运行 `./build.sh`；INT4 配置使用同一构建，并需匹配的 INT4 权重与草稿。v0.3.8 镜像通过 `docker/sm75/Dockerfile` 应用 Humming epilogue 补丁（`docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`），默认构建已包含 INT8 修复。
+NVFP4、FP8 和 INT8 路线先运行 `./build.sh`；INT4 配置使用同一构建，并需匹配的 INT4 权重与草稿。v0.3.8 镜像通过 `docker/sm75/Dockerfile` 应用 Humming epilogue 补丁（`docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`），并安装通用 SM75 W8A8/W4A8 算子（`docker/sm75/runtime/w_int8/`），默认构建已包含 INT8 修复和通用分发。Muse fractional-Q4 检查点保留现有 `libw4a8.so` W4A8 快速路径。
 
 2 × T10 多模态 NVFP4 1 × 1M：
 
