@@ -25,7 +25,9 @@
 1. 构建并安装共享 FlashQLA prefill 扩展。
 2. 按文件名顺序应用 `patches/shared/*.patch`。
 3. 安装 Inkling 源码，应用 `patches/inkling/*`，再应用
-   `patches/humming/humming-nvfp4-gemm2.patch`。
+   `patches/humming/humming-nvfp4-gemm2.patch`。Inkling attention 补丁读取
+   `VLLM_INKLING_PREFIX_TILE`（正整数，默认 `16384`）以限制全注意力前缀
+   prefill 的分块大小。
 4. 使用 `patches/qwen-flash/gguf/` 中的补丁构建 GGUF 插件。
 5. 安装 Qwen-Flash 运行时并应用 `patches/qwen-flash/runtime.patch`；
    `install-gguf.sh` 从 `patches/qwen-flash/gguf/` 应用其余 GGUF 补丁。
@@ -46,7 +48,9 @@
 `Dockerfile.nemo` 使用自己的基础镜像复用共享和模型补丁：如果
 `patches/nemo/overrides/` 中存在同名共享补丁，则覆盖 `patches/shared/` 中的
 版本；同时 `patches/nemo/overrides/` 提供 Nemo/Inkling 覆盖补丁。移动或
-重命名补丁时，必须同时更新 `Dockerfile` 和 `Dockerfile.nemo`。
+重命名补丁时，必须同时更新 `Dockerfile` 和 `Dockerfile.nemo`。Nemo 覆盖副本
+`inkling-runtime.patch` 与 Inkling 补丁保持相同的
+`VLLM_INKLING_PREFIX_TILE` 行为。
 
 新增补丁时，请原样保留 unified diff 内容（包括上下文空白），放入对应的
 `patches/` 分组，并在相应 `RUN` 块中显式挂载；需要访问运行时代码目录之外

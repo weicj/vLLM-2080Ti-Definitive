@@ -296,7 +296,16 @@
              # memory snapshot
 --- a/vllm/models/inkling2/nvidia/ops/attention_sm90.py
 +++ b/vllm/models/inkling2/nvidia/ops/attention_sm90.py
-@@ -447,16 +447,22 @@
+@@ -14,6 +14,8 @@
+ holds for every replay of a CUDA graph.
+ """
+ 
++import os
++
+ import torch
+ 
+ from vllm.platforms import current_platform
+@@ -447,16 +449,22 @@
  def _efficient_attn(q_chunk, k, v, bias, scale):
      """q/k/v are `(tokens, heads, dim)` / `(keys, heads, dim)` fp16.
      Returns fp32 output `(tokens, heads, dim)` and lse `(heads, tokens)`."""
@@ -324,10 +333,10 @@
 +    out = out.permute(2, 1, 0, 3).flatten(1, 2).contiguous()
 +    lse = lse[..., :tokens].transpose(0, 1).flatten(0, 1)
 +    return out, lse
-
-
+ 
+ 
  def _merge_lse(o_a, lse_a, o_b, lse_b):
-@@ -495,29 +501,32 @@
+@@ -495,29 +503,42 @@
      chunk: int = 512,
  ) -> None:
      """`rel_attention` `MODE_OUT_LSE` for pre-SM80 GPUs, where Triton emits
@@ -351,8 +360,18 @@
      q_start = 0
 -    # One extra alignment quantum: a chunk's padded key span can extend
 -    # seven past `seqlen_k`.
-+    # Limit the FP16 gather independently of the prompt length.
-+    max_prefix_tile = 16_384
++    # Limit the FP16 gather independently of the prompt length. The
++    # environment override is validated here so native runs stay safe.
++    raw_prefix_tile = os.environ.get("VLLM_INKLING_PREFIX_TILE", "").strip()
++    if raw_prefix_tile:
++        try:
++            max_prefix_tile = int(raw_prefix_tile)
++        except ValueError:
++            max_prefix_tile = 0
++        if max_prefix_tile <= 0:
++            raise ValueError("VLLM_INKLING_PREFIX_TILE must be a positive integer")
++    else:
++        max_prefix_tile = 16_384
 +
 +    def gather_kv(table, start, stop, seq_len):
 +        # The relative-bias kernel masks padding after the last real key.
@@ -371,7 +390,7 @@
          for c0 in range(0, q_len, chunk):
              c1 = min(c0 + chunk, q_len)
              k_hi = past + c1
-@@ -534,10 +543,15 @@
+@@ -534,10 +555,15 @@
                      k_lo, far_hi = 0, 0
              qc = q[q_start + c0 : q_start + c1].to(torch.float16)
              o_far = lse_far = None
@@ -391,7 +410,7 @@
              num_keys = (k_hi - k_lo + 7) // 8 * 8
              bias = q.new_empty((1, num_heads, c1 - c0, num_keys), dtype=torch.float16)
              _rel_bias_kernel[(triton.cdiv(c1 - c0, 64), num_heads, triton.cdiv(num_keys, 64))](
-@@ -557,13 +571,9 @@
+@@ -557,13 +583,9 @@
                  BLOCK_M=64,
                  BLOCK_N=64,
              )

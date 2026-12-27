@@ -26,7 +26,9 @@ Patch files and runtime sources are kept separate: only `patches/` contains
 1. Build and install the shared FlashQLA prefill extension.
 2. Apply `patches/shared/*.patch` in filename order.
 3. Install Inkling sources and apply `patches/inkling/*`, then
-   `patches/humming/humming-nvfp4-gemm2.patch`.
+   `patches/humming/humming-nvfp4-gemm2.patch`. The Inkling attention patch
+   reads `VLLM_INKLING_PREFIX_TILE` (positive integer, default `16384`) to
+   bound full-attention prefix prefill tiles.
 4. Build the GGUF plugin with `patches/qwen-flash/gguf/` patches.
 5. Install the Qwen-Flash runtime and apply `patches/qwen-flash/runtime.patch`;
    `install-gguf.sh` applies the remaining GGUF patches from
@@ -50,7 +52,9 @@ Patch files and runtime sources are kept separate: only `patches/` contains
 image and overrides: shared filenames found in `patches/nemo/overrides/` replace
 the corresponding shared patch, and `patches/nemo/overrides/` also supplies the
 Nemo/Inkling override patches. Keep `Dockerfile` and `Dockerfile.nemo` in sync
-when moving or renaming patches.
+when moving or renaming patches. The Nemo override copy of
+`inkling-runtime.patch` keeps the same `VLLM_INKLING_PREFIX_TILE` behavior as
+the Inkling patch.
 
 When adding a patch, preserve the unified-diff content exactly (including
 context whitespace), place it under the matching `patches/` group, and add it

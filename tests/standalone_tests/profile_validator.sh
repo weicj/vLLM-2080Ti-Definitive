@@ -67,6 +67,19 @@ for key in PROFILE_GROUP COMPATIBLE_MODES SERVED_NAME ENABLE_PREFIX_CACHING DISA
   expect_invalid "$case_dir" "$key is not part of the route-profile schema"
 done
 
+case_dir="$TEST_ROOT/inkling-prefix-tile-wrong-family"
+profile=$(write_valid_profile "$case_dir")
+printf 'INKLING_PREFIX_TILE=16384\n' >> "$profile"
+expect_invalid "$case_dir" 'INKLING_PREFIX_TILE requires a positive integer on an Inkling2 profile'
+
+case_dir="$TEST_ROOT/inkling-prefix-tile"
+mkdir -p "$case_dir/inkling-2-mini/inkling2/2x16G/tp2"
+profile="$case_dir/inkling-2-mini/inkling2/2x16G/tp2/dflash2-fp8kv-1x262K-text-image.env"
+cp "$ROOT/profiles/inkling-2-mini/inkling2/2x16G/tp2/dflash2-fp8kv-1x262K-text-image.env" "$profile"
+expect_valid "$case_dir"
+sed -i 's/^INKLING_PREFIX_TILE=.*/INKLING_PREFIX_TILE=0/' "$profile"
+expect_invalid "$case_dir" 'INKLING_PREFIX_TILE requires a positive integer on an Inkling2 profile'
+
 case_dir="$TEST_ROOT/nemochonk-host-kv"
 mkdir -p "$case_dir/nemochonk-nano/mxfp8_mxfp4/4x16G/pp4"
 cp "$ROOT"/profiles/nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env \

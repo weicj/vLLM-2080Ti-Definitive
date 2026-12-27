@@ -509,6 +509,61 @@ SPECULATIVE_METHOD=dflash
 )
 
 (
+  unset INKLING_PREFIX_TILE
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir/inkling
+  mkdir -p "$MODEL_DIR"
+  printf '%s\n' '{"model_type":"inkling2","architectures":["Inkling2ForConditionalGeneration"]}' \
+    > "$MODEL_DIR/config.json"
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  nvidia-smi() { printf 'GPU-test\n'; }
+
+  inkling_profile="$PROFILE_DIR/inkling-2-mini/inkling2/2x16G/tp2/nomtp-fp8kv-1x522K-text-image.env"
+  apply_profile_overrides "$inkling_profile"
+  prepare_runtime_defaults
+  assert_eq 16384 "$RESOLVED_INKLING_PREFIX_TILE" "Inkling profile prefix tile default"
+
+  parse_launcher_args --inkling-prefix-tile 8192
+  apply_profile_overrides "$inkling_profile"
+  prepare_runtime_defaults
+  docker_server_options
+  args=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_INKLING_PREFIX_TILE=8192' <<< "$args"
+  assert_eq 8192 "$RESOLVED_INKLING_PREFIX_TILE" "Inkling prefix tile CLI override"
+
+  LOG_DIR=$model_dir
+  STATE_FILE="$LOG_DIR/inkling.state"
+  save_manager_state
+  unset INKLING_PREFIX_TILE
+  CONFIG_OVERRIDE_SOURCE=()
+  load_manager_state
+  assert_eq 8192 "$INKLING_PREFIX_TILE" "Saved Inkling prefix tile"
+
+  parse_launcher_args --set INKLING_PREFIX_TILE=
+  load_manager_state
+  apply_profile_overrides "$inkling_profile"
+  prepare_runtime_defaults
+  assert_eq 16384 "$RESOLVED_INKLING_PREFIX_TILE" "Inkling prefix tile runtime default"
+
+  INKLING_PREFIX_TILE=0
+  if prepare_runtime_defaults 2>/dev/null; then
+    echo "invalid Inkling prefix tile unexpectedly accepted" >&2
+    exit 1
+  fi
+  INKLING_PREFIX_TILE=1.5
+  if prepare_runtime_defaults 2>/dev/null; then
+    echo "invalid Inkling prefix tile unexpectedly accepted" >&2
+    exit 1
+  fi
+  unset INKLING_PREFIX_TILE
+)
+
+(
   unset VLLM_QWEN4_SM75_GDN_WARPS
   MODEL_FAMILY=qwen4_moe
   QWEN4_SM75_TUNING=1

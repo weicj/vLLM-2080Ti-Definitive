@@ -3229,6 +3229,7 @@ class ConsoleAppTests(unittest.TestCase):
             fields = {spec.key: spec for spec in app.settings_fields()}
             self.assertIn(nemo_staging, fields)
             self.assertNotIn(muse_staging, fields)
+            self.assertNotIn("INKLING_PREFIX_TILE", fields)
             spec = fields[nemo_staging]
             self.assertEqual(app.field_display_value(spec), (app.tr("settings_empty_hint"), "empty"))
             self.assertEqual(app.setting_step_value(spec, 1), "64")
@@ -3267,6 +3268,17 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertNotIn(f"{nemo_staging}=96", args)
             data_map = data.read_env_profile(app.config.save_as_profile("muse-prefill"))
             self.assertEqual(data_map[muse_staging], "64")
+
+            app.config.values.update(MODEL_FAMILY="inkling2", KV_CACHE_DTYPE="fp8")
+            app.select_setting_category(app.settings_categories().index("context"))
+            fields = {spec.key: spec for spec in app.settings_fields()}
+            spec = fields["INKLING_PREFIX_TILE"]
+            self.assertEqual(app.setting_step_value(spec, 1), "16384")
+            app.apply_config_value("INKLING_PREFIX_TILE", "8192")
+            args, _ = app.config.build_launch_command()
+            self.assertIn("INKLING_PREFIX_TILE=8192", args)
+            data_map = data.read_env_profile(app.config.save_as_profile("inkling-prefill"))
+            self.assertEqual(data_map["INKLING_PREFIX_TILE"], "8192")
 
     def test_numeric_steppers_custom_overrides_and_vertical_ranks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

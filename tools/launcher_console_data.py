@@ -2174,6 +2174,7 @@ PROFILE_KEYS: tuple[str, ...] = (
     "NEMO_KV_GPU_MIB",
     "NEMO_FLASHINFER_STAGING_MIB",
     "NEMO_INDEXER_PREFILL_MAX_TOKENS",
+    "INKLING_PREFIX_TILE",
     "NEMO_PARALLEL",
     "NEMO_PP_LAYER_PARTITION",
     "VLLM_KV_CACHE_LAYOUT",
@@ -3242,6 +3243,7 @@ NUMERIC_STEP_LADDERS: dict[str, tuple[int, ...]] = {
     "NEMO_FLASHINFER_STAGING_MIB": _PREFILL_STAGING_MIB_LADDER,
     "MUSE_INT4_FLASHINFER_STAGING_MIB": _PREFILL_STAGING_MIB_LADDER,
     "NEMO_INDEXER_PREFILL_MAX_TOKENS": tuple(2**exp for exp in range(10, 21)),
+    "INKLING_PREFIX_TILE": tuple(2**exp for exp in range(10, 19)),
     "KV_DISK_CPU_BYTES": _DISK_KV_BYTES_LADDER,
     "GGUF_QSA_CPU_GIB": _GGUF_GIB_LADDER,
     "GGUF_QSA_GPU_MIB": _GGUF_MIB_LADDER,
@@ -3266,6 +3268,7 @@ NUMERIC_EMPTY_DEFAULTS: dict[str, str] = {
     "NEMO_FLASHINFER_STAGING_MIB": "32",
     "MUSE_INT4_FLASHINFER_STAGING_MIB": "32",
     "NEMO_INDEXER_PREFILL_MAX_TOKENS": "32768",
+    "INKLING_PREFIX_TILE": "16384",
     "KV_DISK_CPU_BYTES": str(4096 * 1024 * 1024),
     "QWEN4_MOE_TOP_K": "1",
     "SPECULATIVE_TOKENS": "1",
@@ -3496,6 +3499,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("LONG_PREFILL_TOKEN_THRESHOLD", "field_long_prefill", "context", "int"),
     FieldSpec("PREFILL_SCHEDULE_INTERVAL", "field_prefill_interval", "context", "int"),
     FieldSpec("NEMO_INDEXER_PREFILL_MAX_TOKENS", "field_nemo_indexer_prefill_limit", "context", "int"),
+    FieldSpec("INKLING_PREFIX_TILE", "field_inkling_prefix_tile", "context", "int"),
     FieldSpec("KV_CACHE_DTYPE", "field_kv_dtype", "kv", "choice", (
         "auto", "fp16", "float16", "fp8", "nvfp4", "int4", "int8", "int8_per_token_head",
         "quark", "turboquant_4bit_nc", "turboquant_k8v4", "int4_group32_swa_fp16",
@@ -3575,6 +3579,7 @@ MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
     ("QWEN4_", frozenset({"qwen4_moe", "qwen4"})),
     ("MUSE_", frozenset({"muse_glimmer"})),
     ("NEMO_", frozenset({"nemochonk"})),
+    ("INKLING_", frozenset({"inkling2"})),
     ("GGUF_", frozenset({"qwen4", "qwen4_moe", "deepseek_v41"})),
 )
 MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
@@ -3714,6 +3719,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_nemo_flashinfer_staging": "FlashInfer KV staging (MiB)",
         "field_muse_int4_flashinfer_staging": "INT4 FlashInfer KV staging (MiB)",
         "field_nemo_indexer_prefill_limit": "SM75 indexer fast prefill (tokens)",
+        "field_inkling_prefix_tile": "Inkling prefix prefill tile (tokens)",
         "field_spec_method": "Speculative method",
         "field_spec_tokens": "Speculative tokens",
         "field_spec_sample_method": "Draft sampling method",
@@ -3768,6 +3774,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_nemo_flashinfer_staging": "FlashInfer KV 暂存 (MiB)",
         "field_muse_int4_flashinfer_staging": "INT4 FlashInfer KV 暂存 (MiB)",
         "field_nemo_indexer_prefill_limit": "SM75 indexer 快速预填充 (token)",
+        "field_inkling_prefix_tile": "Inkling 前缀预填充分块 (token)",
         "field_spec_method": "投机解码方式",
         "field_spec_tokens": "投机 token 数",
         "field_spec_sample_method": "草稿采样方式",
@@ -4275,6 +4282,8 @@ class LauncherConfig:
             if key == "MUSE_INT4_FLASHINFER_STAGING_MIB" and (
                 family != "muse_glimmer" or self.get("KV_CACHE_DTYPE") != "int4_group32_swa_fp16"
             ):
+                continue
+            if key == "INKLING_PREFIX_TILE" and family != "inkling2":
                 continue
             if value != "":
                 values[key] = value

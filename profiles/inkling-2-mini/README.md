@@ -90,6 +90,18 @@ Tested on v0.3.0 with 4 × T10 TP4, PCIe P2P, fast mode and Prefix Cache disable
 - DSpark/7 and DFlash2/7 runs use high-acceptance `1 2 3 4` continuation and one 480 × 480 image per multimodal request. 4K/128 uses three-round medians. At 32K/512, DSpark/7 uses two rounds and DFlash2/7 uses three. The DSpark/7 1 × 262K multimodal profile passed a separate full-context test; the four-request DFlash2 retest used one PCIe switch, a 1024-token batch limit, and a 256-token prefill threshold. DFlash2/7 had 100% draft acceptance and zero preemptions.
 - Pure AR uses LBNHC and 97% GPU memory utilization; context limits are sized from startup KV capacity with a small margin. 4K/128 and 32K/512 are three-run medians at the listed concurrency with one image per request.
 
+## Prefix prefill tile
+
+The SM75 Inkling runtime tiles full-attention prefix prefill for long prompts
+and merges the partial log-sum-exp results. `INKLING_PREFIX_TILE` sets the
+maximum number of prefix tokens per tile in the route profile; all shipped
+Inkling profiles default to `16384`. Override it from the launcher with
+`--set INKLING_PREFIX_TILE=8192` (or `32768`). The launcher requires a positive
+integer and forwards the resolved value to the container as
+`VLLM_INKLING_PREFIX_TILE`; the runtime also defaults to `16384` when that
+environment variable is unset. Smaller tiles lower the temporary FP16 K/V
+memory per tile at the cost of more attention launches and LSE merges.
+
 ## Launch
 
 Dual-GPU DSpark/7 text-image launch example:

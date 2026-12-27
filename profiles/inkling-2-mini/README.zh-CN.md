@@ -90,6 +90,16 @@ profiles/inkling-2-mini/
 - DSpark/7 和 DFlash2/7 使用高接受率 `1 2 3 4` 续写，每个图文请求含一张 480 × 480 图片。4K/128 取三轮中位数；32K/512 的 DSpark/7 取两轮，DFlash2/7 取三轮。DSpark/7 1 × 262K 图文档另行跑通满上下文；四路 DFlash2 复测使用同一 PCIe switch、批处理上限 1024、prefill 阈值 256。DFlash2/7 草稿接受率 100%，零抢占。
 - 纯 AR 使用 LBNHC 布局和 97% 显存利用率；每路上下文按启动 KV 容量配置并留少量余量。4K/128 和 32K/512 在表中并发下取三轮中位数，每条请求带一张图。
 
+## 前缀预填充分块
+
+SM75 Inkling 运行时会为长提示的全注意力前缀 prefill 分块，并合并各分块的
+log-sum-exp 结果。路线 Profile 中的 `INKLING_PREFIX_TILE` 设置每个分块的最大
+前缀 token 数；所有正式 Inkling Profile 默认 `16384`。可在 Launcher 中通过
+`--set INKLING_PREFIX_TILE=8192`（或 `32768`）覆盖。Launcher 会校验为正整数，
+并以 `VLLM_INKLING_PREFIX_TILE` 将生效值传入容器；未设置该环境变量时，运行时
+同样默认 `16384`。较小的分块可降低单个分块的临时 FP16 K/V 显存占用，但会增加
+attention 启动和 LSE 合并次数。
+
 ## 启动
 
 双卡 DSpark/7 图文启动示例：
