@@ -57,12 +57,16 @@ SM75 compressed-tensors 检查点加载时、Phase 1 权重转换之后且 Hummi
 对称 offset-binary W4（`pack-quantized`），支持逐通道、逐组或逐张量 scale
 以及动态逐 token INT8 激活；不支持的 schema 保持上游 Humming 回退行为。
 
-`VLLM_SM75_WINT8_LINEAR=auto`（默认）启用符合条件的路径，
-`VLLM_SM75_WINT8_LINEAR=off` 强制走上游 Humming 路径；显式
-`--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse
-fractional-Q4 检查点保留原有 `libw4a8.so` 融合 W4A8 快速路径；通用算子也
-通过 Python API 暴露 W4A8。`Dockerfile.nemo` 不包含默认镜像的 Muse/通用
-运行时阶段。
+`VLLM_SM75_WINT8_LINEAR=auto`（默认）仅将符合条件的 W4（`pack-quantized`）
+层升级到通用算子，避免回退现有 W8A8 Humming 路线；W8（`int-quantized`）层
+默认继续走 Humming，只有设置 `VLLM_SM75_WINT8_LINEAR=force` 或显式使用
+`--quantization sm75_wint8` 时才启用通用路径。`VLLM_SM75_WINT8_LINEAR=off`
+会让 Humming 配置强制走上游 Humming 路径；显式 `--quantization sm75_wint8`
+对符合条件的层强制启用通用路径。通用激活量化内核使用逐通道快路径、分块
+预取和直接写码；Muse INT8 TP4 的匹配复测结果记录在
+`docs/muse-glimmer-benchmarks.zh-CN.md`。Muse fractional-Q4 检查点保留原有
+`libw4a8.so` 融合 W4A8 快速路径；通用算子也通过 Python API 暴露 W4A8。
+`Dockerfile.nemo` 不包含默认镜像的 Muse/通用运行时阶段。
 
 `Dockerfile.nemo` 使用自己的基础镜像复用共享和模型补丁：如果
 `patches/nemo/overrides/` 中存在同名共享补丁，则覆盖 `patches/shared/` 中的

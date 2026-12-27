@@ -50,11 +50,15 @@ __device__ __forceinline__ int clamp_quant_code(float ratio) {
 // Muse's W4 recipe divides by the FP16-rounded scale; Humming's FP32 recipe
 // multiplies by the reciprocal. Keep both exact so the generic W8 path matches
 // Humming's dynamic-token quantization codes bit-for-bit.
-__device__ __forceinline__ int quant_code(float v, float scale,
-                                          float inv_scale,
-                                          int round_scale_fp16) {
-    const float ratio =
-        round_scale_fp16 ? rintf(v / scale) : rintf(v * inv_scale);
+template <bool ROUND_FP16>
+__device__ __forceinline__ int quant_code_t(float v, float scale,
+                                            float inv_scale) {
+    float ratio;
+    if constexpr (ROUND_FP16) {
+        ratio = rintf(v / scale);
+    } else {
+        ratio = rintf(v * inv_scale);
+    }
     return clamp_quant_code(ratio);
 }
 
@@ -178,19 +182,20 @@ __global__ void repack_params_kernel(const float* __restrict__ scales,
 // Activation quantization
 // ---------------------------------------------------------------------------
 
-__global__ __launch_bounds__(256) void quantize_kernel(
+template <bool PER_CHANNEL, bool ROUND_FP16>
+__global__ __launch_bounds__(1024) void quantize_kernel(
     const __half* __restrict__ x, int8_t* __restrict__ codes,
     int32_t* __restrict__ sums, float* __restrict__ scales, int m, int k,
     int kpad, int groups, int group_size, int round_scale_fp16) {
+    (void)round_scale_fp16;
     extern __shared__ __align__(16) int smem[];
-    int* s_codes = smem;                 // 8 warps * 64 ints (int8 bytes)
-    int* s_sums = smem + 8 * 64;         // groups ints
+    const int warp_count = blockDim.x >> 5;
+    int* s_sums = smem;  // groups ints
     const int token = blockIdx.x;
     if (token >= m) return;
     const int tid = threadIdx.x;
     const int lane = tid & 31;
     const int warp = tid >> 5;
-    const int warp_count = blockDim.x >> 5;
     const __half* row = x + static_cast<int64_t>(token) * k;
 
     float local_max = 0.0f;
@@ -220,16 +225,20 @@ __global__ __launch_bounds__(256) void quantize_kernel(
         local_max =
             fmaxf(local_max, __shfl_xor_sync(0xffffffffu, local_max, off));
     }
-    __shared__ float warp_max[8];
+    __shared__ float warp_max[32];
     __shared__ float s_scale;
     if (lane == 0) warp_max[warp] = local_max;
-    for (int g = tid; g < groups; g += blockDim.x) s_sums[g] = 0;
+    if constexpr (PER_CHANNEL) {
+        if (tid == 0) s_sums[0] = 0;
+    } else {
+        for (int g = tid; g < groups; g += blockDim.x) s_sums[g] = 0;
+    }
     __syncthreads();
     float amax = warp_max[0];
     for (int i = 1; i < warp_count; ++i) amax = fmaxf(amax, warp_max[i]);
     if (tid == 0) {
         float scale;
-        if (round_scale_fp16) {
+        if constexpr (ROUND_FP16) {
             const float raw_scale =
                 fmaxf(amax / 127.0f, 5.9604644775390625e-8f);  // 2^-24
             scale = __half2float(__float2half_rn(raw_scale));
@@ -248,44 +257,98 @@ __global__ __launch_bounds__(256) void quantize_kernel(
     const int64_t chunk_stride = static_cast<int64_t>(code_mpad) * 64;
     const int total_chunks = kpad >> 6;
     const int group_width =
-        (group_size == 0 || group_size >= 64) ? 32 : 16;
-    for (int c = warp; c < total_chunks; c += warp_count) {
-        int8_t* sbuf = reinterpret_cast<int8_t*>(&s_codes[warp * 64]);
-        const int g_of_pair =
-            (group_size == 0) ? 0 : ((c * 64 + lane * 2) / group_size);
-        int local_sum = 0;
+        PER_CHANNEL ? 32 : ((group_size >= 64) ? 32 : 16);
+    // For per-channel scales or 32/64-element groups every group sum is
+    // produced by a single warp chunk or a warp-local accumulation.  Avoid
+    // per-chunk shared atomics (the hot path for per-channel W8 checkpoints
+    // such as Muse) and only sync/reduce once per warp or write directly.
+    const bool direct_group_write =
+        !PER_CHANNEL && (group_size == 32 || group_size == 64);
+    const bool row_aligned32 =
+        ((reinterpret_cast<uintptr_t>(row) & 3u) == 0u) && ((k & 1) == 0);
+    // Prefetch a batch of chunks per warp: the previous scalar loop exposed
+    // the full global-load latency at every shared-buffer sync point.
+    constexpr int kQuantPrefetch = 8;
+    const int perm0 = act_perm_index(lane * 2);
+    const int perm1 = act_perm_index(lane * 2 + 1);
+    int channel_sum = 0;
+    const int warp_step = warp_count * kQuantPrefetch;
+    for (int c_base = warp; c_base < total_chunks; c_base += warp_step) {
+        uint32_t raw_batch[kQuantPrefetch];
 #pragma unroll
-        for (int j = 0; j < 2; ++j) {
-            const int kl_local = lane * 2 + j;
-            const int kl = c * 64 + kl_local;
-            int code = 0;
-            if (kl < k) {
-                code = quant_code(__half2float(row[kl]), scale, inv_scale,
-                                  round_scale_fp16);
+        for (int b = 0; b < kQuantPrefetch; ++b) {
+            const int c = c_base + b * warp_count;
+            uint32_t raw = 0;
+            if (c < total_chunks) {
+                const int kl0 = c * 64 + lane * 2;
+                if (kl0 < k) {
+                    if (row_aligned32 && kl0 + 1 < k) {
+                        raw = *reinterpret_cast<const uint32_t*>(row + kl0);
+                    } else {
+                        raw = static_cast<uint32_t>(__half_as_ushort(row[kl0]));
+                        if (kl0 + 1 < k) {
+                            raw |= static_cast<uint32_t>(
+                                       __half_as_ushort(row[kl0 + 1]))
+                                   << 16;
+                        }
+                    }
+                }
             }
-            local_sum += code;
-            sbuf[act_perm_index(kl_local)] = static_cast<int8_t>(code);
+            raw_batch[b] = raw;
         }
-        int group_sum = local_sum;
-        for (int off = group_width >> 1; off > 0; off >>= 1) {
-            group_sum += __shfl_down_sync(0xffffffffu, group_sum, off,
-                                          group_width);
+#pragma unroll
+        for (int b = 0; b < kQuantPrefetch; ++b) {
+            const int c = c_base + b * warp_count;
+            if (c >= total_chunks) break;
+            int g_of_pair = 0;
+            if constexpr (!PER_CHANNEL) {
+                g_of_pair = (c * 64 + lane * 2) / group_size;
+            }
+            const int kl0 = c * 64 + lane * 2;
+            const uint32_t raw = raw_batch[b];
+            const float f0 =
+                __half2float(__ushort_as_half(static_cast<unsigned short>(raw)));
+            const float f1 = __half2float(
+                __ushort_as_half(static_cast<unsigned short>(raw >> 16)));
+            const int code0 =
+                (kl0 < k) ? quant_code_t<ROUND_FP16>(f0, scale, inv_scale)
+                          : 0;
+            const int code1 = (kl0 + 1 < k)
+                                  ? quant_code_t<ROUND_FP16>(f1, scale, inv_scale)
+                                  : 0;
+            const int local_sum = code0 + code1;
+            const int64_t out_base = static_cast<int64_t>(c) * chunk_stride +
+                                     static_cast<int64_t>(token) * 64;
+            codes[out_base + perm0] = static_cast<int8_t>(code0);
+            codes[out_base + perm1] = static_cast<int8_t>(code1);
+            int group_sum = local_sum;
+            if constexpr (PER_CHANNEL) {
+#pragma unroll
+                for (int off = 16; off > 0; off >>= 1) {
+                    group_sum += __shfl_down_sync(0xffffffffu, group_sum, off,
+                                                  32);
+                }
+                if (lane == 0) channel_sum += group_sum;
+            } else {
+                for (int off = group_width >> 1; off > 0; off >>= 1) {
+                    group_sum += __shfl_down_sync(0xffffffffu, group_sum, off,
+                                                  group_width);
+                }
+                if ((lane & (group_width - 1)) == 0) {
+                    const int g = g_of_pair;
+                    if (g >= 0 && g < groups) {
+                        if (direct_group_write) {
+                            s_sums[g] = group_sum;
+                        } else {
+                            atomicAdd(&s_sums[g], group_sum);
+                        }
+                    }
+                }
+            }
         }
-        if ((lane & (group_width - 1)) == 0) {
-            int g = g_of_pair;
-            if (g >= groups) g = groups - 1;
-            if (g >= 0) atomicAdd(&s_sums[g], group_sum);
-        }
-        __syncwarp();
-        if (lane < 4) {
-            const uint4 val =
-                *reinterpret_cast<const uint4*>(sbuf + lane * 16);
-            const int64_t off = static_cast<int64_t>(c) * chunk_stride +
-                                static_cast<int64_t>(token) * 64 +
-                                lane * 16;
-            *reinterpret_cast<uint4*>(codes + off) = val;
-        }
-        __syncwarp();
+    }
+    if constexpr (PER_CHANNEL) {
+        if (lane == 0) atomicAdd(&s_sums[0], channel_sum);
     }
     __syncthreads();
     const int sum_stride = (m + 7) & ~7;
@@ -771,11 +834,37 @@ int quantize_activations(const __half* x, int8_t* codes, int32_t* sums,
         return static_cast<int>(cudaErrorInvalidValue);
     }
     if (m == 0) return 0;
-    const size_t smem =
-        static_cast<size_t>(8 * 64 + groups) * sizeof(int);
-    quantize_kernel<<<m, 256, smem, stream>>>(
-        x, codes, sums, scales, m, k, kpad, groups, group_size,
-        round_scale_fp16);
+    const int total_chunks = kpad >> 6;
+    int threads;
+    if (m <= 64) {
+        threads = total_chunks * 32;
+        if (threads < 128) threads = 128;
+        if (threads > 1024) threads = 1024;
+    } else {
+        threads = 512;
+    }
+    const size_t smem = static_cast<size_t>(groups) * sizeof(int);
+    if (group_size == 0) {
+        if (round_scale_fp16) {
+            quantize_kernel<true, true><<<m, threads, smem, stream>>>(
+                x, codes, sums, scales, m, k, kpad, groups, group_size,
+                round_scale_fp16);
+        } else {
+            quantize_kernel<true, false><<<m, threads, smem, stream>>>(
+                x, codes, sums, scales, m, k, kpad, groups, group_size,
+                round_scale_fp16);
+        }
+    } else {
+        if (round_scale_fp16) {
+            quantize_kernel<false, true><<<m, threads, smem, stream>>>(
+                x, codes, sums, scales, m, k, kpad, groups, group_size,
+                round_scale_fp16);
+        } else {
+            quantize_kernel<false, false><<<m, threads, smem, stream>>>(
+                x, codes, sums, scales, m, k, kpad, groups, group_size,
+                round_scale_fp16);
+        }
+    }
     return static_cast<int>(cudaGetLastError());
 }
 

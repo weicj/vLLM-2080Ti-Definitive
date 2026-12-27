@@ -34,16 +34,18 @@ INT4 档同样使用自动 KV 分配。符合条件的 prefill 批次在每卡 `
 
 ### SM75 通用 W8A8/W4A8 后端对比
 
-默认 SM75 镜像还安装与模型无关的 `vllm_sm75_wint8` 算子（`docker/sm75/runtime/w_int8/`）以及 `sm75-wint8.patch` Humming 分发补丁。下列分支对比使用同一份 v0.3.8 `Dockerfile` 构建的两个镜像：未加入新运行时的 `vllm-2080ti:0.3.8-agent-baseline`，以及仅额外加入 `runtime/w_int8/` 和 `patches/humming/sm75-wint8.patch` 的 `vllm-2080ti:0.3.8-agent-w4a8-test`。两者均使用等价的 Launcher 直接启动参数、fast 模式、DFlash2/7、FP16 草稿 KV、解码 CUDA Graph、关闭前缀缓存、`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`，并采用相同的 4K/128（预热加三次中位数）与 32K/512（单次）合成续写口径。每个实测请求均生成预期的 `1 2 3 4` 续写 token；两个镜像均通过图像卡片 OCR/颜色/形状检查与启动 KV 容量检查。
+默认 SM75 镜像还安装与模型无关的 `vllm_sm75_wint8` 算子（`docker/sm75/runtime/w_int8/`）以及 `sm75-wint8.patch` Humming 分发补丁。较早的分支对比在 T10 6–9 上测得通用 W8 路径 4K/128 为 1,236.95 / 143.65 tok/s、32K/512 为 1,438.42 / 147.90，Humming 为 1,262.16 / 149.08 与 1,471.29 / 153.33。后续一次优化为激活量化内核加入逐通道快路径、分块预取和直接写码，但通用 W8 路径仍落后于 Humming，因此默认分发策略改为只自动升级符合条件的 W4（`pack-quantized`）层；W8（`int-quantized`）层默认继续走 Humming，只有设置 `VLLM_SM75_WINT8_LINEAR=force` 或显式 `--quantization sm75_wint8` 时才启用通用路径。
 
-Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 6–9（两个镜像使用同一组四卡），`dflash2-fp8kv-1x262K-text-image.env`：
+下列匹配复测使用同一份 v0.3.8 `Dockerfile` 构建的两个镜像：未加入新运行时的 `vllm-2080ti:0.3.8-agent-baseline`，以及加入运行时和补丁的 `vllm-2080ti:0.3.8-agent-w4a8-test`。两者使用同一组四卡（T10 8、9、12、13），并采用等价的 Launcher 直接启动参数、fast 模式、DFlash2/7、FP16 草稿 KV、解码 CUDA Graph、关闭前缀缓存、`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`，以及相同的 4K/128（预热加三次中位数）与 32K/512（单次）合成续写口径。每个实测请求均生成预期的 `1 2 3 4` 续写 token；两个镜像均通过图像卡片 OCR/颜色/形状检查与启动 KV 容量检查。
+
+Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 8、9、12、13（两个镜像使用同一组四卡），`dflash2-fp8kv-1x262K-text-image.env`：
 
 | 后端 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: |
-| Humming W8A8 基线 | 410,974 | 1,262.16 / 149.08 | 1,471.29 / 153.33 |
-| 通用 `vllm_sm75_wint8`（`VLLM_SM75_WINT8_LINEAR=auto`） | 410,974 | 1,236.95 / 143.65 | 1,438.42 / 147.90 |
+| Humming W8A8 基线（匹配对照） | 410,974 | 1,320.28 / 143.56 | 1,477.88 / 145.34 |
+| 通用 `vllm_sm75_wint8`（强制 W8；`VLLM_SM75_WINT8_LINEAR=force` 或显式配置） | 410,974 | 1,285.13 / 137.91 | 1,435.75 / 140.48 |
 
-在该 TP4 路线上，通用路径的 prefill 比 Humming 基线慢 2.0–2.2%，decode 慢 3.5–3.6%；设置 `VLLM_SM75_WINT8_LINEAR=off` 可恢复上游 Humming，显式 `--quantization sm75_wint8` 可对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
+优化后的强制通用 W8 路径的 prefill 仍比匹配 Humming 慢 2.7–2.9%，decode 慢 3.3–3.9%；因此默认 `auto` 让 W8 继续走 Humming，发布的 Muse INT8 档保持现有 Humming 路线。`VLLM_SM75_WINT8_LINEAR=off` 会让 Humming 配置强制走上游 Humming 路径，显式 `--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
 
 下方历史表格保留当时的 profile 版本和实测结果；已移除的 profile 文件可通过 v0.3.7-post3 标签链接查看。
 

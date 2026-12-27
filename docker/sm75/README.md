@@ -62,11 +62,18 @@ symmetric W8 (`int-quantized`) and symmetric offset-binary W4
 (`pack-quantized`) with channel, group, or tensor scales and dynamic per-token
 INT8 activations. Unsupported schemas fall back to upstream Humming unchanged.
 
-`VLLM_SM75_WINT8_LINEAR=auto` (default) enables the eligible path,
-`VLLM_SM75_WINT8_LINEAR=off` forces the upstream Humming path, and the explicit
-`--quantization sm75_wint8` config forces the generic path for eligible layers.
-Muse fractional-Q4 checkpoints keep their existing `libw4a8.so` fused W4A8
-Muse fast path; the generic operator also exposes W4A8 through its Python API.
+`VLLM_SM75_WINT8_LINEAR=auto` (default) promotes only eligible W4
+(`pack-quantized`) layers so existing W8A8 Humming routes are not regressed;
+W8 (`int-quantized`) layers stay on Humming unless
+`VLLM_SM75_WINT8_LINEAR=force` or the explicit `--quantization sm75_wint8`
+config is used. `VLLM_SM75_WINT8_LINEAR=off` forces the upstream Humming path
+on the Humming config, and the explicit `--quantization sm75_wint8` config
+forces the generic path for eligible layers. The generic
+activation-quantization kernel uses per-channel fast paths, chunk prefetch,
+and direct code stores; matched Muse INT8 TP4 follow-up results are recorded in
+`docs/muse-glimmer-benchmarks.md`. Muse fractional-Q4 checkpoints keep their
+existing `libw4a8.so` fused W4A8 Muse fast path; the generic operator also
+exposes W4A8 through its Python API.
 `Dockerfile.nemo` does not include this default-image Muse/generic runtime
 stage.
 

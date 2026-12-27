@@ -17,8 +17,11 @@ special-case a model:
   Humming's opaque kernel layout), then the raw weight/scale parameters are
   replaced by compact packed buffers.
 * ``VLLM_SM75_WINT8_LINEAR=auto|force|off`` gates automatic Humming dispatch.
-  ``--quantization sm75_wint8`` selects this config explicitly and forces the
-  same path for eligible layers.
+  The default ``auto`` policy promotes eligible W4 (``pack-quantized``) layers
+  to the generic operator and leaves W8 (``int-quantized``) layers on upstream
+  Humming, because the generic W8 large-M GEMM is still behind Humming on the
+  shipped Muse INT8 TP4 route.  ``force`` (or explicit
+  ``--quantization sm75_wint8``) opts W8 layers into the generic path too.
 * Any unsupported schema (BF16/A16, FP8/NVFP4/MXFP4, asymmetric packed W8 zero
   points, groupwise activation scales, 2D block scales, Hadamard, MoE, ...)
   falls back to upstream Humming unchanged.
@@ -212,12 +215,17 @@ def maybe_take_sm75_wint8(
         return None
     if _wint8_ops is None:
         return None
-    if _linear_gate() == "off" and not force:
+    gate = _linear_gate()
+    if gate == "off" and not force:
         return None
     if not _is_sm75_cuda():
         return None
     if not _schemas_supported(quant_config):
         return None
+    if not force and gate == "auto":
+        weight_schema = getattr(quant_config, "weight_schema", None)
+        if _weight_kind(weight_schema) != "w4":
+            return None
     return Sm75Wint8LinearMethod(quant_config)
 
 

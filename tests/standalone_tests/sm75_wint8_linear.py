@@ -194,8 +194,15 @@ def check_dispatch():
     layer = _FakeLinear(256, 128)
     os.environ.pop("VLLM_SM75_WINT8_LINEAR", None)
     cfg = HummingConfig.from_config(full_config)
+    # Default auto keeps existing W8A8 Humming routes unchanged.
     method = cfg.get_quant_method(layer, "model.layers.0.mlp.down_proj")
-    assert isinstance(method, Sm75Wint8LinearMethod)
+    assert type(method) is HummingLinearMethod
+    os.environ["VLLM_SM75_WINT8_LINEAR"] = "force"
+    try:
+        method = cfg.get_quant_method(layer, "model.layers.0.mlp.down_proj")
+        assert isinstance(method, Sm75Wint8LinearMethod)
+    finally:
+        os.environ.pop("VLLM_SM75_WINT8_LINEAR", None)
     os.environ["VLLM_SM75_WINT8_LINEAR"] = "off"
     try:
         method = cfg.get_quant_method(layer, "model.layers.0.mlp.down_proj")
@@ -205,6 +212,49 @@ def check_dispatch():
         )
         assert isinstance(
             Sm75Wint8Config.from_config(full_config).get_quant_method(
+                layer, "model.layers.0.mlp.down_proj"
+            ),
+            Sm75Wint8LinearMethod,
+        )
+    finally:
+        os.environ.pop("VLLM_SM75_WINT8_LINEAR", None)
+
+    # Default auto promotes W4 pack-quantized layers; off and explicit opt-in
+    # routes still behave as before.
+    w4_config = {
+        "quant_method": "compressed-tensors",
+        "format": "pack-quantized",
+        "quantization_status": "compressed",
+        "config_groups": {
+            "group_0": {
+                "targets": ["Linear"],
+                "weights": {
+                    "num_bits": 4,
+                    "type": "int",
+                    "symmetric": True,
+                    "strategy": "channel",
+                    "dynamic": False,
+                },
+                "input_activations": {
+                    "num_bits": 8,
+                    "type": "int",
+                    "symmetric": True,
+                    "strategy": "token",
+                    "dynamic": True,
+                },
+            }
+        },
+        "ignore": ["lm_head"],
+    }
+    w4cfg = HummingConfig.from_config(w4_config)
+    method = w4cfg.get_quant_method(layer, "model.layers.0.mlp.down_proj")
+    assert isinstance(method, Sm75Wint8LinearMethod)
+    os.environ["VLLM_SM75_WINT8_LINEAR"] = "off"
+    try:
+        method = w4cfg.get_quant_method(layer, "model.layers.0.mlp.down_proj")
+        assert type(method) is HummingLinearMethod
+        assert isinstance(
+            Sm75Wint8Config.from_config(w4_config).get_quant_method(
                 layer, "model.layers.0.mlp.down_proj"
             ),
             Sm75Wint8LinearMethod,
