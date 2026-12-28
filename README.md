@@ -111,8 +111,6 @@ and 8.
 5. **Better image recognition:** the per-image limit rises from 512 to 4,096 tokens, increasing the supported image area from about 0.4 MP (about 633×633) to about 3.2 MP (about 1,792×1,792), or about 8× the pixels.
 6. **Lower fixed GPU memory use:** TP2 cuts per-GPU model loading from 12.09 to 10.68 GiB, saving 1.41 GiB (−11.7%).
 
-See [Muse benchmarks](docs/muse-glimmer-benchmarks.md) for details.
-
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
 <details>
@@ -150,8 +148,6 @@ See [Muse benchmarks](docs/muse-glimmer-benchmarks.md) for details.
 3. **More usable context:** with Prefix Cache enabled, the 2 × 180K profile reports 366,625 KV tokens at 608 MiB per GPU.
 4. **Experimental longer context:** the 1 × 368K profile reports 406,309 KV tokens at 640 MiB per GPU.
 5. **Better stability:** fixes host-KV CUDA Graph capture and output variation (#341, #342).
-
-See [NemoChonk profiles](profiles/nemochonk-nano/README.md) for details.
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 

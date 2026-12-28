@@ -107,8 +107,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 5. **图像识别准确度提升：** 单图 token 上限从 512 提升到 4,096，可容纳分辨率从约 633×633 提升到约 1,792×1,792（像素面积约 8 倍）。
 6. **固定显存开销下降：** TP2 下每卡模型加载显存从 12.09 GiB 降到 10.68 GiB，减少 1.41 GiB（−11.7%）。
 
-详见 [Muse 测速](docs/muse-glimmer-benchmarks.zh-CN.md)。
-
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
 <details>
@@ -146,8 +144,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 3. **可用上下文空间提升：** 开启 Prefix Cache 时，2 × 180K 档在每卡 608 MiB 下可容纳 366,625 个 KV tokens。
 4. **实验性超长上下文扩展：** 1 × 368K 档在每卡 640 MiB 下可容纳 406,309 个 KV tokens。
 5. **运行稳定性提升：** 修复 host-KV 的 CUDA Graph 捕获与输出波动问题（#341、#342）。
-
-详见 [NemoChonk Profile](profiles/nemochonk-nano/README.zh-CN.md)。
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
