@@ -57,6 +57,7 @@ and 8.
 4. **Faster decode:** 2 × T10 Muse INT4 32K/512 decode rises from 98 to 183 tok/s (+87%).
 5. **Better image recognition:** the per-image limit rises from 512 to 4,096 tokens, increasing the supported image area from about 0.4 MP (about 633×633) to about 3.2 MP (about 1,792×1,792), or about 8× the pixels.
 6. **Lower fixed GPU memory use:** TP2 cuts per-GPU model loading from 12.09 to 10.68 GiB, saving 1.41 GiB (−11.7%).
+7. **Experimental activation steering:** on 24 AdvBench harmful prompts, the refusal rate drops from 100% (24/24) to 0% (0/24) with the refusal control vector.
 
 <details>
 <summary>Preset configurations</summary>
@@ -120,6 +121,7 @@ For detailed tested model cards and profile details, see [Profiles & methods](pr
 3. **More usable context:** with Prefix Cache enabled, the 2 × 180K profile reports 366,625 KV tokens at 608 MiB per GPU.
 4. **Experimental longer context:** the 1 × 368K profile reports 406,309 KV tokens at 640 MiB per GPU.
 5. **Better stability:** fixes host-KV CUDA Graph capture and output variation (#341, #342).
+6. **Experimental activation steering:** supports per-request refusal control vectors without restarting the engine.
 
 <details>
 <summary>Preset configurations</summary>
@@ -155,6 +157,7 @@ For detailed tested model cards and profile details, see [Profile & methods](pro
 
 1. **More hardware support:** adds 10 community 4 × 2080 Ti TP4 presets and two 2 × 2080 Ti NVFP4-KV presets.
 2. **Experimental DSpine2:** adds a 131,072-token single-stream draft route.
+3. **Experimental activation steering:** on 24 AdvBench harmful prompts, the refusal rate drops from 95.8% (23/24) to 0% (0/24) with the refusal control vector.
 
 <details>
 <summary>Preset configurations</summary>
