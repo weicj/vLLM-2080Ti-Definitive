@@ -150,11 +150,23 @@ def check_mixed_batch_fallback() -> None:
     print("PASS mixed prefill/decode batch falls back")
 
 
+def check_request_limit_fallback() -> None:
+    block_table = torch.zeros((5, 2), dtype=torch.int32)
+    metadata = make_metadata([32] * 5, [16] * 5, block_table)
+    prefill = Int4FlashInferPrefill(
+        torch.device("cpu"), 16, 16, 1, 128, 128**-0.5
+    )
+    assert not prefill.plan(metadata)
+    print("PASS more than four prefills falls back")
+
+
 if __name__ == "__main__":
     check_lse_merge()
     check_mixed_batch_fallback()
+    check_request_limit_fallback()
     if torch.cuda.is_available():
         check_segmented_case([6000], [512])
         check_segmented_case([4097, 1024], [512, 128])
         check_segmented_case([4097, 3000], [256, 512])
+        check_segmented_case([3072, 2560, 2048, 1536], [256, 192, 128, 64])
         print("ALL SEGMENTED PREFILL TESTS PASSED")

@@ -9,10 +9,13 @@ from vllm.v1.attention.ops.int4_group32 import load_int4_group32
 
 
 STAGED_PREFILL_WORKSPACE_BYTES = 64 << 20
+STAGED_PREFILL_MIN_WORKSPACE_BYTES = 256
+MAX_STAGED_PREFILL_REQUESTS = 4
 # Each request needs at most one plan for a causal final chunk, one for a full
 # non-causal prefix chunk and one for a partial non-causal prefix chunk. The
-# builder limits this path to at most two requests, so the pool stays bounded.
-MAX_STAGED_PREFILL_PLANS = 6
+# builder limits this path to MAX_STAGED_PREFILL_REQUESTS requests, so the pool
+# stays bounded.
+MAX_STAGED_PREFILL_PLANS = 3 * MAX_STAGED_PREFILL_REQUESTS
 
 
 def merge_attention_state_(acc_o, acc_lse, part_o, part_lse):
@@ -82,7 +85,9 @@ class Int4FlashInferPrefill:
         if self.max_pages < 1:
             raise ValueError("staging budget is smaller than one FP16 KV page")
         self.workspace = None
+        self.workspace_bytes = 0
         self.wrappers = []
+        self.wrapper_int_bytes = 0
         self.wrapper = None
         self.staged = None
         self.page_ids = None
@@ -95,18 +100,70 @@ class Int4FlashInferPrefill:
         self.acc_o = None
         self.acc_lse = None
 
-    def _get_wrapper(self, slot):
-        if self.workspace is None:
-            self.workspace = torch.empty(
-                STAGED_PREFILL_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device,
-            )
-        while len(self.wrappers) <= slot:
-            from flashinfer import BatchPrefillWithPagedKVCacheWrapper
+    def _new_wrapper(self, float_workspace, int_bytes):
+        from flashinfer import BatchPrefillWithPagedKVCacheWrapper
 
-            self.wrappers.append(
-                BatchPrefillWithPagedKVCacheWrapper(self.workspace, "NHD", backend="fa2")
+        wrapper = BatchPrefillWithPagedKVCacheWrapper(
+            float_workspace, "NHD", backend="fa2",
+        )
+        wrapper.reset_workspace_buffer(
+            float_workspace,
+            torch.empty(
+                max(16, int_bytes), dtype=torch.uint8, device=self.device,
+            ),
+        )
+        return wrapper
+
+    def _get_probe_wrapper(self):
+        if not self.wrappers:
+            dummy = torch.empty(
+                STAGED_PREFILL_MIN_WORKSPACE_BYTES,
+                dtype=torch.uint8,
+                device=self.device,
             )
-        return self.wrappers[slot]
+            self.wrappers.append(self._new_wrapper(dummy, 16))
+        return self.wrappers[0]
+
+    def _workspace_sizes(self, wrapper, qo, indptr, indices, last, causal):
+        try:
+            float_bytes, int_bytes = wrapper.workspace_size(
+                qo, indptr, indices, last,
+                self.num_heads, self.num_kv_heads, self.head_dim, self.page_size,
+                causal=causal, q_data_type=torch.float16,
+                kv_data_type=torch.float16, sm_scale=self.scale,
+            )
+        except (AttributeError, NotImplementedError):
+            # Older FlashInfer builds do not expose a workspace size query.
+            return STAGED_PREFILL_WORKSPACE_BYTES, 8 << 20
+        return (
+            max(STAGED_PREFILL_MIN_WORKSPACE_BYTES, int(float_bytes)),
+            max(16, int(int_bytes)),
+        )
+
+    def _prepare_wrappers(self, count, float_bytes, int_bytes):
+        if self.workspace is None or self.workspace_bytes < float_bytes:
+            self.workspace = torch.empty(
+                float_bytes, dtype=torch.uint8, device=self.device,
+            )
+            self.workspace_bytes = self.workspace.numel()
+            workspace_changed = True
+        else:
+            workspace_changed = False
+        if workspace_changed or int_bytes > self.wrapper_int_bytes:
+            self.wrapper_int_bytes = max(self.wrapper_int_bytes, int_bytes)
+            for wrapper in self.wrappers:
+                wrapper.reset_workspace_buffer(
+                    self.workspace,
+                    torch.empty(
+                        self.wrapper_int_bytes,
+                        dtype=torch.uint8,
+                        device=self.device,
+                    ),
+                )
+        while len(self.wrappers) < count:
+            self.wrappers.append(
+                self._new_wrapper(self.workspace, self.wrapper_int_bytes)
+            )
 
     def _ensure_staged(self, pages):
         if self.staged is None or self.staged.shape[1] < pages:
@@ -140,7 +197,11 @@ class Int4FlashInferPrefill:
         if lengths is None or metadata.is_prefilling is None:
             return False
         count = metadata.num_reqs
-        if count == 0 or count > 2 or not bool(metadata.is_prefilling[:count].all()):
+        if (
+            count == 0
+            or count > MAX_STAGED_PREFILL_REQUESTS
+            or not bool(metadata.is_prefilling[:count].all())
+        ):
             return False
         if qo.shape[0] < count + 1:
             return False
@@ -167,10 +228,17 @@ class Int4FlashInferPrefill:
             self.segmented = False
             self.request_segments = []
             self._ensure_staged(total_pages)
-            wrapper = self._get_wrapper(0)
+            indices = torch.arange(
+                total_pages, dtype=torch.int32, device=self.device,
+            )
+            float_bytes, int_bytes = self._workspace_sizes(
+                self._get_probe_wrapper(), qo, indptr, indices, last, True,
+            )
+            self._prepare_wrappers(1, float_bytes, int_bytes)
+            wrapper = self.wrappers[0]
             wrapper.plan(
                 qo, indptr,
-                torch.arange(total_pages, dtype=torch.int32, device=self.device),
+                indices,
                 last, self.num_heads, self.num_kv_heads, self.head_dim, page_size,
                 causal=True, q_data_type=torch.float16, kv_data_type=torch.float16,
                 sm_scale=self.scale,
@@ -242,8 +310,24 @@ class Int4FlashInferPrefill:
         self._ensure_staged(max_segment_pages)
         self._ensure_merge_buffers(max_q)
 
+        max_float_bytes = 0
+        max_int_bytes = 0
+        probe = self._get_probe_wrapper()
+        for q_len, page_count, last_len, causal in plan_specs:
+            float_bytes, int_bytes = self._workspace_sizes(
+                probe,
+                torch.tensor([0, q_len], dtype=torch.int32),
+                torch.tensor([0, page_count], dtype=torch.int32),
+                torch.arange(page_count, dtype=torch.int32, device=self.device),
+                torch.tensor([last_len], dtype=torch.int32),
+                causal,
+            )
+            max_float_bytes = max(max_float_bytes, float_bytes)
+            max_int_bytes = max(max_int_bytes, int_bytes)
+        self._prepare_wrappers(len(plan_specs), max_float_bytes, max_int_bytes)
+
         for slot, (q_len, page_count, last_len, causal) in enumerate(plan_specs):
-            wrapper = self._get_wrapper(slot)
+            wrapper = self.wrappers[slot]
             wrapper.plan(
                 torch.tensor([0, q_len], dtype=torch.int32),
                 torch.tensor([0, page_count], dtype=torch.int32),

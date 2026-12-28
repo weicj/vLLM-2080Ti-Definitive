@@ -754,7 +754,7 @@ done
   assert_eq 262144 "$MAX_MODEL_LEN" "Muse INT4 four-stream context"
   assert_eq 4 "$MAX_NUM_SEQS" "Muse INT4 four-stream concurrency"
   assert_eq 0.89 "$GPU_UTIL" "Muse INT4 four-stream GPU utilization"
-  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 four-stream staging budget"
+  assert_eq 16 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 four-stream staging budget"
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
