@@ -70,6 +70,7 @@ and 8.
 | 2 × T10 | TP2 | INT4 group32 | **2 × 650K** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
 | 2 × T10 | TP2 | INT4 group32 | **4 × 262K** | 4 | 2,438 / 180 | 2,441 / 182 | 469 |
 | 2 × T10 | TP2 | FP8 | **2 × 262K** | 2 | 2,297 / 198 | 2,418 / 199 | 349 |
+| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | 3,600 / 258 | 3,122 / 262 | 517 |
 
 #### NVFP4
 
@@ -108,6 +109,8 @@ and 8.
 · **Speculative decoding** · Every row uses DFlash2 (n=7) with FP16 draft KV. Real-task decode depends on draft acceptance.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario. 4K/128 is the median of three sequential runs; 32K/512 is one run; both are single-stream. Tests disable prefix caching. The final column reports N-way concurrent decode for 128 input / 8,096 output per request at profile concurrency.
+
+The 2 × 2080Ti 22G 3 × 1M row was reported with a 2,048-token batch, `GPU_UTIL=0.92` and prefix caching enabled with unique benchmark prefixes (3,105,272 startup KV tokens).
 
 For detailed tested model cards and profile details, see [Profiles & methods](profiles/muse15-30b/README.md).
 

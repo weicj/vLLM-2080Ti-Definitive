@@ -11,7 +11,9 @@
 ```text
 profiles/muse15-30b/
 ├── int4_w4a8/
-│   └── 2x16G/
+│   ├── 2x16G/
+│   │   └── tp2/
+│   └── 2x22G/
 │       └── tp2/
 ├── nvfp4_w4a16/
 │   ├── 2x16G/
@@ -49,6 +51,16 @@ W4A8 语言投影配合按 token 动态量化的 INT8 激活，全局层使用 I
 开启前缀缓存并启用可选的 SWA 下一轮保留（全局 launcher 设置 `--prefix-cache-retention-interval 17920 --prefix-cache-next-turn-retention 1`）时，1x1M 路线在 2xT10 贪心多轮实测中第 2 轮复用 7,094 个提示中的 7,040 个 token，第 3 轮复用 7,137–7,138 个中的 7,104 个，未缓存第 2 轮 token 从 246 降至 54；见[启动指南](../../docs/non-interactive-launch.zh-CN.md#swa-下一轮前缀保留)。该选项默认关闭。
 
 DFlash 路线还支持可选的 `VLLM_DFLASH_PREP_SEQ_LENS` 开关（默认 `0` 关闭；`1` 复用精确预取的 `seq_lens`，`2` 每次复用都校验）。在 2 × T10 INT4 路线的固定 token A/B 中，模式 1 在 12 个一致性用例里与 baseline token ID 完全一致，4K/128 与 32K/512 decode 分别提升 20.5% 和 25.1%，prefill 无回退；可通过 `--set VLLM_DFLASH_PREP_SEQ_LENS=1` 启用。测试方法、缓存 prompt 行为及被拒绝的 3D attention 变体见 [DFlash 精确 seq_lens 预取](../../docs/muse-glimmer-benchmarks.zh-CN.md#dflash-prep-seq-lens)。
+
+### 2x22G
+
+在 2x2080Ti 22 GiB 上测试（3 × 1M 档报告）。
+
+| Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,105,272 | 3,599.73 / 258.30 | 3,121.66 / 261.99 | 516.57 |
+
+2 × 2080 Ti 22 GiB 三路档使用 `MAX_BATCHED_TOKENS=2048` 与 `GPU_UTIL=0.92`；报告的启动 KV 池为 3,105,272 token（3.11× 1,000,000），可通过 3 × 1,000,000 并发准入检查。参考数据在开启前缀缓存且 benchmark 使用唯一前缀的条件下测得：4K/128 与 32K/512 为单路 prefill / decode tok/s，最后一列为 3 路 128/8096 共享解码区间合计 decode tok/s。图像冒烟通过。该配置依据这份 2 × 2080 Ti 22 GiB 报告加入；报告未包含满上下文 3 × 1M 压力检查。
 
 ## nvfp4_w4a16
 
@@ -119,7 +131,7 @@ Firworks W8A16 权重和 Meta BF16 DFlash2 草稿，支持 TP2 × PP2 与 TP4、
 
 - v0.3.8 的 NVFP4、FP8 KV、INT4 和 INT8 路线均为多模态（`MESSAGE_TYPE=text+image`）；NVFP4、FP8 KV、INT4 与 INT8 全部使用自动 KV 分配（已移除 `KV_CACHE_MIB`）：INT8 TP2 × PP2 使用 `GPU_UTIL=0.91`，TP4 使用 `GPU_UTIL=0.93`（948,782 token，3.62× 262,144）。图像使用检查点默认 token 处理（`processor_config.json` 中 `max_image_tokens` 为 4096；v0.3.8 移除此前 profile 的 512 token 覆盖以保留细节）。INT4 FP8 KV 2 × 262K 档通过 1280×960 图像卡片检查，产生 1,532 个图像 token（OCR/颜色/形状完全正确），启动 KV 容量保持 873,434 token。模型原生上下文为 1,048,576 token（`max_position_embeddings`）。
 - 在显存紧张的 16 GiB `SKIP_MM_PROFILING=1` 路线上，如果发送超高分辨率或多图 prompt 时视觉激活接近 OOM，可通过 Launcher Console（`Max image tokens per image`）或 `--set MM_PROCESSOR_KWARGS='{"images_kwargs":{"max_image_tokens":512}}'` 重新设置每图上限；v0.3.8 默认不设上限。
-- 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线拒绝磁盘 KV 缓存（`KV_DISK_CACHE_DIR`），因为 OffloadingConnector 的 `kv_both` 角色会膨胀多模态编码器预算并导致启动 OOM。见 [#324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)。
+- Muse-Glimmer 图文路线支持磁盘 KV 缓存（`KV_DISK_CACHE_DIR`）。v0.3.8 镜像将引擎内的 `OffloadingConnector` 排除在 vLLM 的分离式 KV consumer 判定之外，使多模态编码器预算保持 4,096 token，而不是被抬高到导致启动 OOM 的 76,800（[#324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)）。Launcher 默认使用 `auto` 前缀范围（`KV_DISK_CACHE_SCOPE=auto`，30 个请求窗口，75% 回退比例，512 token 最小共享前缀），并可在 Console 的 System → paths 目录选择器指定缓存目录；见 [SSD 前缀缓存](../../docs/non-interactive-launch.zh-CN.md#实验性-ssd-前缀缓存)。
 - Muse 视觉 MLP 在 TP rank 间做张量并行分片：2 × T10 上每卡模型加载从 12.09 GiB 降到 10.68 GiB，自动 KV 容量高于 3.2 GiB；4 × T10 FP8 TP4 1 × 1M 每卡加载 10.58 GiB（原 12.68 GiB），配合 `SKIP_MM_PROFILING=1` 与 `GPU_UTIL=0.92` 可在视觉塔启用时准入 1M token。
 - v0.3.8 数据使用最终 `vllm-2080ti:0.3.8-vllm0.34.0` 镜像，在 Superserver 的 Tesla T10 上以 Launcher fast 模式、关闭前缀缓存、合成续写运行：三次顺序 4K/128（取中位数）、一次 32K/512，以及按 Profile 并发数执行一次满并发 128/8096。INT8 行使用由仓库 Dockerfile 构建的 v0.3.8 镜像，已包含 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`。4K/128 与 32K/512 为单路结果，最后一列为 N 路并发解码。所有行除特别说明外使用 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。2 × T10 单路 Profile 设置 `MAX_BATCHED_TOKENS=1024`，多路 Profile 为 512；4 × T10 Profile 为 1024，TP4 NVFP4 Profile 为 2048。启动 KV 容量来自引擎分配和并发准入检查。[测试方法与历史数据](../../docs/muse-glimmer-benchmarks.zh-CN.md)
 

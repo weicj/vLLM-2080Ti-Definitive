@@ -183,14 +183,36 @@ cache data while the service is stopped. `KV_DISK_CPU_BYTES` limits only host
 RAM staging. The launcher fixes `PYTHONHASHSEED=0` when disk caching is enabled
 and rejects another value, so block hashes stay stable across restarts.
 
-Disk KV caching is unavailable for Muse-Glimmer text and image routes on
-vLLM 0.34.0. The OffloadingConnector `kv_role: kv_both` role makes vLLM treat
-the disabled (`limit=0`) video modality as an embedding-only modality and
-inflates the encoder budget from 4,096 to 76,800 tokens, causing startup encoder
-profiling to run out of memory. The launcher rejects this combination; disable
-disk KV or use a text-only route until upstream vLLM fixes it.
-See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)
-and [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
+### Prefix scope policy
+
+The disk tier keys every chunk by its content-addressed block-hash chain, so a
+reused prompt prefix is already shareable regardless of the tail. The scope
+policy controls how much of each prompt is persisted and looked up:
+
+| Setting | Meaning |
+| --- | --- |
+| `KV_DISK_CACHE_SCOPE=auto` (default) | Compare each prompt with the last `auto:<window>` admitted prompts (default window `30`) and use their longest common token prefix. If the shared prefix is shorter than `KV_DISK_CACHE_MIN_TOKENS` (default `512`), fall back to `KV_DISK_CACHE_RATIO` of the prompt. |
+| `auto:<window>` | Same automatic policy with a custom recent-request window, from 1 to 64. |
+| `full` (or `all`) | Cache the full prompt prefix (vLLM's upstream behavior). |
+| `fixed:<tokens>` or plain `<tokens>` | Cache only the first N prompt tokens. |
+| `ratio:<fraction>` or `ratio:<percent>` | Cache the first fraction of the prompt; `KV_DISK_CACHE_RATIO` is the default fraction (`75` means `0.75`). |
+
+Selected prefixes are aligned down to the connector's block boundary, so small
+changes in the configured limit cannot break chunk keys. The policy is designed
+for agent workloads where every request shares a stable system prompt and
+changes only the trailing context: the first request warms the cache (using the
+ratio fallback), and later requests narrow persistence and lookup to the shared
+system-prefix boundary. Set `KV_DISK_CACHE_SCOPE=full` to cache the complete
+prompt, or use a fixed token count when the shared prefix length is known.
+
+The launcher console exposes the directory at **System → paths → Disk KV cache
+directory** and the three scope fields under **Settings → Cache**. They are persisted
+in launcher state and can also be passed with `--set`. Muse-Glimmer text+image
+routes are supported: the runtime image excludes the in-engine
+`OffloadingConnector` from vLLM's disaggregated KV-consumer check, so the
+multimodal encoder budget stays at 4,096 tokens instead of the inflated 76,800
+that caused startup OOM ([issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324),
+[vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)).
 
 ```bash
 ./launcher.sh \
@@ -198,6 +220,9 @@ and [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)
   --gpu-devices 0,1,2,3 --tp-size 4 \
   --set KV_DISK_CACHE_DIR=/path/to/ssd-cache \
   --set KV_DISK_CPU_BYTES=4294967296 \
+  --set KV_DISK_CACHE_SCOPE=auto \
+  --set KV_DISK_CACHE_RATIO=75 \
+  --set KV_DISK_CACHE_MIN_TOKENS=512 \
   --print-config
 ```
 
@@ -207,3 +232,8 @@ for `vllm:kv_offload_tiering_active_cascade_jobs` to return to zero. Compare
 `vllm:external_prefix_cache_hits_total` and the filesystem tier's
 `vllm:kv_offload_tiering_chunk_hits_total` and
 `vllm:kv_offload_tiering_read_bytes_total` after restarting.
+
+Validated on the Superserver 2 × T10 host with the default `auto` scope after a
+service restart: Muse-Glimmer-1.5-30B-INT4 reused 2,944 and 2,368 prompt tokens
+(677/677 filesystem chunk hits), and Qwen4-35B-A3B-W4A16 reused 2,304 prompt
+tokens on both probe requests (6/6 filesystem chunk hits).

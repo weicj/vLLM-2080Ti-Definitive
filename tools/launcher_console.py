@@ -62,6 +62,7 @@ SYSTEM_PATH_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
     data.FieldSpec("__sys_log_dir__", "sys_path_log_dir", "system", "dir"),
     data.FieldSpec("__sys_state_file__", "sys_path_state_file", "system", "info"),
     data.FieldSpec("__sys_jit_cache_dir__", "sys_path_jit_cache", "system", "dir"),
+    data.FieldSpec("__sys_kv_disk_cache_dir__", "sys_path_kv_disk_cache", "system", "dir"),
     data.FieldSpec("__sys_jit_meta_file__", "sys_path_jit_meta", "system", "info"),
     data.FieldSpec("__sys_ui_state__", "sys_path_ui_state", "system", "info"),
     data.FieldSpec("__sys_instance_file__", "sys_path_instance_file", "system", "info"),
@@ -1586,6 +1587,8 @@ class ConsoleApp(RenderMixin):
             self.apply_log_directory(resolved)
         elif key == "__sys_jit_cache_dir__":
             self.apply_jit_cache_directory(resolved)
+        elif key == "__sys_kv_disk_cache_dir__":
+            self.apply_config_value("KV_DISK_CACHE_DIR", resolved, explicit=True)
         else:
             self.apply_config_value(key, resolved, explicit=True)
         try:
@@ -2388,6 +2391,8 @@ class ConsoleApp(RenderMixin):
             return str(self.base_state_file)
         if key == "__sys_jit_cache_dir__":
             return str(self.jit_cache.override_dir or (self.root / ".cache"))
+        if key == "__sys_kv_disk_cache_dir__":
+            return self.config.get("KV_DISK_CACHE_DIR", "").strip() or self.tr("system_path_disabled")
         if key == "__sys_jit_meta_file__":
             return str(self.jit_cache.meta_file)
         if key == "__sys_ui_state__":
@@ -2456,6 +2461,8 @@ class ConsoleApp(RenderMixin):
             return str(self.base_log_dir)
         if key == "__sys_jit_cache_dir__":
             return str(self.jit_cache.override_dir or (self.root / ".cache"))
+        if key == "__sys_kv_disk_cache_dir__":
+            return self.config.get("KV_DISK_CACHE_DIR", "").strip()
         if key == "PROFILE_DIR":
             return self.config.get("PROFILE_DIR", "") or str(self.config.profile_dir or self.profile_dir)
         if key == "TEMPLATE_DIR":
@@ -6070,7 +6077,7 @@ class ConsoleApp(RenderMixin):
         if manager is None:
             return None
         try:
-            return manager.snapshot()
+            return manager.snapshot(lang=self.lang)
         except Exception:  # noqa: BLE001 - keep UI alive
             return None
 
@@ -6342,7 +6349,7 @@ class ConsoleApp(RenderMixin):
         if not snap:
             self.toast(self.tr("benchmark_progress_idle"), "warn")
             return None
-        report = data.build_benchmark_report(snap)
+        report = data.build_benchmark_report(snap, lang=self.lang)
         target = path or (
             self.log_dir
             / f"benchmark-report-{time.strftime('%Y%m%d-%H%M%S', time.localtime())}.md"
@@ -6385,11 +6392,17 @@ class ConsoleApp(RenderMixin):
         ):
             self.toast(self.tr("benchmark_progress_idle"), "warn")
             return
-        def save_callback(snapshot_value: dict[str, Any] = snap) -> None:
-            self.save_benchmark_report(snapshot_value)
+        def save_callback() -> None:
+            current = self.benchmark_snapshot()
+            self.save_benchmark_report(current or snap)
         self.modal = {
             "kind": "benchmark_results",
             "snapshot": snap,
+            "benchmark_live": self.benchmark_manager is not None,
+            "button_i18n": [
+                "benchmark_report_save",
+                "benchmark_report_close",
+            ],
             "selected": 0,
             "buttons": [
                 (self.tr("benchmark_report_save"), save_callback),

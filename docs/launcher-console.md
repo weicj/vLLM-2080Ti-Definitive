@@ -150,8 +150,9 @@ A read-only checkpoint browser replacing long path typing.
 - Selecting a target updates `MODEL_DIR`, `SERVED_NAME`, `MODEL_FAMILY` and
   `QUANTIZATION`, then auto-applies the best matching route profile when
   Auto-apply matching profile is enabled.
-- Directory settings such as **Disk KV cache directory** (Settings → Cache) and
-  the **Profile**, **Template**, **Log** and **JIT cache** directories
+- Directory settings such as **Disk KV cache directory** (System → Runtime &
+  paths, also editable under Settings → Cache) and the **Profile**,
+  **Template**, **Log** and **JIT cache** directories
   (System → Runtime & paths) open the directory browser
   (`Select directory — <field>`): `Enter` opens the highlighted folder, `U` or
   `Use this folder` chooses the current folder, `M` opens the manual path
@@ -242,8 +243,10 @@ right pane already names the selected model family):
   prefix caching (a single canonical `ENABLE_PREFIX_CACHING` toggle; legacy
   `DISABLE_PREFIX_CACHING` state is migrated instead of shown as a conflicting
   second switch), hybrid KV manager toggle, Mamba cache mode, disk KV cache
-  directory (opens the directory browser), CPU staging bytes, and the
-  FlashInfer full-context KV staging budget in MiB for NemoChonk and Muse INT4 KV.
+  directory (opens the directory browser), CPU staging bytes, disk prefix scope
+  (`auto`/`full`/`fixed:N`/`ratio:R`), auto fallback ratio and minimum shared
+  tokens, and the FlashInfer full-context KV staging budget in MiB for
+  NemoChonk and Muse INT4 KV.
 - **Speculative**: speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`),
   tokens, draft path (opens the draft model browser), draft sampling method,
   attention backend/KV precision, draft TP size, local argmax reduction and
@@ -331,6 +334,9 @@ buttons. Start a service first; without an active endpoint the page explains
 how to start one from Home. Measurements run in a background thread, so
 switching pages does not stop the run, and each finished test is logged
 immediately in the Progress & results card.
+Progress logs, row labels, notes, the results modal and the saved report are
+localized at render time from the active UI language, so switching languages
+while a run or results modal is open updates the benchmark data immediately.
 
 1. **Standard single-session repeat** (`/v1/completions`, repeated
    `1 2 3 4` sequence with unique prefixes): 4K/128 runs one warm-up plus three
@@ -435,8 +441,9 @@ Environment and maintenance tasks live in their own **System** workspace
 It has seven panels with the same category-focus navigation as Settings:
 
 - **Runtime & paths**: console/launcher runtime paths and tool directories.
-  - **Profile directory**, **Template directory**, **Log directory** and **JIT
-    cache directory** are editable: `Enter` opens the directory browser (`U`
+  - **Profile directory**, **Template directory**, **Log directory**,
+    **Disk KV cache directory** and **JIT cache directory** are editable:
+    `Enter` opens the directory browser (`U`
     chooses the current folder, `M` opens the manual path dialog and can create
     missing folders). Changes are saved under `paths` in the console UI state
     and restored on the next launch.
@@ -533,6 +540,9 @@ fallback used by the standalone monitor) and adds mouse interaction:
   inner width of the card, so the chart adapts when the terminal is resized
   instead of staying right-aligned in a fixed-width block; narrow layouts fall
   back to a compact sparkline when space is insufficient.
+  Live prefill speed prefers `vllm:prefill_computed_tokens`, updated on every
+  engine step, so long prompts show speed before the first token; older
+  runtimes fall back to `vllm:prompt_tokens`.
 - **Slots & cache**: expanded per-slot rows (`S1`, `S2`, …) with context tokens
   and a progress bar (`context / MAX_MODEL_LEN`), prefixed prefill/decode
   speeds, each slot's share of the engine KV-cache pool, and prefix reuse from

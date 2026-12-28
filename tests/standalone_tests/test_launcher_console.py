@@ -897,8 +897,17 @@ class ConsoleDataTests(unittest.TestCase):
             args_disk, _ = config2.build_launch_command()
             self.assertIn("KV_DISK_CACHE_DIR=/tmp/kv-cache", args_disk)
             self.assertIn(f"KV_DISK_CPU_BYTES={data.DEFAULT_KV_DISK_CPU_BYTES}", args_disk)
+            self.assertIn(f"KV_DISK_CACHE_SCOPE={data.DEFAULT_KV_DISK_SCOPE}", args_disk)
+            self.assertIn(f"KV_DISK_CACHE_RATIO={data.DEFAULT_KV_DISK_RATIO}", args_disk)
+            self.assertIn(
+                f"KV_DISK_CACHE_MIN_TOKENS={data.DEFAULT_KV_DISK_MIN_TOKENS}",
+                args_disk,
+            )
             config2.set("KV_DISK_CACHE_DIR", "")
             self.assertEqual(config2.get("KV_DISK_CPU_BYTES", ""), "")
+            self.assertEqual(config2.get("KV_DISK_CACHE_SCOPE", ""), "")
+            self.assertEqual(config2.get("KV_DISK_CACHE_RATIO", ""), "")
+            self.assertEqual(config2.get("KV_DISK_CACHE_MIN_TOKENS", ""), "")
             self.assertEqual(env["LOG_DIR"], str(log_dir))
             self.assertEqual(env["PROFILE_DIR"], str(pdir))
             self.assertNotIn("MODEL_DIR", env)
@@ -1870,6 +1879,28 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertLess(
                     report.index("Code"), report.index("Scientific computing")
                 )
+                zh_snapshot = runner.snapshot(lang="zh")
+                zh_rows = {row["key"]: row for row in zh_snapshot["rows"]}
+                self.assertEqual(zh_snapshot["lang"], "zh")
+                self.assertEqual(zh_rows["std_4k"]["label"], "4K/128 连续复读")
+                self.assertIn("三轮中位数", zh_rows["std_4k"]["note"])
+                self.assertIn("提前结束于 96/16384 tokens", zh_rows["real_code"]["note"])
+                self.assertTrue(
+                    any("4K/128 预热" in line for line in zh_snapshot["logs"])
+                )
+                zh_long = zh_snapshot["long"]
+                self.assertIn("满上下文输入 32512 tokens", zh_long[1]["note"])
+                zh_report = data.build_benchmark_report(zh_snapshot)
+                self.assertIn("总体性能测试报告", zh_report)
+                self.assertIn("4K/128 连续复读", zh_report)
+                self.assertIn("三轮中位数", zh_report)
+                # The original language snapshot remains independent.
+                en_again = runner.snapshot()
+                self.assertEqual(en_again["lang"], "en")
+                self.assertEqual(
+                    en_again["rows"][0]["label"], "4K/128 repeat"
+                )
+                self.assertIn("3-run median", en_again["rows"][0]["note"])
         finally:
             server.stop()
 
@@ -3874,11 +3905,15 @@ class ConsoleAppTests(unittest.TestCase):
                 slot.ttft = None
                 slot.chunks = 0
                 slot.decode_rate = 0.0
+                slot.prefill_rate = None
+                view.prefill = 420.0
                 app.refresh_views_snapshot()
                 live = app.active_route().live_requests
                 self.assertEqual(live[0]["finish"], "prefill")
+                self.assertAlmostEqual(live[0]["prefill_tok_s"], 420.0)
                 text = "\n".join(app.snapshot_lines(160, 40, "none"))
                 self.assertIn("Prefill", text)
+                view.prefill = 0.0
 
                 # Requests not sent by console chat are inferred from the
                 # running gauge and updated throughput, then disappear when
@@ -5632,6 +5667,7 @@ class ConsoleAppTests(unittest.TestCase):
                     "__sys_log_dir__",
                     "__sys_state_file__",
                     "__sys_jit_cache_dir__",
+                    "__sys_kv_disk_cache_dir__",
                     "__sys_jit_meta_file__",
                     "__sys_ui_state__",
                     "__sys_instance_file__",
@@ -5738,7 +5774,13 @@ class ConsoleAppTests(unittest.TestCase):
             fields = app.system_fields()
             keys = [spec.key for spec in fields]
             by_key = {spec.key: idx for idx, spec in enumerate(fields)}
-            for key in ("PROFILE_DIR", "TEMPLATE_DIR", "__sys_log_dir__", "__sys_jit_cache_dir__"):
+            for key in (
+                "PROFILE_DIR",
+                "TEMPLATE_DIR",
+                "__sys_log_dir__",
+                "__sys_jit_cache_dir__",
+                "__sys_kv_disk_cache_dir__",
+            ):
                 self.assertEqual(fields[by_key[key]].kind, "dir")
             for key in ("__sys_runtime_root__", "__sys_tools_dir__", "__sys_state_file__", "__sys_jit_meta_file__", "__sys_ui_state__", "__sys_instance_file__"):
                 self.assertEqual(fields[by_key[key]].kind, "info")
@@ -5800,6 +5842,41 @@ class ConsoleAppTests(unittest.TestCase):
             (bundle / "kernel.bin").write_bytes(b"x" * 10)
             entries = app._refresh_cache_entries(force=True)
             self.assertEqual([entry.path for entry in entries], [bundle])
+
+            # Disk KV cache directory is managed from System → Paths too.
+            new_kv_cache = tmp_path / "external-disk" / "kv-disk-cache"
+            new_kv_cache.mkdir(parents=True)
+            app.handle_action(("system_field", by_key["__sys_kv_disk_cache_dir__"]))
+            self.assertEqual(app.page, "models")
+            self.assertEqual(app.models_mode, "dir:__sys_kv_disk_cache_dir__")
+            app.handle_text("m")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text(str(new_kv_cache))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.page, "system")
+            self.assertEqual(
+                app.config.get("KV_DISK_CACHE_DIR"), str(new_kv_cache.resolve())
+            )
+            self.assertEqual(
+                app.config.get("KV_DISK_CPU_BYTES"), data.DEFAULT_KV_DISK_CPU_BYTES
+            )
+            self.assertEqual(
+                app.config.get("KV_DISK_CACHE_SCOPE"), data.DEFAULT_KV_DISK_SCOPE
+            )
+            self.assertEqual(
+                app.config.get("KV_DISK_CACHE_RATIO"), data.DEFAULT_KV_DISK_RATIO
+            )
+            self.assertEqual(
+                app.config.get("KV_DISK_CACHE_MIN_TOKENS"),
+                data.DEFAULT_KV_DISK_MIN_TOKENS,
+            )
+            launch_args, _env = app.config.build_launch_command()
+            self.assertIn(
+                f"KV_DISK_CACHE_DIR={new_kv_cache.resolve()}", launch_args
+            )
+            self.assertIn(
+                f"KV_DISK_CACHE_SCOPE={data.DEFAULT_KV_DISK_SCOPE}", launch_args
+            )
 
             # Profile and template directories persist as console overrides.
             new_profiles = tmp_path / "external-disk" / "profiles"
@@ -6191,7 +6268,14 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("长文稳定性柱状图", zh_chart_text)
                 self.assertIn("prefill 峰值", zh_chart_text)
                 self.assertIn("decode 峰值", zh_chart_text)
+                self.assertIn("4K/128 连续复读", zh_chart_text)
+                self.assertIn("生成文本报告", zh_chart_text)
+                self.assertNotIn("4K/128 repeat", zh_chart_text)
                 app.lang = "en"
+                en_chart_again = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("4K/128 repeat", en_chart_again)
+                self.assertIn("Save text report", en_chart_again)
+                self.assertNotIn("4K/128 连续复读", en_chart_again)
                 self.assertLess(
                     chart_text.index("Code"),
                     chart_text.index("Scientific computing"),
