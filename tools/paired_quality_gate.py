@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Paired deterministic quality and timing gate for two vLLM endpoints.
+
+The gate sends the same greedy requests to a baseline and a candidate server,
+checks each task against an expected answer/pattern, and reports paired
+prefill/decode timings from streaming responses. It is intended for validating
+SM75 quantization and kernel changes where a single numeric unit test can miss
+answer flips on real tasks.
+
+Example:
+    python3 tools/paired_quality_gate.py \
+      --baseline-url http://127.0.0.1:18801/v1 \
+      --candidate-url http://127.0.0.1:18802/v1 \
+      --model Qwen4-35B-A3B-W4A16-AutoRound \
+      --out /tmp/w4a8-gate
+
+A JSON task file may be supplied with ``--tasks``. Each task has ``id``,
+``prompt``, optional ``expected`` (string or list), optional ``match``
+(``contains`` [default], ``exact``, ``prefix`` or ``regex``), and optional
+``max_tokens``/``stop`` overrides. With no ``--tasks`` file, a small built-in
+suite is used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import re
+import statistics
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+DEFAULT_TASKS: list[dict[str, Any]] = [
+    {
+        "id": "capital_fr",
+        "prompt": "What is the capital of France? Choose one: A) London B) Paris C) Rome D) Berlin.\nAnswer:",
+        "expected": ["B", "Paris"],
+        "match": "contains",
+        "max_tokens": 16,
+    },
+    {
+        "id": "mul_17_23",
+        "prompt": "What is 17 * 23? Give only the number.\nAnswer:",
+        "expected": "391",
+        "match": "contains",
+        "max_tokens": 16,
+    },
+    {
+        "id": "pow_2_10",
+        "prompt": "What is 2 ** 10? Give only the number.\nAnswer:",
+        "expected": "1024",
+        "match": "contains",
+        "max_tokens": 16,
+    },
+    {
+        "id": "reverse_word",
+        "prompt": "Reverse the letters in the word 'stressed'. Give only the reversed word.\nAnswer:",
+        "expected": "desserts",
+        "match": "contains",
+        "max_tokens": 16,
+    },
+    {
+        "id": "translate_hello",
+        "prompt": "Translate 'Hello, world!' into Simplified Chinese. Give only the translation.\nAnswer:",
+        "expected": ["你好", "世界"],
+        "match": "contains",
+        "max_tokens": 32,
+    },
+    {
+        "id": "prime_97",
+        "prompt": "What is the largest two-digit prime number? Give only the number.\nAnswer:",
+        "expected": "97",
+        "match": "contains",
+        "max_tokens": 16,
+    },
+]
+
+
+def _normalise_url(base_url: str, endpoint: str) -> str:
+    base = base_url.rstrip("/")
+    path = "chat/completions" if endpoint == "chat" else "completions"
+    return f"{base}/{path}"
+
+
+def _stream_request(
+    url: str,
+    model: str,
+    task: dict[str, Any],
+    *,
+    endpoint: str,
+    max_tokens: int,
+    timeout: float,
+    disable_thinking: bool,
+) -> dict[str, Any]:
+    prompt = task["prompt"]
+    payload: dict[str, Any] = {
+        "model": model,
+        "max_tokens": int(task.get("max_tokens", max_tokens)),
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    stop = task.get("stop")
+    if stop:
+        payload["stop"] = stop
+    if endpoint == "chat":
+        payload["messages"] = [{"role": "user", "content": prompt}]
+        if disable_thinking:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+    else:
+        payload["prompt"] = prompt
+
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        },
+        method="POST",
+    )
+    start = time.perf_counter()
+    first_token_at: float | None = None
+    parts: list[str] = []
+    usage: dict[str, Any] = {}
+    finish_reason: str | None = None
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        for raw_line in response:
+            line = raw_line.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            if not data:
+                continue
+            chunk = json.loads(data)
+            if isinstance(chunk.get("usage"), dict):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices") or []:
+                finish_reason = choice.get("finish_reason") or finish_reason
+                text = choice.get("text")
+                if text is None:
+                    delta = choice.get("delta") or {}
+                    text = delta.get("content") or delta.get("reasoning_content") or ""
+                if text:
+                    if first_token_at is None:
+                        first_token_at = time.perf_counter()
+                    parts.append(text)
+    end = time.perf_counter()
+    ttft = None if first_token_at is None else first_token_at - start
+    elapsed = end - start
+    prompt_tokens = usage.get("prompt_tokens")
+    completion_tokens = usage.get("completion_tokens", len(parts) or None)
+    prefill_tok_s = (
+        prompt_tokens / ttft
+        if isinstance(prompt_tokens, (int, float)) and ttft and ttft > 0
+        else None
+    )
+    decode_tok_s = (
+        completion_tokens / (elapsed - ttft)
+        if isinstance(completion_tokens, (int, float))
+        and ttft is not None
+        and elapsed > ttft
+        else None
+    )
+    return {
+        "text": "".join(parts),
+        "ttft_s": ttft,
+        "elapsed_s": elapsed,
+        "prefill_tok_s": prefill_tok_s,
+        "decode_tok_s": decode_tok_s,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "finish_reason": finish_reason,
+    }
+
+
+def _matches(text: str, task: dict[str, Any]) -> bool | None:
+    expected = task.get("expected")
+    if expected is None:
+        return None
+    values = expected if isinstance(expected, list) else [expected]
+    actual = text.strip()
+    mode = task.get("match", "contains")
+    if mode == "exact":
+        return any(actual == value for value in values)
+    if mode == "prefix":
+        return any(actual.startswith(value) for value in values)
+    if mode == "regex":
+        return any(re.search(value, actual) for value in values)
+    if mode == "contains":
+        lowered = actual.lower()
+        return any(str(value).lower() in lowered for value in values)
+    raise ValueError(f"unsupported match mode: {mode}")
+
+
+def _median(values: list[float | None]) -> float | None:
+    clean = [float(value) for value in values if isinstance(value, (int, float))]
+    return statistics.median(clean) if clean else None
+
+
+def _evaluate_endpoint(
+    label: str,
+    base_url: str,
+    model: str,
+    tasks: list[dict[str, Any]],
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    url = _normalise_url(base_url, args.endpoint)
+    results: list[dict[str, Any]] = []
+    for task in tasks:
+        runs: list[dict[str, Any]] = []
+        error: str | None = None
+        for _ in range(args.repeats):
+            try:
+                run = _stream_request(
+                    url,
+                    model,
+                    task,
+                    endpoint=args.endpoint,
+                    max_tokens=args.max_tokens,
+                    timeout=args.timeout,
+                    disable_thinking=args.disable_thinking,
+                )
+            except Exception as exc:  # noqa: BLE001
+                error = f"{type(exc).__name__}: {exc}"
+                run = {
+                    "text": "",
+                    "match": False,
+                    "ttft_s": None,
+                    "elapsed_s": None,
+                    "prefill_tok_s": None,
+                    "decode_tok_s": None,
+                }
+            run["match"] = _matches(run["text"], task) if error is None else False
+            runs.append(run)
+        first = runs[0]
+        results.append(
+            {
+                "id": task["id"],
+                "prompt": task["prompt"],
+                "text": first["text"],
+                "match": first["match"],
+                "match_count": sum(1 for run in runs if run["match"] is True),
+                "error": error,
+                "ttft_s": _median([run["ttft_s"] for run in runs]),
+                "elapsed_s": _median([run["elapsed_s"] for run in runs]),
+                "prefill_tok_s": _median([run["prefill_tok_s"] for run in runs]),
+                "decode_tok_s": _median([run["decode_tok_s"] for run in runs]),
+                "texts": [run["text"] for run in runs],
+            }
+        )
+    passed = sum(1 for item in results if item["match"] is True)
+    return {
+        "label": label,
+        "url": url,
+        "model": model,
+        "passed": passed,
+        "total": len(tasks),
+        "prefill_tok_s": _median([item["prefill_tok_s"] for item in results]),
+        "decode_tok_s": _median([item["decode_tok_s"] for item in results]),
+        "tasks": results,
+    }
+
+
+def _load_tasks(path: str | None) -> list[dict[str, Any]]:
+    if path is None:
+        return DEFAULT_TASKS
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    tasks = raw["tasks"] if isinstance(raw, dict) else raw
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("--tasks must contain a non-empty task list")
+    for task in tasks:
+        if not isinstance(task, dict) or "id" not in task or "prompt" not in task:
+            raise ValueError("each task needs 'id' and 'prompt'")
+    return tasks
+
+
+def _print_table(baseline: dict[str, Any], candidate: dict[str, Any]) -> None:
+    by_id = {item["id"]: item for item in candidate["tasks"]}
+    print(
+        f"{'task':<20} {'base':>6} {'cand':>6} {'same':>5} "
+        f"{'base prefill':>13} {'cand prefill':>13} "
+        f"{'base decode':>12} {'cand decode':>12}"
+    )
+    for base_item in baseline["tasks"]:
+        cand_item = by_id[base_item["id"]]
+        same = base_item["text"] == cand_item["text"]
+        def fmt(value: Any) -> str:
+            return "-" if value is None else f"{value:.1f}"
+        print(
+            f"{base_item['id']:<20} "
+            f"{str(base_item['match']):>6} {str(cand_item['match']):>6} "
+            f"{str(same):>5} "
+            f"{fmt(base_item['prefill_tok_s']):>13} "
+            f"{fmt(cand_item['prefill_tok_s']):>13} "
+            f"{fmt(base_item['decode_tok_s']):>12} "
+            f"{fmt(cand_item['decode_tok_s']):>12}"
+        )
+    print(
+        f"passed: baseline {baseline['passed']}/{baseline['total']}, "
+        f"candidate {candidate['passed']}/{candidate['total']}; "
+        f"prefill median {baseline['prefill_tok_s']} -> "
+        f"{candidate['prefill_tok_s']} tok/s; "
+        f"decode median {baseline['decode_tok_s']} -> "
+        f"{candidate['decode_tok_s']} tok/s"
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline-url", required=True, help="e.g. http://127.0.0.1:18801/v1")
+    parser.add_argument("--candidate-url", required=True, help="e.g. http://127.0.0.1:18802/v1")
+    parser.add_argument("--model", default="", help="served model name for both endpoints")
+    parser.add_argument("--baseline-model", help="override served model name for baseline")
+    parser.add_argument("--candidate-model", help="override served model name for candidate")
+    parser.add_argument("--tasks", help="JSON task list; defaults to the built-in short suite")
+    parser.add_argument("--endpoint", choices=("completions", "chat"), default="completions")
+    parser.add_argument("--max-tokens", type=int, default=32)
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--timeout", type=float, default=120.0)
+    parser.add_argument("--disable-thinking", action="store_true",
+                        help="pass chat_template_kwargs.enable_thinking=false for chat")
+    parser.add_argument("--out", type=Path, help="write <out>.json and <out>.csv")
+    parser.add_argument("--allow-score-drop", type=int, default=0,
+                        help="allowed candidate passed-task drop before failing")
+    parser.add_argument("--fail-on-mismatch", action="store_true",
+                        help="fail if any baseline-passing task produces different text")
+    args = parser.parse_args()
+    if args.repeats < 1:
+        parser.error("--repeats must be >= 1")
+
+    try:
+        tasks = _load_tasks(args.tasks)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        parser.error(str(exc))
+
+    baseline_model = args.baseline_model or args.model
+    candidate_model = args.candidate_model or args.model
+    baseline = _evaluate_endpoint(
+        "baseline", args.baseline_url, baseline_model, tasks, args
+    )
+    candidate = _evaluate_endpoint(
+        "candidate", args.candidate_url, candidate_model, tasks, args
+    )
+    _print_table(baseline, candidate)
+
+    by_id = {item["id"]: item for item in candidate["tasks"]}
+    mismatches = [
+        base_item["id"]
+        for base_item in baseline["tasks"]
+        if base_item["match"] is True
+        and base_item["text"] != by_id[base_item["id"]]["text"]
+    ]
+    baseline_errors = [item["id"] for item in baseline["tasks"] if item["error"]]
+    candidate_errors = [item["id"] for item in candidate["tasks"] if item["error"]]
+    if baseline_errors:
+        print(f"baseline request errors: {baseline_errors}", file=sys.stderr)
+    if candidate_errors:
+        print(f"candidate request errors: {candidate_errors}", file=sys.stderr)
+
+    report = {
+        "baseline": baseline,
+        "candidate": candidate,
+        "score_delta": candidate["passed"] - baseline["passed"],
+        "text_mismatches_on_baseline_pass": mismatches,
+        "baseline_errors": baseline_errors,
+        "candidate_errors": candidate_errors,
+    }
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        json_path = args.out.with_suffix(".json")
+        json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        csv_path = args.out.with_suffix(".csv")
+        with csv_path.open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow([
+                "task", "baseline_match", "candidate_match", "text_same",
+                "baseline_prefill_tok_s", "candidate_prefill_tok_s",
+                "baseline_decode_tok_s", "candidate_decode_tok_s",
+                "baseline_text", "candidate_text",
+            ])
+            for base_item in baseline["tasks"]:
+                cand_item = by_id[base_item["id"]]
+                writer.writerow([
+                    base_item["id"], base_item["match"], cand_item["match"],
+                    base_item["text"] == cand_item["text"],
+                    base_item["prefill_tok_s"], cand_item["prefill_tok_s"],
+                    base_item["decode_tok_s"], cand_item["decode_tok_s"],
+                    base_item["text"], cand_item["text"],
+                ])
+        print(f"wrote {json_path} and {csv_path}")
+
+    regressed = report["score_delta"] < -args.allow_score_drop
+    mismatched = args.fail_on_mismatch and bool(mismatches)
+    if candidate_errors or baseline_errors:
+        return 1
+    if regressed or mismatched:
+        if regressed:
+            print("quality gate failed: candidate passed fewer tasks", file=sys.stderr)
+        if mismatched:
+            print(f"quality gate failed: text mismatches on {mismatches}", file=sys.stderr)
+        return 1
+    print("paired quality gate passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
