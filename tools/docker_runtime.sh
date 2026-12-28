@@ -269,8 +269,11 @@ docker_server_options() {
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
     fi
   fi
-  if [[ "${QWEN4_SM75_TUNING:-0}" == 1 && "$TP_SIZE" == 2 ]] ||
-     { [[ "${QUANTIZATION:-}" == fp8 ]] && is_qwen4_t10_dcp2_static_kv_profile; }; then
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${QWEN4_SM75_TUNING:-0}" == 1 ]]; then
+    # Every tuned SM75 Qwen4 route uses FP16 activations and the FP16
+    # compressed indexer cache, so the native QSA prefill kernels can serve
+    # TP2/TP4 and DCP1/DCP2 profiles alike. Keep explicit user overrides,
+    # including =0 to fall back to the Triton paths.
     if [[ ! -v VLLM_SM75_QSA_INDEXER_CUBLAS ]]; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_CUBLAS=1)
     fi
