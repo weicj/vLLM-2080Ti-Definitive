@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import ctypes as ct
+import operator
+import struct
 from pathlib import Path
 
 import torch
@@ -358,26 +360,231 @@ def get_workspace(x: torch.Tensor, rows: int, k: int):
 
 _FLAG_REGION_BYTES = 4096
 _PEER_SLOTS = 8
-_PEER_COMMS: dict[tuple[int, int], "PeerAllReduce"] = {}
-_PEER_DISABLED: dict[tuple[int, int], str] = {}
+_HANDLE_BYTES = 64
+_PEER_META_BYTES = _HANDLE_BYTES + 8
+_PEER_COMMS: dict[tuple, "PeerAllReduce"] = {}
+_PEER_DISABLED: dict[tuple, str] = {}
 
 
-def _exchange_handles(handle: bytes, device: torch.device | int) -> bytes:
+def _get_tp_group(tp_group=None):
+    """Return the active TP GroupCoordinator, or None when unavailable."""
+    if tp_group is not None:
+        return tp_group
+    try:
+        from vllm.distributed.parallel_state import get_tp_group
+
+        return get_tp_group()
+    except Exception:
+        return None
+
+
+def _require_tp2_group(tp_group=None):
+    group = _get_tp_group(tp_group)
+    if group is None:
+        raise RuntimeError("peer all-reduce requires an initialized TP2 group")
+    world_size = int(getattr(group, "world_size", 0))
+    if world_size != 2:
+        raise RuntimeError(
+            f"peer all-reduce requires a TP2 group, got TP{world_size}"
+        )
+    rank_in_group = getattr(group, "rank_in_group", None)
+    if rank_in_group not in (0, 1):
+        raise RuntimeError(
+            "peer all-reduce requires TP rank_in_group 0 or 1, "
+            f"got {rank_in_group!r}"
+        )
+    return group
+
+
+def _tp_peer_rank(tp_group) -> int:
+    return 1 - int(tp_group.rank_in_group)
+
+
+def _validate_device_ordinal(dev, label: str = "device") -> int:
+    if isinstance(dev, torch.device):
+        if dev.type != "cuda":
+            raise ValueError(f"{label} must be a CUDA device, got {dev}")
+        if dev.index is None:
+            raise ValueError(
+                f"{label} must have an explicit CUDA ordinal, got {dev}"
+            )
+        dev = dev.index
+    if isinstance(dev, bool):
+        raise ValueError(f"{label} ordinal must be an integer, got {dev!r}")
+    try:
+        ordinal = operator.index(dev)
+    except TypeError as exc:
+        raise ValueError(
+            f"{label} ordinal must be an integer, got {dev!r}"
+        ) from exc
+    if ordinal < 0:
+        raise ValueError(f"{label} ordinal must be non-negative, got {ordinal}")
+    count = int(torch.cuda.device_count())
+    if count > 0 and ordinal >= count:
+        raise ValueError(
+            f"{label} ordinal {ordinal} is outside the {count} visible "
+            "CUDA devices"
+        )
+    return ordinal
+
+
+def _tp_comm_group(tp_group):
+    cpu_group = getattr(tp_group, "cpu_group", None)
+    if cpu_group is not None:
+        return cpu_group, False
+    device_group = getattr(tp_group, "device_group", None)
+    if device_group is not None:
+        return device_group, True
+    raise RuntimeError("TP group has no process group for peer metadata")
+
+
+def _all_gather_meta(payload: bytes, device: int, tp_group) -> list[bytes]:
     import torch.distributed as dist
 
-    if not dist.is_initialized() or dist.get_world_size() != 2:
-        raise RuntimeError("peer all-reduce requires an initialized TP2 group")
-    backend = str(dist.get_backend()).lower()
-    if "nccl" in backend:
-        t = torch.tensor(list(handle), dtype=torch.uint8, device=device)
+    group, use_device = _tp_comm_group(tp_group)
+    if use_device:
+        t = torch.tensor(list(payload), dtype=torch.uint8, device=device)
         gathered = [torch.empty_like(t) for _ in range(2)]
         with torch.cuda.device(device):
-            dist.all_gather(gathered, t)
-        return bytes(gathered[1 - dist.get_rank()].cpu().tolist())
-    t = torch.tensor(list(handle), dtype=torch.uint8)
-    gathered = [torch.empty_like(t) for _ in range(2)]
-    dist.all_gather(gathered, t)
-    return bytes(gathered[1 - dist.get_rank()].tolist())
+            dist.all_gather(gathered, t, group=group)
+    else:
+        t = torch.tensor(list(payload), dtype=torch.uint8)
+        gathered = [torch.empty_like(t) for _ in range(2)]
+        dist.all_gather(gathered, t, group=group)
+    return [bytes(item.cpu().tolist()) for item in gathered]
+
+
+def _encode_peer_meta(handle: bytes, local_dev: int) -> bytes:
+    if len(handle) != _HANDLE_BYTES:
+        raise ValueError(
+            f"peer handle must be {_HANDLE_BYTES} bytes, got {len(handle)}"
+        )
+    return bytes(handle) + struct.pack("<q", int(local_dev))
+
+
+def _decode_peer_meta(payload: bytes) -> tuple[bytes, int]:
+    if len(payload) != _PEER_META_BYTES:
+        raise RuntimeError(
+            f"peer metadata must be {_PEER_META_BYTES} bytes, "
+            f"got {len(payload)}"
+        )
+    peer_handle = bytes(payload[:_HANDLE_BYTES])
+    peer_dev = _validate_device_ordinal(
+        struct.unpack("<q", payload[_HANDLE_BYTES:])[0], "peer device"
+    )
+    return peer_handle, peer_dev
+
+
+def exchange_tp_peer_device(
+    local_dev: int, device: int | None = None, tp_group=None
+) -> int:
+    """Exchange local CUDA device ordinals within the TP2 subgroup.
+
+    The peer rank comes from ``rank_in_group`` and the peer device ordinal is
+    the one reported by that rank. This works for DP>1 where global ranks are
+    not 0/1 and supports arbitrary TP-to-GPU mappings.
+    """
+    group = _require_tp2_group(tp_group)
+    local_ord = _validate_device_ordinal(local_dev, "local device")
+    device_ord = (
+        local_ord
+        if device is None
+        else _validate_device_ordinal(device, "device")
+    )
+    gathered = _all_gather_meta(
+        struct.pack("<q", local_ord), device_ord, group
+    )
+    peer_payload = gathered[_tp_peer_rank(group)]
+    if len(peer_payload) != 8:
+        raise RuntimeError(
+            f"peer device payload must be 8 bytes, got {len(peer_payload)}"
+        )
+    return _validate_device_ordinal(
+        struct.unpack("<q", peer_payload)[0], "peer device"
+    )
+
+
+def _exchange_peer_info(
+    handle: bytes,
+    device: torch.device | int,
+    *,
+    local_dev: int | None = None,
+    tp_group=None,
+) -> tuple[bytes, int]:
+    group = _require_tp2_group(tp_group)
+    device_ord = _validate_device_ordinal(device, "device")
+    local_ord = (
+        int(torch.cuda.current_device())
+        if local_dev is None
+        else _validate_device_ordinal(local_dev, "local device")
+    )
+    local_ord = _validate_device_ordinal(local_ord, "local device")
+    payload = _encode_peer_meta(handle, local_ord)
+    gathered = _all_gather_meta(payload, device_ord, group)
+    peer_handle, peer_dev = _decode_peer_meta(gathered[_tp_peer_rank(group)])
+    if peer_dev == local_ord:
+        raise RuntimeError(
+            f"peer rank reported the same CUDA device ordinal {peer_dev}"
+        )
+    return peer_handle, peer_dev
+
+
+def _exchange_handles(
+    handle: bytes,
+    device: torch.device | int,
+    *,
+    local_dev: int | None = None,
+    tp_group=None,
+    expected_peer_dev: int | None = None,
+) -> bytes:
+    peer_handle, peer_dev = _exchange_peer_info(
+        handle,
+        device,
+        local_dev=local_dev,
+        tp_group=tp_group,
+    )
+    if expected_peer_dev is not None:
+        expected = _validate_device_ordinal(expected_peer_dev, "peer device")
+        if peer_dev != expected:
+            raise RuntimeError(
+                f"peer CUDA device mismatch: expected {expected}, "
+                f"got {peer_dev}"
+            )
+    return peer_handle
+
+
+def _tp_barrier(tp_group) -> None:
+    import torch.distributed as dist
+
+    group = _require_tp2_group(tp_group)
+    cpu_group = getattr(group, "cpu_group", None)
+    process_group = (
+        cpu_group
+        if cpu_group is not None
+        else getattr(group, "device_group", None)
+    )
+    if process_group is None:
+        raise RuntimeError("TP group has no process group for barrier")
+    dist.barrier(group=process_group)
+
+
+def _peer_cache_key(device, local_dev, peer_dev, tp_group) -> tuple:
+    try:
+        ranks = tuple(int(r) for r in getattr(tp_group, "ranks", ()))
+    except Exception:
+        ranks = ()
+    try:
+        rank_in_group = int(getattr(tp_group, "rank_in_group", -1))
+    except Exception:
+        rank_in_group = -1
+    return (
+        int(device),
+        int(local_dev),
+        int(peer_dev),
+        ranks,
+        rank_in_group,
+        getattr(tp_group, "unique_name", None),
+    )
 
 
 class PeerAllReduce:
@@ -391,10 +598,17 @@ class PeerAllReduce:
         max_rows: int = 2048,
         max_cols: int = 8192,
         chunk_rows: int = 128,
+        tp_group=None,
     ) -> None:
-        self.device = int(device)
-        self.local_dev = int(local_dev)
-        self.peer_dev = int(peer_dev)
+        self.tp_group = _require_tp2_group(tp_group)
+        self.device = _validate_device_ordinal(device, "device")
+        self.local_dev = _validate_device_ordinal(local_dev, "local device")
+        self.peer_dev = _validate_device_ordinal(peer_dev, "peer device")
+        if self.peer_dev == self.local_dev:
+            raise ValueError(
+                "peer device ordinal must differ from local device "
+                f"{self.local_dev}"
+            )
         self.max_rows = int(max_rows)
         self.max_cols = int(max_cols)
         self.chunk_rows = int(chunk_rows)
@@ -410,7 +624,13 @@ class PeerAllReduce:
                 raise RuntimeError(f"alloc_exchange failed: CUDA error {rc}")
             self.local_base = int(local.value)
             handle_bytes = bytes(handle)
-            peer_bytes = _exchange_handles(handle_bytes, device)
+            peer_bytes = _exchange_handles(
+                handle_bytes,
+                self.device,
+                local_dev=self.local_dev,
+                tp_group=self.tp_group,
+                expected_peer_dev=self.peer_dev,
+            )
             rc = _lib.muse_w4a8_enable_peer(self.peer_dev)
             if rc:
                 raise RuntimeError(f"enable_peer failed: CUDA error {rc}")
@@ -430,11 +650,8 @@ class PeerAllReduce:
         # Both ranks must finish zeroing their own flag slots before either
         # rank can signal the other; otherwise a late memset can erase a signal
         # written during the first pipeline call and deadlock the pair.
-        import torch.distributed as dist
-
-        if dist.is_initialized():
-            dist.barrier()
-            torch.cuda.synchronize(self.device)
+        _tp_barrier(self.tp_group)
+        torch.cuda.synchronize(self.device)
         self.local_flags = self.local_base + self.flags_off
         self.remote_flags = self.peer_base + self.flags_off
         self.seq = 1
@@ -555,26 +772,39 @@ def get_peer_comm(
     max_rows: int = 2048,
     max_cols: int = 8192,
     chunk_rows: int = 128,
+    tp_group=None,
 ) -> PeerAllReduce | None:
-    key = (int(device), int(local_dev))
+    group = _get_tp_group(tp_group)
+    try:
+        key = _peer_cache_key(device, local_dev, peer_dev, group)
+    except (TypeError, ValueError) as exc:
+        key = ("invalid", repr(device), repr(local_dev), repr(peer_dev))
+        _PEER_DISABLED[key] = repr(exc)
+        return None
     if key in _PEER_COMMS:
         return _PEER_COMMS[key]
     if key in _PEER_DISABLED:
         return None
     try:
-        import torch.distributed as dist
-
-        if not dist.is_initialized() or dist.get_world_size() != 2:
-            raise RuntimeError("distributed TP2 not initialized")
+        device_ord = _validate_device_ordinal(device, "device")
+        local_ord = _validate_device_ordinal(local_dev, "local device")
+        peer_ord = _validate_device_ordinal(peer_dev, "peer device")
+        if peer_ord == local_ord:
+            raise ValueError(
+                "peer device ordinal must differ from local device "
+                f"{local_ord}"
+            )
+        group = _require_tp2_group(group)
         if torch.cuda.device_count() < 2:
             raise RuntimeError("peer device not visible")
         comm = PeerAllReduce(
-            device,
-            local_dev,
-            peer_dev,
+            device_ord,
+            local_ord,
+            peer_ord,
             max_rows=max_rows,
             max_cols=max_cols,
             chunk_rows=chunk_rows,
+            tp_group=group,
         )
     except Exception as exc:  # keep NCCL fallback for non-TP2 or init failure
         _PEER_DISABLED[key] = repr(exc)
