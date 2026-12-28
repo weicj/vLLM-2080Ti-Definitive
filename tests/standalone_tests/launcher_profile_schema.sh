@@ -748,10 +748,10 @@ done
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
-  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env"
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
-  assert_eq 262144 "$MAX_MODEL_LEN" "Muse INT4 FP8-KV dual-stream context"
+  assert_eq 400000 "$MAX_MODEL_LEN" "Muse INT4 FP8-KV dual-stream context"
   assert_eq 2 "$MAX_NUM_SEQS" "Muse INT4 FP8-KV concurrency"
   assert_eq 0.91 "$GPU_UTIL" "Muse INT4 FP8-KV GPU utilization"
   assert_eq "" "${KV_CACHE_MIB:-}" "Muse INT4 FP8-KV uses automatic KV memory"
