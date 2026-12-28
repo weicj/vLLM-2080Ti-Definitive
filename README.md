@@ -212,7 +212,7 @@ and 8.
 
 **v0.3.8 highlights:**
 
-1. **More hardware support:** adds 10 community 4 × 2080 Ti TP4 presets and two 2 × 2080 Ti NVFP4-KV presets contributed by [@JohnieBraaf](https://github.com/JohnieBraaf) in [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302).
+1. **More hardware support:** adds 10 community 4 × 2080 Ti TP4 presets and two 2 × 2080 Ti NVFP4-KV presets.
 2. **Experimental DSpine2:** adds a 131,072-token single-stream draft route.
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
