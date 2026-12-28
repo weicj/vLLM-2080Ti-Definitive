@@ -108,7 +108,7 @@ and 8.
 - **Long-context prefill:** segmented FlashInfer prefill lifts 2 × T10 INT4 1 × 1M 128K/16 cold prefill from 175.3 to **1,712.1 tok/s (9.77×)**, and 256K/16 reaches 1,225.2 tok/s.
 - **Automatic KV sizing:** replaces fixed `KV_CACHE_MIB` and exposes 3.1–3.4 GiB of KV on 2 × T10 (INT4 1 × 1M: 1,561,356 tokens; 2 × 650K: 1,381,687; FP8 KV 2 × 262K: 873,434).
 - **DFlash prefetch:** opt-in exact `seq_lens` prefetch adds +20.5% at 4K/128 and +25.1% at 32K/512 in A/B (`VLLM_DFLASH_PREP_SEQ_LENS=1`, off by default; adapted from @lepoulet1).
-- **Image tokenization:** all routes use the checkpoint default (512-token cap removed).
+- **Image tokenization:** all routes raise the per-image limit from 512 to the checkpoint default 4,096 tokens, substantially improving visual recognition accuracy.
 - **Vision MLP sharding:** TP2 cuts 2 × T10 per-GPU model loading by 1.41 GiB (−11.7%), from 12.09 to 10.68 GiB; TP4 cuts 4 × T10 FP8 loading from 12.68 to 10.58 GiB.
 
 See [Muse benchmarks](docs/muse-glimmer-benchmarks.md) for details.

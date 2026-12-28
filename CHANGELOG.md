@@ -35,7 +35,7 @@ Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #302, #331, #332,
   INT4 and INT8; adds 4 × T10 TP4 routes and the INT4 FP8-KV 2 × 262K TP2
   route adapted from @lepoulet1 (873,434 KV tokens, +7–12% decode vs group32
   2 × 650K); all routes use checkpoint-default image tokenization (512-token
-  cap removed). INT8 Coder393 keeps Humming W8A8 with the SM75 epilogue-scale
+  cap raised from 512 to 4,096 tokens). INT8 Coder393 keeps Humming W8A8 with the SM75 epilogue-scale
   fix. [Benchmarks](docs/muse-glimmer-benchmarks.md) ·
   [Profiles](profiles/muse15-30b/README.md).
 
