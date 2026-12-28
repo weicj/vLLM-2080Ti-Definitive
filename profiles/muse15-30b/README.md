@@ -11,7 +11,9 @@ The leaf directories in this tree hold the route `.env` files linked in the sect
 ```text
 profiles/muse15-30b/
 ├── int4_w4a8/
-│   └── 2x16G/
+│   ├── 2x16G/
+│   │   └── tp2/
+│   └── 2x22G/
 │       └── tp2/
 ├── nvfp4_w4a16/
 │   ├── 2x16G/
@@ -48,6 +50,16 @@ W4A8 language projections with dynamic per-token INT8 activations, INT4 group32 
 With prefix caching enabled and the opt-in SWA next-turn retention (global launcher settings `--prefix-cache-retention-interval 17920 --prefix-cache-next-turn-retention 1`), the 1x1M route retained 7,040 of 7,094 turn-2 prompt tokens and 7,104 of 7,137–7,138 turn-3 prompt tokens in a 2xT10 greedy multi-turn test, reducing uncached turn-2 tokens from 246 to 54; see the [launch guide](../../docs/non-interactive-launch.md#swa-next-turn-prefix-retention). The option is off by default.
 
 DFlash routes also accept the opt-in `VLLM_DFLASH_PREP_SEQ_LENS` flag (`0` off by default, `1` reuse exact prefetched `seq_lens`, `2` verify every reuse). On the 2 × T10 INT4 route, mode 1 matched baseline token IDs in all 12 parity cases and raised decode by 20.5% at 4K/128 and 25.1% at 32K/512 in a fixed-token A/B without a prefill regression; enable it with `--set VLLM_DFLASH_PREP_SEQ_LENS=1`. Method, cached-prompt behavior and the rejected 3D-attention variant are documented in [DFlash exact seq_lens prefetch](../../docs/muse-glimmer-benchmarks.md#dflash-prep-seq-lens).
+
+### 2x22G
+
+tested on 2x2080Ti 22 GiB (reported 3 × 1M profile).
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,105,272 | 3,599.73 / 258.30 | 3,121.66 / 261.99 | 516.57 |
+
+The 2 × 2080 Ti 22 GiB three-stream profile uses `MAX_BATCHED_TOKENS=2048` and `GPU_UTIL=0.92`; the reported startup KV pool is 3,105,272 tokens (3.11× 1,000,000), which passes the 3 × 1,000,000 admission check. The reference numbers were measured with prefix caching enabled and unique benchmark prefixes: 4K/128 and 32K/512 are single-stream prefill / decode tok/s, and the final column is 3-way 128/8096 aggregate decode tok/s (shared decode interval). Image smoke passed. The profile is included from that 2 × 2080 Ti 22 GiB report; full-context 3 × 1M stress was not part of the report.
 
 ## nvfp4_w4a16
 
