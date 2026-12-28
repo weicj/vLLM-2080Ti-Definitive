@@ -6506,6 +6506,22 @@ class RenderMixin:
         theme = self.theme
         t = self.tr
         snapshot = modal.get("snapshot") or {}
+        if modal.get("benchmark_live") and hasattr(self, "benchmark_snapshot"):
+            try:
+                latest = self.benchmark_snapshot()
+            except Exception:  # noqa: BLE001 - keep modal rendering alive
+                latest = None
+            if latest and not latest.get("running"):
+                snapshot = latest
+                modal["snapshot"] = latest
+        button_keys = modal.get("button_i18n")
+        if button_keys:
+            modal_buttons = list(modal.get("buttons") or [])
+            for idx, key in enumerate(button_keys):
+                if idx < len(modal_buttons):
+                    _, callback = modal_buttons[idx]
+                    modal_buttons[idx] = (t(str(key)), callback)
+            modal["buttons"] = modal_buttons
         rows = list(snapshot.get("rows") or [])
         long_rows = list(snapshot.get("long") or [])
         selected_long_rows = [row for row in long_rows if row.get("selected")]

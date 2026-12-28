@@ -6403,6 +6403,53 @@ class BenchmarkCancelled(RuntimeError):
     """Raised internally when the user cancels a benchmark run."""
 
 
+@dataclass(frozen=True)
+class _BenchmarkText:
+    """Deferred localized benchmark string rendered with the current UI language."""
+
+    key: str
+    kwargs: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _BenchmarkJoin:
+    """A list of deferred/plain text fragments joined at snapshot time."""
+
+    parts: tuple[Any, ...]
+    sep: str = " · "
+
+
+def _bench_text(key: str, **kwargs: Any) -> _BenchmarkText:
+    return _BenchmarkText(key, kwargs)
+
+
+def _bench_join(parts: Iterable[Any], sep: str = " · ") -> _BenchmarkJoin:
+    return _BenchmarkJoin(tuple(parts), sep)
+
+
+def _render_benchmark_lang(lang: str, value: Any) -> Any:
+    """Materialize deferred benchmark messages for ``lang``."""
+    if isinstance(value, _BenchmarkText):
+        kwargs = {
+            key: _render_benchmark_lang(lang, item)
+            for key, item in value.kwargs.items()
+        }
+        return translate(lang, value.key, **kwargs)
+    if isinstance(value, _BenchmarkJoin):
+        rendered = [_render_benchmark_lang(lang, part) for part in value.parts]
+        return value.sep.join(
+            str(part) for part in rendered if part not in ("", None)
+        )
+    if isinstance(value, list):
+        return [_render_benchmark_lang(lang, item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _render_benchmark_lang(lang, item)
+            for key, item in value.items()
+        }
+    return value
+
+
 def benchmark_row_label(lang: str, key: str, concurrency: int = 2) -> str:
     if key == "std_4k":
         return translate(lang, "benchmark_std_4k")
@@ -6928,7 +6975,7 @@ class BenchmarkRunner:
         self._connections: set[Any] = set()
         self._cancel_event = threading.Event()
         self._thread: threading.Thread | None = None
-        self._logs: list[str] = []
+        self._logs: list[Any] = []
         self._rows: dict[str, dict[str, Any]] = {}
         self._environment: dict[str, Any] = {}
         self._tokenize_cache: dict[tuple[str, bool], dict[str, Any]] = {}
@@ -7029,7 +7076,7 @@ class BenchmarkRunner:
         if not self.is_running:
             return
         self._cancel_event.set()
-        self._log(translate(self.lang, "benchmark_progress_cancelling"))
+        self._log(_bench_text("benchmark_progress_cancelling"))
         with self._conn_lock:
             connections = list(self._connections)
         for connection in connections:
@@ -7051,31 +7098,43 @@ class BenchmarkRunner:
         with self._lock:
             return bool(self._state.get("done"))
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, lang: str | None = None) -> dict[str, Any]:
+        resolved_lang = (
+            "zh"
+            if str(lang if lang is not None else self.lang).startswith("zh")
+            else "en"
+        )
         with self._lock:
             rows: list[dict[str, Any]] = []
             for key in BENCHMARK_ROW_KEYS:
                 row = self._rows.get(key)
                 if row is None:
                     row = self._new_row(key, False)
-                item = copy.deepcopy(row)
-                item["label"] = benchmark_row_label(self.lang, key, self.concurrency)
+                item = _render_benchmark_lang(resolved_lang, copy.deepcopy(row))
+                item["label"] = benchmark_row_label(
+                    resolved_lang, key, self.concurrency
+                )
                 rows.append(item)
             long_rows = []
             for row in self._long_rows:
-                long_rows.append(copy.deepcopy(row))
-            state = copy.deepcopy(self._state)
+                long_rows.append(
+                    _render_benchmark_lang(resolved_lang, copy.deepcopy(row))
+                )
+            state = _render_benchmark_lang(resolved_lang, copy.deepcopy(self._state))
             state.update(
                 rows=rows,
                 long=long_rows,
-                logs=list(self._logs),
+                logs=[
+                    _render_benchmark_lang(resolved_lang, entry)
+                    for entry in list(self._logs)
+                ],
                 environment=copy.deepcopy(self._environment),
                 root=str(self.root),
                 log_dir=str(self.log_dir),
                 model=self.model,
                 api_root=self.api_root,
                 profile=self.profile,
-                lang=self.lang,
+                lang=resolved_lang,
                 concurrency=self.concurrency,
                 thinking=self.thinking,
                 context_length=self.context_length,
@@ -7112,8 +7171,7 @@ class BenchmarkRunner:
             and not self.concurrent_supported
         ):
             status = "skipped"
-            note = translate(
-                self.lang,
+            note = _bench_text(
                 "benchmark_note_concurrent_disabled",
                 max_seqs=self.max_num_seqs,
             )
@@ -7150,15 +7208,15 @@ class BenchmarkRunner:
             "token_fallback": False,
         }
 
-    def _log(self, text: str) -> None:
+    def _log(self, text: Any) -> None:
         stamp = time.strftime("%H:%M:%S", time.localtime())
-        line = f"[{stamp}] {text}"
+        line = _bench_join((f"[{stamp}] ", text), sep="")
         with self._lock:
             self._logs.append(line)
             if len(self._logs) > 200:
                 del self._logs[:-200]
 
-    def _begin_step(self, label: str) -> None:
+    def _begin_step(self, label: Any) -> None:
         with self._lock:
             completed = int(self._state.get("completed", 0))
             self._state["current"] = label
@@ -7222,7 +7280,7 @@ class BenchmarkRunner:
                     "context_tokens": self.context_length,
                     "full_context": False,
                     "runs": [],
-                    "note": translate(self.lang, "benchmark_note_long_unavailable"),
+                    "note": _bench_text("benchmark_note_long_unavailable"),
                     "error": "",
                     "verified": None,
                     "finish_reason": "",
@@ -7360,7 +7418,7 @@ class BenchmarkRunner:
         if self._tokenizer_noted:
             return
         self._tokenizer_noted = True
-        self._log(translate(self.lang, "benchmark_note_tokenizer_fallback"))
+        self._log(_bench_text("benchmark_note_tokenizer_fallback"))
 
     def _stream_once(
         self,
@@ -7927,21 +7985,26 @@ class BenchmarkRunner:
         metrics["requested_completion_tokens"] = int(completion_tokens)
         return metrics
 
-    def _row_note(self, metrics: dict[str, Any], extras: Sequence[str] = ()) -> str:
-        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
-        parts = [part for part in extras if part]
+    def _row_note(
+        self, metrics: dict[str, Any], extras: Sequence[Any] = ()
+    ) -> _BenchmarkJoin:
+        parts: list[Any] = [part for part in extras if part]
         engine_step = metrics.get("engine_step_ms")
         if isinstance(engine_step, (int, float)) and math.isfinite(float(engine_step)):
-            parts.append(t("benchmark_note_engine_step", value=f"{float(engine_step):.1f}"))
+            parts.append(
+                _bench_text(
+                    "benchmark_note_engine_step", value=f"{float(engine_step):.1f}"
+                )
+            )
         if metrics.get("prefill_source") == "engine":
-            parts.append(t("benchmark_note_prefill_engine"))
+            parts.append(_bench_text("benchmark_note_prefill_engine"))
         elif metrics.get("prefill_source") == "replay":
-            parts.append(t("benchmark_note_prefill_replay"))
+            parts.append(_bench_text("benchmark_note_prefill_replay"))
         if metrics.get("verified") is False:
-            parts.append(t("benchmark_note_unverified"))
+            parts.append(_bench_text("benchmark_note_unverified"))
         if metrics.get("token_fallback"):
-            parts.append(t("benchmark_note_fallback_tokens"))
-        return " · ".join(parts)
+            parts.append(_bench_text("benchmark_note_fallback_tokens"))
+        return _bench_join(parts)
 
     # -- environment ---------------------------------------------------------
 
@@ -8005,41 +8068,66 @@ class BenchmarkRunner:
     # -- groups --------------------------------------------------------------
 
     def _run_standard(self) -> None:
-        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
         warmup_ok = False
-        self._begin_step(t("benchmark_warmup"))
+        self._begin_step(_bench_text("benchmark_warmup"))
         try:
             sample = self._synthetic_sample("warmup", 4096, 128)
             warmup_ok = True
             self._log(
-                f"{t('benchmark_warmup')}: prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
-                f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s"
+                _bench_join(
+                    [
+                        _bench_text("benchmark_warmup"),
+                        f": prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
+                        f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s",
+                    ],
+                    sep="",
+                )
             )
         except BenchmarkCancelled:
             raise
         except Exception as exc:  # noqa: BLE001
-            self._log(f"{t('benchmark_warmup')}: {exc}")
+            self._log(
+                _bench_join(
+                    [_bench_text("benchmark_warmup"), f": {exc}"], sep=""
+                )
+            )
         finally:
             self._end_step()
 
         samples: list[dict[str, Any]] = []
         errors: list[str] = []
         for run in range(1, 4):
-            self._begin_step(t("benchmark_step_4k", run=run, total=3))
+            self._begin_step(
+                _bench_text("benchmark_step_4k", run=run, total=3)
+            )
             try:
                 sample = self._synthetic_sample(f"4k-{run}", 4096, 128)
                 if sample.get("prefill_tok_s") is None or sample.get("decode_tok_s") is None:
                     raise BenchmarkError("missing throughput timing")
                 samples.append(sample)
                 self._log(
-                    f"{t('benchmark_std_4k')} #{run}: prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
-                    f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s"
+                    _bench_join(
+                        [
+                            _bench_text("benchmark_std_4k"),
+                            f" #{run}: prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
+                            f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s",
+                        ],
+                        sep="",
+                    )
                 )
             except BenchmarkCancelled:
                 raise
             except Exception as exc:  # noqa: BLE001
                 errors.append(str(exc))
-                self._log(f"{t('benchmark_std_4k')} #{run}: {exc}")
+                self._log(
+                    _bench_join(
+                        [
+                            _bench_text("benchmark_std_4k"),
+                            f" #{run}: {exc}",
+                        ],
+                        sep="",
+                    )
+                )
             finally:
                 self._end_step()
         if samples:
@@ -8051,11 +8139,15 @@ class BenchmarkRunner:
                 if isinstance(item.get("engine_step_ms"), (int, float))
             ]
             engine_step = statistics.median(engine_values) if engine_values else None
-            extras = [t("benchmark_note_median")]
+            extras: list[Any] = [_bench_text("benchmark_note_median")]
             if not warmup_ok:
-                extras.append(t("benchmark_note_warmup_failed"))
+                extras.append(_bench_text("benchmark_note_warmup_failed"))
             if errors:
-                extras.append(t("benchmark_note_partial", failed=len(errors), total=3))
+                extras.append(
+                    _bench_text(
+                        "benchmark_note_partial", failed=len(errors), total=3
+                    )
+                )
             latest_metrics = dict(samples[-1])
             latest_metrics["engine_step_ms"] = engine_step
             note = self._row_note(latest_metrics, extras)
@@ -8092,18 +8184,28 @@ class BenchmarkRunner:
                 "std_4k",
                 {
                     **self._failed_row("std_4k", errors[-1] if errors else "4K/128 failed"),
-                    "note": t("benchmark_note_warmup_failed") if not warmup_ok else "",
+                    "note": (
+                        _bench_text("benchmark_note_warmup_failed")
+                        if not warmup_ok
+                        else ""
+                    ),
                 },
             )
 
-        self._begin_step(t("benchmark_step_32k"))
+        self._begin_step(_bench_text("benchmark_step_32k"))
         try:
             sample = self._synthetic_sample("32k", 32768, 512)
             if sample.get("prefill_tok_s") is None or sample.get("decode_tok_s") is None:
                 raise BenchmarkError("missing throughput timing")
             self._log(
-                f"{t('benchmark_std_32k')}: prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
-                f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s"
+                _bench_join(
+                    [
+                        _bench_text("benchmark_std_32k"),
+                        f": prefill {self._fmt(sample.get('prefill_tok_s'))} tok/s · "
+                        f"decode {self._fmt(sample.get('decode_tok_s'))} tok/s",
+                    ],
+                    sep="",
+                )
             )
             self._update_row(
                 "std_32k",
@@ -8116,7 +8218,9 @@ class BenchmarkRunner:
                     "completion_tokens": int(sample.get("completion_tokens") or 512),
                     "requested_prompt_tokens": 32768,
                     "requested_completion_tokens": 512,
-                    "note": self._row_note(sample, [t("benchmark_note_long")]),
+                    "note": self._row_note(
+                        sample, [_bench_text("benchmark_note_long")]
+                    ),
                     "error": "",
                     "verified": sample.get("verified"),
                     "token_fallback": bool(sample.get("token_fallback")),
@@ -8125,25 +8229,28 @@ class BenchmarkRunner:
         except BenchmarkCancelled:
             raise
         except Exception as exc:  # noqa: BLE001
-            self._log(f"{t('benchmark_std_32k')}: {exc}")
+            self._log(
+                _bench_join(
+                    [_bench_text("benchmark_std_32k"), f": {exc}"], sep=""
+                )
+            )
             self._update_row("std_32k", self._failed_row("std_32k", str(exc)))
         finally:
             self._end_step()
 
     def _run_long(self) -> None:
-        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
         if "long" not in self._selected_groups:
             return
         if not self.long_levels:
-            self._begin_step(t("benchmark_step_long", label="—"))
+            self._begin_step(_bench_text("benchmark_step_long", label="—"))
             try:
-                self._log(t("benchmark_note_long_unavailable"))
+                self._log(_bench_text("benchmark_note_long_unavailable"))
             finally:
                 self._end_step()
             return
         for index, level in enumerate(self.long_levels):
             label = str(level.get("label") or "")
-            self._begin_step(t("benchmark_step_long", label=label))
+            self._begin_step(_bench_text("benchmark_step_long", label=label))
             try:
                 sample = self._synthetic_sample(
                     f"long-{index}",
@@ -8152,10 +8259,10 @@ class BenchmarkRunner:
                 )
                 if sample.get("prefill_tok_s") is None or sample.get("decode_tok_s") is None:
                     raise BenchmarkError("missing throughput timing")
-                extras: list[str] = []
+                extras: list[Any] = []
                 if level.get("full_context"):
                     extras.append(
-                        t(
+                        _bench_text(
                             "benchmark_note_long_full_context",
                             input=int(sample.get("prompt_tokens") or level["input_tokens"]),
                         )
@@ -8200,27 +8307,44 @@ class BenchmarkRunner:
                 self._end_step()
 
     def _run_concurrent(self) -> None:
-        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
-        self._begin_step(t("benchmark_step_concurrent", count=self.concurrency))
+        self._begin_step(
+            _bench_text("benchmark_step_concurrent", count=self.concurrency)
+        )
         try:
             row = self._concurrent_measurement()
             self._update_row("concurrent_4k", row)
             self._log(
-                f"{t('benchmark_concurrent_row', count=self.concurrency)}: "
-                f"prefill {self._fmt(row.get('prefill_tok_s'))} tok/s · "
-                f"decode {self._fmt(row.get('decode_tok_s'))} tok/s per stream · "
-                f"aggregate {self._fmt(row.get('decode_aggregate_tok_s'))} tok/s"
+                _bench_join(
+                    [
+                        _bench_text(
+                            "benchmark_concurrent_row", count=self.concurrency
+                        ),
+                        f": prefill {self._fmt(row.get('prefill_tok_s'))} tok/s · "
+                        f"decode {self._fmt(row.get('decode_tok_s'))} tok/s per stream · "
+                        f"aggregate {self._fmt(row.get('decode_aggregate_tok_s'))} tok/s",
+                    ],
+                    sep="",
+                )
             )
         except BenchmarkCancelled:
             raise
         except Exception as exc:  # noqa: BLE001
-            self._log(f"{t('benchmark_concurrent_row', count=self.concurrency)}: {exc}")
+            self._log(
+                _bench_join(
+                    [
+                        _bench_text(
+                            "benchmark_concurrent_row", count=self.concurrency
+                        ),
+                        f": {exc}",
+                    ],
+                    sep="",
+                )
+            )
             self._update_row("concurrent_4k", self._failed_row("concurrent_4k", str(exc)))
         finally:
             self._end_step()
 
     def _concurrent_measurement(self) -> dict[str, Any]:
-        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
         count = self.concurrency
         jobs = [
             self._build_repeat_prompt(
@@ -8364,15 +8488,17 @@ class BenchmarkRunner:
             if isinstance(value, (int, float))
         ]
         engine_step = statistics.median(engine_values) if engine_values else None
-        extras = [t("benchmark_note_concurrent")]
+        extras: list[Any] = [_bench_text("benchmark_note_concurrent")]
         if engine_step is not None:
             extras.append(
-                t("benchmark_note_engine_step", value=f"{float(engine_step):.1f}")
+                _bench_text(
+                    "benchmark_note_engine_step", value=f"{float(engine_step):.1f}"
+                )
             )
         if expected_any and not verified:
-            extras.append(t("benchmark_note_unverified"))
+            extras.append(_bench_text("benchmark_note_unverified"))
         if any(bool(record["stream"].get("token_fallback")) for record in records):
-            extras.append(t("benchmark_note_fallback_tokens"))
+            extras.append(_bench_text("benchmark_note_fallback_tokens"))
         return {
             "status": "ok",
             "prefill_tok_s": prefill_tok_s,
@@ -8390,44 +8516,48 @@ class BenchmarkRunner:
             "concurrency": count,
             "shared_decode_s": window_s,
             "prefill_source": "headers",
-            "note": " · ".join(extras),
+            "note": _bench_join(extras),
             "error": "",
             "verified": verified if expected_any else None,
             "token_fallback": any(bool(record["stream"].get("token_fallback")) for record in records),
         }
 
     def _run_real(self) -> None:
-        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
         for key in BENCHMARK_REAL_TASKS:
-            label = t(BENCHMARK_REAL_LABEL_KEYS[key])
-            self._begin_step(t("benchmark_step_real", task=label))
+            label = _bench_text(BENCHMARK_REAL_LABEL_KEYS[key])
+            self._begin_step(_bench_text("benchmark_step_real", task=label))
             try:
-                row = self._real_measurement(key, label)
+                row = self._real_measurement(key, BENCHMARK_REAL_LABEL_KEYS[key])
                 self._update_row(key, row)
                 thinking_part = ""
                 if isinstance(row.get("thinking_tok_s"), (int, float)):
                     thinking_part = f" · thinking {self._fmt(row.get('thinking_tok_s'))} tok/s"
                 self._log(
-                    f"{label}: prefill {self._fmt(row.get('prefill_tok_s'))} tok/s · "
-                    f"body decode {self._fmt(row.get('decode_tok_s'))} tok/s"
-                    f"{thinking_part} · "
-                    f"{row.get('completion_tokens', 0)} tokens"
-                    + (
-                        f" · accept {float(row['acceptance_rate']) * 100.0:.1f}%"
-                        if isinstance(row.get("acceptance_rate"), (int, float))
-                        else ""
+                    _bench_join(
+                        [
+                            label,
+                            f": prefill {self._fmt(row.get('prefill_tok_s'))} tok/s · "
+                            f"body decode {self._fmt(row.get('decode_tok_s'))} tok/s"
+                            f"{thinking_part} · "
+                            f"{row.get('completion_tokens', 0)} tokens"
+                            + (
+                                f" · accept {float(row['acceptance_rate']) * 100.0:.1f}%"
+                                if isinstance(row.get("acceptance_rate"), (int, float))
+                                else ""
+                            ),
+                        ],
+                        sep="",
                     )
                 )
             except BenchmarkCancelled:
                 raise
             except Exception as exc:  # noqa: BLE001
-                self._log(f"{label}: {exc}")
+                self._log(_bench_join([label, f": {exc}"], sep=""))
                 self._update_row(key, self._failed_row(key, str(exc)))
             finally:
                 self._end_step()
 
     def _real_measurement(self, task: str, label: str) -> dict[str, Any]:
-        t = lambda key, **kwargs: translate(self.lang, key, **kwargs)
         prompt, tokenized = self._fit_real_prompt(task)
         payload: dict[str, Any] = {
             "model": self.model,
@@ -8489,27 +8619,32 @@ class BenchmarkRunner:
         if prefill_tok_s is None or (decode_tok_s is None and thinking_tok_s is None):
             raise BenchmarkError("missing throughput timing for real task")
         finish_reason = str(stream.get("finish_reason") or "")
-        extras: list[str] = []
+        extras: list[Any] = []
         if prefill_source == "engine":
-            extras.append(t("benchmark_note_prefill_engine"))
+            extras.append(_bench_text("benchmark_note_prefill_engine"))
         elif prefill_source == "replay":
-            extras.append(t("benchmark_note_prefill_replay"))
+            extras.append(_bench_text("benchmark_note_prefill_replay"))
         if completion_tokens >= BENCHMARK_REAL_OUTPUT_CAP:
-            extras.append(t("benchmark_note_real_cap", limit=BENCHMARK_REAL_OUTPUT_CAP))
+            extras.append(
+                _bench_text(
+                    "benchmark_note_real_cap",
+                    limit=BENCHMARK_REAL_OUTPUT_CAP,
+                )
+            )
         else:
             extras.append(
-                t(
+                _bench_text(
                     "benchmark_note_real_early",
                     tokens=completion_tokens,
                     limit=BENCHMARK_REAL_OUTPUT_CAP,
                 )
             )
         if stream.get("token_fallback"):
-            extras.append(t("benchmark_note_fallback_tokens"))
+            extras.append(_bench_text("benchmark_note_fallback_tokens"))
         if acceptance_rate is not None:
             if acceptance_length is not None:
                 extras.append(
-                    t(
+                    _bench_text(
                         "benchmark_note_acceptance",
                         rate=f"{acceptance_rate * 100.0:.1f}",
                         length=f"{acceptance_length:.2f}",
@@ -8517,7 +8652,7 @@ class BenchmarkRunner:
                 )
             else:
                 extras.append(
-                    t(
+                    _bench_text(
                         "benchmark_note_acceptance_rate",
                         rate=f"{acceptance_rate * 100.0:.1f}",
                     )
@@ -8529,14 +8664,14 @@ class BenchmarkRunner:
         )
         if thinking_active:
             extras.append(
-                t(
+                _bench_text(
                     "benchmark_note_reasoning_split",
                     reasoning=reasoning_tokens,
                     body=content_tokens,
                 )
             )
             if content_tokens <= 0:
-                extras.append(t("benchmark_note_no_body"))
+                extras.append(_bench_text("benchmark_note_no_body"))
         return {
             "status": "ok",
             "prefill_tok_s": prefill_tok_s,
@@ -8558,7 +8693,7 @@ class BenchmarkRunner:
             "prefill_source": prefill_source,
             "thinking": self.thinking,
             "finish_reason": finish_reason,
-            "note": " · ".join(extras),
+            "note": _bench_join(extras),
             "error": "",
             "verified": None,
             "token_fallback": bool(stream.get("token_fallback")),
@@ -8638,8 +8773,7 @@ class BenchmarkRunner:
                     self._run_concurrent()
                 else:
                     self._log(
-                        translate(
-                            self.lang,
+                        _bench_text(
                             "benchmark_note_concurrent_disabled",
                             max_seqs=self.max_num_seqs,
                         )
@@ -8659,11 +8793,11 @@ class BenchmarkRunner:
                     for key, row in self._rows.items():
                         if row.get("status") in {"pending", "running"}:
                             row["status"] = "cancelled"
-                            row["note"] = translate(self.lang, "benchmark_row_cancelled")
+                            row["note"] = _bench_text("benchmark_row_cancelled")
                     for row in self._long_rows:
                         if row.get("status") in {"pending", "running"}:
                             row["status"] = "cancelled"
-                            row["note"] = translate(self.lang, "benchmark_row_cancelled")
+                            row["note"] = _bench_text("benchmark_row_cancelled")
                 elif error:
                     for key, row in self._rows.items():
                         if row.get("status") in {"pending", "running"}:
@@ -8677,11 +8811,11 @@ class BenchmarkRunner:
                     for key, row in self._rows.items():
                         if row.get("status") in {"pending", "running"}:
                             row["status"] = "skipped"
-                            row["note"] = translate(self.lang, "benchmark_row_not_run")
+                            row["note"] = _bench_text("benchmark_row_not_run")
                     for row in self._long_rows:
                         if row.get("status") in {"pending", "running"}:
                             row["status"] = "skipped"
-                            row["note"] = translate(self.lang, "benchmark_row_not_run")
+                            row["note"] = _bench_text("benchmark_row_not_run")
                 finished = time.time()
                 self._state["running"] = False
                 self._state["done"] = True
@@ -8690,20 +8824,41 @@ class BenchmarkRunner:
                 self._state["finished"] = finished
                 self._state["step"] = int(self._state.get("completed", 0))
                 elapsed = finished - float(self._state.get("started") or finished)
+                stamp = f"[{time.strftime('%H:%M:%S', time.localtime())}] "
                 if cancelled:
                     self._logs.append(
-                        f"[{time.strftime('%H:%M:%S', time.localtime())}] "
-                        f"{translate(self.lang, 'benchmark_progress_cancelled')}"
+                        _bench_join(
+                            [
+                                stamp,
+                                _bench_text("benchmark_progress_cancelled"),
+                            ],
+                            sep="",
+                        )
                     )
                 elif error:
                     self._logs.append(
-                        f"[{time.strftime('%H:%M:%S', time.localtime())}] "
-                        f"{translate(self.lang, 'benchmark_progress_failed', error=error)}"
+                        _bench_join(
+                            [
+                                stamp,
+                                _bench_text(
+                                    "benchmark_progress_failed", error=error
+                                ),
+                            ],
+                            sep="",
+                        )
                     )
                 else:
                     self._logs.append(
-                        f"[{time.strftime('%H:%M:%S', time.localtime())}] "
-                        f"{translate(self.lang, 'benchmark_done_toast', duration=format_benchmark_duration(elapsed))}"
+                        _bench_join(
+                            [
+                                stamp,
+                                _bench_text(
+                                    "benchmark_done_toast",
+                                    duration=format_benchmark_duration(elapsed),
+                                ),
+                            ],
+                            sep="",
+                        )
                     )
 
     def _begin_prepare(self) -> None:
@@ -8719,7 +8874,7 @@ class BenchmarkRunner:
                         self.long_levels,
                     )
         with self._lock:
-            self._state["current"] = translate(self.lang, "benchmark_progress_preparing")
+            self._state["current"] = _bench_text("benchmark_progress_preparing")
             self._state["step"] = 1
 
 
@@ -8747,9 +8902,17 @@ def _md_escape(value: Any) -> str:
     return str(value or "").replace("|", "\\|").replace("\n", " ")
 
 
-def build_benchmark_report(snapshot: dict[str, Any]) -> str:
+def build_benchmark_report(
+    snapshot: dict[str, Any], lang: str | None = None
+) -> str:
     """Build a human-readable Markdown summary of one benchmark run."""
-    lang = "zh" if str(snapshot.get("lang", "en")).startswith("zh") else "en"
+    lang = (
+        "zh"
+        if str(
+            lang if lang is not None else snapshot.get("lang", "en")
+        ).startswith("zh")
+        else "en"
+    )
     t = lambda key, **kwargs: translate(lang, key, **kwargs)
     environment = snapshot.get("environment") or {}
     project = environment.get("project") or {}
@@ -8914,7 +9077,9 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
     lines.append("| --- | --- | ---: | ---: | ---: | ---: | --- | --- |")
     for key in BENCHMARK_ROW_KEYS:
         row = rows.get(key) or {}
-        label = row.get("label") or benchmark_row_label(lang, key, int(snapshot.get("concurrency") or 2))
+        label = benchmark_row_label(
+            lang, key, int(snapshot.get("concurrency") or 2)
+        )
         prompt_t = row.get("prompt_tokens") or row.get("requested_prompt_tokens") or 0
         completion_t = row.get("completion_tokens") or row.get("requested_completion_tokens") or 0
         tokens_text = f"{prompt_t} / {completion_t}"
