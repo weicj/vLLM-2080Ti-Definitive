@@ -18,6 +18,8 @@ TOOL = ROOT / "tools" / "paired_quality_gate.py"
 
 def _serve(
     responses: dict[str, str | list[str]],
+    *,
+    required_token: str | None = None,
 ) -> tuple[ThreadingHTTPServer, str]:
     counts: dict[str, int] = {}
 
@@ -26,6 +28,16 @@ def _serve(
             return
 
         def do_POST(self):  # noqa: N802
+            if required_token is not None and (
+                self.headers.get("Authorization") != f"Bearer {required_token}"
+            ):
+                body = b'{"error":"unauthorized"}'
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length))
             prompt = payload.get("prompt", "")
@@ -102,6 +114,31 @@ def _serve_fail_then_ok() -> tuple[ThreadingHTTPServer, str]:
     return server, f"http://{host}:{port}/v1"
 
 
+def _serve_sse_error() -> tuple[ThreadingHTTPServer, str]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(
+                b'data: {"error":{"message":"engine failed","type":"server_error"}}\n\n'
+            )
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    return server, f"http://{host}:{port}/v1"
+
+
 def _run(tool_args: list[str], tasks: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(TOOL), "--tasks", str(tasks), *tool_args],
@@ -136,8 +173,12 @@ def main() -> None:
             passed = _run([*args, "--out", str(out)], tasks)
             assert passed.returncode == 0, (passed.stdout, passed.stderr)
             report = json.loads((tmp_path / "pass.json").read_text())
+            assert report["schema_version"] == 1
             assert report["score_delta"] == 0
             assert report["text_mismatches_on_baseline_pass"] == []
+            assert report["baseline"]["tasks"][0]["error_count"] == 0
+            assert report["baseline"]["tasks"][0]["usage_received"] is True
+            assert report["baseline"]["tasks"][0]["completion_tokens"] == 2
             assert (tmp_path / "pass.csv").exists()
             assert "paired quality gate passed" in passed.stdout
 
@@ -217,7 +258,7 @@ def main() -> None:
             candidate.shutdown()
             candidate.server_close()
             candidate, candidate_url = _serve({"2+2": ["4", "5"]})
-            later_mismatch_tasks = tmp_path / "later-mismatch.json"
+            later_mismatch_tasks = tmp_path / "later-mismatch-tasks.json"
             later_mismatch_tasks.write_text(
                 json.dumps(
                     [{"id": "math", "prompt": "2+2", "expected": ["4", "5"]}]
@@ -240,6 +281,29 @@ def main() -> None:
             assert not report["candidate"]["tasks"][0]["repeat_consistent"]
             assert "text mismatches on ['math']" in later.stderr
 
+            # Even without --fail-on-mismatch, successful repeats that disagree
+            # with each other fail the gate as a quality failure.
+            candidate.shutdown()
+            candidate.server_close()
+            candidate, candidate_url = _serve({"2+2": ["4", "5"]})
+            inconsistent = _run(
+                [
+                    "--baseline-url", baseline_url,
+                    "--candidate-url", candidate_url,
+                    "--model", "mock",
+                    "--repeats", "2",
+                    "--out", str(tmp_path / "inconsistent"),
+                ],
+                later_mismatch_tasks,
+            )
+            assert inconsistent.returncode == 1, (
+                inconsistent.stdout,
+                inconsistent.stderr,
+            )
+            report = json.loads((tmp_path / "inconsistent.json").read_text())
+            assert report["candidate_repeat_inconsistent"] == ["math"]
+            assert "inconsistent repeats" in inconsistent.stderr
+
             # A failed repeat is preserved in the report even if a later repeat
             # succeeds; request errors must fail the gate.
             candidate.shutdown()
@@ -255,7 +319,7 @@ def main() -> None:
                 ],
                 tmp_path / "tasks.json",
             )
-            assert failed_then_ok.returncode == 1, (
+            assert failed_then_ok.returncode == 3, (
                 failed_then_ok.stdout,
                 failed_then_ok.stderr,
             )
@@ -266,6 +330,81 @@ def main() -> None:
             assert len(failed_task["errors"]) == 1
             assert "HTTP Error 500" in failed_task["errors"][0]
             assert failed_task["repeat_consistent"] is False
+
+            # Invalid JSON task shapes and CLI values are usage errors (exit 2),
+            # separate from request failures (exit 3) and quality regressions (exit 1).
+            missing_tasks = tmp_path / "missing-tasks.json"
+            missing_tasks.write_text(json.dumps({"not_tasks": []}))
+            missing = _run([*args], missing_tasks)
+            assert missing.returncode == 2, (missing.stdout, missing.stderr)
+            assert "must contain a 'tasks' list" in missing.stderr
+
+            bad_stop_tasks = tmp_path / "bad-stop.json"
+            bad_stop_tasks.write_text(
+                json.dumps(
+                    [{"id": "math", "prompt": "2+2", "stop": [1]}]
+                )
+            )
+            bad_stop = _run([*args], bad_stop_tasks)
+            assert bad_stop.returncode == 2, (bad_stop.stdout, bad_stop.stderr)
+            assert "stop list must contain non-empty strings" in bad_stop.stderr
+
+            bad_limit = _run([*args, "--max-tokens", "0"], tasks)
+            assert bad_limit.returncode == 2, (bad_limit.stdout, bad_limit.stderr)
+            assert "--max-tokens must be >= 1" in bad_limit.stderr
+
+            # Bearer auth is sent when configured, never written to reports, and
+            # a missing token produces a request failure rather than a quality fail.
+            candidate.shutdown()
+            candidate.server_close()
+            candidate, candidate_url = _serve(
+                {"2+2": "4", "fr capital": "Paris"}, required_token="sekret-token"
+            )
+            auth_args = [
+                "--baseline-url", baseline_url,
+                "--candidate-url", candidate_url,
+                "--model", "mock",
+                "--repeats", "1",
+            ]
+            no_auth = _run(
+                [*auth_args, "--out", str(tmp_path / "no-auth")],
+                tasks,
+            )
+            assert no_auth.returncode == 3, (no_auth.stdout, no_auth.stderr)
+            no_auth_report = json.loads((tmp_path / "no-auth.json").read_text())
+            assert no_auth_report["candidate_errors"] == ["math", "cap"]
+            assert "HTTP Error 401" in no_auth_report["candidate"]["tasks"][0]["error"]
+            assert "sekret-token" not in json.dumps(no_auth_report)
+            with_auth = _run(
+                [
+                    *auth_args,
+                    "--candidate-api-key", "sekret-token",
+                    "--out", str(tmp_path / "with-auth"),
+                ],
+                tasks,
+            )
+            assert with_auth.returncode == 0, (with_auth.stdout, with_auth.stderr)
+            with_auth_text = (tmp_path / "with-auth.json").read_text()
+            assert "sekret-token" not in with_auth_text
+
+            candidate.shutdown()
+            candidate.server_close()
+            candidate, candidate_url = _serve_sse_error()
+            sse_error = _run(
+                [
+                    "--baseline-url", baseline_url,
+                    "--candidate-url", candidate_url,
+                    "--model", "mock",
+                    "--repeats", "1",
+                    "--out", str(tmp_path / "sse-error"),
+                ],
+                tasks,
+            )
+            assert sse_error.returncode == 3, (sse_error.stdout, sse_error.stderr)
+            sse_report = json.loads((tmp_path / "sse-error.json").read_text())
+            assert sse_report["candidate_errors"] == ["math", "cap"]
+            assert "server error event" in sse_report["candidate"]["tasks"][0]["error"]
+            assert sse_report["candidate"]["tasks"][0]["all_runs_successful"] is False
         finally:
             for server in (baseline, candidate):
                 server.shutdown()

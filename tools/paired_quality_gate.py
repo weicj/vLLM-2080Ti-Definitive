@@ -20,6 +20,13 @@ A JSON task file may be supplied with ``--tasks``. Each task has ``id``,
 (``contains`` [default], ``exact``, ``prefix`` or ``regex``), and optional
 ``max_tokens``/``stop`` overrides. With no ``--tasks`` file, a small built-in
 suite is used.
+
+Optional bearer auth is supported with ``--api-key`` /
+``--baseline-api-key`` / ``--candidate-api-key`` (keys are never written to
+reports). Decode throughput uses ``(completion_tokens - 1) / (elapsed - ttft)``
+and requires the stream's usage block; prefill uses ``prompt_tokens / ttft``.
+Exit codes: 0 pass, 1 quality regression/mismatch/inconsistent repeats,
+2 invalid arguments/tasks, 3 endpoint request failure.
 """
 
 from __future__ import annotations
@@ -83,6 +90,9 @@ DEFAULT_TASKS: list[dict[str, Any]] = [
 
 
 MATCH_MODES = ("contains", "exact", "prefix", "regex")
+EXIT_OK = 0
+EXIT_QUALITY_FAILURE = 1
+EXIT_REQUEST_FAILURE = 3
 
 
 def _normalise_url(base_url: str, endpoint: str) -> str:
@@ -100,6 +110,7 @@ def _stream_request(
     max_tokens: int,
     timeout: float,
     disable_thinking: bool,
+    api_key: str | None = None,
 ) -> dict[str, Any]:
     prompt = task["prompt"]
     payload: dict[str, Any] = {
@@ -120,13 +131,16 @@ def _stream_request(
     else:
         payload["prompt"] = prompt
 
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream",
-        },
+        headers=headers,
         method="POST",
     )
     start = time.perf_counter()
@@ -145,6 +159,13 @@ def _stream_request(
             if not data:
                 continue
             chunk = json.loads(data)
+            if not isinstance(chunk, dict):
+                raise ValueError("SSE chunk is not a JSON object")
+            if chunk.get("error"):
+                raise RuntimeError(
+                    "server error event: "
+                    + json.dumps(chunk["error"], ensure_ascii=False)
+                )
             if isinstance(chunk.get("usage"), dict):
                 usage = chunk["usage"]
             for choice in chunk.get("choices") or []:
@@ -161,7 +182,7 @@ def _stream_request(
     ttft = None if first_token_at is None else first_token_at - start
     elapsed = end - start
     prompt_tokens = usage.get("prompt_tokens")
-    completion_tokens = usage.get("completion_tokens", len(parts) or None)
+    completion_tokens = usage.get("completion_tokens")
     # TTFT includes queueing/network/tokenization; the first emitted token
     # arrives at ttft, so subsequent-token decode speed excludes it.
     prefill_tok_s = (
@@ -169,11 +190,9 @@ def _stream_request(
         if isinstance(prompt_tokens, (int, float)) and ttft and ttft > 0
         else None
     )
-    decode_tokens = (
-        max(0.0, float(completion_tokens) - 1.0)
-        if isinstance(completion_tokens, (int, float))
-        else None
-    )
+    decode_tokens = None
+    if isinstance(completion_tokens, (int, float)) and completion_tokens > 1:
+        decode_tokens = float(completion_tokens) - 1.0
     decode_tok_s = (
         decode_tokens / (elapsed - ttft)
         if decode_tokens is not None
@@ -190,6 +209,7 @@ def _stream_request(
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "finish_reason": finish_reason,
+        "usage_received": bool(usage),
     }
 
 
@@ -261,9 +281,28 @@ def _validate_tasks(tasks: Any) -> list[dict[str, Any]]:
                     f"task {task_id!r} max_tokens must be a positive integer"
                 )
         stop = task.get("stop")
-        if stop is not None and not isinstance(stop, (str, list)):
-            raise ValueError(f"task {task_id!r} stop must be a string or list")
+        if stop is not None:
+            if not isinstance(stop, (str, list)) or not stop:
+                raise ValueError(f"task {task_id!r} stop must be a non-empty string or list")
+            if isinstance(stop, list) and any(
+                not isinstance(value, str) or not value for value in stop
+            ):
+                raise ValueError(
+                    f"task {task_id!r} stop list must contain non-empty strings"
+                )
     return tasks
+
+
+def _describe_request_error(exc: Exception) -> str:
+    message = f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            body = exc.read(500).decode("utf-8", "replace").strip()
+        except Exception:  # noqa: BLE001
+            body = ""
+        if body:
+            message = f"{message}: {body}"
+    return message
 
 
 def _evaluate_endpoint(
@@ -272,6 +311,7 @@ def _evaluate_endpoint(
     model: str,
     tasks: list[dict[str, Any]],
     args: argparse.Namespace,
+    api_key: str | None = None,
 ) -> dict[str, Any]:
     url = _normalise_url(base_url, args.endpoint)
     results: list[dict[str, Any]] = []
@@ -288,9 +328,10 @@ def _evaluate_endpoint(
                     max_tokens=args.max_tokens,
                     timeout=args.timeout,
                     disable_thinking=args.disable_thinking,
+                    api_key=api_key,
                 )
             except Exception as exc:  # noqa: BLE001
-                error = f"{type(exc).__name__}: {exc}"
+                error = _describe_request_error(exc)
                 run = {
                     "text": "",
                     "match": False,
@@ -298,6 +339,10 @@ def _evaluate_endpoint(
                     "elapsed_s": None,
                     "prefill_tok_s": None,
                     "decode_tok_s": None,
+                    "prompt_tokens": None,
+                    "completion_tokens": None,
+                    "finish_reason": None,
+                    "usage_received": False,
                 }
             run["match"] = _matches(run["text"], task) if error is None else False
             run["error"] = error
@@ -323,8 +368,15 @@ def _evaluate_endpoint(
                 "match_count": sum(1 for run in runs if run["match"] is True),
                 "error": errors[0] if errors else None,
                 "errors": errors,
+                "error_count": len(errors),
                 "all_runs_successful": all_runs_successful,
                 "repeat_consistent": repeat_consistent,
+                "usage_received": all(run.get("usage_received") for run in runs),
+                "prompt_tokens": _median([run.get("prompt_tokens") for run in runs]),
+                "completion_tokens": _median(
+                    [run.get("completion_tokens") for run in runs]
+                ),
+                "finish_reason": first.get("finish_reason"),
                 "ttft_s": _median([run["ttft_s"] for run in runs]),
                 "elapsed_s": _median([run["elapsed_s"] for run in runs]),
                 "prefill_tok_s": _median([run["prefill_tok_s"] for run in runs]),
@@ -350,7 +402,12 @@ def _load_tasks(path: str | None) -> list[dict[str, Any]]:
     if path is None:
         return _validate_tasks(DEFAULT_TASKS)
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    tasks = raw["tasks"] if isinstance(raw, dict) else raw
+    if isinstance(raw, dict):
+        if "tasks" not in raw:
+            raise ValueError("--tasks JSON object must contain a 'tasks' list")
+        tasks = raw["tasks"]
+    else:
+        tasks = raw
     return _validate_tasks(tasks)
 
 
@@ -392,6 +449,9 @@ def main() -> int:
     parser.add_argument("--model", default="", help="served model name for both endpoints")
     parser.add_argument("--baseline-model", help="override served model name for baseline")
     parser.add_argument("--candidate-model", help="override served model name for candidate")
+    parser.add_argument("--api-key", help="bearer token for both endpoints (not written to reports)")
+    parser.add_argument("--baseline-api-key", help="bearer token for baseline only")
+    parser.add_argument("--candidate-api-key", help="bearer token for candidate only")
     parser.add_argument("--tasks", help="JSON task list; defaults to the built-in short suite")
     parser.add_argument("--endpoint", choices=("completions", "chat"), default="completions")
     parser.add_argument("--max-tokens", type=int, default=32)
@@ -407,6 +467,12 @@ def main() -> int:
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be >= 1")
+    if args.max_tokens < 1:
+        parser.error("--max-tokens must be >= 1")
+    if args.timeout <= 0:
+        parser.error("--timeout must be > 0")
+    if args.allow_score_drop < 0:
+        parser.error("--allow-score-drop must be >= 0")
 
     try:
         tasks = _load_tasks(args.tasks)
@@ -415,11 +481,13 @@ def main() -> int:
 
     baseline_model = args.baseline_model or args.model
     candidate_model = args.candidate_model or args.model
+    baseline_api_key = args.baseline_api_key if args.baseline_api_key is not None else args.api_key
+    candidate_api_key = args.candidate_api_key if args.candidate_api_key is not None else args.api_key
     baseline = _evaluate_endpoint(
-        "baseline", args.baseline_url, baseline_model, tasks, args
+        "baseline", args.baseline_url, baseline_model, tasks, args, baseline_api_key
     )
     candidate = _evaluate_endpoint(
-        "candidate", args.candidate_url, candidate_model, tasks, args
+        "candidate", args.candidate_url, candidate_model, tasks, args, candidate_api_key
     )
     _print_table(baseline, candidate)
 
@@ -441,10 +509,14 @@ def main() -> int:
         item["id"] for item in candidate["tasks"] if not item["all_runs_successful"]
     ]
     baseline_repeat_inconsistent = [
-        item["id"] for item in baseline["tasks"] if not item["repeat_consistent"]
+        item["id"]
+        for item in baseline["tasks"]
+        if item["all_runs_successful"] and not item["repeat_consistent"]
     ]
     candidate_repeat_inconsistent = [
-        item["id"] for item in candidate["tasks"] if not item["repeat_consistent"]
+        item["id"]
+        for item in candidate["tasks"]
+        if item["all_runs_successful"] and not item["repeat_consistent"]
     ]
     if baseline_errors:
         print(f"baseline request errors: {baseline_errors}", file=sys.stderr)
@@ -452,6 +524,11 @@ def main() -> int:
         print(f"candidate request errors: {candidate_errors}", file=sys.stderr)
 
     report = {
+        "schema_version": 1,
+        "endpoint": args.endpoint,
+        "repeats": args.repeats,
+        "max_tokens": args.max_tokens,
+        "tasks_file": args.tasks,
         "baseline": baseline,
         "candidate": candidate,
         "score_delta": candidate["passed"] - baseline["passed"],
@@ -472,6 +549,7 @@ def main() -> int:
                 "task", "baseline_match", "candidate_match", "text_same",
                 "baseline_all_runs_successful", "candidate_all_runs_successful",
                 "baseline_repeat_consistent", "candidate_repeat_consistent",
+                "baseline_error", "candidate_error",
                 "baseline_prefill_tok_s", "candidate_prefill_tok_s",
                 "baseline_decode_tok_s", "candidate_decode_tok_s",
                 "baseline_text", "candidate_text",
@@ -485,6 +563,8 @@ def main() -> int:
                     cand_item["all_runs_successful"],
                     base_item["repeat_consistent"],
                     cand_item["repeat_consistent"],
+                    base_item["error"] or "",
+                    cand_item["error"] or "",
                     base_item["prefill_tok_s"], cand_item["prefill_tok_s"],
                     base_item["decode_tok_s"], cand_item["decode_tok_s"],
                     base_item["text"], cand_item["text"],
@@ -493,16 +573,30 @@ def main() -> int:
 
     regressed = report["score_delta"] < -args.allow_score_drop
     mismatched = args.fail_on_mismatch and bool(mismatches)
-    if candidate_errors or baseline_errors:
-        return 1
-    if regressed or mismatched:
+    inconsistent = bool(baseline_repeat_inconsistent or candidate_repeat_inconsistent)
+    request_failed = bool(candidate_errors or baseline_errors)
+    if request_failed:
+        print(
+            "paired quality gate failed: endpoint request errors "
+            "(exit 3; quality/usage failures use exit 1/2)",
+            file=sys.stderr,
+        )
+        return EXIT_REQUEST_FAILURE
+    if regressed or mismatched or inconsistent:
         if regressed:
             print("quality gate failed: candidate passed fewer tasks", file=sys.stderr)
         if mismatched:
             print(f"quality gate failed: text mismatches on {mismatches}", file=sys.stderr)
-        return 1
+        if inconsistent:
+            print(
+                "quality gate failed: inconsistent repeats "
+                f"baseline={baseline_repeat_inconsistent} "
+                f"candidate={candidate_repeat_inconsistent}",
+                file=sys.stderr,
+            )
+        return EXIT_QUALITY_FAILURE
     print("paired quality gate passed")
-    return 0
+    return EXIT_OK
 
 
 if __name__ == "__main__":
