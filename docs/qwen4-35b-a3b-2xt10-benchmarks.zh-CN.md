@@ -18,7 +18,7 @@ post6 实测采用 FP8 目标 KV、FP16 草稿 KV、DFlash2 n=7、单并发并�
 | `humming` | 未设置 | Humming W4A16（checkpoint input schema；opt-in，非实测 W4A8 路线） |
 | `humming` | `{"dtype":"int8"}` | Humming W4A8（实测 opt-in 路线） |
 
-`VLLM_HUMMING_INPUT_QUANT_CONFIG` 接受 JSON 对象或 JSON 文件路径；`dtype` 是 `a_dtype` 的别名。只有 `{"dtype":"int8"}` 经过实测；其他 input schema 未验证，必须通过 Humming 兼容性检查。该 opt-in DFlash2 路径要求 SM75（compute capability 7.5）、TP2/PP1、fast 模式、FP8 或 NVFP4 目标 KV、DFlash2 且 `SPECULATIVE_TOKENS <= 7`、启用 P2P/custom all-reduce、使用 `qwen4-35b-a3b/int4_w4a16/2x16G/tp2` 档（或等价覆盖参数），并依赖 #350 的未量化回退初始化修复。不改变任何随仓库发布的档或默认值。
+`VLLM_HUMMING_INPUT_QUANT_CONFIG` 接受 JSON 对象或 JSON 文件路径；`dtype` 是 `a_dtype` 的别名。使用文件路径时，文件必须位于启动器会挂载进容器的路径下（例如 `$HF_HOME` 或只读模型/草稿目录）；`tools/docker_runtime.sh` 不会挂载任意的宿主机路径，包括仓库根目录。只有 `{"dtype":"int8"}` 经过实测；其他 input schema 未验证，必须通过 Humming 兼容性检查。该 opt-in DFlash2 路径要求 SM75（compute capability 7.5）、TP2/PP1、fast 模式、FP8 或 NVFP4 目标 KV、DFlash2 且 `SPECULATIVE_TOKENS <= 7`、启用 P2P/custom all-reduce、使用 `qwen4-35b-a3b/int4_w4a16/2x16G/tp2` 档（或等价覆盖参数），并依赖 #350 的未量化回退初始化修复。不改变任何随仓库发布的档或默认值。
 
 ```bash
 export VLLM_HUMMING_INPUT_QUANT_CONFIG='{"dtype":"int8"}'
