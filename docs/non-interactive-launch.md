@@ -195,7 +195,12 @@ so the encoder budget stays at 4,096 tokens. See
 On the Superserver 2 × T10 host, a Muse-Glimmer-1.5-30B-INT4 probe after
 restart reused 2,944 and 2,368 prompt tokens (677/677 filesystem chunk hits,
 180,244,480 bytes read back) with the encoder budget at 4,096 tokens and no
-startup OOM.
+startup OOM. A separate image-prompt probe of the same route with an image
+plus short text (342 prompt tokens, 164 image tokens) created 320 cache tokens
+and 29 MiB across 113 files on its first run. After restarting with the same
+disk-cache directory, the same image prompt completed with HTTP 200,
+`cached_tokens=320`, and `created_cache_tokens=0`, again with the encoder
+budget at 4,096 tokens and no startup OOM.
 
 ```bash
 ./launcher.sh \

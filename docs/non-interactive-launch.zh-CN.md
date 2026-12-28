@@ -136,6 +136,7 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
 
 Muse-Glimmer 图文路线支持磁盘 KV 缓存。vLLM 0.34.0 曾把引擎内 `kv_role: kv_both` 的 `OffloadingConnector` 当作分离式 KV consumer，使已禁用（`limit=0`）的 `video` 模态看起来像只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。共享运行时补丁将 `OffloadingConnector` 排除在该 consumer 判定之外，编码器预算保持 4,096 token。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
 在超服 2 × T10 主机上，Muse-Glimmer-1.5-30B-INT4 服务重启后的探测请求复用 2,944 与 2,368 个 prompt token（677/677 文件系统块命中，读回 180,244,480 字节），编码器预算保持 4,096 token，未发生启动 OOM。
+同一路线的图文探测（图像加短文本，共 342 个 prompt token，其中 164 个图像 token）冷启动创建了 320 个缓存 token，写入 113 个文件共 29 MiB；使用同一磁盘缓存目录重启后，同一图文请求返回 HTTP 200，`cached_tokens=320`、`created_cache_tokens=0`，编码器预算仍为 4,096 token，启动过程未发生 OOM。
 
 ```bash
 ./launcher.sh \
