@@ -38,6 +38,24 @@ Launcher 默认在有其他请求竞争时限制每条请求单步 prefill 最�
 上限设为 `0` 关闭限制，间隔设为 `1` 允许每步 prefill。调大间隔会给正在解码的
 请求留出更多调度步，新请求的首字延迟也会增加。请求积压时，调度器可以放宽间隔。
 
+## KV 缓存超售
+
+默认情况下，launcher 要求启动时的 KV 池能容纳配置的最坏情况――
+`MAX_NUM_SEQS × MAX_MODEL_LEN` 个 token；vLLM 也会在准入请求前预留完整输入
+序列长度（`--scheduler-reserve-full-isl`，在 vLLM 0.34.0 中默认开启）。这样可以
+避免长 prompt 排在一个永远无法容纳其满上下文的 KV 池后面。
+
+开启 `--allow-kv-oversubscription`（或 `ALLOW_KV_OVERSUBSCRIPTION=1`，或
+`--set ALLOW_KV_OVERSUBSCRIPTION=1`；经典菜单的 Advanced options 和 Launcher
+console 的 Service 设置也提供同一开关）后，只会跳过 launcher 的最坏情况准入
+失败，并向 vLLM 传入 `--no-scheduler-reserve-full-isl`。vLLM 随后按当前 KV
+余量准入请求，而不是预扣每条请求的完整上下文。例如，2M token 的 KV 池可以在
+`MAX_NUM_SEQS=8`、`MAX_MODEL_LEN=1048576` 下运行，只要并发请求当前的 KV 总和
+不超过容量；超出容量的请求会排队，或被抢占后重新计算。
+
+这不是容量提升，只改变准入策略。仍需为 prefill 激活留出余量，并在目标负载下
+检查实时 KV 总和。该开关默认关闭。
+
 ## SWA 下一轮前缀保留
 
 前缀缓存通常只复用已完成请求的全注意力 KV 块；滑动窗口 KV 块在请求结束时释放，

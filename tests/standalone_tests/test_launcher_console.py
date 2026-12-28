@@ -6550,6 +6550,7 @@ class ConsoleAppTests(unittest.TestCase):
                     "DISABLE_LOG_STATS",
                     "ENFORCE_EAGER",
                     "NO_ASYNC_SCHEDULING",
+                    "ALLOW_KV_OVERSUBSCRIPTION",
                     "VLLM_ALLOW_LONG_MAX_MODEL_LEN",
                     "COMPILATION_CONFIG_JSON",
                     "ADDITIONAL_CONFIG_JSON",

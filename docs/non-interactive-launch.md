@@ -57,6 +57,28 @@ of `1` allows prefill every step. A longer interval gives active decode more
 steps while new prompts wait longer for their first token. The scheduler
 can relax the interval when requests back up.
 
+## KV cache oversubscription
+
+By default the launcher requires the startup KV pool to admit the configured
+worst case, `MAX_NUM_SEQS × MAX_MODEL_LEN` tokens, and vLLM reserves the full
+input sequence length before admitting a request (`--scheduler-reserve-full-isl`,
+on by default in vLLM 0.34.0). This prevents long prompts from queuing behind a
+KV pool that can never hold them at full context.
+
+Enable `--allow-kv-oversubscription` (or `ALLOW_KV_OVERSUBSCRIPTION=1`, or
+`--set ALLOW_KV_OVERSUBSCRIPTION=1`; the classic Advanced options and Launcher
+console Service settings expose the same toggle) to bypass only the launcher
+worst-case admission failure and pass `--no-scheduler-reserve-full-isl` to
+vLLM. vLLM then admits requests against current KV availability instead of
+charging every request's full context up front. For example, a 2M-token KV pool
+can serve `MAX_NUM_SEQS=8` with `MAX_MODEL_LEN=1048576` while the active
+requests' combined live KV stays within capacity; streams whose combined
+context exceeds the pool wait or are preempted and recomputed.
+
+This is not a capacity increase: it changes admission only. Leave headroom for
+prefill activations and verify the live KV sum under the target workload. The
+default remains off.
+
 ## SWA next-turn prefix retention
 
 Prefix caching normally reuses only the full-attention KV blocks of a completed

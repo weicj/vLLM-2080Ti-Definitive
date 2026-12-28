@@ -1420,4 +1420,12 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   validate_nccl_p2p_level
 )
 
+(
+  unset ALLOW_KV_OVERSUBSCRIPTION
+  parse_launcher_args --allow-kv-oversubscription
+  assert_eq 1 "${ALLOW_KV_OVERSUBSCRIPTION:-}" "KV oversubscription CLI flag"
+  parse_launcher_args --allow-kv-oversubscription=0
+  assert_eq 0 "${ALLOW_KV_OVERSUBSCRIPTION:-}" "KV oversubscription explicit value"
+)
+
 echo "launcher_profile_schema_ok"
