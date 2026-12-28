@@ -206,7 +206,10 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 </details>
 
-**v0.3.8 重点提升：** 新增实验性 DSpine2 草稿支持，提供 131,072-token 单路档。
+**v0.3.8 重点提升：**
+
+1. **更多硬件选择：** 新增 [@JohnieBraaf](https://github.com/JohnieBraaf) 在 [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302) 贡献的 10 个社区 4 × 2080 Ti TP4 预设和 2 个 2 × 2080 Ti NVFP4-KV 预设。
+2. **实验性 DSpine2：** 新增 131,072-token 单路草稿档。
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
