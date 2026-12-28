@@ -12,6 +12,9 @@ SPECULATIVE_METHOD=none
 SPECULATIVE_MODEL=unused/repo-id
 KV_DISK_CACHE_DIR=/mnt/nvme/kv-cache
 KV_DISK_CPU_BYTES=4294967296
+KV_DISK_CACHE_SCOPE=auto:30
+KV_DISK_CACHE_RATIO=75
+KV_DISK_CACHE_MIN_TOKENS=512
 ENABLE_PREFIX_CACHING=1
 DISABLE_PREFIX_CACHING=0
 mkdir -p "$MODEL_DIR" "$fixture_dir/draft"
@@ -54,6 +57,9 @@ assert config["kv_role"] == "kv_both"
 extra = config["kv_connector_extra_config"]
 assert extra["cpu_bytes_to_use"] == 4294967296
 assert extra["spec_name"] == "TieringOffloadingSpec"
+assert extra["prefix_cache_scope"] == "auto:30"
+assert extra["prefix_cache_ratio"] == 0.75
+assert extra["prefix_cache_min_tokens"] == 512
 assert extra["secondary_tiers"] == [
     {
         "type": "fs",
@@ -84,6 +90,24 @@ if validate_disk_kv_cache_config 2>/dev/null; then
   exit 1
 fi
 KV_DISK_CPU_BYTES=4294967296
+KV_DISK_CACHE_SCOPE=bogus
+if validate_disk_kv_cache_config 2>/dev/null; then
+  echo "invalid disk KV scope unexpectedly accepted" >&2
+  exit 1
+fi
+KV_DISK_CACHE_SCOPE=auto:30
+KV_DISK_CACHE_RATIO=0
+if validate_disk_kv_cache_config 2>/dev/null; then
+  echo "invalid disk KV ratio unexpectedly accepted" >&2
+  exit 1
+fi
+KV_DISK_CACHE_RATIO=75
+KV_DISK_CACHE_MIN_TOKENS=0
+if validate_disk_kv_cache_config 2>/dev/null; then
+  echo "invalid disk KV min tokens unexpectedly accepted" >&2
+  exit 1
+fi
+KV_DISK_CACHE_MIN_TOKENS=512
 
 DISABLE_PREFIX_CACHING=1
 if validate_disk_kv_cache_config 2>/dev/null; then
@@ -137,8 +161,12 @@ menu_select() { printf 'enabled\n'; }
 prompt_default() { printf '%s\n' "$2"; }
 KV_DISK_CACHE_DIR=/mnt/nvme/kv-cache
 KV_DISK_CPU_BYTES=4294967296
+KV_DISK_CACHE_SCOPE=auto:30
+KV_DISK_CACHE_RATIO=75
+KV_DISK_CACHE_MIN_TOKENS=512
 edit_disk_kv_cache_menu
 [[ "$KV_DISK_CACHE_DIR" == /mnt/nvme/kv-cache ]]
+[[ "$KV_DISK_CACHE_SCOPE" == auto:30 ]]
 
 MODEL_FAMILY=muse_glimmer
 MESSAGE_TYPE=text+image
@@ -174,5 +202,6 @@ fi
 menu_select() { printf 'disabled\n'; }
 edit_prefix_cache_menu
 [[ -z "$KV_DISK_CACHE_DIR" && -z "$KV_DISK_CPU_BYTES" ]]
+[[ -z "$KV_DISK_CACHE_SCOPE" && -z "$KV_DISK_CACHE_RATIO" && -z "$KV_DISK_CACHE_MIN_TOKENS" ]]
 
 echo "Disk KV cache launcher checks passed"

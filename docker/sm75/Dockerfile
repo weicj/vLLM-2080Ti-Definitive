@@ -365,3 +365,17 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
         "$site/vllm/v1/attention/backends/flashinfer.py" \
         "$site/vllm/v1/worker/gpu/model_runner.py"; \
     python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0'
+
+# Disk KV prefix scope policy for the built-in filesystem offload tier.
+# Select a stable shared-prefix scope (auto/fixed/ratio) for persisted and
+# restored prompt tokens. Launcher forwards the settings through
+# kv_connector_extra_config.
+RUN --mount=type=bind,source=docker/sm75/runtime/shared,target=/shared-runtime \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    install -m 0644 /shared-runtime/prefix_cache_scope.py \
+        "$site/vllm/v1/kv_offload/prefix_cache_scope.py"; \
+    python3 -m compileall -q \
+        "$site/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py" \
+        "$site/vllm/v1/kv_offload/prefix_cache_scope.py"; \
+    python3 -c 'from vllm.v1.kv_offload.prefix_cache_scope import parse_prefix_cache_scope; assert parse_prefix_cache_scope("auto").mode == "auto"'

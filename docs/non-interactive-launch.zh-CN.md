@@ -136,13 +136,34 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
 
 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存。Launcher 使用 `kv_role: kv_both` 的 `OffloadingConnector` 会让 vLLM 把已禁用（`limit=0`）的 `video` 模态当作只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。Launcher 会拒绝该组合；在上游 vLLM 修复前请关闭磁盘 KV，或改用纯文本路线。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
 
+### 前缀范围策略
+
+磁盘层按内容寻址的块哈希链保存每个 KV 块，因此只要请求前缀相同，尾部不同也能命中。范围策略决定每个请求持久化和查找多少 token：
+
+| 设置 | 含义 |
+| --- | --- |
+| `KV_DISK_CACHE_SCOPE=auto`（默认） | 与最近 `auto:<window>` 个已接收请求（默认窗口 `30`）比较，取最长公共 token 前缀。如果公共前缀短于 `KV_DISK_CACHE_MIN_TOKENS`（默认 `512`），回退到按 `KV_DISK_CACHE_RATIO`（默认 `75`，即 75%）截取当前 prompt。 |
+| `auto:<window>` | 同上，自定义最近请求窗口，范围 1–64。 |
+| `full`（或 `all`） | 缓存完整 prompt 前缀（vLLM 原始行为）。 |
+| `fixed:<tokens>` 或直接写 `<tokens>` | 只缓存前 N 个 prompt token。 |
+| `ratio:<fraction>` 或 `ratio:<percent>` | 缓存 prompt 的前 N 比例；`KV_DISK_CACHE_RATIO` 是默认比例（`75` 表示 `0.75`）。 |
+
+最终范围会被限制在 prompt 长度内，并向下同时对齐到连接器的哈希步长与 chunk 对齐边界，因此在全注意力、滑动窗口或 Mamba 分组下，配置细微变化都不会破坏 chunk key。`full` 保持上游行为。`auto` 的比较历史仅存在于每个引擎进程的内存中（最多 64 个已接收请求；`auto:<window>` 最多检查最新的 64 个），不跨重启持久化，也不在连接器实例间共享；因此重启后的第一个请求走比例回退。该策略面向 agent 工作负载：每个请求共享固定的 system prompt，仅尾部上下文变化；第一个请求先按比例预热缓存，后续请求把持久化和查找收窄到公共 system-prefix 边界。需要完整缓存时设为 `full`，已知固定共享长度时可用 `fixed:<tokens>`。
+
+Launcher 控制台的 **System → paths → Disk KV cache directory** 可指定磁盘目录，**Settings → Cache** 提供上述三个范围字段；这些值会保存到 launcher 状态，也可用 `--set` 传入。
+
 ```bash
 ./launcher.sh \
   --model-dir /path/to/Qwen3.8-27B-AWQ-INT4 \
   --gpu-devices 0,1,2,3 --tp-size 4 \
   --set KV_DISK_CACHE_DIR=/path/to/ssd-cache \
   --set KV_DISK_CPU_BYTES=4294967296 \
+  --set KV_DISK_CACHE_SCOPE=auto \
+  --set KV_DISK_CACHE_RATIO=75 \
+  --set KV_DISK_CACHE_MIN_TOKENS=512 \
   --print-config
 ```
 
 去掉 `--print-config` 即可启动。启用后 launcher 会要求打开前缀缓存，并设置稳定的 `PYTHONHASHSEED`。停止服务前应等待 `vllm:kv_offload_tiering_active_cascade_jobs` 回到零。重启后可查看 `vllm:external_prefix_cache_hits_total`，以及文件系统层的 `vllm:kv_offload_tiering_chunk_hits_total`、`vllm:kv_offload_tiering_read_bytes_total`。
+
+已在超服 2 × T10 主机用默认 `auto` 范围验证重启后的磁盘复用：Qwen4-35B-A3B-W4A16 两个请求均复用 2,304 个 prompt token（文件系统块命中 6/6）。

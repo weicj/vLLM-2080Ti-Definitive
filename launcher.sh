@@ -1101,6 +1101,9 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   PREFIX_CACHE_NEXT_TURN_RETENTION
   KV_DISK_CACHE_DIR
   KV_DISK_CPU_BYTES
+  KV_DISK_CACHE_SCOPE
+  KV_DISK_CACHE_RATIO
+  KV_DISK_CACHE_MIN_TOKENS
   ENABLE_YARN
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
@@ -2064,6 +2067,9 @@ save_manager_state() {
     printf 'ENABLE_PREFIX_CACHING=%q\n' "${ENABLE_PREFIX_CACHING:-1}"
     printf 'KV_DISK_CACHE_DIR=%q\n' "${KV_DISK_CACHE_DIR:-}"
     printf 'KV_DISK_CPU_BYTES=%q\n' "${KV_DISK_CPU_BYTES:-}"
+    printf 'KV_DISK_CACHE_SCOPE=%q\n' "${KV_DISK_CACHE_SCOPE:-}"
+    printf 'KV_DISK_CACHE_RATIO=%q\n' "${KV_DISK_CACHE_RATIO:-}"
+    printf 'KV_DISK_CACHE_MIN_TOKENS=%q\n' "${KV_DISK_CACHE_MIN_TOKENS:-}"
     printf 'ENABLE_PROMPT_TOKENS_DETAILS=%q\n' "${ENABLE_PROMPT_TOKENS_DETAILS:-1}"
     printf 'MAX_MODEL_LEN=%q\n' "${MAX_MODEL_LEN:-}"
     printf 'GPU_UTIL=%q\n' "${GPU_UTIL:-}"
@@ -2576,6 +2582,49 @@ validate_disk_kv_cache_config() {
     echo "ERROR: KV_DISK_CPU_BYTES must be a positive byte count." >&2
     return 1
   fi
+  local disk_scope=${KV_DISK_CACHE_SCOPE:-auto}
+  local disk_ratio=${KV_DISK_CACHE_RATIO:-75}
+  local disk_min_tokens=${KV_DISK_CACHE_MIN_TOKENS:-512}
+  if ! python3 - "$disk_scope" "$disk_ratio" "$disk_min_tokens" <<'PY'
+import sys
+
+scope, ratio_text, min_tokens_text = sys.argv[1:]
+scope = scope.strip().lower() or "auto"
+valid_scope = scope in {"full", "all", "auto"}
+if scope.startswith("auto:"):
+    raw = scope.split(":", 1)[1]
+    valid_scope = raw.isdigit() and 1 <= int(raw) <= 64
+elif scope.startswith("fixed:"):
+    raw = scope.split(":", 1)[1]
+    valid_scope = raw.isdigit() and int(raw) > 0
+elif scope.isdigit():
+    valid_scope = int(scope) > 0
+elif scope.startswith("ratio:"):
+    raw = scope.split(":", 1)[1].strip()
+    percent = raw.endswith("%")
+    if percent:
+        raw = raw[:-1]
+    try:
+        value = float(raw)
+        valid_scope = 0 < (value / 100 if percent else value) <= 1 or (
+            not percent and 1 < value <= 100
+        )
+    except ValueError:
+        valid_scope = False
+try:
+    ratio = float(ratio_text)
+    if ratio > 1:
+        ratio /= 100
+    valid_ratio = 0 < ratio <= 1
+except ValueError:
+    valid_ratio = False
+valid_min = min_tokens_text.isdigit() and int(min_tokens_text) > 0
+raise SystemExit(0 if valid_scope and valid_ratio and valid_min else 1)
+PY
+  then
+    echo "ERROR: Invalid disk KV cache scope/ratio/min-tokens (scope=$disk_scope ratio=$disk_ratio min_tokens=$disk_min_tokens)." >&2
+    return 1
+  fi
   if [[ "${MODEL_FAMILY:-}" == deepseek_v41 || -n "${FLASH_NEXT_ROUTE:-}" ||
         "$(current_prefix_cache_label)" != enabled ]]; then
     echo "ERROR: Disk KV cache requires prefix caching to be enabled." >&2
@@ -2592,18 +2641,27 @@ disk_kv_transfer_config() {
     echo "ERROR: Disk KV cache checkpoint fingerprint is missing." >&2
     return 1
   fi
-  python3 - "$KV_DISK_CACHE_DIR" "$KV_DISK_CPU_BYTES" "$DISK_KV_CHECKPOINT_FINGERPRINT" <<'PY'
+  python3 - "$KV_DISK_CACHE_DIR" "$KV_DISK_CPU_BYTES" \
+    "$DISK_KV_CHECKPOINT_FINGERPRINT" \
+    "${KV_DISK_CACHE_SCOPE:-auto}" "${KV_DISK_CACHE_RATIO:-75}" \
+    "${KV_DISK_CACHE_MIN_TOKENS:-512}" <<'PY'
 import json
 import os
 import sys
 
-root_dir, cpu_bytes, fingerprint = sys.argv[1:]
+root_dir, cpu_bytes, fingerprint, scope, ratio_text, min_tokens = sys.argv[1:]
+ratio = float(ratio_text)
+if ratio > 1.0:
+    ratio /= 100.0
 print(json.dumps({
     "kv_connector": "OffloadingConnector",
     "kv_role": "kv_both",
     "kv_connector_extra_config": {
         "cpu_bytes_to_use": int(cpu_bytes),
         "spec_name": "TieringOffloadingSpec",
+        "prefix_cache_scope": scope,
+        "prefix_cache_ratio": ratio,
+        "prefix_cache_min_tokens": int(min_tokens),
         "secondary_tiers": [{
             "type": "fs",
             "root_dir": os.path.join(root_dir, f"checkpoint-{fingerprint}"),
@@ -4585,6 +4643,9 @@ edit_advanced_parameters() {
     ENABLE_PREFIX_CACHING=0
     KV_DISK_CACHE_DIR=""
     KV_DISK_CPU_BYTES=""
+    KV_DISK_CACHE_SCOPE=""
+    KV_DISK_CACHE_RATIO=""
+    KV_DISK_CACHE_MIN_TOKENS=""
   fi
   CUSTOM_ALL_REDUCE_MODE=$(prompt_optional "Custom all-reduce mode (auto/off)" "${CUSTOM_ALL_REDUCE_MODE:-auto}") || return 0
   unset DISABLE_CUSTOM_ALL_REDUCE
@@ -4690,6 +4751,9 @@ edit_prefix_cache_menu() {
       ENABLE_PREFIX_CACHING=0
       KV_DISK_CACHE_DIR=""
       KV_DISK_CPU_BYTES=""
+      KV_DISK_CACHE_SCOPE=""
+      KV_DISK_CACHE_RATIO=""
+      KV_DISK_CACHE_MIN_TOKENS=""
       ;;
     *)
       ENABLE_PREFIX_CACHING=1
@@ -4701,7 +4765,7 @@ edit_prefix_cache_menu() {
 }
 
 edit_disk_kv_cache_menu() {
-  local choice dir cpu_bytes
+  local choice dir cpu_bytes scope ratio min_tokens
   local current=disabled
   [[ -n "${KV_DISK_CACHE_DIR:-}" ]] && current=enabled
   choice=$(menu_select "Disk KV cache" "$current" disabled enabled) || return 0
@@ -4709,14 +4773,25 @@ edit_disk_kv_cache_menu() {
     normalize_message_type_defaults || return 1
     dir=$(prompt_default "SSD cache directory" "${KV_DISK_CACHE_DIR:-/mnt/nvme/vllm-kv-cache}") || return 0
     cpu_bytes=$(prompt_default "CPU staging bytes" "${KV_DISK_CPU_BYTES:-4294967296}") || return 0
-    if ! KV_DISK_CACHE_DIR=$dir KV_DISK_CPU_BYTES=$cpu_bytes validate_disk_kv_cache_config; then
+    scope=$(prompt_default "Prefix cache scope (full/auto/auto:N/fixed:N/ratio:R)" "${KV_DISK_CACHE_SCOPE:-auto}") || return 0
+    ratio=$(prompt_default "Auto cache ratio percent" "${KV_DISK_CACHE_RATIO:-75}") || return 0
+    min_tokens=$(prompt_default "Auto minimum shared prefix tokens" "${KV_DISK_CACHE_MIN_TOKENS:-512}") || return 0
+    if ! KV_DISK_CACHE_DIR=$dir KV_DISK_CPU_BYTES=$cpu_bytes \
+      KV_DISK_CACHE_SCOPE=$scope KV_DISK_CACHE_RATIO=$ratio \
+      KV_DISK_CACHE_MIN_TOKENS=$min_tokens validate_disk_kv_cache_config; then
       return 1
     fi
     KV_DISK_CACHE_DIR=$dir
     KV_DISK_CPU_BYTES=$cpu_bytes
+    KV_DISK_CACHE_SCOPE=$scope
+    KV_DISK_CACHE_RATIO=$ratio
+    KV_DISK_CACHE_MIN_TOKENS=$min_tokens
   else
     KV_DISK_CACHE_DIR=""
     KV_DISK_CPU_BYTES=""
+    KV_DISK_CACHE_SCOPE=""
+    KV_DISK_CACHE_RATIO=""
+    KV_DISK_CACHE_MIN_TOKENS=""
   fi
   save_manager_state
 }
@@ -5000,7 +5075,11 @@ runtime_parameter_menu() {
     reasoning_value=$(menu_value "$(current_reasoning_label)")
     tool_calling_value=$(menu_value "$(current_tool_calling_label)")
     prefix_cache_value=$(menu_value "$(current_prefix_cache_label)")
-    disk_kv_value=$(menu_value "${KV_DISK_CACHE_DIR:-disabled}")
+    if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
+      disk_kv_value=$(menu_value "${KV_DISK_CACHE_DIR} (${KV_DISK_CACHE_SCOPE:-auto}, ${KV_DISK_CACHE_RATIO:-75}%)")
+    else
+      disk_kv_value=$(menu_value disabled)
+    fi
     activation_steering_value=$(menu_value "$(current_activation_steering_label)")
 
     if is_tty; then
@@ -8268,6 +8347,7 @@ Launch summary:
   Prefix cache:         $(current_prefix_cache_label)
   Prefix retention:     next-turn $(current_prefix_cache_next_turn_label), interval ${PREFIX_CACHE_RETENTION_INTERVAL:-default}
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}
+  Disk KV scope:        $([[ -n "${KV_DISK_CACHE_DIR:-}" ]] && printf '%s (ratio %s%%, min shared %s tokens)' "${KV_DISK_CACHE_SCOPE:-auto}" "${KV_DISK_CACHE_RATIO:-75}" "${KV_DISK_CACHE_MIN_TOKENS:-512}" || printf 'n/a')
   PLE placement:        $ple_label
   Looped Qwen4:         ${QWEN4_LOOP:-0}
   Fixed KV budget:      $kv_budget

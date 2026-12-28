@@ -150,8 +150,9 @@ A read-only checkpoint browser replacing long path typing.
 - Selecting a target updates `MODEL_DIR`, `SERVED_NAME`, `MODEL_FAMILY` and
   `QUANTIZATION`, then auto-applies the best matching route profile when
   Auto-apply matching profile is enabled.
-- Directory settings such as **Disk KV cache directory** (Settings → Cache) and
-  the **Profile**, **Template**, **Log** and **JIT cache** directories
+- Directory settings such as **Disk KV cache directory** (System → Runtime &
+  paths, also editable under Settings → Cache) and the **Profile**,
+  **Template**, **Log** and **JIT cache** directories
   (System → Runtime & paths) open the directory browser
   (`Select directory — <field>`): `Enter` opens the highlighted folder, `U` or
   `Use this folder` chooses the current folder, `M` opens the manual path
@@ -242,8 +243,10 @@ right pane already names the selected model family):
   prefix caching (a single canonical `ENABLE_PREFIX_CACHING` toggle; legacy
   `DISABLE_PREFIX_CACHING` state is migrated instead of shown as a conflicting
   second switch), hybrid KV manager toggle, Mamba cache mode, disk KV cache
-  directory (opens the directory browser), CPU staging bytes, and the
-  FlashInfer full-context KV staging budget in MiB for NemoChonk and Muse INT4 KV.
+  directory (opens the directory browser), CPU staging bytes, disk prefix scope
+  (`auto`/`full`/`fixed:N`/`ratio:R`), auto fallback ratio and minimum shared
+  tokens, and the FlashInfer full-context KV staging budget in MiB for
+  NemoChonk and Muse INT4 KV.
 - **Speculative**: speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`),
   tokens, draft path (opens the draft model browser), draft sampling method,
   attention backend/KV precision, draft TP size, local argmax reduction and
@@ -435,8 +438,9 @@ Environment and maintenance tasks live in their own **System** workspace
 It has seven panels with the same category-focus navigation as Settings:
 
 - **Runtime & paths**: console/launcher runtime paths and tool directories.
-  - **Profile directory**, **Template directory**, **Log directory** and **JIT
-    cache directory** are editable: `Enter` opens the directory browser (`U`
+  - **Profile directory**, **Template directory**, **Log directory**,
+    **Disk KV cache directory** and **JIT cache directory** are editable:
+    `Enter` opens the directory browser (`U`
     chooses the current folder, `M` opens the manual path dialog and can create
     missing folders). Changes are saved under `paths` in the console UI state
     and restored on the next launch.

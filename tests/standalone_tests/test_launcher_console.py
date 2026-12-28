@@ -897,8 +897,17 @@ class ConsoleDataTests(unittest.TestCase):
             args_disk, _ = config2.build_launch_command()
             self.assertIn("KV_DISK_CACHE_DIR=/tmp/kv-cache", args_disk)
             self.assertIn(f"KV_DISK_CPU_BYTES={data.DEFAULT_KV_DISK_CPU_BYTES}", args_disk)
+            self.assertIn(f"KV_DISK_CACHE_SCOPE={data.DEFAULT_KV_DISK_SCOPE}", args_disk)
+            self.assertIn(f"KV_DISK_CACHE_RATIO={data.DEFAULT_KV_DISK_RATIO}", args_disk)
+            self.assertIn(
+                f"KV_DISK_CACHE_MIN_TOKENS={data.DEFAULT_KV_DISK_MIN_TOKENS}",
+                args_disk,
+            )
             config2.set("KV_DISK_CACHE_DIR", "")
             self.assertEqual(config2.get("KV_DISK_CPU_BYTES", ""), "")
+            self.assertEqual(config2.get("KV_DISK_CACHE_SCOPE", ""), "")
+            self.assertEqual(config2.get("KV_DISK_CACHE_RATIO", ""), "")
+            self.assertEqual(config2.get("KV_DISK_CACHE_MIN_TOKENS", ""), "")
             self.assertEqual(env["LOG_DIR"], str(log_dir))
             self.assertEqual(env["PROFILE_DIR"], str(pdir))
             self.assertNotIn("MODEL_DIR", env)
@@ -5632,6 +5641,7 @@ class ConsoleAppTests(unittest.TestCase):
                     "__sys_log_dir__",
                     "__sys_state_file__",
                     "__sys_jit_cache_dir__",
+                    "__sys_kv_disk_cache_dir__",
                     "__sys_jit_meta_file__",
                     "__sys_ui_state__",
                     "__sys_instance_file__",
@@ -5738,7 +5748,13 @@ class ConsoleAppTests(unittest.TestCase):
             fields = app.system_fields()
             keys = [spec.key for spec in fields]
             by_key = {spec.key: idx for idx, spec in enumerate(fields)}
-            for key in ("PROFILE_DIR", "TEMPLATE_DIR", "__sys_log_dir__", "__sys_jit_cache_dir__"):
+            for key in (
+                "PROFILE_DIR",
+                "TEMPLATE_DIR",
+                "__sys_log_dir__",
+                "__sys_jit_cache_dir__",
+                "__sys_kv_disk_cache_dir__",
+            ):
                 self.assertEqual(fields[by_key[key]].kind, "dir")
             for key in ("__sys_runtime_root__", "__sys_tools_dir__", "__sys_state_file__", "__sys_jit_meta_file__", "__sys_ui_state__", "__sys_instance_file__"):
                 self.assertEqual(fields[by_key[key]].kind, "info")
@@ -5800,6 +5816,41 @@ class ConsoleAppTests(unittest.TestCase):
             (bundle / "kernel.bin").write_bytes(b"x" * 10)
             entries = app._refresh_cache_entries(force=True)
             self.assertEqual([entry.path for entry in entries], [bundle])
+
+            # Disk KV cache directory is managed from System → Paths too.
+            new_kv_cache = tmp_path / "external-disk" / "kv-disk-cache"
+            new_kv_cache.mkdir(parents=True)
+            app.handle_action(("system_field", by_key["__sys_kv_disk_cache_dir__"]))
+            self.assertEqual(app.page, "models")
+            self.assertEqual(app.models_mode, "dir:__sys_kv_disk_cache_dir__")
+            app.handle_text("m")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text(str(new_kv_cache))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.page, "system")
+            self.assertEqual(
+                app.config.get("KV_DISK_CACHE_DIR"), str(new_kv_cache.resolve())
+            )
+            self.assertEqual(
+                app.config.get("KV_DISK_CPU_BYTES"), data.DEFAULT_KV_DISK_CPU_BYTES
+            )
+            self.assertEqual(
+                app.config.get("KV_DISK_CACHE_SCOPE"), data.DEFAULT_KV_DISK_SCOPE
+            )
+            self.assertEqual(
+                app.config.get("KV_DISK_CACHE_RATIO"), data.DEFAULT_KV_DISK_RATIO
+            )
+            self.assertEqual(
+                app.config.get("KV_DISK_CACHE_MIN_TOKENS"),
+                data.DEFAULT_KV_DISK_MIN_TOKENS,
+            )
+            launch_args, _env = app.config.build_launch_command()
+            self.assertIn(
+                f"KV_DISK_CACHE_DIR={new_kv_cache.resolve()}", launch_args
+            )
+            self.assertIn(
+                f"KV_DISK_CACHE_SCOPE={data.DEFAULT_KV_DISK_SCOPE}", launch_args
+            )
 
             # Profile and template directories persist as console overrides.
             new_profiles = tmp_path / "external-disk" / "profiles"

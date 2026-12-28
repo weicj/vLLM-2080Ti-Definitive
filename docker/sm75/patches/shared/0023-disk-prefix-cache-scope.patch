@@ -1,0 +1,124 @@
+--- a/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py
++++ b/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py
+@@ -60,6 +60,12 @@
+     TierMatcher,
+     make_offload_key,
+ )
++from vllm.v1.kv_offload.prefix_cache_scope import (
++    PrefixCacheScope,
++    PrefixScopeHistory,
++    parse_prefix_cache_scope,
++    select_prefix_scope_tokens,
++)
+ from vllm.v1.metrics.cache_hit_source import CacheHitSource
+ from vllm.v1.outputs import KVConnectorOutput
+ from vllm.v1.request import Request, RequestStatus
+@@ -169,6 +175,7 @@
+     sync_load_budget_bytes: int = 0
+     # KV bytes per token on one worker, summed over the offloaded groups.
+     kv_bytes_per_token: int = 0
++    prefix_cache_scope: PrefixCacheScope = PrefixCacheScope()
+ 
+     @classmethod
+     def from_spec(
+@@ -327,6 +334,18 @@
+                 // g.tokens_per_block
+                 for g in spec.config.groups
+             ),
++            prefix_cache_scope=parse_prefix_cache_scope(
++                spec.extra_config.get("prefix_cache_scope", "full"),
++                ratio=spec.extra_config.get(
++                    "prefix_cache_ratio", PrefixCacheScope().ratio
++                ),
++                min_tokens=spec.extra_config.get(
++                    "prefix_cache_min_tokens", PrefixCacheScope().min_tokens
++                ),
++                default_window=spec.extra_config.get(
++                    "prefix_cache_auto_window", PrefixCacheScope().auto_window
++                ),
++            ),
+         )
+ 
+ 
+@@ -355,6 +374,8 @@
+     max_load_tokens: int | None = None
+     # upper bound on tokens to offload for this request; None means no cap
+     max_offload_tokens: int | None = None
++    # absolute prompt-token cap applied to both disk lookup and store
++    prefix_cache_scope_tokens: int | None = None
+     # number of hits in the GPU cache
+     num_locally_computed_tokens: int = 0
+     # In-flight job IDs. Per the connector's invariant, at any given time
+@@ -616,6 +637,7 @@
+         )
+         self.manager: OffloadingManager = spec.get_manager()
+         self._connector_stats = OffloadingConnectorStats()
++        self._prefix_scope_history = PrefixScopeHistory()
+         self.use_lookahead_block_hashes = vllm_config.num_hash_lookahead_tokens > 0
+ 
+         # The static config facts ride on the first stats payload of this
+@@ -934,6 +956,10 @@
+                 max_hit_size_tokens,
+                 num_computed_tokens + req_status.max_load_tokens,
+             )
++        if req_status.prefix_cache_scope_tokens is not None:
++            max_hit_size_tokens = min(
++                max_hit_size_tokens, req_status.prefix_cache_scope_tokens
++            )
+         if self._sliding_window_groups and self._mamba_align_size is not None:
+             # Constrain hit-window to the mamba block size.
+             max_hit_size_tokens = round_down(
+@@ -1206,6 +1232,10 @@
+                 max_boundary,
+                 local_tokens + req_status.max_load_tokens,
+             )
++        if req_status.prefix_cache_scope_tokens is not None:
++            max_boundary = min(
++                max_boundary, req_status.prefix_cache_scope_tokens
++            )
+         max_boundary = round_down(max_boundary, tokens_per_hash)
+         if max_boundary <= complete_boundary:
+             return complete_hit
+@@ -1352,10 +1382,42 @@
+         except Exception:
+             del self._req_status[request.request_id]
+             raise
++        self._apply_prefix_cache_scope(req_status)
+         self._events_tracker.on_new_request(
+             req_context, request, self.config.kv_group_configs
+         )
+ 
++    def _apply_prefix_cache_scope(self, req_status: RequestOffloadState) -> None:
++        """Cap disk offload/load to the configured prompt prefix scope."""
++        policy = self.config.prefix_cache_scope
++        if policy.mode == "full":
++            return
++        request = req_status.req
++        cap = select_prefix_scope_tokens(
++            policy,
++            prompt_tokens=request.num_prompt_tokens,
++            block_hashes=request.block_hashes,
++            tokens_per_hash=self.config.tokens_per_hash,
++            alignment_tokens=self.config.alignment_tokens,
++            history=(
++                self._prefix_scope_history if policy.mode == "auto" else None
++            ),
++        )
++        req_status.prefix_cache_scope_tokens = cap
++        if req_status.max_offload_tokens is not None:
++            req_status.max_offload_tokens = min(cap, req_status.max_offload_tokens)
++        else:
++            req_status.max_offload_tokens = cap
++        if policy.mode == "auto":
++            self._prefix_scope_history.add(request.block_hashes)
++        logger.debug(
++            "Request %s: disk prefix scope %s selected %d of %d prompt tokens",
++            request.request_id,
++            policy.describe(),
++            cap,
++            request.num_prompt_tokens,
++        )
++
+     def get_num_new_matched_tokens(
+         self,
+         request: Request,
