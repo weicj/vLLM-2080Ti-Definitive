@@ -183,14 +183,19 @@ cache data while the service is stopped. `KV_DISK_CPU_BYTES` limits only host
 RAM staging. The launcher fixes `PYTHONHASHSEED=0` when disk caching is enabled
 and rejects another value, so block hashes stay stable across restarts.
 
-Disk KV caching is unavailable for Muse-Glimmer text and image routes on
-vLLM 0.34.0. The OffloadingConnector `kv_role: kv_both` role makes vLLM treat
-the disabled (`limit=0`) video modality as an embedding-only modality and
-inflates the encoder budget from 4,096 to 76,800 tokens, causing startup encoder
-profiling to run out of memory. The launcher rejects this combination; disable
-disk KV or use a text-only route until upstream vLLM fixes it.
-See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)
-and [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
+Disk KV caching supports Muse-Glimmer text and image routes. vLLM 0.34.0
+treated the in-engine OffloadingConnector `kv_role: kv_both` role as a
+disaggregated KV consumer, which made the disabled (`limit=0`) video modality
+look like an embedding-only modality and inflated the encoder budget from 4,096
+to 76,800 tokens, causing startup encoder profiling to run out of memory. The
+shared runtime patch excludes `OffloadingConnector` from that consumer check,
+so the encoder budget stays at 4,096 tokens. See
+[issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) and
+[vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
+On the Superserver 2 × T10 host, a Muse-Glimmer-1.5-30B-INT4 probe after
+restart reused 2,944 and 2,368 prompt tokens (677/677 filesystem chunk hits,
+180,244,480 bytes read back) with the encoder budget at 4,096 tokens and no
+startup OOM.
 
 ```bash
 ./launcher.sh \

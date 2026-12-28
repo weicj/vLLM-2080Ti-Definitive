@@ -134,7 +134,8 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
 
 文件系统层不会自动淘汰旧文件，也没有磁盘配额；请使用空间充足的专用卷，监控用量，并在服务停止后清理过期缓存。`KV_DISK_CPU_BYTES` 只限制主机内存暂存空间。启用磁盘缓存时 launcher 固定 `PYTHONHASHSEED=0`，并拒绝其他值，以保证重启后的块哈希稳定。
 
-在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存。Launcher 使用 `kv_role: kv_both` 的 `OffloadingConnector` 会让 vLLM 把已禁用（`limit=0`）的 `video` 模态当作只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。Launcher 会拒绝该组合；在上游 vLLM 修复前请关闭磁盘 KV，或改用纯文本路线。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
+Muse-Glimmer 图文路线支持磁盘 KV 缓存。vLLM 0.34.0 曾把引擎内 `kv_role: kv_both` 的 `OffloadingConnector` 当作分离式 KV consumer，使已禁用（`limit=0`）的 `video` 模态看起来像只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。共享运行时补丁将 `OffloadingConnector` 排除在该 consumer 判定之外，编码器预算保持 4,096 token。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
+在超服 2 × T10 主机上，Muse-Glimmer-1.5-30B-INT4 服务重启后的探测请求复用 2,944 与 2,368 个 prompt token（677/677 文件系统块命中，读回 180,244,480 字节），编码器预算保持 4,096 token，未发生启动 OOM。
 
 ```bash
 ./launcher.sh \
