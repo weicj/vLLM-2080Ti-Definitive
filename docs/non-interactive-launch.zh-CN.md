@@ -152,7 +152,7 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
 | `fixed:<tokens>` 或直接写 `<tokens>` | 只缓存前 N 个 prompt token。 |
 | `ratio:<fraction>` 或 `ratio:<percent>` | 缓存 prompt 的前 N 比例；`KV_DISK_CACHE_RATIO` 是默认比例（`75` 或 `75%` 表示 `0.75`）。 |
 
-最终范围会被限制在 prompt 长度内，并向下同时对齐到连接器的哈希步长与所有 KV 分组 chunk 边界（含 SWA/Mamba），同时把范围边界保留为 SWA/Mamba 稀疏存储检查点，因此在边界处查找在重启后仍可命中。存在需要丢弃尾部块的旧式 EAGLE/MTP 草稿分组时，会在范围上限下再预留一个对齐单位，使草稿边界块依赖的下一 token 仍位于共享前缀内。`full` 保持默认且维持上游行为。`auto` 的比较历史仅存在于每个引擎进程的内存中（最多 64 个已完成 prompt prefill；`auto:<window>` 最多检查最新的 64 个），不跨重启持久化，也不在连接器实例间共享；因此重启后的第一个请求走比例回退。只有完整 prompt prefill 完成后才会记录；中止或仅部分计算的请求不会进入历史。该策略面向 agent 工作负载：每个请求共享固定的 system prompt，仅尾部上下文变化；第一个请求先按比例预热缓存，后续请求把持久化和查找收窄到公共 system-prefix 边界。由于持续增长的多轮对话可能要等下一轮才持久化最新尾部，需要立即持久化尾部时请使用 `full`；已知固定共享长度时可用 `fixed:<tokens>`。
+最终范围会被限制在 prompt 长度内，并向下同时对齐到连接器的哈希步长与所有 KV 分组 chunk 边界（含 SWA/Mamba），同时把范围边界保留为 SWA/Mamba 稀疏存储检查点，因此在边界处查找在重启后仍可命中。存在旧式 EAGLE/MTP 草稿分组（未使用 lookahead 哈希）时，查找仍保留 vLLM 的下一 token 证明块校验，因此实际命中会保守地落在所选范围上限以下一个对齐单位（混用更粗分组 chunk 时还可能继续向下取整）；存储会在范围上限内保留一段密集的 SWA 尾部，使降级后的边界及其证明块都存在；若证明位置的下一 token 不同，则会丢弃未校验的尾部，不会复用陈旧草稿 KV。`full` 保持默认且维持上游行为。`auto` 的比较历史仅存在于每个引擎进程的内存中（最多 64 个已完成 prompt prefill；`auto:<window>` 最多检查最新的 64 个），不跨重启持久化，也不在连接器实例间共享；因此重启后的第一个请求走比例回退。只有完整 prompt prefill 完成后才会记录；中止、失败、被忽略或仅部分计算的请求不会进入历史。该策略面向 agent 工作负载：每个请求共享固定的 system prompt，仅尾部上下文变化；第一个请求先按比例预热缓存，后续请求把持久化和查找收窄到公共 system-prefix 边界。由于持续增长的多轮对话可能要等下一轮才持久化最新尾部，需要立即持久化尾部时请使用 `full`；已知固定共享长度时可用 `fixed:<tokens>`。
 
 Launcher 控制台的 **System → paths → Disk KV cache directory** 可指定磁盘目录，**Settings → Cache** 提供上述三个范围字段；这些值会保存到 launcher 状态，也可用 `--set` 传入。
 

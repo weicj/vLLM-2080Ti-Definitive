@@ -69,10 +69,15 @@ assert extra["secondary_tiers"] == [
 PY
 
 # Default scope remains upstream-compatible full; ratio accepts both fraction
-# and percent forms and displays normalized as percent.
-[[ "$(format_disk_kv_ratio_percent 0.5)" == "50" ]]
-[[ "$(format_disk_kv_ratio_percent 75%)" == "75" ]]
-[[ "$(format_disk_kv_ratio_percent 75)" == "75" ]]
+# and percent forms and displays normalized as percent. The display must
+# round-trip values at or below 1% (bare "1" means 100%, not 1%).
+[[ "$(format_disk_kv_ratio_percent 0.5)" == "50%" ]]
+[[ "$(format_disk_kv_ratio_percent 75%)" == "75%" ]]
+[[ "$(format_disk_kv_ratio_percent 75)" == "75%" ]]
+[[ "$(format_disk_kv_ratio_percent 1)" == "100%" ]]
+[[ "$(format_disk_kv_ratio_percent 0.01)" == "1%" ]]
+[[ "$(format_disk_kv_ratio_percent 1%)" == "1%" ]]
+[[ "$(format_disk_kv_ratio_percent 0.5%)" == "0.5%" ]]
 KV_DISK_CACHE_SCOPE=
 KV_DISK_CACHE_RATIO=75%
 validate_disk_kv_cache_config
@@ -84,6 +89,16 @@ import sys
 extra = json.loads(sys.argv[1])["kv_connector_extra_config"]
 assert extra["prefix_cache_scope"] == "full"
 assert extra["prefix_cache_ratio"] == 0.75
+PY
+KV_DISK_CACHE_RATIO=$(format_disk_kv_ratio_percent 1%)
+validate_disk_kv_cache_config
+one_percent_config=$(disk_kv_transfer_config)
+python3 - "$one_percent_config" <<'PY'
+import json
+import sys
+
+extra = json.loads(sys.argv[1])["kv_connector_extra_config"]
+assert extra["prefix_cache_ratio"] == 0.01, extra
 PY
 KV_DISK_CACHE_SCOPE=auto:30
 KV_DISK_CACHE_RATIO=75

@@ -228,15 +228,19 @@ The selected cap is clamped to the prompt and aligned down to the connector
 hash stride and every KV-cache group's chunk alignment (including SWA and
 Mamba groups), and the scope boundary is retained as a sparse SWA/Mamba store
 checkpoint, so lookups at the stored boundary still hit after a restart. When
-legacy EAGLE/MTP draft groups need the trailing-block drop, one alignment unit
-is reserved below the cap so the draft boundary chunk's next token remains
-inside the shared prefix. `full` remains the default and keeps upstream behavior. The `auto`
-comparison history is in-memory per engine process (at most 64 completed
-prompt prefills; `auto:<window>` inspects at most the newest 64), is not
-persisted across restarts, and is not shared between connector instances; the
-first request after restart therefore uses the ratio fallback. A prompt is
-recorded only after its full prefill completes; aborted or partial requests
-are not recorded. The policy is
+legacy EAGLE/MTP draft groups (without lookahead hashes) are present, lookup
+keeps vLLM's next-token proof-chunk check, so the served hit is conservatively
+one alignment unit below the selected cap (and may round down further for
+coarser mixed-group chunks); the store retains a dense SWA tail inside the cap
+so that reduced boundary and its proof chunk are available, and a prompt whose
+next token differs at the proof position drops the unverified tail instead of
+reusing stale draft KV. `full` remains the default and keeps upstream behavior.
+The `auto` comparison history is in-memory per engine process (at most 64
+completed prompt prefills; `auto:<window>` inspects at most the newest 64), is
+not persisted across restarts, and is not shared between connector instances;
+the first request after restart therefore uses the ratio fallback. A prompt is
+recorded only after its full prefill completes; aborted, failed, ignored, or
+partial requests are not recorded. The policy is
 designed for agent workloads where every request shares a stable system prompt
 and changes only the trailing context: the first request warms the cache (using
 the ratio fallback), and later requests narrow persistence and lookup to the

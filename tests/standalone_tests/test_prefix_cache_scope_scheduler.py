@@ -21,6 +21,7 @@ from vllm.v1.kv_offload.prefix_cache_scope import (
     PrefixScopeHistory,
     parse_prefix_cache_scope,
 )
+from vllm.v1.request import RequestStatus
 
 
 class _Events:
@@ -107,13 +108,14 @@ class PrefixScopeSchedulerTest(unittest.TestCase):
         first = _make_request(
             "first", 4096, [hash(index) for index in range(1, 65)]
         )
+        first.status = RequestStatus.FINISHED_STOPPED
         first.num_computed_tokens = 0
         scheduler.OffloadingConnectorScheduler.on_new_request(patched, first)
         first_status = patched._req_status["first"]
         self.assertEqual(first_status.prefix_cache_scope_tokens, 3072)
         # Admission alone must not enter the comparison history.
         self.assertEqual(len(patched._prefix_scope_history._recent), 0)
-        # Aborted/unprefilled requests still do not enter.
+        # Unprefilled requests still do not enter.
         patched._maybe_record_prefix_scope_history(first_status)
         self.assertEqual(len(patched._prefix_scope_history._recent), 0)
         # Completing the prompt prefill records the request once.
@@ -124,6 +126,32 @@ class PrefixScopeSchedulerTest(unittest.TestCase):
         scheduler.OffloadingConnectorScheduler.request_finished(patched, first)
         self.assertEqual(len(patched._prefix_scope_history._recent), 1)
 
+        # Aborted, failed, and ignored requests that completed their prompt
+        # prefill must not pollute the auto comparison history.
+        for index, status in enumerate(
+            (
+                RequestStatus.FINISHED_ABORTED,
+                RequestStatus.FINISHED_ERROR,
+                RequestStatus.FINISHED_IGNORED,
+            )
+        ):
+            bad = _make_request(
+                f"bad-{index}",
+                4096,
+                [hash(5000 + index * 100 + token) for token in range(1, 65)],
+            )
+            bad.status = status
+            bad.num_computed_tokens = bad.num_prompt_tokens
+            bad.num_tokens = bad.num_prompt_tokens
+            bad.num_in_flight_tokens = 0
+            scheduler.OffloadingConnectorScheduler.on_new_request(patched, bad)
+            scheduler.OffloadingConnectorScheduler.request_finished(patched, bad)
+            self.assertEqual(len(patched._prefix_scope_history._recent), 1)
+        self.assertEqual(
+            patched._events_tracker.seen,
+            ["first", "bad-0", "bad-1", "bad-2"],
+        )
+
         patched.manager.fail = True
         failed = _make_request(
             "failed", 4096, [hash(index) for index in range(1, 65)]
@@ -132,7 +160,9 @@ class PrefixScopeSchedulerTest(unittest.TestCase):
             scheduler.OffloadingConnectorScheduler.on_new_request(patched, failed)
         self.assertNotIn("failed", patched._req_status)
         self.assertEqual(len(patched._prefix_scope_history._recent), 1)
-        self.assertEqual(patched._events_tracker.seen, ["first"])
+        self.assertEqual(
+            patched._events_tracker.seen, ["first", "bad-0", "bad-1", "bad-2"]
+        )
 
         patched.manager.fail = False
         second = _make_request(
@@ -227,6 +257,7 @@ def _make_scope_scheduler(
     scope: str,
     *,
     eagle: bool = False,
+    eagle_full: bool = False,
     alignment: int = 64,
     tokens_per_hash: int = 64,
     window_tokens: int = 2048,
@@ -248,6 +279,7 @@ def _make_scope_scheduler(
         sliding_window_size_in_chunks=None,
         kv_cache_spec=SimpleNamespace(),
         manager_cls=_NoSparseMask,
+        is_eagle_group=eagle_full,
     )
     swa_group = scheduler.GroupOffloadConfig(
         group_idx=1,
@@ -329,17 +361,26 @@ def _make_scope_status(patched, req, *, apply_scope: bool):
     )
     if apply_scope:
         patched._apply_prefix_cache_scope(status)
-    n_chunks = req.num_prompt_tokens // patched.config.tokens_per_hash
+    blocks_per_chunk = patched.config.blocks_per_chunk
     for group_config, group_state in zip(
         patched.config.kv_group_configs, status.group_states
     ):
-        group_state.offload_keys = [
-            group_config.group_idx * 100000 + chunk
-            for chunk in range(n_chunks)
-        ]
+        n_chunks = req.num_prompt_tokens // group_config.tokens_per_chunk
+        keys = []
+        for chunk in range(n_chunks):
+            hash_idx = (chunk + 1) * group_config.hashes_per_chunk - 1
+            block_hash = req.block_hashes[hash_idx]
+            if not isinstance(block_hash, (bytes, bytearray)):
+                block_hash = str(block_hash).encode()
+            keys.append(
+                scheduler.make_offload_key(
+                    bytes(block_hash), group_config.group_idx
+                )
+            )
+        group_state.offload_keys = keys
         group_state.block_ids = [
-            group_config.group_idx * 100000 + chunk + 1
-            for chunk in range(n_chunks)
+            group_config.group_idx * 100000 + index + 1
+            for index in range(n_chunks * blocks_per_chunk)
         ]
     return status
 
@@ -448,20 +489,70 @@ class PrefixScopeSparseStoreTest(unittest.TestCase):
         hit, _ = patched._lookup_complete_chunks(restart)
         self.assertEqual(hit, 32768)
 
-    def test_legacy_eagle_scope_is_reduced_and_still_hits(self):
+    def test_legacy_eagle_scope_verifies_next_token_without_stale_reuse(self):
+        tokens_per_hash = 64
+        prompt_tokens = 4096
+        n_chunks = prompt_tokens // tokens_per_hash
+        shared = [f"shared-{index}".encode() for index in range(n_chunks)]
+
+        def lookup_hashes(diverge_chunk: int | None):
+            if diverge_chunk is None:
+                return shared
+            return [
+                (
+                    shared[index]
+                    if index < diverge_chunk
+                    else f"diverged-{index}".encode()
+                )
+                for index in range(n_chunks)
+            ]
+
+        def run(eagle: bool, eagle_full: bool, diverge_chunk: int | None):
+            patched = _make_scope_scheduler(
+                "fixed:1024",
+                eagle=eagle,
+                eagle_full=eagle_full,
+                alignment=tokens_per_hash,
+                window_tokens=256,
+            )
+            restart, status = self._store_then_restart_lookup(
+                patched,
+                prompt_tokens=prompt_tokens,
+                store_hashes=shared,
+                lookup_hashes=lookup_hashes(diverge_chunk),
+            )
+            self.assertEqual(status.prefix_cache_scope_tokens, 1024)
+            hit, _ = patched._lookup_complete_chunks(restart)
+            return hit
+
+        # Identical prompt: legacy EAGLE conservatively drops the boundary
+        # chunk because the next-chunk proof is not stored past the cap.
+        for eagle, eagle_full in ((True, False), (False, True), (True, True)):
+            with self.subTest(eagle=eagle, eagle_full=eagle_full):
+                self.assertEqual(run(eagle, eagle_full, None), 960)
+                # A difference after the 1024-token cap cannot stale-reuse
+                # the 960-token prefix.
+                self.assertEqual(run(eagle, eagle_full, 16), 960)
+                # Diverging at the 960-token hit boundary's next-chunk proof
+                # must drop the unverified tail to 896.
+                self.assertEqual(run(eagle, eagle_full, 15), 896)
+                # Diverging earlier inside the retained tail remains a safe
+                # miss (or shorter prefix), never a stale hit at 960.
+                self.assertLessEqual(run(eagle, eagle_full, 14), 832)
+
+    def test_legacy_eagle_non_chunk_aligned_scope_is_aligned_and_hits(self):
         patched = _make_scope_scheduler(
-            "fixed:1024", eagle=True, alignment=64, window_tokens=256
+            "fixed:1000", eagle=True, alignment=64, window_tokens=256
         )
         restart, status = self._store_then_restart_lookup(
             patched,
             prompt_tokens=4096,
             store_hashes=range(1, 65),
         )
-        # Legacy EAGLE drops the boundary chunk, so the safe scope ends one
-        # alignment unit earlier and never serves draft KV at the cap itself.
         self.assertEqual(status.prefix_cache_scope_tokens, 960)
         hit, _ = patched._lookup_complete_chunks(restart)
-        self.assertEqual(hit, 960)
+        # One conservative EAGLE alignment unit below the selected 960 cap.
+        self.assertEqual(hit, 896)
 
 
 if __name__ == "__main__":

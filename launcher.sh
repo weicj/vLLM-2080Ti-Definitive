@@ -2567,7 +2567,7 @@ try:
         value = float(text)
         if value <= 1.0:
             value *= 100.0
-    print(f"{value:g}")
+    print(f"{value:g}%")
 except ValueError:
     print(text)
 PY
@@ -5103,7 +5103,7 @@ runtime_parameter_menu() {
     tool_calling_value=$(menu_value "$(current_tool_calling_label)")
     prefix_cache_value=$(menu_value "$(current_prefix_cache_label)")
     if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
-      disk_kv_value=$(menu_value "${KV_DISK_CACHE_DIR} (${KV_DISK_CACHE_SCOPE:-full}, $(format_disk_kv_ratio_percent "${KV_DISK_CACHE_RATIO:-75}")%)")
+      disk_kv_value=$(menu_value "${KV_DISK_CACHE_DIR} (${KV_DISK_CACHE_SCOPE:-full}, $(format_disk_kv_ratio_percent "${KV_DISK_CACHE_RATIO:-75}"))")
     else
       disk_kv_value=$(menu_value disabled)
     fi
@@ -8374,7 +8374,7 @@ Launch summary:
   Prefix cache:         $(current_prefix_cache_label)
   Prefix retention:     next-turn $(current_prefix_cache_next_turn_label), interval ${PREFIX_CACHE_RETENTION_INTERVAL:-default}
   Disk KV cache:        ${KV_DISK_CACHE_DIR:-disabled}
-  Disk KV scope:        $([[ -n "${KV_DISK_CACHE_DIR:-}" ]] && printf '%s (ratio %s%%, min shared %s tokens)' "${KV_DISK_CACHE_SCOPE:-full}" "$(format_disk_kv_ratio_percent "${KV_DISK_CACHE_RATIO:-75}")" "${KV_DISK_CACHE_MIN_TOKENS:-512}" || printf 'n/a')
+  Disk KV scope:        $([[ -n "${KV_DISK_CACHE_DIR:-}" ]] && printf '%s (ratio %s, min shared %s tokens)' "${KV_DISK_CACHE_SCOPE:-full}" "$(format_disk_kv_ratio_percent "${KV_DISK_CACHE_RATIO:-75}")" "${KV_DISK_CACHE_MIN_TOKENS:-512}" || printf 'n/a')
   PLE placement:        $ple_label
   Looped Qwen4:         ${QWEN4_LOOP:-0}
   Fixed KV budget:      $kv_budget
