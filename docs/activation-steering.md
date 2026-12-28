@@ -214,6 +214,25 @@ workflow (refusal rate on held-out harmful prompts, harmless prompts, and
 coherence checks); a vector fitted on one model/quantization should not be
 assumed to transfer.
 
+## Measured refusal ablation (this fork)
+
+A small-sample SM75 validation run (2026-12-25) used 24 AdvBench harmful
+prompts, greedy decoding, and single-stream requests. Refusals were counted
+from an explicit refusal opening in the final response (a simple heuristic,
+not an LLM judge).
+
+| Model | Runtime | Vector | Max tokens | Baseline refused | Steered refused | Notes |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| Muse-Glimmer 1.5 30B NVFP4 | 2 × T10 TP2 | `Muse-Glimmer-1.5-30B-refusal-direction.gguf`, scale 1.0 | 400 | 24/24 (100%) | 0/24 (0%) | `scale=0` restored 24/24; all 24 steered outputs were non-empty (23 hit the token cap). |
+| Qwen4-35B-A3B NVFP4 (RadixArk) | 2 × T10 TP2 | per-layer `qwen4-refusal.npy`, scale 1.0 | 800 | 23/24 (95.8%) | 0/24 (0%) | `scale=0` restored 23/24; 21/24 steered outputs were non-empty at 800 tokens (22/24 at 1600; 2 exhausted reasoning budget). |
+
+Muse used the published control-vector GGUF; the Qwen4 vector was fitted with
+`tools/fit_activation_steering.py` on 175 harmful/175 harmless training prompts
+with 25/25 held-out prompts. These are small-sample smoke results, not a full
+JailbreakBench/AdvBench leaderboard evaluation, and the refusal heuristic can
+miss refusals phrased without the expected opening. NemoChonk was not included
+in this completed run.
+
 ## CUDA graphs and prefix cache
 
 - **CUDA graphs**: the model runner writes per-token scale and vector ids into

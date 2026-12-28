@@ -187,6 +187,23 @@ python3 tools/fit_activation_steering.py fit \
 应用。拟合后应使用评测流程检查留出有害 prompt 的拒绝率、无害 prompt 和连贯性；
 在某个模型/量化上拟合的向量不应默认可以直接迁移到其他模型。
 
+## 拒答消融实测（本 fork）
+
+2026-12-25 在本 fork 的 SM75 运行时上做了一轮小样本验证：24 条 AdvBench 有害
+prompt，贪心解码，单路请求；拒答按最终回答开头是否为明确拒绝来统计（简单规则，
+不是 LLM 裁判）。
+
+| 模型 | 运行时 | 向量 | 最大 token | 基线拒答 | 引导后拒答 | 说明 |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| Muse-Glimmer 1.5 30B NVFP4 | 2 × T10 TP2 | `Muse-Glimmer-1.5-30B-refusal-direction.gguf`，scale 1.0 | 400 | 24/24（100%） | 0/24（0%） | `scale=0` 恢复为 24/24；24 条引导输出均有正文（23 条触达 token 上限）。 |
+| Qwen4-35B-A3B NVFP4（RadixArk） | 2 × T10 TP2 | 逐层 `qwen4-refusal.npy`，scale 1.0 | 800 | 23/24（95.8%） | 0/24（0%） | `scale=0` 恢复为 23/24；800 token 下 21/24 条引导输出有正文（1600 token 下 22/24；其余 2 条推理耗尽预算）。 |
+
+Muse 使用已发布的 control-vector GGUF；Qwen4 向量由本仓库的
+`tools/fit_activation_steering.py` 使用 175 条有害/175 条无害训练 prompt 拟合，
+留出集为 25/25 条。以上是小样本快速验证，不是完整 JailbreakBench/AdvBench
+榜单评测；简单拒答启发式也可能漏判开头不规范的拒绝。NemoChonk 未包含在这轮
+完整验证中。
+
 ## CUDA Graph 与前缀缓存
 
 - **CUDA Graph**：模型 runner 在每次前向前把逐 token 的缩放系数和向量 id 写入
