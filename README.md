@@ -156,13 +156,13 @@ and 8.
 | Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
 | 2 x 2080Ti 22G | TP2 | FP8 | DFlash2 (n=7) | **2 x 512K** | 1 | [6261 / 434](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | [5710 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) |
-| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 1M** | 1 | 6199 / 374.0 | 6350 / 360.0 |
-| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **2 x 524K** | 2 | 6509 / 626.5 | 6148 / 614.5 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | 9502 / 462 | 7978 / 452 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6923 / 441 | 6168 / 430 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 950K** | 2 | 3907 / 827 | 4676 / 727 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 650K** | 3 | 5438 / 992 | 5433 / 850 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 490K** | 4 | 5937 / 983 | 5825 / 813 |
+| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 1M** | 1 | [6199 / 374.0](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-661ac38a642509cbef2bd0df9fe43d3d98fb165e39e54bfd966493c6af8fa07aR28) | [6350 / 360.0](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-661ac38a642509cbef2bd0df9fe43d3d98fb165e39e54bfd966493c6af8fa07aR29) |
+| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **2 x 524K** | 2 | [6509 / 626.5](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-661ac38a642509cbef2bd0df9fe43d3d98fb165e39e54bfd966493c6af8fa07aR30) | [6148 / 614.5](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-661ac38a642509cbef2bd0df9fe43d3d98fb165e39e54bfd966493c6af8fa07aR31) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | [9502 / 462](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR100) | [7978 / 452](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR100) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | [6923 / 441](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR101) | [6168 / 430](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR101) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 950K** | 2 | [3907 / 827](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR102) | [4676 / 727](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR102) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 650K** | 3 | [5438 / 992](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR103) | [5433 / 850](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR103) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 490K** | 4 | [5937 / 983](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR104) | [5825 / 813](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR104) |
 | 2 x T10 16G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
@@ -175,11 +175,11 @@ and 8.
 
 | Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | 6886 / 431 | 6148 / 420 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6865 / 435 | 6144 / 422 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 700K** | 2 | 4100 / 810 | 4604 / 714 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 470K** | 3 | 6185 / 1021 | 6602 / 870 |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 350K** | 4 | 6063 / 982 | 5811 / 809 |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | [6886 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR105) | [6148 / 420](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR105) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | [6865 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR106) | [6144 / 422](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR106) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 700K** | 2 | [4100 / 810](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR107) | [4604 / 714](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR107) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 470K** | 3 | [6185 / 1021](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR108) | [6602 / 870](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR108) |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 350K** | 4 | [6063 / 982](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR109) | [5811 / 809](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-bc23cc0e596098c31d39174a6f7bc96192e426444bcd061f603eff960805ac6dR109) |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
 | 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
@@ -200,8 +200,6 @@ and 8.
 **Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Profile & methods](profiles/qwen4-35b-a3b/README.md)
 
 </details>
-
-**v0.3.8 highlights:** Adds 10 × 4 × 2080 Ti TP4 profiles and 2 × 2 × 2080 Ti NVFP4-KV routes from [@JohnieBraaf](https://github.com/JohnieBraaf) in [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302). Contributor reference reaches **9,502 tok/s prefill** at 4K/128 (4 × 2080 Ti, NVFP4 weights, FP8 KV 1 × 524K) and **1,021 tok/s aggregate decode** at 3-way concurrency (FP8 weights, 3 × 470K), with 1M context available on 4 × 2080 Ti; 4 × 2080 Ti requires BAR1 P2P kernel modules and `NCCL_P2P_LEVEL=SYS`. The experimental DSpine2 DFlash2 draft route adds a 131,072-token single-stream option. See [Qwen4 profiles](profiles/qwen4-35b-a3b/README.md).
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
