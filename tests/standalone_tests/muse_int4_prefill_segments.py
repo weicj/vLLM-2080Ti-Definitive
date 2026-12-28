@@ -150,9 +150,42 @@ def check_mixed_batch_fallback() -> None:
     print("PASS mixed prefill/decode batch falls back")
 
 
+def check_workspace_lifecycle() -> None:
+    prefill = Int4FlashInferPrefill(
+        torch.device("cpu"), 16, 16, 1, 128, 128**-0.5
+    )
+
+    class FakeWrapper:
+        def __init__(self, int_bytes: int) -> None:
+            self.int_bytes = int_bytes
+            self.float_bytes = 0
+
+        def reset_workspace_buffer(self, workspace, int_workspace) -> None:
+            self.float_bytes = workspace.numel()
+            self.int_bytes = int_workspace.numel()
+
+    prefill._new_wrapper = lambda workspace, int_bytes: FakeWrapper(int_bytes)
+    prefill._prepare_wrappers(5, 1024, 128)
+    assert len(prefill.wrappers) == 5
+    assert prefill.workspace_bytes == 1024
+    assert all(wrapper.int_bytes == 128 for wrapper in prefill.wrappers)
+
+    prefill._prepare_wrappers(2, 2048, 256)
+    assert len(prefill.wrappers) == 2
+    assert prefill.workspace_bytes == 2048
+    assert all(wrapper.float_bytes == 2048 for wrapper in prefill.wrappers)
+    assert all(wrapper.int_bytes == 256 for wrapper in prefill.wrappers)
+
+    prefill._prepare_wrappers(1, 512, 64)
+    assert len(prefill.wrappers) == 1
+    assert prefill.workspace_bytes == 2048
+    print("PASS staged workspace pool shrinks and grows on demand")
+
+
 if __name__ == "__main__":
     check_lse_merge()
     check_mixed_batch_fallback()
+    check_workspace_lifecycle()
     if torch.cuda.is_available():
         check_segmented_case([6000], [512])
         check_segmented_case([4097, 1024], [512, 128])

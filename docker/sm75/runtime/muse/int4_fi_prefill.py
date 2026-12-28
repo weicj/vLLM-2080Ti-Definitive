@@ -143,6 +143,11 @@ class Int4FlashInferPrefill:
             workspace_changed = True
         else:
             workspace_changed = False
+        if len(self.wrappers) > count:
+            # Plan slots are allocated on demand for the current batch; drop
+            # historical slots so an earlier wide batch does not pin wrapper
+            # workspaces for the rest of the process lifetime.
+            del self.wrappers[count:]
         if workspace_changed or int_bytes > self.wrapper_int_bytes:
             self.wrapper_int_bytes = max(self.wrapper_int_bytes, int_bytes)
             for wrapper in self.wrappers:
