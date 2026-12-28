@@ -568,8 +568,10 @@ class CudaRejectionSampleTests(unittest.TestCase):
             base = 1 if req == 0 else 4
             for step in range(K):
                 draft_logits[req, step, base + step] = 25.0
+        # Slot 0 of each request is ignored; the following K slots are the
+        # draft tokens checked by the rejection kernel.
         draft_sampled = torch.tensor(
-            [1, 2, 7, 4, 5, 8], dtype=torch.int64, device=device
+            [7, 1, 2, 8, 4, 5], dtype=torch.int64, device=device
         )
         sampled, num_sampled = rejection_sample(
             target_logits=target_logits,
@@ -581,7 +583,9 @@ class CudaRejectionSampleTests(unittest.TestCase):
                 [0, K + 1, num_rows], dtype=torch.int32, device=device
             ),
             pos=torch.arange(num_rows, dtype=torch.int32, device=device),
-            idx_mapping=torch.zeros(num_reqs, dtype=torch.int32, device=device),
+            idx_mapping=torch.arange(
+                num_reqs, dtype=torch.int32, device=device
+            ),
             expanded_idx_mapping=torch.tensor(
                 [0] * (K + 1) + [1] * (K + 1),
                 dtype=torch.int32,
@@ -596,9 +600,9 @@ class CudaRejectionSampleTests(unittest.TestCase):
         )
         for req in range(num_reqs):
             got = sampled[req, : int(num_sampled[req])].tolist()
-            allowed = {1, 2, 3} if req == 0 else {4, 5, 6}
-            self.assertEqual(got, sorted(got))
-            self.assertTrue(set(got).issubset(allowed), (req, got))
+            expected = [1, 2, 3] if req == 0 else [4, 5, 6]
+            self.assertEqual(got, expected, (req, got))
+            self.assertEqual(int(num_sampled[req]), 3)
 
 
 if __name__ == "__main__":
