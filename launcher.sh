@@ -6377,7 +6377,8 @@ build_args() {
               ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) ||
             ( "$TP_SIZE" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
               ( "$QUANTIZATION" == modelopt_mixed ||
-                ( "$QUANTIZATION" == compressed-tensors && "$MODEL_VARIANT" == w4a16 &&
+                ( ( "$QUANTIZATION" == compressed-tensors || "$QUANTIZATION" == humming ) &&
+                  "$MODEL_VARIANT" == w4a16 &&
                   "$qwen4_profile" == "$PROFILE_DIR"/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/* ) ) ) ) &&
           "${NCCL_P2P_DISABLE:-0}" != 1 &&
           "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
