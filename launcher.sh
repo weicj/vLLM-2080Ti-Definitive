@@ -193,9 +193,13 @@ validate_configured_kv_concurrency() {
   local log_file=$1
   local max_num_seqs=${MAX_NUM_SEQS:-1}
   local max_model_len=${MAX_MODEL_LEN:-0}
-  local total required
+  local total required allow_oversubscription
 
-  if [[ ! "$max_num_seqs" =~ ^[1-9][0-9]*$ ]] || (( max_num_seqs <= 1 )); then
+  if [[ ! "$max_num_seqs" =~ ^[1-9][0-9]*$ ]]; then
+    return 0
+  fi
+  allow_oversubscription=$(normalize_bool "${ALLOW_KV_OVERSUBSCRIPTION:-0}")
+  if (( max_num_seqs <= 1 )) && [[ "$allow_oversubscription" != "1" ]]; then
     return 0
   fi
   if [[ ! "$max_model_len" =~ ^[1-9][0-9]*$ ]]; then
@@ -210,7 +214,7 @@ validate_configured_kv_concurrency() {
 
   required=$((max_num_seqs * max_model_len))
   if (( total < required )); then
-    if [[ "$(normalize_bool "${ALLOW_KV_OVERSUBSCRIPTION:-0}")" == "1" ]]; then
+    if [[ "$allow_oversubscription" == "1" ]]; then
       if (( total < max_model_len )); then
         echo "ERROR: configured MAX_MODEL_LEN cannot be admitted by the allocated GPU KV cache." >&2
         echo "  GPU KV tokens: $total" >&2

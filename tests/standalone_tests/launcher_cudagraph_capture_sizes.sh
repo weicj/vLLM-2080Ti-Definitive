@@ -67,6 +67,13 @@ if validate_configured_kv_concurrency "$capacity_log" >/dev/null 2>&1; then
   echo "expected oversubscription to keep the single-request capacity floor" >&2
   exit 1
 fi
+MAX_NUM_SEQS=1
+if validate_configured_kv_concurrency "$capacity_log" >/dev/null 2>&1; then
+  echo "expected oversubscription floor check with a single stream" >&2
+  exit 1
+fi
+MAX_MODEL_LEN=300000
+validate_configured_kv_concurrency "$capacity_log" >/dev/null
 MAX_MODEL_LEN=4096
 MAX_NUM_SEQS=3
 VLLM_ARGS=()
