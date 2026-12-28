@@ -349,6 +349,20 @@ class RouteStateTests(unittest.TestCase):
         route.snap_display()
         self.assertAlmostEqual(route.view().prefill, 300.0)
 
+    def test_live_prefill_zero_metric_does_not_fall_back_to_prompt_tokens(self):
+        route = self.make_route()
+        first = lm.parse_prometheus(
+            metric_text(1000, 200, 10, prefill_computed=0)
+        )
+        second = lm.parse_prometheus(
+            metric_text(2000, 200, 10, prefill_computed=0)
+        )
+        route.apply_metrics(first, 100.0, 1000.0)
+        route.apply_metrics(second, 101.0, 1001.0)
+        self.assertEqual(route.targets["prefill"], 0.0)
+        route.snap_display()
+        self.assertEqual(route.view().prefill, 0.0)
+
     def test_cache_metadata_and_per_slot_context_are_exposed(self):
         route = lm.RouteState(
             lm.ServiceRef(

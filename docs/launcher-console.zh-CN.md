@@ -381,8 +381,10 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
   最近 60 秒；历史卡片副标题仍表示最近 60 秒窗口，llm-visuals 风格的阶梯块填充）。采样会重采样/拉伸到
   卡片完整内部宽度，终端缩放时波形随宽度适配，而不是固定在右侧留下大片空白；
   窄布局空间不足时回退为单行 sparkline。
-  实时 prefill 速度优先来自每个引擎步进更新的 `vllm:prefill_computed_tokens`，长
-  prompt 在产生首个 token 前也会显示；旧运行时回退到 `vllm:prompt_tokens`。
+  实时 prefill 速度优先来自每个引擎步进按调度预填充 token 数递增的
+  `vllm:prefill_computed_tokens`（不含缓存 prompt 与 decode token，重算 token 会
+  再次计入），长 prompt 在产生首个 token 前也会显示；旧运行时回退到
+  `vllm:prompt_tokens`。
 - **槽位与缓存**：直接展开每个槽位（`S1`、`S2`…）：上下文 token 数与进度条
   （`上下文 / MAX_MODEL_LEN`）、带前缀的 prefill/decode 速度、该槽位占引擎 KV 缓存池的
   比例，以及对话 usage 上报的前缀复用比例（服务未提供逐槽位 cached token 时显示 `—`）。

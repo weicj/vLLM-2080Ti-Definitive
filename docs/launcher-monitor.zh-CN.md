@@ -73,9 +73,11 @@
 truecolor 回退到 256 色时会在 xterm-256 色立方与灰阶渐变中取最接近的颜色（避免深色
 主题变成灰色底）；非 UTF-8 终端自动切换为 ASCII 字符集。
 
-实时 prefill 吞吐优先读取运行时的 `vllm:prefill_computed_tokens` 计数器：它在每个
-引擎步进时递增，因此长 prompt 在预填充过程中即可看到实时 prefill 速度。运行时不提供
-该指标时回退到 `vllm:prompt_tokens`（该计数在请求产生首个 token 时才更新）。
+实时 prefill 吞吐优先读取运行时的 `vllm:prefill_computed_tokens` 计数器：它按每个
+引擎步进调度的 prompt 预填充 token 数递增（不含前缀缓存命中的 prompt token 与 decode
+token；抢占后重新计算的 prompt token 会再次计入），因此长 prompt 在预填充过程中即可
+看到实时 prefill 速度。运行时不提供该指标时回退到 `vllm:prompt_tokens`（该计数在
+请求产生首个 token 时才更新）。
 
 ## 启用实时统计
 
