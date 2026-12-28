@@ -99,6 +99,16 @@ share one state, schema and startup path.
   normalizes the Nemo override directory. See [SM75 build inputs](docker/sm75/README.md).
 - Moves profiles to the model-first layout with legacy path aliases; updates
   `VERSION` and `PROJECT_RELEASE.env` to `0.3.8`.
+- Repins the vLLM 0.34.0 base image to the same linux/amd64 digest on Docker
+  Hub after the previous ECR Public digest was removed upstream.
+
+### Credits
+
+- Thanks to @JohnieBraaf (PR #302), @finty1k0 (PR #318), @luciertanner
+  (PR #336), @coolio986 (PR #343) and @qqkane (PR #345).
+- Thanks to @lepoulet1 for the SM75 reference work, to the lvb-s SM75 port,
+  upstream vLLM, and the NemoChonk implementation team and contributors to
+  PRs #300, #306, #307, #309, #310 and #312.
 
 ## v0.3.7-post3
 

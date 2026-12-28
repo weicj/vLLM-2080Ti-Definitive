@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=public.ecr.aws/q9t5s3a7/vllm-release-repo@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484
+ARG BASE_IMAGE=docker.io/vllm/vllm-openai@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484
 FROM ${BASE_IMAGE} AS runtime
 USER root
 ARG UPSTREAM_VERSION
