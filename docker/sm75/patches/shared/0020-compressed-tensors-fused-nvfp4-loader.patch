@@ -1,0 +1,99 @@
+--- a/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py
++++ b/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py
+@@ -219,18 +219,23 @@
+             )
+         return None
+ 
+-    def _add_fused_moe_to_target_scheme_map(self):  # XXXXXXXXXXXXXXXXXXXXXX
+-        """Helper function to update target_scheme_map
+-        since linear layers get fused into RoutedExperts
+-        targeting 'Linear' needs to also match
+-        RoutedExperts modules.
++    def _add_fused_moe_to_target_scheme_map(self):
++        """Map legacy MoE module-class targets onto RoutedExperts.
++
++        Checkpoints saved by compressed-tensors/llm-compressor often target
++        ``FusedMoE`` (the module class in the original model) or ``Linear``
++        (before the expert projections are fused). vLLM's fused MoE container
++        is now ``RoutedExperts``, so neither key matches its class name.
++        Preserve the existing ``Linear`` fallback while preferring an explicit
++        ``FusedMoE`` group when both are present.
+         """
+-        if (
+-            "Linear" not in self.target_scheme_map
+-            or "RoutedExperts" in self.target_scheme_map
+-        ):
++        if "RoutedExperts" in self.target_scheme_map:
+             return
+-        self.target_scheme_map["RoutedExperts"] = self.target_scheme_map["Linear"]
++        for target in ("FusedMoE", "Linear"):
++            scheme = self.target_scheme_map.get(target)
++            if scheme is not None:
++                self.target_scheme_map["RoutedExperts"] = scheme
++                return
+ 
+     @classmethod
+     def from_config(cls, config: dict[str, Any]) -> "CompressedTensorsConfig":
+--- a/vllm/model_executor/layers/fused_moe/routed_experts.py
++++ b/vllm/model_executor/layers/fused_moe/routed_experts.py
+@@ -1088,7 +1088,16 @@
+             # Encoded per-expert [N, K / block_size, bytes_per_block] weights
+             # have the same rank as fused [E, N, K] weights. An explicit expert
+             # name identifies the per-expert layout without treating N as E.
+-            is_fused = loaded_weight.dim() == 3 and named_expert is None
++            # Fused checkpoints stack the expert dimension on every expert
++            # tensor, including per-tensor global scales which can be 1-D
++            # ([E]) or 2-D ([E, gate_up]) rather than 3-D.
++            is_fused = named_expert is None and (
++                loaded_weight.dim() == 3
++                or (
++                    loaded_weight.dim() >= 1
++                    and loaded_weight.shape[0] == self.global_num_experts
++                )
++            )
+             # Fused tensors and ambiguous names keep the full mapping.
+             candidates = expert_mapping
+             if not is_fused and qual_name.count("experts.") == 1:
+@@ -1117,6 +1126,26 @@
+                         param_name, shard_id, expert_id
+                     )
+                 param = getattr(self, param_name, None)
++                if param is None and "." in param_name:
++                    # Fused checkpoints name packed projections and their
++                    # scales as `gate_up_proj.weight_packed`,
++                    # `gate_up_proj.weight_scale`, etc. Mapping the projection
++                    # leaves the suffix attached to the runtime root
++                    # (`w13_weight.weight_packed`), while compressed-tensors
++                    # registers one underscore-joined parameter name.
++                    param_root, param_suffix = param_name.split(".", 1)
++                    if param_root in ("w13_weight", "w2_weight"):
++                        if param_suffix.startswith("weight_"):
++                            alias_name = (
++                                f"{param_root}_{param_suffix.removeprefix('weight_')}"
++                            )
++                        else:
++                            alias_name = (
++                                f"{param_root.removesuffix('_weight')}_{param_suffix}"
++                            )
++                        param = getattr(self, alias_name, None)
++                        if param is not None:
++                            param_name = alias_name
+                 if param is None:
+                     if param_name.endswith(("w13_bias", "w2_bias")):
+                         continue
+@@ -1140,8 +1169,13 @@
+                         self.is_fused_checkpoint_transposed and uses_weight_layout,
+                     )
+                     if shard_id in {"w1", "w3"} and self.moe_config.is_act_and_mul:
+-                        # Repurpose expert_id for deconcatenating w1 and w3
+-                        experts_shard = fused_weight.chunk(2, dim=1)[expert_id]
++                        # Repurpose expert_id for deconcatenating w1 and w3.
++                        # A fused gate_up global scale may store one scale per
++                        # expert ([E]) or separate gate/up scales ([E, 2]).
++                        if fused_weight.dim() == 1:
++                            experts_shard = fused_weight
++                        else:
++                            experts_shard = fused_weight.chunk(2, dim=1)[expert_id]
+                     else:
+                         experts_shard = fused_weight
+                     start = 0
