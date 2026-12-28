@@ -195,7 +195,7 @@ class Int4FlashInferPrefill:
         lengths = metadata.seq_lens_cpu_upper_bound
         if lengths is None or metadata.is_prefilling is None:
             return False
-        count = metadata.num_reqs
+        count = int(metadata.num_reqs)
         if count == 0 or not bool(metadata.is_prefilling[:count].all()):
             return False
         if qo.shape[0] < count + 1:
@@ -205,14 +205,31 @@ class Int4FlashInferPrefill:
         page_size = self.page_size
         if bool((lengths <= 0).any()):
             return False
+        if int(qo[0].item()) != 0:
+            return False
+        q_lens_t = qo[1:] - qo[:-1]
+        if bool((q_lens_t <= 0).any()):
+            return False
+        if bool((lengths < q_lens_t).any()):
+            return False
+        if int(qo[-1].item()) != int(metadata.num_actual_tokens):
+            return False
         num_pages = ((lengths + page_size - 1) // page_size).tolist()
         total_pages = sum(num_pages)
         if total_pages <= 0 or min(num_pages) <= 0:
             return False
+        block_table = metadata.block_table_tensor
+        if (
+            block_table is None
+            or block_table.ndim != 2
+            or block_table.shape[0] < count
+            or block_table.shape[1] < max(num_pages)
+        ):
+            return False
 
         last = ((lengths - 1) % page_size + 1).to(torch.int32)
         indptr = torch.tensor([0] + num_pages, dtype=torch.int32).cumsum(0, dtype=torch.int32)
-        rows = [metadata.block_table_tensor[i, :n] for i, n in enumerate(num_pages)]
+        rows = [block_table[i, :n] for i, n in enumerate(num_pages)]
         self.page_ids = torch.cat(rows)
         full_pages = torch.full((total_pages,), page_size, dtype=torch.int32)
         full_pages[indptr[1:].long() - 1] = last
@@ -241,13 +258,9 @@ class Int4FlashInferPrefill:
             self.wrapper = wrapper
             return True
 
-        q_lens = (qo[1:] - qo[:-1]).tolist()
+        q_lens = q_lens_t.tolist()
         q_starts = qo[:-1].tolist()
         q_ends = qo[1:].tolist()
-        if any(q <= 0 for q in q_lens):
-            return False
-        if q_ends[-1] != int(metadata.num_actual_tokens):
-            return False
 
         plan_slots = {}
         plan_specs = []
