@@ -45,8 +45,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.8 · 2 × / 4 × T10 · DFlash2 (n=7) · 图文输入**
-
 <details>
 <summary>测速数据</summary>
 
@@ -103,8 +101,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 **v0.3.8 重点提升：** 自研 SM75 W4A8 Muse kernel 与本地运行时优化；分段 FlashInfer prefill 将 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 prefill 从 175.3 提升到 **1,712.1 tok/s（9.77×）**，256K/16 达到 1,225.2 tok/s。自动 KV 分配取代固定 `KV_CACHE_MIB`，在 2 × T10 上提供 3.1–3.4 GiB KV（INT4 1 × 1M：1,561,356 token；2 × 650K：1,381,687；FP8 KV 2 × 262K：873,434）。新增 INT4 FP8-KV 2 × 262K 档（改编自 @lepoulet1）相对 INT4 group32 2 × 650K 解码约提升 +7–12%；可选的精确 DFlash `seq_lens` 预取在 A/B 中使 4K/128、32K/512 解码分别提升 +20.5%、+25.1%（`VLLM_DFLASH_PREP_SEQ_LENS=1`，默认关闭；改编自 @lepoulet1）。所有档使用检查点默认图像 token 处理（已移除 512 token 上限）；视觉 MLP 张量并行分片将 2 × T10 每卡加载显存从 12.09 GiB 降到 10.68 GiB。详见 [Muse 测速](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
-
-**v0.3.6 运行时 · MTP/3 与自回归解码**
 
 <details>
 <summary>测速数据</summary>

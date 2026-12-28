@@ -49,8 +49,6 @@ and 8.
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
-**v0.3.8 · 2 × / 4 × T10 · DFlash2 (n=7) · text+image**
-
 <details>
 <summary>Benchmarks</summary>
 
@@ -107,8 +105,6 @@ and 8.
 **v0.3.8 highlights:** Self-developed SM75 W4A8 Muse kernel and local runtime optimizations; segmented FlashInfer prefill lifts the 2 × T10 INT4 1 × 1M 128K/16 cold prefill from 175.3 to **1,712.1 tok/s (9.77×)**, and 256K/16 reaches 1,225.2 tok/s. Automatic KV sizing replaces fixed `KV_CACHE_MIB` budgets and exposes 3.1–3.4 GiB of KV on 2 × T10 (INT4 1 × 1M: 1,561,356 tokens; 2 × 650K: 1,381,687; FP8 KV 2 × 262K: 873,434). New INT4 FP8-KV 2 × 262K (adapted from @lepoulet1) adds about +7–12% decode versus INT4 group32 2 × 650K; opt-in exact DFlash `seq_lens` prefetch adds +20.5% at 4K/128 and +25.1% at 32K/512 in A/B (`VLLM_DFLASH_PREP_SEQ_LENS=1`, off by default; adapted from @lepoulet1). All routes use checkpoint-default image tokenization (512-token cap removed); vision MLP TP sharding cuts per-GPU loading 12.09 → 10.68 GiB on 2 × T10. See [Muse benchmarks](docs/muse-glimmer-benchmarks.md).
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
-
-**v0.3.6 runtime · MTP/3 and AR decoding**
 
 <details>
 <summary>Benchmarks</summary>
