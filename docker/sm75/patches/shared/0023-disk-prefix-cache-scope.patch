@@ -77,7 +77,7 @@
  
          retention_interval = vllm_config.cache_config.prefix_cache_retention_interval
  
-@@ -327,6 +323,18 @@
+@@ -327,6 +324,18 @@
                  // g.tokens_per_block
                  for g in spec.config.groups
              ),
@@ -96,7 +96,7 @@
          )
  
  
-@@ -355,6 +363,10 @@
+@@ -355,6 +364,10 @@
      max_load_tokens: int | None = None
      # upper bound on tokens to offload for this request; None means no cap
      max_offload_tokens: int | None = None
@@ -107,7 +107,7 @@
      # number of hits in the GPU cache
      num_locally_computed_tokens: int = 0
      # In-flight job IDs. Per the connector's invariant, at any given time
-@@ -616,6 +628,7 @@
+@@ -616,6 +629,7 @@
          )
          self.manager: OffloadingManager = spec.get_manager()
          self._connector_stats = OffloadingConnectorStats()
@@ -115,7 +115,7 @@
          self.use_lookahead_block_hashes = vllm_config.num_hash_lookahead_tokens > 0
  
          # The static config facts ride on the first stats payload of this
-@@ -934,6 +947,10 @@
+@@ -934,6 +948,10 @@
                  max_hit_size_tokens,
                  num_computed_tokens + req_status.max_load_tokens,
              )
@@ -126,7 +126,34 @@
          if self._sliding_window_groups and self._mamba_align_size is not None:
              # Constrain hit-window to the mamba block size.
              max_hit_size_tokens = round_down(
-@@ -978,7 +995,10 @@
+@@ -946,6 +964,15 @@
+         for state in req_status.group_states:
+             state.lookup_hit_end_chunk_idx = 0
+ 
++        # Legacy EAGLE/MTP eager groups normally peek one chunk past the hit
++        # and drop it, because the draft KV of the boundary chunk depends on
++        # the next token. A prefix scope cap makes the byte boundary itself
++        # the reuse boundary and intentionally does not store that peek chunk.
++        # The scope selector already subtracts one alignment unit when legacy
++        # EAGLE groups are present, so the last served chunk still depends
++        # only on tokens inside the shared scope; treat EAGLE groups as
++        # non-draft here instead of asking for a chunk past the store cap.
++        scope_limited = req_status.prefix_cache_scope_tokens is not None
+         # Tracks which legacy EAGLE groups already popped their volatile tail
+         # in this convergence iteration. A non-EAGLE constraint resets it.
+         eagle_verified: set[int] = set()
+@@ -968,7 +995,9 @@
+                 assert len(offload_keys) >= num_keyed_tokens // tokens_per_chunk
+ 
+                 apply_eagle_drop = (
+-                    group_config.is_eagle_group and not self.use_lookahead_block_hashes
++                    group_config.is_eagle_group
++                    and not self.use_lookahead_block_hashes
++                    and not scope_limited
+                 )
+                 is_eagle_unverified = (
+                     apply_eagle_drop and group_idx not in eagle_verified
+@@ -978,7 +1007,10 @@
                  max_hit_size_tokens = min(
                      max_hit_size_tokens, len(offload_keys) * tokens_per_chunk
                  )
@@ -138,7 +165,7 @@
                      max_hit_size_tokens = round_down(
                          max_hit_size_tokens, tokens_per_chunk
                      )
-@@ -1206,6 +1226,10 @@
+@@ -1206,6 +1238,10 @@
                  max_boundary,
                  local_tokens + req_status.max_load_tokens,
              )
@@ -149,7 +176,7 @@
          max_boundary = round_down(max_boundary, tokens_per_hash)
          if max_boundary <= complete_boundary:
              return complete_hit
-@@ -1352,10 +1376,56 @@
+@@ -1352,10 +1388,71 @@
          except Exception:
              del self._req_status[request.request_id]
              raise
@@ -174,6 +201,21 @@
 +                self._prefix_scope_history if policy.mode == "auto" else None
 +            ),
 +        )
++        if (
++            any(
++                group.is_eagle_group
++                for group in self.config.kv_group_configs
++            )
++            and not getattr(self, "use_lookahead_block_hashes", False)
++        ):
++            # Legacy EAGLE/MTP draft KV at a chunk boundary depends on the next
++            # token. Keep that next token inside the shared scope so dropping
++            # the eager peek chunk cannot expose stale draft KV at the cap.
++            alignment = (
++                self.config.alignment_tokens or self.config.tokens_per_hash
++            )
++            if alignment > 0 and cap > 0:
++                cap = ((cap - 1) // alignment) * alignment
 +        req_status.prefix_cache_scope_tokens = cap
 +        if req_status.max_offload_tokens is not None:
 +            req_status.max_offload_tokens = min(cap, req_status.max_offload_tokens)
@@ -206,7 +248,47 @@
      def get_num_new_matched_tokens(
          self,
          request: Request,
-@@ -2567,6 +2637,7 @@
+@@ -2011,6 +2108,11 @@
+                 req_status, req.num_prompt_tokens
+             )
+ 
++            scope_store_boundary = (
++                prompt_offloadable_tokens
++                if req_status.prefix_cache_scope_tokens is not None
++                else None
++            )
+             # Filter out chunks skipped due to sliding window attention / SSM
+             # or unreachable by the load path's alignment constraints.
+             new_offload_keys: list[OffloadKey] = []
+@@ -2025,6 +2127,9 @@
+             for group_config, group_state in zip(
+                 self.config.kv_group_configs, req_status.group_states
+             ):
++                group_reachable_boundaries = reachable_boundaries
++                if scope_store_boundary is not None and scope_store_boundary > 0:
++                    group_reachable_boundaries += (scope_store_boundary,)
+                 num_chunks = req_status.storable_chunks(
+                     group_config,
+                     group_state,
+@@ -2097,7 +2202,7 @@
+                     start_chunk_idx=start_chunk_idx,
+                     end_chunk_idx=num_chunks,
+                     final_segment_end_chunk_idx=store_horizon_chunks,
+-                    reachable_boundaries=reachable_boundaries,
++                    reachable_boundaries=group_reachable_boundaries,
+                 )
+ 
+                 prompt_horizon_block_mask: list[bool] | None = None
+@@ -2107,7 +2212,7 @@
+                         start_chunk_idx=start_chunk_idx,
+                         end_chunk_idx=num_chunks,
+                         final_segment_end_chunk_idx=prompt_horizon_chunks,
+-                        reachable_boundaries=reachable_boundaries,
++                        reachable_boundaries=group_reachable_boundaries,
+                     )
+ 
+                 for key_idx, (offload_key, block_id) in enumerate(
+@@ -2567,6 +2672,7 @@
              return False, None
  
          self._maybe_observe_lookup_async_delay(req_status)

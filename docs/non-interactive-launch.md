@@ -183,6 +183,24 @@ cache data while the service is stopped. `KV_DISK_CPU_BYTES` limits only host
 RAM staging. The launcher fixes `PYTHONHASHSEED=0` when disk caching is enabled
 and rejects another value, so block hashes stay stable across restarts.
 
+The connector adds a fixed per-step scheduler/worker cost during prefill that is
+not proportional to the bytes stored. In a community Muse-Glimmer 1.5 30B NVFP4
+probe (text+image, FP8 KV, DFlash2/7, 2 × RTX 2080Ti 22 GB, 64,000-token
+prompt), cold prefill took about 36 s with the connector in `full`,
+`fixed:32768`, and `auto` modes, versus about 16 s without it; the scope policy
+reduced disk bytes and restart reuse scope, not cold prefill time. Idle free
+VRAM was also lower with the connector (~0.69 GB/card versus ~1.42 GB/card
+without in that probe), so reserve GPU memory headroom when sizing KV budgets.
+
+With host IPC enabled (for example `ipc: host` in Docker Compose), the CPU
+staging tier maps `/dev/shm/vllm_offload_<engine_id>.mmap` (plus per-rank shard
+suffixes when applicable), sized from the staging allocation. A normal engine
+shutdown unlinks it, but an abrupt container restart or kill can leave the old
+`engine_id` file behind; each restart allocates a new one, so `/dev/shm` can
+grow by gigabytes per restart. After stopping the service, check `/dev/shm` and
+remove stale `vllm_offload_*.mmap` files manually only while no running engine
+uses them. Do not delete mmap files of a live engine.
+
 Disk KV caching is unavailable for Muse-Glimmer text and image routes on
 vLLM 0.34.0. The OffloadingConnector `kv_role: kv_both` role makes vLLM treat
 the disabled (`limit=0`) video modality as an embedding-only modality and
@@ -208,8 +226,11 @@ policy controls how much of each prompt is persisted and looked up:
 
 The selected cap is clamped to the prompt and aligned down to the connector
 hash stride and every KV-cache group's chunk alignment (including SWA and
-Mamba groups), so small changes in the configured limit cannot break chunk
-keys. `full` remains the default and keeps upstream behavior. The `auto`
+Mamba groups), and the scope boundary is retained as a sparse SWA/Mamba store
+checkpoint, so lookups at the stored boundary still hit after a restart. When
+legacy EAGLE/MTP draft groups need the trailing-block drop, one alignment unit
+is reserved below the cap so the draft boundary chunk's next token remains
+inside the shared prefix. `full` remains the default and keeps upstream behavior. The `auto`
 comparison history is in-memory per engine process (at most 64 completed
 prompt prefills; `auto:<window>` inspects at most the newest 64), is not
 persisted across restarts, and is not shared between connector instances; the

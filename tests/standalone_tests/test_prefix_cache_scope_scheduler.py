@@ -13,7 +13,10 @@ import contextlib
 import unittest
 from types import SimpleNamespace
 
+import torch
 from vllm.distributed.kv_transfer.kv_connector.v1.offloading import scheduler
+from vllm.v1.core.single_type_kv_cache_manager import SlidingWindowManager
+from vllm.v1.kv_cache_interface import SlidingWindowSpec
 from vllm.v1.kv_offload.prefix_cache_scope import (
     PrefixScopeHistory,
     parse_prefix_cache_scope,
@@ -188,6 +191,277 @@ class PrefixScopeSchedulerTest(unittest.TestCase):
         self.assertIsNone(status.max_offload_tokens)
         self.assertIsNone(status.max_load_tokens)
         self.assertEqual(len(patched._prefix_scope_history._recent), 0)
+
+
+class _NoSparseMask:
+    @classmethod
+    def reachable_block_mask(cls, **kwargs):
+        return None
+
+
+class _StoreEvents:
+    def __init__(self) -> None:
+        self.stored: list[tuple[int, int, object]] = []
+
+    def record_store(self, req, group_config, chunk_idx, key) -> None:
+        self.stored.append((group_config.group_idx, chunk_idx, key))
+
+    def record_lookup(self, *args, **kwargs) -> None:
+        pass
+
+
+class _ScopeManager:
+    def __init__(self) -> None:
+        self.stored: set[object] = set()
+
+    def prepare_store(self, keys, req_context):
+        return SimpleNamespace(keys_to_store=list(keys), store_spec=None)
+
+    def lookup(self, key, req_context):
+        if key in self.stored:
+            return scheduler.LookupResult.HIT
+        return scheduler.LookupResult.MISS
+
+
+def _make_scope_scheduler(
+    scope: str,
+    *,
+    eagle: bool = False,
+    alignment: int = 64,
+    tokens_per_hash: int = 64,
+    window_tokens: int = 2048,
+):
+    swa_spec = SlidingWindowSpec(
+        block_size=tokens_per_hash,
+        dcp_sharded=False,
+        num_kv_heads=2,
+        head_size=128,
+        dtype=torch.float16,
+        sliding_window=window_tokens,
+    )
+    full_group = scheduler.GroupOffloadConfig(
+        group_idx=0,
+        tokens_per_block=tokens_per_hash,
+        tokens_per_chunk=tokens_per_hash,
+        hashes_per_chunk=1,
+        kv_event_group_spec=SimpleNamespace(),
+        sliding_window_size_in_chunks=None,
+        kv_cache_spec=SimpleNamespace(),
+        manager_cls=_NoSparseMask,
+    )
+    swa_group = scheduler.GroupOffloadConfig(
+        group_idx=1,
+        tokens_per_block=tokens_per_hash,
+        tokens_per_chunk=tokens_per_hash,
+        hashes_per_chunk=1,
+        kv_event_group_spec=SimpleNamespace(),
+        sliding_window_size_in_chunks=window_tokens // tokens_per_hash,
+        kv_cache_spec=swa_spec,
+        manager_cls=SlidingWindowManager,
+        is_eagle_group=eagle,
+    )
+    config = scheduler.SchedulerOffloadConfig(
+        kv_group_configs=(full_group, swa_group),
+        blocks_per_chunk=1,
+        tokens_per_hash=tokens_per_hash,
+        num_workers=1,
+        offload_prompt_only=False,
+        supports_partial_tail=False,
+        alignment_tokens=alignment,
+        retention_interval=0,
+        prefix_cache_scope=parse_prefix_cache_scope(scope),
+    )
+    patched = object.__new__(scheduler.OffloadingConnectorScheduler)
+    patched.config = config
+    patched.manager = _ScopeManager()
+    patched._events_tracker = _StoreEvents()
+    patched._connector_stats = SimpleNamespace(increase_counter=lambda *a: None)
+    patched._jobs = {}
+    patched._job_counter = 0
+    patched._block_id_to_pending_jobs = {}
+    patched._current_batch_allocated_block_ids = set()
+    patched._current_batch_jobs_to_flush = set()
+    patched._prefix_scope_history = PrefixScopeHistory()
+    patched.use_lookahead_block_hashes = False
+    patched._full_attention_groups = (0,)
+    patched._sliding_window_groups = (1,)
+    patched._lookup_groups = (0, 1)
+    patched._mamba_align_size = None
+    patched._partial_tail_block_size = 0
+    patched._eagle_proof_margins = {}
+    patched._cow_source_groups = frozenset()
+    patched._chunks_being_loaded = set()
+    patched._req_status = {}
+    return patched
+
+
+def _make_scope_request(
+    request_id: str,
+    prompt_tokens: int,
+    hashes,
+    *,
+    finished: bool,
+    computed: int,
+):
+    return SimpleNamespace(
+        request_id=request_id,
+        num_prompt_tokens=prompt_tokens,
+        num_tokens=prompt_tokens,
+        num_computed_tokens=computed,
+        block_hashes=list(hashes),
+        kv_transfer_params=None,
+        shared_prefix_boundary=0,
+        status=None,
+        is_finished=lambda: finished,
+    )
+
+
+def _make_scope_status(patched, req, *, apply_scope: bool):
+    ctx = SimpleNamespace(
+        set_offload_key_position=lambda *args: None,
+        set_state=lambda *args: None,
+    )
+    status = scheduler.RequestOffloadState(
+        config=patched.config,
+        req=req,
+        req_context=ctx,
+        offloading_context=SimpleNamespace(),
+    )
+    if apply_scope:
+        patched._apply_prefix_cache_scope(status)
+    n_chunks = req.num_prompt_tokens // patched.config.tokens_per_hash
+    for group_config, group_state in zip(
+        patched.config.kv_group_configs, status.group_states
+    ):
+        group_state.offload_keys = [
+            group_config.group_idx * 100000 + chunk
+            for chunk in range(n_chunks)
+        ]
+        group_state.block_ids = [
+            group_config.group_idx * 100000 + chunk + 1
+            for chunk in range(n_chunks)
+        ]
+    return status
+
+
+class PrefixScopeSparseStoreTest(unittest.TestCase):
+    """Regression tests for retention_interval=0 SWA stores at the scope cap.
+
+    With the default retention interval (0), sliding-window groups only store
+    the tail at reachable boundaries. The scope cap must be pinned as one of
+    those boundaries; otherwise a fixed/ratio/auto lookup at the stored scope
+    boundary finds zero contiguous SWA chunks and returns a full miss.
+    """
+
+    def _store_then_restart_lookup(
+        self,
+        patched,
+        *,
+        prompt_tokens: int,
+        store_hashes,
+        lookup_hashes=None,
+    ):
+        req = _make_scope_request(
+            "store",
+            prompt_tokens,
+            store_hashes,
+            finished=True,
+            computed=prompt_tokens,
+        )
+        status = _make_scope_status(patched, req, apply_scope=True)
+        patched._req_status[req.request_id] = status
+        scheduled = SimpleNamespace(
+            num_scheduled_tokens={}, finished_req_ids=[req.request_id]
+        )
+        self.assertTrue(patched._build_store_jobs(scheduled))
+        swa_stored = [
+            key
+            for group_idx, _, key in patched._events_tracker.stored
+            if group_idx == 1
+        ]
+        self.assertTrue(swa_stored, "SWA group stored no chunks at the scope cap")
+        patched.manager.stored = {
+            key for _, _, key in patched._events_tracker.stored
+        }
+
+        # Simulate a restart: fresh engine, GPU cache, and auto history.
+        patched._prefix_scope_history = PrefixScopeHistory()
+        lookup_req = _make_scope_request(
+            "lookup",
+            prompt_tokens,
+            store_hashes if lookup_hashes is None else lookup_hashes,
+            finished=False,
+            computed=0,
+        )
+        restart = _make_scope_status(patched, lookup_req, apply_scope=True)
+        return restart, status
+
+    def test_fixed_scope_at_store_boundary_hits_after_restart(self):
+        patched = _make_scope_scheduler("fixed:32768", alignment=64)
+        restart, status = self._store_then_restart_lookup(
+            patched,
+            prompt_tokens=64000,
+            store_hashes=range(1, 1001),
+        )
+        self.assertEqual(status.prefix_cache_scope_tokens, 32768)
+        hit, full_boundary = patched._lookup_complete_chunks(restart)
+        self.assertEqual(hit, 32768)
+        self.assertEqual(full_boundary, 32768)
+
+    def test_fixed_scope_non_chunk_aligned_uses_aligned_boundary(self):
+        patched = _make_scope_scheduler("fixed:1000", alignment=256)
+        restart, status = self._store_then_restart_lookup(
+            patched,
+            prompt_tokens=64000,
+            store_hashes=range(1, 1001),
+        )
+        self.assertEqual(status.prefix_cache_scope_tokens, 768)
+        hit, _ = patched._lookup_complete_chunks(restart)
+        self.assertEqual(hit, 768)
+
+    def test_ratio_scope_at_store_boundary_hits_after_restart(self):
+        patched = _make_scope_scheduler("ratio:0.5", alignment=256)
+        restart, status = self._store_then_restart_lookup(
+            patched,
+            prompt_tokens=64000,
+            store_hashes=range(1, 1001),
+        )
+        self.assertEqual(status.prefix_cache_scope_tokens, 32000)
+        hit, _ = patched._lookup_complete_chunks(restart)
+        self.assertEqual(hit, 32000)
+
+    def test_auto_shared_boundary_then_restart_ratio_fallback(self):
+        patched = _make_scope_scheduler("auto", alignment=64)
+        shared_hashes = list(range(1, 1001))
+        previous_hashes = list(range(1, 513)) + list(range(9000, 9488))
+        patched._prefix_scope_history.add(previous_hashes)
+        restart, status = self._store_then_restart_lookup(
+            patched,
+            prompt_tokens=64000,
+            store_hashes=shared_hashes,
+            lookup_hashes=list(range(1, 513)) + list(range(5000, 5488)),
+        )
+        self.assertEqual(status.prefix_cache_scope_tokens, 32768)
+        # Fresh engine history falls back to ratio 0.75 (48000 tokens) while
+        # the stored SWA tail is at the learned 32768-token boundary.
+        self.assertEqual(restart.prefix_cache_scope_tokens, 48000)
+        hit, _ = patched._lookup_complete_chunks(restart)
+        self.assertEqual(hit, 32768)
+
+    def test_legacy_eagle_scope_is_reduced_and_still_hits(self):
+        patched = _make_scope_scheduler(
+            "fixed:1024", eagle=True, alignment=64, window_tokens=256
+        )
+        restart, status = self._store_then_restart_lookup(
+            patched,
+            prompt_tokens=4096,
+            store_hashes=range(1, 65),
+        )
+        # Legacy EAGLE drops the boundary chunk, so the safe scope ends one
+        # alignment unit earlier and never serves draft KV at the cap itself.
+        self.assertEqual(status.prefix_cache_scope_tokens, 960)
+        hit, _ = patched._lookup_complete_chunks(restart)
+        self.assertEqual(hit, 960)
 
 
 if __name__ == "__main__":
