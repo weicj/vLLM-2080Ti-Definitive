@@ -1335,6 +1335,15 @@ parse_launcher_args() {
         PRINT_CONFIG=1
         NON_INTERACTIVE=1
         ;;
+      --preflight)
+        PREFLIGHT=1
+        NON_INTERACTIVE=1
+        ;;
+      --preflight-json)
+        PREFLIGHT=1
+        PREFLIGHT_JSON=1
+        NON_INTERACTIVE=1
+        ;;
       --monitor)
         MONITOR_MODE=1
         ;;
@@ -3773,6 +3782,9 @@ Notes:
     fitting. Vector files must be visible inside the container (for example
     under the model directory or HF_HOME).
   - --print-config prints the final launch summary and exits without starting.
+  - --preflight runs read-only host and configuration checks after resolving
+    the launch configuration and exits with status 1 on any failed check.
+    --preflight-json prints the same report as a single JSON object.
   - --monitor opens the read-only CLI monitor; --monitor-once prints one
     snapshot. Start services with DISABLE_LOG_STATS=0 to expose /metrics.
   - --console (or --tui) opens the full-screen mouse-aware bilingual Launcher
@@ -8710,12 +8722,76 @@ has_arg() {
   return 1
 }
 
+run_preflight_checks() {
+  local report_format=${1:-text}
+  local python_bin=${LAUNCHER_PYTHON:-}
+  if [[ -z "$python_bin" ]]; then
+    if [[ -x "$RUNTIME_ROOT/.venv/bin/python" ]]; then
+      python_bin="$RUNTIME_ROOT/.venv/bin/python"
+    else
+      python_bin=$(command -v python3 || true)
+    fi
+  fi
+  if [[ -z "$python_bin" ]]; then
+    echo "ERROR: python3 is required for launcher preflight." >&2
+    return 1
+  fi
+
+  local gpu_devices=${GPU_DEVICES:-}
+  if [[ -z "$gpu_devices" ]]; then
+    gpu_devices=$(detect_default_gpu_devices 2>/dev/null || true)
+  fi
+  local draft_model=""
+  local speculative_method
+  speculative_method=$(effective_speculative_method)
+  if [[ "$speculative_method" != none && "$speculative_method" != mtp && -n "$speculative_method" ]]; then
+    draft_model=$(effective_speculative_model)
+  fi
+  local profile_file=""
+  profile_file=$(resolve_profile_file 2>/dev/null || true)
+
+  local -a args=(
+    --format "$report_format"
+    --model-dir "${MODEL_DIR:-}"
+    --draft-model "${draft_model:-}"
+    --profile "${PROFILE:-}"
+    --profile-file "${profile_file:-${PROFILE_FILE:-}}"
+    --model-family "${MODEL_FAMILY:-}"
+    --mode "${MODE:-}"
+    --gpu-devices "${gpu_devices:-}"
+    --port "${PORT:-8000}"
+    --service-scope "${SERVICE_SCOPE:-localhost}"
+    --log-dir "${LOG_DIR:-}"
+    --state-file "${STATE_FILE:-}"
+    --runtime-root "${RUNTIME_ROOT:-}"
+    --docker-command "${VLLM_DOCKER_COMMAND:-docker}"
+    --docker-image "${VLLM_DOCKER_IMAGE:-}"
+    --kv-disk-cache-dir "${KV_DISK_CACHE_DIR:-}"
+    --kv-disk-cpu-bytes "${KV_DISK_CPU_BYTES:-}"
+    --checkpoint-fingerprint "${DISK_KV_CHECKPOINT_FINGERPRINT:-}"
+    --tp-size "${TP_SIZE:-1}"
+    --pp-size "${PP_SIZE:-1}"
+    --dp-size "${DP_SIZE:-1}"
+    --kv-cache-dtype "${KV_CACHE_DTYPE:-fp16}"
+  )
+  "$python_bin" "$PROJECT_ROOT/tools/launcher_preflight.py" "${args[@]}"
+}
+
 run_start_flow() {
   collect_config_env
   apply_mode
   set_sm75_runtime_env
   START_TIMEOUT=${START_TIMEOUT:-900}
+  if [[ "${PREFLIGHT:-0}" == "1" && "${PREFLIGHT_JSON:-0}" == "1" ]]; then
+    select_model_runtime_image
+    run_preflight_checks json
+    return $?
+  fi
   print_review
+  if [[ "${PREFLIGHT:-0}" == "1" ]]; then
+    run_preflight_checks text
+    return $?
+  fi
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
     if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ||
           "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == nemochonk ||

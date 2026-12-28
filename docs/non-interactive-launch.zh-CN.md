@@ -17,6 +17,20 @@
 
 可以使用 `--model-dir`、`--speculative-model`、`--profile`、`--mode`、`--gpu-devices`、`--dp-size`、`--tp-size`、`--pp-size`、`--port`、`--start-timeout` 和 `--print-config`。高级 launcher/runtime 参数使用 `--set KEY=VALUE`。不要把 Prefix Cache、Mamba cache、GPU、DP_SIZE、端口或模型路径写入 profile，验证器会拒绝这些字段。
 
+配置解析完成后，可用 `--preflight` 在启动 Docker 或加载模型前执行只读主机检查：
+模型与草稿目录、profile 文件、日志/状态/运行时路径可写性、TCP 端口占用、
+运行时镜像是否存在、所选 GPU 是否可见/是否为 SM75/显存状态，以及磁盘 KV
+缓存目录与 checkpoint 指纹。任一检查失败时返回状态码 `1`。`--preflight-json`
+以单个 JSON 对象输出同一份报告，便于脚本和 CI 使用；警告会记录但不导致失败。
+
+```bash
+./launcher.sh \
+  --model-dir /path/to/Qwen3.8-27B-INT4 \
+  --profile qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env \
+  --gpu-devices 0,1 --tp-size 2 --pp-size 1 \
+  --port 8000 --preflight
+```
+
 `--dp-size` 默认为 `1`；大于 `1` 时会以 `--data-parallel-size` 传给 vLLM。Launcher 要求 `DP_SIZE × TP_SIZE × PP_SIZE` 等于所选 GPU 数量。例如四卡使用 `--dp-size 2` 时，只能配合 `--tp-size 2 --pp-size 1` 或 `--tp-size 1 --pp-size 2`。部分 profile 有额外的布局限制，例如 Muse 和 Qwen4 TP2×PP2 要求 DP1。
 
 Prefix Cache 是 Launcher 的全局设置，默认开启。使用 `--set DISABLE_PREFIX_CACHING=1` 可全局关闭。必须关闭 Prefix Cache 才能运行的路线放在 **Experimental profiles** 菜单中。
