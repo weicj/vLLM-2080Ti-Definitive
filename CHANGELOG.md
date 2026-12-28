@@ -62,6 +62,22 @@ Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #302, #331, #332,
 - Adds `INKLING_PREFIX_TILE` (`VLLM_INKLING_PREFIX_TILE`, default `16384`)
   across profiles, Launcher forwarding and the Nemo override patch.
 
+### Activation steering
+
+- **Per-request control vectors:** adds experimental activation steering for
+  Muse-Glimmer, Qwen4Exp and NemoChonk through `vllm_xargs`
+  (`activation_steering` and `activation_steering_scale`), without restarting
+  the engine; requests in the same batch can use different vectors and scales
+  (#335, #337).
+- **Registry, formats and Launcher:** loads per-layer or broadcast directions
+  from llama.cpp control-vector GGUF, `.npy`, and `.pt`/`.pth` files through
+  `VLLM_ACTIVATION_STEERING_VECTORS` or the Launcher advanced switch, with
+  CUDA Graph support and prefix-cache isolation. NemoChonk steering is built
+  into the optional `--with-nemochonk` image; draft models are not steered.
+- **Capture and fitting:** adds residual capture and
+  `tools/fit_activation_steering.py` for fitting refusal directions. See the
+  [activation-steering guide](docs/activation-steering.md).
+
 ### Launcher
 
 Interactive startup defaults to the bilingual **Launcher Console** (`--classic`
@@ -74,8 +90,8 @@ share one state, schema and startup path.
   checks (#339), instance-scoped stop and orphan cleanup (#336), live
   `--monitor` throughput/KV stats (#338).
 - **Runtime policy:** global Prefix Cache inherited by profiles (#340); aliases,
-  `INKLING_PREFIX_TILE`, prefix retention and activation steering (#337) share
-  one launch path. See the [Launcher Console guide](docs/launcher-console.md).
+  `INKLING_PREFIX_TILE` and prefix retention share one launch path. See the
+  [Launcher Console guide](docs/launcher-console.md).
 
 ### Other changes
 
