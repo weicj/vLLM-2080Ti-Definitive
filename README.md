@@ -107,8 +107,7 @@ and 8.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario. 4K/128 is the median of three sequential runs; 32K/512 is one run; both are single-stream. Tests disable prefix caching. The final column reports N-way concurrent decode for 128 input / 8,096 output per request at profile concurrency.
 
-**Model cards** · [Meta NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · [Firworks FP8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [Coder393 INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
-For details, see [Profiles & methods](profiles/muse15-30b/README.md).
+For detailed tested model cards and profile details, see [Profiles & methods](profiles/muse15-30b/README.md).
 
 </details>
 
@@ -146,8 +145,7 @@ For details, see [Profiles & methods](profiles/muse15-30b/README.md).
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario. Each request uses the 4K/128 or 32K/512 input/output counts in the headers. Concurrent prefill counts all input tokens through the last first-token response; concurrent decode reports aggregate throughput over the shared decode window.
 
-**Model card** · [NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
-For details, see [Profile & methods](profiles/nemochonk-nano/README.md).
+For detailed tested model cards and profile details, see [Profile & methods](profiles/nemochonk-nano/README.md).
 
 </details>
 
@@ -213,8 +211,7 @@ For details, see [Profile & methods](profiles/nemochonk-nano/README.md).
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario. On T10, each request uses the header input/output counts, and single-stream results use engine timings. Concurrent prefill divides total input tokens by the time from first dispatch until every request receives its first token; concurrent decode reports aggregate throughput over the shared decode window.
 
-**Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)
-For details, see [Profile & methods](profiles/qwen4-35b-a3b/README.md).
+For detailed tested model cards and profile details, see [Profile & methods](profiles/qwen4-35b-a3b/README.md).
 
 </details>
 
@@ -250,8 +247,7 @@ For details, see [Profile & methods](profiles/qwen4-35b-a3b/README.md).
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
 
-**Model cards** · [Unsloth NVFP4](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2)
-For details, see [Profile & methods](profiles/qwen38-27b/README.md).
+For detailed tested model cards and profile details, see [Profile & methods](profiles/qwen38-27b/README.md).
 
 </details>
 
@@ -275,8 +271,7 @@ For details, see [Profile & methods](profiles/qwen38-27b/README.md).
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
 
-**Model cards** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6)
-For details, see [Profile & methods](profiles/qwen38-flash-next/README.md).
+For detailed tested model cards and profile details, see [Profile & methods](profiles/qwen38-flash-next/README.md).
 
 </details>
 
@@ -305,8 +300,7 @@ For details, see [Profile & methods](profiles/qwen38-flash-next/README.md).
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
 
-**Model cards** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 draft](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2)
-For details, see [Profile & methods](profiles/inkling-2-mini/README.md).
+For detailed tested model cards and profile details, see [Profile & methods](profiles/inkling-2-mini/README.md).
 
 </details>
 
