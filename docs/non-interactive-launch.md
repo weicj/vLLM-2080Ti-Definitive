@@ -68,12 +68,15 @@ KV pool that can never hold them at full context.
 Enable `--allow-kv-oversubscription` (or `ALLOW_KV_OVERSUBSCRIPTION=1`, or
 `--set ALLOW_KV_OVERSUBSCRIPTION=1`; the classic Advanced options and Launcher
 console Service settings expose the same toggle) to bypass only the launcher
-worst-case admission failure and pass `--no-scheduler-reserve-full-isl` to
-vLLM. vLLM then admits requests against current KV availability instead of
-charging every request's full context up front. For example, a 2M-token KV pool
-can serve `MAX_NUM_SEQS=8` with `MAX_MODEL_LEN=1048576` while the active
-requests' combined live KV stays within capacity; streams whose combined
-context exceeds the pool wait or are preempted and recomputed.
+worst-case multi-stream admission failure and pass `--no-scheduler-reserve-full-isl`
+to vLLM. The startup KV pool must still hold at least one full `MAX_MODEL_LEN`
+context; oversubscription never permits a pool smaller than a single request's
+configured context. vLLM then admits requests against current KV availability
+instead of charging every request's full context up front. For example, a
+2M-token KV pool can serve `MAX_NUM_SEQS=8` with `MAX_MODEL_LEN=1048576` while
+the active requests' combined live KV stays within capacity; streams whose
+combined context exceeds the pool wait and may be preempted and recomputed,
+so admission does not guarantee completion.
 
 This is not a capacity increase: it changes admission only. Leave headroom for
 prefill activations and verify the live KV sum under the target workload. The

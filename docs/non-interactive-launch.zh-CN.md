@@ -47,11 +47,13 @@ Launcher 默认在有其他请求竞争时限制每条请求单步 prefill 最�
 
 开启 `--allow-kv-oversubscription`（或 `ALLOW_KV_OVERSUBSCRIPTION=1`，或
 `--set ALLOW_KV_OVERSUBSCRIPTION=1`；经典菜单的 Advanced options 和 Launcher
-console 的 Service 设置也提供同一开关）后，只会跳过 launcher 的最坏情况准入
-失败，并向 vLLM 传入 `--no-scheduler-reserve-full-isl`。vLLM 随后按当前 KV
-余量准入请求，而不是预扣每条请求的完整上下文。例如，2M token 的 KV 池可以在
-`MAX_NUM_SEQS=8`、`MAX_MODEL_LEN=1048576` 下运行，只要并发请求当前的 KV 总和
-不超过容量；超出容量的请求会排队，或被抢占后重新计算。
+console 的 Service 设置也提供同一开关）后，只会跳过 launcher 的最坏情况多路
+并发准入失败，并向 vLLM 传入 `--no-scheduler-reserve-full-isl`。启动 KV 池仍
+必须至少容纳一次完整的 `MAX_MODEL_LEN` 上下文；超售不会允许 KV 池小于单请求
+配置的上下文。vLLM 随后按当前 KV 余量准入请求，而不是预扣每条请求的完整
+上下文。例如，2M token 的 KV 池可以在 `MAX_NUM_SEQS=8`、`MAX_MODEL_LEN=1048576`
+下运行，只要并发请求当前的 KV 总和不超过容量；超出容量的请求会排队，并可能被
+抢占后重新计算，因此准入不保证请求一定完成。
 
 这不是容量提升，只改变准入策略。仍需为 prefill 激活留出余量，并在目标负载下
 检查实时 KV 总和。该开关默认关闭。

@@ -211,6 +211,13 @@ validate_configured_kv_concurrency() {
   required=$((max_num_seqs * max_model_len))
   if (( total < required )); then
     if [[ "$(normalize_bool "${ALLOW_KV_OVERSUBSCRIPTION:-0}")" == "1" ]]; then
+      if (( total < max_model_len )); then
+        echo "ERROR: configured MAX_MODEL_LEN cannot be admitted by the allocated GPU KV cache." >&2
+        echo "  GPU KV tokens: $total" >&2
+        echo "  Required:      $max_model_len (one full context)" >&2
+        echo "  Oversubscription relaxes only the MAX_NUM_SEQS x MAX_MODEL_LEN concurrency check." >&2
+        return 1
+      fi
       echo "KV concurrency check: oversubscription enabled ($total tokens < $max_num_seqs x $max_model_len = $required); requests may queue or preempt when the KV pool is full."
       return 0
     fi

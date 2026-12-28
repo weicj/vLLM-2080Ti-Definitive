@@ -61,6 +61,12 @@ fi
 ALLOW_KV_OVERSUBSCRIPTION=1
 oversub_out=$(validate_configured_kv_concurrency "$capacity_log")
 grep -Fq 'oversubscription enabled' <<<"$oversub_out"
+MAX_MODEL_LEN=400000
+MAX_NUM_SEQS=2
+if validate_configured_kv_concurrency "$capacity_log" >/dev/null 2>&1; then
+  echo "expected oversubscription to keep the single-request capacity floor" >&2
+  exit 1
+fi
 MAX_MODEL_LEN=4096
 MAX_NUM_SEQS=3
 VLLM_ARGS=()
