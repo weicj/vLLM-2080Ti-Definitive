@@ -34,6 +34,68 @@ JSON
 )
 
 (
+  models=$(mktemp -d)
+  trap 'rm -rf -- "$models"' EXIT
+  mkdir -p "$models/ct-nvfp4-model" "$models/fallback-FP8" "$models/ct-pack-nested"
+  mkdir -p "$models/qwen4-wrapper" "$models/qwen38-pack" "$models/unknown-int" \
+    "$models/ct-conflict-FP8" "$models/fallback-invalid-FP8" "$models/modelopt-fp8"
+  cat > "$models/ct-nvfp4-model/config.json" <<'JSON'
+{"model_type":"qwen3_5","architectures":["Qwen3_5ForCausalLM"],
+ "quantization_config":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized",
+   "config_groups":{"group_0":{"format":"nvfp4-pack-quantized","targets":["FusedMoE"],
+     "weights":{"num_bits":4,"type":"float","strategy":"tensor_group","group_size":16,"symmetric":true}}},
+   "ignore":["re:^(?!.*experts).*$","lm_head"]}}
+JSON
+  MODEL_FAMILY=qwen35
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-nvfp4-model")" "generic compressed-tensors NVFP4 detection"
+  cat > "$models/fallback-FP8/config.json" <<'JSON'
+{"model_type":"qwen3_5"}
+JSON
+  assert_eq fp8 "$(guess_quantization "$models/fallback-FP8")" "directory-name fallback after unrecognized config"
+  cat > "$models/ct-pack-nested/config.json" <<'JSON'
+{"model_type":"gemma4",
+ "quantization_config":{"quant_method":"compressed-tensors",
+   "config_groups":{"group_0":{"format":"pack-quantized","targets":["FusedMoE"]}}}}
+JSON
+  MODEL_FAMILY=gemma4
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-pack-nested")" "nested compressed-tensors format detection"
+  cat > "$models/qwen4-wrapper/config.json" <<'JSON'
+{"model_type":"qwen4_moe","text_config":{"quantization_config":{
+  "quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}}
+JSON
+  assert_eq modelopt_mixed "$(guess_quantization "$models/qwen4-wrapper")" "text_config modelopt mixed detection"
+  cat > "$models/qwen38-pack/config.json" <<'JSON'
+{"model_type":"qwen3_8","architectures":["Qwen3_8ForCausalLM"],
+ "quantization_config":{"quant_method":"compressed-tensors","format":"pack-quantized"}}
+JSON
+  MODEL_FAMILY=qwen35
+  assert_eq compressed-tensors "$(guess_quantization "$models/qwen38-pack")" "Qwen3.8 compressed-tensors detection"
+  cat > "$models/unknown-int/config.json" <<'JSON'
+{"model_type":"muse_glimmer",
+ "quantization_config":{"quant_method":"compressed-tensors","format":"int-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/unknown-int")" "unknown compressed-tensors format does not guess"
+  cat > "$models/ct-conflict-FP8/config.json" <<'JSON'
+{"model_type":"qwen3_5",
+ "quantization_config":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized"}}
+JSON
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-conflict-FP8")" "config wins over conflicting directory name"
+  printf 'not json\n' > "$models/fallback-invalid-FP8/config.json"
+  assert_eq fp8 "$(guess_quantization "$models/fallback-invalid-FP8")" "invalid config falls back to directory name"
+  cat > "$models/modelopt-fp8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"FP8"}}
+JSON
+  assert_eq modelopt "$(guess_quantization "$models/modelopt-fp8")" "modelopt FP8 detection"
+  MODEL_DIR="$models/ct-nvfp4-model"
+  QUANTIZATION=humming
+  refresh_quantization_after_model_select
+  assert_eq humming "$QUANTIZATION" "explicit humming survives model selection"
+  QUANTIZATION=fp8
+  refresh_quantization_after_model_select
+  assert_eq compressed-tensors "$QUANTIZATION" "auto-detected quantization replaces stale preset"
+)
+
+(
   unset REASONING_PARSER VLLM_DOCKER_IMAGE SM75_MUSE_TP2
   REQUESTED_VLLM_DOCKER_IMAGE=""
   export REQUESTED_VLLM_DOCKER_IMAGE

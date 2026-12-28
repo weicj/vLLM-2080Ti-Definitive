@@ -4115,7 +4115,7 @@ select_weight_dir() {
     return 0
   fi
   MODEL_DIR="$selected"
-  QUANTIZATION=$(guess_quantization "$MODEL_DIR")
+  refresh_quantization_after_model_select
   draft_model=$(select_model_path draft "Draft model path or repo (DFlash only)" "${SPECULATIVE_MODEL:-}" 0) || return 0
   SPECULATIVE_MODEL="$draft_model"
   save_manager_state
@@ -5832,24 +5832,51 @@ guess_model_family() {
 
 guess_quantization() {
   local dir=${1,,}
-  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && -r "$1/config.json" ]]; then
-    python3 - "$1/config.json" <<'PY_QUANT'
+  local config=${1:+$1/config.json}
+  local detected=""
+  if [[ -n "$config" && -r "$config" ]]; then
+    detected=$(python3 - "$config" <<'PY_QUANT'
 import json
 import sys
 
-with open(sys.argv[1], encoding="utf-8") as stream:
-    config = json.load(stream)
-quant = config.get("quantization_config") or config.get("text_config", {}).get("quantization_config") or {}
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        config = json.load(stream)
+except (OSError, ValueError):
+    raise SystemExit(0)
+if not isinstance(config, dict):
+    raise SystemExit(0)
+text_config = config.get("text_config")
+if not isinstance(text_config, dict):
+    text_config = {}
+quant = config.get("quantization_config")
+if not isinstance(quant, dict):
+    quant = {}
+if not quant:
+    quant = text_config.get("quantization_config") or {}
+    if not isinstance(quant, dict):
+        quant = {}
 method = quant.get("quant_method")
 if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
     method = "modelopt_mixed"
+formats = set()
+if isinstance(quant.get("format"), str):
+    formats.add(quant["format"])
+groups = quant.get("config_groups")
+if isinstance(groups, dict):
+    for group in groups.values():
+        if isinstance(group, dict) and isinstance(group.get("format"), str):
+            formats.add(group["format"])
 if method in {"fp8", "modelopt", "modelopt_mixed"} or (
     method == "compressed-tensors"
-    and quant.get("provider") == "auto-round"
-    and quant.get("format") == "pack-quantized"
+    and bool(formats & {"pack-quantized", "nvfp4-pack-quantized"})
 ):
     print(method)
 PY_QUANT
+  )
+  fi
+  if [[ -n "$detected" ]]; then
+    printf '%s\n' "$detected"
   elif [[ "$dir" == *fp8* ]]; then
     echo fp8
   elif [[ "$dir" == *gptq* ]]; then
@@ -5861,6 +5888,17 @@ PY_QUANT
   else
     echo ""
   fi
+}
+
+refresh_quantization_after_model_select() {
+  local detected
+  detected=$(guess_quantization "${MODEL_DIR:-}")
+  # Humming is an explicit runtime opt-in. Do not let config auto-detection
+  # replace a user-selected quantization backend when changing target models.
+  if [[ "${QUANTIZATION:-}" == humming ]]; then
+    return 0
+  fi
+  QUANTIZATION=$detected
 }
 
 guess_precision_scheme() {
