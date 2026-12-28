@@ -6711,6 +6711,68 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("decode 峰值", zh_plain)
             app.close()
 
+    def test_saved_legacy_fp8kv_profile_resolves_to_400k(self) -> None:
+        old = "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env"
+        new = "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+        profile_body = (
+            "MODEL_FAMILY=muse_glimmer\n"
+            "MODEL_VARIANT=int4\n"
+            "QUANTIZATION=fractional_q4\n"
+            "KV_CACHE_DTYPE=fp8\n"
+            "MAX_MODEL_LEN=400000\n"
+            "GPU_UTIL=0.91\n"
+            "MAX_NUM_SEQS=2\n"
+            "MESSAGE_TYPE=text+image\n"
+            "SPECULATIVE_METHOD=dflash\n"
+            "SPECULATIVE_TOKENS=7\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            pdir = root / "profiles"
+            target = pdir / new
+            target.parent.mkdir(parents=True)
+            target.write_text(profile_body, encoding="utf-8")
+            state_file = log_dir / "state"
+            state_file.write_text(
+                f"launcher_state_version=2\nPROFILE={old}\nMAX_MODEL_LEN=400000\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.profile, new)
+            self.assertEqual(config.base.get("MAX_MODEL_LEN"), "400000")
+            self.assertNotIn("MAX_MODEL_LEN", config.explicit)
+            self.assertEqual(config.current_profile_info().relative, new)
+
+            # A saved absolute legacy PROFILE_FILE also migrates to the new file.
+            old_path = pdir / old
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                "PROFILE=missing.env\n"
+                f"PROFILE_FILE={old_path}\n"
+                "MAX_MODEL_LEN=400000\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.profile_file, str(target))
+            self.assertEqual(config.base.get("MAX_MODEL_LEN"), "400000")
+            self.assertNotIn("MAX_MODEL_LEN", config.explicit)
+
 
 if __name__ == "__main__":
     unittest.main()

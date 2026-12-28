@@ -2,6 +2,14 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## Unreleased
+
+- **Muse-Glimmer 1.5 30B:** extend the INT4 FP8-KV profile from 2 × 262K to
+  2 × 400K (908,714 startup KV tokens) and rename it to
+  `dflash2-fp8kv-2x400K-text-image.env`. Saved launcher state and
+  `--profile-file` references to the old name resolve to the new profile.
+  See the [benchmark reference](docs/muse-glimmer-benchmarks.md).
+
 ## v0.3.8
 
 2026-12-28
@@ -32,8 +40,8 @@ Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #302, #331, #332,
   turn-2 cached tokens 6,848 → 7,040 and turn time 0.615 → 0.545 s (thanks
   @lepoulet1).
 - **Profiles:** automatic KV replaces fixed `KV_CACHE_MIB` across NVFP4, FP8,
-  INT4 and INT8; adds 4 × T10 TP4 routes and the INT4 FP8-KV 2 × 400K TP2
-  route adapted from @lepoulet1 (908,714 KV tokens, +9.6–11.7% decode vs group32
+  INT4 and INT8; adds 4 × T10 TP4 routes and the INT4 FP8-KV 2 × 262K TP2
+  route adapted from @lepoulet1 (873,434 KV tokens, +7–12% decode vs group32
   2 × 650K); all routes use checkpoint-default image tokenization (512-token
   cap raised from 512 to 4,096 tokens). INT8 Coder393 keeps Humming W8A8 with the SM75 epilogue-scale
   fix. [Benchmarks](docs/muse-glimmer-benchmarks.md) ·
