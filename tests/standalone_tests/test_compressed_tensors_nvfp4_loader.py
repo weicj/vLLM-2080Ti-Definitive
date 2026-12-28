@@ -18,6 +18,9 @@ import torch
 from torch import nn
 
 from vllm.model_executor.layers.fused_moe import RoutedExperts
+from vllm.model_executor.layers.fused_moe.routed_experts import (
+    _is_fused_checkpoint_weight,
+)
 from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (
     CompressedTensorsConfig,
 )
@@ -211,6 +214,78 @@ class CompressedTensorsNvfp4LoaderTest(unittest.TestCase):
         quant_config._add_fused_moe_to_target_scheme_map()
         scheme = quant_config.target_scheme_map["RoutedExperts"]
         self.assertEqual(scheme["format"], "nvfp4-pack-quantized")
+
+    def test_fused_weight_classification_rejects_unfused_2d_tensor(self):
+        num_experts = 8
+        fused_names = {"blk.gate_up_proj", "blk.down_proj"}
+        unfused_2d = torch.zeros(num_experts, 32)
+        self.assertFalse(
+            _is_fused_checkpoint_weight(
+                "model.layers.0.mlp.blk.0.gate_proj.weight",
+                unfused_2d,
+                None,
+                num_experts,
+                fused_names,
+            )
+        )
+        self.assertTrue(
+            _is_fused_checkpoint_weight(
+                "model.layers.0.mlp.blk.gate_up_proj.weight",
+                torch.zeros(num_experts, 1),
+                None,
+                num_experts,
+                fused_names,
+            )
+        )
+        self.assertFalse(
+            _is_fused_checkpoint_weight(
+                "model.layers.0.mlp.blk.gate_up_proj.weight",
+                torch.zeros(num_experts, 1),
+                [("experts.w13_weight", "blk.gate_up_proj", 0, "w1")],
+                num_experts,
+                fused_names,
+            )
+        )
+
+    def test_gate_up_global_scale_per_expert_shapes(self):
+        num_experts, hidden, inter = 4, 32, 16
+        base = _fused_tensors(num_experts, hidden, inter)
+        split = base["gate_up_proj.weight_global_scale"]
+        cases = {
+            "1d": torch.arange(1, num_experts + 1, dtype=torch.float32),
+            "2d_single": torch.arange(
+                1, num_experts + 1, dtype=torch.float32
+            ).reshape(num_experts, 1),
+            "2d_split": split,
+        }
+        for kind, scale in cases.items():
+            with self.subTest(kind=kind):
+                layer = _make_layer(0, num_experts, hidden, inter)
+                loaded = list(
+                    layer.load_weights([("gate_up_proj.weight_global_scale", scale)])
+                )
+                self.assertTrue(loaded)
+                self.assertEqual(
+                    layer.w13_weight_global_scale.shape, (num_experts, 2)
+                )
+                if kind == "2d_split":
+                    expected = scale
+                else:
+                    expected = scale.reshape(num_experts, 1).expand(-1, 2)
+                torch.testing.assert_close(layer.w13_weight_global_scale, expected)
+
+        layer = _make_layer(0, num_experts, hidden, inter)
+        with self.assertRaisesRegex(ValueError, "fused gate_up scale must have shape"):
+            list(
+                layer.load_weights(
+                    [
+                        (
+                            "gate_up_proj.weight_global_scale",
+                            torch.ones(num_experts, 3),
+                        )
+                    ]
+                )
+            )
 
     def test_fused_packed_weights_and_global_scales_load_with_tp(self):
         num_experts, hidden, inter = 4, 32, 16
