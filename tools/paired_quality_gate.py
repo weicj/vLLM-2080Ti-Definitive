@@ -431,11 +431,7 @@ def _print_table(baseline: dict[str, Any], candidate: dict[str, Any]) -> None:
     )
     for base_item in baseline["tasks"]:
         cand_item = by_id[base_item["id"]]
-        same = (
-            base_item["texts"] == cand_item["texts"]
-            and base_item["all_runs_successful"]
-            and cand_item["all_runs_successful"]
-        )
+        same = _text_same(base_item, cand_item)
         def fmt(value: Any) -> str:
             return "-" if value is None else f"{value:.1f}"
         print(
@@ -454,6 +450,14 @@ def _print_table(baseline: dict[str, Any], candidate: dict[str, Any]) -> None:
         f"{candidate['prefill_tok_s']} tok/s; "
         f"decode median {baseline['decode_tok_s']} -> "
         f"{candidate['decode_tok_s']} tok/s"
+    )
+
+
+def _text_same(base_item: dict[str, Any], cand_item: dict[str, Any]) -> bool:
+    return (
+        base_item["texts"] == cand_item["texts"]
+        and base_item["all_runs_successful"]
+        and cand_item["all_runs_successful"]
     )
 
 
@@ -535,11 +539,7 @@ def main() -> int:
         base_item["id"]
         for base_item in baseline["tasks"]
         if base_item["match"] is not False
-        and (
-            base_item["texts"] != by_id[base_item["id"]]["texts"]
-            or not base_item["all_runs_successful"]
-            or not by_id[base_item["id"]]["all_runs_successful"]
-        )
+        and not _text_same(base_item, by_id[base_item["id"]])
     ]
     baseline_errors = [
         item["id"] for item in baseline["tasks"] if not item["all_runs_successful"]
@@ -606,7 +606,7 @@ def main() -> int:
                 cand_item = by_id[base_item["id"]]
                 writer.writerow([
                     base_item["id"], base_item["match"], cand_item["match"],
-                    base_item["texts"] == cand_item["texts"],
+                    _text_same(base_item, cand_item),
                     base_item["all_runs_successful"],
                     cand_item["all_runs_successful"],
                     base_item["repeat_consistent"],

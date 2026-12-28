@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import subprocess
@@ -235,6 +236,9 @@ def main() -> None:
             assert report["baseline"]["tasks"][0]["completion_tokens"] == 2
             assert (tmp_path / "pass.csv").exists()
             assert "paired quality gate passed" in passed.stdout
+            with (tmp_path / "pass.csv").open(newline="", encoding="utf-8") as fh:
+                pass_rows = {row["task"]: row for row in csv.DictReader(fh)}
+            assert pass_rows["math"]["text_same"] == "True"
 
             candidate.shutdown()
             candidate.server_close()
@@ -334,10 +338,53 @@ def main() -> None:
             assert report["text_mismatches_on_baseline_pass"] == ["math"]
             assert not report["candidate"]["tasks"][0]["repeat_consistent"]
             assert "text mismatches on ['math']" in later.stderr
+            with (tmp_path / "later-mismatch.csv").open(
+                newline="", encoding="utf-8"
+            ) as fh:
+                later_rows = {row["task"]: row for row in csv.DictReader(fh)}
+            assert later_rows["math"]["text_same"] == "False"
             math_line = next(
                 line for line in later.stdout.splitlines() if line.startswith("math")
             )
-            assert "False" in math_line, math_line
+            assert math_line.split()[3] == "False", math_line
+
+            # Both sides failing with identical empty text must not count as
+            # matching text in the table or CSV.
+            failing, failing_url = _serve_sse_error()
+            try:
+                both_failed = _run(
+                    [
+                        "--baseline-url", failing_url,
+                        "--candidate-url", failing_url,
+                        "--model", "mock",
+                        "--repeats", "2",
+                        "--out", str(tmp_path / "both-failed"),
+                    ],
+                    tasks,
+                )
+                assert both_failed.returncode == 3, (
+                    both_failed.stdout,
+                    both_failed.stderr,
+                )
+                with (tmp_path / "both-failed.csv").open(
+                    newline="", encoding="utf-8"
+                ) as fh:
+                    failed_rows = {
+                        row["task"]: row for row in csv.DictReader(fh)
+                    }
+                assert failed_rows["math"]["text_same"] == "False"
+                assert failed_rows["cap"]["text_same"] == "False"
+                assert failed_rows["math"]["baseline_text"] == ""
+                assert failed_rows["math"]["candidate_text"] == ""
+                math_line = next(
+                    line
+                    for line in both_failed.stdout.splitlines()
+                    if line.startswith("math")
+                )
+                assert math_line.split()[3] == "False", math_line
+            finally:
+                failing.shutdown()
+                failing.server_close()
 
             # Even without --fail-on-mismatch, successful repeats that disagree
             # with each other fail the gate as a quality failure.
