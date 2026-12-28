@@ -105,8 +105,8 @@ and 8.
 **v0.3.8 highlights:**
 
 1. **Faster prefill:** the self-developed SM75 W4A8 kernel raises 2 × T10 Muse INT4 32K/512 prefill from 1,267 to 2,473 tok/s (+95%).
-2. **More stable long-context prefill:** 2 × T10 INT4 1 × 1M 128K/16 cold prefill rises from 175.3 to 1,712.1 tok/s, 9.77× (about 10×).
-3. **More usable context:** removing the fixed KV budget raises 2 × T10 dual-stream NVFP4 KV context from 2 × 260K to 2 × 750K tokens, 2.88× (about 3×).
+2. **More stable long-context prefill:** 2 × T10 INT4 1 × 1M 128K/16 cold prefill rises from 175.3 to 1,712.1 tok/s, 9.77×.
+3. **More usable context:** removing the fixed KV budget raises 2 × T10 dual-stream NVFP4 KV context from 2 × 260K to 2 × 750K tokens, 2.88×.
 4. **Faster decode:** 2 × T10 Muse INT4 32K/512 decode rises from 98 to 183 tok/s (+87%).
 5. **Better image recognition:** the per-image limit rises from 512 to 4,096 tokens, increasing the supported image area from about 0.4 MP (about 633×633) to about 3.2 MP (about 1,792×1,792), or about 8× the pixels.
 6. **Lower fixed GPU memory use:** TP2 cuts per-GPU model loading from 12.09 to 10.68 GiB, saving 1.41 GiB (−11.7%).
