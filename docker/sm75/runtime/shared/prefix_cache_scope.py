@@ -10,13 +10,16 @@ looked up:
 * ``fixed:N`` (or plain ``N``): cache the first N prompt tokens.
 * ``ratio:R``: cache the first R fraction of the prompt.
 * ``auto`` / ``auto:W``: compare the current prompt against the last W
-  admitted prompts and cache their longest common token prefix. When no
-  shared prefix reaching ``min_tokens`` is found, fall back to ``ratio:R``.
+  completed prompt prefills and cache their longest common token prefix.
+  When no shared prefix reaching ``min_tokens`` is found, fall back to
+  ``ratio:R``.
 
 ``auto`` mirrors the scoped-prefix idea from Lucebox PR #364 for vLLM's
 per-block disk cache: agent requests keep a large stable system prompt and a
 dynamic tail, so caching the shared boundary avoids writing the changing tail
-while making the stable prefix reusable after a restart or GPU eviction.
+while making the stable prefix reusable after a restart or GPU eviction. It is
+opt-in because capping the stored suffix can delay multi-turn cache coverage;
+``full`` remains the default.
 """
 
 import math

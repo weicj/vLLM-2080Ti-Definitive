@@ -68,6 +68,26 @@ assert extra["secondary_tiers"] == [
 ]
 PY
 
+# Default scope remains upstream-compatible full; ratio accepts both fraction
+# and percent forms and displays normalized as percent.
+[[ "$(format_disk_kv_ratio_percent 0.5)" == "50" ]]
+[[ "$(format_disk_kv_ratio_percent 75%)" == "75" ]]
+[[ "$(format_disk_kv_ratio_percent 75)" == "75" ]]
+KV_DISK_CACHE_SCOPE=
+KV_DISK_CACHE_RATIO=75%
+validate_disk_kv_cache_config
+default_config=$(disk_kv_transfer_config)
+python3 - "$default_config" <<'PY'
+import json
+import sys
+
+extra = json.loads(sys.argv[1])["kv_connector_extra_config"]
+assert extra["prefix_cache_scope"] == "full"
+assert extra["prefix_cache_ratio"] == 0.75
+PY
+KV_DISK_CACHE_SCOPE=auto:30
+KV_DISK_CACHE_RATIO=75
+
 MODEL_DIR=/mnt/models/test
 MODEL_FAMILY=qwen35
 SERVED_NAME=test

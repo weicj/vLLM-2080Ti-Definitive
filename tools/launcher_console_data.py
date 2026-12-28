@@ -2160,7 +2160,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
 # ---------------------------------------------------------------------------
 
 DEFAULT_KV_DISK_CPU_BYTES = "4294967296"
-DEFAULT_KV_DISK_SCOPE = "auto"
+DEFAULT_KV_DISK_SCOPE = "full"
 DEFAULT_KV_DISK_RATIO = "75"
 DEFAULT_KV_DISK_MIN_TOKENS = "512"
 DEFAULT_KV_DISK_CACHE_KEYS = (

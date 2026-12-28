@@ -200,25 +200,29 @@ policy controls how much of each prompt is persisted and looked up:
 
 | Setting | Meaning |
 | --- | --- |
-| `KV_DISK_CACHE_SCOPE=auto` (default) | Compare each prompt with the last `auto:<window>` admitted prompts (default window `30`) and use their longest common token prefix. If the shared prefix is shorter than `KV_DISK_CACHE_MIN_TOKENS` (default `512`), fall back to `KV_DISK_CACHE_RATIO` of the prompt. |
-| `auto:<window>` | Same automatic policy with a custom recent-request window, from 1 to 64. |
-| `full` (or `all`) | Cache the full prompt prefix (vLLM's upstream behavior). |
+| `full` (or `all`, default) | Cache the full prompt prefix (vLLM's upstream behavior). |
+| `KV_DISK_CACHE_SCOPE=auto` (opt-in) | Compare each prompt with the last `auto:<window>` completed prompt prefills (default window `30`) and use their longest common token prefix. If the shared prefix is shorter than `KV_DISK_CACHE_MIN_TOKENS` (default `512`), fall back to `KV_DISK_CACHE_RATIO` of the prompt. |
+| `auto:<window>` | Same automatic policy with a custom recent-prefill window, from 1 to 64. |
 | `fixed:<tokens>` or plain `<tokens>` | Cache only the first N prompt tokens. |
-| `ratio:<fraction>` or `ratio:<percent>` | Cache the first fraction of the prompt; `KV_DISK_CACHE_RATIO` is the default fraction (`75` means `0.75`). |
+| `ratio:<fraction>` or `ratio:<percent>` | Cache the first fraction of the prompt; `KV_DISK_CACHE_RATIO` is the default fraction (`75` or `75%` means `0.75`). |
 
-The selected cap is clamped to the prompt and aligned down to both the
-connector hash stride and its chunk alignment, so small changes in the
-configured limit cannot break chunk keys for full-attention, sliding-window, or
-Mamba groups. `full` keeps upstream behavior. The `auto` comparison history is
-in-memory per engine process (at most 64 admitted prompts; `auto:<window>`
-inspects at most the newest 64), is not persisted across restarts, and is not
-shared between connector instances; the first request after restart therefore
-uses the ratio fallback. The policy is designed
-for agent workloads where every request shares a stable system prompt and
-changes only the trailing context: the first request warms the cache (using the
-ratio fallback), and later requests narrow persistence and lookup to the shared
-system-prefix boundary. Set `KV_DISK_CACHE_SCOPE=full` to cache the complete
-prompt, or use a fixed token count when the shared prefix length is known.
+The selected cap is clamped to the prompt and aligned down to the connector
+hash stride and every KV-cache group's chunk alignment (including SWA and
+Mamba groups), so small changes in the configured limit cannot break chunk
+keys. `full` remains the default and keeps upstream behavior. The `auto`
+comparison history is in-memory per engine process (at most 64 completed
+prompt prefills; `auto:<window>` inspects at most the newest 64), is not
+persisted across restarts, and is not shared between connector instances; the
+first request after restart therefore uses the ratio fallback. A prompt is
+recorded only after its full prefill completes; aborted or partial requests
+are not recorded. The policy is
+designed for agent workloads where every request shares a stable system prompt
+and changes only the trailing context: the first request warms the cache (using
+the ratio fallback), and later requests narrow persistence and lookup to the
+shared system-prefix boundary. Because a growing multi-turn conversation can
+persist its newest tail only on the following turn, use `full` when immediate
+tail persistence matters, or use a fixed token count when the shared prefix
+length is known.
 
 The launcher console exposes the directory at **System → paths → Disk KV cache
 directory** and the three scope fields under **Settings → Cache**. They are persisted
@@ -243,6 +247,6 @@ for `vllm:kv_offload_tiering_active_cascade_jobs` to return to zero. Compare
 `vllm:kv_offload_tiering_chunk_hits_total` and
 `vllm:kv_offload_tiering_read_bytes_total` after restarting.
 
-Validated on the Superserver 2 × T10 host with the default `auto` scope after a
+Validated on the Superserver 2 × T10 host with the opt-in `auto` scope after a
 service restart: Qwen4-35B-A3B-W4A16 reused 2,304 prompt tokens on both probe
 requests (6/6 filesystem chunk hits).

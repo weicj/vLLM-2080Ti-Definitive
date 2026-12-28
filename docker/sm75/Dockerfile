@@ -27,11 +27,18 @@ RUN set -eux; \
     rm -rf /tmp/flashqla-sm75
 
 RUN --mount=type=bind,source=docker/sm75/patches/shared,target=/vllm-sm75-patches \
+    --mount=type=bind,source=docker/sm75/runtime/shared,target=/vllm-sm75-runtime \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     for file in /vllm-sm75-patches/*.patch; do \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
-    done
+    done; \
+    install -m 0644 /vllm-sm75-runtime/prefix_cache_scope.py \
+        "$site/vllm/v1/kv_offload/prefix_cache_scope.py"; \
+    python3 -m compileall -q \
+        "$site/vllm/config/vllm.py" \
+        "$site/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py" \
+        "$site/vllm/v1/kv_offload/prefix_cache_scope.py"
 
 FROM scratch AS inkling-sources
 ADD --checksum=sha256:0a9c5e743c075c728dea20c2d3fca1b23ac7da09324bcc4e74302c1a036ec6f1 \
@@ -365,17 +372,3 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
         "$site/vllm/v1/attention/backends/flashinfer.py" \
         "$site/vllm/v1/worker/gpu/model_runner.py"; \
     python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0'
-
-# Disk KV prefix scope policy for the built-in filesystem offload tier.
-# Select a stable shared-prefix scope (auto/fixed/ratio) for persisted and
-# restored prompt tokens. Launcher forwards the settings through
-# kv_connector_extra_config.
-RUN --mount=type=bind,source=docker/sm75/runtime/shared,target=/shared-runtime \
-    set -eux; \
-    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
-    install -m 0644 /shared-runtime/prefix_cache_scope.py \
-        "$site/vllm/v1/kv_offload/prefix_cache_scope.py"; \
-    python3 -m compileall -q \
-        "$site/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py" \
-        "$site/vllm/v1/kv_offload/prefix_cache_scope.py"; \
-    python3 -c 'from vllm.v1.kv_offload.prefix_cache_scope import parse_prefix_cache_scope; assert parse_prefix_cache_scope("auto").mode == "auto"'
