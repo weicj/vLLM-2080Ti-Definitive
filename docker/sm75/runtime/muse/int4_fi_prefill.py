@@ -10,12 +10,6 @@ from vllm.v1.attention.ops.int4_group32 import load_int4_group32
 
 STAGED_PREFILL_WORKSPACE_BYTES = 64 << 20
 STAGED_PREFILL_MIN_WORKSPACE_BYTES = 256
-MAX_STAGED_PREFILL_REQUESTS = 4
-# Each request needs at most one plan for a causal final chunk, one for a full
-# non-causal prefix chunk and one for a partial non-causal prefix chunk. The
-# builder limits this path to MAX_STAGED_PREFILL_REQUESTS requests, so the pool
-# stays bounded.
-MAX_STAGED_PREFILL_PLANS = 3 * MAX_STAGED_PREFILL_REQUESTS
 
 
 def merge_attention_state_(acc_o, acc_lse, part_o, part_lse):
@@ -197,11 +191,7 @@ class Int4FlashInferPrefill:
         if lengths is None or metadata.is_prefilling is None:
             return False
         count = metadata.num_reqs
-        if (
-            count == 0
-            or count > MAX_STAGED_PREFILL_REQUESTS
-            or not bool(metadata.is_prefilling[:count].all())
-        ):
+        if count == 0 or not bool(metadata.is_prefilling[:count].all()):
             return False
         if qo.shape[0] < count + 1:
             return False
@@ -293,8 +283,6 @@ class Int4FlashInferPrefill:
                 slot = plan_slots.get(key)
                 if slot is None:
                     slot = len(plan_specs)
-                    if slot >= MAX_STAGED_PREFILL_PLANS:
-                        return False
                     plan_slots[key] = slot
                     plan_specs.append(key)
                 segments.append((page_base + page_start, page_count, slot))
