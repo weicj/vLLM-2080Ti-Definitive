@@ -8,6 +8,38 @@
 
 post6 实测采用 FP8 目标 KV、FP16 草稿 KV、DFlash2 n=7、单并发并关闭前缀缓存。4K/128 的代码输入预填充从 4,925 升至 5,212 tok/s，中文说明文从 4,905 升至 5,185 tok/s。每种设置交替运行三次并取中位数。post7 扩展中，2、4、8 个 warp 在所测 SM75 预填充形状下的输出、最终状态和检查点逐位一致。
 
+## AutoRound INT4 的实验性 Humming 路线
+
+随仓库发布的 AutoRound 档使用 `QUANTIZATION=compressed-tensors`（W4A16）。作为 opt-in 实验，`--set QUANTIZATION=humming` 可为同一 checkpoint 选择 vLLM 的 Humming 引擎。仅选择 Humming 并不会自动成为 W4A8：未覆盖输入量化配置时，checkpoint 按自身 input schema 运行 Humming W4A16。
+
+| `QUANTIZATION` | `VLLM_HUMMING_INPUT_QUANT_CONFIG` | 实际路线 |
+| --- | --- | --- |
+| `compressed-tensors`（默认档） | 未设置 | compressed-tensors W4A16 |
+| `humming` | 未设置 | Humming W4A16（checkpoint input schema；opt-in，非实测 W4A8 路线） |
+| `humming` | `{"dtype":"int8"}` | Humming W4A8（实测 opt-in 路线） |
+
+`VLLM_HUMMING_INPUT_QUANT_CONFIG` 接受 JSON 对象或 JSON 文件路径；`dtype` 是 `a_dtype` 的别名。只有 `{"dtype":"int8"}` 经过实测；其他 input schema 未验证，必须通过 Humming 兼容性检查。该 opt-in DFlash2 路径要求 SM75（compute capability 7.5）、TP2/PP1、fast 模式、FP8 或 NVFP4 目标 KV、DFlash2 且 `SPECULATIVE_TOKENS <= 7`、启用 P2P/custom all-reduce、使用 `qwen4-35b-a3b/int4_w4a16/2x16G/tp2` 档（或等价覆盖参数），并依赖 #350 的未量化回退初始化修复。不改变任何随仓库发布的档或默认值。
+
+```bash
+export VLLM_HUMMING_INPUT_QUANT_CONFIG='{"dtype":"int8"}'
+./launcher.sh --model-dir /path/to/Qwen4-35B-A3B-W4A16-AutoRound \
+  --profile qwen4-35b-a3b/int4_w4a16/2x16G/tp2/dflash2-fp8kv-1x420K-text-image.env \
+  --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
+  --gpu-devices 6,7 --tp-size 2 --pp-size 1 --mode fast --port 18802 \
+  --set DISABLE_PREFIX_CACHING=1 --set QUANTIZATION=humming
+```
+
+在 Superserver T10 6、7 上，带补丁运行时对默认 compressed-tensors W4A16 路线的配对持久中位数为：
+
+| 场景 | W4A16 基线 | Humming + int8 输入 | 变化 |
+| --- | ---: | ---: | ---: |
+| 4K/128 prefill（6 次） | 4,921.4 tok/s | 5,505.6 tok/s | +11.9% |
+| 4K/128 decode（6 次） | 361.9 tok/s | 355.7 tok/s | -1.7% |
+| 32K/512 prefill（3 次） | 4,412.7 tok/s | 4,509.8 tok/s | +2.2% |
+| 32K/512 decode（3 次） | 360.8 tok/s | 353.9 tok/s | -1.9% |
+
+两条路线均达到 READY，生成连贯的贪心补全且重复文本一致，每 rank 模型加载约 11.24 GiB。收益有限（4K/128 prefill +12%，32K/512 +2%，decode 约低 2%），开放问题的输出也可能与 W4A16 不同，因此该路线保持严格 opt-in。
+
 ## NVFP4 KV 容量与吞吐
 
 以下 FP8 KV 对照和近满窗图文验证来自 v0.3.5-post3 的 Marlin 运行时。

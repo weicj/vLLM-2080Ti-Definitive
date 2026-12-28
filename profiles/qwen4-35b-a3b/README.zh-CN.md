@@ -54,6 +54,8 @@ profiles/qwen4-35b-a3b/
 
 使用 AutoRound INT4 权重、FP8 主 KV、DFlash2 n=7、P2P、内存 Engram 和 FULL decode CUDA Graph，在 v0.3.5-post4 上实测。4K/128 取三次中位数；32K/512 预热后测一次。
 
+随仓库发布的档保持 compressed-tensors W4A16。opt-in 的 Humming 实验见 [2 × T10 测速参考](../../docs/qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md#autoround-int4-的实验性-humming-路线)：`--set QUANTIZATION=humming` 选择 Humming，而 W4A8 需要设置 `VLLM_HUMMING_INPUT_QUANT_CONFIG='{"dtype":"int8"}'`；未设置该变量时 Humming 走 W4A16 而非 W4A8。实测 W4A8 收益有限，该路线不是默认档。
+
 ## nvfp4_w4a16
 
 权重 [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · MTP 草稿 [Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · DFlash2 草稿 [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [草稿隐藏状态参考](https://github.com/incoai/splash/pull/951)

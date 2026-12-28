@@ -1420,4 +1420,49 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   validate_nccl_p2p_level
 )
 
+(
+  unset PROFILE_FILE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE
+  unset SPECULATIVE_MODEL SPECULATIVE_CONFIG SPECULATIVE_METHOD SPECULATIVE_TOKENS
+  unset DECODE_CONTEXT_PARALLEL_SIZE QWEN4_LOOP QWEN4_PARALLEL
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir -p "$tmp/Qwen4-AutoRound" "$tmp/Qwen4-DFlash2"
+  printf '%s\n' '{"model_type":"qwen4_moe","architectures":["Qwen4MoeForConditionalGeneration"],"max_position_embeddings":1048576,"quantization_config":{"quant_method":"compressed-tensors","provider":"auto-round","format":"pack-quantized"}}' \
+    > "$tmp/Qwen4-AutoRound/config.json"
+  printf '%s\n' '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' \
+    > "$tmp/Qwen4-DFlash2/config.json"
+  MODEL_DIR=$tmp/Qwen4-AutoRound
+  HF_HOME=$tmp
+  HF_HUB_CACHE=$tmp
+  GPU_DEVICES=6,7
+  TP_SIZE=2
+  PP_SIZE=1
+  MODE=fast
+  nvidia-smi() {
+    if [[ "$*" == *compute_cap* ]]; then
+      printf '7.5\n7.5\n'
+    else
+      printf 'GPU-test\n'
+    fi
+  }
+  recommend_gpu_rank_order() { return 0; }
+  PROFILE_FILE="$PROFILE_DIR/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/dflash2-fp8kv-1x420K-text-image.env"
+  apply_profile_overrides "$PROFILE_FILE"
+  SPECULATIVE_MODEL=$tmp/Qwen4-DFlash2
+  for quant in compressed-tensors humming; do
+    QUANTIZATION=$quant
+    prepare_runtime_defaults
+    build_args 127.0.0.1
+    args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+    grep -A1 -Fx -- '--quantization' <<<"$args" | grep -Fxq "$quant"
+    grep -Fxq -- '--enable-hc-sp' <<<"$args"
+    grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq fp8
+    docker_server_options
+    opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+    grep -Fxq 'VLLM_QWEN4_SM75_TUNING=1' <<<"$opts"
+  done
+)
+
 echo "launcher_profile_schema_ok"

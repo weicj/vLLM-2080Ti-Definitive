@@ -8,6 +8,38 @@ For the AutoRound INT4 route in fast mode, export `VLLM_QWEN4_SM75_GDN_WARPS=8` 
 
 On post6, with FP8 target KV, FP16 draft KV, DFlash2 n=7, a single stream and prefix caching disabled, 8 warps raised 4K/128 prefill from 4,925 to 5,212 tok/s on a code prompt and from 4,905 to 5,185 tok/s on a Chinese prose prompt. These are medians of three interleaved runs for each setting. On the post7 extension, 2, 4 and 8 warps produced bit-identical outputs, final states and checkpoints across the tested SM75 prefill shapes.
 
+## Experimental Humming route for AutoRound INT4
+
+The shipped AutoRound profile selects `QUANTIZATION=compressed-tensors` (W4A16). As an opt-in experiment, `--set QUANTIZATION=humming` selects vLLM's Humming engine for the same checkpoint. Selecting Humming does not by itself make the route W4A8: without an input-quantization override, the checkpoint runs Humming W4A16 using its own input schema.
+
+| `QUANTIZATION` | `VLLM_HUMMING_INPUT_QUANT_CONFIG` | Resulting route |
+| --- | --- | --- |
+| `compressed-tensors` (shipped profile) | unset | compressed-tensors W4A16 |
+| `humming` | unset | Humming W4A16 (checkpoint input schema; opt-in, not the measured W4A8 route) |
+| `humming` | `{"dtype":"int8"}` | Humming W4A8 (measured opt-in route) |
+
+`VLLM_HUMMING_INPUT_QUANT_CONFIG` accepts either a JSON object or a path to a JSON file; `dtype` is an alias for `a_dtype`. Only `{"dtype":"int8"}` was benchmarked; other input schemas are untested and must pass Humming's compatibility checks. The opt-in DFlash2 path requires SM75 (compute capability 7.5), TP2/PP1, fast mode, FP8 or NVFP4 target KV, DFlash2 with `SPECULATIVE_TOKENS <= 7`, P2P/custom all-reduce enabled, the `qwen4-35b-a3b/int4_w4a16/2x16G/tp2` profile (or equivalent overrides), and the unquantized-fallback initialization fix from #350. No shipped profile or default changes.
+
+```bash
+export VLLM_HUMMING_INPUT_QUANT_CONFIG='{"dtype":"int8"}'
+./launcher.sh --model-dir /path/to/Qwen4-35B-A3B-W4A16-AutoRound \
+  --profile qwen4-35b-a3b/int4_w4a16/2x16G/tp2/dflash2-fp8kv-1x420K-text-image.env \
+  --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
+  --gpu-devices 6,7 --tp-size 2 --pp-size 1 --mode fast --port 18802 \
+  --set DISABLE_PREFIX_CACHING=1 --set QUANTIZATION=humming
+```
+
+On Superserver T10 6,7 with the patched runtime, paired persistent medians against the default compressed-tensors W4A16 route were:
+
+| Case | W4A16 baseline | Humming + int8 input | Delta |
+| --- | ---: | ---: | ---: |
+| 4K/128 prefill (6 runs) | 4,921.4 tok/s | 5,505.6 tok/s | +11.9% |
+| 4K/128 decode (6 runs) | 361.9 tok/s | 355.7 tok/s | -1.7% |
+| 32K/512 prefill (3 runs) | 4,412.7 tok/s | 4,509.8 tok/s | +2.2% |
+| 32K/512 decode (3 runs) | 360.8 tok/s | 353.9 tok/s | -1.9% |
+
+Both routes reached READY, generated coherent greedy completions with matching repeated text, and loaded about 11.24 GiB per rank. The benefit is modest (+12% prefill at 4K/128, +2% at 32K/512, about 2% lower decode) and open-ended sample outputs can differ from W4A16, so this route remains strictly opt-in.
+
 ## NVFP4 KV capacity and throughput
 
 The FP8 KV control and near-full-window image test below used the v0.3.5-post3 Marlin runtime.
