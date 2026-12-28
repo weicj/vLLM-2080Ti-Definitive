@@ -303,9 +303,9 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 ## 🧪 实验性功能
 
 - **激活引导（控制向量，v0.3.8 新增）** — 通过 `vllm_xargs` 为 Muse-Glimmer、Qwen4Exp 和 NemoChonk 按请求选择控制向量：[指南](docs/activation-steering.zh-CN.md) · [Issue #335](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/335)。
-- **GGUF** — Qwen3.8 Flash Next 与 DeepSeek V4.1 Flash 1017 Coder 低比特路线：[Qwen 指南](profiles/qwen38-flash-next/README.zh-CN.md) · [DeepSeek 指南](profiles/deepseek-v41-flash-1017/README.zh-CN.md)。
 - **SWA 下一轮前缀保留** — 可选地在对话轮次间复用滑动窗口 KV 尾部，移植自 lepoulet1 的 SM75 fork：[指南](docs/non-interactive-launch.zh-CN.md#swa-下一轮前缀保留)。
 - **Qwen4-35B-A3B** — MoE Top-K / Token Alpha（[实测](docs/qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md#实验性路由专家数量)）、循环模式、DCP1 与 DSpine2 草稿：[Profile](profiles/qwen4-35b-a3b/README.zh-CN.md) · [实验](docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)。
+- **GGUF** — Qwen3.8 Flash Next 与 DeepSeek V4.1 Flash 1017 Coder 低比特路线：[Qwen 指南](profiles/qwen38-flash-next/README.zh-CN.md) · [DeepSeek 指南](profiles/deepseek-v41-flash-1017/README.zh-CN.md)。
 
 ## 🚀 构建与启动
 
