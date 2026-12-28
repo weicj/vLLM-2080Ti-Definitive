@@ -4,6 +4,8 @@
 
 当前配置与吞吐见模型指南。本文记录测试口径、v0.3.8 自动 KV 实测，并保留 v0.3.7 和早期 post1 的实测结果。
 
+DFlash2 `n=7` 与 `n=15` 的补充实测（Launcher 真实任务、GSM8K/HumanEval E2E 及 100% 草稿接受率对照）见 [Muse-Glimmer DFlash2 投机宽度：n=7 对 n=15](muse-glimmer-dflash2-width.zh-CN.md)。
+
 ## v0.3.8 自动 KV 档实测
 
 v0.3.8 移除 Muse-Glimmer NVFP4、FP8 KV、INT4 和 INT8 profile 的固定 `KV_CACHE_MIB` 预算，让 vLLM 根据可用显存分配每张卡的 KV 池。所有发布的 NVFP4、FP8 KV、INT4 与 INT8 档都支持图文输入；Muse 视觉 MLP 在 TP rank 间做张量并行分片，低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。表中数据使用最终 v0.3.8 镜像（`vllm-2080ti:0.3.8-vllm0.34.0`，vLLM 0.34.0，CUDA 13.0，FlashInfer 0.7.3），在 Superserver 的 Tesla T10 上测得，INT8 还包含 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`；唯一例外是 INT4 FP8 KV 匹配基线对照，使用从评审工作树构建的 `vllm-2080ti:0.3.8-agent-muse-int4`（同一 Dockerfile 与 Muse 运行时）。发布的 INT4 1 × 1M、INT4 FP8 KV 2 × 262K 和 NVFP4 FP8 KV 1 × 900K 档已在最终镜像上独立复测（见下文）。2 × T10 TP2 使用 8、9 号卡（本次复测的 INT4 档使用 10、11 号卡；8 × 170K 档使用 6、7 号卡），4 × T10 TP2 × PP2 使用 6–9 号卡，4 × T10 TP4 使用 10–13 号卡。测试使用 fast 模式、配套 DFlash2/7 草稿和 FP16 草稿 KV、解码 CUDA Graph、表中目标 KV 精度，关闭前缀缓存，并使用 ` 1 2 3 4` 合成续写。Launcher 标准测试流程为：预热一次 4K/128，随后连续三次 4K/128（取中位数）、一次 32K/512；当 profile 允许一路以上并发时，再按 profile 并发数发送一次 128/8096（报告 N 路并发解码）。N 路并发解码在重叠区间两端各裁去 10%，每端最多 250 ms。所有正式采样均通过 token 数与重复续写校验。除特别注明外，调度参数为 512-token prefill 上限和 1 步间隔（`512 / 1`）；TP2 × PP2 NVFP4 4 × 1M 使用 `256 / 1`，8 × 512K 使用 Launcher 默认的 `128 / 4`。
