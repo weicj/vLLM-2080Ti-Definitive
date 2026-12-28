@@ -2543,6 +2543,10 @@ def detect_quantization(path: str | Path, family: str | None = None) -> str:
             "nvfp4-pack-quantized",
         }:
             return str(method)
+        if quant:
+            # An explicit quantization config is authoritative: do not fall
+            # back to directory-name heuristics when its variant is unknown.
+            return ""
     lower = str(path).lower()
     if "fp8" in lower:
         return "fp8"

@@ -40,7 +40,7 @@ JSON
   mkdir -p "$models/qwen4-wrapper" "$models/qwen38-pack" "$models/unknown-int" \
     "$models/ct-conflict-FP8" "$models/fallback-invalid-FP8" "$models/modelopt-fp8" \
     "$models/inkling-modelopt-nvfp4" "$models/muse-modelopt-mixed" \
-    "$models/muse-ct-float"
+    "$models/muse-ct-float" "$models/modelopt-mxfp8-FP8" "$models/ct-mxfp8-FP8"
   cat > "$models/ct-nvfp4-model/config.json" <<'JSON'
 {"model_type":"qwen3_5","architectures":["Qwen3_5ForCausalLM"],
  "quantization_config":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized",
@@ -100,6 +100,14 @@ JSON
 {"model_type":"muse_glimmer","quantization_config":{"quant_method":"compressed-tensors","format":"float-quantized"}}
 JSON
   assert_eq "" "$(guess_quantization "$models/muse-ct-float")" "unrecognized compressed-tensors float format does not guess"
+  cat > "$models/modelopt-mxfp8-FP8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"MXFP8"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/modelopt-mxfp8-FP8")" "unknown modelopt MXFP8 ignores fp8 directory name"
+  cat > "$models/ct-mxfp8-FP8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"compressed-tensors","format":"mxfp8-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/ct-mxfp8-FP8")" "unknown compressed-tensors MXFP8 does not guess from directory name"
   MODEL_DIR="$models/ct-nvfp4-model"
   QUANTIZATION=humming
   QUANTIZATION_USER_SELECTED=0

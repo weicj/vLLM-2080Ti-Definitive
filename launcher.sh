@@ -5887,10 +5887,16 @@ if method in {"fp8", "modelopt", "modelopt_mixed"} or (
     and bool(formats & {"pack-quantized", "nvfp4-pack-quantized"})
 ):
     print(method)
+elif quant:
+    # An explicit quantization config is authoritative: do not fall back to
+    # directory-name heuristics when its variant is unrecognized.
+    print("__no_guess__")
 PY_QUANT
   )
   fi
-  if [[ -n "$detected" ]]; then
+  if [[ "$detected" == "__no_guess__" ]]; then
+    return 0
+  elif [[ -n "$detected" ]]; then
     printf '%s\n' "$detected"
   elif [[ "$dir" == *fp8* ]]; then
     echo fp8

@@ -862,6 +862,36 @@ class ConsoleDataTests(unittest.TestCase):
                     },
                     "modelopt_mixed",
                 ),
+                "modelopt-fp8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "FP8",
+                        },
+                    },
+                    "modelopt",
+                ),
+                "modelopt-mxfp8-FP8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MXFP8",
+                        },
+                    },
+                    "",
+                ),
+                "ct-mxfp8-FP8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "mxfp8-quantized",
+                        },
+                    },
+                    "",
+                ),
                 "muse-ct-float": (
                     {
                         "model_type": "muse_glimmer",
@@ -888,6 +918,13 @@ class ConsoleDataTests(unittest.TestCase):
             invalid.mkdir()
             (invalid / "config.json").write_text("not json", encoding="utf-8")
             self.assertEqual(data.detect_quantization(invalid), "fp8")
+
+            no_quant = Path(tmp) / "plain-FP8"
+            no_quant.mkdir()
+            (no_quant / "config.json").write_text(
+                json.dumps({"model_type": "qwen3_5"}), encoding="utf-8"
+            )
+            self.assertEqual(data.detect_quantization(no_quant), "fp8")
 
             ct_model = Path(tmp) / "ct-nvfp4-model"
             ct_model.mkdir()
