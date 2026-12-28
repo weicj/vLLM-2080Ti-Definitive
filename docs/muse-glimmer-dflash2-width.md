@@ -6,7 +6,7 @@ This supplementary note records an exploratory check of DFlash2 candidate widths
 
 ## Conditions
 
-Unless noted, measurements used Superserver Tesla T10 pairs, the official `Muse-Glimmer-1.5-30B-INT4` checkpoint and `Muse-Glimmer-1.5-30B-INT4-assistant` draft, the shipped route `muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env` (2 × T10, TP2, FP8 target KV, FP16 draft KV, `MAX_MODEL_LEN=262144`, `MAX_NUM_SEQS=2`, decode CUDA Graphs), Launcher fast mode, `DISABLE_PREFIX_CACHING=1`, and `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. The route uses fractional-Q4 `libw4a8.so` W4A8 language projections with dynamic per-token INT8 activations; the launcher summary's printed `W/A type` label is a directory-name heuristic and does not select the runtime path.
+Unless noted, measurements used Superserver Tesla T10 pairs, the official `Muse-Glimmer-1.5-30B-INT4` checkpoint and `Muse-Glimmer-1.5-30B-INT4-assistant` draft, the historical 2 × 262K route `muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env` (2 × T10, TP2, FP8 target KV, FP16 draft KV, `MAX_MODEL_LEN=262144`, `MAX_NUM_SEQS=2`, decode CUDA Graphs), Launcher fast mode, `DISABLE_PREFIX_CACHING=1`, and `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. That profile file was later renamed to `dflash2-fp8kv-2x400K-text-image.env`; the launcher's legacy profile mapping resolves the old name to the new profile, so the command below explicitly passes `--set MAX_MODEL_LEN=262144` to reproduce these 262K measurements. The route uses fractional-Q4 `libw4a8.so` W4A8 language projections with dynamic per-token INT8 activations; the launcher summary's printed `W/A type` label is a directory-name heuristic and does not select the runtime path.
 
 Each width ran in a separate TP2 server process with `--set SPECULATIVE_TOKENS=7` or `15`. Model startup (about four minutes per TP2 instance in fast mode) is excluded from end-to-end (E2E) times. The results are single sessions at `temperature=1.0`, so output lengths differ between widths; compare effective throughput and latency rather than identical token counts.
 
@@ -105,7 +105,8 @@ In the four launcher real tasks, acceptance rate fell to 15–21% at n=15 versus
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --gpu-devices 6,7 --tp-size 2 --pp-size 1 --mode fast --port 18820 \
-  --set SPECULATIVE_TOKENS=15 --set DISABLE_PREFIX_CACHING=1 \
+  --set SPECULATIVE_TOKENS=15 --set MAX_MODEL_LEN=262144 \
+  --set DISABLE_PREFIX_CACHING=1 \
   --long-prefill-token-threshold 512 --prefill-schedule-interval 1
 ```
 
