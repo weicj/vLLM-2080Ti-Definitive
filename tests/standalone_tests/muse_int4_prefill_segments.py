@@ -275,11 +275,45 @@ def check_workspace_lifecycle() -> None:
     print("PASS staged workspace pool lifecycle 1->5->2->8->1")
 
 
+def check_oom_fallback() -> None:
+    prefill = Int4FlashInferPrefill(
+        torch.device("cpu"), 16, 16, 1, 128, 128**-0.5
+    )
+    prefill.workspace = torch.empty(1024, dtype=torch.uint8)
+    prefill.workspace_bytes = 1024
+    prefill.wrappers = [object(), object()]
+    prefill.wrapper_int_bytes = 128
+    metadata = SimpleNamespace(
+        query_start_loc_cpu=torch.tensor([0, 16], dtype=torch.int32),
+        seq_lens_cpu_upper_bound=torch.tensor([16], dtype=torch.int32),
+        is_prefilling=torch.tensor([True]),
+        num_reqs=1,
+        num_actual_tokens=16,
+        block_table_tensor=torch.zeros((1, 1), dtype=torch.int32),
+        max_seq_len=16,
+    )
+
+    def raise_oom(pages):
+        raise torch.cuda.OutOfMemoryError("simulated allocation failure")
+
+    prefill._ensure_staged = raise_oom
+    assert prefill.plan(metadata) is False
+    assert prefill.workspace is None
+    assert prefill.wrappers == []
+    assert prefill.staged is None
+    assert prefill.part_o is None and prefill.part_lse is None
+    assert prefill.acc_o is None and prefill.acc_lse is None
+    assert prefill.segmented is False
+    assert prefill.request_segments == []
+    print("PASS staged plan OOM fallback")
+
+
 if __name__ == "__main__":
     check_lse_merge()
     check_mixed_batch_fallback()
     check_metadata_fallbacks()
     check_workspace_lifecycle()
+    check_oom_fallback()
     if torch.cuda.is_available():
         check_segmented_case([6000], [512])
         check_segmented_case([4097, 1024], [512, 128])

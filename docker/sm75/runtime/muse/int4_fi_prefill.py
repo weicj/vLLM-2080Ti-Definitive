@@ -134,7 +134,35 @@ class Int4FlashInferPrefill:
             max(16, int(int_bytes)),
         )
 
+    def _synchronize_stream(self):
+        if self.device.type == "cuda":
+            torch.cuda.current_stream(self.device).synchronize()
+
+    def _reset_allocations(self):
+        # Release partial plan buffers after an OOM so the next call can retry
+        # or fall back to Triton without retaining half-built plan state.
+        self._synchronize_stream()
+        self.workspace = None
+        self.workspace_bytes = 0
+        self.wrappers = []
+        self.wrapper_int_bytes = 0
+        self.wrapper = None
+        self.staged = None
+        self.part_o = None
+        self.part_lse = None
+        self.acc_o = None
+        self.acc_lse = None
+        self.segmented = False
+        self.request_segments = []
+        self.total_pages = 0
+
     def _prepare_wrappers(self, count, float_bytes, int_bytes):
+        workspace_grows = (
+            self.workspace is not None and self.workspace_bytes < float_bytes
+        )
+        int_grows = bool(self.wrappers) and int_bytes > self.wrapper_int_bytes
+        if workspace_grows or int_grows or len(self.wrappers) > count:
+            self._synchronize_stream()
         if self.workspace is None or self.workspace_bytes < float_bytes:
             self.workspace = torch.empty(
                 float_bytes, dtype=torch.uint8, device=self.device,
@@ -166,6 +194,8 @@ class Int4FlashInferPrefill:
 
     def _ensure_staged(self, pages):
         if self.staged is None or self.staged.shape[1] < pages:
+            if self.staged is not None:
+                self._synchronize_stream()
             capacity = min(self.max_pages, triton.next_power_of_2(pages))
             self.staged = None
             self.staged = torch.empty(
@@ -175,6 +205,8 @@ class Int4FlashInferPrefill:
 
     def _ensure_merge_buffers(self, tokens):
         if self.part_o is None or self.part_o.shape[0] < tokens:
+            if self.part_o is not None:
+                self._synchronize_stream()
             self.part_o = torch.empty(
                 (tokens, self.num_heads, self.head_dim),
                 device=self.device, dtype=torch.float16,
@@ -237,26 +269,30 @@ class Int4FlashInferPrefill:
         self.total_pages = total_pages
 
         if total_pages <= self.max_pages and metadata.max_seq_len <= self.max_pages * page_size:
-            self.segmented = False
-            self.request_segments = []
-            self._ensure_staged(total_pages)
-            indices = torch.arange(
-                total_pages, dtype=torch.int32, device=self.device,
-            )
-            float_bytes, int_bytes = self._workspace_sizes(
-                self._get_probe_wrapper(), qo, indptr, indices, last, True,
-            )
-            self._prepare_wrappers(1, float_bytes, int_bytes)
-            wrapper = self.wrappers[0]
-            wrapper.plan(
-                qo, indptr,
-                indices,
-                last, self.num_heads, self.num_kv_heads, self.head_dim, page_size,
-                causal=True, q_data_type=torch.float16, kv_data_type=torch.float16,
-                sm_scale=self.scale,
-            )
-            self.wrapper = wrapper
-            return True
+            try:
+                self.segmented = False
+                self.request_segments = []
+                self._ensure_staged(total_pages)
+                indices = torch.arange(
+                    total_pages, dtype=torch.int32, device=self.device,
+                )
+                float_bytes, int_bytes = self._workspace_sizes(
+                    self._get_probe_wrapper(), qo, indptr, indices, last, True,
+                )
+                self._prepare_wrappers(1, float_bytes, int_bytes)
+                wrapper = self.wrappers[0]
+                wrapper.plan(
+                    qo, indptr,
+                    indices,
+                    last, self.num_heads, self.num_kv_heads, self.head_dim, page_size,
+                    causal=True, q_data_type=torch.float16, kv_data_type=torch.float16,
+                    sm_scale=self.scale,
+                )
+                self.wrapper = wrapper
+                return True
+            except torch.cuda.OutOfMemoryError:
+                self._reset_allocations()
+                return False
 
         q_lens = q_lens_t.tolist()
         q_starts = qo[:-1].tolist()
@@ -313,39 +349,43 @@ class Int4FlashInferPrefill:
                 max_segment_pages = max(max_segment_pages, page_count)
         if max_segment_pages <= 0 or max_segment_pages > self.max_pages:
             return False
-        self._ensure_staged(max_segment_pages)
-        self._ensure_merge_buffers(max_q)
+        try:
+            self._ensure_staged(max_segment_pages)
+            self._ensure_merge_buffers(max_q)
 
-        max_float_bytes = 0
-        max_int_bytes = 0
-        probe = self._get_probe_wrapper()
-        for q_len, page_count, last_len, causal in plan_specs:
-            float_bytes, int_bytes = self._workspace_sizes(
-                probe,
-                torch.tensor([0, q_len], dtype=torch.int32),
-                torch.tensor([0, page_count], dtype=torch.int32),
-                torch.arange(page_count, dtype=torch.int32, device=self.device),
-                torch.tensor([last_len], dtype=torch.int32),
-                causal,
-            )
-            max_float_bytes = max(max_float_bytes, float_bytes)
-            max_int_bytes = max(max_int_bytes, int_bytes)
-        self._prepare_wrappers(len(plan_specs), max_float_bytes, max_int_bytes)
+            max_float_bytes = 0
+            max_int_bytes = 0
+            probe = self._get_probe_wrapper()
+            for q_len, page_count, last_len, causal in plan_specs:
+                float_bytes, int_bytes = self._workspace_sizes(
+                    probe,
+                    torch.tensor([0, q_len], dtype=torch.int32),
+                    torch.tensor([0, page_count], dtype=torch.int32),
+                    torch.arange(page_count, dtype=torch.int32, device=self.device),
+                    torch.tensor([last_len], dtype=torch.int32),
+                    causal,
+                )
+                max_float_bytes = max(max_float_bytes, float_bytes)
+                max_int_bytes = max(max_int_bytes, int_bytes)
+            self._prepare_wrappers(len(plan_specs), max_float_bytes, max_int_bytes)
 
-        for slot, (q_len, page_count, last_len, causal) in enumerate(plan_specs):
-            wrapper = self.wrappers[slot]
-            wrapper.plan(
-                torch.tensor([0, q_len], dtype=torch.int32),
-                torch.tensor([0, page_count], dtype=torch.int32),
-                torch.arange(page_count, dtype=torch.int32, device=self.device),
-                torch.tensor([last_len], dtype=torch.int32),
-                self.num_heads, self.num_kv_heads, self.head_dim, page_size,
-                causal=causal, q_data_type=torch.float16, kv_data_type=torch.float16,
-                sm_scale=self.scale,
-            )
-        self.segmented = True
-        self.request_segments = request_segments
-        return True
+            for slot, (q_len, page_count, last_len, causal) in enumerate(plan_specs):
+                wrapper = self.wrappers[slot]
+                wrapper.plan(
+                    torch.tensor([0, q_len], dtype=torch.int32),
+                    torch.tensor([0, page_count], dtype=torch.int32),
+                    torch.arange(page_count, dtype=torch.int32, device=self.device),
+                    torch.tensor([last_len], dtype=torch.int32),
+                    self.num_heads, self.num_kv_heads, self.head_dim, page_size,
+                    causal=causal, q_data_type=torch.float16, kv_data_type=torch.float16,
+                    sm_scale=self.scale,
+                )
+            self.segmented = True
+            self.request_segments = request_segments
+            return True
+        except torch.cuda.OutOfMemoryError:
+            self._reset_allocations()
+            return False
 
     def run(self, query, key_cache, value_cache, output):
         if not self.segmented:
