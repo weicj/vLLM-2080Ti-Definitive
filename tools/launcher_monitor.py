@@ -297,6 +297,7 @@ class MetricsData:
             key in self.counters or key in self.gauges
             for key in (
                 "vllm:prompt_tokens",
+                "vllm:prefill_computed_tokens",
                 "vllm:generation_tokens",
                 "vllm:request_success",
                 "vllm:num_requests_running",
@@ -1134,7 +1135,12 @@ class RouteState:
 
         if not rates:
             return
-        prefill = rates.get("vllm:prompt_tokens")
+        # Prefer the per-step computed-token counter so live prefill speed is
+        # visible while a long prompt is still prefilling. prompt_tokens only
+        # advances when the request emits its first token.
+        prefill = rates.get("vllm:prefill_computed_tokens")
+        if prefill is None:
+            prefill = rates.get("vllm:prompt_tokens")
         decode = rates.get("vllm:generation_tokens")
         req_rate = rates.get("vllm:request_success")
         prefill_value = max(0.0, prefill or 0.0) if prefill is not None else 0.0

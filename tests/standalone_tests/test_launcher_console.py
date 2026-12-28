@@ -3874,11 +3874,15 @@ class ConsoleAppTests(unittest.TestCase):
                 slot.ttft = None
                 slot.chunks = 0
                 slot.decode_rate = 0.0
+                slot.prefill_rate = None
+                view.prefill = 420.0
                 app.refresh_views_snapshot()
                 live = app.active_route().live_requests
                 self.assertEqual(live[0]["finish"], "prefill")
+                self.assertAlmostEqual(live[0]["prefill_tok_s"], 420.0)
                 text = "\n".join(app.snapshot_lines(160, 40, "none"))
                 self.assertIn("Prefill", text)
+                view.prefill = 0.0
 
                 # Requests not sent by console chat are inferred from the
                 # running gauge and updated throughput, then disappear when
