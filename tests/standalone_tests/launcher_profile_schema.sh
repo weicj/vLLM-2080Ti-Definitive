@@ -88,9 +88,23 @@ JSON
   assert_eq modelopt "$(guess_quantization "$models/modelopt-fp8")" "modelopt FP8 detection"
   MODEL_DIR="$models/ct-nvfp4-model"
   QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=0
+  unset 'CONFIG_OVERRIDE_SOURCE[QUANTIZATION]'
+  refresh_quantization_after_model_select
+  assert_eq compressed-tensors "$QUANTIZATION" "profile humming is replaced on model switch"
+  QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=1
   refresh_quantization_after_model_select
   assert_eq humming "$QUANTIZATION" "explicit humming survives model selection"
+  QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=0
+  set_config_override QUANTIZATION humming cli
+  refresh_quantization_after_model_select
+  assert_eq humming "$QUANTIZATION" "CLI humming survives model selection"
+  unset 'CONFIG_OVERRIDE_SOURCE[QUANTIZATION]'
+  unset 'CONFIG_OVERRIDE_UNSET[QUANTIZATION]'
   QUANTIZATION=fp8
+  QUANTIZATION_USER_SELECTED=0
   refresh_quantization_after_model_select
   assert_eq compressed-tensors "$QUANTIZATION" "auto-detected quantization replaces stale preset"
 )

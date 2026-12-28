@@ -42,6 +42,7 @@ MONITOR_MODE=${MONITOR_MODE:-0}
 MONITOR_ONCE=${MONITOR_ONCE:-0}
 CONSOLE_MODE=${CONSOLE_MODE:-0}
 LAUNCHER_CLASSIC=${LAUNCHER_CLASSIC:-0}
+QUANTIZATION_USER_SELECTED=${QUANTIZATION_USER_SELECTED:-0}
 CONSOLE_ARGS=()
 
 banner() {
@@ -1578,6 +1579,9 @@ apply_profile_overrides() {
     fi
     printf -v "$key" '%s' "$value"
     export "$key"
+    if [[ "$key" == QUANTIZATION ]]; then
+      QUANTIZATION_USER_SELECTED=0
+    fi
     if [[ "$key" == MODE ]]; then
       PROFILE_MODE_APPLIED=1
     fi
@@ -2044,6 +2048,7 @@ save_manager_state() {
     printf 'TP_SIZE=%q\n' "$saved_tp_size"
     printf 'PP_SIZE=%q\n' "$saved_pp_size"
     printf 'QUANTIZATION=%q\n' "${QUANTIZATION:-}"
+    printf 'QUANTIZATION_USER_SELECTED=%q\n' "${QUANTIZATION_USER_SELECTED:-0}"
     printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
     printf 'MUSE_PARALLEL=%q\n' "${MUSE_PARALLEL:-}"
     printf 'MUSE_PP_LAYER_PARTITION=%q\n' "${MUSE_PP_LAYER_PARTITION:-}"
@@ -4608,6 +4613,7 @@ edit_runtime_parameters() {
   MODEL_VARIANT=$(prompt_optional "Weight precision/profile variant" "${MODEL_VARIANT:-}") || return 0
   SERVED_NAME=$(prompt_default "Served model name" "${SERVED_NAME:-${MODEL_DIR:+$(basename "$MODEL_DIR")}}") || return 0
   QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, humming, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || return 0
+  QUANTIZATION_USER_SELECTED=1
 
   kv_choice=$(menu_select "KV precision" "${KV_CACHE_DTYPE:-fp16}" fp16 int8_per_token_head turboquant_k8v4 turboquant_4bit_nc) || return 0
   if [[ "$kv_choice" == "fp16" ]]; then
@@ -5108,6 +5114,7 @@ runtime_parameter_menu() {
         ;;
       "vLLM --quantization:"*)
         QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, humming, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || continue
+        QUANTIZATION_USER_SELECTED=1
         save_manager_state
         ;;
       "KV precision:"*)
@@ -5895,10 +5902,13 @@ refresh_quantization_after_model_select() {
   detected=$(guess_quantization "${MODEL_DIR:-}")
   # Humming is an explicit runtime opt-in. Do not let config auto-detection
   # replace a user-selected quantization backend when changing target models.
-  if [[ "${QUANTIZATION:-}" == humming ]]; then
+  if [[ "${QUANTIZATION:-}" == humming ]] &&
+     { config_key_has_override QUANTIZATION ||
+       [[ "${QUANTIZATION_USER_SELECTED:-0}" == 1 ]]; }; then
     return 0
   fi
   QUANTIZATION=$detected
+  QUANTIZATION_USER_SELECTED=0
 }
 
 guess_precision_scheme() {
