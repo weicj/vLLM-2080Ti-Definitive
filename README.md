@@ -104,12 +104,12 @@ and 8.
 
 **v0.3.8 highlights:**
 
-- **Self-developed SM75 W4A8 kernel:** local `w4a8.cu` / `libw4a8.so` path plus the model-agnostic `sm75_wint8` operator; against v0.3.7-post3, 2 × T10 Muse INT4 prefill rises 1,349 → 2,290 tok/s at 4K/128 (1.70×) and 1,267 → 2,473 tok/s at 32K/512 (1.95×), with 32K/512 decode 98 → 183 tok/s (1.87×) and 4K/128 decode 158 → 182 tok/s.
-- **Long-context prefill:** segmented FlashInfer prefill lifts 2 × T10 INT4 1 × 1M 128K/16 cold prefill from 175.3 to **1,712.1 tok/s (9.77×)**, and 256K/16 reaches 1,225.2 tok/s.
-- **Automatic KV sizing:** replaces fixed `KV_CACHE_MIB` and raises per-stream 2 × T10 context: NVFP4 single 600K → 1M (1.75×) and dual 2 × 260K → 2 × 750K (2.88×), INT4 single 900K → 1M (1.17×) and dual 2 × 360K → 2 × 650K (1.81×), FP8 KV single 320K → 900K (2.81×); 3.1–3.4 GiB KV pool, with startup tokens INT4 1 × 1M 1,561,356, 2 × 650K 1,381,687 and FP8 KV 2 × 262K 873,434.
-- **DFlash prefetch:** opt-in exact `seq_lens` prefetch adds +20.5% at 4K/128 and +25.1% at 32K/512 in A/B (`VLLM_DFLASH_PREP_SEQ_LENS=1`, off by default; adapted from @lepoulet1).
-- **Image tokenization:** all routes raise the per-image limit from 512 to the checkpoint default 4,096 tokens, substantially improving visual recognition accuracy.
-- **Vision MLP sharding:** TP2 cuts 2 × T10 per-GPU model loading by 1.41 GiB (−11.7%), from 12.09 to 10.68 GiB; TP4 cuts 4 × T10 FP8 loading from 12.68 to 10.58 GiB.
+1. **Faster prefill:** the self-developed SM75 W4A8 kernel raises 2 × T10 Muse INT4 32K/512 prefill from 1,267 to 2,473 tok/s (+95%).
+2. **More stable long-context prefill:** 2 × T10 INT4 1 × 1M 128K/16 cold prefill rises from 175.3 to 1,712.1 tok/s, 9.77× (about 10×).
+3. **More usable context:** removing the fixed KV budget raises 2 × T10 dual-stream NVFP4 KV context from 2 × 260K to 2 × 750K tokens, 2.88× (about 3×).
+4. **Faster decode:** 2 × T10 Muse INT4 32K/512 decode rises from 98 to 183 tok/s (+87%).
+5. **Better image recognition:** the per-image limit rises from 512 to 4,096 tokens, increasing the supported image area from about 0.4 MP (about 633×633) to about 3.2 MP (about 1,792×1,792), or about 8× the pixels.
+6. **Lower fixed GPU memory use:** TP2 cuts per-GPU model loading from 12.09 to 10.68 GiB, saving 1.41 GiB (−11.7%).
 
 See [Muse benchmarks](docs/muse-glimmer-benchmarks.md) for details.
 
@@ -145,11 +145,11 @@ See [Muse benchmarks](docs/muse-glimmer-benchmarks.md) for details.
 
 **v0.3.8 highlights:**
 
-- **Staged sparse-MQA prefill:** raises 4 × T10 116,972-token NVFP4 prefill from 2,105 to **3,392 tok/s (+61.1%)**.
-- **Long FP8 context:** raises 46,803-token FP8 prefill from 2,272 to **4,738 tok/s (+108.5%)**.
-- **2 × 180K budget:** with Prefix Cache enabled, 608 MiB per GPU reports 366,625 KV tokens (up from 347,852 at 576 MiB).
-- **Experimental 1 × 368K budget:** 640 MiB per GPU reports 406,309 KV tokens.
-- **Host-KV fixes:** host-KV CUDA graph capture and output variation are fixed (#341, #342).
+1. **Faster prefill:** 4 × T10 NVFP4 116,972-token prefill rises from 2,105 to 3,392 tok/s (+61.1%).
+2. **Faster FP8 long-context prefill:** 46,803-token FP8 prefill rises from 2,272 to 4,738 tok/s (+108.5%).
+3. **More usable context:** with Prefix Cache enabled, the 2 × 180K profile reports 366,625 KV tokens at 608 MiB per GPU.
+4. **Experimental longer context:** the 1 × 368K profile reports 406,309 KV tokens at 640 MiB per GPU.
+5. **Better stability:** fixes host-KV CUDA Graph capture and output variation (#341, #342).
 
 See [NemoChonk profiles](profiles/nemochonk-nano/README.md) for details.
 
@@ -252,10 +252,6 @@ See [NemoChonk profiles](profiles/nemochonk-nano/README.md) for details.
 
 </details>
 
-**v0.3.8 highlights:**
-
-- No model-specific runtime or profile changes; the rows above are carried forward unchanged.
-
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
 <details>
@@ -279,10 +275,6 @@ See [NemoChonk profiles](profiles/nemochonk-nano/README.md) for details.
 **Model cards** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 draft](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [Profile & methods](profiles/qwen38-flash-next/README.md)
 
 </details>
-
-**v0.3.8 highlights:**
-
-- No model-specific runtime or profile changes in v0.3.8; the experimental rows above are carried forward unchanged.
 
 ### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
@@ -312,11 +304,6 @@ See [NemoChonk profiles](profiles/nemochonk-nano/README.md) for details.
 **Model cards** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 draft](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2) · [Profile & methods](profiles/inkling-2-mini/README.md)
 
 </details>
-
-**v0.3.8 highlights:**
-
-- `INKLING_PREFIX_TILE` is now a validated route key (`VLLM_INKLING_PREFIX_TILE`, default `16384`) for full-attention prefix prefill.
-- The Launcher and Nemo override patch forward the same value, and no throughput change is claimed for unchanged profiles.
 
 ## 🧪 Experimental Features
 

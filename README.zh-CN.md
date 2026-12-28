@@ -100,12 +100,12 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 **v0.3.8 重点提升：**
 
-- **自研 SM75 W4A8 kernel：** 提供本地 `w4a8.cu` / `libw4a8.so` 路径与模型无关的 `sm75_wint8` 算子；相对 v0.3.7-post3，2 × T10 Muse INT4 prefill 在 4K/128 从 1,349 提升至 2,290 tok/s（1.70×）、32K/512 从 1,267 提升至 2,473 tok/s（1.95×），32K/512 decode 从 98 提升至 183 tok/s（1.87×），4K/128 decode 为 158 → 182 tok/s。
-- **长上下文 prefill：** 分段 FlashInfer prefill 将 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 prefill 从 175.3 提升到 **1,712.1 tok/s（9.77×）**，256K/16 达到 1,225.2 tok/s。
-- **自动 KV 分配：** 取代固定 `KV_CACHE_MIB`，2 × T10 上每路可用上下文 NVFP4 单路 600K → 1M（1.75×）、双路 2 × 260K → 2 × 750K（2.88×），INT4 单路 900K → 1M（1.17×）、双路 2 × 360K → 2 × 650K（1.81×），FP8 KV 单路 320K → 900K（2.81×）；KV 池 3.1–3.4 GiB（启动 KV tokens：INT4 1 × 1M 1,561,356，2 × 650K 1,381,687，FP8 KV 2 × 262K 873,434）。
-- **DFlash 预取：** 可选精确 `seq_lens` 预取在 A/B 中使 4K/128、32K/512 解码分别提升 +20.5%、+25.1%（`VLLM_DFLASH_PREP_SEQ_LENS=1`，默认关闭；改编自 @lepoulet1）。
-- **图像 token 处理：** 所有档由 512 token 提升为检查点默认 4096 token，视觉识别准确率大幅提升。
-- **视觉 MLP 分片：** TP2 下 2 × T10 每卡模型加载显存减少 1.41 GiB（−11.7%），从 12.09 GiB 降到 10.68 GiB；TP4 下 4 × T10 FP8 每卡加载从 12.68 GiB 降到 10.58 GiB。
+1. **Prefill 性能大幅提升：** 自研 SM75 W4A8 kernel 将 2 × T10 Muse INT4 的 32K/512 Prefill 从 1,267 提升到 2,473 tok/s，提升 95%。
+2. **长文 Prefill 稳定性大幅提升：** 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 Prefill 从 175.3 提升到 1,712.1 tok/s，提升到 9.77 倍（约 10 倍）。
+3. **可用上下文空间大幅提升：** 取消固定 KV 预算后，2 × T10 双路 NVFP4 KV 上下文从 2 × 260K 提升到 2 × 750K tokens，约为原来的 2.88 倍（约 3 倍）。
+4. **解码性能加快：** 2 × T10 Muse INT4 的 32K/512 decode 从 98 提升到 183 tok/s，提升 87%。
+5. **图像识别准确度提升：** 单图 token 上限从 512 提升到 4,096，可容纳分辨率从约 633×633 提升到约 1,792×1,792（像素面积约 8 倍）。
+6. **固定显存开销下降：** TP2 下每卡模型加载显存从 12.09 GiB 降到 10.68 GiB，减少 1.41 GiB（−11.7%）。
 
 详见 [Muse 测速](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
@@ -141,11 +141,11 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 **v0.3.8 重点提升：**
 
-- **分段稀疏 MQA prefill：** 将 4 × T10 的 116,972-token NVFP4 prefill 从 2,105 提升到 **3,392 tok/s（+61.1%）**。
-- **FP8 长上下文：** 将 46,803-token FP8 prefill 从 2,272 提升到 **4,738 tok/s（+108.5%）**。
-- **2 × 180K 预算：** 开启 Prefix Cache 时，每卡 608 MiB 报告 366,625 个 KV token（576 MiB 时为 347,852）。
-- **实验性 1 × 368K 预算：** 每卡 640 MiB 报告 406,309 个 token。
-- **Host-KV 修复：** 修复 CUDA Graph 捕获与输出波动（#341、#342）。
+1. **Prefill 性能大幅提升：** 4 × T10 NVFP4 的 116,972-token Prefill 从 2,105 提升到 3,392 tok/s，提升 61.1%。
+2. **FP8 长文 Prefill 性能大幅提升：** 46,803-token FP8 Prefill 从 2,272 提升到 4,738 tok/s，提升 108.5%。
+3. **可用上下文空间提升：** 开启 Prefix Cache 时，2 × 180K 档在每卡 608 MiB 下可容纳 366,625 个 KV tokens。
+4. **实验性超长上下文扩展：** 1 × 368K 档在每卡 640 MiB 下可容纳 406,309 个 KV tokens。
+5. **运行稳定性提升：** 修复 host-KV 的 CUDA Graph 捕获与输出波动问题（#341、#342）。
 
 详见 [NemoChonk Profile](profiles/nemochonk-nano/README.zh-CN.md)。
 
@@ -248,10 +248,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 </details>
 
-**v0.3.8 重点说明：**
-
-- 本版本无该模型的运行时或 Profile 调整，上表数据沿用既有测试。
-
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
 <details>
@@ -275,10 +271,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 **模型卡** · [NVIDIA NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) · [DFlash2 草稿](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6) · [Profile 与测试方法](profiles/qwen38-flash-next/README.zh-CN.md)
 
 </details>
-
-**v0.3.8 重点说明：**
-
-- 本版本无该模型的运行时或 Profile 调整，上表实验档数据沿用既有测试。
 
 ### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
@@ -308,11 +300,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 **模型卡** · [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · [DFlash2 BF16 草稿](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/4f9088ea66c21f2b99ed657d1941c306b03e84d2) · [Profile 与测试方法](profiles/inkling-2-mini/README.zh-CN.md)
 
 </details>
-
-**v0.3.8 重点说明：**
-
-- `INKLING_PREFIX_TILE` 现为受校验的路线字段（`VLLM_INKLING_PREFIX_TILE`，默认 `16384`），用于全注意力前缀 prefill。
-- Launcher 与 Nemo override 补丁传递相同值，未改动 Profile 的吞吐不作提升声明。
 
 ## 🧪 实验性功能
 
