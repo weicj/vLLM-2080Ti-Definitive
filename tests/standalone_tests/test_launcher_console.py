@@ -832,6 +832,46 @@ class ConsoleDataTests(unittest.TestCase):
                     },
                     "compressed-tensors",
                 ),
+                "modelopt-nvfp4": (
+                    {
+                        "model_type": "inkling2",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "NVFP4",
+                        },
+                    },
+                    "",
+                ),
+                "modelopt-w4a16-nvfp4": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "W4A16_NVFP4",
+                        },
+                    },
+                    "",
+                ),
+                "modelopt-mixed": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MIXED_PRECISION",
+                        },
+                    },
+                    "modelopt_mixed",
+                ),
+                "muse-ct-float": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "float-quantized",
+                        },
+                    },
+                    "",
+                ),
             }
             for name, (config, expected) in cases.items():
                 model = Path(tmp) / name

@@ -2518,8 +2518,16 @@ def detect_quantization(path: str | Path, family: str | None = None) -> str:
             quant = {}
     if isinstance(quant, dict):
         method = quant.get("quant_method")
-        if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
-            method = "modelopt_mixed"
+        if method == "modelopt":
+            algo = str(quant.get("quant_algo") or "")
+            if algo == "MIXED_PRECISION":
+                method = "modelopt_mixed"
+            elif algo == "FP8":
+                method = "modelopt"
+            else:
+                # Leave unknown ModelOpt variants (NVFP4, MXFP8, custom
+                # algorithms) to vLLM's config-driven auto-detection.
+                method = None
         if method in {"fp8", "modelopt", "modelopt_mixed"}:
             return str(method)
         formats: set[str] = set()

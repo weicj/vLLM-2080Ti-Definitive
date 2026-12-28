@@ -5864,8 +5864,16 @@ if not quant:
     if not isinstance(quant, dict):
         quant = {}
 method = quant.get("quant_method")
-if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
-    method = "modelopt_mixed"
+if method == "modelopt":
+    algo = str(quant.get("quant_algo") or "")
+    if algo == "MIXED_PRECISION":
+        method = "modelopt_mixed"
+    elif algo == "FP8":
+        method = "modelopt"
+    else:
+        # Leave unknown ModelOpt variants (NVFP4, MXFP8, custom
+        # algorithms) to vLLM's config-driven auto-detection.
+        method = None
 formats = set()
 if isinstance(quant.get("format"), str):
     formats.add(quant["format"])

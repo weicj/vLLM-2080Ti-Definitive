@@ -38,7 +38,9 @@ JSON
   trap 'rm -rf -- "$models"' EXIT
   mkdir -p "$models/ct-nvfp4-model" "$models/fallback-FP8" "$models/ct-pack-nested"
   mkdir -p "$models/qwen4-wrapper" "$models/qwen38-pack" "$models/unknown-int" \
-    "$models/ct-conflict-FP8" "$models/fallback-invalid-FP8" "$models/modelopt-fp8"
+    "$models/ct-conflict-FP8" "$models/fallback-invalid-FP8" "$models/modelopt-fp8" \
+    "$models/inkling-modelopt-nvfp4" "$models/muse-modelopt-mixed" \
+    "$models/muse-ct-float"
   cat > "$models/ct-nvfp4-model/config.json" <<'JSON'
 {"model_type":"qwen3_5","architectures":["Qwen3_5ForCausalLM"],
  "quantization_config":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized",
@@ -86,6 +88,18 @@ JSON
 {"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"FP8"}}
 JSON
   assert_eq modelopt "$(guess_quantization "$models/modelopt-fp8")" "modelopt FP8 detection"
+  cat > "$models/inkling-modelopt-nvfp4/config.json" <<'JSON'
+{"model_type":"inkling2","quantization_config":{"quant_method":"modelopt","quant_algo":"NVFP4"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/inkling-modelopt-nvfp4")" "unknown modelopt NVFP4 leaves auto-detection to vLLM"
+  cat > "$models/muse-modelopt-mixed/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}
+JSON
+  assert_eq modelopt_mixed "$(guess_quantization "$models/muse-modelopt-mixed")" "Muse modelopt mixed detection"
+  cat > "$models/muse-ct-float/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"compressed-tensors","format":"float-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/muse-ct-float")" "unrecognized compressed-tensors float format does not guess"
   MODEL_DIR="$models/ct-nvfp4-model"
   QUANTIZATION=humming
   QUANTIZATION_USER_SELECTED=0
