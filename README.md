@@ -106,7 +106,7 @@ and 8.
 
 - **Self-developed SM75 W4A8 kernel:** local `w4a8.cu` / `libw4a8.so` path plus the model-agnostic `sm75_wint8` operator; against v0.3.7-post3, 2 × T10 Muse INT4 prefill rises 1,349 → 2,290 tok/s at 4K/128 (1.70×) and 1,267 → 2,473 tok/s at 32K/512 (1.95×), with 32K/512 decode 98 → 183 tok/s (1.87×) and 4K/128 decode 158 → 182 tok/s.
 - **Long-context prefill:** segmented FlashInfer prefill lifts 2 × T10 INT4 1 × 1M 128K/16 cold prefill from 175.3 to **1,712.1 tok/s (9.77×)**, and 256K/16 reaches 1,225.2 tok/s.
-- **Automatic KV sizing:** replaces fixed `KV_CACHE_MIB` and exposes 3.1–3.4 GiB of KV on 2 × T10 (INT4 1 × 1M: 1,561,356 tokens; 2 × 650K: 1,381,687; FP8 KV 2 × 262K: 873,434).
+- **Automatic KV sizing:** replaces fixed `KV_CACHE_MIB` and raises per-stream 2 × T10 context: NVFP4 single 600K → 1M (1.75×) and dual 2 × 260K → 2 × 750K (2.88×), INT4 single 900K → 1M (1.17×) and dual 2 × 360K → 2 × 650K (1.81×), FP8 KV single 320K → 900K (2.81×); 3.1–3.4 GiB KV pool, with startup tokens INT4 1 × 1M 1,561,356, 2 × 650K 1,381,687 and FP8 KV 2 × 262K 873,434.
 - **DFlash prefetch:** opt-in exact `seq_lens` prefetch adds +20.5% at 4K/128 and +25.1% at 32K/512 in A/B (`VLLM_DFLASH_PREP_SEQ_LENS=1`, off by default; adapted from @lepoulet1).
 - **Image tokenization:** all routes raise the per-image limit from 512 to the checkpoint default 4,096 tokens, substantially improving visual recognition accuracy.
 - **Vision MLP sharding:** TP2 cuts 2 × T10 per-GPU model loading by 1.41 GiB (−11.7%), from 12.09 to 10.68 GiB; TP4 cuts 4 × T10 FP8 loading from 12.68 to 10.58 GiB.

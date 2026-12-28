@@ -102,7 +102,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 - **自研 SM75 W4A8 kernel：** 提供本地 `w4a8.cu` / `libw4a8.so` 路径与模型无关的 `sm75_wint8` 算子；相对 v0.3.7-post3，2 × T10 Muse INT4 prefill 在 4K/128 从 1,349 提升至 2,290 tok/s（1.70×）、32K/512 从 1,267 提升至 2,473 tok/s（1.95×），32K/512 decode 从 98 提升至 183 tok/s（1.87×），4K/128 decode 为 158 → 182 tok/s。
 - **长上下文 prefill：** 分段 FlashInfer prefill 将 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 prefill 从 175.3 提升到 **1,712.1 tok/s（9.77×）**，256K/16 达到 1,225.2 tok/s。
-- **自动 KV 分配：** 取代固定 `KV_CACHE_MIB`，在 2 × T10 上提供 3.1–3.4 GiB KV（INT4 1 × 1M：1,561,356 token；2 × 650K：1,381,687；FP8 KV 2 × 262K：873,434）。
+- **自动 KV 分配：** 取代固定 `KV_CACHE_MIB`，2 × T10 上每路可用上下文 NVFP4 单路 600K → 1M（1.75×）、双路 2 × 260K → 2 × 750K（2.88×），INT4 单路 900K → 1M（1.17×）、双路 2 × 360K → 2 × 650K（1.81×），FP8 KV 单路 320K → 900K（2.81×）；KV 池 3.1–3.4 GiB（启动 KV tokens：INT4 1 × 1M 1,561,356，2 × 650K 1,381,687，FP8 KV 2 × 262K 873,434）。
 - **DFlash 预取：** 可选精确 `seq_lens` 预取在 A/B 中使 4K/128、32K/512 解码分别提升 +20.5%、+25.1%（`VLLM_DFLASH_PREP_SEQ_LENS=1`，默认关闭；改编自 @lepoulet1）。
 - **图像 token 处理：** 所有档由 512 token 提升为检查点默认 4096 token，视觉识别准确率大幅提升。
 - **视觉 MLP 分片：** TP2 下 2 × T10 每卡模型加载显存减少 1.41 GiB（−11.7%），从 12.09 GiB 降到 10.68 GiB；TP4 下 4 × T10 FP8 每卡加载从 12.68 GiB 降到 10.58 GiB。
