@@ -45,6 +45,15 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
+**v0.3.8 重点提升：**
+
+1. **Prefill 性能大幅提升：** 自研 SM75 W4A8 kernel 将 2 × T10 Muse INT4 的 32K/512 Prefill 从 1,267 提升到 2,473 tok/s，提升 95%。
+2. **长文 Prefill 稳定性大幅提升：** 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 Prefill 从 175.3 提升到 1,712.1 tok/s，提升到 9.77 倍。
+3. **可用上下文空间大幅提升：** 取消固定 KV 预算后，2 × T10 双路 NVFP4 KV 上下文从 2 × 260K 提升到 2 × 750K tokens，约为原来的 2.88 倍。
+4. **解码性能加快：** 2 × T10 Muse INT4 的 32K/512 decode 从 98 提升到 183 tok/s，提升 87%。
+5. **图像识别准确度提升：** 单图 token 上限从 512 提升到 4,096，可容纳分辨率从约 633×633 提升到约 1,792×1,792（像素面积约 8 倍）。
+6. **固定显存开销下降：** TP2 下每卡模型加载显存从 12.09 GiB 降到 10.68 GiB，减少 1.41 GiB（−11.7%）。
+
 <details>
 <summary>预设配置</summary>
 
@@ -98,16 +107,15 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 </details>
 
+### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
+
 **v0.3.8 重点提升：**
 
-1. **Prefill 性能大幅提升：** 自研 SM75 W4A8 kernel 将 2 × T10 Muse INT4 的 32K/512 Prefill 从 1,267 提升到 2,473 tok/s，提升 95%。
-2. **长文 Prefill 稳定性大幅提升：** 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 Prefill 从 175.3 提升到 1,712.1 tok/s，提升到 9.77 倍。
-3. **可用上下文空间大幅提升：** 取消固定 KV 预算后，2 × T10 双路 NVFP4 KV 上下文从 2 × 260K 提升到 2 × 750K tokens，约为原来的 2.88 倍。
-4. **解码性能加快：** 2 × T10 Muse INT4 的 32K/512 decode 从 98 提升到 183 tok/s，提升 87%。
-5. **图像识别准确度提升：** 单图 token 上限从 512 提升到 4,096，可容纳分辨率从约 633×633 提升到约 1,792×1,792（像素面积约 8 倍）。
-6. **固定显存开销下降：** TP2 下每卡模型加载显存从 12.09 GiB 降到 10.68 GiB，减少 1.41 GiB（−11.7%）。
-
-### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
+1. **Prefill 性能大幅提升：** 4 × T10 NVFP4 的 116,972-token Prefill 从 2,105 提升到 3,392 tok/s，提升 61.1%。
+2. **FP8 长文 Prefill 性能大幅提升：** 46,803-token FP8 Prefill 从 2,272 提升到 4,738 tok/s，提升 108.5%。
+3. **可用上下文空间提升：** 开启 Prefix Cache 时，2 × 180K 档在每卡 608 MiB 下可容纳 366,625 个 KV tokens。
+4. **实验性超长上下文扩展：** 1 × 368K 档在每卡 640 MiB 下可容纳 406,309 个 KV tokens。
+5. **运行稳定性提升：** 修复 host-KV 的 CUDA Graph 捕获与输出波动问题（#341、#342）。
 
 <details>
 <summary>预设配置</summary>
@@ -137,15 +145,12 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 </details>
 
+### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
+
 **v0.3.8 重点提升：**
 
-1. **Prefill 性能大幅提升：** 4 × T10 NVFP4 的 116,972-token Prefill 从 2,105 提升到 3,392 tok/s，提升 61.1%。
-2. **FP8 长文 Prefill 性能大幅提升：** 46,803-token FP8 Prefill 从 2,272 提升到 4,738 tok/s，提升 108.5%。
-3. **可用上下文空间提升：** 开启 Prefix Cache 时，2 × 180K 档在每卡 608 MiB 下可容纳 366,625 个 KV tokens。
-4. **实验性超长上下文扩展：** 1 × 368K 档在每卡 640 MiB 下可容纳 406,309 个 KV tokens。
-5. **运行稳定性提升：** 修复 host-KV 的 CUDA Graph 捕获与输出波动问题（#341、#342）。
-
-### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
+1. **更多硬件选择：** 新增 10 个社区 4 × 2080 Ti TP4 预设和 2 个 2 × 2080 Ti NVFP4-KV 预设。
+2. **实验性 DSpine2：** 新增 131,072-token 单路草稿档。
 
 <details>
 <summary>预设配置</summary>
@@ -205,11 +210,6 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 **模型卡** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 草稿](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Profile 与测试方法](profiles/qwen4-35b-a3b/README.zh-CN.md)
 
 </details>
-
-**v0.3.8 重点提升：**
-
-1. **更多硬件选择：** 新增 10 个社区 4 × 2080 Ti TP4 预设和 2 个 2 × 2080 Ti NVFP4-KV 预设。
-2. **实验性 DSpine2：** 新增 131,072-token 单路草稿档。
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 

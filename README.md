@@ -49,6 +49,15 @@ and 8.
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
+**v0.3.8 highlights:**
+
+1. **Faster prefill:** the self-developed SM75 W4A8 kernel raises 2 × T10 Muse INT4 32K/512 prefill from 1,267 to 2,473 tok/s (+95%).
+2. **More stable long-context prefill:** 2 × T10 INT4 1 × 1M 128K/16 cold prefill rises from 175.3 to 1,712.1 tok/s, 9.77×.
+3. **More usable context:** removing the fixed KV budget raises 2 × T10 dual-stream NVFP4 KV context from 2 × 260K to 2 × 750K tokens, 2.88×.
+4. **Faster decode:** 2 × T10 Muse INT4 32K/512 decode rises from 98 to 183 tok/s (+87%).
+5. **Better image recognition:** the per-image limit rises from 512 to 4,096 tokens, increasing the supported image area from about 0.4 MP (about 633×633) to about 3.2 MP (about 1,792×1,792), or about 8× the pixels.
+6. **Lower fixed GPU memory use:** TP2 cuts per-GPU model loading from 12.09 to 10.68 GiB, saving 1.41 GiB (−11.7%).
+
 <details>
 <summary>Preset configurations</summary>
 
@@ -102,16 +111,15 @@ and 8.
 
 </details>
 
+### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
+
 **v0.3.8 highlights:**
 
-1. **Faster prefill:** the self-developed SM75 W4A8 kernel raises 2 × T10 Muse INT4 32K/512 prefill from 1,267 to 2,473 tok/s (+95%).
-2. **More stable long-context prefill:** 2 × T10 INT4 1 × 1M 128K/16 cold prefill rises from 175.3 to 1,712.1 tok/s, 9.77×.
-3. **More usable context:** removing the fixed KV budget raises 2 × T10 dual-stream NVFP4 KV context from 2 × 260K to 2 × 750K tokens, 2.88×.
-4. **Faster decode:** 2 × T10 Muse INT4 32K/512 decode rises from 98 to 183 tok/s (+87%).
-5. **Better image recognition:** the per-image limit rises from 512 to 4,096 tokens, increasing the supported image area from about 0.4 MP (about 633×633) to about 3.2 MP (about 1,792×1,792), or about 8× the pixels.
-6. **Lower fixed GPU memory use:** TP2 cuts per-GPU model loading from 12.09 to 10.68 GiB, saving 1.41 GiB (−11.7%).
-
-### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
+1. **Faster prefill:** 4 × T10 NVFP4 116,972-token prefill rises from 2,105 to 3,392 tok/s (+61.1%).
+2. **Faster FP8 long-context prefill:** 46,803-token FP8 prefill rises from 2,272 to 4,738 tok/s (+108.5%).
+3. **More usable context:** with Prefix Cache enabled, the 2 × 180K profile reports 366,625 KV tokens at 608 MiB per GPU.
+4. **Experimental longer context:** the 1 × 368K profile reports 406,309 KV tokens at 640 MiB per GPU.
+5. **Better stability:** fixes host-KV CUDA Graph capture and output variation (#341, #342).
 
 <details>
 <summary>Preset configurations</summary>
@@ -141,15 +149,12 @@ and 8.
 
 </details>
 
+### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
+
 **v0.3.8 highlights:**
 
-1. **Faster prefill:** 4 × T10 NVFP4 116,972-token prefill rises from 2,105 to 3,392 tok/s (+61.1%).
-2. **Faster FP8 long-context prefill:** 46,803-token FP8 prefill rises from 2,272 to 4,738 tok/s (+108.5%).
-3. **More usable context:** with Prefix Cache enabled, the 2 × 180K profile reports 366,625 KV tokens at 608 MiB per GPU.
-4. **Experimental longer context:** the 1 × 368K profile reports 406,309 KV tokens at 640 MiB per GPU.
-5. **Better stability:** fixes host-KV CUDA Graph capture and output variation (#341, #342).
-
-### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
+1. **More hardware support:** adds 10 community 4 × 2080 Ti TP4 presets and two 2 × 2080 Ti NVFP4-KV presets.
+2. **Experimental DSpine2:** adds a 131,072-token single-stream draft route.
 
 <details>
 <summary>Preset configurations</summary>
@@ -209,11 +214,6 @@ and 8.
 **Model cards** · [AutoRound INT4](https://huggingface.co/ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound) · [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [Qwen FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · [DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Profile & methods](profiles/qwen4-35b-a3b/README.md)
 
 </details>
-
-**v0.3.8 highlights:**
-
-1. **More hardware support:** adds 10 community 4 × 2080 Ti TP4 presets and two 2 × 2080 Ti NVFP4-KV presets.
-2. **Experimental DSpine2:** adds a 131,072-token single-stream draft route.
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
