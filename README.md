@@ -50,7 +50,7 @@ and 8.
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
 <details>
-<summary>Benchmarks</summary>
+<summary>Preset configurations</summary>
 
 #### INT4 (W4A8)
 
@@ -114,7 +114,7 @@ and 8.
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
 <details>
-<summary>Benchmarks</summary>
+<summary>Preset configurations</summary>
 
 | KV precision | KV placement | Decoding | Context | Benchmark concurrency | 4K/128 | 32K/512 |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -152,7 +152,7 @@ and 8.
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
 <details>
-<summary>Benchmarks</summary>
+<summary>Preset configurations</summary>
 
 #### INT4
 
@@ -215,7 +215,7 @@ and 8.
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
 <details>
-<summary>Benchmarks</summary>
+<summary>Preset configurations</summary>
 
 #### NVFP4
 
@@ -251,7 +251,7 @@ and 8.
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
 <details>
-<summary>Benchmarks</summary>
+<summary>Preset configurations</summary>
 
 #### NVFP4
 
@@ -275,7 +275,7 @@ and 8.
 ### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
 <details>
-<summary>Benchmarks</summary>
+<summary>Preset configurations</summary>
 
 | Hardware | Topology | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |

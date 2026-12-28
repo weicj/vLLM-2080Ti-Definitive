@@ -46,7 +46,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
 <details>
-<summary>测速数据</summary>
+<summary>预设配置</summary>
 
 #### INT4 (W4A8)
 
@@ -110,7 +110,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
 <details>
-<summary>测速数据</summary>
+<summary>预设配置</summary>
 
 | KV 精度 | KV 放置 | 解码方式 | 上下文 | 测速并发 | 4K/128 | 32K/512 |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -148,7 +148,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
 <details>
-<summary>测速数据</summary>
+<summary>预设配置</summary>
 
 #### INT4
 
@@ -211,7 +211,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
 <details>
-<summary>测速数据</summary>
+<summary>预设配置</summary>
 
 #### NVFP4
 
@@ -247,7 +247,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
 <details>
-<summary>测速数据</summary>
+<summary>预设配置</summary>
 
 #### NVFP4
 
@@ -271,7 +271,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 ### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
 <details>
-<summary>测速数据</summary>
+<summary>预设配置</summary>
 
 | 硬件 | 拓扑 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
 | --- | --- | ---: | ---: | ---: | ---: |
