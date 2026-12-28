@@ -102,7 +102,17 @@ and 8.
 
 </details>
 
-**v0.3.8 highlights:** Self-developed SM75 W4A8 Muse kernel and local runtime optimizations; segmented FlashInfer prefill lifts the 2 × T10 INT4 1 × 1M 128K/16 cold prefill from 175.3 to **1,712.1 tok/s (9.77×)**, and 256K/16 reaches 1,225.2 tok/s. Automatic KV sizing replaces fixed `KV_CACHE_MIB` budgets and exposes 3.1–3.4 GiB of KV on 2 × T10 (INT4 1 × 1M: 1,561,356 tokens; 2 × 650K: 1,381,687; FP8 KV 2 × 262K: 873,434). New INT4 FP8-KV 2 × 262K (adapted from @lepoulet1) adds about +7–12% decode versus INT4 group32 2 × 650K; opt-in exact DFlash `seq_lens` prefetch adds +20.5% at 4K/128 and +25.1% at 32K/512 in A/B (`VLLM_DFLASH_PREP_SEQ_LENS=1`, off by default; adapted from @lepoulet1). All routes use checkpoint-default image tokenization (512-token cap removed); vision MLP TP sharding cuts per-GPU loading 12.09 → 10.68 GiB on 2 × T10. See [Muse benchmarks](docs/muse-glimmer-benchmarks.md).
+**v0.3.8 highlights:**
+
+- **Self-developed SM75 W4A8 kernel:** local `w4a8.cu` / `libw4a8.so` path plus the model-agnostic `sm75_wint8` operator.
+- **Long-context prefill:** segmented FlashInfer prefill lifts 2 × T10 INT4 1 × 1M 128K/16 cold prefill from 175.3 to **1,712.1 tok/s (9.77×)**, and 256K/16 reaches 1,225.2 tok/s.
+- **Automatic KV sizing:** replaces fixed `KV_CACHE_MIB` and exposes 3.1–3.4 GiB of KV on 2 × T10 (INT4 1 × 1M: 1,561,356 tokens; 2 × 650K: 1,381,687; FP8 KV 2 × 262K: 873,434).
+- **INT4 FP8-KV 2 × 262K:** new profile adapted from @lepoulet1 adds about +7–12% decode versus INT4 group32 2 × 650K.
+- **DFlash prefetch:** opt-in exact `seq_lens` prefetch adds +20.5% at 4K/128 and +25.1% at 32K/512 in A/B (`VLLM_DFLASH_PREP_SEQ_LENS=1`, off by default; adapted from @lepoulet1).
+- **Image tokenization:** all routes use the checkpoint default (512-token cap removed).
+- **Vision MLP sharding:** TP sharding cuts per-GPU loading from 12.09 to 10.68 GiB on 2 × T10.
+
+See [Muse benchmarks](docs/muse-glimmer-benchmarks.md) for details.
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
@@ -134,7 +144,15 @@ and 8.
 
 </details>
 
-**v0.3.8 highlights:** Staged sparse-MQA prefill raises 4 × T10 116,972-token NVFP4 prefill from 2,105 to **3,392 tok/s (+61.1%)** and 46,803-token FP8 prefill from 2,272 to **4,738 tok/s (+108.5%)**. With Prefix Cache enabled, the 2 × 180K profile at 608 MiB per GPU reports 366,625 KV tokens (up from 347,852 at 576 MiB), and the experimental 1 × 368K profile at 640 MiB reports 406,309 tokens; host-KV CUDA graph capture and output variation are fixed (#341, #342). See [NemoChonk profiles](profiles/nemochonk-nano/README.md).
+**v0.3.8 highlights:**
+
+- **Staged sparse-MQA prefill:** raises 4 × T10 116,972-token NVFP4 prefill from 2,105 to **3,392 tok/s (+61.1%)**.
+- **Long FP8 context:** raises 46,803-token FP8 prefill from 2,272 to **4,738 tok/s (+108.5%)**.
+- **2 × 180K budget:** with Prefix Cache enabled, 608 MiB per GPU reports 366,625 KV tokens (up from 347,852 at 576 MiB).
+- **Experimental 1 × 368K budget:** 640 MiB per GPU reports 406,309 KV tokens.
+- **Host-KV fixes:** host-KV CUDA graph capture and output variation are fixed (#341, #342).
+
+See [NemoChonk profiles](profiles/nemochonk-nano/README.md) for details.
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
 
@@ -197,6 +215,8 @@ and 8.
 
 </details>
 
+**v0.3.8 highlights:** Adds experimental DSpine2 draft support with a 131,072-token single-stream route.
+
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
 
 <details>
@@ -233,7 +253,9 @@ and 8.
 
 </details>
 
-**v0.3.8 highlights:** No model-specific runtime or profile changes; the rows above are carried forward unchanged.
+**v0.3.8 highlights:**
+
+- No model-specific runtime or profile changes; the rows above are carried forward unchanged.
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
 
@@ -259,7 +281,9 @@ and 8.
 
 </details>
 
-**v0.3.8 highlights:** No model-specific runtime or profile changes in v0.3.8; the experimental rows above are carried forward unchanged.
+**v0.3.8 highlights:**
+
+- No model-specific runtime or profile changes in v0.3.8; the experimental rows above are carried forward unchanged.
 
 ### <img src="docs/assets/thinking-machines-mark.png" width="20" height="20" alt="" /> Inkling 2 Mini
 
@@ -290,7 +314,10 @@ and 8.
 
 </details>
 
-**v0.3.8 highlights:** `INKLING_PREFIX_TILE` is now a validated route key (`VLLM_INKLING_PREFIX_TILE`, default `16384`) for full-attention prefix prefill, with the Launcher and Nemo override patch forwarding the same value; no throughput change is claimed for unchanged profiles.
+**v0.3.8 highlights:**
+
+- `INKLING_PREFIX_TILE` is now a validated route key (`VLLM_INKLING_PREFIX_TILE`, default `16384`) for full-attention prefix prefill.
+- The Launcher and Nemo override patch forward the same value, and no throughput change is claimed for unchanged profiles.
 
 ## 🧪 Experimental Features
 
