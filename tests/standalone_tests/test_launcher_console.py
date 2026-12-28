@@ -962,6 +962,70 @@ class ConsoleDataTests(unittest.TestCase):
             config.set_model(str(ct_model))
             self.assertEqual(config.get("QUANTIZATION"), "compressed-tensors")
 
+    def test_model_switch_clears_stale_quantization_when_detection_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            pdir = root / "profiles"
+            pdir.mkdir()
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=log_dir / "state",
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            mxfp8_model = root / "modelopt-mxfp8-FP8"
+            mxfp8_model.mkdir()
+            (mxfp8_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MXFP8",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(data.detect_quantization(mxfp8_model), "")
+
+            # Explicit prior quantization is reset to auto-detect.
+            config.set("QUANTIZATION", "modelopt_mixed")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "")
+            args, _env = config.build_launch_command()
+            self.assertFalse(
+                [arg for arg in args if arg.startswith("QUANTIZATION=")], args
+            )
+
+            # Quantization detected from the previous model is also cleared.
+            previous_model = root / "previous-FP8"
+            previous_model.mkdir()
+            (previous_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {"quant_method": "fp8"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config.set_model(str(previous_model))
+            self.assertEqual(config.get("QUANTIZATION"), "fp8")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "")
+            saved = data.parse_shell_state((log_dir / "state").read_text())
+            self.assertEqual(saved.get("QUANTIZATION", ""), "")
+
+            # An explicit humming override is still preserved.
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
+
     def test_custom_all_reduce_mode_migrates_legacy_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

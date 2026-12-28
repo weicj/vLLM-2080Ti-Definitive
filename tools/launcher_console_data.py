@@ -4236,8 +4236,15 @@ class LauncherConfig:
             self.get("QUANTIZATION") == "humming"
             and "QUANTIZATION" in self.explicit
         )
-        if quant and not preserve_explicit_humming:
+        if preserve_explicit_humming:
+            pass
+        elif quant:
             self.set("QUANTIZATION", quant)
+        elif "QUANTIZATION" in self.values or "QUANTIZATION" in self.base:
+            # The new model has no safely mapped quantization (for example
+            # modelopt MXFP8). Keep an explicit empty override so a stale
+            # previous model/profile value cannot force the wrong quantizer.
+            self.set("QUANTIZATION", "")
         self.note_recent("target", text)
         # Drop a profile that belongs to another model family; auto-match if enabled.
         current = self.current_profile_info()
