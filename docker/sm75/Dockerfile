@@ -315,6 +315,17 @@ RUN --mount=type=bind,source=docker/sm75/runtime/w_int8,target=/w-int8 \
         "$site/vllm/model_executor/layers/quantization/__init__.py"; \
     python3 -c 'from vllm_sm75_wint8 import ops; assert ops.padded_k(65) == 128; from vllm.model_executor.layers.quantization.sm75_wint8 import Sm75Wint8Config, Sm75Wint8LinearMethod; from vllm.model_executor.layers.quantization.humming import HummingConfig; import vllm.model_executor.layers.quantization.humming'
 
+# HummingLinearMethod swaps its class to UnquantizedLinearMethod when a
+# checkpoint layer loads plain FP16/BF16 weights. The class swap bypasses
+# __init__, so initialize the base GEMM implementation before
+# process_weights_after_loading() dereferences self._gemm_impl.
+RUN --mount=type=bind,source=docker/sm75/patches/humming/humming-unquantized-fallback-init.patch,target=/humming-unquantized-fallback-init.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-unquantized-fallback-init.patch; \
+    python3 -m compileall -q "$site/vllm/model_executor/layers/quantization/humming.py"; \
+    python3 -c 'from vllm.model_executor.layers.linear import UnquantizedLinearMethod; from vllm.model_executor.layers.quantization.humming import HummingLinearMethod, HummingConfig'
+
 # FlashInfer FA2 packed query lengths 65..128 with 128-dim heads and 1-byte FP8
 # KV select 64-row Q tiles instead of one 128-row tile. This targets the
 # Muse-Glimmer DFlash2/7 target verification step (8 query tokens x GQA 16 =
