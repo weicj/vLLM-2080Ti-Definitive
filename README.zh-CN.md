@@ -100,13 +100,12 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 
 **v0.3.8 重点提升：**
 
-- **自研 SM75 W4A8 kernel：** 提供本地 `w4a8.cu` / `libw4a8.so` 路径与模型无关的 `sm75_wint8` 算子。
+- **自研 SM75 W4A8 kernel：** 提供本地 `w4a8.cu` / `libw4a8.so` 路径与模型无关的 `sm75_wint8` 算子；相对 v0.3.7-post3，2 × T10 Muse INT4 prefill 在 4K/128 从 1,349 提升至 2,290 tok/s（1.70×）、32K/512 从 1,267 提升至 2,473 tok/s（1.95×），32K/512 decode 从 98 提升至 183 tok/s（1.87×），4K/128 decode 为 158 → 182 tok/s。
 - **长上下文 prefill：** 分段 FlashInfer prefill 将 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 prefill 从 175.3 提升到 **1,712.1 tok/s（9.77×）**，256K/16 达到 1,225.2 tok/s。
 - **自动 KV 分配：** 取代固定 `KV_CACHE_MIB`，在 2 × T10 上提供 3.1–3.4 GiB KV（INT4 1 × 1M：1,561,356 token；2 × 650K：1,381,687；FP8 KV 2 × 262K：873,434）。
-- **INT4 FP8-KV 2 × 262K：** 新增档位（改编自 @lepoulet1）相对 INT4 group32 2 × 650K 解码约提升 +7–12%。
 - **DFlash 预取：** 可选精确 `seq_lens` 预取在 A/B 中使 4K/128、32K/512 解码分别提升 +20.5%、+25.1%（`VLLM_DFLASH_PREP_SEQ_LENS=1`，默认关闭；改编自 @lepoulet1）。
 - **图像 token 处理：** 所有档使用检查点默认设置（已移除 512 token 上限）。
-- **视觉 MLP 分片：** 张量并行分片将 2 × T10 每卡加载显存从 12.09 GiB 降到 10.68 GiB。
+- **视觉 MLP 分片：** TP2 下 2 × T10 每卡模型加载显存减少 1.41 GiB（−11.7%），从 12.09 GiB 降到 10.68 GiB；TP4 下 4 × T10 FP8 每卡加载从 12.68 GiB 降到 10.58 GiB。
 
 详见 [Muse 测速](docs/muse-glimmer-benchmarks.zh-CN.md)。
 
@@ -567,8 +566,3 @@ TurboQuant、Marlin、CUTLASS、Triton 及相关 vLLM kernel。
 
 Inkling 2 Mini 移植[上游实现](https://github.com/vllm-project/vllm/pull/69028)，
 并采用 [lvb-s 的 SM75 适配](https://github.com/lvb-s/vllm-inkling-sm75)。
-
-SWA 下一轮 KV 保留、FlashInfer 64 行 Q tile 补丁以及可选的 DFlash 精确
-`seq_lens` 预取移植自
-[lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)，
-遵循 Apache-2.0 许可证（commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`）。

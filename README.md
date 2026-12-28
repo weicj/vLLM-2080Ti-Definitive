@@ -104,13 +104,12 @@ and 8.
 
 **v0.3.8 highlights:**
 
-- **Self-developed SM75 W4A8 kernel:** local `w4a8.cu` / `libw4a8.so` path plus the model-agnostic `sm75_wint8` operator.
+- **Self-developed SM75 W4A8 kernel:** local `w4a8.cu` / `libw4a8.so` path plus the model-agnostic `sm75_wint8` operator; against v0.3.7-post3, 2 × T10 Muse INT4 prefill rises 1,349 → 2,290 tok/s at 4K/128 (1.70×) and 1,267 → 2,473 tok/s at 32K/512 (1.95×), with 32K/512 decode 98 → 183 tok/s (1.87×) and 4K/128 decode 158 → 182 tok/s.
 - **Long-context prefill:** segmented FlashInfer prefill lifts 2 × T10 INT4 1 × 1M 128K/16 cold prefill from 175.3 to **1,712.1 tok/s (9.77×)**, and 256K/16 reaches 1,225.2 tok/s.
 - **Automatic KV sizing:** replaces fixed `KV_CACHE_MIB` and exposes 3.1–3.4 GiB of KV on 2 × T10 (INT4 1 × 1M: 1,561,356 tokens; 2 × 650K: 1,381,687; FP8 KV 2 × 262K: 873,434).
-- **INT4 FP8-KV 2 × 262K:** new profile adapted from @lepoulet1 adds about +7–12% decode versus INT4 group32 2 × 650K.
 - **DFlash prefetch:** opt-in exact `seq_lens` prefetch adds +20.5% at 4K/128 and +25.1% at 32K/512 in A/B (`VLLM_DFLASH_PREP_SEQ_LENS=1`, off by default; adapted from @lepoulet1).
 - **Image tokenization:** all routes use the checkpoint default (512-token cap removed).
-- **Vision MLP sharding:** TP sharding cuts per-GPU loading from 12.09 to 10.68 GiB on 2 × T10.
+- **Vision MLP sharding:** TP2 cuts 2 × T10 per-GPU model loading by 1.41 GiB (−11.7%), from 12.09 to 10.68 GiB; TP4 cuts 4 × T10 FP8 loading from 12.68 to 10.58 GiB.
 
 See [Muse benchmarks](docs/muse-glimmer-benchmarks.md) for details.
 
@@ -596,8 +595,3 @@ TurboQuant, Marlin, CUTLASS, Triton and related vLLM kernels.
 Inkling 2 Mini support backports the
 [upstream implementation](https://github.com/vllm-project/vllm/pull/69028) and
 uses the [lvb-s SM75 port](https://github.com/lvb-s/vllm-inkling-sm75).
-
-SWA next-turn KV retention, the FlashInfer 64-row Q tile patch and the opt-in
-DFlash exact `seq_lens` prefetch are adapted from
-[lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)
-under Apache-2.0 (commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`).

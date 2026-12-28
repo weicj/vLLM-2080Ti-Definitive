@@ -14,6 +14,9 @@ Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #302, #331, #332,
 - **Self-developed SM75 W4A8 kernel:** local `w4a8.cu` / `libw4a8.so` path
   for Muse fractional-Q4, plus the model-agnostic `sm75_wint8` W4/W8 × INT8
   operator (default `auto`; eligible W4 promotes, shipped W8 stays on Humming).
+  On 2 × T10 Muse INT4, 4K/128 prefill rises 1,349 → 2,290 tok/s (1.70×) and
+  32K/512 prefill 1,267 → 2,473 tok/s (1.95×), with 32K decode 98 → 183 tok/s
+  vs v0.3.7-post3.
 - **INT4 long-context prefill and decode:** segmented FlashInfer prefill with
   FP32 base-2 LSE merging lifts 2 × T10 1 × 1M 128K/16 cold prefill
   175.3 → 1,712.1 tok/s (9.77×); decode adds SM75 MMA split-KV,
