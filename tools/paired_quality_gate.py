@@ -82,6 +82,9 @@ DEFAULT_TASKS: list[dict[str, Any]] = [
 ]
 
 
+MATCH_MODES = ("contains", "exact", "prefix", "regex")
+
+
 def _normalise_url(base_url: str, endpoint: str) -> str:
     base = base_url.rstrip("/")
     path = "chat/completions" if endpoint == "chat" else "completions"
@@ -159,14 +162,21 @@ def _stream_request(
     elapsed = end - start
     prompt_tokens = usage.get("prompt_tokens")
     completion_tokens = usage.get("completion_tokens", len(parts) or None)
+    # TTFT includes queueing/network/tokenization; the first emitted token
+    # arrives at ttft, so subsequent-token decode speed excludes it.
     prefill_tok_s = (
         prompt_tokens / ttft
         if isinstance(prompt_tokens, (int, float)) and ttft and ttft > 0
         else None
     )
-    decode_tok_s = (
-        completion_tokens / (elapsed - ttft)
+    decode_tokens = (
+        max(0.0, float(completion_tokens) - 1.0)
         if isinstance(completion_tokens, (int, float))
+        else None
+    )
+    decode_tok_s = (
+        decode_tokens / (elapsed - ttft)
+        if decode_tokens is not None
         and ttft is not None
         and elapsed > ttft
         else None
@@ -207,6 +217,55 @@ def _median(values: list[float | None]) -> float | None:
     return statistics.median(clean) if clean else None
 
 
+def _validate_tasks(tasks: Any) -> list[dict[str, Any]]:
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("--tasks must contain a non-empty task list")
+    seen_ids: set[str] = set()
+    for index, task in enumerate(tasks):
+        if not isinstance(task, dict) or "id" not in task or "prompt" not in task:
+            raise ValueError(f"task #{index} needs 'id' and 'prompt'")
+        task_id = task["id"]
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise ValueError(f"task #{index} id must be a non-empty string")
+        if task_id in seen_ids:
+            raise ValueError(f"duplicate task id: {task_id}")
+        seen_ids.add(task_id)
+        if not isinstance(task["prompt"], str):
+            raise ValueError(f"task {task_id!r} prompt must be a string")
+        mode = task.get("match", "contains")
+        if mode not in MATCH_MODES:
+            raise ValueError(f"task {task_id!r} has unsupported match mode: {mode}")
+        expected = task.get("expected")
+        if expected is not None:
+            values = expected if isinstance(expected, list) else [expected]
+            if not values or any(not isinstance(value, str) for value in values):
+                raise ValueError(
+                    f"task {task_id!r} expected must be a string or list of strings"
+                )
+            if mode == "regex":
+                for pattern in values:
+                    try:
+                        re.compile(pattern)
+                    except re.error as exc:
+                        raise ValueError(
+                            f"task {task_id!r} has invalid regex {pattern!r}: {exc}"
+                        ) from exc
+        if "max_tokens" in task:
+            max_tokens = task["max_tokens"]
+            if (
+                not isinstance(max_tokens, int)
+                or isinstance(max_tokens, bool)
+                or max_tokens < 1
+            ):
+                raise ValueError(
+                    f"task {task_id!r} max_tokens must be a positive integer"
+                )
+        stop = task.get("stop")
+        if stop is not None and not isinstance(stop, (str, list)):
+            raise ValueError(f"task {task_id!r} stop must be a string or list")
+    return tasks
+
+
 def _evaluate_endpoint(
     label: str,
     base_url: str,
@@ -218,8 +277,8 @@ def _evaluate_endpoint(
     results: list[dict[str, Any]] = []
     for task in tasks:
         runs: list[dict[str, Any]] = []
-        error: str | None = None
         for _ in range(args.repeats):
+            error: str | None = None
             try:
                 run = _stream_request(
                     url,
@@ -241,21 +300,37 @@ def _evaluate_endpoint(
                     "decode_tok_s": None,
                 }
             run["match"] = _matches(run["text"], task) if error is None else False
+            run["error"] = error
             runs.append(run)
+        errors = [run["error"] for run in runs if run["error"]]
+        texts = [run["text"] for run in runs]
+        matches = [run["match"] for run in runs]
+        if all(match is None for match in matches):
+            task_match: bool | None = None
+        else:
+            task_match = all(match is True for match in matches)
+        all_runs_successful = not errors
+        repeat_consistent = all_runs_successful and all(
+            text == texts[0] for text in texts
+        )
         first = runs[0]
         results.append(
             {
                 "id": task["id"],
                 "prompt": task["prompt"],
                 "text": first["text"],
-                "match": first["match"],
+                "match": task_match,
                 "match_count": sum(1 for run in runs if run["match"] is True),
-                "error": error,
+                "error": errors[0] if errors else None,
+                "errors": errors,
+                "all_runs_successful": all_runs_successful,
+                "repeat_consistent": repeat_consistent,
                 "ttft_s": _median([run["ttft_s"] for run in runs]),
                 "elapsed_s": _median([run["elapsed_s"] for run in runs]),
                 "prefill_tok_s": _median([run["prefill_tok_s"] for run in runs]),
                 "decode_tok_s": _median([run["decode_tok_s"] for run in runs]),
-                "texts": [run["text"] for run in runs],
+                "texts": texts,
+                "runs": runs,
             }
         )
     passed = sum(1 for item in results if item["match"] is True)
@@ -273,15 +348,10 @@ def _evaluate_endpoint(
 
 def _load_tasks(path: str | None) -> list[dict[str, Any]]:
     if path is None:
-        return DEFAULT_TASKS
+        return _validate_tasks(DEFAULT_TASKS)
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     tasks = raw["tasks"] if isinstance(raw, dict) else raw
-    if not isinstance(tasks, list) or not tasks:
-        raise ValueError("--tasks must contain a non-empty task list")
-    for task in tasks:
-        if not isinstance(task, dict) or "id" not in task or "prompt" not in task:
-            raise ValueError("each task needs 'id' and 'prompt'")
-    return tasks
+    return _validate_tasks(tasks)
 
 
 def _print_table(baseline: dict[str, Any], candidate: dict[str, Any]) -> None:
@@ -358,10 +428,24 @@ def main() -> int:
         base_item["id"]
         for base_item in baseline["tasks"]
         if base_item["match"] is True
-        and base_item["text"] != by_id[base_item["id"]]["text"]
+        and (
+            base_item["texts"] != by_id[base_item["id"]]["texts"]
+            or not base_item["all_runs_successful"]
+            or not by_id[base_item["id"]]["all_runs_successful"]
+        )
     ]
-    baseline_errors = [item["id"] for item in baseline["tasks"] if item["error"]]
-    candidate_errors = [item["id"] for item in candidate["tasks"] if item["error"]]
+    baseline_errors = [
+        item["id"] for item in baseline["tasks"] if not item["all_runs_successful"]
+    ]
+    candidate_errors = [
+        item["id"] for item in candidate["tasks"] if not item["all_runs_successful"]
+    ]
+    baseline_repeat_inconsistent = [
+        item["id"] for item in baseline["tasks"] if not item["repeat_consistent"]
+    ]
+    candidate_repeat_inconsistent = [
+        item["id"] for item in candidate["tasks"] if not item["repeat_consistent"]
+    ]
     if baseline_errors:
         print(f"baseline request errors: {baseline_errors}", file=sys.stderr)
     if candidate_errors:
@@ -374,6 +458,8 @@ def main() -> int:
         "text_mismatches_on_baseline_pass": mismatches,
         "baseline_errors": baseline_errors,
         "candidate_errors": candidate_errors,
+        "baseline_repeat_inconsistent": baseline_repeat_inconsistent,
+        "candidate_repeat_inconsistent": candidate_repeat_inconsistent,
     }
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -384,6 +470,8 @@ def main() -> int:
             writer = csv.writer(fh)
             writer.writerow([
                 "task", "baseline_match", "candidate_match", "text_same",
+                "baseline_all_runs_successful", "candidate_all_runs_successful",
+                "baseline_repeat_consistent", "candidate_repeat_consistent",
                 "baseline_prefill_tok_s", "candidate_prefill_tok_s",
                 "baseline_decode_tok_s", "candidate_decode_tok_s",
                 "baseline_text", "candidate_text",
@@ -392,7 +480,11 @@ def main() -> int:
                 cand_item = by_id[base_item["id"]]
                 writer.writerow([
                     base_item["id"], base_item["match"], cand_item["match"],
-                    base_item["text"] == cand_item["text"],
+                    base_item["texts"] == cand_item["texts"],
+                    base_item["all_runs_successful"],
+                    cand_item["all_runs_successful"],
+                    base_item["repeat_consistent"],
+                    cand_item["repeat_consistent"],
                     base_item["prefill_tok_s"], cand_item["prefill_tok_s"],
                     base_item["decode_tok_s"], cand_item["decode_tok_s"],
                     base_item["text"], cand_item["text"],
