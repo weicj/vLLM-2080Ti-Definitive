@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -139,11 +140,64 @@ def _serve_sse_error() -> tuple[ThreadingHTTPServer, str]:
     return server, f"http://{host}:{port}/v1"
 
 
-def _run(tool_args: list[str], tasks: Path) -> subprocess.CompletedProcess:
+
+def _serve_truncated_sse() -> tuple[ThreadingHTTPServer, str]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(
+                b'data: {"choices":[{"index":0,"text":"4","finish_reason":null}]}\n\n'
+            )
+            self.wfile.flush()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    return server, f"http://{host}:{port}/v1"
+
+
+def _serve_non_sse_200() -> tuple[ThreadingHTTPServer, str]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            body = b'{"error":"proxy returned a non-SSE body"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    return server, f"http://{host}:{port}/v1"
+
+def _run(
+    tool_args: list[str], tasks: Path, *, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    run_env = None
+    if env is not None:
+        run_env = os.environ.copy()
+        run_env.update(env)
     return subprocess.run(
         [sys.executable, str(TOOL), "--tasks", str(tasks), *tool_args],
         text=True,
         capture_output=True,
+        env=run_env,
     )
 
 
@@ -280,6 +334,10 @@ def main() -> None:
             assert report["text_mismatches_on_baseline_pass"] == ["math"]
             assert not report["candidate"]["tasks"][0]["repeat_consistent"]
             assert "text mismatches on ['math']" in later.stderr
+            math_line = next(
+                line for line in later.stdout.splitlines() if line.startswith("math")
+            )
+            assert "False" in math_line, math_line
 
             # Even without --fail-on-mismatch, successful repeats that disagree
             # with each other fail the gate as a quality failure.
@@ -353,6 +411,10 @@ def main() -> None:
             assert bad_limit.returncode == 2, (bad_limit.stdout, bad_limit.stderr)
             assert "--max-tokens must be >= 1" in bad_limit.stderr
 
+            bad_timeout = _run([*args, "--timeout", "nan"], tasks)
+            assert bad_timeout.returncode == 2, (bad_timeout.stdout, bad_timeout.stderr)
+            assert "finite number" in bad_timeout.stderr
+
             # Bearer auth is sent when configured, never written to reports, and
             # a missing token produces a request failure rather than a quality fail.
             candidate.shutdown()
@@ -386,6 +448,13 @@ def main() -> None:
             assert with_auth.returncode == 0, (with_auth.stdout, with_auth.stderr)
             with_auth_text = (tmp_path / "with-auth.json").read_text()
             assert "sekret-token" not in with_auth_text
+            env_auth = _run(
+                [*auth_args, "--out", str(tmp_path / "env-auth")],
+                tasks,
+                env={"CANDIDATE_API_KEY": "sekret-token"},
+            )
+            assert env_auth.returncode == 0, (env_auth.stdout, env_auth.stderr)
+            assert "sekret-token" not in (tmp_path / "env-auth.json").read_text()
 
             candidate.shutdown()
             candidate.server_close()
@@ -405,6 +474,52 @@ def main() -> None:
             assert sse_report["candidate_errors"] == ["math", "cap"]
             assert "server error event" in sse_report["candidate"]["tasks"][0]["error"]
             assert sse_report["candidate"]["tasks"][0]["all_runs_successful"] is False
+
+            # Tasks without an expected answer are valid parity checks and must
+            # participate in --fail-on-mismatch.
+            parity_tasks = tmp_path / "parity.json"
+            parity_tasks.write_text(json.dumps([{"id": "parity", "prompt": "2+2"}]))
+            for helper, needle in (
+                (_serve_truncated_sse, "truncated or non-SSE response"),
+                (_serve_non_sse_200, "truncated or non-SSE response"),
+            ):
+                candidate.shutdown()
+                candidate.server_close()
+                candidate, candidate_url = helper()
+                broken = _run(
+                    [
+                        "--baseline-url", baseline_url,
+                        "--candidate-url", candidate_url,
+                        "--model", "mock",
+                        "--repeats", "1",
+                        "--out", str(tmp_path / f"broken-{needle[:5]}"),
+                    ],
+                    tasks,
+                )
+                assert broken.returncode == 3, (broken.stdout, broken.stderr)
+                broken_report = json.loads(
+                    (tmp_path / f"broken-{needle[:5]}.json").read_text()
+                )
+                assert broken_report["candidate_errors"] == ["math", "cap"]
+                assert needle in broken_report["candidate"]["tasks"][0]["error"]
+
+            candidate.shutdown()
+            candidate.server_close()
+            candidate, candidate_url = _serve({"2+2": "5"})
+            parity = _run(
+                [
+                    "--baseline-url", baseline_url,
+                    "--candidate-url", candidate_url,
+                    "--model", "mock",
+                    "--repeats", "1",
+                    "--fail-on-mismatch",
+                    "--out", str(tmp_path / "parity-mismatch"),
+                ],
+                parity_tasks,
+            )
+            assert parity.returncode == 1, (parity.stdout, parity.stderr)
+            parity_report = json.loads((tmp_path / "parity-mismatch.json").read_text())
+            assert parity_report["text_mismatches_on_baseline_pass"] == ["parity"]
         finally:
             for server in (baseline, candidate):
                 server.shutdown()

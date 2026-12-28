@@ -22,8 +22,9 @@ A JSON task file may be supplied with ``--tasks``. Each task has ``id``,
 suite is used.
 
 Optional bearer auth is supported with ``--api-key`` /
-``--baseline-api-key`` / ``--candidate-api-key`` (keys are never written to
-reports). Decode throughput uses ``(completion_tokens - 1) / (elapsed - ttft)``
+``--baseline-api-key`` / ``--candidate-api-key`` or the corresponding
+``OPENAI_API_KEY`` / ``BASELINE_API_KEY`` / ``CANDIDATE_API_KEY`` environment
+variables (keys are never written to reports). Decode throughput uses ``(completion_tokens - 1) / (elapsed - ttft)``
 and requires the stream's usage block; prefill uses ``prompt_tokens / ttft``.
 Exit codes: 0 pass, 1 quality regression/mismatch/inconsistent repeats,
 2 invalid arguments/tasks, 3 endpoint request failure.
@@ -34,6 +35,8 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
+import os
 import re
 import statistics
 import sys
@@ -148,6 +151,8 @@ def _stream_request(
     parts: list[str] = []
     usage: dict[str, Any] = {}
     finish_reason: str | None = None
+    saw_data_event = False
+    saw_done = False
     with urllib.request.urlopen(request, timeout=timeout) as response:
         for raw_line in response:
             line = raw_line.decode("utf-8", "replace").strip()
@@ -155,9 +160,11 @@ def _stream_request(
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
+                saw_done = True
                 break
             if not data:
                 continue
+            saw_data_event = True
             chunk = json.loads(data)
             if not isinstance(chunk, dict):
                 raise ValueError("SSE chunk is not a JSON object")
@@ -178,6 +185,10 @@ def _stream_request(
                     if first_token_at is None:
                         first_token_at = time.perf_counter()
                     parts.append(text)
+    if (not saw_data_event and not saw_done) or (
+        not saw_done and not finish_reason
+    ):
+        raise RuntimeError("truncated or non-SSE response")
     end = time.perf_counter()
     ttft = None if first_token_at is None else first_token_at - start
     elapsed = end - start
@@ -420,7 +431,11 @@ def _print_table(baseline: dict[str, Any], candidate: dict[str, Any]) -> None:
     )
     for base_item in baseline["tasks"]:
         cand_item = by_id[base_item["id"]]
-        same = base_item["text"] == cand_item["text"]
+        same = (
+            base_item["texts"] == cand_item["texts"]
+            and base_item["all_runs_successful"]
+            and cand_item["all_runs_successful"]
+        )
         def fmt(value: Any) -> str:
             return "-" if value is None else f"{value:.1f}"
         print(
@@ -449,7 +464,11 @@ def main() -> int:
     parser.add_argument("--model", default="", help="served model name for both endpoints")
     parser.add_argument("--baseline-model", help="override served model name for baseline")
     parser.add_argument("--candidate-model", help="override served model name for candidate")
-    parser.add_argument("--api-key", help="bearer token for both endpoints (not written to reports)")
+    parser.add_argument(
+        "--api-key",
+        help="bearer token for both endpoints (not written to reports); "
+        "falls back to OPENAI_API_KEY",
+    )
     parser.add_argument("--baseline-api-key", help="bearer token for baseline only")
     parser.add_argument("--candidate-api-key", help="bearer token for candidate only")
     parser.add_argument("--tasks", help="JSON task list; defaults to the built-in short suite")
@@ -463,16 +482,20 @@ def main() -> int:
     parser.add_argument("--allow-score-drop", type=int, default=0,
                         help="allowed candidate passed-task drop before failing")
     parser.add_argument("--fail-on-mismatch", action="store_true",
-                        help="fail if any baseline-passing task produces different text")
+                        help="fail if any baseline-passing or expected-free task produces different text")
+    parser.add_argument("--min-baseline-pass", type=int, default=0,
+                        help="minimum baseline passed tasks before candidate comparison (default 0)")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be >= 1")
     if args.max_tokens < 1:
         parser.error("--max-tokens must be >= 1")
-    if args.timeout <= 0:
-        parser.error("--timeout must be > 0")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout must be a finite number > 0")
     if args.allow_score_drop < 0:
         parser.error("--allow-score-drop must be >= 0")
+    if args.min_baseline_pass < 0:
+        parser.error("--min-baseline-pass must be >= 0")
 
     try:
         tasks = _load_tasks(args.tasks)
@@ -481,8 +504,24 @@ def main() -> int:
 
     baseline_model = args.baseline_model or args.model
     candidate_model = args.candidate_model or args.model
-    baseline_api_key = args.baseline_api_key if args.baseline_api_key is not None else args.api_key
-    candidate_api_key = args.candidate_api_key if args.candidate_api_key is not None else args.api_key
+    baseline_api_key = (
+        args.baseline_api_key
+        if args.baseline_api_key is not None
+        else (
+            args.api_key
+            or os.environ.get("BASELINE_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+        )
+    )
+    candidate_api_key = (
+        args.candidate_api_key
+        if args.candidate_api_key is not None
+        else (
+            args.api_key
+            or os.environ.get("CANDIDATE_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+        )
+    )
     baseline = _evaluate_endpoint(
         "baseline", args.baseline_url, baseline_model, tasks, args, baseline_api_key
     )
@@ -495,7 +534,7 @@ def main() -> int:
     mismatches = [
         base_item["id"]
         for base_item in baseline["tasks"]
-        if base_item["match"] is True
+        if base_item["match"] is not False
         and (
             base_item["texts"] != by_id[base_item["id"]]["texts"]
             or not base_item["all_runs_successful"]
@@ -522,6 +561,15 @@ def main() -> int:
         print(f"baseline request errors: {baseline_errors}", file=sys.stderr)
     if candidate_errors:
         print(f"candidate request errors: {candidate_errors}", file=sys.stderr)
+    if baseline["passed"] == 0 and any(
+        item["match"] is False for item in baseline["tasks"]
+    ):
+        print(
+            "warning: baseline passed 0/"
+            f"{baseline['total']} tasks; check baseline health or use "
+            "--min-baseline-pass",
+            file=sys.stderr,
+        )
 
     report = {
         "schema_version": 1,
@@ -575,6 +623,7 @@ def main() -> int:
     mismatched = args.fail_on_mismatch and bool(mismatches)
     inconsistent = bool(baseline_repeat_inconsistent or candidate_repeat_inconsistent)
     request_failed = bool(candidate_errors or baseline_errors)
+    baseline_too_low = baseline["passed"] < args.min_baseline_pass
     if request_failed:
         print(
             "paired quality gate failed: endpoint request errors "
@@ -582,7 +631,14 @@ def main() -> int:
             file=sys.stderr,
         )
         return EXIT_REQUEST_FAILURE
-    if regressed or mismatched or inconsistent:
+    if regressed or mismatched or inconsistent or baseline_too_low:
+        if baseline_too_low:
+            print(
+                f"quality gate failed: baseline passed {baseline['passed']}/"
+                f"{baseline['total']}, below --min-baseline-pass "
+                f"{args.min_baseline_pass}",
+                file=sys.stderr,
+            )
         if regressed:
             print("quality gate failed: candidate passed fewer tasks", file=sys.stderr)
         if mismatched:
