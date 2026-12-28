@@ -497,57 +497,73 @@ def _decode_peer_meta(payload: bytes) -> tuple[bytes, int]:
 
 
 def exchange_tp_peer_device(
-    local_dev: int, device: int | None = None, tp_group=None
+    local_dev: int,
+    device: int | None = None,
+    tp_group=None,
+    *,
+    local_error: BaseException | None = None,
 ) -> int:
     """Exchange local CUDA device ordinals within the TP2 subgroup.
 
     The peer rank comes from ``rank_in_group`` and the peer device ordinal is
     the one reported by that rank. This works for DP>1 where global ranks are
     not 0/1 and supports arbitrary TP-to-GPU mappings.
+
+    Eligibility and post-exchange validation are agreed over the TP CPU
+    subgroup before either rank advances or falls back, so asymmetric CUDA
+    visibility cannot leave one rank blocked in a one-sided collective.
     """
-    group = _require_tp2_group(tp_group)
-    local_error = None
+    group = _require_tp2_coord_group(tp_group)
+    prep_error = local_error
     local_ord = None
     device_ord = None
-    try:
-        local_ord = _validate_device_ordinal(local_dev, "local device")
-        device_ord = (
-            local_ord
-            if device is None
-            else _validate_device_ordinal(device, "device")
-        )
-    except Exception as exc:
-        local_error = exc
-    # Encode local validation failure as a sentinel so the peer still enters
-    # the same collective and also fails locally instead of hanging.
-    payload_ord = (
-        local_ord
-        if local_error is None and local_ord is not None
-        else -1
-    )
+    if prep_error is None:
+        try:
+            if int(torch.cuda.device_count()) < 2:
+                raise RuntimeError("fewer than two visible CUDA devices")
+            local_ord = _validate_device_ordinal(local_dev, "local device")
+            device_ord = (
+                local_ord
+                if device is None
+                else _validate_device_ordinal(device, "device")
+            )
+        except Exception as exc:
+            prep_error = exc
+
+    # Always pair the eligibility decision over the TP CPU subgroup first.
+    # Either side seeing <2 devices, an invalid local/current device, or a
+    # local preparation error makes both ranks fall back without entering the
+    # device exchange collective.
+    _coordinated_init_check(prep_error, group, "device_eligibility")
+
     gathered = _all_gather_meta(
-        struct.pack("<q", payload_ord),
-        device_ord if device_ord is not None else 0,
+        struct.pack("<q", int(local_ord)),
+        int(device_ord),
         group,
     )
     peer_payload = gathered[_tp_peer_rank(group)]
-    peer_error = None
+    post_error = None
     peer_dev = None
-    if len(peer_payload) != 8:
-        peer_error = RuntimeError(
-            f"peer device payload must be 8 bytes, got {len(peer_payload)}"
-        )
-    else:
-        try:
-            peer_dev = _validate_device_ordinal(
-                struct.unpack("<q", peer_payload)[0], "peer device"
+    try:
+        if len(peer_payload) != 8:
+            raise RuntimeError(
+                f"peer device payload must be 8 bytes, got {len(peer_payload)}"
             )
-        except Exception as exc:
-            peer_error = exc
-    if local_error is not None:
-        raise local_error
-    if peer_error is not None:
-        raise peer_error
+        local_ord = _validate_device_ordinal(local_ord, "local device")
+        peer_dev = _validate_device_ordinal(
+            struct.unpack("<q", peer_payload)[0], "peer device"
+        )
+        if peer_dev == local_ord:
+            raise ValueError(
+                "peer device ordinal must differ from local device "
+                f"{local_ord}"
+            )
+    except Exception as exc:
+        post_error = exc
+    # Each rank validates the received ordinal against its own visible device
+    # set, then both ranks agree before returning or raising.  Thus an
+    # asymmetric visibility rejection fails both sides together.
+    _coordinated_init_check(post_error, group, "device_validation")
     return int(peer_dev)
 
 
@@ -557,22 +573,58 @@ def _exchange_peer_info(
     *,
     local_dev: int | None = None,
     tp_group=None,
+    expected_peer_dev: int | None = None,
 ) -> tuple[bytes, int]:
-    group = _require_tp2_group(tp_group)
-    device_ord = _validate_device_ordinal(device, "device")
-    local_ord = (
-        int(torch.cuda.current_device())
-        if local_dev is None
-        else _validate_device_ordinal(local_dev, "local device")
-    )
-    local_ord = _validate_device_ordinal(local_ord, "local device")
-    payload = _encode_peer_meta(handle, local_ord)
-    gathered = _all_gather_meta(payload, device_ord, group)
-    peer_handle, peer_dev = _decode_peer_meta(gathered[_tp_peer_rank(group)])
-    if peer_dev == local_ord:
-        raise RuntimeError(
-            f"peer rank reported the same CUDA device ordinal {peer_dev}"
+    group = _require_tp2_coord_group(tp_group)
+    local_error = None
+    device_ord = None
+    local_ord = None
+    expected = None
+    payload = b""
+    try:
+        if int(torch.cuda.device_count()) < 2:
+            raise RuntimeError("fewer than two visible CUDA devices")
+        device_ord = _validate_device_ordinal(device, "device")
+        local_ord = (
+            int(torch.cuda.current_device())
+            if local_dev is None
+            else _validate_device_ordinal(local_dev, "local device")
         )
+        local_ord = _validate_device_ordinal(local_ord, "local device")
+        if expected_peer_dev is not None:
+            expected = _validate_device_ordinal(
+                expected_peer_dev, "peer device"
+            )
+        payload = _encode_peer_meta(handle, local_ord)
+    except Exception as exc:
+        local_error = exc
+    # Agree on local readiness before entering the handle exchange collective.
+    _coordinated_init_check(local_error, group, "handle_exchange_ready")
+
+    gathered = _all_gather_meta(payload, int(device_ord), group)
+    post_error = None
+    peer_handle = None
+    peer_dev = None
+    try:
+        local_ord = _validate_device_ordinal(local_ord, "local device")
+        _validate_device_ordinal(device_ord, "device")
+        peer_handle, peer_dev = _decode_peer_meta(
+            gathered[_tp_peer_rank(group)]
+        )
+        if peer_dev == local_ord:
+            raise RuntimeError(
+                f"peer rank reported the same CUDA device ordinal {peer_dev}"
+            )
+        if expected is not None and peer_dev != expected:
+            raise RuntimeError(
+                f"peer CUDA device mismatch: expected {expected}, "
+                f"got {peer_dev}"
+            )
+    except Exception as exc:
+        post_error = exc
+    # Post-gather validation is also paired so a one-rank mismatch cannot let
+    # the partner proceed to peer open/zero/barrier alone.
+    _coordinated_init_check(post_error, group, "handle_exchange_validation")
     return peer_handle, peer_dev
 
 
@@ -584,19 +636,13 @@ def _exchange_handles(
     tp_group=None,
     expected_peer_dev: int | None = None,
 ) -> bytes:
-    peer_handle, peer_dev = _exchange_peer_info(
+    peer_handle, _peer_dev = _exchange_peer_info(
         handle,
         device,
         local_dev=local_dev,
         tp_group=tp_group,
+        expected_peer_dev=expected_peer_dev,
     )
-    if expected_peer_dev is not None:
-        expected = _validate_device_ordinal(expected_peer_dev, "peer device")
-        if peer_dev != expected:
-            raise RuntimeError(
-                f"peer CUDA device mismatch: expected {expected}, "
-                f"got {peer_dev}"
-            )
     return peer_handle
 
 
@@ -615,8 +661,24 @@ def _tp_barrier(tp_group) -> None:
     dist.barrier(group=process_group)
 
 
-class _PeerInitError(RuntimeError):
+class _PeerInitError(RuntimeError, ValueError):
     pass
+
+
+def _exchange_tp_status(code: int, tp_group, phase: str) -> int:
+    """Exchange one status byte with the TP peer over the CPU subgroup."""
+    import torch.distributed as dist
+
+    group = _require_tp2_coord_group(tp_group)
+    t = torch.tensor([int(code) & 0xFF], dtype=torch.uint8)
+    gathered = [torch.empty_like(t) for _ in range(2)]
+    try:
+        dist.all_gather(gathered, t, group=group.cpu_group)
+    except Exception as exc:
+        raise RuntimeError(
+            f"TP2 peer {phase} status exchange failed: {exc}"
+        ) from exc
+    return int(gathered[_tp_peer_rank(group)].item())
 
 
 def _coordinated_init_check(
@@ -629,14 +691,8 @@ def _coordinated_init_check(
     final barrier), so neither rank can remain blocked in a one-sided
     collective while the other falls back locally.
     """
-    import torch.distributed as dist
-
-    group = _require_tp2_coord_group(tp_group)
     local_failed = 1 if local_error is not None else 0
-    t = torch.tensor([local_failed], dtype=torch.uint8)
-    gathered = [torch.empty_like(t) for _ in range(2)]
-    dist.all_gather(gathered, t, group=group.cpu_group)
-    peer_failed = int(gathered[_tp_peer_rank(group)].item())
+    peer_failed = _exchange_tp_status(local_failed, tp_group, phase)
     if local_failed or peer_failed:
         details = []
         if local_error is not None:
@@ -680,11 +736,20 @@ class PeerAllReduce:
         max_cols: int = 8192,
         chunk_rows: int = 128,
         tp_group=None,
+        *,
+        _validated: bool = False,
     ) -> None:
         self.tp_group = _require_tp2_coord_group(tp_group)
-        self.device = _validate_device_ordinal(device, "device")
-        self.local_dev = _validate_device_ordinal(local_dev, "local device")
-        self.peer_dev = _validate_device_ordinal(peer_dev, "peer device")
+        if _validated:
+            # get_peer_comm already validated and coordinated visibility for
+            # all three ordinals; avoid a redundant uncoordinated recheck.
+            self.device = int(device)
+            self.local_dev = int(local_dev)
+            self.peer_dev = int(peer_dev)
+        else:
+            self.device = _validate_device_ordinal(device, "device")
+            self.local_dev = _validate_device_ordinal(local_dev, "local device")
+            self.peer_dev = _validate_device_ordinal(peer_dev, "peer device")
         if self.peer_dev == self.local_dev:
             raise ValueError(
                 "peer device ordinal must differ from local device "
@@ -817,7 +882,16 @@ class PeerAllReduce:
         self.bslot = 0
 
     def _cleanup_peer_state(self) -> None:
-        """Best-effort cleanup of buffers/handles from a failed init."""
+        """Close imported mappings, agree closure, then free exports.
+
+        CUDA IPC requires every imported mapping to be closed before the
+        exporting rank frees the allocation.  Both ranks always enter the
+        closure agreement collective (even if this rank opened nothing), then
+        free their local export only when both ranks confirm closure.  If a
+        close symbol is missing or fails, closure is not established and the
+        export is intentionally leaked instead of risking a dangling peer
+        mapping.
+        """
         peer_base = int(getattr(self, "peer_base", 0) or 0)
         local_base = int(getattr(self, "local_base", 0) or 0)
         peer_opened = bool(getattr(self, "_peer_opened", False))
@@ -827,30 +901,43 @@ class PeerAllReduce:
         self._peer_opened = False
         self._local_allocated = False
         self.copy_stream = None
-        if not peer_opened and not local_allocated:
-            return
+
+        close_ok = True
+        if peer_opened:
+            close_ok = False
+            try:
+                close_fn = getattr(_lib, "muse_w4a8_close_exchange", None)
+                if close_fn is not None:
+                    with torch.cuda.device(self.device):
+                        rc = close_fn(ct.c_void_p(peer_base))
+                    close_ok = rc in (0, None)
+            except Exception:
+                close_ok = False
+
+        # Closure completion is always a two-rank agreement.  A status
+        # exchange failure is treated as unconfirmed closure (no free).
         try:
-            with torch.cuda.device(self.device):
-                if peer_opened and peer_base:
-                    close_fn = getattr(
-                        _lib, "muse_w4a8_close_exchange", None
-                    )
-                    if close_fn is not None:
-                        try:
-                            close_fn(ct.c_void_p(peer_base))
-                        except Exception:
-                            pass
-                if local_allocated and local_base:
-                    free_fn = getattr(
-                        _lib, "muse_w4a8_free_exchange", None
-                    )
-                    if free_fn is not None:
-                        try:
-                            free_fn(ct.c_void_p(local_base))
-                        except Exception:
-                            pass
+            peer_close_ok = _exchange_tp_status(
+                1 if close_ok else 0,
+                self.tp_group,
+                "cleanup_close",
+            )
         except Exception:
-            pass
+            return
+
+        if (
+            local_allocated
+            and local_base
+            and close_ok
+            and peer_close_ok == 1
+        ):
+            try:
+                free_fn = getattr(_lib, "muse_w4a8_free_exchange", None)
+                if free_fn is not None:
+                    with torch.cuda.device(self.device):
+                        free_fn(ct.c_void_p(local_base))
+            except Exception:
+                pass
 
     def fits(self, rows: int, n: int) -> bool:
         return rows <= self.max_rows and n <= self.max_cols
@@ -970,28 +1057,65 @@ def get_peer_comm(
     tp_group=None,
 ) -> PeerAllReduce | None:
     group = _get_tp_group(tp_group)
-    try:
-        key = _peer_cache_key(device, local_dev, peer_dev, group)
-    except (TypeError, ValueError) as exc:
-        key = ("invalid", repr(device), repr(local_dev), repr(peer_dev))
-        _PEER_DISABLED[key] = repr(exc)
-        return None
-    if key in _PEER_COMMS:
-        return _PEER_COMMS[key]
-    if key in _PEER_DISABLED:
-        return None
-
-    # A TP2 group with a CPU process group is required for coordinated init.
-    # Reject group/config problems before entering any collective; non-TP2 and
-    # missing-cpu_group are symmetric across the ranks of the failing group.
-    coord_group = None
-    group_error = None
+    # A TP2 group with a CPU process group is required to coordinate entry
+    # cache state, validation, and initialization.  Structural group errors
+    # (non-TP2, uninitialized, no CPU group) are rejected locally without any
+    # collective and are symmetric across a valid TP2 pair.
     try:
         coord_group = _require_tp2_coord_group(group)
     except Exception as exc:
-        group_error = exc
-    if coord_group is None:
-        _PEER_DISABLED[key] = repr(group_error)
+        try:
+            key = _peer_cache_key(device, local_dev, peer_dev, group)
+        except Exception:
+            key = ("invalid", repr(device), repr(local_dev), repr(peer_dev))
+        _PEER_DISABLED[key] = repr(exc)
+        return None
+
+    key = None
+    key_error = None
+    try:
+        key = _peer_cache_key(device, local_dev, peer_dev, coord_group)
+    except Exception as exc:
+        key_error = exc
+
+    cached = None
+    if key_error is not None:
+        entry_state = 3  # local key/argument error
+    elif key in _PEER_COMMS:
+        entry_state = 1  # cache hit
+        cached = _PEER_COMMS[key]
+    elif key in _PEER_DISABLED:
+        entry_state = 2  # previously disabled
+    else:
+        entry_state = 0  # fresh init
+
+    # Never return from local cache/disabled state without agreeing with the
+    # TP peer; otherwise one rank could return while its partner enters the
+    # validation or initialization collectives.
+    try:
+        peer_state = _exchange_tp_status(
+            entry_state, coord_group, "entry_state"
+        )
+    except Exception as exc:
+        if key is not None:
+            _PEER_DISABLED[key] = repr(exc)
+        return None
+
+    if entry_state == 1 and peer_state == 1 and cached is not None:
+        return cached
+    if entry_state != 0 or peer_state != 0:
+        reason = (
+            "TP2 peer cache/disabled state mismatch "
+            f"(local={entry_state}, peer={peer_state})"
+        )
+        if key is not None:
+            _PEER_DISABLED[key] = reason
+            if entry_state == 1:
+                _PEER_COMMS.pop(key, None)
+        else:
+            _PEER_DISABLED[
+                ("invalid", repr(device), repr(local_dev), repr(peer_dev))
+            ] = repr(key_error)
         return None
 
     device_ord = None
@@ -1026,6 +1150,7 @@ def get_peer_comm(
             max_cols=max_cols,
             chunk_rows=chunk_rows,
             tp_group=coord_group,
+            _validated=True,
         )
     except Exception as exc:  # keep NCCL fallback for non-TP2 or init failure
         _PEER_DISABLED[key] = repr(exc)

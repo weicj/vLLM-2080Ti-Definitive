@@ -279,20 +279,31 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
                 from vllm.distributed.parallel_state import get_tp_group
 
                 tp_group = get_tp_group()
-                dc = torch.cuda.device_count()
                 if (
                     tp_group is not None
                     and int(tp_group.world_size) == 2
-                    and dc >= 2
                 ):
-                    cu = int(torch.cuda.current_device())
-                    device_idx = int(
-                        out.device.index
-                        if out.device.index is not None
-                        else cu
-                    )
+                    local_error = None
+                    cu = 0
+                    device_idx = 0
+                    try:
+                        cu = int(torch.cuda.current_device())
+                        device_idx = int(
+                            out.device.index
+                            if out.device.index is not None
+                            else cu
+                        )
+                    except Exception as exc:
+                        local_error = exc
+                    # exchange_tp_peer_device coordinates device eligibility,
+                    # the ordinal exchange, and post-exchange validation over
+                    # the TP CPU subgroup.  Do not locally skip because one
+                    # rank sees a different number of CUDA devices.
                     peer_dev = _muse_w4a8.exchange_tp_peer_device(
-                        cu, device=device_idx, tp_group=tp_group
+                        cu,
+                        device=device_idx,
+                        tp_group=tp_group,
+                        local_error=local_error,
                     )
                     self._peer_comm = _muse_w4a8.get_peer_comm(
                         device_idx,
