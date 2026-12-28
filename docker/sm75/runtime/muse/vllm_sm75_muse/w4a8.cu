@@ -2282,4 +2282,14 @@ int muse_w4a8_zero(void* ptr, size_t bytes) {
     return static_cast<int>(cudaMemset(ptr, 0, bytes));
 }
 
+int muse_w4a8_free_exchange(void* ptr) {
+    if (ptr == nullptr) return 0;
+    return static_cast<int>(cudaFree(ptr));
+}
+
+int muse_w4a8_close_exchange(void* ptr) {
+    if (ptr == nullptr) return 0;
+    return static_cast<int>(cudaIpcCloseMemHandle(ptr));
+}
+
 }  // extern "C"

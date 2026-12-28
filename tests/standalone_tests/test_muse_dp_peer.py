@@ -12,9 +12,12 @@ so it exercises the working tree rather than the copy baked into the image.
 from __future__ import annotations
 
 import ctypes
+import contextlib
 import importlib.util
 import struct
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 from unittest.mock import patch
@@ -357,6 +360,7 @@ def check_get_peer_comm_cache_and_rejections(w4a8) -> None:
     w4a8._PEER_DISABLED.clear()
     tp = FakeTPGroup([12, 13], 12, unique_name="tp")
     created = []
+    validation_gathers = []
 
     class FakeComm:
         def __init__(self, *args, **kwargs):
@@ -367,6 +371,13 @@ def check_get_peer_comm_cache_and_rejections(w4a8) -> None:
     with (
         patch.object(w4a8, "PeerAllReduce", FakeComm),
         patch.object(torch.cuda, "device_count", return_value=16),
+        patch.object(
+            torch.distributed,
+            "all_gather",
+            side_effect=_fake_all_gather_for(
+                0, bytes([0]), validation_gathers
+            ),
+        ),
     ):
         first = w4a8.get_peer_comm(12, 12, 13, tp_group=tp)
         again = w4a8.get_peer_comm(12, 12, 13, tp_group=tp)
@@ -399,6 +410,286 @@ def check_get_peer_comm_cache_and_rejections(w4a8) -> None:
     assert other_group.args == (12, 12, 13)
     assert w4a8.peer_comm_disabled()
     print("PASS get_peer_comm cache key includes peer device/TP mapping")
+
+
+class _FakePeerLib:
+    """Per-rank ctypes library substitute for coordinated init tests."""
+
+    def __init__(
+        self,
+        rank: int,
+        *,
+        alloc_rc: int = 0,
+        enable_rc: int = 0,
+        open_rc: int = 0,
+        zero_rc: int = 0,
+    ) -> None:
+        self.rank = rank
+        self.alloc_rc = alloc_rc
+        self.enable_rc = enable_rc
+        self.open_rc = open_rc
+        self.zero_rc = zero_rc
+        self.calls: list[str] = []
+
+    def muse_w4a8_alloc_exchange(self, size, out, handle):
+        self.calls.append("alloc")
+        if self.alloc_rc:
+            return self.alloc_rc
+        out._obj.value = 0x100000 + self.rank * 0x1000
+        for i in range(64):
+            handle[i] = (self.rank * 17 + i) % 256
+        return 0
+
+    def muse_w4a8_enable_peer(self, peer_dev):
+        self.calls.append("enable")
+        return self.enable_rc
+
+    def muse_w4a8_open_exchange(self, peer_handle, out):
+        self.calls.append("open")
+        if self.open_rc:
+            return self.open_rc
+        out._obj.value = 0x200000 + self.rank * 0x1000
+        return 0
+
+    def muse_w4a8_zero(self, ptr, size):
+        self.calls.append("zero")
+        return self.zero_rc
+
+    def muse_w4a8_close_exchange(self, ptr):
+        self.calls.append("close")
+        return 0
+
+    def muse_w4a8_free_exchange(self, ptr):
+        self.calls.append("free")
+        return 0
+
+
+class _RankRouterLib:
+    def __init__(self, sim, libs) -> None:
+        self.sim = sim
+        self.libs = libs
+
+    def __getattr__(self, name: str):
+        def call(*args, **kwargs):
+            lib = self.libs[int(self.sim.local.rank)]
+            return getattr(lib, name)(*args, **kwargs)
+
+        return call
+
+
+class _TwoRankCollectiveSim:
+    """Thread-based two-rank TP group with a timeout-based deadlock check."""
+
+    def __init__(self, timeout: float = 2.0) -> None:
+        self.timeout = timeout
+        self.cond = threading.Condition()
+        self.local = threading.local()
+        self.arrivals: dict[int, dict[int, torch.Tensor]] = {}
+        self.next_call = {0: 0, 1: 0}
+        self.completed = {0: 0, 1: 0}
+        self.groups_seen: list[object] = []
+        self.barrier_calls: list[object] = []
+        self.deadlock = False
+
+    def set_rank(self, rank: int) -> None:
+        self.local.rank = int(rank)
+
+    def all_gather(self, gathered, tensor, group=None, **kwargs):
+        rank = int(self.local.rank)
+        with self.cond:
+            seq = self.next_call[rank]
+            self.next_call[rank] = seq + 1
+            slot = self.arrivals.setdefault(seq, {})
+            slot[rank] = tensor.clone()
+            self.groups_seen.append(group)
+            self.cond.notify_all()
+            deadline = time.monotonic() + self.timeout
+            while len(slot) < 2:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self.deadlock = True
+                    raise TimeoutError(
+                        f"rank {rank} blocked in TP collective #{seq}"
+                    )
+                self.cond.wait(remaining)
+            payloads = [slot[0], slot[1]]
+            if payloads[0].shape != payloads[1].shape:
+                raise RuntimeError("mismatched collective payload shapes")
+            for i in range(2):
+                gathered[i].copy_(payloads[i])
+            self.completed[rank] += 1
+            self.cond.notify_all()
+
+    def barrier(self, group=None, **kwargs):
+        self.barrier_calls.append(group)
+        t = torch.tensor([0], dtype=torch.uint8)
+        gathered = [torch.empty_like(t), torch.empty_like(t)]
+        self.all_gather(gathered, t, group=group)
+
+
+def _run_two_rank(rank_fn, sim: _TwoRankCollectiveSim):
+    results = [None, None]
+    errors = [None, None]
+
+    def target(rank: int) -> None:
+        sim.set_rank(rank)
+        try:
+            results[rank] = rank_fn(rank)
+        except BaseException as exc:  # noqa: BLE001 - reported by assertion
+            errors[rank] = exc
+
+    threads = [
+        threading.Thread(target=target, args=(rank,), daemon=True)
+        for rank in (0, 1)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10.0)
+    assert all(not thread.is_alive() for thread in threads), (
+        "a rank thread remained blocked after fallback"
+    )
+    return results, errors
+
+
+def _sim_tp_groups(sim: _TwoRankCollectiveSim):
+    cpu_group = object()
+    groups = []
+    for rank in (0, 1):
+        group = FakeTPGroup(
+            [12, 13], 12 + rank, rank_in_group=rank, unique_name="tp-sim"
+        )
+        group.cpu_group = cpu_group
+        groups.append(group)
+    return cpu_group, groups
+
+
+def _coordinated_init_patches(w4a8, sim, router):
+    return (
+        patch.object(w4a8, "_lib", router),
+        patch.object(
+            torch.distributed, "all_gather", side_effect=sim.all_gather
+        ),
+        patch.object(
+            torch.distributed,
+            "barrier",
+            side_effect=lambda *args, **kwargs: sim.barrier(
+                group=kwargs.get("group", args[0] if args else None)
+            ),
+        ),
+        patch.object(torch.cuda, "device_count", return_value=16),
+        patch.object(
+            torch.cuda,
+            "device",
+            side_effect=lambda device: contextlib.nullcontext(),
+        ),
+        patch.object(torch.cuda, "synchronize", return_value=None),
+        patch.object(
+            torch.cuda,
+            "Stream",
+            return_value=types.SimpleNamespace(cuda_stream=0),
+        ),
+    )
+
+
+def check_unilateral_alloc_failure_falls_back(w4a8) -> None:
+    w4a8._PEER_COMMS.clear()
+    w4a8._PEER_DISABLED.clear()
+    sim = _TwoRankCollectiveSim(timeout=2.0)
+    cpu_group, groups = _sim_tp_groups(sim)
+    libs = [_FakePeerLib(0, alloc_rc=2), _FakePeerLib(1)]
+    router = _RankRouterLib(sim, libs)
+
+    def rank_fn(rank: int):
+        return w4a8.get_peer_comm(
+            12 + rank, 12 + rank, 13 - rank, tp_group=groups[rank]
+        )
+
+    with contextlib.ExitStack() as stack:
+        for patcher in _coordinated_init_patches(w4a8, sim, router):
+            stack.enter_context(patcher)
+        results, errors = _run_two_rank(rank_fn, sim)
+
+    assert not sim.deadlock, "allocation failure caused a one-sided collective"
+    assert errors == [None, None], errors
+    assert results == [None, None], results
+    assert not sim.barrier_calls
+    assert sim.completed == {0: 2, 1: 2}, sim.completed
+    assert all(group is cpu_group for group in sim.groups_seen)
+    assert libs[0].calls == ["alloc"], libs[0].calls
+    assert libs[1].calls == ["alloc", "free"], libs[1].calls
+    print(
+        "PASS unilateral allocation failure: both ranks clean up and fall back"
+    )
+
+
+def check_unilateral_enable_failure_falls_back(w4a8) -> None:
+    w4a8._PEER_COMMS.clear()
+    w4a8._PEER_DISABLED.clear()
+    sim = _TwoRankCollectiveSim(timeout=2.0)
+    cpu_group, groups = _sim_tp_groups(sim)
+    libs = [_FakePeerLib(0, enable_rc=2), _FakePeerLib(1)]
+    router = _RankRouterLib(sim, libs)
+
+    def rank_fn(rank: int):
+        return w4a8.get_peer_comm(
+            12 + rank, 12 + rank, 13 - rank, tp_group=groups[rank]
+        )
+
+    with contextlib.ExitStack() as stack:
+        for patcher in _coordinated_init_patches(w4a8, sim, router):
+            stack.enter_context(patcher)
+        results, errors = _run_two_rank(rank_fn, sim)
+
+    assert not sim.deadlock, "enable failure caused a one-sided collective"
+    assert errors == [None, None], errors
+    assert results == [None, None], results
+    assert not sim.barrier_calls
+    assert sim.completed == {0: 5, 1: 5}, sim.completed
+    assert all(group is cpu_group for group in sim.groups_seen)
+    assert libs[0].calls == ["alloc", "enable", "free"], libs[0].calls
+    assert libs[1].calls == [
+        "alloc",
+        "enable",
+        "open",
+        "zero",
+        "close",
+        "free",
+    ], libs[1].calls
+    print(
+        "PASS unilateral peer-enable failure: both ranks close/free and fall back"
+    )
+
+
+def check_coordinated_init_success_two_ranks(w4a8) -> None:
+    w4a8._PEER_COMMS.clear()
+    w4a8._PEER_DISABLED.clear()
+    sim = _TwoRankCollectiveSim(timeout=2.0)
+    cpu_group, groups = _sim_tp_groups(sim)
+    libs = [_FakePeerLib(0), _FakePeerLib(1)]
+    router = _RankRouterLib(sim, libs)
+
+    def rank_fn(rank: int):
+        return w4a8.get_peer_comm(
+            12 + rank, 12 + rank, 13 - rank, tp_group=groups[rank]
+        )
+
+    with contextlib.ExitStack() as stack:
+        for patcher in _coordinated_init_patches(w4a8, sim, router):
+            stack.enter_context(patcher)
+        results, errors = _run_two_rank(rank_fn, sim)
+
+    assert not sim.deadlock, "normal coordinated init deadlocked"
+    assert errors == [None, None], errors
+    assert all(isinstance(comm, w4a8.PeerAllReduce) for comm in results)
+    assert results[0].local_dev == 12 and results[0].peer_dev == 13
+    assert results[1].local_dev == 13 and results[1].peer_dev == 12
+    assert sim.completed == {0: 7, 1: 7}, sim.completed
+    assert len(sim.barrier_calls) == 2
+    assert all(group is cpu_group for group in sim.groups_seen)
+    assert libs[0].calls == ["alloc", "enable", "open", "zero"]
+    assert libs[1].calls == ["alloc", "enable", "open", "zero"]
+    print("PASS normal coordinated TP2 init succeeds with paired collectives")
 
 
 def check_peer_all_reduce_validation(w4a8) -> None:
@@ -658,6 +949,9 @@ def main() -> None:
     check_try_peer_pipeline_dp8(w4a8, fq)
     check_try_peer_pipeline_real_exchange(w4a8, fq)
     check_try_peer_pipeline_fallbacks(w4a8, fq)
+    check_unilateral_alloc_failure_falls_back(w4a8)
+    check_unilateral_enable_failure_falls_back(w4a8)
+    check_coordinated_init_success_two_ranks(w4a8)
     print("ALL MUSE DP PEER TESTS PASSED")
 
 

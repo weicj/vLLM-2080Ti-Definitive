@@ -96,6 +96,18 @@ _lib.muse_w4a8_enable_peer.restype = ct.c_int
 _lib.muse_w4a8_zero.argtypes = [ct.c_void_p, ct.c_size_t]
 _lib.muse_w4a8_zero.restype = ct.c_int
 
+try:
+    _lib.muse_w4a8_free_exchange.argtypes = [ct.c_void_p]
+    _lib.muse_w4a8_free_exchange.restype = ct.c_int
+except AttributeError:
+    pass
+
+try:
+    _lib.muse_w4a8_close_exchange.argtypes = [ct.c_void_p]
+    _lib.muse_w4a8_close_exchange.restype = ct.c_int
+except AttributeError:
+    pass
+
 
 def padded_n(n: int) -> int:
     return int(_lib.muse_w4a8_padded_n(int(n)))
@@ -396,6 +408,15 @@ def _require_tp2_group(tp_group=None):
     return group
 
 
+def _require_tp2_coord_group(tp_group=None):
+    group = _require_tp2_group(tp_group)
+    if getattr(group, "cpu_group", None) is None:
+        raise RuntimeError(
+            "peer all-reduce requires a TP cpu_group for coordinated init"
+        )
+    return group
+
+
 def _tp_peer_rank(tp_group) -> int:
     return 1 - int(tp_group.rank_in_group)
 
@@ -485,23 +506,49 @@ def exchange_tp_peer_device(
     not 0/1 and supports arbitrary TP-to-GPU mappings.
     """
     group = _require_tp2_group(tp_group)
-    local_ord = _validate_device_ordinal(local_dev, "local device")
-    device_ord = (
+    local_error = None
+    local_ord = None
+    device_ord = None
+    try:
+        local_ord = _validate_device_ordinal(local_dev, "local device")
+        device_ord = (
+            local_ord
+            if device is None
+            else _validate_device_ordinal(device, "device")
+        )
+    except Exception as exc:
+        local_error = exc
+    # Encode local validation failure as a sentinel so the peer still enters
+    # the same collective and also fails locally instead of hanging.
+    payload_ord = (
         local_ord
-        if device is None
-        else _validate_device_ordinal(device, "device")
+        if local_error is None and local_ord is not None
+        else -1
     )
     gathered = _all_gather_meta(
-        struct.pack("<q", local_ord), device_ord, group
+        struct.pack("<q", payload_ord),
+        device_ord if device_ord is not None else 0,
+        group,
     )
     peer_payload = gathered[_tp_peer_rank(group)]
+    peer_error = None
+    peer_dev = None
     if len(peer_payload) != 8:
-        raise RuntimeError(
+        peer_error = RuntimeError(
             f"peer device payload must be 8 bytes, got {len(peer_payload)}"
         )
-    return _validate_device_ordinal(
-        struct.unpack("<q", peer_payload)[0], "peer device"
-    )
+    else:
+        try:
+            peer_dev = _validate_device_ordinal(
+                struct.unpack("<q", peer_payload)[0], "peer device"
+            )
+        except Exception as exc:
+            peer_error = exc
+    if local_error is not None:
+        raise local_error
+    if peer_error is not None:
+        raise peer_error
+    return int(peer_dev)
 
 
 def _exchange_peer_info(
@@ -568,6 +615,40 @@ def _tp_barrier(tp_group) -> None:
     dist.barrier(group=process_group)
 
 
+class _PeerInitError(RuntimeError):
+    pass
+
+
+def _coordinated_init_check(
+    local_error: BaseException | None, tp_group, phase: str
+) -> None:
+    """Agree on init success/failure over the TP CPU subgroup.
+
+    Every rank in the pair must call this after each local init phase.  If
+    either side failed, both raise before entering the next collective (or the
+    final barrier), so neither rank can remain blocked in a one-sided
+    collective while the other falls back locally.
+    """
+    import torch.distributed as dist
+
+    group = _require_tp2_coord_group(tp_group)
+    local_failed = 1 if local_error is not None else 0
+    t = torch.tensor([local_failed], dtype=torch.uint8)
+    gathered = [torch.empty_like(t) for _ in range(2)]
+    dist.all_gather(gathered, t, group=group.cpu_group)
+    peer_failed = int(gathered[_tp_peer_rank(group)].item())
+    if local_failed or peer_failed:
+        details = []
+        if local_error is not None:
+            details.append(f"local={local_error!r}")
+        if peer_failed:
+            details.append("peer=initialization failed")
+        raise _PeerInitError(
+            f"TP2 peer {phase} failed; coordinated fallback: "
+            + ", ".join(details)
+        )
+
+
 def _peer_cache_key(device, local_dev, peer_dev, tp_group) -> tuple:
     try:
         ranks = tuple(int(r) for r in getattr(tp_group, "ranks", ()))
@@ -600,7 +681,7 @@ class PeerAllReduce:
         chunk_rows: int = 128,
         tp_group=None,
     ) -> None:
-        self.tp_group = _require_tp2_group(tp_group)
+        self.tp_group = _require_tp2_coord_group(tp_group)
         self.device = _validate_device_ordinal(device, "device")
         self.local_dev = _validate_device_ordinal(local_dev, "local device")
         self.peer_dev = _validate_device_ordinal(peer_dev, "peer device")
@@ -614,16 +695,47 @@ class PeerAllReduce:
         self.chunk_rows = int(chunk_rows)
         self.slot_bytes = self.max_rows * self.max_cols * 2
         self.flags_off = _PEER_SLOTS * self.slot_bytes
-        with torch.cuda.device(self.device):
-            local = ct.c_void_p()
-            handle = (ct.c_ubyte * 64)()
-            rc = _lib.muse_w4a8_alloc_exchange(
-                self.flags_off + _FLAG_REGION_BYTES, ct.byref(local), handle
+        self.local_base = 0
+        self.peer_base = 0
+        self.copy_stream = None
+        self._local_allocated = False
+        self._peer_opened = False
+
+        # Phase 1: allocate the local exchange buffer.  A local failure is
+        # recorded and shared with the TP peer before any handle exchange.
+        handle_bytes = None
+        local_error = None
+        try:
+            with torch.cuda.device(self.device):
+                local = ct.c_void_p()
+                handle = (ct.c_ubyte * 64)()
+                rc = _lib.muse_w4a8_alloc_exchange(
+                    self.flags_off + _FLAG_REGION_BYTES,
+                    ct.byref(local),
+                    handle,
+                )
+                if rc:
+                    raise RuntimeError(
+                        f"alloc_exchange failed: CUDA error {rc}"
+                    )
+                self.local_base = int(local.value)
+                self._local_allocated = True
+                handle_bytes = bytes(handle)
+        except Exception as exc:
+            local_error = exc
+        try:
+            _coordinated_init_check(
+                local_error, self.tp_group, "allocation"
             )
-            if rc:
-                raise RuntimeError(f"alloc_exchange failed: CUDA error {rc}")
-            self.local_base = int(local.value)
-            handle_bytes = bytes(handle)
+        except Exception:
+            self._cleanup_peer_state()
+            raise
+
+        # Phase 2: both ranks allocated successfully; exchange handles.  Any
+        # post-gather validation failure is also agreed before proceeding.
+        peer_bytes = None
+        exchange_error = None
+        try:
             peer_bytes = _exchange_handles(
                 handle_bytes,
                 self.device,
@@ -631,31 +743,114 @@ class PeerAllReduce:
                 tp_group=self.tp_group,
                 expected_peer_dev=self.peer_dev,
             )
-            rc = _lib.muse_w4a8_enable_peer(self.peer_dev)
-            if rc:
-                raise RuntimeError(f"enable_peer failed: CUDA error {rc}")
-            peer = ct.c_void_p()
-            peer_handle = (ct.c_ubyte * 64).from_buffer_copy(peer_bytes)
-            rc = _lib.muse_w4a8_open_exchange(peer_handle, ct.byref(peer))
-            if rc:
-                raise RuntimeError(f"open_exchange failed: CUDA error {rc}")
-            self.peer_base = int(peer.value)
-            rc = _lib.muse_w4a8_zero(
-                self.local_base + self.flags_off, _FLAG_REGION_BYTES
+        except Exception as exc:
+            exchange_error = exc
+        try:
+            _coordinated_init_check(
+                exchange_error, self.tp_group, "handle_exchange"
             )
-            if rc:
-                raise RuntimeError(f"zero flags failed: CUDA error {rc}")
-            torch.cuda.synchronize(self.device)
-            self.copy_stream = torch.cuda.Stream(device=self.device)
+        except Exception:
+            self._cleanup_peer_state()
+            raise
+
+        # Phase 3: enable/open/zero are local operations that can fail
+        # independently on either GPU.  Capture the first failure and agree on
+        # it over the TP CPU group before entering the final barrier.
+        prep_error = None
+        try:
+            with torch.cuda.device(self.device):
+                rc = _lib.muse_w4a8_enable_peer(self.peer_dev)
+                if rc:
+                    raise RuntimeError(
+                        f"enable_peer failed: CUDA error {rc}"
+                    )
+                peer = ct.c_void_p()
+                peer_handle = (ct.c_ubyte * 64).from_buffer_copy(peer_bytes)
+                rc = _lib.muse_w4a8_open_exchange(
+                    peer_handle, ct.byref(peer)
+                )
+                if rc:
+                    raise RuntimeError(
+                        f"open_exchange failed: CUDA error {rc}"
+                    )
+                self.peer_base = int(peer.value)
+                self._peer_opened = True
+                rc = _lib.muse_w4a8_zero(
+                    self.local_base + self.flags_off, _FLAG_REGION_BYTES
+                )
+                if rc:
+                    raise RuntimeError(f"zero flags failed: CUDA error {rc}")
+                torch.cuda.synchronize(self.device)
+                self.copy_stream = torch.cuda.Stream(device=self.device)
+        except Exception as exc:
+            prep_error = exc
+        try:
+            _coordinated_init_check(
+                prep_error, self.tp_group, "peer_prepare"
+            )
+        except Exception:
+            self._cleanup_peer_state()
+            raise
+
         # Both ranks must finish zeroing their own flag slots before either
         # rank can signal the other; otherwise a late memset can erase a signal
         # written during the first pipeline call and deadlock the pair.
-        _tp_barrier(self.tp_group)
-        torch.cuda.synchronize(self.device)
+        # Both ranks only reach this barrier after the peer_prepare agreement;
+        # barrier/sync failures are coordinated again before committing.
+        barrier_error = None
+        try:
+            _tp_barrier(self.tp_group)
+            torch.cuda.synchronize(self.device)
+        except Exception as exc:
+            barrier_error = exc
+        try:
+            _coordinated_init_check(
+                barrier_error, self.tp_group, "peer_barrier"
+            )
+        except Exception:
+            self._cleanup_peer_state()
+            raise
+
         self.local_flags = self.local_base + self.flags_off
         self.remote_flags = self.peer_base + self.flags_off
         self.seq = 1
         self.bslot = 0
+
+    def _cleanup_peer_state(self) -> None:
+        """Best-effort cleanup of buffers/handles from a failed init."""
+        peer_base = int(getattr(self, "peer_base", 0) or 0)
+        local_base = int(getattr(self, "local_base", 0) or 0)
+        peer_opened = bool(getattr(self, "_peer_opened", False))
+        local_allocated = bool(getattr(self, "_local_allocated", False))
+        self.peer_base = 0
+        self.local_base = 0
+        self._peer_opened = False
+        self._local_allocated = False
+        self.copy_stream = None
+        if not peer_opened and not local_allocated:
+            return
+        try:
+            with torch.cuda.device(self.device):
+                if peer_opened and peer_base:
+                    close_fn = getattr(
+                        _lib, "muse_w4a8_close_exchange", None
+                    )
+                    if close_fn is not None:
+                        try:
+                            close_fn(ct.c_void_p(peer_base))
+                        except Exception:
+                            pass
+                if local_allocated and local_base:
+                    free_fn = getattr(
+                        _lib, "muse_w4a8_free_exchange", None
+                    )
+                    if free_fn is not None:
+                        try:
+                            free_fn(ct.c_void_p(local_base))
+                        except Exception:
+                            pass
+        except Exception:
+            pass
 
     def fits(self, rows: int, n: int) -> bool:
         return rows <= self.max_rows and n <= self.max_cols
@@ -785,6 +980,24 @@ def get_peer_comm(
         return _PEER_COMMS[key]
     if key in _PEER_DISABLED:
         return None
+
+    # A TP2 group with a CPU process group is required for coordinated init.
+    # Reject group/config problems before entering any collective; non-TP2 and
+    # missing-cpu_group are symmetric across the ranks of the failing group.
+    coord_group = None
+    group_error = None
+    try:
+        coord_group = _require_tp2_coord_group(group)
+    except Exception as exc:
+        group_error = exc
+    if coord_group is None:
+        _PEER_DISABLED[key] = repr(group_error)
+        return None
+
+    device_ord = None
+    local_ord = None
+    peer_ord = None
+    local_error = None
     try:
         device_ord = _validate_device_ordinal(device, "device")
         local_ord = _validate_device_ordinal(local_dev, "local device")
@@ -794,9 +1007,17 @@ def get_peer_comm(
                 "peer device ordinal must differ from local device "
                 f"{local_ord}"
             )
-        group = _require_tp2_group(group)
         if torch.cuda.device_count() < 2:
             raise RuntimeError("peer device not visible")
+    except Exception as exc:
+        local_error = exc
+    try:
+        _coordinated_init_check(local_error, coord_group, "validation")
+    except Exception as exc:
+        _PEER_DISABLED[key] = repr(exc)
+        return None
+
+    try:
         comm = PeerAllReduce(
             device_ord,
             local_ord,
@@ -804,7 +1025,7 @@ def get_peer_comm(
             max_rows=max_rows,
             max_cols=max_cols,
             chunk_rows=chunk_rows,
-            tp_group=group,
+            tp_group=coord_group,
         )
     except Exception as exc:  # keep NCCL fallback for non-TP2 or init failure
         _PEER_DISABLED[key] = repr(exc)
