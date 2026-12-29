@@ -1029,7 +1029,8 @@ done
   mkdir -p "$qsa_root/Qwen4-35B-A3B-FP8" \
     "$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk" \
     "$qsa_root/Qwen4-35B-A3B-DFlash2" \
-    "$qsa_root/Qwen4-35B-A3B-DSpine2-b8"
+    "$qsa_root/Qwen4-35B-A3B-DSpine2-b8" \
+    "$qsa_root/Qwen3.8-Flash-Next"
   printf '%s\n' \
     '{"model_type":"qwen4_moe","architectures":["Qwen4MoeForConditionalGeneration"],"text_config":{"max_position_embeddings":1048576},"quantization_config":{"quant_method":"fp8"}}' \
     > "$qsa_root/Qwen4-35B-A3B-FP8/config.json"
@@ -1040,6 +1041,10 @@ done
     > "$qsa_root/Qwen4-35B-A3B-DFlash2/config.json"
   printf '%s\n' '{"architectures":["Qwen4DSpine2DraftModel"]}' \
     > "$qsa_root/Qwen4-35B-A3B-DSpine2-b8/config.json"
+  printf '%s\n' \
+    '{"model_type":"qwen4_exp","architectures":["Qwen4ExpForConditionalGeneration"],"text_config":{"max_position_embeddings":262144,"ple_layer_ids":[1]}}' \
+    > "$qsa_root/Qwen3.8-Flash-Next/config.json"
+  touch "$qsa_root/dummy.gguf" "$qsa_root/dummy-mm.safetensors"
   GPU_DEVICES=10,11,12,13
   MODE=fast
   HF_HOME=$qsa_root
@@ -1116,6 +1121,40 @@ done
   ! grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts"
   ! grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts"
   unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
+
+  # Qwen3.8-Flash-Next is MODEL_FAMILY=qwen4 (Qwen4Exp), which never sets
+  # QWEN4_SM75_TUNING, so QSA defaults must be model-family gated.
+  unset QWEN4_SM75_TUNING VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
+  MODEL_DIR=$qsa_root/Qwen3.8-Flash-Next
+  SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DFlash2
+  GGUF_FILE=$qsa_root/dummy.gguf
+  GGUF_MM_PROJ=$qsa_root/dummy-mm.safetensors
+  MODE=fast
+  apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/gguf_iq1_m_coder/4x16G/tp4/dflash2-fp8kv-3x262K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next model family"
+  assert_eq "" "${QWEN4_SM75_TUNING:-}" "Qwen3.8-Flash-Next leaves QWEN4_SM75_TUNING unset"
+  build_args 127.0.0.1
+  assert_qsa_flags "Qwen3.8-Flash-Next GGUF route"
+
+  export VLLM_SM75_QSA_ATTN_CUDA=0 VLLM_SM75_QSA_INDEXER_CUBLAS=0
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=0' <<<"$opts"
+  grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=0' <<<"$opts"
+  ! grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts"
+  ! grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts"
+  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
+
+  apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/gguf_ud_q2_0/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env"
+  assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next UD-Q2_0 model family"
+  apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/nvfp4_w4a16/8x16G/tp8/dflash2-fp8kv-3x240K-text-image.env"
+  assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next NVFP4 model family"
+
+  MODEL_FAMILY=qwen35
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  ! grep -Eq '^VLLM_SM75_QSA_(ATTN_CUDA|INDEXER_CUBLAS)=1$' <<<"$opts"
 
   MODE=normal
   SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DFlash2

@@ -32,7 +32,8 @@
 
 ## SM75 QSA prefill 默认值与 off/on 实测
 
-- Launcher 现在会为所有 Qwen4 SM75 tuned 路线注入 `VLLM_SM75_QSA_INDEXER_CUBLAS=1` 和 `VLLM_SM75_QSA_ATTN_CUDA=1`，即 `MODEL_FAMILY=qwen4_moe` 且 launcher 设置 `QWEN4_SM75_TUNING=1` 的路线（fast 模式下 tuned 的 TP4 FP8/NVFP4 DCP1/DCP2、DSpine2，以及 tuned 的 TP2、TP2 × PP2 路线）。此前这两项 flag 只在 tuned TP2 路线或 FP8 T10 DCP2 静态 KV 配置中注入，导致 tuned TP4 DCP1/DSpine2 路线回退到 Triton FP32 FMA prefill 内核。
+- Launcher 现在会为 QSA 模型家族注入 `VLLM_SM75_QSA_INDEXER_CUBLAS=1` 和 `VLLM_SM75_QSA_ATTN_CUDA=1`（运行时内核自身保留 SM75/FP16/shape guard）：`MODEL_FAMILY=qwen4` 路线（`Qwen4ExpForConditionalGeneration` / `qwen4_exp`，包括 Qwen3.8-Flash-Next）即使 launcher 从不为该家族设置 `QWEN4_SM75_TUNING` 也会收到两项 flag；`MODEL_FAMILY=qwen4_moe` 路线在 launcher 设置 `QWEN4_SM75_TUNING=1` 时收到（fast 模式下 tuned 的 TP4 FP8/NVFP4 DCP1/DCP2、DSpine2，以及 tuned 的 TP2、TP2 × PP2 路线）。`qwen35` 等非 QSA 家族不会注入。此前这两项 flag 只在 tuned TP2 路线或 FP8 T10 DCP2 静态 KV 配置中注入，导致 tuned TP4 DCP1/DSpine2 路线与 Qwen4Exp 路线回退到 Triton FP32 FMA prefill 内核。
+- **Qwen3.8-Flash-Next 运行时范围：** 对于 `qwen4`（`Qwen4Exp`），实际生效的注入内核是 QSA attention WMMA 路径（`VLLM_SM75_QSA_ATTN_CUDA`）。`VLLM_SM75_QSA_INDEXER_CUBLAS` 在该架构目前是 no-op，因为 `models/qwen4_exp/nvidia/qsa_indexer.py` 的运行时 `tune_sm75` gate 只接受 `Qwen4MoeForConditionalGeneration`；注入两个 flag 是为了让所有 QSA 路线保持同一策略。若要把 indexer cuBLAS 推广到 `Qwen4Exp`，需要单独的运行时/vLLM 源码改动与新实测。本 PR 不修改运行时/vLLM 模型代码，也没有新跑 Qwen3.8-Flash-Next 的运行时 A/B；其既有 profile 实测使用的是手动导出 attention flag。
 - **DCP2 范围说明：** FP8 DCP2 静态 KV 路线（TP4 `1x850K`/`2x360K`/`3x200K`）在本改动之前就已通过 `QUANTIZATION=fp8 && is_qwen4_t10_dcp2_static_kv_profile` 接收这两项 flag，默认行为不变。NVFP4 TP4 DCP2 配置（`4x262K`）不在该 FP8-only 条件内，现在和其他 `QWEN4_SM75_TUNING=1` 路线一样收到默认注入；launcher schema 测试覆盖 FP8 DCP2 `1x850K` 与 NVFP4 DCP2 的注入。下文的 off/on 实测只覆盖 FP8 DCP1 220K + DFlash2 和 FP8 DCP1 131K + DSpine2。本轮未对任何 DCP2 路线（FP8 或 NVFP4）重跑长文 needle/output_check/质量套件稳定性或 3 × 200K 并发；DCP2 只有既有路线证据与注入测试，因此不要把本次工作当作 DCP2 已重新实测且无分叉的结论。DCP2 稳定性补测等待 4 × T10 窗口。
 - 用户显式设置会被保留。如需单次回退到 Triton prefill 内核，可通过导出环境变量或 `--set` 同时关闭两项：
 
@@ -44,7 +45,7 @@
   --set VLLM_SM75_QSA_INDEXER_CUBLAS=0 --set VLLM_SM75_QSA_ATTN_CUDA=0
 ```
 
-  非 tuned 路线不会收到默认注入，保持原有行为。`tests/standalone_tests/launcher_profile_schema.sh` 的 schema 测试覆盖 FP8/NVFP4 DCP1/DCP2、DSpine2、显式 `=0` 覆盖以及非 fast 路线。
+  非 QSA 家族不会收到默认注入，Qwen4Moe 非 tuned 路线保持原有行为。`tests/standalone_tests/launcher_profile_schema.sh` 的 schema 测试覆盖 FP8/NVFP4 DCP1/DCP2、DSpine2、Qwen3.8-Flash-Next（`MODEL_FAMILY=qwen4` 且无 `QWEN4_SM75_TUNING`）、显式 `=0` 覆盖、非 QSA 家族以及非 fast Qwen4Moe 路线。
 - **实测路线与方法（2026-12-29）：** `Qwen4-35B-A3B-FP8`，4 × T10 16 GiB（GPU 10–13），TP4 × DP1 × PP1，DCP1，FP8 主 KV，4,096-token 分块，单路，内存 Engram，`--mode fast`，运行时镜像 `vllm-2080ti:0.3.8-vllm0.34.0`。220K 配置的草稿为 `Qwen4-35B-A3B-DFlash2`（`dflash2-fp8kv-1x220K-text-image-dcp1.env`），131K 纯文本配置的草稿为 `Qwen4-35B-A3B-DSpine2-b8`（`dspine2-fp8kv-1x131K-text-only.env`）。Prefill gate 使用 chat completions，`enable_thinking=false`、temperature 0、`max_tokens=24`，每个长度 1 次预热 + 2 次实测（目标 4K/32K/130560；实际 prompt token 4,119/32,791/130,583），TTFT 从请求开始到首 token，prefill 吞吐 = prompt token / TTFT。表中数值为两轮实测中位数；off 显式传入两项 `=0`，on 使用默认 `=1`。
 - **Prefill 吞吐与 TTFT：**
 

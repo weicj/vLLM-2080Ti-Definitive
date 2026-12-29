@@ -82,7 +82,7 @@ profiles/qwen38-flash-next/
 ### NVFP4 配置
 
 - 此档位于 Launcher 的 **Experimental profiles** 菜单。表中数据使用全局 Prefix Cache 关闭时的紧凑 KV 分配。在 v0.3.7-post3 上开启 Prefix Cache 后，同样的 3,200 MiB/卡预算报告 642,352 个 KV token，即每路 240,000 token 时启动估算为 2.68 路；FULL decode CUDA Graph 正常启动，第二条请求使用相同系统提示，15,630 个输入 token 中命中 15,360 个。
-- 使用从 v0.3.5-post2 构建的 Docker 镜像复测，基线为 vLLM v0.34.0、CUDA 13.0，启用 SM75 GDN 和分页 QSA 优化。复测时在以 fast 模式启动 Launcher 前导出以下变量，并确保 Docker 进程继承这些变量：
+- 使用从 v0.3.5-post2 构建的 Docker 镜像复测，基线为 vLLM v0.34.0、CUDA 13.0，启用 SM75 GDN 和分页 QSA 优化。在该运行时上复测时，以 fast 模式启动 Launcher 前导出以下变量，并确保 Docker 进程继承这些变量：
 
 ```bash
 export VLLM_QWEN4_SM75_TUNING=1
@@ -91,4 +91,5 @@ export VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1
 export VLLM_SM75_QSA_ATTN_CUDA=1
 ```
 
+- 当前 Launcher 默认值与架构限制：对于 `qwen4`（`Qwen4ExpForConditionalGeneration` / `qwen4_exp`）家族，Launcher 现在即使从未为该家族设置 `QWEN4_SM75_TUNING`，也默认注入 `VLLM_SM75_QSA_ATTN_CUDA=1` 和 `VLLM_SM75_QSA_INDEXER_CUBLAS=1`；对任一 flag 显式设为 `=0`（`--set` 或导出环境变量）可回退 Triton。Qwen3.8-Flash-Next 实际生效的是 QSA attention WMMA 内核；indexer cuBLAS flag 目前是 no-op，因为运行时 `tune_sm75` gate 只接受 `Qwen4MoeForConditionalGeneration`。若要把 indexer cuBLAS 推广到 `Qwen4Exp`，需要单独的运行时/vLLM 源码改动与新实测。本次默认注入改动没有新跑 Qwen3.8-Flash-Next 运行时 A/B。
 - 启动时 GPU KV 池报告 720,000 token，CPU 和 SSD KV 回落关闭。吞吐测试使用 Launcher 重复序列 `1 2 3 4`，输出均通过逐 token 校验。吞吐单位为 tok/s。三路同时发起时，预填充计至最后一路首 token，解码统计共同解码窗口。每个并发档的 4K/128 取三轮中位数，32K/512 测一轮。

@@ -240,7 +240,7 @@ DCP1 配置关闭解码上下文分片；DSpine2 使用 Tencent DSpine2-b8 草�
 
 ### DCP1 与循环配置（4x16G）
 
-- DCP1 配置（FP8 和 NVFP4）在 4 × T10 16 GiB、同一 PCIe switch 下 P2P 和基于 vLLM v0.34.0 的 v0.3.5-post4 运行时上实测。配置启用 DFlash2 n=7、FP8 主 KV、FP16 草稿 KV、Humming、内存 Engram 和 FULL decode CUDA Graph，分块为 4,096 token。fast 模式下 tuned Qwen4 路线（`QWEN4_SM75_TUNING=1`）现在默认开启两项 SM75 QSA prefill 内核；对任一 flag 显式设为 `=0`（`--set` 或导出环境变量）可回退 Triton。详见 [SM75 QSA prefill 默认值与 off/on 实测](../../docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)。
+- DCP1 配置（FP8 和 NVFP4）在 4 × T10 16 GiB、同一 PCIe switch 下 P2P 和基于 vLLM v0.34.0 的 v0.3.5-post4 运行时上实测。配置启用 DFlash2 n=7、FP8 主 KV、FP16 草稿 KV、Humming、内存 Engram 和 FULL decode CUDA Graph，分块为 4,096 token。QSA 模型家族现在默认开启两项 SM75 QSA prefill flag：`MODEL_FAMILY=qwen4` 路线（Qwen4Exp，包括 Qwen3.8-Flash-Next）无需 `QWEN4_SM75_TUNING` 即可收到，`qwen4_moe` tuned 路线（`QWEN4_SM75_TUNING=1`）保持原有默认；对任一 flag 显式设为 `=0`（`--set` 或导出环境变量）可回退 Triton。`Qwen4Exp` 实际生效的是 attention WMMA 内核，indexer cuBLAS 仍被运行时 gate 限制为 `Qwen4Moe`；详见 [SM75 QSA prefill 默认值与 off/on 实测](../../docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)。
 - v0.3.5-post4 实验性循环配置使用 Looped Qwen4 v3，循环三次，开启 FP8 主 KV、FP16 草稿 KV 和 DFlash2 n=7。请在 Launcher 运行时菜单中设置适配器路径。[循环模式用法](../../docs/non-interactive-launch.zh-CN.md#qwen4-循环模式)
 - 两档循环配置均使用同一 PCIe 交换芯片下的四张 T10 和 Humming 专家算子；均通过图像问答和标称并发的纯文本续写。4K/128 取预热后三次中位数，32K/512 取预热后一次。
 
@@ -248,7 +248,7 @@ DCP1 配置关闭解码上下文分片；DSpine2 使用 Tencent DSpine2-b8 草�
 
 先运行 `./build.sh` 构建当前版本镜像，再从仓库根目录启动。相对的 `SPECULATIVE_MODEL` 名称会解析为目标模型目录旁的兄弟目录。TP2 × PP2 的 DFlash2 增量配置需要带 `dflash2-pp2.patch` 的运行时镜像。
 
-fast 模式下 tuned Qwen4 SM75 路线默认开启两项 SM75 QSA prefill 内核；追加 `--set VLLM_SM75_QSA_INDEXER_CUBLAS=0 --set VLLM_SM75_QSA_ATTN_CUDA=0` 可回退到 Triton prefill 路径（见 [默认值与 off/on 实测](../../docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)）。
+QSA 模型默认开启两项 SM75 QSA prefill flag（Qwen4Exp `MODEL_FAMILY=qwen4` 路线和 tuned Qwen4Moe 路线）；追加 `--set VLLM_SM75_QSA_INDEXER_CUBLAS=0 --set VLLM_SM75_QSA_ATTN_CUDA=0` 可回退到 Triton prefill 路径（见 [默认值与 off/on 实测](../../docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)）。
 
 ```bash
 ./launcher.sh --profile qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/mtp3-fp8kv-1x1M-text-image.env \
