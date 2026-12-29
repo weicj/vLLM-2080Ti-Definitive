@@ -308,34 +308,88 @@ class _Workspace:
         self.scales = torch.empty(cap, dtype=torch.float32, device=device)
 
 
-_WORKSPACES: dict[tuple[torch.device, int], _Workspace] = {}
+# Scratch tensors are reused only on the CUDA stream that allocated them: a
+# quantization on stream A must never write into scratch another stream is
+# still reading for its GEMM.  Keys include the device index and current
+# stream.  Non-captured calls may grow a stream's workspace; graph capture
+# always gets private allocations so a captured pointer is never retired.
+_WORKSPACES: dict[tuple[int, int, int], _Workspace] = {}
 _DEFAULT_WORKSPACE_ROWS = 2048
+
+
+def _check_scratch_input(x: torch.Tensor, rows: int, k: int) -> None:
+    """Validate a quantized-activation scratch request before allocation."""
+    if not isinstance(rows, int) or isinstance(rows, bool) or rows < 0:
+        raise ValueError(f"rows must be a non-negative int, got {rows!r}")
+    if not isinstance(k, int) or isinstance(k, bool) or k <= 0 or k % 256 != 0:
+        raise ValueError(
+            f"width must be a positive multiple of 256, got {k!r}"
+        )
+    if x.dtype != torch.float16:
+        raise ValueError(
+            f"Muse W4A8 requires FP16 scratch input, got {x.dtype}"
+        )
+    if x.ndim != 2 or tuple(x.shape) != (rows, k):
+        raise ValueError(
+            f"scratch input shape {tuple(x.shape)} != ({rows}, {k})"
+        )
+    if not x.is_contiguous():
+        raise ValueError("scratch input must be contiguous")
+
+
+def _current_stream_id(device: torch.device) -> int:
+    stream = torch.cuda.current_stream(device)
+    return int(stream.cuda_stream)
+
+
+def workspace_key(x: torch.Tensor, k: int) -> tuple[int, int, int]:
+    """Return the (device index, current stream, width) scratch key."""
+    device = x.device
+    if getattr(device, "type", None) != "cuda":
+        raise ValueError(f"scratch input must be a CUDA tensor, got {device}")
+    if device.index is None:
+        raise ValueError(
+            f"scratch input must have an explicit CUDA ordinal, got {device}"
+        )
+    return (int(device.index), _current_stream_id(device), int(k))
+
+
+def _private_workspace(x: torch.Tensor, rows: int, k: int):
+    mpad = (rows + 63) // 64 * 64
+    codes = torch.empty(mpad * k, dtype=torch.uint8, device=x.device)
+    groups = k // 256
+    sums = torch.empty(
+        groups * ((rows + 7) // 8 * 8),
+        dtype=torch.int32,
+        device=x.device,
+    )
+    scales = torch.empty(rows, dtype=torch.float32, device=x.device)
+    return codes, sums, scales
+
+
+def clear_workspaces() -> None:
+    """Drop cached activation workspaces (useful in tests)."""
+    _WORKSPACES.clear()
 
 
 def get_workspace(x: torch.Tensor, rows: int, k: int):
     """Return reusable scratch tensors.
 
     A shared workspace avoids per-call allocation in decode and keeps CUDA
-    graph replay stable.  If a non-captured call needs more rows than the
-    cached capacity we grow it; during graph capture we fall back to private
-    allocations so a captured pointer is never retired.
+    graph replay stable.  The cache is isolated per CUDA device and current
+    stream, so a quantization on one stream can never overwrite scratch a
+    GEMM on another stream is still reading.  If a non-captured call needs
+    more rows than the stream's cached capacity we grow it; during graph
+    capture we always fall back to private allocations so a captured pointer
+    is never retired by a later eager growth.
     """
-    key = (x.device, int(k))
+    _check_scratch_input(x, rows, k)
+    key = workspace_key(x, k)
+    capturing = bool(torch.cuda.is_current_stream_capturing())
+    if rows == 0 or capturing:
+        return _private_workspace(x, rows, k)
     ws = _WORKSPACES.get(key)
     if ws is None or ws.cap < rows:
-        if ws is not None and torch.cuda.is_current_stream_capturing():
-            mpad = (rows + 63) // 64 * 64
-            codes = torch.empty(
-                mpad * k, dtype=torch.uint8, device=x.device
-            )
-            groups = k // 256
-            sums = torch.empty(
-                groups * ((rows + 7) // 8 * 8),
-                dtype=torch.int32,
-                device=x.device,
-            )
-            scales = torch.empty(rows, dtype=torch.float32, device=x.device)
-            return codes, sums, scales
         cap = max(rows, _DEFAULT_WORKSPACE_ROWS)
         cap = (cap + 63) // 64 * 64
         ws = _Workspace(cap, k, x.device)
