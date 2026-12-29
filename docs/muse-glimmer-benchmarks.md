@@ -59,6 +59,58 @@ Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8, TP4, FP8 target KV, T10s 8, 9
 
 The optimized forced generic W8 path remained 2.7–2.9% slower in prefill and 3.3–3.9% slower in decode than matched Humming; therefore default `auto` leaves W8 on Humming and shipped Muse INT8 profiles keep the existing Humming route. With that final W8-on-Humming default on T10s 6–9, the test image measured 1,317.77 / 151.39 tok/s at 4K/128 and 1,452.18 / 153.06 at 32K/512 (410,974 startup KV tokens), logged no `SM75 generic` W8 dispatch line, and passed the image-card and continuation probes. `VLLM_SM75_WINT8_LINEAR=off` forces upstream Humming on the Humming config, and explicit `--quantization sm75_wint8` forces the generic path for eligible layers. Muse-Glimmer-1.5-30B-INT4 uses the unchanged fractional-Q4 `libw4a8.so` fast path: on T10s 8–9 with `dflash2-int4kv-1x1M-text-image.env`, the test image measured 2,508.28 / 180.03 at 4K/128 and 2,487.50 / 179.86 at 32K/512 versus baseline 2,439.53 / 178.05 and 2,457.83 / 180.47, with identical 1,561,356 startup KV tokens and passing image-card and continuation checks (within run-to-run variation).
 
+### SM75 generic W8A8 per-warp kernel comparison
+
+The generic `vllm_sm75_wint8` W8A8 kernel now has a 4 × 2 warp-tiled CTA path
+(CTA 128 × 128, 64 × 32 per warp, warp-private 16-token shared-memory epilogue)
+used for W8 with `group_size=0` and `m >= 256`. It keeps the existing boundary
+fixes: row-tile and tail-token clamps, zero-operand tail tokens, a single
+epilogue shared-memory stride and size, and a >64 KiB shared-memory guard.
+Eligible W8 per-channel shapes dispatch to the per-warp kernel; the previous
+unreachable direct kernel and its launcher were removed in this change.
+`VLLM_SM75_WINT8_LINEAR=auto` is unchanged: W8 stays on Humming unless
+`VLLM_SM75_WINT8_LINEAR=force` or `--quantization sm75_wint8` is set.
+
+Matched end-to-end runs on 4 × T10 (TP4, T10s 6, 7, 12, 13), one server at a
+time, used Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8, TP4, FP8 target
+KV, DFlash2/7 with FP16 draft KV, decode CUDA Graphs, prefix caching disabled,
+`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`, and the
+Repository Launcher standard method (`/v1/completions` token-ID prompts with
+repeated ` 1 2 3 4`, warm-up plus three 4K/128 runs taking the median, one
+32K/512 run, `GPU_UTIL=0.90`). Every measured request matched its expected
+token IDs. Two ABBA arm orders (generic → new → generic → new) gave the same
+picture:
+
+| Arm | 4K/128 prefill / decode | 32K/512 prefill / decode | Startup KV tokens |
+| --- | ---: | ---: | ---: |
+| Shipped generic W8 (`VLLM_SM75_WINT8_LINEAR=force`) | 1,508.24 / 119.96 and 1,433.76 / 121.14 | 1,431.47 / 124.58 and 1,394.16 / 123.06 | 800,768 |
+| New per-warp W8 (`VLLM_SM75_WINT8_LINEAR=force` + rebuilt `.so`) | 1,662.60 / 125.58 and 1,628.74 / 122.64 | 1,605.36 / 122.31 and 1,506.66 / 122.27 | 800,768 |
+| Humming default (`VLLM_SM75_WINT8_LINEAR=auto`) | 1,547.03 / 128.12 | 1,485.69 / 125.06 | 807,496 |
+
+New vs shipped generic: 4K/128 prefill +10.2% / +13.6%, decode +4.7% / +1.2%;
+32K/512 prefill +12.2% / +8.1%, decode −1.8% / −0.6% (run-to-run variation).
+New vs Humming default: prefill +7.5% (4K) and +8.0% (32K); decode −2.0% (4K)
+and −2.2% (32K). Under load all arms ran at P0 1,590 MHz (median sampled power
+108–115 W).
+
+Quality gate on the same runs (`reasoning_effort=low`, `include_reasoning=true`,
+`muse_glimmer` reasoning/tool parsers, `return_token_ids` and `logprobs`):
+English, Chinese, SQL, JSON, Python, tool-call, long-context and receipt image
+prompts all passed on both generic arms and Humming. The shipped generic arm
+and the new per-warp arm produced identical generated token IDs and identical
+logprobs on every gate prompt and all 4 GSM8K tasks, and three repeats were
+bit-identical for text/reasoning/token IDs/logprobs. Humming scored the same
+4/4 GSM8K and produced semantically correct answers but was not deterministic
+under decode CUDA Graphs (e.g. 3 repeats of one prompt gave 57/52/52 tokens).
+The gate itself uses plain `greedy` sampling at temperature 0.
+
+The per-warp kernel was also checked by `test_sm75_wint8_realpath.py` (288
+unaligned-N/K/offset/bias/tail cases, max difference 0.0 vs the reference
+packing path), `test_sm75_wint8_stress.py` (independent int32 reference, tail
+N, canary, CUDA graph capture; 6 cases, bad=0), `test_sm75_wint8_tail_guard.py`
+(CPU index-safety simulation) and compute-sanitizer memcheck/racecheck/synccheck
+(0 errors / 0 hazards on the forced path).
+
 ### SM75 FlashInfer FP8 verify tile-Q comparison
 
 The default SM75 image applies `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`, adapted from `lepoulet1/VLLM-SM75-lepoulet` commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7` (`07-attn-glimmer.patch`, Apache-2.0; upstream FlashInfer and vLLM notices are preserved). On SM75 the patch changes the FlashInfer FA2 planner through `MuseTileQ`: packed query lengths 65–128 with 128-dim `head_dim`/`head_dim_qk` and 1-byte (FP8/FP4) KV return `cta_tile_q=64` instead of the upstream 128-row tile; every other shape keeps the upstream `FA2DetermineCtaTileQ` result. The Muse-Glimmer DFlash2/7 verification step packs 8 query tokens × GQA group 16 = 128 rows on FP8 KV, so its plan moves from 128 to 64. The Dockerfile also points the FA2 `batch_prefill.cu` and `batch_prefill_paged.cu` includes at a versioned copy of the patched header (`scheduler_muse_tileq_v1.cuh`), so an existing host FlashInfer JIT cache rewrites the generated host source and rebuilds the affected batch-prefill object instead of reusing baseline objects.

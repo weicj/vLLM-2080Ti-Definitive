@@ -59,6 +59,24 @@ Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 8、9
 
 优化后的强制通用 W8 路径的 prefill 仍比匹配 Humming 慢 2.7–2.9%，decode 慢 3.3–3.9%；因此默认 `auto` 让 W8 继续走 Humming，发布的 Muse INT8 档保持现有 Humming 路线。采用最终 W8 走 Humming 的默认策略后，测试镜像在 T10 6–9 上 4K/128 实测 1,317.77 / 151.39 tok/s、32K/512 为 1,452.18 / 153.06（启动 KV 410,974 tokens），日志中无 `SM75 generic` W8 分发记录，图像卡片与续写检查均通过。`VLLM_SM75_WINT8_LINEAR=off` 会让 Humming 配置强制走上游 Humming 路径，显式 `--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
 
+### SM75 通用 W8A8 per-warp 内核对比
+
+通用 `vllm_sm75_wint8` W8A8 内核新增 4 × 2 warp 分块 CTA 路径（CTA 128 × 128，每 warp 64 × 32，warp 私有 16-token 共享内存 epilogue），用于 `group_size=0` 且 `m >= 256` 的 W8。它保留已有的边界修复：row-tile 与尾 token clamp、尾 token 零操作数、统一的 epilogue 共享内存 stride 与大小，以及 >64 KiB 共享内存守卫。符合条件的 W8 per-channel 形状全部派发到 per-warp 内核；原先不可达的 direct 内核及其 launcher 已在本改动中移除。`VLLM_SM75_WINT8_LINEAR=auto` 默认策略不变：W8 仍走 Humming，只有设置 `VLLM_SM75_WINT8_LINEAR=force` 或 `--quantization sm75_wint8` 时才走通用路径。
+
+匹配的端到端测试在 4 × T10（TP4，T10 6、7、12、13）上逐个启动服务完成，使用 Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8、TP4、FP8 目标 KV、DFlash2/7 与 FP16 草稿 KV、解码 CUDA Graph、关闭前缀缓存、`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`，以及仓库 Launcher 标准口径（`/v1/completions` token-ID 提示词、重复 ` 1 2 3 4`、预热加三次 4K/128 取中位数、一次 32K/512、`GPU_UTIL=0.90`）。每个实测请求的 token ID 均与预期一致。两轮 ABBA 交替（generic → new → generic → new）结论一致：
+
+| 路径 | 4K/128 prefill / decode | 32K/512 prefill / decode | 启动 KV tokens |
+| --- | ---: | ---: | ---: |
+| 0.3.8 发布通用 W8（`VLLM_SM75_WINT8_LINEAR=force`） | 1,508.24 / 119.96 与 1,433.76 / 121.14 | 1,431.47 / 124.58 与 1,394.16 / 123.06 | 800,768 |
+| 新 per-warp W8（`VLLM_SM75_WINT8_LINEAR=force` + 重编译 `.so`） | 1,662.60 / 125.58 与 1,628.74 / 122.64 | 1,605.36 / 122.31 与 1,506.66 / 122.27 | 800,768 |
+| Humming 默认（`VLLM_SM75_WINT8_LINEAR=auto`） | 1,547.03 / 128.12 | 1,485.69 / 125.06 | 807,496 |
+
+新内核相对发布通用版：4K/128 prefill +10.2% / +13.6%，decode +4.7% / +1.2%；32K/512 prefill +12.2% / +8.1%，decode −1.8% / −0.6%（运行波动范围内）。相对 Humming 默认：prefill +7.5%（4K）与 +8.0%（32K）；decode −2.0%（4K）与 −2.2%（32K）。负载下各路径均在 P0 1,590 MHz 运行（采样功率中位数 108–115 W）。
+
+质量门禁与吞吐同轮运行（`reasoning_effort=low`、`include_reasoning=true`、`muse_glimmer` reasoning/tool parser、`return_token_ids` 与 `logprobs`）：英文、中文、SQL、JSON、Python、工具调用、长上下文与收据图片提示在两条通用路径和 Humming 上均通过。发布通用路径与新 per-warp 路径在所有门禁提示及 4 题 GSM8K 上的生成 token ID 和 logprobs 完全一致，三次重复的 text/reasoning/token ID/logprobs 也逐位一致。Humming 在 4 题 GSM8K 上同样得分 4/4 且语义正确，但在解码 CUDA Graph 下并非确定性（例如同一提示三次重复长度为 57/52/52 tokens）。门禁本身在温度 0 下使用普通 `greedy` 采样。
+
+per-warp 内核还通过了 `test_sm75_wint8_realpath.py`（288 个未对齐 N/K/offset/bias/尾行用例，与参考打包路径最大差 0.0）、`test_sm75_wint8_stress.py`（独立 int32 参考、尾 N、canary、CUDA Graph 捕获；6 例，bad=0）、`test_sm75_wint8_tail_guard.py`（CPU 索引安全模拟）以及 compute-sanitizer 的 memcheck/racecheck/synccheck（强制路径 0 errors / 0 hazards）。
+
 ### SM75 FlashInfer FP8 verify tile-Q 对比
 
 默认 SM75 镜像应用 `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`，改编自 `lepoulet1/VLLM-SM75-lepoulet` 提交 `7851c990bcb4c087ba85b056b4084b5dc32e12e7`（`07-attn-glimmer.patch`，Apache-2.0；保留上游 FlashInfer 和 vLLM 声明）。在 SM75 上补丁通过 `MuseTileQ` 修改 FlashInfer FA2 planner：当打包 query 长度为 65–128、`head_dim`/`head_dim_qk` 为 128 且 KV 为 1 字节（FP8/FP4）时返回 `cta_tile_q=64`（上游为 128 行 tile）；其他形状保持上游 `FA2DetermineCtaTileQ` 结果。Muse-Glimmer DFlash2/7 校验步骤在 FP8 KV 上打包 8 query token × GQA 分组 16 = 128 行，因此 plan 从 128 变为 64。Dockerfile 还将 FA2 `batch_prefill.cu` 和 `batch_prefill_paged.cu` 的 include 指向打过补丁头文件的版本化副本（`scheduler_muse_tileq_v1.cuh`），使已有主机 FlashInfer JIT 缓存会重写生成的 host 源码并重编受影响的 batch-prefill 对象，而不会复用基线对象。
