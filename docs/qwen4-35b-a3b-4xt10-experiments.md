@@ -33,6 +33,7 @@ Language: English | [简体中文](qwen4-35b-a3b-4xt10-experiments.zh-CN.md)
 ## SM75 QSA prefill defaults and off/on evidence
 
 - The launcher now injects `VLLM_SM75_QSA_INDEXER_CUBLAS=1` and `VLLM_SM75_QSA_ATTN_CUDA=1` for every Qwen4 SM75-tuned route, meaning `MODEL_FAMILY=qwen4_moe` routes where the launcher sets `QWEN4_SM75_TUNING=1` (fast-mode tuned TP4 FP8/NVFP4 DCP1/DCP2 and DSpine2 routes, plus the tuned TP2 and TP2 × PP2 routes). Previously the flags were injected only for tuned TP2 routes or FP8 T10 DCP2 static-KV profiles, so tuned TP4 DCP1/DSpine2 routes fell back to the Triton FP32 FMA prefill kernels.
+- **DCP2 scope:** DCP2 routes (for example TP4 FP8 `1x850K`/`2x360K`/`3x200K` and NVFP4 `4x262K` static-KV profiles) already received both flags before this change; the launcher schema tests cover FP8 DCP2 `1x850K` and NVFP4 DCP2 injection. Their default behavior is unchanged by this PR. The new off/on measurements below cover FP8 DCP1 220K + DFlash2 and FP8 DCP1 131K + DSpine2 only. DCP2 long-context needle/output-check/quality-suite stability (including 3 × 200K concurrency) was not re-run in this round; DCP2 has earlier route throughput evidence and the new tests cover injection only, so do not treat DCP2 as having a fresh no-divergence A/B result from this work. A DCP2 stability rerun is pending a 4 × T10 window.
 - Explicit user settings are preserved. To fall back to the Triton prefill kernels for a run, disable both flags, either with exported environment variables or with `--set`:
 
 ```bash
