@@ -240,13 +240,15 @@ DCP1 disables decode context sharding; DSpine2 uses Tencent's DSpine2-b8 draft a
 
 ### DCP1 and Loop profiles (4x16G)
 
-- DCP1 profiles (FP8 and NVFP4) were tested on 4 × T10 16 GiB, PCIe P2P under one switch, and the v0.3.5-post4 runtime based on official vLLM v0.34.0. They use DFlash2 n=7, FP8 target KV, FP16 draft KV, Humming, RAM Engram and FULL decode CUDA Graph, with 4,096-token chunks.
+- DCP1 profiles (FP8 and NVFP4) were tested on 4 × T10 16 GiB, PCIe P2P under one switch, and the v0.3.5-post4 runtime based on official vLLM v0.34.0. They use DFlash2 n=7, FP8 target KV, FP16 draft KV, Humming, RAM Engram and FULL decode CUDA Graph, with 4,096-token chunks. In fast mode, tuned Qwen4 routes (`QWEN4_SM75_TUNING=1`) now default both SM75 QSA prefill kernels to on; explicit `=0` for either flag (`--set` or exported env) restores the Triton fallback. See [SM75 QSA prefill defaults and off/on evidence](../../docs/qwen4-35b-a3b-4xt10-experiments.md#sm75-qsa-prefill-defaults-and-offon-evidence).
 - The v0.3.5-post4 experimental Loop profiles use Looped Qwen4 v3 with three passes, FP8 target KV, FP16 draft KV and DFlash2 n=7. Set the adapter path in the Launcher runtime menu. [Looped Qwen4 setup](../../docs/non-interactive-launch.md#looped-qwen4)
 - Both Loop profiles used four T10s under one PCIe switch and Humming expert kernels; both passed image QA and synthetic text continuation at their listed concurrency. The 4K/128 column reports the median of three warmed runs; 32K/512 reports one warmed run.
 
 ## Launch
 
 Run `./build.sh` first, then launch from the repository root. Relative `SPECULATIVE_MODEL` names resolve as sibling directories next to the target model directory. TP2 × PP2 DFlash2 incremental profiles require the `dflash2-pp2.patch` runtime image.
+
+On fast-mode tuned Qwen4 SM75 routes, both SM75 QSA prefill kernels default to on; append `--set VLLM_SM75_QSA_INDEXER_CUBLAS=0 --set VLLM_SM75_QSA_ATTN_CUDA=0` to fall back to the Triton prefill path (see [defaults and off/on evidence](../../docs/qwen4-35b-a3b-4xt10-experiments.md#sm75-qsa-prefill-defaults-and-offon-evidence)).
 
 ```bash
 ./launcher.sh --profile qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/mtp3-fp8kv-1x1M-text-image.env \

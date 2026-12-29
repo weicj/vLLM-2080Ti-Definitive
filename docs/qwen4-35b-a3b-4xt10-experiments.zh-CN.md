@@ -28,4 +28,34 @@
 
 ## DCP1 QSA 优化实验
 
-- 在单独的四卡 FP8 DCP1 实验中，单路窗口设为 245,760。关闭和开启两项 QSA 优化时，32K/512 prefill 各测一次，分别为 2,848 和 5,322 tok/s。220K 配置默认关闭这两项优化。 [#279](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279)
+- 早期在单独的四卡 FP8 DCP1 实验中，单路窗口设为 245,760。关闭和开启两项 QSA 优化时，32K/512 prefill 各测一次，分别为 2,848 和 5,322 tok/s。当时 220K 配置默认关闭这两项优化；该默认值已随下文的默认注入改变。 [#279](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279)
+
+## SM75 QSA prefill 默认值与 off/on 实测
+
+- Launcher 现在会为所有 Qwen4 SM75 tuned 路线注入 `VLLM_SM75_QSA_INDEXER_CUBLAS=1` 和 `VLLM_SM75_QSA_ATTN_CUDA=1`，即 `MODEL_FAMILY=qwen4_moe` 且 launcher 设置 `QWEN4_SM75_TUNING=1` 的路线（fast 模式下 tuned 的 TP4 FP8/NVFP4 DCP1/DCP2、DSpine2，以及 tuned 的 TP2、TP2 × PP2 路线）。此前这两项 flag 只在 tuned TP2 路线或 FP8 T10 DCP2 静态 KV 配置中注入，导致 tuned TP4 DCP1/DSpine2 路线回退到 Triton FP32 FMA prefill 内核。
+- 用户显式设置会被保留。如需单次回退到 Triton prefill 内核，可通过导出环境变量或 `--set` 同时关闭两项：
+
+```bash
+./launcher.sh --profile qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x220K-text-image-dcp1.env \
+  --model-dir /path/to/Qwen4-35B-A3B-FP8 \
+  --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
+  --gpu-devices 10,11,12,13 --tp-size 4 --mode fast \
+  --set VLLM_SM75_QSA_INDEXER_CUBLAS=0 --set VLLM_SM75_QSA_ATTN_CUDA=0
+```
+
+  非 tuned 路线不会收到默认注入，保持原有行为。`tests/standalone_tests/launcher_profile_schema.sh` 的 schema 测试覆盖 FP8/NVFP4 DCP1/DCP2、DSpine2、显式 `=0` 覆盖以及非 fast 路线。
+- **实测路线与方法（2026-12-29）：** `Qwen4-35B-A3B-FP8`，4 × T10 16 GiB（GPU 10–13），TP4 × DP1 × PP1，DCP1，FP8 主 KV，4,096-token 分块，单路，内存 Engram，`--mode fast`，运行时镜像 `vllm-2080ti:0.3.8-vllm0.34.0`。220K 配置的草稿为 `Qwen4-35B-A3B-DFlash2`（`dflash2-fp8kv-1x220K-text-image-dcp1.env`），131K 纯文本配置的草稿为 `Qwen4-35B-A3B-DSpine2-b8`（`dspine2-fp8kv-1x131K-text-only.env`）。Prefill gate 使用 chat completions，`enable_thinking=false`、temperature 0、`max_tokens=24`，每个长度 1 次预热 + 2 次实测（目标 4K/32K/130560；实际 prompt token 4,119/32,791/130,583），TTFT 从请求开始到首 token，prefill 吞吐 = prompt token / TTFT。表中数值为两轮实测中位数；off 显式传入两项 `=0`，on 使用默认 `=1`。
+- **Prefill 吞吐与 TTFT：**
+
+| 路线 | 长度 | OFF tok/s | ON tok/s | 变化 | OFF TTFT | ON TTFT |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FP8 DCP1 220K + DFlash2 | 4K | 3,327.6* | 5,238.0 | +57.4% | 2.003 s* | 0.795 s |
+| FP8 DCP1 220K + DFlash2 | 32K | 3,093.9 | 4,827.0 | +56.0% | 10.626 s | 6.794 s |
+| FP8 DCP1 220K + DFlash2 | 130K | 2,825.9 | 4,547.7 | +60.9% | 46.237 s | 28.716 s |
+| FP8 DSpine2 131K + DSpine2-b8 | 4K | 4,601.4 | 4,814.6 | +4.6% | 0.899 s | 0.858 s |
+| FP8 DSpine2 131K + DSpine2-b8 | 32K | 3,101.1 | 4,866.4 | +56.9% | 10.605 s | 6.738 s |
+| FP8 DSpine2 131K + DSpine2-b8 | 130K | 2,848.0 | 4,681.1 | +64.4% | 45.851 s | 27.896 s |
+
+  `*` FP8 4K off 有一次冷启动/竞争异常（1,270.5 tok/s，TTFT 3.242 s），另一轮为 5,384.6 tok/s；on 两轮为 4,677.3 和 5,798.7 tok/s。更早一次重启前的 4K off/on 对比为 5,290.7 → 5,640.9 tok/s。重启后的 FP8 ON 中位数和 130K OFF 中位数与重启前数值相差约 1–2%；32K OFF 中位数低 4.9%，原因是两轮中有一轮较慢。采样期间宿主机存在其他 CPU 负载，GPU 0/1/4/5 上有无关服务；实测快照中 GPU 6–9 为空闲，因此 4K 数值与较小百分比差异仅作参考。
+- **质量与限制：** 使用固定中点 needle prompt（`LONGCTX7`）时，两条路线在 4K/32K/130K 的 off/on 都返回逐 token 相同的 `LONGCTX7`（两侧固定 prompt 检查均为 3/3 通过）。32K 质量套件（7 类任务 × 2 次贪心运行，`max_tokens=64`）中，开放续写、事实问答、中文问答、needle 和指令格式在 off/on 间完全一致（FP8 开放续写 64/64 token；DSpine2 64/64）。其余差异为格式或近似并列，而非事实/needle 错误：代码生成仅在 docstring 空行空白不同（FP8 第 33/64 token，DSpine2 第 2 轮第 31 token）；`tool_json` 返回等价的 JSON，仅空白/代码围栏不同（DSpine2 on 用 `json` 围栏包裹；首 token top-2 logprob 为三反引号围栏 token −0.751 对 `{"` −0.876，off 为 `{"` −0.118 对 `{` −2.493）；另一条独立的 32K 开放式续写 prompt 出现近似并列翻转（FP8 首 token 都是 `#`，随后为 `# Reversing a List...` 对 `# Python Function: reverse_list...`；DSpine2 off 以 Python 代码围栏开头，on 以 `# Reversing a List...` 开头；两种回答语义等价）。FP8 prefill gate 的 needle 检查为 on 6/6、off 5/6（工具中一次 130K nonce 未命中；固定 prompt 检查为 3/3，质量套件 needle 为 2/2），DSpine2 两侧均为 6/6。贪心采样在重复运行间并非逐 bit 确定，这些内核可能暴露近似并列的格式翻转；不要将开放式输出逐 token 相同作为回归判据。
+- **证据：** 宿主机持久路径 `/home/max/results/vllm-longctx-20261229/`（`summary.md`、原始 `*-chat-prefill.json`、`*-quality*.json`、对比 JSON、启动日志、`system-during-*.txt`）；本地副本 `/tmp/vllm-longctx-evidence/20261229-persistent/`。PR [#371](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/371)。

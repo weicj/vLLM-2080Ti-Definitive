@@ -28,4 +28,34 @@ Language: English | [简体中文](qwen4-35b-a3b-4xt10-experiments.zh-CN.md)
 
 ## DCP1 QSA optimization experiment
 
-- A separate four-GPU FP8 DCP1 experiment used a single 245,760-token window. One 32K/512 run per setting measured 2,848 tok/s prefill with both QSA optimizations disabled and 5,322 tok/s with both enabled; the 220K profile defaults to both off. [#279](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279)
+- An early four-GPU FP8 DCP1 experiment used a single 245,760-token window. One 32K/512 run per setting measured 2,848 tok/s prefill with both QSA optimizations disabled and 5,322 tok/s with both enabled. At that time the 220K profile defaulted to both optimizations off; this changed with the default injection described below. [#279](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/279)
+
+## SM75 QSA prefill defaults and off/on evidence
+
+- The launcher now injects `VLLM_SM75_QSA_INDEXER_CUBLAS=1` and `VLLM_SM75_QSA_ATTN_CUDA=1` for every Qwen4 SM75-tuned route, meaning `MODEL_FAMILY=qwen4_moe` routes where the launcher sets `QWEN4_SM75_TUNING=1` (fast-mode tuned TP4 FP8/NVFP4 DCP1/DCP2 and DSpine2 routes, plus the tuned TP2 and TP2 × PP2 routes). Previously the flags were injected only for tuned TP2 routes or FP8 T10 DCP2 static-KV profiles, so tuned TP4 DCP1/DSpine2 routes fell back to the Triton FP32 FMA prefill kernels.
+- Explicit user settings are preserved. To fall back to the Triton prefill kernels for a run, disable both flags, either with exported environment variables or with `--set`:
+
+```bash
+./launcher.sh --profile qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x220K-text-image-dcp1.env \
+  --model-dir /path/to/Qwen4-35B-A3B-FP8 \
+  --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
+  --gpu-devices 10,11,12,13 --tp-size 4 --mode fast \
+  --set VLLM_SM75_QSA_INDEXER_CUBLAS=0 --set VLLM_SM75_QSA_ATTN_CUDA=0
+```
+
+  Non-tuned routes do not receive the default injection and keep their existing behavior. Launcher schema tests in `tests/standalone_tests/launcher_profile_schema.sh` cover FP8/NVFP4 DCP1/DCP2, DSpine2, explicit `=0` overrides, and non-fast routes.
+- **Measured route and method (2026-12-29):** `Qwen4-35B-A3B-FP8` on 4 × T10 16 GiB (GPU 10–13), TP4 × DP1 × PP1, DCP1, FP8 target KV, 4,096-token chunks, single sequence, RAM Engram, `--mode fast`, runtime image `vllm-2080ti:0.3.8-vllm0.34.0`. Drafts were `Qwen4-35B-A3B-DFlash2` for the 220K profile (`dflash2-fp8kv-1x220K-text-image-dcp1.env`) and `Qwen4-35B-A3B-DSpine2-b8` for the 131K text-only profile (`dspine2-fp8kv-1x131K-text-only.env`). The prefill gate used chat completions with `enable_thinking=false`, temperature 0, `max_tokens=24`, one warm-up and two measured runs per length (4K/32K/130560 target tokens; 4,119/32,791/130,583 actual prompt tokens), TTFT from request start to first token, and prefill throughput = prompt tokens / TTFT. Values are medians of the two measured runs; off runs passed explicit `=0` for both flags, and on runs used the default `=1`.
+- **Prefill throughput and TTFT:**
+
+| Route | Length | OFF tok/s | ON tok/s | Change | OFF TTFT | ON TTFT |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FP8 DCP1 220K + DFlash2 | 4K | 3,327.6* | 5,238.0 | +57.4% | 2.003 s* | 0.795 s |
+| FP8 DCP1 220K + DFlash2 | 32K | 3,093.9 | 4,827.0 | +56.0% | 10.626 s | 6.794 s |
+| FP8 DCP1 220K + DFlash2 | 130K | 2,825.9 | 4,547.7 | +60.9% | 46.237 s | 28.716 s |
+| FP8 DSpine2 131K + DSpine2-b8 | 4K | 4,601.4 | 4,814.6 | +4.6% | 0.899 s | 0.858 s |
+| FP8 DSpine2 131K + DSpine2-b8 | 32K | 3,101.1 | 4,866.4 | +56.9% | 10.605 s | 6.738 s |
+| FP8 DSpine2 131K + DSpine2-b8 | 130K | 2,848.0 | 4,681.1 | +64.4% | 45.851 s | 27.896 s |
+
+  `*` FP8 4K off had one cold/contended run at 1,270.5 tok/s (3.242 s TTFT) and one at 5,384.6 tok/s; on measured 4,677.3 and 5,798.7 tok/s. The earlier pre-reboot 4K off/on comparison was 5,290.7 → 5,640.9 tok/s. Re-run FP8 ON medians and 130K OFF median matched the pre-reboot values within about 1–2%; the 32K OFF median was 4.9% lower because one of its two runs was slower. The host had concurrent CPU load and unrelated services on GPUs 0/1/4/5 during samples; GPUs 6–9 were idle in the measurement snapshots, so treat the 4K numbers and small percentage differences as indicative.
+- **Quality and limitations:** With a fixed midpoint needle prompt (`LONGCTX7`), both routes returned token-identical `LONGCTX7` at 4K/32K/130K between off and on (3/3 fixed-prompt checks passed on each side). The 32K quality suite (7 task categories × 2 greedy runs, `max_tokens=64`) matched exactly off vs on for open continuation, factual QA, Chinese QA, needle, and instruction format (FP8 open continuation 64/64 tokens; DSpine2 64/64). Remaining differences were formatting or near-ties, not factual/needle errors: code generation diverged only in docstring blank-line whitespace (FP8 token 33/64, DSpine2 token 31 on run 2); `tool_json` returned equivalent JSON with different whitespace/fencing (DSpine2 on wrapped it in a `json` fence; first-token top-2 logprobs were a triple-backtick fence at −0.751 vs `{"` at −0.876, while off was `{"` at −0.118 vs `{` at −2.493); and a separate 32K open-ended continuation prompt flipped a near-tie (FP8 shared `#` then `# Reversing a List...` vs `# Python Function: reverse_list...`; DSpine2 off opened with a Python code fence, on with `# Reversing a List...`; both answers were semantically equivalent). The FP8 prefill-gate needle check was 6/6 on and 5/6 off (one 130K nonce miss in the tool; fixed-prompt checks were 3/3 plus 2/2 quality-suite needle checks), and 6/6 on both sides for DSpine2. Greedy sampling is not bitwise deterministic across repeated runs, and these kernels can expose near-tie formatting flips; do not rely on token-identical open-ended output as a regression criterion.
+- **Evidence:** Persistent host path `/home/max/results/vllm-longctx-20261229/` (`summary.md`, raw `*-chat-prefill.json`, `*-quality*.json`, compare JSON, launch logs, `system-during-*.txt`); local copy `/tmp/vllm-longctx-evidence/20261229-persistent/`. PR [#371](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/371).
