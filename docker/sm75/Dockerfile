@@ -157,7 +157,10 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
         /qwen4-runtime/qsa_direct_dcp_fp32.py "$site/vllm/models/qwen4_exp/nvidia/"; \
     install -m 0644 /qwen4-runtime/qsa_sm75_paged.py /qwen4-runtime/qsa_nvfp4.py \
         "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
+    install -m 0644 /qwen4-runtime/qsa_indexer_det_topk.py \
+        "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-runtime/build-sm75.py "$site"; \
+    test -f "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_det_topk.so"; \
     python3 -m compileall -q "$site/vllm/models/qwen4_exp/common" \
         "$site/vllm/models/qwen4_exp/nvidia" \
         "$site/vllm/model_executor/layers/sm75_fused_fragments.py" \
