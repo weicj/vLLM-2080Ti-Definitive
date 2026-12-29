@@ -225,7 +225,7 @@ DCP1 配置关闭解码上下文分片；DSpine2 使用 Tencent DSpine2-b8 草�
 ### 4x16G FP8 配置
 
 - TP2 × PP2 配置使用显存利用率 0.94、MTP n=3 或 DFlash2 n=7、均衡的 21/19 或 22/18 解码层划分、50,176 像素图像处理，以及 fast 模式 SM75 tuned QSA/GDN/PCIe 内核（不启用 HC sequence parallelism）。单、双路 MTP 使用 4,096-token 分块；4 × 280K MTP 使用 1,024-token 分块，使四卡峰值差保持在 3% 以内并容纳四路并发；两档增量 DFlash2 使用 2,048-token 分块，并需要 `docker/sm75/patches/qwen4/dflash2-pp2.patch`。实测使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`。
-- TP4 配置使用 DCP2、DFlash2 n=7、静态 FP8 KV、显存利用率 0.96、4,096-token 分块、FP16 草稿 KV、内存 Engram 和 FULL decode CUDA Graph。实测使用 v0.3.5-post4。双路及三路配置允许单条请求使用整批预填充预算。TP4 DCP2 配置在默认注入改动之前就已接收两项 SM75 QSA prefill flag，默认行为不变。2026-12-29 的 off/on 复测只覆盖 DCP1/DSpine2，DCP2 长文稳定性 A/B 仍待补测。
+- TP4 配置使用 DCP2、DFlash2 n=7、静态 FP8 KV、显存利用率 0.96、4,096-token 分块、FP16 草稿 KV、内存 Engram 和 FULL decode CUDA Graph。实测使用 v0.3.5-post4。双路及三路配置允许单条请求使用整批预填充预算。这些 FP8 DCP2 配置在默认注入改动之前就已接收两项 SM75 QSA prefill flag，默认行为不变。2026-12-29 的 off/on 复测只覆盖 DCP1/DSpine2，DCP2 长文稳定性 A/B 仍待补测。
 - 五档 TP2 × PP2 与三档 TP4 配置均通过启动 smoke、图像问答、预热及合成续写。启动 FP8 KV 池覆盖 1.12M–1.30M tokens；4 × 280K DFlash2 尝试因 KV 准入不足（1,006,250 < 1,120,000）未发布。启动与峰值差为四张卡之间的极差，均保持在 3% 以内；长 prompt 的多 chunk 可在排队 chunk 之间重叠 PP0 与 PP1 工作，而单个 4K chunk 没有跨阶段 overlap。
 - 850K 单路配置在预热后测了一轮 102,400 输入、512 输出，达到 5,787.38 / 338.05 tok/s，并在 v0.3.5 上通过了 849,872 输入 / 128 输出的满窗口测试。
 
@@ -234,7 +234,7 @@ DCP1 配置关闭解码上下文分片；DSpine2 使用 Tencent DSpine2-b8 草�
 ### 4x16G NVFP4 配置
 
 - TP2 × PP2 配置采用 22/18 解码层划分，3 × 1M 与 4 × 800K 使用显存利用率 0.94，8 × 400K 使用 0.95，分块为 4,096 token，启用 tuned SM75 内核和 50,176 像素图像处理；实测使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`。NVFP4 权重搭配 NVFP4 KV，草稿使用同级 FP8 检查点的 MTP 权重。
-- TP4 配置使用 DCP2、DFlash2 n=7、FP8 KV、FP16 草稿 KV；1 × 1M 与 2 × 524K 使用显存利用率 0.95，4 × 262K 使用静态 KV 与 0.96；实测使用 v0.3.5-post4。双路配置允许单条请求使用整批预填充预算；四路配置在并发时每路限制为 1,024 token 预填充上限。
+- TP4 配置使用 DCP2、DFlash2 n=7、FP8 KV、FP16 草稿 KV；1 × 1M 与 2 × 524K 使用显存利用率 0.95，4 × 262K 使用静态 KV 与 0.96；实测使用 v0.3.5-post4。双路配置允许单条请求使用整批预填充预算；四路配置在并发时每路限制为 1,024 token 预填充上限。NVFP4 TP4 DCP2 配置（`4x262K`）不在旧的 FP8-only 注入条件内，现在会收到默认 SM75 QSA prefill flag；DCP2 长文稳定性 A/B 仍待补测。
 - 三档 TP2 × PP2 配置均通过启动 smoke、图像问答、预热及合成续写。启动 NVFP4 KV 池容量为 3.21M–3.49M tokens，可覆盖 3 × 1M、4 × 800K 与 8 × 400K，其中 1M 上下文最多可容纳三路；8 × 400K 使用 0.95，因为 0.94 下八路与 CUDA Graph 开销会使 KV 池低于 8 × 400K。四卡启动与峰值差保持在 3% 以内。NVFP4 权重 + NVFP4 KV 的 DFlash2 候选未发布：3 × 1M 因 KV 准入不足（2,868,163 < 3,145,728）失败，2 × 1M 因 DFlash2 草稿 KV 与目标 embedding 副本位于 PP1，启动差 5.35%、峰值差 5.75%。
 - 三档 TP4 配置均通过标称并发的图像问答与合成续写。
 

@@ -33,7 +33,7 @@
 ## SM75 QSA prefill 默认值与 off/on 实测
 
 - Launcher 现在会为所有 Qwen4 SM75 tuned 路线注入 `VLLM_SM75_QSA_INDEXER_CUBLAS=1` 和 `VLLM_SM75_QSA_ATTN_CUDA=1`，即 `MODEL_FAMILY=qwen4_moe` 且 launcher 设置 `QWEN4_SM75_TUNING=1` 的路线（fast 模式下 tuned 的 TP4 FP8/NVFP4 DCP1/DCP2、DSpine2，以及 tuned 的 TP2、TP2 × PP2 路线）。此前这两项 flag 只在 tuned TP2 路线或 FP8 T10 DCP2 静态 KV 配置中注入，导致 tuned TP4 DCP1/DSpine2 路线回退到 Triton FP32 FMA prefill 内核。
-- **DCP2 范围说明：** DCP2 路线（例如 TP4 FP8 `1x850K`/`2x360K`/`3x200K` 与 NVFP4 `4x262K` 静态 KV 配置）在本改动之前就已接收这两项 flag；launcher schema 测试覆盖 FP8 DCP2 `1x850K` 与 NVFP4 DCP2 的注入。本 PR 不改变它们的默认行为。下文的 off/on 实测只覆盖 FP8 DCP1 220K + DFlash2 和 FP8 DCP1 131K + DSpine2。本轮未重跑 DCP2 的长文 needle/output_check/质量套件稳定性（含 3 × 200K 并发）；DCP2 只有既有路线吞吐证据与注入测试，因此不要把本次工作当作 DCP2 已重新实测且无分叉的结论。DCP2 稳定性补测等待 4 × T10 窗口。
+- **DCP2 范围说明：** FP8 DCP2 静态 KV 路线（TP4 `1x850K`/`2x360K`/`3x200K`）在本改动之前就已通过 `QUANTIZATION=fp8 && is_qwen4_t10_dcp2_static_kv_profile` 接收这两项 flag，默认行为不变。NVFP4 TP4 DCP2 配置（`4x262K`）不在该 FP8-only 条件内，现在和其他 `QWEN4_SM75_TUNING=1` 路线一样收到默认注入；launcher schema 测试覆盖 FP8 DCP2 `1x850K` 与 NVFP4 DCP2 的注入。下文的 off/on 实测只覆盖 FP8 DCP1 220K + DFlash2 和 FP8 DCP1 131K + DSpine2。本轮未对任何 DCP2 路线（FP8 或 NVFP4）重跑长文 needle/output_check/质量套件稳定性或 3 × 200K 并发；DCP2 只有既有路线证据与注入测试，因此不要把本次工作当作 DCP2 已重新实测且无分叉的结论。DCP2 稳定性补测等待 4 × T10 窗口。
 - 用户显式设置会被保留。如需单次回退到 Triton prefill 内核，可通过导出环境变量或 `--set` 同时关闭两项：
 
 ```bash
