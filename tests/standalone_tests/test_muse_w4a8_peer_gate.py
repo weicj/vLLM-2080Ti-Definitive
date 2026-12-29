@@ -271,6 +271,11 @@ def _clean_peer_env():
 
 
 def check_peer_launcher_disable_gate(w4a8) -> None:
+    # Static contract of the gated peer pipeline (see w4a8.cu for the
+    # gemm_pipeline_copy C entry and the per-slot peer_recv/copy_stream
+    # buffers).  This test only checks the Python entry gate.
+    assert hasattr(w4a8, "PeerAllReduce")
+    assert hasattr(w4a8.PeerAllReduce, "run_fused")
     with _clean_peer_env():
         for name in (
             "VLLM_DISABLE_CUSTOM_ALL_REDUCE",

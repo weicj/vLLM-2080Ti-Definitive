@@ -435,9 +435,6 @@ class _Workspace:
         self.kpad = int(kpad)
         self.groups = int(groups)
         self.device = device
-
-    def __init__(self, cap: int, kpad: int, groups: int, device: torch.device):
-        self.cap = cap
         mpad = (cap + 63) // 64 * 64
         sum_stride = (cap + 7) // 8 * 8
         self.codes = torch.empty(mpad * kpad, dtype=torch.uint8, device=device)

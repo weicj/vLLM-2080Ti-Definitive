@@ -27,7 +27,7 @@ TESTS = ROOT / "tests" / "standalone_tests"
 CPU_TESTS = (
     "test_muse_fractional_q4_cache.py",
     "test_muse_w4a8_scratch.py",
-    "test_muse_dp_peer.py",
+    "test_muse_w4a8_peer_gate.py",
 )
 
 GPU_TESTS = (
@@ -80,7 +80,7 @@ GAPS = (
         "id": "W4A8-G3",
         "title": "TP2 peer kernel numerics (fused/non-fused, copy stream)",
         "cpu_evidence": [
-            r"test_muse_dp_peer\.py",
+            r"test_muse_w4a8_peer_gate\.py",
             r"_PEER_SLOTS|run_fused|fused_supported",
             r"peer_recv|copy_stream|gemm_pipeline_copy",
         ],
