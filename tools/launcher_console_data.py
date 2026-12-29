@@ -34,8 +34,13 @@ from typing import Any, Iterable, Sequence
 
 try:  # pragma: no cover - import style depends on how the module is loaded
     from .launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
+    from . import launcher_presets as presets
 except ImportError:  # pragma: no cover
     from launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
+    import launcher_presets as presets
+
+PresetStore = presets.PresetStore
+PresetError = presets.PresetError
 
 
 # ---------------------------------------------------------------------------
@@ -999,6 +1004,27 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "instances_ram_disk": "Disk KV CPU staging",
         "instances_start_failed": "Instance could not start",
         "instances_need_model": "Select a model before creating another instance",
+        "presets_save": "Save preset",
+        "presets_load": "Load preset",
+        "presets_import": "Import preset",
+        "presets_save_title": "Save instance preset",
+        "presets_name_label": "Preset name",
+        "presets_overwrite_title": "Preset exists",
+        "presets_overwrite_body": "Overwrite preset “{name}”?",
+        "presets_saved": "Preset saved: {name}",
+        "presets_load_title": "Load instance preset",
+        "presets_load_subtitle": "Choose a saved configuration to apply to the active instance",
+        "presets_loaded": "Preset loaded: {name}",
+        "presets_load_restart": "Restart the service to use the loaded preset.",
+        "presets_import_title": "Import instance preset",
+        "presets_import_label": "Preset file path",
+        "presets_import_hint": "Enter the path to a saved instance preset JSON file",
+        "presets_import_missing": "Preset file not found: {path}",
+        "presets_imported": "Preset imported and loaded: {name}",
+        "presets_empty": "No saved instance presets in {path}. Save the current configuration or import a preset file.",
+        "presets_running_confirm_title": "Apply preset to running instance",
+        "presets_running_confirm_body": "Instance “{name}” is running. Apply preset “{preset}” to its configuration? Restart the service to use the new settings.",
+        "presets_manage_hint": "Saved presets are user-owned files under {path}; they are not part of the repository.",
         "cache_title": "JIT cache manager",
         "cache_subtitle": "SHA-keyed bundles with saved launch configs",
         "cache_empty": "No JIT cache bundles found",
@@ -1277,6 +1303,27 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "instances_ram_disk": "磁盘 KV CPU 暂存",
         "instances_start_failed": "实例启动失败",
         "instances_need_model": "请先选择模型，再创建新实例",
+        "presets_save": "保存预设",
+        "presets_load": "载入预设",
+        "presets_import": "导入预设",
+        "presets_save_title": "保存实例预设",
+        "presets_name_label": "预设名称",
+        "presets_overwrite_title": "预设已存在",
+        "presets_overwrite_body": "确定覆盖预设“{name}”吗？",
+        "presets_saved": "预设已保存：{name}",
+        "presets_load_title": "载入实例预设",
+        "presets_load_subtitle": "选择一份已保存的配置应用到当前实例",
+        "presets_loaded": "已载入预设：{name}",
+        "presets_load_restart": "请重启服务以使用新载入的预设。",
+        "presets_import_title": "导入实例预设",
+        "presets_import_label": "预设文件路径",
+        "presets_import_hint": "请输入已保存的实例预设 JSON 文件路径",
+        "presets_import_missing": "找不到预设文件：{path}",
+        "presets_imported": "预设已导入并载入：{name}",
+        "presets_empty": "{path} 中还没有实例预设。请保存当前配置或导入预设文件。",
+        "presets_running_confirm_title": "将预设应用到运行中的实例",
+        "presets_running_confirm_body": "实例“{name}”正在运行。确定将预设“{preset}”应用到它的配置吗？需要重启服务才能使用新设置。",
+        "presets_manage_hint": "已保存的预设是用户自有文件，位于 {path}，不随仓库发布。",
         "cache_title": "JIT 缓存管理",
         "cache_subtitle": "按 SHA 管理缓存包，并复用已保存的启动配置",
         "cache_empty": "未找到 JIT 缓存目录",
@@ -2033,7 +2080,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "10. Instances & command line",
             (
                 "F3/F4 cycle instances from any page, or click a row in the sidebar instance list. Click the header instance chip or INSTANCES header for details (gateway URLs, health, PID, GPU, CPU/RSS and memory budget).",
-                "Instance details keys: N new (clones current config and assigns a free port/GPU set), R rename, D delete (main cannot be deleted), T/P restart, F refresh, C Chat and M Monitor; start and stop use the on-screen buttons. Each instance stores state/logs under <log-dir>/instances/<id>/; launcher-instances.json restores the active instance.",
+                "Instance details keys: N new (clones current config and assigns a free port/GPU set), R rename, D delete (main cannot be deleted), T/P restart, F refresh, C Chat and M Monitor; start and stop use the on-screen buttons. Save preset / Load preset / Import preset manage user-owned full-configuration presets saved outside the repository (default ~/.config/vllm-2080ti/instance-presets) and apply them to the active instance. Each instance stores state/logs under <log-dir>/instances/<id>/; launcher-instances.json restores the active instance.",
                 "CLI: ./launcher.sh --console (or --tui) opens this console; --classic opens the numbered menu; --monitor or --monitor-once opens the read-only dashboard; --print-config prints the effective configuration; --set KEY=VALUE overrides parameters.",
             ),
         ),
@@ -2135,7 +2182,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "10. 实例与命令行",
             (
                 "任意页面按 F3/F4 循环切换实例，或点击侧栏实例列表；点击顶部实例标签或 INSTANCES 标题进入详情（网关地址、健康状态、PID、GPU、CPU/RSS 与内存预算）。",
-                "实例详情按键：N 新建（克隆当前配置并分配空闲端口/GPU）、R 重命名、D 删除（main 不可删）、T/P 重启、F 刷新、C 对话、M 监控；启动与停止使用界面按钮。每个实例的状态/日志在 <log-dir>/instances/<id>/；launcher-instances.json 恢复当前实例。",
+                "实例详情按键：N 新建（克隆当前配置并分配空闲端口/GPU）、R 重命名、D 删除（main 不可删）、T/P 重启、F 刷新、C 对话、M 监控；启动与停止使用界面按钮。保存预设 / 载入预设 / 导入预设用于管理存于仓库之外的用户自有完整配置预设（默认 ~/.config/vllm-2080ti/instance-presets），并应用到当前实例。每个实例的状态/日志在 <log-dir>/instances/<id>/；launcher-instances.json 恢复当前实例。",
                 "命令行：./launcher.sh --console（或 --tui）打开本控制台；--classic 打开数字菜单；--monitor / --monitor-once 打开只读监控台；--print-config 打印生效配置；--set KEY=VALUE 覆盖参数。",
             ),
         ),
@@ -4312,6 +4359,75 @@ class LauncherConfig:
         self.scan_profiles()
         self.save_state()
         return target
+
+    def instance_preset_snapshot(self) -> dict[str, Any]:
+        """Return a complete, portable view of the current instance config."""
+
+        snapshot = self.snapshot()
+        values = {
+            str(key): str(value)
+            for key, value in (snapshot.get("values") or {}).items()
+            if isinstance(value, (str, int, float, bool))
+        }
+        if self.profile:
+            values["PROFILE"] = self.profile
+        if self.profile_file:
+            values["PROFILE_FILE"] = self.profile_file
+        model_dir = values.get("MODEL_DIR", "")
+        if model_dir and not values.get("SERVED_NAME"):
+            values["SERVED_NAME"] = Path(model_dir).name
+        for key, default in (
+            ("MODE", "fast"),
+            ("PORT", "8000"),
+            ("SERVICE_SCOPE", "local"),
+            ("START_TIMEOUT", "900"),
+        ):
+            if not values.get(key):
+                values[key] = default
+        snapshot["values"] = values
+        return snapshot
+
+    def save_instance_preset(self, store: "PresetStore", name: str) -> presets.PresetInfo:
+        self.save_state()
+        snapshot = self.instance_preset_snapshot()
+        return store.save(
+            name,
+            snapshot["values"],
+            explicit=list(snapshot.get("explicit") or []),
+        )
+
+    def load_instance_preset(self, store: "PresetStore", name_or_path: str) -> presets.PresetInfo:
+        payload = store.load(name_or_path)
+        values = dict(payload.get("values") or {})
+        profile = str(values.pop("PROFILE", "") or "")
+        profile_file = str(values.pop("PROFILE_FILE", "") or "")
+        snapshot = {
+            "values": values,
+            "profile": profile,
+            "profile_file": profile_file,
+            "explicit": list(payload.get("explicit") or []),
+        }
+        self.apply_snapshot(snapshot, save=True)
+        # A preset is self-contained: if its route profile is unavailable on
+        # this checkout, keep the saved field values instead of failing on
+        # launch with "Profile not found".
+        if (self.profile or self.profile_file) and not self._profile_resolves():
+            self.profile = ""
+            self.profile_file = ""
+            self.base = {}
+            self.save_state()
+        info = store.info(str(payload.get("path") or name_or_path))
+        self.scan_profiles()
+        return info
+
+    def _profile_resolves(self) -> bool:
+        if self.profile:
+            candidate = self.profile_dir / self.profile
+            if candidate.is_file():
+                return True
+        if self.profile_file and Path(self.profile_file).expanduser().is_file():
+            return True
+        return not self.profile and not self.profile_file
 
     def save_state(self) -> None:
         state = dict(self.state_raw)

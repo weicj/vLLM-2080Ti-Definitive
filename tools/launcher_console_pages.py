@@ -5031,6 +5031,18 @@ class RenderMixin:
                 items.append((t("instances_start"), ("instance_start", active_id), {"primary": True}))
             items.append((t("instances_refresh"), ("instance_refresh",), {}))
             self._button_flow(cv, ix, iy + 1, iw, items)
+            if ih >= 3:
+                self._button_flow(
+                    cv,
+                    ix,
+                    iy + 2,
+                    iw,
+                    [
+                        (t("presets_load"), ("preset_load",), {}),
+                        (t("presets_save"), ("preset_save",), {}),
+                        (t("presets_import"), ("preset_import",), {}),
+                    ],
+                )
         body_y = y + hero_h + 1
         body_h = h - hero_h - 1
         if body_h < 4:
