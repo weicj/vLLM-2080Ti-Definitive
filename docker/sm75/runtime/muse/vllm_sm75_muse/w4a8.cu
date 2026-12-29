@@ -1314,8 +1314,11 @@ __global__ __launch_bounds__(kThreads, W4A8_MINBLOCKS) void w4a8_gemm_kernel(
         if ((tok_warp >> 1) == part) {
             const int lbase = tok_lbase - part * 64;
             if (full_token_tile) {
-                float2 ts = *reinterpret_cast<const float2*>(
-                    token_scales + token0 + tok_lbase + 2 * lane);
+                float2 ts = make_float2(0.0f, 0.0f);
+                if (lane < 16) {
+                    ts = *reinterpret_cast<const float2*>(
+                        token_scales + token0 + tok_lbase + 2 * lane);
+                }
 #pragma unroll
                 for (int mi = 0; mi < 4; ++mi) {
                     const int src = mi * 4 + t;
