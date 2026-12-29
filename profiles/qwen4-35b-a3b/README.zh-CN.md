@@ -145,6 +145,19 @@ TP2 × PP2 配置以 NVFP4 KV 搭配 MTP n=3，草稿使用同级 FP8 检查点�
 
 TP2 × PP2 配置使用 MTP n=3 或增量 DFlash2 n=7，并启用 fast 模式 SM75 tuned 内核；TP4 配置使用 DCP2、DFlash2 n=7 与 FP8 KV。
 
+### 启动期显存分析
+
+`VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS` 在 vLLM 中默认是 `1`（开启）：启动时会先做一次一次性 CUDA graph 显存估算，并在分配 KV cache 前预留估算出的 graph 显存。需要时可以在 profile 或命令行显式关闭：
+
+```bash
+./launcher.sh --profile qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-3x200K-text-image.env \
+  --vllm-memory-profiler-estimate-cudagraphs 0
+```
+
+或在 profile 中写入 `VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0`。关闭后可以把偏保守的 graph 预留还给 KV 池，但 graph 显存不再提前预留；必须在目标硬件上确认 graph 捕获、健康检查和 OOM 余量后再使用（见 [#372](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/372)）。仓库内置 profile 保持 vLLM 默认值。
+
+另一个 `--skip-mm-profiling` 开关由 `SKIP_MM_PROFILING` 控制：纯文本 profile 默认跳过多模态 profiling，text+image profile 默认执行，除非 profile 显式覆盖。
+
 ### 4x22G
 
 在 4x2080Ti 22 GiB 上测试。
