@@ -77,6 +77,8 @@ __global__ void canonicalize_topk_kernel(
   constexpr int kWarps = kThreads / 32;
 
   __shared__ float s_min[kWarps];
+  __shared__ int s_above_warp[kWarps];
+  __shared__ int s_above_count;
   __shared__ int s_eq_tot[kWarps];
   __shared__ int s_sel_tot[kWarps];
   __shared__ int s_eq_total;
@@ -114,15 +116,18 @@ __global__ void canonicalize_topk_kernel(
     }
   }
   local_above = warp_sum(local_above);
-  if (lane == 0) s_eq_tot[wid] = local_above;
+  if (lane == 0) s_above_warp[wid] = local_above;
   __syncthreads();
   if (wid == 0) {
-    int v = lane < kWarps ? s_eq_tot[lane] : 0;
+    int v = lane < kWarps ? s_above_warp[lane] : 0;
     v = warp_sum(v);
-    if (lane == 0) s_eq_tot[0] = v;
+    // Keep the total in a dedicated scalar.  Reusing s_eq_tot[0] here is a
+    // race: the tiled loop below overwrites s_eq_tot[0] from warp 0 lane 31
+    // while other warps may still be reading the old total.
+    if (lane == 0) s_above_count = v;
   }
   __syncthreads();
-  const int above_count = s_eq_tot[0];
+  const int above_count = s_above_count;
   int remaining = K - above_count;
   if (remaining < 0) remaining = 0;
 
@@ -130,6 +135,15 @@ __global__ void canonicalize_topk_kernel(
   //    ascending order.  Tiles are processed sequentially so no atomics are
   //    needed for output positions; prefix counts inside each tile are warp
   //    scans (all threads participate in every __syncthreads).
+  //    Shared reuse is barrier-separated.  The final per-tile barrier below
+  //    (after the output writes) orders all reads of s_eq_tot, s_sel_tot,
+  //    s_eq_total and s_sel_total before the next tile's writes: s_eq_tot is
+  //    read after the first prefix barrier and rewritten after the final
+  //    barrier plus the next tile's first barrier; s_sel_tot is read after the
+  //    second prefix barrier and rewritten after the final barrier plus the
+  //    next tile's first two barriers; s_eq_total/s_sel_total are read after
+  //    the final barrier and rewritten after the next tile's first/second
+  //    prefix barriers respectively.
   int eq_seen = 0;
   int out_pos = 0;
   for (int base = 0; base < vis; base += kThreads) {
