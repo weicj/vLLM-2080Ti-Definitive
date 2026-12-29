@@ -16,10 +16,14 @@ import vllm._C_stable_libtorch  # noqa: E402,F401  # registers torch.ops._C
 # package lookup path (with QSA_DET_TOPK_DIR as an explicit dev override).
 from vllm.models.qwen4_exp.nvidia.ops import qsa_indexer  # noqa: E402
 
-qsa_det_topk = qsa_indexer._qsa_det_topk
-
 K = 512
 W = 576
+
+
+def _det_topk():
+    # Lazy loader: importing qsa_indexer must not load the extension; the
+    # Qwen4 execution path / tests resolve it explicitly here.
+    return qsa_indexer._get_qsa_det_topk()
 
 
 def _reference(logits, visible, k=K):
@@ -86,7 +90,7 @@ def _make_upstream_out(logits_cpu, visible, k, rng, perturb=True):
 
 
 def _call_canonicalize(logits, visible, out, k=K):
-    qsa_det_topk.canonicalize_topk(logits, visible, out, k)
+    _det_topk().canonicalize_topk(logits, visible, out, k)
     torch.cuda.synchronize()
 
 
@@ -94,7 +98,7 @@ def _run_kernel_and_op(logits, visible, workspace, k=K):
     rows = logits.shape[0]
     out = torch.full((rows, k), -1, device="cuda", dtype=torch.int32)
     torch.ops._C.persistent_topk(logits, visible, out, workspace, k, logits.shape[1])
-    qsa_det_topk.canonicalize_topk(logits, visible, out, k)
+    _det_topk().canonicalize_topk(logits, visible, out, k)
     return out
 
 
@@ -122,7 +126,7 @@ def test_no_eviction_rows_untouched() -> None:
     visible = torch.tensor([100, 511, 512, 512], device="cuda", dtype=torch.int32)
     out = torch.arange(rows * K, device="cuda", dtype=torch.int32).reshape(rows, K)
     original = out.clone()
-    qsa_det_topk.canonicalize_topk(logits, visible, out, K)
+    _det_topk().canonicalize_topk(logits, visible, out, K)
     torch.cuda.synchronize()
     assert torch.equal(out, original)
 
@@ -138,7 +142,7 @@ def test_cuda_graph_capture_replay(kind: str) -> None:
         torch.ops._C.persistent_topk(
             static_logits, static_visible, static_out, static_ws, K, W
         )
-        qsa_det_topk.canonicalize_topk(static_logits, static_visible, static_out, K)
+        _det_topk().canonicalize_topk(static_logits, static_visible, static_out, K)
 
     side = torch.cuda.Stream()
     side.wait_stream(torch.cuda.current_stream())
@@ -301,17 +305,219 @@ def test_cuda_graph_multitile_canonicalize(kind: str) -> None:
     side.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(side):
         for _ in range(3):
-            qsa_det_topk.canonicalize_topk(
+            _det_topk().canonicalize_topk(
                 static_logits, static_visible, static_out, K
             )
     torch.cuda.current_stream().wait_stream(side)
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
-        qsa_det_topk.canonicalize_topk(static_logits, static_visible, static_out, K)
+        _det_topk().canonicalize_topk(static_logits, static_visible, static_out, K)
     for rep in range(3):
         static_out.copy_(
             _make_upstream_out(logits_cpu, visible_cpu, K, rng, perturb=True).cuda()
         )
+        graph.replay()
+        torch.cuda.synchronize()
+        assert static_out.cpu().tolist() == expected
+
+
+def test_qsa_det_topk_abi_contract() -> None:
+    op = _det_topk()
+    assert callable(op.canonicalize_topk)
+    assert op.API_VERSION == 2
+    assert op.API_CONTRACT == "qsa_det_topk.v2"
+    assert op.FAILURE_SENTINEL == -1
+    assert op.SUPPORTS_FAILURE_SENTINEL is True
+
+
+@pytest.mark.parametrize("block_topk", [16, 64, 512])
+def test_visible_boundary_width_clamp(block_topk: int) -> None:
+    """visible=0/1/K-1/K/K+1/width/width+1 around small, near-K and wider rows."""
+    rng = random.Random(700 + block_topk)
+    for width in (block_topk, block_topk + 1, block_topk + 257):
+        visible_values = [
+            0,
+            1,
+            block_topk - 1,
+            block_topk,
+            block_topk + 1,
+            width,
+            width + 1,
+        ]
+        rows = len(visible_values)
+        logits_cpu = torch.zeros(rows, width, dtype=torch.float32)
+        if width > 1:
+            n = min(width, 5)
+            logits_cpu[:, :n] = (
+                torch.arange(n, 0, -1, dtype=torch.float32) + 1.0
+            )
+        visible_cpu = torch.tensor(visible_values, dtype=torch.int32)
+        expected = _reference(logits_cpu, visible_cpu, block_topk)
+        upstream = _make_upstream_out(
+            logits_cpu, visible_cpu, block_topk, rng, perturb=True
+        )
+        out = upstream.cuda()
+        _call_canonicalize(
+            logits_cpu.cuda(), visible_cpu.cuda(), out, k=block_topk
+        )
+        got = out.cpu().tolist()
+        for r, exp in enumerate(expected):
+            if exp is None:
+                assert got[r] == upstream[r].tolist()
+            else:
+                assert got[r] == exp
+
+
+@pytest.mark.parametrize(
+    "block_topk,width", [(16, 1536), (64, 2049), (512, 2049)]
+)
+def test_invalid_upstream_fills_sentinel(block_topk: int, width: int) -> None:
+    rows = 6
+    logits_cpu = _make_tie_logits_cpu(
+        rows, width, block_topk - 1, block_topk - 1, 1, 1.0
+    )
+    visible_cpu = torch.full((rows,), width, dtype=torch.int32)
+    base = torch.full((rows, block_topk), 12345, dtype=torch.int32)
+    base[0].fill_(-1)
+    base[1].fill_(width)
+    base[2].fill_(width + block_topk)
+    base[3, : block_topk // 2] = torch.arange(
+        block_topk // 2, dtype=torch.int32
+    )
+    base[5].zero_()  # K valid but duplicated index 0 -> incomplete scan
+    expected = [[-1] * block_topk for _ in range(rows)]
+    logits = logits_cpu.cuda()
+    visible = visible_cpu.cuda()
+    for _ in range(3):
+        out = base.clone().cuda()
+        _call_canonicalize(logits, visible, out, k=block_topk)
+        assert out.cpu().tolist() == expected
+
+
+def test_nan_logits_rows_fill_sentinel() -> None:
+    block_topk = 64
+    width = 2049
+    rows = 4
+    logits_cpu = torch.zeros(rows, width, dtype=torch.float32)
+    logits_cpu[0, :] = float("nan")
+    logits_cpu[1, :] = float("nan")
+    logits_cpu[2, 0] = float("nan")
+    visible_cpu = torch.full((rows,), width, dtype=torch.int32)
+    out_cpu = torch.arange(rows * block_topk, dtype=torch.int32).reshape(
+        rows, block_topk
+    ) % width
+    out_cpu[1].fill_(-1)
+    out_cpu[2, 0] = 0  # selected entry has a NaN score
+    out = out_cpu.cuda()
+    _call_canonicalize(
+        logits_cpu.cuda(), visible_cpu.cuda(), out, k=block_topk
+    )
+    got = out.cpu().tolist()
+    assert got[0] == [-1] * block_topk
+    assert got[1] == [-1] * block_topk
+    assert got[2] == [-1] * block_topk
+    assert got[3] == list(range(block_topk))
+
+
+@pytest.mark.parametrize("block_topk,width", [(512, 1536), (512, 2049)])
+def test_pipeline_all_nan_rows_fill_sentinel(
+    block_topk: int, width: int
+) -> None:
+    rows = 4
+    logits = torch.full(
+        (rows, width), float("nan"), device="cuda", dtype=torch.float32
+    )
+    visible = torch.full(
+        (rows,), width, dtype=torch.int32, device="cuda"
+    )
+    workspace = torch.empty(1 << 20, device="cuda", dtype=torch.uint8)
+    expected = [[-1] * block_topk for _ in range(rows)]
+    for _ in range(3):
+        out = _run_kernel_and_op(
+            logits, visible, workspace, k=block_topk
+        )
+        torch.cuda.synchronize()
+        assert out.cpu().tolist() == expected
+
+
+@pytest.mark.parametrize("width", [576, 2049])
+def test_inf_logits_canonical(width: int) -> None:
+    rows = 5
+    logits_cpu = torch.empty(rows, width, dtype=torch.float32)
+    for r in range(rows):
+        logits_cpu[r] = (
+            torch.arange(width, 0, -1, dtype=torch.float32) * 0.01
+        )
+    logits_cpu[0, :] = float("inf")
+    logits_cpu[1, :] = float("-inf")
+    logits_cpu[2, :300] = float("inf")
+    logits_cpu[3, :300] = float("-inf")
+    logits_cpu[4, :100] = float("inf")
+    logits_cpu[4, 100:200] = float("-inf")
+    visible_cpu = torch.full((rows,), width, dtype=torch.int32)
+    expected = _reference(logits_cpu, visible_cpu, K)
+    rng = random.Random(width)
+    logits = logits_cpu.cuda()
+    visible = visible_cpu.cuda()
+    for _ in range(2):
+        upstream = _make_upstream_out(
+            logits_cpu, visible_cpu, K, rng, perturb=True
+        ).cuda()
+        _call_canonicalize(logits, visible, upstream)
+        assert upstream.cpu().tolist() == expected
+
+
+def test_duplicate_upstream_output_fills_sentinel() -> None:
+    block_topk = 64
+    width = 1536
+    rows = 2
+    logits_cpu = _make_tie_logits_cpu(
+        rows, width, block_topk - 1, block_topk - 1, 1, 1.0
+    )
+    visible_cpu = torch.full((rows,), width, dtype=torch.int32)
+    out = torch.zeros((rows, block_topk), dtype=torch.int32).cuda()
+    _call_canonicalize(
+        logits_cpu.cuda(), visible_cpu.cuda(), out, k=block_topk
+    )
+    assert out.cpu().tolist() == [[-1] * block_topk, [-1] * block_topk]
+
+
+def test_cuda_graph_failure_and_valid_rows() -> None:
+    width = 2049
+    rows = 4
+    rng = random.Random(99)
+    logits_cpu = _make_tie_logits_cpu(rows, width, 100, 500, 1000, 1.0)
+    logits_cpu[1, :] = float("nan")
+    logits_cpu[2, :] = float("-inf")
+    logits_cpu[3, :] = torch.linspace(10.0, -10.0, width)
+    visible_cpu = torch.full((rows,), width, dtype=torch.int32)
+    expected = _reference(logits_cpu, visible_cpu, K)
+    expected[1] = [-1] * K
+    # Build a valid upstream input for row 1 (NaN row) using finite-lookalike
+    # logits; canonicalize must reject it because selected scores are NaN.
+    upstream_logits_cpu = logits_cpu.clone()
+    upstream_logits_cpu[1, :] = 0.0
+    input_cpu = _make_upstream_out(
+        upstream_logits_cpu, visible_cpu, K, rng, perturb=True
+    )
+    static_logits = logits_cpu.cuda()
+    static_visible = visible_cpu.cuda()
+    static_out = input_cpu.cuda()
+    side = torch.cuda.Stream()
+    side.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(side):
+        for _ in range(3):
+            _det_topk().canonicalize_topk(
+                static_logits, static_visible, static_out, K
+            )
+    torch.cuda.current_stream().wait_stream(side)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        _det_topk().canonicalize_topk(
+            static_logits, static_visible, static_out, K
+        )
+    for _ in range(3):
+        static_out.copy_(input_cpu.cuda())
         graph.replay()
         torch.cuda.synchronize()
         assert static_out.cpu().tolist() == expected

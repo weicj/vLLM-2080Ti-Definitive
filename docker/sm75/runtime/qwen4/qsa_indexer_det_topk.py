@@ -10,6 +10,7 @@ from pathlib import Path
 import torch
 
 import vllm.envs as envs
+from vllm.logger import init_logger
 from vllm.model_executor.warmup.jit_warmup_triton_helper import (
     TritonWarmupTensor,
 )
@@ -17,26 +18,68 @@ from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
 from vllm.utils.math_utils import round_up
 
+logger = init_logger(__name__)
+
+_QSA_DET_TOPK_API_VERSION = 2
+_QSA_DET_TOPK_API_CONTRACT = "qsa_det_topk.v2"
+_QSA_DET_TOPK_FAILURE_SENTINEL = -1
+_QSA_DET_TOPK_FALLBACK_ENV = "QSA_DET_TOPK_ALLOW_UNCANONICALIZED_FALLBACK"
+_fallback_warning_emitted = False
+
+
+def _qsa_det_topk_candidates() -> list[Path]:
+    """Return extension candidate paths in resolution order.
+
+    ``QSA_DET_TOPK_DIR`` is an explicit override for development builds: when
+    set, only that path is considered (so a bad override fails instead of
+    silently loading a different build). Without it, the package-bundled
+    extension is preferred, followed by the legacy ``/opt/qsa_det`` location.
+    """
+    override_dir = os.environ.get("QSA_DET_TOPK_DIR")
+    if override_dir:
+        return [Path(override_dir) / "qsa_det_topk.so"]
+    package_dir = Path(__file__).resolve().parent
+    return [
+        package_dir / "qsa_det_topk.so",
+        Path("/opt/qsa_det") / "qsa_det_topk.so",
+    ]
+
+
+def _validate_qsa_det_topk_module(module: object, so_path: Path) -> None:
+    """Reject stale extensions that merely expose the same attribute name."""
+    if not callable(getattr(module, "canonicalize_topk", None)):
+        raise ImportError(f"{so_path}: missing callable canonicalize_topk")
+    version = getattr(module, "API_VERSION", None)
+    contract = getattr(module, "API_CONTRACT", None)
+    sentinel = getattr(module, "FAILURE_SENTINEL", None)
+    if (
+        version != _QSA_DET_TOPK_API_VERSION
+        or contract != _QSA_DET_TOPK_API_CONTRACT
+        or sentinel != _QSA_DET_TOPK_FAILURE_SENTINEL
+    ):
+        raise ImportError(
+            f"{so_path}: ABI/API mismatch (expected API_VERSION="
+            f"{_QSA_DET_TOPK_API_VERSION}, API_CONTRACT="
+            f"{_QSA_DET_TOPK_API_CONTRACT!r}, FAILURE_SENTINEL="
+            f"{_QSA_DET_TOPK_FAILURE_SENTINEL}; got API_VERSION={version!r}, "
+            f"API_CONTRACT={contract!r}, FAILURE_SENTINEL={sentinel!r}); "
+            "rebuild with tools/build_qsa_det_topk.py from the current tree"
+        )
+
 
 def _load_qsa_det_topk():
     """Load the deterministic top-k extension bundled with the vLLM package.
 
     The production SM75 image compiles ``qsa_det_topk.so`` next to this file in
-    ``vllm/models/qwen4_exp/nvidia/ops``. ``QSA_DET_TOPK_DIR`` remains an
-    explicit override for development builds and legacy experiment containers;
-    ``/opt/qsa_det`` is only a last-resort compatibility fallback.
+    ``vllm/models/qwen4_exp/nvidia/ops``. The loader is lazy so importing this
+    module does not require the CUDA extension or block test collection /
+    unrelated model imports; the Qwen4 execution path calls
+    :func:`_get_qsa_det_topk` and fails fast if the extension is missing or
+    ABI-incompatible.
     """
-    package_dir = Path(__file__).resolve().parent
-    candidates = []
-    override_dir = os.environ.get("QSA_DET_TOPK_DIR")
-    if override_dir:
-        candidates.append(Path(override_dir) / "qsa_det_topk.so")
-    candidates.append(package_dir / "qsa_det_topk.so")
-    candidates.append(Path("/opt/qsa_det") / "qsa_det_topk.so")
-
     errors = []
     seen = set()
-    for so_path in candidates:
+    for so_path in _qsa_det_topk_candidates():
         key = str(so_path)
         if key in seen:
             continue
@@ -52,19 +95,69 @@ def _load_qsa_det_topk():
                 raise ImportError("could not create module spec")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            if not hasattr(module, "canonicalize_topk"):
-                raise ImportError("module is missing canonicalize_topk")
+            _validate_qsa_det_topk_module(module, so_path)
             sys.modules.setdefault("qsa_det_topk", module)
             return module
         except Exception as exc:  # noqa: BLE001 - report all candidate failures
             errors.append(f"{key}: {type(exc).__name__}: {exc}")
     raise ImportError(
-        "deterministic QSA top-k extension could not be loaded; "
+        "deterministic QSA top-k extension could not be loaded "
+        f"(required API_VERSION={_QSA_DET_TOPK_API_VERSION}, "
+        f"API_CONTRACT={_QSA_DET_TOPK_API_CONTRACT!r}); checked: "
         + "; ".join(errors)
     )
 
 
-_qsa_det_topk = _load_qsa_det_topk()
+def _get_qsa_det_topk():
+    module = globals().get("_qsa_det_topk")
+    if module is None:
+        module = _load_qsa_det_topk()
+        globals()["_qsa_det_topk"] = module
+    return module
+
+
+def __getattr__(name: str):
+    # Preserve the historical ``qsa_indexer._qsa_det_topk`` attribute without
+    # loading at import time.
+    if name == "_qsa_det_topk":
+        return _get_qsa_det_topk()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _allow_uncanonicalized_fallback() -> bool:
+    value = os.environ.get(_QSA_DET_TOPK_FALLBACK_ENV, "")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _warn_fallback_once() -> None:
+    global _fallback_warning_emitted
+    if not _fallback_warning_emitted:
+        logger.warning(
+            "QSA deterministic top-k canonicalization is DISABLED because %s=1; "
+            "QSA output may be nondeterministic. This is an explicit debug-only "
+            "opt-in and must not be used for release/production.",
+            _QSA_DET_TOPK_FALLBACK_ENV,
+        )
+        _fallback_warning_emitted = True
+
+
+def _require_canonicalizer():
+    """Return the canonicalize_topk callable, or None for explicit fallback."""
+    try:
+        return _get_qsa_det_topk().canonicalize_topk
+    except ImportError as exc:
+        if not _allow_uncanonicalized_fallback():
+            raise ImportError(
+                "Qwen4 QSA deterministic top-k canonicalization is required "
+                "but the extension is unavailable or ABI-incompatible; failing "
+                "fast (default safe behavior). Rebuild qsa_det_topk.so for "
+                f"API_VERSION={_QSA_DET_TOPK_API_VERSION} "
+                f"(API_CONTRACT={_QSA_DET_TOPK_API_CONTRACT!r}), or set "
+                f"{_QSA_DET_TOPK_FALLBACK_ENV}=1 to explicitly opt into an "
+                "unsafe nondeterministic fallback."
+            ) from exc
+        _warn_fallback_once()
+        return None
 
 _TOPK_WORKSPACE_BYTES = 1024 * 1024
 _DECODE_BLOCK_N = 64
@@ -612,6 +705,7 @@ def _topk(
 ) -> None:
     # similar dispatch logic as DeepSeek indexer
     block_topk = token_topk // compress_ratio
+    canonicalize_topk = _require_canonicalizer()
     use_cooperative_topk = (
         logits.shape[0] <= 64
         and logits.stride(0) % 4 == 0
@@ -634,9 +728,8 @@ def _topk(
     )
     # Deterministic, graph-safe canonicalization (ascending block indices +
     # lowest-index tie-break) for eviction rows; no host sync, no dynamic shape.
-    _qsa_det_topk.canonicalize_topk(
-        logits, visible_blocks, block_indices, block_topk
-    )
+    if canonicalize_topk is not None:
+        canonicalize_topk(logits, visible_blocks, block_indices, block_topk)
 
 
 def qsa_select_paged_decode(

@@ -14,6 +14,10 @@
 //   * eviction rows keep every block strictly above the k-th largest score,
 //     fill remaining slots with the lowest block indices equal to the
 //     threshold, and write all selected block indices in ascending order.
+//   * failure rows (eviction rows whose upstream top-k output does not contain
+//     K valid in-range entries, or contains a NaN score) deterministically
+//     write -1 to all K output slots instead of leaving stale data.  +/-Inf
+//     are valid scores and are canonicalized like finite values.
 // No host synchronization, dynamic output shape, or atomics are used, so the
 // op is safe inside CUDA graph capture/replay.
 
@@ -77,6 +81,10 @@ __global__ void canonicalize_topk_kernel(
   constexpr int kWarps = kThreads / 32;
 
   __shared__ float s_min[kWarps];
+  __shared__ int s_valid_warp[kWarps];
+  __shared__ int s_nan_warp[kWarps];
+  __shared__ int s_valid_count;
+  __shared__ int s_nan_count;
   __shared__ int s_above_warp[kWarps];
   __shared__ int s_above_count;
   __shared__ int s_eq_tot[kWarps];
@@ -86,23 +94,48 @@ __global__ void canonicalize_topk_kernel(
 
   // 1) Recover the k-th largest value (threshold) from the kernel's selected
   //    entries.  The selected minimum equals the boundary score regardless of
-  //    which tied subset the atomic kernel happened to write.
+  //    which tied subset the atomic kernel happened to write.  Also validate
+  //    the upstream output: an eviction row must have exactly K valid in-range
+  //    selected entries and no NaN among their scores.
   float local_min = INFINITY;
+  int local_valid = 0;
+  int local_nan = 0;
   for (int j = tid; j < K; j += kThreads) {
     const int idx = out[j];
     if (idx >= 0 && idx < vis) {
-      local_min = fminf(local_min, L[idx]);
+      ++local_valid;
+      const float score = L[idx];
+      if (score != score) ++local_nan;
+      local_min = fminf(local_min, score);
     }
   }
   local_min = warp_min(local_min);
-  if (lane == 0) s_min[wid] = local_min;
+  local_valid = warp_sum(local_valid);
+  local_nan = warp_sum(local_nan);
+  if (lane == 0) {
+    s_min[wid] = local_min;
+    s_valid_warp[wid] = local_valid;
+    s_nan_warp[wid] = local_nan;
+  }
   __syncthreads();
   if (wid == 0) {
     float v = lane < kWarps ? s_min[lane] : INFINITY;
+    int vc = lane < kWarps ? s_valid_warp[lane] : 0;
+    int nc = lane < kWarps ? s_nan_warp[lane] : 0;
     v = warp_min(v);
-    if (lane == 0) s_min[0] = v;
+    vc = warp_sum(vc);
+    nc = warp_sum(nc);
+    if (lane == 0) {
+      s_min[0] = v;
+      s_valid_count = vc;
+      s_nan_count = nc;
+    }
   }
   __syncthreads();
+  if (s_valid_count != K || s_nan_count != 0) {
+    for (int j = tid; j < K; j += kThreads) out[j] = -1;
+    return;
+  }
   const float threshold = s_min[0];
 
   // 2) Count selected entries strictly above the threshold from the kernel's
@@ -192,6 +225,12 @@ __global__ void canonicalize_topk_kernel(
     eq_seen += s_eq_total;
     out_pos += s_sel_total;
   }
+  // Defensive: a valid row must produce exactly K output slots.  If duplicate
+  // or otherwise inconsistent upstream entries made the scan fill fewer/more,
+  // do not leave a partially stale row behind.
+  if (out_pos != K) {
+    for (int j = tid; j < K; j += kThreads) out[j] = -1;
+  }
 }
 
 void canonicalize_topk(
@@ -236,6 +275,13 @@ void canonicalize_topk(
 }  // namespace
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+  // Keep this ABI contract in sync with _QSA_DET_TOPK_API_* in
+  // qsa_indexer_det_topk.py; the loader rejects stale/legacy .so builds even
+  // if they happen to expose a canonicalize_topk attribute.
+  m.attr("API_VERSION") = 2;
+  m.attr("API_CONTRACT") = "qsa_det_topk.v2";
+  m.attr("FAILURE_SENTINEL") = -1;
+  m.attr("SUPPORTS_FAILURE_SENTINEL") = true;
   m.def("canonicalize_topk", &canonicalize_topk,
         "Canonicalize QSA top-k block indices deterministically in place");
 }
