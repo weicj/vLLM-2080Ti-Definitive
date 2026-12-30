@@ -59,6 +59,13 @@ Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 8、9
 
 优化后的强制通用 W8 路径的 prefill 仍比匹配 Humming 慢 2.7–2.9%，decode 慢 3.3–3.9%；因此默认 `auto` 让 W8 继续走 Humming，发布的 Muse INT8 档保持现有 Humming 路线。采用最终 W8 走 Humming 的默认策略后，测试镜像在 T10 6–9 上 4K/128 实测 1,317.77 / 151.39 tok/s、32K/512 为 1,452.18 / 153.06（启动 KV 410,974 tokens），日志中无 `SM75 generic` W8 分发记录，图像卡片与续写检查均通过。`VLLM_SM75_WINT8_LINEAR=off` 会让 Humming 配置强制走上游 Humming 路径，显式 `--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
 
+### SM75 Muse W4A8 decode 内核调优
+
+SM75 fractional-Q4 的 `w4a8.cu`/`libw4a8.so` 保持 prefill 主核（`M >= 65`）不变，新增小 batch 非 volatile decode 内核：`M 1–8` 用 MSTEPS 1、`M 9–16` 用 MSTEPS 2、`M 33–64` 用 MSTEPS 8 与 64 行窄 N CTA；`M 17–32` 保持已发布的 MSTEPS 4 小核。full token tile 的 `token_scales` 读取增加 `lane < 16` 守卫，修复精确尺寸 workspace（`rows = 2048`、对齐的 `rows > 2048` 或 graph capture 私有存储）下 128 字节尾部越界读。
+
+kernel-only decode 延迟（µs，shipped → tuned）：qkv M16/64 72.9/91.4 → 52.0/72.8；gate 72.4/92.0 → 51.4/72.9；o 27.2/42.0 → 23.0/32.7；gate_up 183.4/382.3 → 180.8/330.2；down 117.5/195.6 → 96.5/146.4；M17–32 与 shipped 路径在运行噪声内。prefill 五形状加权 M512 持续吞吐 84.67 TOPS（宽 `gate_up`/`down` 形状为 90–95 TOPS；小 N 的 qkv/gate 仍是限制形状），prefill 主核未改动。
+
+2 × T10 端到端（Muse-Glimmer-1.5-30B-INT4、TP2、DFlash2/7、GPU P0 1590MHz）在运行波动内：4K/128 prefill 2,753–2,840 → 2,868 tok/s，decode 162–165 → 165.3–165.8 tok/s；32K/512 prefill 2,461–2,485 → 2,484–2,507 tok/s，decode 99.5–99.8 → 100.0–100.1 tok/s。质量门禁（chat、JSON、tool、27K 长上下文、图像 placeholder、GSM8K 4 题、3 次重复）相对 shipped 库 token IDs 完全一致、`max|Δlogprob| = 0`、`ΔNLL = 0`；精确形状/ canary / CUDA graph 检查以及 compute-sanitizer 的 memcheck/racecheck/synccheck 均 0 错误。
 ### SM75 通用 W8A8 per-warp 内核对比
 
 通用 `vllm_sm75_wint8` W8A8 内核新增 4 × 2 warp 分块 CTA 路径（CTA 128 × 128，每 warp 64 × 32，warp 私有 16-token 共享内存 epilogue），用于 `group_size=0` 且 `m >= 256` 的 W8。它保留已有的边界修复：row-tile 与尾 token clamp、尾 token 零操作数、统一的 epilogue 共享内存 stride 与大小，以及 >64 KiB 共享内存守卫。符合条件的 W8 per-channel 形状全部派发到 per-warp 内核；原先不可达的 direct 内核及其 launcher 已在本改动中移除。`VLLM_SM75_WINT8_LINEAR=auto` 默认策略不变：W8 仍走 Humming，只有设置 `VLLM_SM75_WINT8_LINEAR=force` 或 `--quantization sm75_wint8` 时才走通用路径。

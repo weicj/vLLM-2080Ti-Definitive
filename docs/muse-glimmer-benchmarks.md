@@ -119,6 +119,32 @@ N, canary, CUDA graph capture; 6 cases, bad=0), `test_sm75_wint8_tail_guard.py`
 (CPU index-safety simulation) and compute-sanitizer memcheck/racecheck/synccheck
 (0 errors / 0 hazards on the forced path).
 
+### SM75 Muse W4A8 decode kernel tuning
+
+The SM75 fractional-Q4 `w4a8.cu`/`libw4a8.so` kernel keeps the existing
+prefill main kernel (`M >= 65`) unchanged and adds a non-volatile decode kernel
+for small batches: `M 1–8` uses MSTEPS 1, `M 9–16` uses MSTEPS 2, and
+`M 33–64` uses MSTEPS 8 with 64-row narrow-N CTAs; `M 17–32` keeps the shipped
+MSTEPS 4 small kernel. The full-token-tile `token_scales` load is also guarded
+by `lane < 16`, fixing a 128-byte tail over-read when an exact-size workspace is
+used (`rows = 2048`, aligned `rows > 2048`, or private graph-capture storage).
+
+Kernel-only decode latency (µs, shipped → tuned): qkv at M16/64
+72.9/91.4 → 52.0/72.8; gate 72.4/92.0 → 51.4/72.9; o 27.2/42.0 → 23.0/32.7;
+gate_up 183.4/382.3 → 180.8/330.2; down 117.5/195.6 → 96.5/146.4. M 17–32 is
+within run noise of the shipped path. Prefill weighted five-shape throughput at
+M512 is 84.67 TOPS (wide `gate_up`/`down` shapes are 90–95 TOPS; small-N
+qkv/gate remain the limiting shapes), and the prefill kernel was not changed.
+
+End-to-end 2 × T10 runs (Muse-Glimmer-1.5-30B-INT4, TP2, DFlash2/7, GPU P0
+1590 MHz) were within run-to-run variation: 4K/128 prefill 2,753–2,840 →
+2,868 tok/s, decode 162–165 → 165.3–165.8 tok/s; 32K/512 prefill 2,461–2,485 →
+2,484–2,507 tok/s, decode 99.5–99.8 → 100.0–100.1 tok/s. The quality gate
+(chat, JSON, tool, 27K long-context, image placeholder, GSM8K 4 tasks, three
+repeats) produced identical token IDs, `max|Δlogprob| = 0` and `ΔNLL = 0`
+against the shipped library; exact-shape checks, canary/CUDA graph checks and
+compute-sanitizer memcheck/racecheck/synccheck all report zero errors.
+
 ### SM75 FlashInfer FP8 verify tile-Q comparison
 
 The default SM75 image applies `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`, adapted from `lepoulet1/VLLM-SM75-lepoulet` commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7` (`07-attn-glimmer.patch`, Apache-2.0; upstream FlashInfer and vLLM notices are preserved). On SM75 the patch changes the FlashInfer FA2 planner through `MuseTileQ`: packed query lengths 65–128 with 128-dim `head_dim`/`head_dim_qk` and 1-byte (FP8/FP4) KV return `cta_tile_q=64` instead of the upstream 128-row tile; every other shape keeps the upstream `FA2DetermineCtaTileQ` result. The Muse-Glimmer DFlash2/7 verification step packs 8 query tokens × GQA group 16 = 128 rows on FP8 KV, so its plan moves from 128 to 64. The Dockerfile also points the FA2 `batch_prefill.cu` and `batch_prefill_paged.cu` includes at a versioned copy of the patched header (`scheduler_muse_tileq_v1.cuh`), so an existing host FlashInfer JIT cache rewrites the generated host source and rebuilds the affected batch-prefill object instead of reusing baseline objects.
