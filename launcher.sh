@@ -25,6 +25,15 @@ PROFILE_DIR=${PROFILE_DIR:-"$MANAGER_ROOT/profiles"}
 TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
 LOG_DIR=${LOG_DIR:-"$MANAGER_ROOT/run-logs"}
 STATE_FILE=${STATE_FILE:-"$LOG_DIR/start-manager.state"}
+INSTANCE_PRESET_HELPER="$MANAGER_ROOT/tools/launcher_presets.py"
+INSTANCE_PRESET_LOAD=${INSTANCE_PRESET_LOAD:-}
+INSTANCE_PRESET_SAVE=${INSTANCE_PRESET_SAVE:-}
+INSTANCE_PRESET_LIST=${INSTANCE_PRESET_LIST:-0}
+INSTANCE_PRESET_DELETE=${INSTANCE_PRESET_DELETE:-}
+INSTANCE_PRESET_EXPORT_NAME=${INSTANCE_PRESET_EXPORT_NAME:-}
+INSTANCE_PRESET_EXPORT_PATH=${INSTANCE_PRESET_EXPORT_PATH:-}
+INSTANCE_PRESET_IMPORT=${INSTANCE_PRESET_IMPORT:-}
+INSTANCE_PRESET_NAME=${INSTANCE_PRESET_NAME:-}
 MODEL_HISTORY_LIMIT=10
 STAMP=$(date +%Y%m%d-%H%M%S)
 VERSION=${VERSION:-$FORK_RELEASE}
@@ -1467,6 +1476,93 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION
 )
 
+# User-facing settings that are not route-profile keys.  Instance presets
+# capture these in addition to anything explicitly passed through --set so a
+# saved service keeps its model paths, endpoint, topology and chat defaults.
+INSTANCE_PRESET_EXTRA_KEYS=(
+  MODEL_DIR
+  SERVED_NAME
+  SPECULATIVE_MODEL
+  PER_REQUEST_SPEC_DECODE_METRICS
+  PREFILL_SCHEDULE_INTERVAL
+  PLE_PLACEMENT
+  QWEN4_LOOP_ADAPTER
+  GGUF_QSA_CPU_GIB
+  GGUF_QSA_GPU_MIB
+  GGUF_EXPERT_CPU_GIB
+  GGUF_EXPERT_CACHE_SLOTS
+  GGUF_FILE
+  GGUF_MM_PROJ
+  OPTIMIZATION_LEVEL
+  PORT
+  SERVICE_SCOPE
+  API_ALLOWED_ORIGINS
+  GPU_DEVICES
+  TP_SIZE
+  PP_SIZE
+  DP_SIZE
+  CHAT_TEMPLATE_FILE
+  CHAT_TEMPLATE_PRESET
+  REASONING_PARSER
+  DEFAULT_CHAT_TEMPLATE_KWARGS
+  REASONING_MODE
+  REASONING_BUDGET
+  ENABLE_AUTO_TOOL_CHOICE
+  TOOL_CALL_PARSER
+  TOOL_PARSER_PLUGIN
+  ENABLE_PREFIX_CACHING
+  PREFIX_CACHE_RETENTION_INTERVAL
+  PREFIX_CACHE_NEXT_TURN_RETENTION
+  KV_DISK_CACHE_DIR
+  KV_DISK_CPU_BYTES
+  ENABLE_PROMPT_TOKENS_DETAILS
+  DISABLE_PREFIX_CACHING
+  VLLM_ENFORCE_STRICT_TOOL_CALLING
+  MAMBA_CACHE_MODE
+  ENFORCE_EAGER
+  ACTIVATION_STEERING
+  ACTIVATION_STEERING_VECTORS
+  ACTIVATION_STEERING_CAPTURE
+  CUSTOM_ALL_REDUCE_MODE
+  DISABLE_LOG_STATS
+  START_TIMEOUT
+  MM_IMAGE_LIMIT
+  MM_LIMIT_JSON
+  CUDA_VISIBLE_DEVICES
+  CUDA_DEVICE_ORDER
+  LANGUAGE_MODEL_ONLY
+  DISABLE_HYBRID_KV_CACHE_MANAGER
+  DISABLE_CUSTOM_ALL_REDUCE
+  VLLM_ALLOW_LONG_MAX_MODEL_LEN
+  VLLM_TURBOQUANT_SPEC_DECODE_CHUNK_SIZE
+  VLLM_INT8KV_FA_CASCADE_DEQUANT
+  VLLM_INT8KV_FA_CONTINUATION_DEQUANT
+  VLLM_INT8KV_FA_PREFILL
+  SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH
+  SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION
+  SPECULATIVE_DRAFT_TP_SIZE
+  SPECULATIVE_MAX_MODEL_LEN
+  SPECULATIVE_ATTENTION_BACKEND
+  SPECULATIVE_KV_CACHE_DTYPE
+  MTP_K
+  HF_OVERRIDES_JSON
+  ADDITIONAL_CONFIG_JSON
+  SPECULATIVE_CONFIG
+  COMPILATION_CONFIG_JSON
+  ATTENTION_BACKEND
+  HF_ROUTE_MODE
+  HF_DOWNLOAD_ROUTE_MODE
+  HF_ENDPOINT
+  HF_ACTIVE_ENDPOINT
+  HF_OFFICIAL_ENDPOINT
+  HF_MIRROR_ENDPOINT
+  SKIP_STARTUP_SMOKE
+  VLLM_SM75_PREFER_HUMMING
+  DEEPSEEK_MARLIN
+  PROFILE
+  PROFILE_FILE
+)
+
 declare -A CONFIG_FLAG_TO_KEY=()
 declare -A CONFIG_KNOWN_KEYS=()
 declare -A CONFIG_BOOLEAN_KEYS=()
@@ -1758,6 +1854,69 @@ parse_launcher_args() {
         CONSOLE_MODE=0
         LAUNCHER_CLASSIC=1
         ;;
+      --instance-preset)
+        (($#)) || die "--instance-preset expects NAME or PATH."
+        INSTANCE_PRESET_LOAD=$1
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --instance-preset=*)
+        INSTANCE_PRESET_LOAD=${arg#--instance-preset=}
+        [[ -n "$INSTANCE_PRESET_LOAD" ]] || die "--instance-preset expects NAME or PATH."
+        NON_INTERACTIVE=1
+        ;;
+      --save-instance-preset)
+        (($#)) || die "--save-instance-preset expects NAME."
+        INSTANCE_PRESET_SAVE=$1
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --save-instance-preset=*)
+        INSTANCE_PRESET_SAVE=${arg#--save-instance-preset=}
+        [[ -n "$INSTANCE_PRESET_SAVE" ]] || die "--save-instance-preset expects NAME."
+        NON_INTERACTIVE=1
+        ;;
+      --list-instance-presets)
+        INSTANCE_PRESET_LIST=1
+        NON_INTERACTIVE=1
+        ;;
+      --delete-instance-preset)
+        (($#)) || die "--delete-instance-preset expects NAME."
+        INSTANCE_PRESET_DELETE=$1
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --delete-instance-preset=*)
+        INSTANCE_PRESET_DELETE=${arg#--delete-instance-preset=}
+        [[ -n "$INSTANCE_PRESET_DELETE" ]] || die "--delete-instance-preset expects NAME."
+        NON_INTERACTIVE=1
+        ;;
+      --export-instance-preset)
+        (($# >= 2)) || die "--export-instance-preset expects NAME and DESTINATION."
+        INSTANCE_PRESET_EXPORT_NAME=$1
+        INSTANCE_PRESET_EXPORT_PATH=$2
+        shift 2
+        NON_INTERACTIVE=1
+        ;;
+      --import-instance-preset)
+        (($#)) || die "--import-instance-preset expects FILE."
+        INSTANCE_PRESET_IMPORT=$1
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --import-instance-preset=*)
+        INSTANCE_PRESET_IMPORT=${arg#--import-instance-preset=}
+        [[ -n "$INSTANCE_PRESET_IMPORT" ]] || die "--import-instance-preset expects FILE."
+        NON_INTERACTIVE=1
+        ;;
+      --instance-preset-name)
+        (($#)) || die "--instance-preset-name expects NAME."
+        INSTANCE_PRESET_NAME=$1
+        shift
+        ;;
+      --instance-preset-name=*)
+        INSTANCE_PRESET_NAME=${arg#--instance-preset-name=}
+        ;;
       --mode)
         (($#)) || die "--mode expects safe, normal, fast, or aggressive."
         set_config_override MODE "$1" cli
@@ -1847,6 +2006,128 @@ parse_launcher_args() {
         ;;
     esac
   done
+}
+
+instance_preset_helper() {
+  python3 "$INSTANCE_PRESET_HELPER" "$@"
+}
+
+validate_instance_preset_options() {
+  local actions=0
+  [[ "$INSTANCE_PRESET_LIST" == "1" ]] && actions=$((actions + 1))
+  [[ -n "$INSTANCE_PRESET_DELETE" ]] && actions=$((actions + 1))
+  [[ -n "$INSTANCE_PRESET_EXPORT_NAME" ]] && actions=$((actions + 1))
+  [[ -n "$INSTANCE_PRESET_IMPORT" ]] && actions=$((actions + 1))
+  [[ -n "$INSTANCE_PRESET_SAVE" ]] && actions=$((actions + 1))
+  (( actions <= 1 )) || die "Choose only one instance preset save/import/export/list/delete action."
+  if [[ -n "$INSTANCE_PRESET_NAME" && -z "$INSTANCE_PRESET_IMPORT" ]]; then
+    die "--instance-preset-name is only supported with --import-instance-preset."
+  fi
+}
+
+load_instance_preset() {
+  local request=$1 path key value explicit_key route_key hard_override
+  local -A preset_explicit=()
+
+  if ! path=$(instance_preset_helper path "$request"); then
+    echo "ERROR: Could not load instance preset: $request" >&2
+    return 1
+  fi
+
+  while IFS= read -r explicit_key; do
+    [[ -n "$explicit_key" ]] || continue
+    preset_explicit["$explicit_key"]=1
+  done < <(instance_preset_helper emit-explicit "$path")
+
+  # Preset values are emitted as NUL-separated key/value pairs by the trusted
+  # helper, so arbitrary paths and JSON values never need shell evaluation.
+  while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    if config_key_has_override "$key"; then
+      continue
+    fi
+    hard_override=0
+    if [[ "$key" == PROFILE || "$key" == PROFILE_FILE || -n "${preset_explicit[$key]+x}" ]]; then
+      hard_override=1
+    else
+      for route_key in "${ROUTE_PROFILE_KEYS[@]}"; do
+        if [[ "$key" == "$route_key" ]]; then
+          hard_override=1
+          break
+        fi
+      done
+    fi
+    # Presence-sensitive neutral defaults must not become explicit overrides;
+    # otherwise MTP/DFlash validation would reject a valid saved route.
+    case "$key:$value" in
+      SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:0|SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:|SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:0|SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:|MTP_K:0|MTP_K:)
+        hard_override=0
+        ;;
+    esac
+    if (( hard_override )); then
+      set_config_override "$key" "$value" preset
+    else
+      printf -v "$key" '%s' "$value"
+      export "$key"
+    fi
+  done < <(instance_preset_helper emit-nul "$path")
+
+  if [[ -n "${PROFILE:-}${PROFILE_FILE:-}" ]] && ! resolve_profile_file >/dev/null 2>&1; then
+    echo "WARNING: Instance preset '$request' references unavailable profile '${PROFILE_FILE:-$PROFILE}'; using its saved self-contained settings." >&2
+    unset PROFILE PROFILE_FILE
+    unset "CONFIG_OVERRIDE_SOURCE[PROFILE]" "CONFIG_OVERRIDE_SOURCE[PROFILE_FILE]" 2>/dev/null || true
+  fi
+}
+
+resolve_instance_preset_defaults() {
+  MODE=${MODE:-fast}
+  PORT=${PORT:-8000}
+  SERVICE_SCOPE=${SERVICE_SCOPE:-local}
+  START_TIMEOUT=${START_TIMEOUT:-900}
+  PP_SIZE=${PP_SIZE:-1}
+}
+
+emit_instance_preset_pairs() {
+  local key
+  local -A seen=()
+  local -a override_keys=()
+
+  for key in \
+    "${ROUTE_PROFILE_KEYS[@]}" \
+    "${NON_INTERACTIVE_CONFIG_KEYS[@]}" \
+    "${NON_INTERACTIVE_BOOLEAN_KEYS[@]}" \
+    "${INSTANCE_PRESET_EXTRA_KEYS[@]}"; do
+    [[ -n "$key" && -z "${seen[$key]:-}" ]] || continue
+    seen[$key]=1
+    [[ ${!key+x} ]] || continue
+    if [[ -z "${!key:-}" && -z "${CONFIG_OVERRIDE_SOURCE[$key]+x}" ]]; then
+      continue
+    fi
+    printf '%s\0%s\0' "$key" "${!key}"
+  done
+
+  if ((${#CONFIG_OVERRIDE_SOURCE[@]})); then
+    mapfile -t override_keys < <(printf '%s\n' "${!CONFIG_OVERRIDE_SOURCE[@]}" | sort -u)
+    for key in "${override_keys[@]}"; do
+      [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || continue
+      [[ -z "${seen[$key]:-}" && ${!key+x} ]] || continue
+      seen[$key]=1
+      printf '%s\0%s\0' "$key" "${!key}"
+    done
+  fi
+}
+
+save_instance_preset() {
+  local name=$1 explicit=""
+  local -a override_keys=()
+  resolve_instance_preset_defaults
+  if ((${#CONFIG_OVERRIDE_SOURCE[@]})); then
+    mapfile -t override_keys < <(printf '%s\n' "${!CONFIG_OVERRIDE_SOURCE[@]}" | sort -u)
+    explicit=$(printf '%s\n' "${override_keys[@]}" | paste -sd ' ' -)
+  fi
+  emit_instance_preset_pairs | instance_preset_helper save \
+    --name "$name" \
+    --launcher-version "${VERSION:-}" \
+    --explicit "$explicit"
 }
 
 reset_route_profile_fields() {
@@ -4286,6 +4567,17 @@ Notes:
   - DFlash repo IDs auto-probe Hugging Face official vs mirror at launch.
     Use HF_ENDPOINT or HF_DOWNLOAD_ROUTE_MODE=official|mirror to pin a route.
   - Non-interactive precedence is CLI > ENV > PROFILE > default.
+  - Instance presets are user-owned snapshots of the full Launcher
+    configuration (model/draft paths, endpoint, GPUs, route profile and global
+    chat/tool/reasoning settings); they live outside the repository in
+    ${XDG_CONFIG_HOME:-~/.config}/vllm-2080ti/instance-presets (override with
+    LAUNCHER_INSTANCE_PRESET_DIR). --instance-preset NAME_OR_PATH loads a
+    preset and then launches; CLI options still override preset values.
+    --save-instance-preset NAME saves the resolved config and exits.
+    --list-instance-presets, --delete-instance-preset NAME,
+    --export-instance-preset NAME FILE, and --import-instance-preset FILE
+    manage and move preset files; combine import with
+    --instance-preset-name NAME to store it under a new name.
   - Use --long-prefill-token-threshold to cap per-request prefill under load
     (default 128, 0 disables the cap). --prefill-schedule-interval controls
     how often prefill runs alongside decode (default 4, 1 allows every step).
@@ -10193,6 +10485,10 @@ run_start_flow() {
   collect_config_env || return 1
   apply_runtime_policy || return 1
   set_sm75_runtime_env
+  if [[ -n "${INSTANCE_PRESET_SAVE:-}" ]]; then
+    save_instance_preset "$INSTANCE_PRESET_SAVE" || return 1
+    return 0
+  fi
   START_TIMEOUT=${START_TIMEOUT:-900}
   if [[ "${PREFLIGHT:-0}" == "1" && "${PREFLIGHT_JSON:-0}" == "1" ]]; then
     select_model_runtime_image
@@ -10235,6 +10531,31 @@ main() {
   apply_launcher_path_defaults
   NON_INTERACTIVE=$(normalize_bool "${NON_INTERACTIVE:-0}")
   PRINT_CONFIG=$(normalize_bool "${PRINT_CONFIG:-0}")
+  validate_instance_preset_options
+
+  if [[ "$INSTANCE_PRESET_LIST" == "1" ]]; then
+    instance_preset_helper list
+    exit 0
+  fi
+  if [[ -n "$INSTANCE_PRESET_DELETE" ]]; then
+    instance_preset_helper delete "$INSTANCE_PRESET_DELETE"
+    exit 0
+  fi
+  if [[ -n "$INSTANCE_PRESET_EXPORT_NAME" ]]; then
+    instance_preset_helper export "$INSTANCE_PRESET_EXPORT_NAME" "$INSTANCE_PRESET_EXPORT_PATH"
+    exit 0
+  fi
+  if [[ -n "$INSTANCE_PRESET_IMPORT" ]]; then
+    if [[ -n "$INSTANCE_PRESET_NAME" ]]; then
+      instance_preset_helper import "$INSTANCE_PRESET_IMPORT" --name "$INSTANCE_PRESET_NAME"
+    else
+      instance_preset_helper import "$INSTANCE_PRESET_IMPORT"
+    fi
+    exit 0
+  fi
+  if [[ -n "$INSTANCE_PRESET_LOAD" ]]; then
+    load_instance_preset "$INSTANCE_PRESET_LOAD" || exit 1
+  fi
 
   if [[ "${MONITOR_MODE:-0}" == "1" ]]; then
     run_cli_monitor

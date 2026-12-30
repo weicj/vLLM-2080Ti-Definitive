@@ -39,6 +39,33 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 
 选择 `--service-scope lan`（local + LAN）即可向局域网浏览器提供服务。LAN 模式默认允许跨域请求和 Private Network Access 预检。在 **Advanced options** 中，API allowed origins 留空会使用服务范围的默认值，也可以填入允许的来源 JSON 数组，或填 `[]` 禁止跨域访问。比如只允许 LLM Speed Chat 时，可使用 `--api-allowed-origins '["https://weicj.github.io"]'`。每个来源填写协议、主机和可选端口，省略 URL 路径。Local-only 模式默认使用 `[]`。浏览器提示访问本地网络时，请允许该网页访问。
 
+## 实例预设
+
+`profiles/` 下的路线 Profile 随仓库发布，只包含路线字段。**实例预设**是用户自有的完整服务配置快照，包含模型与草稿路径、对外模型名、端口/范围/CORS 端点、GPU 拓扑、路线/Profile 字段，以及全局对话/工具/思考/前缀缓存默认设置。预设默认保存在仓库之外的 `${XDG_CONFIG_HOME:-~/.config}/vllm-2080ti/instance-presets`，不随仓库发布也不会被提交；可通过 `LAUNCHER_INSTANCE_PRESET_DIR` 改到其他目录。
+
+```bash
+# 保存已解析的完整配置（模型路径、端点、GPU、Profile、对话默认设置）
+./launcher.sh \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
+  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
+  --served-name muse-650k --port 8000 --service-scope lan \
+  --gpu-devices 0,1 --mode fast \
+  --save-instance-preset muse-2x650k
+
+# 一条命令切换/启动已保存的预设（CLI/环境变量仍优先于预设值）
+./launcher.sh --instance-preset muse-2x650k
+./launcher.sh --instance-preset muse-2x650k --port 8010 --print-config
+
+# 列出、导出、以新名称导入、删除预设
+./launcher.sh --list-instance-presets
+./launcher.sh --export-instance-preset muse-2x650k /path/to/muse-2x650k.json
+./launcher.sh --import-instance-preset /path/to/muse-2x650k.json \
+  --instance-preset-name muse-copy
+./launcher.sh --delete-instance-preset muse-copy
+```
+
+优先级为 CLI > 环境变量 > 实例预设 > Profile/默认值。预设自带完整字段：如果它引用的路线 Profile 在当前 `PROFILE_DIR` 中不存在，launcher 会给出警告并继续使用预设保存的字段值。预设文件为 JSON（`vllm-2080ti.instance-preset/v1`），解析时不会执行 shell 代码；也可以用 `--import-instance-preset` 导入旧版 shell `start-manager.state` 快照。机器本地的 launcher 路径（`LOG_DIR`、`STATE_FILE`、`RUNTIME_ROOT`、`PROFILE_DIR`、`TEMPLATE_DIR`）和 shell 控制变量不会写入预设。`--save-instance-preset` 保存后立即退出，不会启动服务。
 
 ## Prefill 调度
 
