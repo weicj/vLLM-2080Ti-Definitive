@@ -2365,6 +2365,7 @@ class ConsoleApp(RenderMixin):
             "retry_enabled": True,
             "retry_mode": "concurrency",
             "attempts": 0,
+            "oom_attempts": 0,
             "history": [],
         }
         self._profile_guide_show("concurrency")
@@ -2933,6 +2934,29 @@ class ConsoleApp(RenderMixin):
             self.modal = {"kind": "launch"}
             return
         lines = snapshot.get("lines", [])
+        failure_kind = data.profile_guide_failure_kind(lines)
+        if failure_kind == "oom":
+            oom_attempts = int(session.get("oom_attempts") or 0)
+            retry_util = None
+            if oom_attempts < data.PROFILE_GUIDE_GPU_UTIL_MAX_RETRIES:
+                retry_util = data.profile_guide_lower_gpu_util(
+                    session.get("gpu_util") or ""
+                )
+            if retry_util is None:
+                self._profile_guide_launching = False
+                self.modal = {"kind": "launch"}
+                self.toast(self.tr("profile_guide_retry_exhausted"), "danger", ttl=5.0)
+                return
+            session["gpu_util"] = retry_util
+            session["oom_attempts"] = oom_attempts + 1
+            self._profile_guide_apply_session()
+            self.toast(
+                self.tr("profile_guide_retry_gpu_util_toast", gpu_util=retry_util),
+                "warn",
+                ttl=5.0,
+            )
+            self._launch_background(replace=False)
+            return
         total = data.parse_kv_capacity_tokens(lines)
         attempts = int(session.get("attempts") or 0)
         retry = None

@@ -210,10 +210,13 @@ large profile sets stay browsable.
   chunk size (`MAX_BATCHED_TOKENS`, default 2048), automatic KV allocation or a
   fixed `KV_CACHE_MIB`, `GPU_UTIL` (default 0.9, must be strictly below 1.0;
   values such as 0.9999999 are accepted), single-session context (default
-  262144), and automatic KV reallocation on allocation failure. Reallocation
-  either prefers concurrency (keeps `MAX_NUM_SEQS`, lowers context) or prefers
-  context (keeps `MAX_MODEL_LEN`, lowers concurrency), rounding the available
-  KV token capacity down conservatively first. The wizard starts the service
+  262144), and automatic allocation fallback. Fallback either prefers
+  concurrency (keeps `MAX_NUM_SEQS`, lowers context) or prefers context (keeps
+  `MAX_MODEL_LEN`, lowers concurrency), rounding the available KV token
+  capacity down conservatively first. If startup fails with GPU out of memory
+  (for example during CUDA graph capture), the wizard lowers `GPU_UTIL` in
+  0.02 steps (floor 0.50, up to 5 retries) and retries before applying the
+  KV-capacity adjustment. The wizard starts the service
   with the generated values; if startup fails it retries the conservative
   configuration, and when the service passes it offers to save the profile
   with an editable default name such as

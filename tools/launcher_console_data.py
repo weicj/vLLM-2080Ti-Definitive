@@ -1342,10 +1342,10 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profile_guide_context_title": "Single-session context",
         "profile_guide_context_label": "Target context length in tokens (default 262144 = 262K)",
         "profile_guide_context_note": "Profile names use decimal thousands (1K = 1000 tokens), so 262144 is written as 262K.",
-        "profile_guide_retry_title": "KV allocation fallback",
-        "profile_guide_retry_label": "Automatically reallocate if KV allocation fails?",
+        "profile_guide_retry_title": "Allocation fallback",
+        "profile_guide_retry_label": "Automatically adjust if KV allocation or startup memory fails?",
         "profile_guide_retry_yes": "Automatic retry",
-        "profile_guide_retry_yes_desc": "Retry with a conservative configuration derived from the available KV tokens",
+        "profile_guide_retry_yes_desc": "Fit KV tokens conservatively, and lower GPU_UTIL on startup GPU OOM",
         "profile_guide_retry_no": "Do not retry",
         "profile_guide_retry_no_desc": "Show the startup failure without changing the configuration",
         "profile_guide_retry_mode_title": "Reallocation priority",
@@ -1353,8 +1353,9 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profile_guide_retry_concurrency_desc": "Keep MAX_NUM_SEQS and reduce the per-session context",
         "profile_guide_retry_context": "Prefer context length",
         "profile_guide_retry_context_desc": "Keep MAX_MODEL_LEN and reduce MAX_NUM_SEQS",
+        "profile_guide_retry_gpu_util_toast": "Startup ran out of GPU memory; lowering GPU_UTIL to {gpu_util} and retrying.",
         "profile_guide_retry_toast": "KV capacity {total} tokens is below target; retrying {concurrency} × {context}.",
-        "profile_guide_retry_exhausted": "KV allocation failed and no further conservative configuration could be derived.",
+        "profile_guide_retry_exhausted": "KV allocation or GPU memory failed and no further conservative configuration could be derived.",
         "profile_guide_success_title": "Service passed",
         "profile_guide_success_body": "Service started with {summary}. Save this configuration as a profile?",
         "profile_guide_save_profile": "Save profile",
@@ -1728,10 +1729,10 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profile_guide_context_title": "单会话目标上下文",
         "profile_guide_context_label": "目标上下文长度（tokens，默认 262144 = 262K）",
         "profile_guide_context_note": "配置命名使用十进制千位（1K = 1000 tokens），262144 写作 262K。",
-        "profile_guide_retry_title": "KV 分配失败回退",
-        "profile_guide_retry_label": "KV 分配失败时自动再分配？",
+        "profile_guide_retry_title": "分配失败回退",
+        "profile_guide_retry_label": "KV 分配失败或启动显存不足时自动调整？",
         "profile_guide_retry_yes": "自动再分配",
-        "profile_guide_retry_yes_desc": "根据实际可用 KV token 保守重算并重试启动",
+        "profile_guide_retry_yes_desc": "根据可用 KV token 保守重算，显存不足时降低 GPU_UTIL 后重试",
         "profile_guide_retry_no": "不自动重试",
         "profile_guide_retry_no_desc": "直接展示启动失败信息，不修改配置",
         "profile_guide_retry_mode_title": "再分配优先模式",
@@ -1739,8 +1740,9 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profile_guide_retry_concurrency_desc": "保住并发数，调小单会话上下文",
         "profile_guide_retry_context": "上下文优先",
         "profile_guide_retry_context_desc": "保住单会话上下文，调小并发数",
+        "profile_guide_retry_gpu_util_toast": "启动时显存不足，降低 GPU_UTIL 至 {gpu_util} 后重试。",
         "profile_guide_retry_toast": "实际 KV 容量 {total} tokens 低于目标，改用 {concurrency} × {context} 重试。",
-        "profile_guide_retry_exhausted": "KV 分配失败，无法继续推导更保守的配置。",
+        "profile_guide_retry_exhausted": "KV 分配或显存不足，无法继续推导更保守的配置。",
         "profile_guide_success_title": "服务通过",
         "profile_guide_success_body": "服务已使用 {summary} 启动成功，是否保存该配置？",
         "profile_guide_save_profile": "保存配置",
@@ -4406,6 +4408,9 @@ PROFILE_GUIDE_SPEC_METHODS: dict[str, str] = {
     "dspark": "dspark",
     "mtp": "mtp",
 }
+PROFILE_GUIDE_GPU_UTIL_STEP = 0.02
+PROFILE_GUIDE_GPU_UTIL_FLOOR = 0.50
+PROFILE_GUIDE_GPU_UTIL_MAX_RETRIES = 5
 PROFILE_GUIDE_KV_OPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
     "muse_glimmer": (
         ("fp8", "FP8"),
@@ -4739,6 +4744,45 @@ def profile_guide_retry_config(
             return None
         return {"MAX_NUM_SEQS": int(new_concurrency), "MAX_MODEL_LEN": int(new_context)}
     return None
+
+
+def profile_guide_lower_gpu_util(
+    current: str | float,
+    *,
+    step: float = PROFILE_GUIDE_GPU_UTIL_STEP,
+    floor: float = PROFILE_GUIDE_GPU_UTIL_FLOOR,
+) -> str | None:
+    try:
+        value = float(current)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or not (0.0 < value < 1.0):
+        return None
+    if value <= floor + 1e-9:
+        return None
+    lowered = max(floor, round(value - step, 6))
+    if lowered >= value - 1e-9:
+        return None
+    text = f"{lowered:.6f}".rstrip("0").rstrip(".")
+    return text or None
+
+
+def profile_guide_failure_kind(lines: Sequence[str] | str) -> str:
+    text = lines if isinstance(lines, str) else "\n".join(str(line) for line in lines)
+    lower = text.casefold()
+    if "gpu kv tokens:" in lower or "configured concurrency cannot be admitted" in lower:
+        return "kv"
+    oom_markers = (
+        "cuda out of memory",
+        "outofmemoryerror",
+        "tried to allocate",
+        "memory allocation failed with oom",
+    )
+    if any(marker in lower for marker in oom_markers):
+        return "oom"
+    if parse_kv_capacity_tokens(lines) is not None:
+        return "kv"
+    return ""
 
 
 def parse_kv_capacity_tokens(lines: Sequence[str] | str) -> int | None:

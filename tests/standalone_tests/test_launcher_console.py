@@ -3784,6 +3784,26 @@ class ConsoleAppTests(unittest.TestCase):
         self.assertIsNone(data.profile_guide_retry_config(4, 250000, 1000000, "concurrency"))
         self.assertEqual(data.parse_kv_capacity_tokens(["GPU KV cache size: 882,456 tokens"]), 882456)
         self.assertEqual(data.parse_kv_capacity_tokens(["GPU KV tokens: 640000"]), 640000)
+        self.assertEqual(data.profile_guide_lower_gpu_util("0.91"), "0.89")
+        self.assertEqual(data.profile_guide_lower_gpu_util("0.52"), "0.5")
+        self.assertIsNone(data.profile_guide_lower_gpu_util("0.50"))
+        self.assertIsNone(data.profile_guide_lower_gpu_util("1.0"))
+        self.assertEqual(
+            data.profile_guide_failure_kind(
+                ["torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB."]
+            ),
+            "oom",
+        )
+        self.assertEqual(
+            data.profile_guide_failure_kind(["ERROR: GPU KV tokens: 882456"]),
+            "kv",
+        )
+        self.assertEqual(
+            data.profile_guide_failure_kind(
+                ["CUDA out of memory", "ERROR: GPU KV tokens: 882456"]
+            ),
+            "kv",
+        )
         with tempfile.TemporaryDirectory() as tmp:
             muse = Path(tmp) / "Muse-Glimmer-1.5-30B"
             write_model(muse, model_type="muse_glimmer", quant="nvfp4")
@@ -3861,6 +3881,103 @@ class ConsoleAppTests(unittest.TestCase):
             )
             app.handle_key(ui.KeyEvent("enter"))
             self.assertEqual(app.modal["buffer"].text, "nomtp-fp8kv-4x220K-text-only.env")
+
+    def test_profile_guide_auto_retry_lowers_gpu_util_on_oom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            first = tmp_path / "first-run"
+            second = tmp_path / "second-run"
+            launcher = root / "launcher.sh"
+            launcher.write_text(
+                "#!/usr/bin/env bash\n"
+                f"if [ ! -f '{first}' ]; then\n"
+                f"  touch '{first}'\n"
+                "  echo 'torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB.'\n"
+                "  exit 2\n"
+                "fi\n"
+                f"if [ ! -f '{second}' ]; then\n"
+                f"  touch '{second}'\n"
+                "  echo 'ERROR: GPU KV tokens: 882,456'\n"
+                "  exit 2\n"
+                "fi\n"
+                "echo 'fake launcher started'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            launcher.chmod(0o755)
+            model = tmp_path / "Qwen3.8-27B-FP8"
+            write_model(model, model_type="qwen3_5", quant="fp8")
+            app = self.make_app(tmp_path, root=root, page="profiles")
+            app.use_model_path(str(model))
+            app.open_profile_guide_modal()
+            self._guide_text(app, "4")
+            self._guide_choice(app, "no")
+            self._guide_choice(app, "fp8")
+            self.assertEqual(app.modal["step"], "prefill")
+            self._guide_text(app, "2048")
+            self._guide_choice(app, "auto")
+            self.assertEqual(app.modal["step"], "gpu_util")
+            self._guide_text(app, "0.9")
+            self._guide_text(app, "250000")
+            self.assertEqual(app.modal["step"], "retry")
+            self._guide_choice(app, "yes")
+            self.assertEqual(app.modal["step"], "retry_mode")
+            self._guide_choice(app, "concurrency")
+            self._guide_wait_for_message(app)
+            self.assertIn("Service passed", app.modal["title"])
+            self.assertEqual(app.config.get("GPU_UTIL"), "0.88")
+            self.assertEqual(app.config.get("MAX_NUM_SEQS"), "4")
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "220000")
+            self.assertTrue(first.exists() and second.exists())
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["buffer"].text, "nomtp-fp8kv-4x220K-text-only.env")
+            app.handle_key(ui.KeyEvent("enter"))
+            saved = next(
+                p for p in app.config.profiles
+                if p.path.name == "nomtp-fp8kv-4x220K-text-only.env"
+            )
+            values = data.read_env_profile(saved.path)
+            self.assertEqual(values["GPU_UTIL"], "0.88")
+
+    def test_profile_guide_oom_retry_exhausts_at_gpu_util_floor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            launcher = root / "launcher.sh"
+            launcher.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo 'torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB.'\n"
+                "exit 2\n",
+                encoding="utf-8",
+            )
+            launcher.chmod(0o755)
+            model = tmp_path / "Qwen3.8-27B-FP8"
+            write_model(model, model_type="qwen3_5", quant="fp8")
+            app = self.make_app(tmp_path, root=root, page="profiles")
+            app.use_model_path(str(model))
+            app.open_profile_guide_modal()
+            self._guide_text(app, "4")
+            self._guide_choice(app, "no")
+            self._guide_choice(app, "fp8")
+            self.assertEqual(app.modal["step"], "prefill")
+            self._guide_text(app, "2048")
+            self._guide_choice(app, "auto")
+            self.assertEqual(app.modal["step"], "gpu_util")
+            self._guide_text(app, "0.51")
+            self._guide_text(app, "262144")
+            self.assertEqual(app.modal["step"], "retry")
+            self._guide_choice(app, "yes")
+            self._guide_choice(app, "concurrency")
+            for _ in range(200):
+                app.tick(0.02)
+                if not app._profile_guide_launching and app.launch_info.get("done"):
+                    break
+                time.sleep(0.01)
+            self.assertEqual(app.modal.get("kind"), "launch")
+            self.assertEqual(app.config.get("GPU_UTIL"), "0.5")
 
     def test_profile_guide_rendering_mouse_and_back(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
