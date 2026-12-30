@@ -222,8 +222,9 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
 ## quality
 
 The `quality/` tree holds fidelity-first routes. They are not the default
-maximum-context routes; use them when output fidelity matters more than
-context length or throughput.
+maximum-context routes; the Launcher Console auto-apply prefers a matching
+quality route as the quality-first default while the regular routes remain
+selectable for maximum context and throughput.
 
 ### 2x16G
 

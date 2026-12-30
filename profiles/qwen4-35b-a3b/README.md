@@ -299,7 +299,8 @@ Dual-2080Ti NVFP4-KV reference:
 
 The `quality/` tree holds fidelity-first routes that trade throughput and
 context capacity for lower numerical drift. Regular routes above remain the
-default for maximum context and throughput.
+maximum-context/throughput options; the Launcher Console auto-apply prefers a
+matching quality route as the quality-first default.
 
 ### 4x16G
 

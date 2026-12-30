@@ -221,7 +221,7 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
 
 ## quality
 
-`quality/` 目录保存质量优先的路由，不是默认的最大上下文路由；当输出保真比上下文长度或吞吐更重要时使用。
+`quality/` 目录保存质量优先的路由，不是最大上下文路由；当匹配时，Launcher Console 的自动匹配会优先选用 quality 路由作为质量优先默认，常规路由仍可选择以获得最大上下文与吞吐。
 
 ### 2x16G
 

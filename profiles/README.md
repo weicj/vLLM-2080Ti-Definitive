@@ -156,8 +156,10 @@ Quality-first routes live under `profiles/<model>/quality/`. They keep the
 same profile format but trade throughput and context capacity for lower
 numerical drift (for example FP16 target KV on Qwen4, or FP8 target KV with
 FP16 draft KV on Muse). Regular routes remain the default for maximum context
-and throughput. The validator enforces the allowed KV precision for each
-quality subtree.
+and throughput and stay selectable; when a quality route matches the model
+family, quantization, and GPU count, the Launcher Console auto-apply prefers it
+as the quality-first default. The validator enforces the allowed KV precision
+for each quality subtree.
 
 The Launcher also resolves legacy hardware-first paths and historical profile
 filenames in saved state and scripts to the new layout, including the

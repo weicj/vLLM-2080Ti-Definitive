@@ -772,12 +772,21 @@ class ConsoleDataTests(unittest.TestCase):
                 "GPU_UTIL=0.9\nMAX_NUM_SEQS=1\nMESSAGE_TYPE=text-only\nSPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\n",
                 encoding="utf-8",
             )
+            (pdir / "qwen4-35b-a3b" / "quality" / "fp8_w8a16" / "2x16G" / "tp2").mkdir(parents=True)
+            (pdir / "qwen4-35b-a3b" / "quality" / "fp8_w8a16" / "2x16G" / "tp2" / "quality.env").write_text(
+                "MODE=fast\nMODEL_FAMILY=qwen35\nQUANTIZATION=fp8\nKV_CACHE_DTYPE=float16\n"
+                "MAX_MODEL_LEN=131072\nGPU_UTIL=0.92\nMAX_NUM_SEQS=1\nMESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\n",
+                encoding="utf-8",
+            )
             profiles = data.scan_profiles(pdir)
-            self.assertEqual(len(profiles), 2)
+            self.assertEqual(len(profiles), 3)
             ranked = data.ranked_profiles(profiles, "qwen35", "fp8", 2)
-            self.assertEqual(ranked[0].relative, "2x2080Ti/qwen/a/match.env")
+            self.assertEqual(ranked[0].relative, "qwen4-35b-a3b/quality/fp8_w8a16/2x16G/tp2/quality.env")
+            self.assertEqual(ranked[1].relative, "2x2080Ti/qwen/a/match.env")
             self.assertGreater(ranked[0].score, ranked[1].score)
-            self.assertEqual(ranked[0].topology_hint, "2G")
+            self.assertEqual(ranked[0].topology_hint, "2x16G TP2")
+            self.assertEqual(ranked[1].topology_hint, "2G")
             # save_as_profile fills schema-required defaults for sparse configs
             ui_state = data.UiState(lang="en")
             config = data.LauncherConfig(
