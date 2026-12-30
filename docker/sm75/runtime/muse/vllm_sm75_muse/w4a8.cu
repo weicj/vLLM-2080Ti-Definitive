@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 #ifndef W4A8_MODE
 #define W4A8_MODE 0
@@ -29,6 +30,10 @@
 #define W4A8_SUMS_Q 3
 #endif
 constexpr int kTokenGroup = W4A8_TOKEN_GROUP;
+// Upper bound for peer-flag polling.  -1 (default) preserves the legacy
+// unbounded wait; a non-negative value aborts once exceeded instead of
+// hanging the GPU forever on a lost peer.
+constexpr long long kPeerFlagTimeoutNs = -1;
 // bit 0: skip global loads, bit 1: skip compute, bit 2: skip group epi,
 // bit 3: skip final global store
 #define W4A8_NOLOAD ((W4A8_MODE & 1) != 0)
@@ -38,6 +43,22 @@ constexpr int kTokenGroup = W4A8_TOKEN_GROUP;
 
 namespace muse_w4a8 {
 namespace {
+
+__device__ __forceinline__ void mma_s8_k16_nv(int& c0, int& c1, unsigned a,
+                                              unsigned b) {
+    asm("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 "
+        "{%0,%1}, {%2}, {%3}, {%0,%1};\n"
+        : "+r"(c0), "+r"(c1)
+        : "r"(a), "r"(b));
+}
+
+bool fp_fused_peer_allowed() {
+    const char* v = std::getenv("VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED");
+    if (v == nullptr) return false;
+    return std::strcmp(v, "1") == 0 || std::strcmp(v, "true") == 0 ||
+           std::strcmp(v, "TRUE") == 0 || std::strcmp(v, "yes") == 0 ||
+           std::strcmp(v, "YES") == 0;
+}
 
 constexpr int kMSteps = 8; // per warp token block is 64
 constexpr int kWsComputeWarps = 12;
@@ -626,10 +647,17 @@ __device__ __forceinline__ float inv_rms_6656_buf(const half2 (&x)[13],
     return rsqrtf(v * (1.f / 6656.f) + eps);
 }
 
-__device__ __forceinline__ void wait_peer_flag(const int* flag, int seq) {
+// Polls a peer flag.  Note: enabling a real timeout also requires an
+// outbound keep-alive / source-lifetime guarantee in the Python bridge, so
+// kPeerFlagTimeoutNs stays -1 (unbounded) until a GPU parity run validates
+// the watchdog; callers must not continue with a partially received buffer.
+__device__ __forceinline__ void wait_peer_flag(const int* flag, int seq,
+                                               long long timeout_ns) {
     if (flag != nullptr) {
         if (threadIdx.x == 0) {
             const int* fp = flag;
+            unsigned long long start_ns = 0;
+            if (timeout_ns >= 0) start_ns = clock64();
             for (;;) {
                 int v;
                 asm volatile("ld.global.cv.u32 %0, [%1];"
@@ -637,6 +665,12 @@ __device__ __forceinline__ void wait_peer_flag(const int* flag, int seq) {
                              : "l"(fp)
                              : "memory");
                 if (v >= seq) break;
+                if (timeout_ns >= 0 &&
+                    clock64() - start_ns > (unsigned long long)timeout_ns) {
+                    printf("w4a8 peer flag timeout: slot=%d seq=%d\n", seq & 63,
+                           seq);
+                    __trap();
+                }
                 __nanosleep(64);
             }
         }
@@ -654,7 +688,7 @@ __global__ __launch_bounds__(256) void norm_quant_post_attn_fused_kernel(
     int base_seq, int chunk_rows, half2* __restrict__ residual_out,
     int8_t* __restrict__ codes, int32_t* __restrict__ sums,
     float* __restrict__ scales, int m, int sum_stride, int code_mpad,
-    float eps_post, float eps_preff) {
+    float eps_post, float eps_preff, long long timeout_ns) {
     const int token = blockIdx.x;
     if (token >= m) return;
     const int tid = threadIdx.x;
@@ -662,7 +696,7 @@ __global__ __launch_bounds__(256) void norm_quant_post_attn_fused_kernel(
     const int warp = tid >> 5;
     {
         const int target = base_seq + token / chunk_rows;
-        wait_peer_flag(flag + (target & 63), target);
+        wait_peer_flag(flag + (target & 63), target, timeout_ns);
     }
     const int64_t row = static_cast<int64_t>(token) * 3328;
     half2 x[13];
@@ -803,7 +837,7 @@ __global__ __launch_bounds__(256) void norm_residual_fused_kernel(
     const int tid = threadIdx.x;
     {
         const int target = base_seq + token / chunk_rows;
-        wait_peer_flag(flag + (target & 63), target);
+        wait_peer_flag(flag + (target & 63), target, kPeerFlagTimeoutNs);
     }
     const int64_t row = static_cast<int64_t>(token) * 3328;
     half2 a[13];
@@ -879,6 +913,21 @@ void fused_post_attn_norm_quant(
     int32_t* sums, float* scales, int m, float eps_post, float eps_preff,
     cudaStream_t stream) {
     if (m <= 0) return;
+    // All kernel pointers below are declared __restrict__; aliasing any of
+    // them is undefined behaviour, so reject overlapping ranges outright.
+    const __half* ptrs[] = {x_local, x_peer, hidden, w_post, w_preff,
+                            residual_out};
+    for (int i = 0; i < 6; ++i) {
+        for (int j = i + 1; j < 6; ++j) {
+            if (ptrs[i] != nullptr && ptrs[i] == ptrs[j]) {
+                std::fprintf(stderr,
+                             "fused_post_attn_norm_quant requires distinct "
+                             "tensor buffers (input %d aliases %d)\n",
+                             i, j);
+                std::abort();
+            }
+        }
+    }
     const int code_mpad = (m + 63) & ~63;
     const int sum_stride = (m + 7) & ~7;
     norm_quant_post_attn_fused_kernel<<<m, 256, 0, stream>>>(
@@ -888,7 +937,7 @@ void fused_post_attn_norm_quant(
         reinterpret_cast<const half2*>(w_post),
         reinterpret_cast<const half2*>(w_preff), flag, base_seq, chunk_rows,
         reinterpret_cast<half2*>(residual_out), codes, sums, scales, m,
-        sum_stride, code_mpad, eps_post, eps_preff);
+        sum_stride, code_mpad, eps_post, eps_preff, kPeerFlagTimeoutNs);
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -897,6 +946,18 @@ void fused_norm_residual(const __half* x_local, const __half* x_peer,
                          const int* flag, int base_seq, int chunk_rows,
                          __half* y, int m, float eps, cudaStream_t stream) {
     if (m <= 0) return;
+    const __half* ptrs[] = {x_local, x_peer, residual, w, y};
+    for (int i = 0; i < 5; ++i) {
+        for (int j = i + 1; j < 5; ++j) {
+            if (ptrs[i] != nullptr && ptrs[i] == ptrs[j]) {
+                std::fprintf(stderr,
+                             "fused_norm_residual requires distinct tensor "
+                             "buffers (input %d aliases %d)\n",
+                             i, j);
+                std::abort();
+            }
+        }
+    }
     norm_residual_fused_kernel<<<m, 256, 0, stream>>>(
         reinterpret_cast<const half2*>(x_local),
         reinterpret_cast<const half2*>(x_peer),
@@ -1314,8 +1375,11 @@ __global__ __launch_bounds__(kThreads, W4A8_MINBLOCKS) void w4a8_gemm_kernel(
         if ((tok_warp >> 1) == part) {
             const int lbase = tok_lbase - part * 64;
             if (full_token_tile) {
-                float2 ts = *reinterpret_cast<const float2*>(
-                    token_scales + token0 + tok_lbase + 2 * lane);
+                float2 ts = make_float2(0.0f, 0.0f);
+                if (lane < 16) {
+                    ts = *reinterpret_cast<const float2*>(
+                        token_scales + token0 + tok_lbase + 2 * lane);
+                }
 #pragma unroll
                 for (int mi = 0; mi < 4; ++mi) {
                     const int src = mi * 4 + t;
@@ -1885,6 +1949,197 @@ void launch_w4a8_small(const uint8_t* weight_codes, const uint32_t* params,
         k, npad);
 }
 
+
+// Rank 4 decode variants: non-volatile MMA, MSTEPS=8 for 33..64 tokens,
+// kSmallRows=32 for narrow-N M<=8 (more CTAs to fill 56 SMs).
+__device__ __forceinline__ void mma_s8_nv(int& c0, int& c1, int& c2, int& c3,
+                                         unsigned a0, unsigned a1, unsigned a2,
+                                         unsigned a3, unsigned b0, unsigned b1) {
+    mma_s8_k16_nv(c0, c1, a0, b0);
+    mma_s8_k16_nv(c0, c1, a2, b1);
+    mma_s8_k16_nv(c2, c3, a1, b0);
+    mma_s8_k16_nv(c2, c3, a3, b1);
+}
+
+template <int MSTEPS>
+__device__ __forceinline__ void compute_chunk_small_nv(
+    const int8_t* __restrict__ act_chunk_base, int lane, const uint4& wfrag,
+    int dot[MSTEPS][4]) {
+    unsigned a0[4], a1[4];
+    a0[0] = wfrag.x & 0x0f0f0f0fu;
+    a0[1] = wfrag.y & 0x0f0f0f0fu;
+    a0[2] = (wfrag.x >> 4) & 0x0f0f0f0fu;
+    a0[3] = (wfrag.y >> 4) & 0x0f0f0f0fu;
+    a1[0] = wfrag.z & 0x0f0f0f0fu;
+    a1[1] = wfrag.w & 0x0f0f0f0fu;
+    a1[2] = (wfrag.z >> 4) & 0x0f0f0f0fu;
+    a1[3] = (wfrag.w >> 4) & 0x0f0f0f0fu;
+#pragma unroll
+    for (int mi = 0; mi < MSTEPS; ++mi) {
+        const uint4 bv = *reinterpret_cast<const uint4*>(
+            act_chunk_base + mi * 512 + lane * 16);
+        mma_s8_nv(dot[mi][0], dot[mi][1], dot[mi][2], dot[mi][3], a0[0],
+                  a0[1], a0[2], a0[3], bv.x, bv.y);
+        mma_s8_nv(dot[mi][0], dot[mi][1], dot[mi][2], dot[mi][3], a1[0],
+                  a1[1], a1[2], a1[3], bv.z, bv.w);
+    }
+}
+
+template <int MSTEPS, int ROWS_PER_CTA>
+__global__ __launch_bounds__((ROWS_PER_CTA / 16) * 32) void w4a8_gemm_decode_kernel(
+    const uint8_t* __restrict__ weight_codes,
+    const uint32_t* __restrict__ params,
+    const int8_t* __restrict__ act_codes,
+    const int32_t* __restrict__ group_sums,
+    const float* __restrict__ token_scales, __half* __restrict__ out, int m,
+    int n, int k, int npad) {
+    extern __shared__ __align__(16) uint8_t smem[];
+    constexpr int kWarps = ROWS_PER_CTA / 16;
+    constexpr int kThreadsD = kWarps * 32;
+    constexpr int kStrideD = ROWS_PER_CTA + 8;
+    const int row0 = blockIdx.x * ROWS_PER_CTA;
+    const int tid = threadIdx.x;
+    const int lane = tid & 31;
+    const int warp = tid >> 5;
+    const int g = lane >> 2;
+    const int t = lane & 3;
+    const int row_base = warp * 16;
+    const int row_l0 = row_base + g;
+    const int row_l1 = row_l0 + 8;
+    const int total_chunks = k >> 6;
+    const int sum_stride = (m + 7) & ~7;
+    const int code_mpad = (m + 63) & ~63;
+    const int64_t act_chunk_stride = static_cast<int64_t>(code_mpad) * 64;
+    const int weight_row_tiles = npad >> 4;
+    const int rt = (row0 >> 4) + warp;
+
+    int dot[MSTEPS][4];
+    float res[MSTEPS][4];
+#pragma unroll
+    for (int mi = 0; mi < MSTEPS; ++mi) {
+#pragma unroll
+        for (int ai = 0; ai < 4; ++ai) {
+            dot[mi][ai] = 0;
+            res[mi][ai] = 0.0f;
+        }
+    }
+    uint4 wcur = load_weight_frag_rt(weight_codes, 0, rt, weight_row_tiles);
+    uint4 wnext;
+    uint32_t p0 = 0, p1 = 0;
+    float2 my_sums = make_float2(0.0f, 0.0f);
+    for (int c = 0; c < total_chunks; ++c) {
+        const int grp = c >> 2;
+        const int q = c & 3;
+        if (q == 0) {
+#pragma unroll
+            for (int mi = 0; mi < MSTEPS; ++mi) {
+#pragma unroll
+                for (int ai = 0; ai < 4; ++ai) dot[mi][ai] = 0;
+            }
+        }
+        if (q == W4A8_PARAM_Q) {
+            const int64_t base =
+                static_cast<int64_t>(grp) * npad + row0 + row_l0;
+            p0 = __ldg(params + base);
+            p1 = __ldg(params + base + 8);
+        }
+        if (q == W4A8_SUMS_Q) {
+            my_sums = make_float2(0.0f, 0.0f);
+            if (lane < MSTEPS * 4) {
+                const float* const gsp =
+                    reinterpret_cast<const float*>(group_sums) +
+                    static_cast<int64_t>(grp) * sum_stride;
+                const int tg0 = 2 * lane;
+                if (tg0 < m) my_sums.x = gsp[tg0];
+                if (tg0 + 1 < m) my_sums.y = gsp[tg0 + 1];
+            }
+        }
+        if (c + 1 < total_chunks) {
+            wnext = load_weight_frag_rt(weight_codes, c + 1, rt,
+                                        weight_row_tiles);
+        }
+        compute_chunk_small_nv<MSTEPS>(
+            act_codes + static_cast<int64_t>(c) * act_chunk_stride, lane, wcur,
+            dot);
+        if (q == 3) {
+            const float2 s0 = unpack_scale_offset(p0);
+            const float2 s1 = unpack_scale_offset(p1);
+#pragma unroll
+            for (int mi = 0; mi < MSTEPS; ++mi) {
+                const int src = mi * 4 + t;
+                const float f0 = __shfl_sync(0xffffffffu, my_sums.x, src);
+                const float f1 = __shfl_sync(0xffffffffu, my_sums.y, src);
+                res[mi][0] =
+                    fmaf(s0.x, fmaf(s0.y, f0, static_cast<float>(dot[mi][0])),
+                         res[mi][0]);
+                res[mi][1] =
+                    fmaf(s0.x, fmaf(s0.y, f1, static_cast<float>(dot[mi][1])),
+                         res[mi][1]);
+                res[mi][2] =
+                    fmaf(s1.x, fmaf(s1.y, f0, static_cast<float>(dot[mi][2])),
+                         res[mi][2]);
+                res[mi][3] =
+                    fmaf(s1.x, fmaf(s1.y, f1, static_cast<float>(dot[mi][3])),
+                         res[mi][3]);
+            }
+        }
+        if (c + 1 < total_chunks) wcur = wnext;
+    }
+    __half* const epi = reinterpret_cast<__half*>(smem);
+#pragma unroll
+    for (int mi = 0; mi < MSTEPS; ++mi) {
+        const int tl0 = mi * 8 + 2 * t;
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {
+            const int tl = tl0 + j;
+            if (tl < m) {
+                const float sc = token_scales[tl];
+                const int64_t e = static_cast<int64_t>(tl) * kStrideD;
+                epi[e + row_l0] = __float2half_rn(res[mi][j] * sc);
+                epi[e + row_l1] = __float2half_rn(res[mi][2 + j] * sc);
+            }
+        }
+    }
+    __syncthreads();
+    const bool aligned16 = ((n & 7) == 0);
+    constexpr int kBlockChunks = ROWS_PER_CTA / 8;
+    const int total_vec = MSTEPS * 8 * kBlockChunks;
+    for (int v = tid; v < total_vec; v += kThreadsD) {
+        const int tl = v / kBlockChunks;
+        const int chunk = v % kBlockChunks;
+        if (tl >= m) continue;
+        const int rl = chunk * 8;
+        const int rg = row0 + rl;
+        if (rg >= n) continue;
+        if (aligned16 && rg + 8 <= n) {
+            const uint4 vdata = *reinterpret_cast<const uint4*>(
+                epi + static_cast<int64_t>(tl) * kStrideD + rl);
+            *reinterpret_cast<uint4*>(
+                out + static_cast<int64_t>(tl) * n + rg) = vdata;
+        } else {
+            const int lim = (rg + 8 <= n) ? 8 : (n - rg);
+            for (int j = 0; j < lim; ++j) {
+                out[static_cast<int64_t>(tl) * n + rg + j] =
+                    epi[static_cast<int64_t>(tl) * kStrideD + rl + j];
+            }
+        }
+    }
+}
+
+template <int MSTEPS, int ROWS_PER_CTA>
+void launch_w4a8_decode(const uint8_t* weight_codes, const uint32_t* params,
+                        const int8_t* act_codes, const int32_t* group_sums,
+                        const float* token_scales, __half* out, int m, int n,
+                        int k, int npad, cudaStream_t stream) {
+    const int grid = (n + ROWS_PER_CTA - 1) / ROWS_PER_CTA;
+    const size_t smem = static_cast<size_t>(MSTEPS) * 8 * (ROWS_PER_CTA + 8) *
+                        sizeof(__half);
+    w4a8_gemm_decode_kernel<MSTEPS, ROWS_PER_CTA>
+        <<<grid, (ROWS_PER_CTA / 16) * 32, smem, stream>>>(
+            weight_codes, params, act_codes, group_sums, token_scales, out, m,
+            n, k, npad);
+}
+
 }  // namespace
 
 void w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
@@ -1895,16 +2150,22 @@ void w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
         std::fprintf(stderr, "w4a8_gemm requires K %% 256 == 0\n");
         std::abort();
     }
-    if (m <= 32) {
+    if (m <= 64) {
         if (m <= 8) {
-            launch_w4a8_small<1>(weight_codes, params, act_codes, group_sums,
-                                 token_scales, out, m, n, k, npad, stream);
+            launch_w4a8_decode<1, 64>(weight_codes, params, act_codes,
+                                      group_sums, token_scales, out, m, n, k,
+                                      npad, stream);
         } else if (m <= 16) {
-            launch_w4a8_small<2>(weight_codes, params, act_codes, group_sums,
-                                 token_scales, out, m, n, k, npad, stream);
-        } else {
+            launch_w4a8_decode<2, 64>(weight_codes, params, act_codes,
+                                      group_sums, token_scales, out, m, n, k,
+                                      npad, stream);
+        } else if (m <= 32) {
             launch_w4a8_small<4>(weight_codes, params, act_codes, group_sums,
                                  token_scales, out, m, n, k, npad, stream);
+        } else {
+            launch_w4a8_decode<8, 64>(weight_codes, params, act_codes,
+                                      group_sums, token_scales, out, m, n, k,
+                                      npad, stream);
         }
         CUDA_CHECK(cudaGetLastError());
         return;
@@ -1924,14 +2185,19 @@ void w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
     CUDA_CHECK(cudaGetLastError());
 }
 
+// local may alias peer (out is the local buffer); out must not alias either
+// restrict input.  The kernel performs out = local + peer.
 __global__ void w4a8_reduce_add_kernel(const __half* __restrict__ local,
                                       const __half* __restrict__ peer,
-                                      __half* __restrict__ out, int numel,
-                                      int call_id, int* __restrict__ peer_flags,
-                                      int* __restrict__ own_flags, int slot) {
+                                      __half* out, int numel, int call_id,
+                                      int* __restrict__ peer_flags,
+                                      int* __restrict__ own_flags, int slot,
+                                      long long timeout_ns) {
     if (threadIdx.x == 0) {
         const int* fp = peer_flags + slot;
         const int* fo = own_flags + slot;
+        unsigned long long start_ns = 0;
+        if (timeout_ns >= 0) start_ns = clock64();
         for (;;) {
             int vp, vo;
             asm volatile("ld.global.cv.u32 %0, [%1];"
@@ -1943,6 +2209,12 @@ __global__ void w4a8_reduce_add_kernel(const __half* __restrict__ local,
                          : "l"(fo)
                          : "memory");
             if (vp >= call_id && vo >= call_id) break;
+            if (timeout_ns >= 0 &&
+                clock64() - start_ns > (unsigned long long)timeout_ns) {
+                printf("w4a8 peer flag timeout: slot=%d seq=%d\n", slot,
+                       call_id);
+                __trap();
+            }
             __nanosleep(64);
         }
     }
@@ -2001,6 +2273,12 @@ void w4a8_gemm_pipeline_impl(
     int* local_own_flags = local_flags + 64;
     if (k % 256 != 0) {
         std::fprintf(stderr, "w4a8_gemm_pipeline requires K %% 256 == 0\n");
+        std::abort();
+    }
+    if (fused && !fp_fused_peer_allowed()) {
+        std::fprintf(stderr,
+                     "w4a8_gemm_pipeline_copy is disabled without "
+                     "VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED=1\n");
         std::abort();
     }
     static constexpr int kMaxChunks = 16;
@@ -2075,7 +2353,7 @@ void w4a8_gemm_pipeline_impl(
             int slot = seqs[i] & 63;
             w4a8_reduce_add_kernel<<<blocks, 256, 0, compute_stream>>>(
                 out + offset, local_recv + offset, out + offset, numel, seqs[i],
-                local_flags, local_own_flags, slot);
+                local_flags, local_own_flags, slot, kPeerFlagTimeoutNs);
             CUDA_CHECK(cudaGetLastError());
         }
     }

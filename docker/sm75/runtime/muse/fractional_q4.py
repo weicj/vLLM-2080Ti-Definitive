@@ -13,6 +13,7 @@ preserves the checkpoint's fractional offsets.
 from __future__ import annotations
 
 import json
+import os
 import weakref
 from dataclasses import replace
 from typing import Any
@@ -50,16 +51,51 @@ except Exception:  # Keep the Humming fallback when the experimental .so is abse
     _muse_w4a8 = None
 
 # Reuse the quantized activation workspace when two projections consume the
-# exact same immutable tensor (Muse computes qkv_proj and output_gate_proj from
-# the same hidden_states).  The weakref + version + workspace pointer checks
-# keep this safe across allocation reuse and CUDA graph capture.
+# exact same tensor in the same forward (Muse computes qkv_proj and
+# output_gate_proj from the same hidden_states).  The weakref + version +
+# workspace pointer checks keep this safe across allocation reuse, in-place
+# mutation and CUDA graph capture.
 _LAST_QUANT = None
 _QUANT_GEN = 0
+
+
+def _tensor_version(tensor) -> int | None:
+    """Return the autograd version counter, or None when unavailable.
+
+    Inference tensors created under ``torch.inference_mode`` do not track a
+    version counter at all, so callers must treat ``None`` as "unknown" and
+    refuse to hit the cache rather than reusing a potentially stale result.
+    """
+    try:
+        return int(tensor._version)
+    except Exception:
+        return None
+
+
+def _invalidate_quant_cache() -> None:
+    global _LAST_QUANT, _QUANT_GEN
+    _LAST_QUANT = None
+    _QUANT_GEN += 1
+
+
+def _w4a8_fused_peer_allowed() -> bool:
+    value = os.getenv("VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED", "")
+    return value.strip().lower() in {"1", "true", "yes"}
 
 
 def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales) -> bool:
     cache = _LAST_QUANT
     if cache is None or cache["gen"] != _QUANT_GEN:
+        return False
+    if cache.get("device") != x.device:
+        return False
+    # Any in-place weight/metadata change (or an inference tensor without a
+    # version counter) must not hit the cache.
+    x_version = _tensor_version(x)
+    if x_version is None or cache.get("x_version") != x_version:
+        return False
+    inputs_version = _tensor_version(inputs)
+    if inputs_version is None or cache.get("inputs_version") != inputs_version:
         return False
     if cache["x"]() is not x:
         return False
@@ -70,6 +106,18 @@ def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales) -> bool:
     if x.dtype != cache["dtype"]:
         return False
     if (rows, width) != cache["shape"]:
+        return False
+    if (
+        codes.shape != cache.get("codes_shape")
+        or sums.shape != cache.get("sums_shape")
+        or scales.shape != cache.get("scales_shape")
+        or codes.dtype != cache.get("codes_dtype")
+        or sums.dtype != cache.get("sums_dtype")
+        or scales.dtype != cache.get("scales_dtype")
+        or codes.device != x.device
+        or sums.device != x.device
+        or scales.device != x.device
+    ):
         return False
     if (
         codes.data_ptr() != cache["codes_ptr"]
@@ -238,6 +286,7 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
                 packed, scales, offsets, codes, params, n, npad, k, stream
             )
             torch.cuda.current_stream(device).synchronize()
+        _invalidate_quant_cache()
         layer.register_buffer("_w4a8_codes", codes)
         layer.register_buffer("_w4a8_params", params)
         layer._w4a8_npad = npad
@@ -268,7 +317,15 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
     ) -> bool:
         if _muse_w4a8 is None:
             return False
-        min_rows = 128 if getattr(layer, "_muse_fuse_reduce", False) else 512
+        if not _muse_w4a8._peer_pipeline_allowed():
+            return False
+        fuse_reduce = bool(getattr(layer, "_muse_fuse_reduce", False))
+        if fuse_reduce and not _w4a8_fused_peer_allowed():
+            # The fused consumer waits on peer flags without a paired
+            # non-fused wait and there is no GPU-validated watchdog yet; only
+            # use it when explicitly trusted.
+            fuse_reduce = False
+        min_rows = 128 if fuse_reduce else 512
         if rows < min_rows or rows > 2048 or n > 8192:
             return False
         if torch.cuda.is_current_stream_capturing():
@@ -316,7 +373,7 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         comm = self._peer_comm
         if comm is None or not comm.fits(rows, n):
             return False
-        if getattr(layer, "_muse_fuse_reduce", False):
+        if fuse_reduce and getattr(comm, "fused_supported", False):
             layer._w4a8_pending = comm.run_fused(
                 layer,
                 codes,
@@ -380,17 +437,32 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
                     inputs, codes, sums, scales, rows, width, stream
                 )
                 _QUANT_GEN += 1
-                if cacheable:
+                x_version = _tensor_version(x)
+                inputs_version = _tensor_version(inputs)
+                if (
+                    cacheable
+                    and x_version is not None
+                    and inputs_version is not None
+                ):
                     _LAST_QUANT = {
                         "x": weakref.ref(x),
                         "ptr": inputs.data_ptr(),
+                        "device": x.device,
                         "x_shape": x.shape,
                         "x_stride": x.stride(),
                         "dtype": x.dtype,
+                        "x_version": x_version,
+                        "inputs_version": inputs_version,
                         "shape": (rows, width),
                         "codes_ptr": codes.data_ptr(),
                         "sums_ptr": sums.data_ptr(),
                         "scales_ptr": scales.data_ptr(),
+                        "codes_shape": codes.shape,
+                        "sums_shape": sums.shape,
+                        "scales_shape": scales.shape,
+                        "codes_dtype": codes.dtype,
+                        "sums_dtype": sums.dtype,
+                        "scales_dtype": scales.dtype,
                         "gen": _QUANT_GEN,
                     }
                 else:
@@ -471,6 +543,7 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
             raise RuntimeError("Muse W4A8 selected an unquantized linear fallback")
         self.uses_custom_w4a8 = False
         if self._try_repack_custom(layer):
+            _invalidate_quant_cache()
             self.uses_custom_w4a8 = True
             self._row_parallel = isinstance(layer, RowParallelLinear)
             self.handles_tp_allreduce = bool(
@@ -502,6 +575,7 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         compute_config = json.loads(self.compute_config)
         compute_config["use_f16_accum"] = False
         self.compute_config = json.dumps(compute_config)
+        _invalidate_quant_cache()
 
     def apply(
         self,
