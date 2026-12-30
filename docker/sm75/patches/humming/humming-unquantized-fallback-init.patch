@@ -1,0 +1,12 @@
+--- a/vllm/model_executor/layers/quantization/humming.py
++++ b/vllm/model_executor/layers/quantization/humming.py
+@@ -423,6 +423,9 @@
+                         if name != "bias":
+                             delattr(layer, name)
+                     self.__class__ = UnquantizedLinearMethod  # type: ignore
++                    # The class swap skips __init__; initialize the base
++                    # GEMM implementation used by process_weights_after_loading.
++                    UnquantizedLinearMethod.__init__(self)
+                     tensor = torch.empty(
+                         (
+                             layer.output_partition_sizes_sum,
