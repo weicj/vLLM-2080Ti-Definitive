@@ -317,6 +317,8 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
     ) -> bool:
         if _muse_w4a8 is None:
             return False
+        if not _muse_w4a8._peer_pipeline_allowed():
+            return False
         fuse_reduce = bool(getattr(layer, "_muse_fuse_reduce", False))
         if fuse_reduce and not _w4a8_fused_peer_allowed():
             # The fused consumer waits on peer flags without a paired
@@ -331,20 +333,40 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         if self._peer_comm is None and not self._peer_tried:
             self._peer_tried = True
             try:
-                import torch.distributed as dist
+                from vllm.distributed.parallel_state import get_tp_group
 
-                di = dist.is_initialized()
-                ws = dist.get_world_size() if di else 0
-                dc = torch.cuda.device_count()
-                cu = int(torch.cuda.current_device())
-                if di and ws == 2 and dc >= 2:
-                    device_idx = int(
-                        out.device.index
-                        if out.device.index is not None
-                        else cu
+                tp_group = get_tp_group()
+                if (
+                    tp_group is not None
+                    and int(tp_group.world_size) == 2
+                ):
+                    local_error = None
+                    cu = 0
+                    device_idx = 0
+                    try:
+                        cu = int(torch.cuda.current_device())
+                        device_idx = int(
+                            out.device.index
+                            if out.device.index is not None
+                            else cu
+                        )
+                    except Exception as exc:
+                        local_error = exc
+                    # exchange_tp_peer_device coordinates device eligibility,
+                    # the ordinal exchange, and post-exchange validation over
+                    # the TP CPU subgroup.  Do not locally skip because one
+                    # rank sees a different number of CUDA devices.
+                    peer_dev = _muse_w4a8.exchange_tp_peer_device(
+                        cu,
+                        device=device_idx,
+                        tp_group=tp_group,
+                        local_error=local_error,
                     )
                     self._peer_comm = _muse_w4a8.get_peer_comm(
-                        device_idx, cu, 1 - cu
+                        device_idx,
+                        cu,
+                        peer_dev,
+                        tp_group=tp_group,
                     )
             except Exception:
                 self._peer_comm = None
