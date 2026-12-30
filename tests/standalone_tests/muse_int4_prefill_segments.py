@@ -150,11 +150,176 @@ def check_mixed_batch_fallback() -> None:
     print("PASS mixed prefill/decode batch falls back")
 
 
+def check_metadata_fallbacks() -> None:
+    prefill = Int4FlashInferPrefill(
+        torch.device("cpu"), 16, 16, 1, 128, 128**-0.5
+    )
+    block_table = torch.zeros((2, 2), dtype=torch.int32)
+
+    def check_false(metadata, label):
+        assert not prefill.plan(metadata), label
+
+    metadata = make_metadata([32], [16], block_table[:1])
+    metadata.is_prefilling = None
+    check_false(metadata, "missing is_prefilling")
+    metadata = make_metadata([32, 32], [16, 16], block_table)
+    metadata.seq_lens_cpu_upper_bound = None
+    check_false(metadata, "missing lengths")
+    metadata = make_metadata([32], [16], block_table[:1])
+    metadata.query_start_loc_cpu = torch.tensor([0], dtype=torch.int32)
+    check_false(metadata, "short query_start_loc")
+    metadata = make_metadata([32], [16], block_table[:1])
+    metadata.query_start_loc_cpu = torch.tensor([4, 20], dtype=torch.int32)
+    check_false(metadata, "nonzero query start")
+    metadata = make_metadata([32], [16], block_table[:1])
+    metadata.query_start_loc_cpu = torch.tensor([0, 16], dtype=torch.int32)
+    metadata.num_actual_tokens = 15
+    check_false(metadata, "num_actual_tokens mismatch")
+    metadata = make_metadata([32], [16], block_table[:1])
+    metadata.query_start_loc_cpu = torch.tensor([0, 0], dtype=torch.int32)
+    check_false(metadata, "zero query length")
+    metadata = make_metadata([16], [32], block_table[:1])
+    check_false(metadata, "query longer than sequence")
+    metadata = make_metadata([0], [1], block_table[:1])
+    check_false(metadata, "zero sequence length")
+    metadata = make_metadata([32], [16], block_table[:1])
+    metadata.block_table_tensor = torch.zeros((1, 1), dtype=torch.int32)
+    check_false(metadata, "block table too narrow")
+    metadata = make_metadata([32], [16], torch.zeros((0, 2), dtype=torch.int32))
+    check_false(metadata, "block table missing request row")
+    print("PASS staged metadata fallback checks")
+
+
+def check_workspace_lifecycle() -> None:
+    prefill = Int4FlashInferPrefill(
+        torch.device("cpu"), 16, 16, 1, 128, 128**-0.5
+    )
+
+    class FakeWrapper:
+        def __init__(self, int_bytes: int) -> None:
+            self.int_bytes = int_bytes
+            self.float_bytes = 0
+
+        def reset_workspace_buffer(self, workspace, int_workspace) -> None:
+            self.float_bytes = workspace.numel()
+            self.int_bytes = int_workspace.numel()
+
+    resets = []
+
+    class TrackingWrapper(FakeWrapper):
+        def reset_workspace_buffer(self, workspace, int_workspace) -> None:
+            resets.append((workspace.numel(), int_workspace.numel()))
+            super().reset_workspace_buffer(workspace, int_workspace)
+
+    def new_wrapper(workspace, int_bytes):
+        wrapper = TrackingWrapper(int_bytes)
+        wrapper.float_bytes = workspace.numel()
+        return wrapper
+
+    prefill._new_wrapper = new_wrapper
+    steps = [
+        (1, 512, 64),
+        (5, 1024, 128),
+        (2, 2048, 256),
+        (8, 4096, 512),
+        (1, 128, 32),
+    ]
+    peak_total_bytes = 0
+    for count, float_bytes, int_bytes in steps:
+        prefill._prepare_wrappers(count, float_bytes, int_bytes)
+        assert len(prefill.wrappers) == count
+        assert prefill.workspace_bytes >= float_bytes
+        assert all(
+            wrapper.float_bytes == prefill.workspace_bytes
+            for wrapper in prefill.wrappers
+        )
+        assert all(
+            wrapper.int_bytes == prefill.wrapper_int_bytes
+            for wrapper in prefill.wrappers
+        )
+        total = (
+            prefill.workspace_bytes
+            + len(prefill.wrappers) * prefill.wrapper_int_bytes
+        )
+        peak_total_bytes = max(peak_total_bytes, total)
+
+    assert prefill.workspace_bytes == 4096
+    assert prefill.wrapper_int_bytes == 512
+    assert peak_total_bytes == 4096 + 8 * 512
+    assert (
+        prefill.workspace_bytes
+        + len(prefill.wrappers) * prefill.wrapper_int_bytes
+        == 4096 + 512
+    )
+    # Resets happen only for wrappers that already exist when the shared
+    # workspace or int budget grows: 1 (step 2) + 2 (step 3) + 2 (step 4).
+    assert len(resets) == 5
+
+    # Repeating an identical or smaller batch reuses the existing wrapper and
+    # does not allocate or reset its workspace.
+    existing = list(prefill.wrappers)
+    resets_before = len(resets)
+    prefill._prepare_wrappers(1, 128, 32)
+    assert prefill.wrappers == existing
+    assert len(resets) == resets_before
+
+    # A new wide batch trims back to its own plan count and shares one float
+    # workspace; retained high-water workspace/int sizes stay bounded.
+    prefill._prepare_wrappers(8, 4096, 512)
+    assert len(prefill.wrappers) == 8
+    assert len({id(wrapper) for wrapper in prefill.wrappers}) == 8
+    prefill._prepare_wrappers(1, 128, 32)
+    assert len(prefill.wrappers) == 1
+    assert prefill.workspace_bytes == 4096
+    assert prefill.wrapper_int_bytes == 512
+    print("PASS staged workspace pool lifecycle 1->5->2->8->1")
+
+
+def check_oom_fallback() -> None:
+    prefill = Int4FlashInferPrefill(
+        torch.device("cpu"), 16, 16, 1, 128, 128**-0.5
+    )
+    prefill.workspace = torch.empty(1024, dtype=torch.uint8)
+    prefill.workspace_bytes = 1024
+    prefill.wrappers = [object(), object()]
+    prefill.wrapper_int_bytes = 128
+    metadata = SimpleNamespace(
+        query_start_loc_cpu=torch.tensor([0, 16], dtype=torch.int32),
+        seq_lens_cpu_upper_bound=torch.tensor([16], dtype=torch.int32),
+        is_prefilling=torch.tensor([True]),
+        num_reqs=1,
+        num_actual_tokens=16,
+        block_table_tensor=torch.zeros((1, 1), dtype=torch.int32),
+        max_seq_len=16,
+    )
+
+    def raise_oom(pages):
+        raise torch.cuda.OutOfMemoryError("simulated allocation failure")
+
+    prefill._ensure_staged = raise_oom
+    assert prefill.plan(metadata) is False
+    assert prefill.workspace is None
+    assert prefill.wrappers == []
+    assert prefill.staged is None
+    assert prefill.part_o is None and prefill.part_lse is None
+    assert prefill.acc_o is None and prefill.acc_lse is None
+    assert prefill.segmented is False
+    assert prefill.request_segments == []
+    print("PASS staged plan OOM fallback")
+
+
 if __name__ == "__main__":
     check_lse_merge()
     check_mixed_batch_fallback()
+    check_metadata_fallbacks()
+    check_workspace_lifecycle()
+    check_oom_fallback()
     if torch.cuda.is_available():
         check_segmented_case([6000], [512])
         check_segmented_case([4097, 1024], [512, 128])
         check_segmented_case([4097, 3000], [256, 512])
+        check_segmented_case([3072, 2560, 2048, 1536], [256, 192, 128, 64])
+        check_segmented_case(
+            [3072, 2560, 2048, 1536, 1280], [256, 192, 128, 64, 32]
+        )
         print("ALL SEGMENTED PREFILL TESTS PASSED")
