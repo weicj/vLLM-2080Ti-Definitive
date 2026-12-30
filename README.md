@@ -342,9 +342,16 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### Update
 
-`./update.sh` updates source files while keeping caches, logs and
-`profiles/local`; `--check [--json]` only reports status. For NemoChonk, run
-`./build.sh --with-nemochonk`; GHCR users pull the matching image.
+`./update.sh` updates Git checkouts and source archives while keeping caches,
+virtual environments, logs and `profiles/local`. The default `stable` channel
+checks and updates the latest official GitHub release; `--dev`
+(`--channel dev`) tracks the repository development branch (`dev`, override
+with `UPDATE_DEV_REF`) before it is released. `--check [--json]` reports status
+without updating; `--yes`, `--build`, `--no-build` and `--help` support
+scripts. The console auto-checks at startup and lets you switch between Stable
+and Dev in the Update panel (or with `S` / `D`). Rebuild with
+`./build.sh --with-nemochonk` when using NemoChonk, or pull the matching GHCR
+image when using GHCR.
 
 ## 🧭 Profiles
 

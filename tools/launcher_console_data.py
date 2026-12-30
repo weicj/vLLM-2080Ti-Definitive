@@ -1147,8 +1147,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_log": "Update log",
         "update_no_log": "No update log yet. Press C to check or U to update.",
         "update_confirm_title": "Run runtime update",
-        "update_confirm_body": "Run ./update.sh now? Services continue running but may need a restart after the update.",
-        "update_confirm_build_body": "Run ./update.sh and rebuild the runtime image? This can take a while.",
+        "update_confirm_body": "Run ./update.sh on the {channel} channel now? Services continue running but may need a restart after the update.",
+        "update_confirm_build_body": "Run ./update.sh on the {channel} channel and rebuild the runtime image? This can take a while.",
         "update_confirm_run": "Run update",
         "update_started": "Update started",
         "update_done": "Update finished successfully",
@@ -1157,7 +1157,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_error": "Update check failed: {error}",
         "update_busy": "Another update is already running",
         "update_no_script": "update.sh was not found in the repository root",
-        "update_hint": "C check · U update · B update+build · R rebuild · N notes · A auto-check · PgUp/PgDn log",
+        "update_hint": "C check · U update · B update+build · R rebuild · N notes · A auto-check · S stable · D dev · PgUp/PgDn log",
         "update_notes_title": "Update v{version} — release notes",
         "update_notes_empty": "No release notes were provided for this version.",
         "update_notes_unavailable": "No release notes available yet — run a check first.",
@@ -1169,6 +1169,12 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_auto_toggle": "Auto-check",
         "update_auto_enabled": "Startup update check enabled",
         "update_auto_disabled": "Startup update check disabled",
+        "update_channel": "Channel",
+        "update_channel_stable": "Stable",
+        "update_channel_dev": "Dev",
+        "update_channel_dev_with_ref": "Dev ({ref})",
+        "update_channel_set": "Update channel: {channel}",
+        "update_channel_busy": "Wait for the current update task to finish before switching channels",
         "modal_hint_notes": "↑↓/PgUp/PgDn scroll · ←→/Tab buttons · Enter confirm · Esc close",
         "field_optimization_level": "vLLM optimization level (-O0..-O3)",
         "field_prefill_interval": "Prefill schedule interval (steps)",
@@ -1258,7 +1264,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "modal_step_hint": "Click < > or press [ ] / < > to step the value · Enter confirms",
         "footer_instances": "N new · R rename · D delete · T/P restart · F refresh · F3/F4 switch · C chat · M monitor · Q quit",
         "footer_cache": "↑↓ select · Enter reuse · B bind · D delete · C clear all · R refresh",
-        "footer_update": "C check · U update · B update+build · R rebuild · N notes · A auto-check · PgUp/PgDn log",
+        "footer_update": "C check · U update · B update+build · R rebuild · N notes · A auto-check · S stable · D dev · PgUp/PgDn log",
         "footer_nav_menu": "↑↓ page · → enter · 1-9 jump · 0 update · ? help",
         "footer_settings_cat": "↑↓ category · → content · ←/Esc nav",
         "footer_system_cat": "↑↓ panel · → content · ←/Esc nav",
@@ -1267,8 +1273,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "chat_no_blocks": "No foldable blocks in this chat slot",
         "chat_block_focus": "Block {index}/{total}: {block}",
         "field_ctx_size_hint": "Qwen4 only supports DCP2 with TP4 × PP1, FP8/FP16 KV, BLNHC and DFlash2/looped AR.",
-        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. System holds runtime paths (Profile/Template dirs editable via directory browser; runtime root/tools/log/state/JIT/UI paths shown read-only), startup & runtime options (startup timeout, smoke-test skip, CUDA device order), appearance/language preferences, Help (full operations guide), About (project, author and runtime info), JIT cache and Update (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check).",
-        "help_source_update": "System → Update calls ./update.sh, auto-checks once at startup (A toggles), shows release notes before asking to update, and streams the log.",
+        "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. System holds runtime paths (Profile/Template dirs editable via directory browser; runtime root/tools/log/state/JIT/UI paths shown read-only), startup & runtime options (startup timeout, smoke-test skip, CUDA device order), appearance/language preferences, Help (full operations guide), About (project, author and runtime info), JIT cache and Update (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check, S stable channel, D dev channel).",
+        "help_source_update": "System → Update calls ./update.sh, auto-checks once at startup (A toggles), follows the official stable release by default and can switch to the development branch dev (D), shows release notes before asking to update, and streams the log.",
         "help_source_cache": "System → JIT Cache lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
         "profiles_show_all": "Show all",
         "profiles_folders": "Folders",
@@ -1574,8 +1580,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_log": "更新日志",
         "update_no_log": "暂无更新日志。按 C 检查更新，按 U 开始更新。",
         "update_confirm_title": "执行运行时更新",
-        "update_confirm_body": "现在运行 ./update.sh 吗？运行中的服务会继续运行，但更新后可能需要重启。",
-        "update_confirm_build_body": "运行 ./update.sh 并重新构建运行时镜像吗？这可能需要一些时间。",
+        "update_confirm_body": "现在在“{channel}”更新渠道运行 ./update.sh 吗？运行中的服务会继续运行，但更新后可能需要重启。",
+        "update_confirm_build_body": "在“{channel}”更新渠道运行 ./update.sh 并重新构建运行时镜像吗？这可能需要一些时间。",
         "update_confirm_run": "开始更新",
         "update_started": "更新已开始",
         "update_done": "更新成功完成",
@@ -1584,7 +1590,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_error": "检查更新失败：{error}",
         "update_busy": "已有更新任务在运行",
         "update_no_script": "仓库根目录中未找到 update.sh",
-        "update_hint": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · PgUp/PgDn 日志",
+        "update_hint": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · S 正式版 · D 开发版 · PgUp/PgDn 日志",
         "update_notes_title": "v{version} 更新说明",
         "update_notes_empty": "该版本未提供更新说明。",
         "update_notes_unavailable": "暂无更新说明，请先检查更新。",
@@ -1596,6 +1602,12 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_auto_toggle": "自动检查",
         "update_auto_enabled": "已开启启动时自动检查更新",
         "update_auto_disabled": "已关闭启动时自动检查更新",
+        "update_channel": "渠道",
+        "update_channel_stable": "正式版",
+        "update_channel_dev": "开发版",
+        "update_channel_dev_with_ref": "开发版（{ref}）",
+        "update_channel_set": "更新渠道：{channel}",
+        "update_channel_busy": "当前更新任务进行中，完成后再切换渠道",
         "modal_hint_notes": "↑↓/PgUp/PgDn 滚动 · ←→/Tab 选按钮 · Enter 确认 · Esc 关闭",
         "field_optimization_level": "vLLM 优化级别（-O0..-O3）",
         "field_prefill_interval": "Prefill 调度间隔（步）",
@@ -1685,7 +1697,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "modal_step_hint": "点击 < > 或按 [ ] / < > 阶梯调整数值 · Enter 确认",
         "footer_instances": "N 新建 · R 重命名 · D 删除 · T/P 重启 · F 刷新 · F3/F4 切换 · C 对话 · M 监控 · Q 退出",
         "footer_cache": "↑↓ 选择 · Enter 复用 · B 绑定 · D 删除 · C 清空全部 · R 刷新",
-        "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · PgUp/PgDn 日志",
+        "footer_update": "C 检查 · U 更新 · B 更新并构建 · R 重建 · N 更新说明 · A 自动检查 · S 正式版 · D 开发版 · PgUp/PgDn 日志",
         "footer_nav_menu": "↑↓ 页面 · → 进入 · 1-9 跳转 · 0 更新 · ? 帮助",
         "footer_settings_cat": "↑↓ 分类 · → 内容 · ←/Esc 导航",
         "footer_system_cat": "↑↓ 面板 · → 内容 · ←/Esc 导航",
@@ -1694,8 +1706,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "chat_no_blocks": "当前对话窗口没有可折叠的块",
         "chat_block_focus": "块 {index}/{total}：{block}",
         "field_ctx_size_hint": "Qwen4 仅在 TP4 × PP1、FP8/FP16 KV、BLNHC 与 DFlash2/循环 AR 下支持 DCP2。",
-        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。系统页包含运行时与目录（配置/模板目录可用目录浏览器修改；运行时根目录/工具目录/日志/状态/JIT/UI 路径只读展示）、启动与运行环境（启动超时、跳过 smoke 测试、CUDA 设备顺序）、外观与界面偏好、帮助（完整操作指南）、关于（项目、作者与运行时信息）、JIT 缓存与更新（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查）。",
-        "help_source_update": "系统 → 更新调用仓库里的 ./update.sh；启动时自动检查一次（A 可关闭），发现新版本先展示更新说明再询问是否更新，日志实时滚动。",
+        "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。系统页包含运行时与目录（配置/模板目录可用目录浏览器修改；运行时根目录/工具目录/日志/状态/JIT/UI 路径只读展示）、启动与运行环境（启动超时、跳过 smoke 测试、CUDA 设备顺序）、外观与界面偏好、帮助（完整操作指南）、关于（项目、作者与运行时信息）、JIT 缓存与更新（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查、S 正式版渠道、D 开发版渠道）。",
+        "help_source_update": "系统 → 更新调用仓库里的 ./update.sh；启动时自动检查一次（A 可关闭），默认跟踪正式版 Release，可切换为开发分支 dev（D），发现新版本先展示更新说明再询问是否更新，日志实时滚动。",
         "help_source_cache": "系统 → JIT 缓存列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
         "profiles_show_all": "显示全部",
         "profiles_folders": "目录",
@@ -4802,6 +4814,7 @@ class UiState:
     auto_match_profile: bool = True
     auto_open_chat: bool = True
     update_auto_check: bool = True
+    update_channel: str = "stable"
     live_metrics: bool = True
     temperature: float = 0.7
     max_tokens: int = 0
@@ -4830,6 +4843,7 @@ class UiState:
         state.auto_match_profile = bool(data.get("auto_match_profile", True))
         state.auto_open_chat = bool(data.get("auto_open_chat", True))
         state.update_auto_check = bool(data.get("update_auto_check", True))
+        state.update_channel = "dev" if str(data.get("update_channel", "")).strip().lower() == "dev" else "stable"
         state.live_metrics = bool(data.get("live_metrics", True))
         try:
             state.temperature = float(data.get("temperature", 0.7))
@@ -4863,6 +4877,7 @@ class UiState:
             "auto_match_profile": self.auto_match_profile,
             "auto_open_chat": self.auto_open_chat,
             "update_auto_check": self.update_auto_check,
+            "update_channel": self.update_channel,
             "live_metrics": self.live_metrics,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
@@ -6650,13 +6665,23 @@ class JitCacheManager:
 # ---------------------------------------------------------------------------
 
 
+UPDATE_CHANNELS: tuple[str, ...] = ("stable", "dev")
+UPDATE_DEV_REF_DEFAULT = "0.3.x"
+
+
+def normalize_update_channel(value: str) -> str:
+    text = str(value or "").strip().lower()
+    return "dev" if text in {"dev", "development", "mainline"} else "stable"
+
+
 class UpdateManager:
     """Run ./update.sh checks and updates without blocking the UI."""
 
-    def __init__(self, root: Path, *, timeout: float = 25.0):
+    def __init__(self, root: Path, *, timeout: float = 25.0, channel: str = "stable"):
         self.root = Path(root).resolve()
         self.script = self.root / "update.sh"
         self.timeout = timeout
+        self.channel = normalize_update_channel(channel)
         self._lock = threading.Lock()
         self._checking = False
         self.status: dict[str, Any] = self._local_status()
@@ -6675,6 +6700,8 @@ class UpdateManager:
             pass
         status: dict[str, Any] = {
             "mode": "archive",
+            "channel": self.channel,
+            "dev_ref": UPDATE_DEV_REF_DEFAULT if self.channel == "dev" else "",
             "local_version": version,
             "remote_version": "",
             "available": False,
@@ -6682,6 +6709,7 @@ class UpdateManager:
             "branch": "",
             "commit": "",
             "dirty": False,
+            "remote": "",
             "upstream": "",
             "git_behind": 0,
             "error": "",
@@ -6721,7 +6749,21 @@ class UpdateManager:
                 status["dirty"] = result.returncode == 0 and bool(result.stdout.strip())
             except (OSError, subprocess.SubprocessError):
                 pass
-            status["can_update"] = bool(status["script"] and status["upstream"] and not status["dirty"])
+            try:
+                result = subprocess.run(
+                    ["git", "-C", str(self.root), "remote"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                remotes = result.stdout.split() if result.returncode == 0 else []
+                status["remote"] = remotes[0] if remotes else ""
+            except (OSError, subprocess.SubprocessError):
+                pass
+            status["can_update"] = bool(
+                status["script"] and status["remote"] and not status["dirty"]
+            )
         else:
             status["can_update"] = bool(status["script"])
         return status
@@ -6750,11 +6792,30 @@ class UpdateManager:
         with self._lock:
             self.lines.append(line[-1600:])
 
-    def check_sync(self) -> dict[str, Any]:
+    def set_channel(self, channel: str) -> bool:
+        normalized = normalize_update_channel(channel)
+        with self._lock:
+            if self._checking or self.running:
+                return False
+            changed = normalized != self.channel
+            self.channel = normalized
+        if changed:
+            local = self._local_status()
+            with self._lock:
+                self.status = {**local, "checked_at": 0.0}
+        return True
+
+    def check_sync(self, channel: str | None = None) -> dict[str, Any]:
+        if channel is not None:
+            with self._lock:
+                self.channel = normalize_update_channel(channel)
+        with self._lock:
+            active_channel = self.channel
         if not self.script.is_file():
             with self._lock:
                 self.status = {
                     **self._local_status(),
+                    "channel": active_channel,
                     "error": "update.sh was not found in the repository root",
                     "checked_at": time.time(),
                 }
@@ -6762,7 +6823,7 @@ class UpdateManager:
         env = dict(os.environ)
         try:
             result = subprocess.run(
-                ["bash", str(self.script), "--check", "--json"],
+                ["bash", str(self.script), "--check", "--json", "--channel", active_channel],
                 cwd=str(self.root),
                 capture_output=True,
                 text=True,
@@ -6784,10 +6845,16 @@ class UpdateManager:
                     break
             if not payload:
                 error = (result.stderr or result.stdout or f"update.sh exited {result.returncode}").strip()
-                payload = {**self._local_status(), "error": error[:800]}
+                payload = {**self._local_status(), "channel": active_channel, "error": error[:800]}
             elif result.returncode != 0 and not payload.get("error"):
                 payload["error"] = (result.stderr or "").strip()[:800] or f"update.sh exited {result.returncode}"
-            merged = {**self._local_status(), **payload, "checked_at": time.time(), "script": True}
+            merged = {
+                **self._local_status(),
+                **payload,
+                "channel": active_channel,
+                "checked_at": time.time(),
+                "script": True,
+            }
             merged["available"] = bool(merged.get("available"))
             merged["can_update"] = bool(merged.get("can_update"))
             merged["dirty"] = bool(merged.get("dirty"))
@@ -6799,15 +6866,18 @@ class UpdateManager:
             with self._lock:
                 self.status = {
                     **self._local_status(),
+                    "channel": active_channel,
                     "error": str(exc),
                     "checked_at": time.time(),
                 }
         return self.snapshot()
 
-    def check_async(self) -> bool:
+    def check_async(self, channel: str | None = None) -> bool:
         with self._lock:
             if self._checking or self.running:
                 return False
+            if channel is not None:
+                self.channel = normalize_update_channel(channel)
             self._checking = True
         thread = threading.Thread(target=self._check_worker, name="launcher-update-check", daemon=True)
         thread.start()
@@ -6820,23 +6890,27 @@ class UpdateManager:
             with self._lock:
                 self._checking = False
 
-    def start_update(self, *, build: bool = False) -> bool:
+    def start_update(self, *, build: bool = False, channel: str | None = None) -> bool:
         if not self.script.is_file():
             return False
+        active_channel = normalize_update_channel(channel if channel is not None else self.channel)
         with self._lock:
             if self.running:
                 return False
+            self.channel = active_channel
             self.running = True
             self.done = False
             self.rc = None
             self.started = time.time()
             self.lines.clear()
         self._log(
-            "$ bash update.sh --yes " + ("--build" if build else "--no-build")
+            "$ bash update.sh --yes "
+            + ("--build" if build else "--no-build")
+            + f" --channel {active_channel}"
         )
         thread = threading.Thread(
             target=self._update_worker,
-            args=(build,),
+            args=(build, active_channel),
             name="launcher-update-run",
             daemon=True,
         )
@@ -6844,13 +6918,21 @@ class UpdateManager:
         thread.start()
         return True
 
-    def _update_worker(self, build: bool) -> None:
+    def _update_worker(self, build: bool, channel: str) -> None:
         rc = 1
         try:
-            args = ["bash", str(self.script), "--yes", "--build" if build else "--no-build"]
+            args = [
+                "bash",
+                str(self.script),
+                "--yes",
+                "--build" if build else "--no-build",
+                "--channel",
+                channel,
+            ]
             env = dict(os.environ)
             env["ASSUME_YES"] = "1"
             env["UPDATE_BUILD"] = "1" if build else "0"
+            env["UPDATE_CHANNEL"] = channel
             proc = subprocess.Popen(
                 args,
                 cwd=str(self.root),
@@ -6875,11 +6957,13 @@ class UpdateManager:
                 self.running = False
                 self.done = True
                 self.rc = rc
+                self.channel = channel
                 if rc == 0:
                     local = self._local_status()
                     self.status = {
                         **self.status,
                         **local,
+                        "channel": channel,
                         "available": False,
                         "checked_at": time.time(),
                     }

@@ -339,8 +339,13 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### 更新
 
-`./update.sh` 更新源码并保留缓存、日志和 `profiles/local`；`--check [--json]`
-只检查状态。NemoChonk 更新后执行 `./build.sh --with-nemochonk`，GHCR 用户重新拉取镜像。
+`./update.sh` 更新 Git 工作树和源码归档，同时保留缓存、虚拟环境、日志和
+`profiles/local`。默认 `stable`（正式版）渠道检查并更新 GitHub 最新正式 Release；
+`--dev`（`--channel dev`）跟踪仓库开发分支（默认 `dev`，可用
+`UPDATE_DEV_REF` 覆盖），包含尚未发布正式版的提交。`--check [--json]` 只检查并输出状态；
+`--yes`、`--build`、`--no-build` 和 `--help` 支持脚本调用。控制台启动时自动检查更新，
+并可在更新面板选择正式版/开发版（或按 `S` / `D` 切换）。使用
+NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时重新拉取对应镜像。
 
 ## 🧭 Profile 与推荐路线
 
