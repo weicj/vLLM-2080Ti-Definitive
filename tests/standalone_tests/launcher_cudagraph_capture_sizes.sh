@@ -58,6 +58,36 @@ if validate_configured_kv_concurrency "$capacity_log" >/dev/null 2>&1; then
   exit 1
 fi
 
+ALLOW_KV_OVERSUBSCRIPTION=1
+oversub_out=$(validate_configured_kv_concurrency "$capacity_log")
+grep -Fq 'oversubscription enabled' <<<"$oversub_out"
+MAX_MODEL_LEN=400000
+MAX_NUM_SEQS=2
+if validate_configured_kv_concurrency "$capacity_log" >/dev/null 2>&1; then
+  echo "expected oversubscription to keep the single-request capacity floor" >&2
+  exit 1
+fi
+MAX_NUM_SEQS=1
+if validate_configured_kv_concurrency "$capacity_log" >/dev/null 2>&1; then
+  echo "expected oversubscription floor check with a single stream" >&2
+  exit 1
+fi
+MAX_MODEL_LEN=300000
+validate_configured_kv_concurrency "$capacity_log" >/dev/null
+MAX_MODEL_LEN=4096
+MAX_NUM_SEQS=3
+VLLM_ARGS=()
+build_args 127.0.0.1
+args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+grep -Fxq -- '--no-scheduler-reserve-full-isl' <<<"$args"
+
+ALLOW_KV_OVERSUBSCRIPTION=0
+VLLM_ARGS=()
+build_args 127.0.0.1
+args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+! grep -Fxq -- '--no-scheduler-reserve-full-isl' <<<"$args"
+unset ALLOW_KV_OVERSUBSCRIPTION
+
 # Optimization level override (-O0..-O3) maps onto --compilation-config mode.
 MODE=fast
 OPTIMIZATION_LEVEL=2
