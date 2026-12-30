@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Check that the in-engine OffloadingConnector is not a KV consumer.
+"""Check that in-engine offloading connectors are not KV consumers.
 
 Run inside the built vLLM image after applying
 docker/sm75/patches/shared/0022-offloading-connector-mm-budget.patch.
@@ -47,19 +47,21 @@ def _resolve(
 
 class OffloadingMmBudgetTest(unittest.TestCase):
     def test_offloading_connector_is_not_a_disaggregated_kv_consumer(self):
-        for language_model_only in (False, True):
-            for enable_mm_embeds in (False, True):
-                with self.subTest(
-                    language_model_only=language_model_only,
-                    enable_mm_embeds=enable_mm_embeds,
-                ):
-                    mm = _resolve(
-                        "OffloadingConnector",
+        for connector in ("OffloadingConnector", "SimpleCPUOffloadConnector"):
+            for language_model_only in (False, True):
+                for enable_mm_embeds in (False, True):
+                    with self.subTest(
+                        connector=connector,
                         language_model_only=language_model_only,
                         enable_mm_embeds=enable_mm_embeds,
-                    )
-                    self.assertFalse(mm.allow_missing_mm_embeddings)
-                    self.assertEqual(mm.enable_mm_embeds, enable_mm_embeds)
+                    ):
+                        mm = _resolve(
+                            connector,
+                            language_model_only=language_model_only,
+                            enable_mm_embeds=enable_mm_embeds,
+                        )
+                        self.assertFalse(mm.allow_missing_mm_embeddings)
+                        self.assertEqual(mm.enable_mm_embeds, enable_mm_embeds)
 
     def test_other_kv_connectors_keep_consumer_behavior(self):
         mm = _resolve("NixlConnector")
