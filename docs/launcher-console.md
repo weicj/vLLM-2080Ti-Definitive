@@ -54,7 +54,7 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   request tables, help, update logs and chat message panes. Double-click a model folder
   to use it, a normal folder to enter it, or a route profile to apply it.
 - **Keyboard-only workflow**: every mouse interaction also has a keyboard route.
-  `1`–`9` open the workspace pages (`Home`, `Models`, `Profiles`, `GPU`,
+  `1`–`9` open the workspace pages (`Home`, `Models`, `GPU`, `Profiles`,
   `Settings`, `Monitor`, `Chat`, `Benchmark`, `System`), `8` opens Benchmark,
   `9` opens System, and `0` opens
   System → Update; `Tab` /
@@ -219,6 +219,9 @@ large profile sets stay browsable.
   with an editable default name such as
   `dflash2-fp8kv-2x262K-text-image.env` (context labels use decimal thousands,
   so 262144 is written as 262K).
+- The **Profile guide** button sits on its own highlighted row below the
+  profile actions so the wizard entry stays prominent in both English and
+  Chinese.
 - Current profile and matching information is persistent in the shared state
   file.
 

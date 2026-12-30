@@ -518,8 +518,8 @@ class RenderMixin:
         pages = [
             ("home", "nav_home"),
             ("models", "nav_models"),
-            ("profiles", "nav_profiles"),
             ("topology", "nav_topology"),
+            ("profiles", "nav_profiles"),
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
@@ -623,8 +623,8 @@ class RenderMixin:
         css = [
             ("home", "nav_home"),
             ("models", "nav_models"),
-            ("profiles", "nav_profiles"),
             ("topology", "nav_topology"),
+            ("profiles", "nav_profiles"),
             ("settings", "nav_settings"),
             ("monitor", "nav_monitor"),
             ("chat", "nav_chat"),
@@ -1726,7 +1726,8 @@ class RenderMixin:
         entries = [] if show_all else self.profile_tree_entries()
         selected = self.selected_profile()
         selected_entry = None if show_all else self.selected_profile_entry()
-        top_h = 4
+        # Row 0 filter, row 1 regular actions, row 2 gap, row 3 highlighted guide.
+        top_h = 6
         self._card(cv, x, y, w, top_h, title=t("profiles_title"), subtitle=t("profiles_subtitle"), bg=theme.panel, border=theme.edge, accent_top=True)
         ix, iy, iw, ih = cv.content_rect(x, y, w, top_h)
         if iw < 8 or ih < 1:
@@ -1771,7 +1772,6 @@ class RenderMixin:
         buttons.extend(
             [
                 ("profiles_toggle_match", t("matches_only"), self.profile_match_only),
-                ("profiles_guide", t("profiles_guide"), False),
                 ("profiles_save", t("profiles_save"), False),
                 ("profiles_clear", t("profiles_clear"), False),
             ]
@@ -1794,6 +1794,20 @@ class RenderMixin:
                 max_width=max_w,
             )
             bx += bw + 1
+        guide_y = row_y + 2
+        if guide_y < iy + ih:
+            guide_prefix = "✦ " if self.glyphs.unicode else "* "
+            guide_label = f"{guide_prefix}{t('profiles_guide')}"
+            self._button(
+                cv,
+                ix,
+                guide_y,
+                guide_label,
+                ("profiles_guide",),
+                primary=True,
+                bg_override=theme.panel,
+                max_width=iw,
+            )
         active_text = f"{t('profile_active')}: {self.config.profile}" if self.config.profile else t("home_profile_none")
         active_w = ui.display_width(active_text)
         if bx + active_w + 2 < ix + iw:

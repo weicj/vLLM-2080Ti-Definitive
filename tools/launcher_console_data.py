@@ -1279,7 +1279,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profiles_path": "Path",
         "footer_profiles": "↑↓ move · Enter apply · A folders · / filter · M matching · W guide · S save · C clear · R refresh · [ ] preview",
         "footer_profiles_tree": "↑↓ move · Enter open/apply · ←/B up · G root · A show all · / filter · M matching · W guide · S save · C clear · R refresh",
-        "profiles_guide": "Guide",
+        "profiles_guide": "Profile guide",
         "profile_guide_title": "Profile guide",
         "profile_guide_step_title": "Profile guide · {topic}",
         "profile_guide_progress": "Step {step}/{total}",
@@ -1663,11 +1663,11 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profiles_folder_hint": "目录 · Enter 进入",
         "profiles_folder_open": "进入目录",
         "profiles_path": "位置",
-        "footer_profiles": "↑↓ 移动 · Enter 应用 · A 目录 · / 筛选 · M 仅匹配 · W 指引 · S 保存 · C 清除 · R 刷新 · [ ] 预览",
-        "footer_profiles_tree": "↑↓ 移动 · Enter 进入/应用 · ←/B 上级 · G 根目录 · A 显示全部 · / 筛选 · M 仅匹配 · W 指引 · S 保存 · C 清除",
-        "profiles_guide": "指引",
-        "profile_guide_title": "配置指引",
-        "profile_guide_step_title": "配置指引 · {topic}",
+        "footer_profiles": "↑↓ 移动 · Enter 应用 · A 目录 · / 筛选 · M 仅匹配 · W 配置向导 · S 保存 · C 清除 · R 刷新 · [ ] 预览",
+        "footer_profiles_tree": "↑↓ 移动 · Enter 进入/应用 · ←/B 上级 · G 根目录 · A 显示全部 · / 筛选 · M 仅匹配 · W 配置向导 · S 保存 · C 清除",
+        "profiles_guide": "配置向导",
+        "profile_guide_title": "配置向导",
+        "profile_guide_step_title": "配置向导 · {topic}",
         "profile_guide_progress": "第 {step}/{total} 步",
         "profile_guide_back": "上一步",
         "profile_guide_next": "下一步",
@@ -2242,7 +2242,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (
             "2. Navigation & global keys",
             (
-                "1-9 open Home, Models, Profiles, GPU, Settings, Monitor, Chat, Benchmark and System; 0 opens System → Update; Tab / Shift-Tab cycle pages.",
+                "1-9 open Home, Models, GPU, Profiles, Settings, Monitor, Chat, Benchmark and System; 0 opens System → Update; Tab / Shift-Tab cycle pages.",
                 "In lists and cards use arrows, PgUp/PgDn and Enter/Space; dialogs use arrows/Tab/Enter/Esc or number shortcuts; Esc always backs out one level.",
                 "In Settings and System: ←/Esc moves content → category → sidebar, → drills back in. Click cards, chips, rows and buttons; the wheel scrolls; visible scrollbars can be dragged.",
                 "L switches English / 中文; T or F2 cycles all 11 themes (dark is the default; tty uses only basic 16-color ANSI codes); F1 or ? opens quick help; Ctrl+C or Q quits after confirmation.",
@@ -2259,10 +2259,10 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "4. Models, Profiles & GPU",
+            "4. Models, GPU & Profiles",
             (
                 "Models: browse folders containing config.json or .gguf files. D switches target/draft, U or Enter uses a folder, B/← goes up, H home, G models root, R recent, M manual path, C clears draft, / filters and X clears the filter.",
-                "Profiles: Enter applies the highlighted profile, A toggles folders/Show all, / filters, M shows matching profiles only, W opens the profile guide (wizard with automatic KV allocation retry), S saves the current configuration as a profile, C clears the profile and [ ] scroll the preview. Choosing a target model also updates family/quantization and auto-applies the best profile when Auto-apply matching profile is on.",
+                "Profiles: Enter applies the highlighted profile, A toggles folders/Show all, / filters, M shows matching profiles only, W opens the profile setup guide (wizard with automatic KV allocation retry), S saves the current configuration as a profile, C clears the profile and [ ] scroll the preview. Choosing a target model also updates family/quantization and auto-applies the best profile when Auto-apply matching profile is on.",
                 "GPU: click GPUs or press G to toggle; the GPU workspace and Instances page refresh live nvidia-smi memory/utilisation in the background, and R forces an immediate refresh; select DP and a TP × PP layout satisfying DP × TP × PP = selected GPU count; O applies the recommended order and M edits GPU devices manually.",
             ),
         ),
@@ -2344,7 +2344,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (
             "2. 导航与全局按键",
             (
-                "1-9 打开首页、模型、Profile、GPU、设置、监控、对话、性能测试、系统；0 打开“系统 → 更新”；Tab / Shift-Tab 切换页面。",
+                "1-9 打开首页、模型、GPU、配置、设置、监控、对话、性能测试、系统；0 打开“系统 → 更新”；Tab / Shift-Tab 切换页面。",
                 "列表和卡片使用方向键、PgUp/PgDn、Enter/Space；弹窗使用方向键/Tab/Enter/Esc 或数字快捷键；Esc 始终返回上一级。",
                 "设置与系统页中：←/Esc 按 内容 → 分类 → 侧栏 返回，→ 逐级进入；可点击卡片、标签、行和按钮，滚轮滚动，可见滚动条可拖动。",
                 "L 切换 English / 中文；T 或 F2 循环全部 11 套主题（默认 dark；tty 只使用基础 16 色 ANSI 码）；F1 或 ? 打开快速帮助；Ctrl+C 或 Q 会先确认再退出。",
@@ -2361,10 +2361,10 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "4. 模型、Profile 与 GPU",
+            "4. 模型、GPU 与配置",
             (
                 "模型浏览器列出含 config.json 或 .gguf 的目录：D 切换目标/草稿，U 或 Enter 使用目录，B/← 上一级，H 主目录，G 模型根目录，R 最近目录，M 手动路径，C 清除草稿，/ 筛选，X 清空筛选。",
-                "Profile 浏览器：Enter 应用高亮配置，A 切换目录/显示全部，/ 筛选，M 仅匹配当前模型，W 打开 Profile 建立指引（含 KV 分配失败自动重试向导），S 把当前配置保存为 Profile，C 清除 Profile，[ ] 滚动预览。选中目标模型会同步家族/量化，并在开启自动匹配时应用最佳 Profile。",
+                "Profile 浏览器：Enter 应用高亮配置，A 切换目录/显示全部，/ 筛选，M 仅匹配当前模型，W 打开配置向导（含 KV 分配失败自动重试），S 把当前配置保存为 Profile，C 清除 Profile，[ ] 滚动预览。选中目标模型会同步家族/量化，并在开启自动匹配时应用最佳 Profile。",
                 "GPU：点击显卡或按 G 勾选；GPU 页面与实例页会在后台自动刷新 nvidia-smi 显存/利用率，按 R 可立即刷新；选择 DP 与满足 DP × TP × PP = 所选 GPU 数的 TP × PP 布局；O 采用推荐顺序，M 手动输入设备编号。",
             ),
         ),

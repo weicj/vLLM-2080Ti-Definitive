@@ -3870,7 +3870,25 @@ class ConsoleAppTests(unittest.TestCase):
             app = self.make_app(tmp_path, page="profiles")
             app.use_model_path(str(model))
             cv = app.build_canvas(112, 32)
-            self.assertTrue(any(isinstance(hit.action, tuple) and hit.action[0] == "profiles_guide" for hit in cv.hits))
+            self.assertEqual(app.page_order()[:4], ["home", "models", "topology", "profiles"])
+            nav_lines = app.snapshot_lines(112, 32, "none")
+            gpu_row = next(i for i, line in enumerate(nav_lines) if "03  GPU" in line)
+            profiles_row = next(i for i, line in enumerate(nav_lines) if "04  Profiles" in line)
+            self.assertLess(gpu_row, profiles_row)
+            guide_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple) and hit.action[0] == "profiles_guide"
+            )
+            save_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple) and hit.action[0] == "profiles_save"
+            )
+            self.assertEqual(guide_hit.y, save_hit.y + 2)
+            guide_style = cv.grid[guide_hit.y][guide_hit.x].style
+            self.assertTrue(guide_style.bold)
+            self.assertEqual(guide_style.bg, app.theme.accent)
             app.handle_action(("profiles_guide",))
             lines = "\n".join(app.snapshot_lines(112, 32, "none"))
             self.assertIn("Profile guide · Concurrency", lines)
@@ -3900,7 +3918,8 @@ class ConsoleAppTests(unittest.TestCase):
             zh.config.set_model(str(model))
             zh.open_profile_guide_modal()
             zh_lines = "\n".join(zh.snapshot_lines(112, 32, "none"))
-            self.assertIn("配置指引 · 并发数", zh_lines)
+            self.assertIn("配置向导 · 并发数", zh_lines)
+            self.assertIn("配置向导", zh_lines)
 
     def test_profile_lists_are_cached_and_invalidate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -7313,8 +7332,8 @@ class ConsoleAppTests(unittest.TestCase):
                     [
                         "home",
                         "models",
-                        "profiles",
                         "topology",
+                        "profiles",
                         "settings",
                         "monitor",
                         "chat",

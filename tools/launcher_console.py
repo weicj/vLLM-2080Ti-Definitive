@@ -361,8 +361,8 @@ class ConsoleApp(RenderMixin):
         return [
             "home",
             "models",
-            "profiles",
             "topology",
+            "profiles",
             "settings",
             "monitor",
             "chat",
@@ -7959,7 +7959,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--page",
         default="home",
-        choices=("home", "models", "profiles", "topology", "settings", "monitor", "chat", "benchmark", "system", "instances", "cache", "update"),
+        choices=("home", "models", "topology", "profiles", "settings", "monitor", "chat", "benchmark", "system", "instances", "cache", "update"),
     )
     parser.add_argument("--fps", type=float, default=15.0)
     parser.add_argument("--snapshot", action="store_true", help="Render one frame and exit")
