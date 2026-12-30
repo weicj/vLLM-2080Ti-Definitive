@@ -46,18 +46,18 @@ case_dir="$TEST_ROOT/no-mode"
 write_valid_profile "$case_dir" >/dev/null
 expect_valid "$case_dir"
 
-for mode in fast normal; do
+for mode in safe normal fast aggressive; do
   case_dir="$TEST_ROOT/mode-$mode"
   profile=$(write_valid_profile "$case_dir")
   printf 'MODE=%s\n' "$mode" >> "$profile"
   expect_valid "$case_dir"
 done
 
-for mode in safe aggressive invalid; do
+for mode in invalid stable speed; do
   case_dir="$TEST_ROOT/bad-mode-$mode"
   profile=$(write_valid_profile "$case_dir")
   printf 'MODE=%s\n' "$mode" >> "$profile"
-  expect_invalid "$case_dir" 'MODE may be omitted or set to fast/normal'
+  expect_invalid "$case_dir" 'MODE may be omitted or set to safe/normal/fast/aggressive'
 done
 
 for key in PROFILE_GROUP COMPATIBLE_MODES SERVED_NAME ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE LANGUAGE_MODEL_ONLY UNKNOWN_PROFILE_KEY; do
@@ -144,5 +144,19 @@ cp "$ROOT/profiles/qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-i
 sed -i '/^NCCL_P2P_LEVEL=/d' \
   "$case_dir/qwen4-35b-a3b/fp8_w8a16/4x22G/tp4/dflash2-fp8kv-1x524K-text-image.env"
 expect_invalid "$case_dir" '4x22G profiles require NCCL_P2P_LEVEL=SYS'
+
+case_dir="$TEST_ROOT/quality-profile-ok"
+mkdir -p "$case_dir/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4"
+cp "$ROOT/profiles/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env" \
+  "$case_dir/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/"
+expect_valid "$case_dir"
+
+case_dir="$TEST_ROOT/quality-profile-bad-kv"
+mkdir -p "$case_dir/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4"
+cp "$ROOT/profiles/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env" \
+  "$case_dir/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/"
+sed -i 's/^KV_CACHE_DTYPE=.*/KV_CACHE_DTYPE=fp8/' \
+  "$case_dir/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"
+expect_invalid "$case_dir" 'Qwen4 quality profiles require KV_CACHE_DTYPE=float16'
 
 echo "profile_validator_ok"

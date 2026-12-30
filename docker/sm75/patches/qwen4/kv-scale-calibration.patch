@@ -1,0 +1,87 @@
+# qsa.py FP8 KV scale resolution/validation.
+# Apply after nvfp4-kv.patch and before compact-prefix-cache.patch.  Hunks are
+# anchored on the real 0.3.x qsa.py shape so the patch applies independently of
+# the fp16-kv patch when both are merged.
+--- a/vllm/models/qwen4_exp/nvidia/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa.py
+@@ -290,8 +290,14 @@
+                 value_cache = value_cache.view(torch.float8_e4m3fn)
+             # Host-side per-tensor dequant scales (Python floats), as used by
+             # other host-scale backends; folded into the kernel's scales.
+-            k_scale = layer._k_scale_float
+-            v_scale = layer._v_scale_float
++            # Validate finite/positive on every call so a corrupted scale can
++            # never inject NaN/Inf into softmax.
++            from .qsa_kv_scale import validate_scale_for_prefill
++
++            k_scale, v_scale = validate_scale_for_prefill(
++                self.kv_cache_dtype, getattr(layer, "layer_name", "?"),
++                layer._k_scale_float, layer._v_scale_float,
++            )
+         if query.dtype not in (torch.bfloat16, torch.float16) or key_cache.dtype not in (
+             query.dtype,
+             torch.float8_e4m3fn,
+@@ -338,7 +344,7 @@
+                 query[:num_tokens], key_cache, value_cache, logical_indices,
+                 attn_metadata.block_table, prefill_max_seq_len, k_scale, v_scale,
+                 output=output[:num_tokens], output_gate=output_gate[:num_tokens],
+-                nvfp4=self.nvfp4,
++                nvfp4=self.nvfp4, kv_cache_dtype=self.kv_cache_dtype,
+             )
+             logger.info_once("SM75 local short QSA prefill, %d rows.", num_tokens)
+             return output
+@@ -664,6 +670,7 @@
+         self.kv_sharing_target_layer_name = None
+         self.kv_cache = torch.tensor([])
+         set_default_quant_scales(self, register_buffer=True)
++        self._apply_fp8_kv_scales()
+ 
+         self.attn_backend = Qwen4ExpQSABackend
+         self.impl: Qwen4ExpQSAImpl = Qwen4ExpQSAImpl(  # type: ignore[assignment]
+@@ -744,9 +751,44 @@
+             raise ValueError(f"Duplicate layer name: {self.layer_name}")
+         static_context[self.layer_name] = self
+ 
++    def _apply_fp8_kv_scales(self) -> None:
++        # Resolve the FP8 KV dequant scales once per layer from the single
++        # source of truth (decode + SM75 prefill both use these values):
++        # VLLM_SM75_KV_SCALE_FILE -> layer scales -> default 1.0.
++        from .qsa_kv_scale import resolve_fp8_kv_scales
++
++        k_scale, v_scale, source = resolve_fp8_kv_scales(
++            self.kv_cache_dtype,
++            self.layer_name,
++            self._k_scale.item(),
++            self._v_scale.item(),
++        )
++        self._fp8_kv_scale_source = source
++        if source.startswith("file:"):
++            self._k_scale.fill_(k_scale)
++            self._v_scale.fill_(v_scale)
++            for attr, value in (("_k_scale_cpu", k_scale), ("_v_scale_cpu", v_scale)):
++                buf = getattr(self, attr, None)
++                if buf is not None:
++                    buf.fill_(value)
++            logger.info(
++                "Qwen4 QSA FP8 KV scales for %s: k_scale=%.8g v_scale=%.8g "
++                "source=%s",
++                self.layer_name, k_scale, v_scale, source,
++            )
++        self._k_scale_float = float(k_scale)
++        self._v_scale_float = float(v_scale)
++
+     def process_weights_after_loading(self) -> None:
+-        self._k_scale_float = self._k_scale.item()
+-        self._v_scale_float = self._v_scale.item()
++        self._k_scale_float = float(self._k_scale.item())
++        self._v_scale_float = float(self._v_scale.item())
++        for attr, value in (
++            ("_k_scale_cpu", self._k_scale_float),
++            ("_v_scale_cpu", self._v_scale_float),
++        ):
++            buf = getattr(self, attr, None)
++            if buf is not None:
++                buf.fill_(value)
+ 
+     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+         mapper = None
