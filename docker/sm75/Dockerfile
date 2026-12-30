@@ -138,7 +138,12 @@ RUN --mount=type=bind,source=docker/sm75/runtime/deepseek-v41,target=/deepseek-v
         "$site/vllm_gguf_plugin/quantization/sm75_gate_up.py"
 
 # Qwen4 checkpoint registration from vllm/vllm-openai:qwen4 (f247de72).
+# qsa.py patch order: nvfp4-kv, then fp16-kv (if present), then
+# kv-scale-calibration, then compact-prefix-cache. kv-scale-calibration only
+# touches the FP8 scale/decode paths; if fp16-kv is present, it applies before
+# kv-scale-calibration (its dtype-guard hunks do not touch the FP8 scale code).
 RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
+    --mount=type=bind,source=docker/sm75/runtime/qwen4/nvidia,target=/qwen4-runtime/nvidia \
     --mount=type=bind,source=docker/sm75/runtime/qwen4,target=/qwen4-runtime \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
@@ -156,15 +161,28 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-runtime/sm75_fused_fragments.py "$site/vllm/model_executor/layers/"; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75-cublas-paged-wmma.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/nvfp4-kv.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/fp16-kv.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/kv-scale-calibration.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/compact-prefix-cache.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/moe-topk.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dflash2-pp2.patch; \
     install -m 0644 /qwen4-runtime/moe_topk.py "$site/vllm/models/qwen4_exp/nvidia/"; \
     install -m 0644 /qwen4-runtime/qsa_sm75_prefill.py /qwen4-runtime/qsa_sm75_wmma.py \
-        /qwen4-runtime/qsa_direct_dcp_fp32.py "$site/vllm/models/qwen4_exp/nvidia/"; \
+        /qwen4-runtime/qsa_direct_dcp_fp32.py /qwen4-runtime/nvidia/qsa_kv_scale.py \
+        "$site/vllm/models/qwen4_exp/nvidia/"; \
     install -m 0644 /qwen4-runtime/qsa_sm75_paged.py /qwen4-runtime/qsa_nvfp4.py \
         "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
+    if ! cmp -s "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py" \
+        /qwen4-runtime/qsa_indexer_det_topk_base.py; then \
+        echo "ERROR: patched ops/qsa_indexer.py no longer matches qsa_indexer_det_topk_base.py; a qwen4 patch changed the base file. Rebase qsa_indexer_det_topk.py and refresh the baseline snapshot instead of silently overwriting future patches." >&2; \
+        exit 1; \
+    fi; \
+    install -m 0644 /qwen4-runtime/qsa_indexer_det_topk.py \
+        "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-runtime/build-sm75.py "$site"; \
+    python3 -c 'import vllm.models.qwen4_exp.nvidia.qsa_kv_scale as k; assert k.SCALE_FILE_SCHEMA == "qwen4_fp8_kv_scales_v1"; print("qsa_kv_scale import OK", k.SCALE_FILE_SCHEMA)'; \
+    test -f "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_det_topk.so"; \
+    python3 -c 'import vllm.models.qwen4_exp.nvidia.ops.qsa_indexer as m; assert "_qsa_det_topk" not in m.__dict__; op = m._get_qsa_det_topk(); assert callable(op.canonicalize_topk); assert op.API_VERSION == 2; assert op.API_CONTRACT == "qsa_det_topk.v2"; assert op.FAILURE_SENTINEL == -1; assert op.SUPPORTS_FAILURE_SENTINEL is True; print("qsa_indexer import + qsa_det_topk ABI smoke OK:", op.API_VERSION, op.API_CONTRACT)'; \
     python3 -m compileall -q "$site/vllm/models/qwen4_exp/common" \
         "$site/vllm/models/qwen4_exp/nvidia" \
         "$site/vllm/model_executor/layers/sm75_fused_fragments.py" \
@@ -322,6 +340,17 @@ RUN --mount=type=bind,source=docker/sm75/runtime/w_int8,target=/w-int8 \
         "$site/vllm/model_executor/layers/quantization/__init__.py"; \
     python3 -c 'from vllm_sm75_wint8 import ops; assert ops.padded_k(65) == 128; from vllm.model_executor.layers.quantization.sm75_wint8 import Sm75Wint8Config, Sm75Wint8LinearMethod; from vllm.model_executor.layers.quantization.humming import HummingConfig; import vllm.model_executor.layers.quantization.humming'
 
+# HummingLinearMethod swaps its class to UnquantizedLinearMethod when a
+# checkpoint layer loads plain FP16/BF16 weights. The class swap bypasses
+# __init__, so initialize the base GEMM implementation before
+# process_weights_after_loading() dereferences self._gemm_impl.
+RUN --mount=type=bind,source=docker/sm75/patches/humming/humming-unquantized-fallback-init.patch,target=/humming-unquantized-fallback-init.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-unquantized-fallback-init.patch; \
+    python3 -m compileall -q "$site/vllm/model_executor/layers/quantization/humming.py"; \
+    python3 -c 'from vllm.model_executor.layers.linear import UnquantizedLinearMethod; from vllm.model_executor.layers.quantization.humming import HummingLinearMethod, HummingConfig'
+
 # FlashInfer FA2 packed query lengths 65..128 with 128-dim heads and 1-byte FP8
 # KV select 64-row Q tiles instead of one 128-row tile. This targets the
 # Muse-Glimmer DFlash2/7 target verification step (8 query tokens x GQA 16 =
@@ -357,7 +386,11 @@ RUN --mount=type=bind,source=docker/sm75/patches/kv_cache/swa-next-turn-retentio
         "$site/vllm/v1/core/single_type_kv_cache_manager.py"; \
     python3 -c 'import vllm.envs as envs; assert envs.VLLM_SWA_NEXT_TURN_RETENTION is False; from vllm.v1.core.block_pool import BlockPool; assert hasattr(BlockPool, "refresh_cached_blocks")'
 
-# DFlash exact seq_lens prefetch for FlashInfer metadata (opt-in).
+# DFlash exact seq_lens prefetch for FlashInfer metadata (opt-in), plus the
+# FP32 rejection-sampling residual fix backported from vllm-project/vllm#65176
+# (head commit 4826cce2b7cca9937c9b4f89adf925b6545d2036). The kernel patch is
+# applied verbatim from that PR; only the standalone regression test is adapted
+# to this repository's tests/standalone_tests layout.
 # VLLM_DFLASH_PREP_SEQ_LENS=0|1|2 defaults to 0 (off); mode 2 verifies the
 # prefetched values against the original synchronous read.
 # Adapted from lepoulet1/VLLM-SM75-lepoulet 7851c990bcb4c087ba85b056b4084b5dc32e12e7
@@ -367,8 +400,11 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /dflash-patches/0001-dflash-prep-seq-lens.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /dflash-patches/0002-rejection-sampling-residual-fp32.patch; \
     python3 -m compileall -q \
         "$site/vllm/envs.py" \
         "$site/vllm/v1/attention/backends/flashinfer.py" \
-        "$site/vllm/v1/worker/gpu/model_runner.py"; \
-    python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0'
+        "$site/vllm/v1/worker/gpu/model_runner.py" \
+        "$site/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py"; \
+    python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; from vllm.v1.worker.gpu.spec_decode import rejection_sampler_utils as rsu; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0; assert hasattr(rsu, "_compute_max_and_sumexp_excluding_max")'

@@ -21,6 +21,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import socket
 import statistics
 import subprocess
@@ -167,6 +168,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "home_profile": "Route profile",
         "home_topology": "GPU / DP / TP / PP",
         "home_runtime": "Runtime",
+        "home_runtime_image": "Runtime image",
         "home_summary": "Launch configuration",
         "home_actions": "Actions",
         "home_recent": "Service",
@@ -189,6 +191,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "restart": "Restart",
         "open_chat": "Open chat",
         "open_monitor": "Open monitor",
+        "build_image": "Build image",
+        "build_image_running": "Building image…",
+        "runtime_image_ready": "ready",
+        "runtime_image_missing": "runtime image missing",
+        "runtime_image_missing_short": "missing",
+        "runtime_image_checking": "checking…",
+        "runtime_image_unknown": "not checked",
+        "build_prompt_title": "Build runtime image",
+        "build_prompt_body": "The Docker runtime image {image} is not built yet. Build it now with ./build.sh? This can take several minutes.",
+        "build_prompt_nemo": "NemoChonk support is included (--with-nemochonk).",
+        "build_now": "Build image",
+        "build_later": "Later",
+        "build_modal_title": "Building runtime image",
+        "build_modal_running": "Running ./build.sh …",
+        "build_modal_done": "Build finished",
+        "build_modal_failed": "Build failed",
+        "build_cancelled": "Build cancelled",
+        "build_cancelling": "Cancelling build…",
+        "build_cancelling_status": "Stopping the build process…",
+        "build_cancelled_hint": "The image was not built. Adjust the environment and try again.",
+        "build_done_hint": "The runtime image is ready.",
+        "build_failed_hint": "Check the build log below, then retry or adjust the environment.",
+        "build_started": "Building runtime image in the background",
+        "build_done_toast": "Runtime image built successfully",
+        "build_failed_toast": "Runtime image build failed",
+        "build_cancelled_toast": "Runtime image build cancelled",
+        "build_no_script": "build.sh was not found in the repository root",
+        "build_cancel": "Cancel build",
+        "build_hint_cancel": "X cancels build · Esc hides this dialog",
+        "build_retry": "Retry",
+        "build_start_service": "Start service",
         "starting_service": "Starting service…",
         "starting_hint": "Esc hides this dialog; launch continues in the background",
         "starting_hint_cancel": "X cancels startup · Esc hides this dialog",
@@ -266,7 +299,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "setting_edited": "Updated {key}",
         "field_on": "ON",
         "field_off": "OFF",
-        "field_live_metrics": "Live metrics (DISABLE_LOG_STATS=0)",
+        "field_live_metrics": "Live metrics (LIVE_METRICS)",
         "field_auto_match": "Auto-apply matching profile",
         "field_auto_chat": "Open chat after launch",
         "field_thought_lines": "Thought preview lines",
@@ -324,7 +357,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "monitor_resume": "Resume",
         "monitor_recent_empty": "No requests yet — active requests appear here while generating.",
         "monitor_stats_off": "This service was started with --disable-log-stats.",
-        "monitor_stats_off_hint": "Restart it with DISABLE_LOG_STATS=0 to stream live throughput.",
+        "monitor_stats_off_hint": "Restart it with LIVE_METRICS=1 to stream live throughput.",
         "monitor_metrics_error": "Metrics endpoint unavailable: {error}",
         "monitor_log_fallback": "Using vLLM log statistics (metrics endpoint unavailable)",
         "monitor_last_60s": "last 60s",
@@ -424,7 +457,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
         "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · A / Z expand / collapse all · C clears the focused slot",
         "help_sources": "Data & behaviour",
-        "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Services launched by the console enable DISABLE_LOG_STATS=0 by default.",
+        "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Launcher keeps live metrics (LIVE_METRICS=1) on by default.",
         "help_source_browser": "The model browser is read-only; it only inspects config.json and .gguf files. Launcher remains the single source of truth for startup validation.",
         "help_source_state": "Configuration is saved in the Launcher state file, so classic menu, non-interactive CLI, monitor and this console share the same state.",
         "help_source_lang": "Language, theme, thought preview lines and chat preferences are stored in the console UI state file.",
@@ -604,6 +637,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "home_profile": "路线配置",
         "home_topology": "GPU / DP / TP / PP",
         "home_runtime": "运行参数",
+        "home_runtime_image": "运行时镜像",
         "home_summary": "启动配置摘要",
         "home_actions": "操作",
         "home_recent": "服务状态",
@@ -626,6 +660,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "restart": "重启",
         "open_chat": "打开对话",
         "open_monitor": "打开监控",
+        "build_image": "构建镜像",
+        "build_image_running": "正在构建镜像…",
+        "runtime_image_ready": "已就绪",
+        "runtime_image_missing": "运行时镜像未构建",
+        "runtime_image_missing_short": "未构建",
+        "runtime_image_checking": "检查中…",
+        "runtime_image_unknown": "未检查",
+        "build_prompt_title": "构建运行时镜像",
+        "build_prompt_body": "Docker 运行时镜像 {image} 尚未构建。现在运行 ./build.sh 构建吗？这可能需要几分钟。",
+        "build_prompt_nemo": "包含 NemoChonk 支持（--with-nemochonk）。",
+        "build_now": "构建镜像",
+        "build_later": "稍后",
+        "build_modal_title": "正在构建运行时镜像",
+        "build_modal_running": "正在运行 ./build.sh …",
+        "build_modal_done": "构建完成",
+        "build_modal_failed": "构建失败",
+        "build_cancelled": "已取消构建",
+        "build_cancelling": "正在取消构建…",
+        "build_cancelling_status": "正在停止构建进程…",
+        "build_cancelled_hint": "镜像尚未构建，请检查环境后重试。",
+        "build_done_hint": "运行时镜像已就绪。",
+        "build_failed_hint": "请查看下方构建日志，然后重试或调整环境。",
+        "build_started": "正在后台构建运行时镜像",
+        "build_done_toast": "运行时镜像构建成功",
+        "build_failed_toast": "运行时镜像构建失败",
+        "build_cancelled_toast": "已取消运行时镜像构建",
+        "build_no_script": "仓库根目录缺少 build.sh",
+        "build_cancel": "取消构建",
+        "build_hint_cancel": "按 X 取消构建 · 按 Esc 收起此窗口",
+        "build_retry": "重试",
+        "build_start_service": "启动服务",
         "starting_service": "正在启动服务…",
         "starting_hint": "按 Esc 收起此窗口，启动会在后台继续",
         "starting_hint_cancel": "按 X 取消启动 · 按 Esc 收起此窗口",
@@ -703,7 +768,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "setting_edited": "已更新 {key}",
         "field_on": "开",
         "field_off": "关",
-        "field_live_metrics": "实时指标（DISABLE_LOG_STATS=0）",
+        "field_live_metrics": "实时指标（LIVE_METRICS）",
         "field_auto_match": "自动应用匹配的配置",
         "field_auto_chat": "启动后自动打开对话",
         "field_thought_lines": "思考链默认预览行数",
@@ -761,7 +826,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "monitor_resume": "继续",
         "monitor_recent_empty": "还没有请求 —— 生成中的请求会实时显示在这里。",
         "monitor_stats_off": "该服务以 --disable-log-stats 启动。",
-        "monitor_stats_off_hint": "请用 DISABLE_LOG_STATS=0 重新启动以获取实时吞吐。",
+        "monitor_stats_off_hint": "请用 LIVE_METRICS=1 重新启动以获取实时吞吐。",
         "monitor_metrics_error": "指标端点不可用：{error}",
         "monitor_log_fallback": "当前使用 vLLM 日志统计（指标端点不可用）",
         "monitor_last_60s": "最近 60 秒",
@@ -861,7 +926,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
         "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
         "help_sources": "数据与行为",
-        "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；由控制台启动的服务默认开启 DISABLE_LOG_STATS=0。",
+        "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；Launcher 默认开启实时指标（LIVE_METRICS=1）。",
         "help_source_browser": "模型浏览器只读，仅检查 config.json 与 .gguf 文件；最终启动校验仍由 Launcher 负责。",
         "help_source_state": "配置写入 Launcher 状态文件，因此经典菜单、非交互命令行、监控台和控制台共享同一份状态。",
         "help_source_lang": "语言、主题、思考链预览行数与对话偏好保存在控制台 UI 状态文件中。",
@@ -2028,7 +2093,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             (
                 "Runtime & paths: edit Profile, Template, Log and JIT cache directories through the directory browser; runtime root, tools, state file, JIT metadata, UI state file and instance registry are read-only because the runtime manages them.",
                 "Startup & runtime: startup timeout, skip startup smoke test and CUDA device order are launcher/container environment options that do not change the model serving path.",
-                "Settings → Service: Live metrics (DISABLE_LOG_STATS) is a runtime service flag; enable it before restarting the service. Appearance & UI: language, theme, thought preview lines, auto-apply matching profile and open chat after launch live in the console UI state file.",
+                "Settings → Service: Live metrics (LIVE_METRICS) is a runtime policy flag (on by default); enable it before restarting the service. Appearance & UI: language, theme, thought preview lines, auto-apply matching profile and open chat after launch live in the console UI state file.",
                 "Update: C checks, U updates, B updates and rebuilds, R rebuilds, N reopens release notes, A toggles startup auto-check; release notes appear before confirming. JIT Cache: R rescans, B binds the current config, U/Enter reuses a bound config, D/X deletes one bundle and C clears all; successful launches automatically bind their configuration.",
                 "Help (this page) is the full operations guide; About shows project, author, version, runtime, license and state paths.",
             ),
@@ -2130,7 +2195,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             (
                 "运行时与目录：配置、模板、日志、JIT 缓存目录通过目录浏览器编辑；运行时根目录、工具目录、状态文件、JIT 元数据、UI 状态文件、实例注册表由运行时管理，只读展示。",
                 "启动与运行环境：启动超时、跳过启动 smoke 测试与 CUDA 设备顺序属于启动器/容器环境参数，不改变模型服务本身的运行轨迹。",
-                "设置 → 服务：实时指标（DISABLE_LOG_STATS）属于运行时服务参数，修改后需重启服务生效；外观与界面：语言、主题、思考链预览行数、自动应用匹配配置、启动后自动打开对话保存在控制台 UI 状态文件。",
+                "设置 → 服务：实时指标（LIVE_METRICS）属于运行时策略参数（默认开启），修改后需重启服务生效；外观与界面：语言、主题、思考链预览行数、自动应用匹配配置、启动后自动打开对话保存在控制台 UI 状态文件。",
                 "更新：C 检查、U 更新、B 更新并构建、R 重建、N 重看更新说明、A 切换启动自动检查；发现新版本先展示更新说明。JIT 缓存：R 重扫、B 绑定当前配置、U/Enter 复用、D/X 删除、C 清空；成功启动后自动绑定配置。",
                 "帮助（本页）是完整操作指南；关于页展示项目、作者、版本、运行时、许可证和状态路径。",
             ),
@@ -2170,9 +2235,66 @@ DEFAULT_KV_DISK_CACHE_KEYS = (
     "KV_DISK_CACHE_MIN_TOKENS",
 )
 
+# Explicit launcher runtime policy axes (replacing the legacy MODE switch).
+RUNTIME_POLICY_KEYS: tuple[str, ...] = (
+    "SAFETY_DIAGNOSTICS",
+    "GRAPH_POLICY",
+    "LIVE_METRICS",
+    "QWEN4_SM75_TUNING",
+    "QWEN4_HC_SP",
+)
+RUNTIME_POLICY_DEFAULTS: dict[str, str] = {
+    "SAFETY_DIAGNOSTICS": "0",
+    "GRAPH_POLICY": "auto",
+    "LIVE_METRICS": "1",
+    "QWEN4_SM75_TUNING": "auto",
+    "QWEN4_HC_SP": "auto",
+}
+GRAPH_POLICY_OPTIONS: tuple[str, ...] = (
+    "eager",
+    "default",
+    "auto",
+    "piecewise",
+    "full_decode_only",
+    "full_and_piecewise",
+)
+TRISTATE_OPTIONS: tuple[str, ...] = ("auto", "0", "1")
+BOOL01_OPTIONS: tuple[str, ...] = ("0", "1")
+QWEN4_MODEL_FAMILIES: frozenset[str] = frozenset({"qwen4_moe", "qwen4"})
+LEGACY_MODE_ALIASES: dict[str, str] = {"stable": "safe", "speed": "normal", "speedup": "normal"}
+# Legacy MODE compatibility presets -> explicit axes. A preset only fills
+# explicit fields that were not supplied directly.
+LEGACY_MODE_PRESETS: dict[str, dict[str, str]] = {
+    "safe": {"SAFETY_DIAGNOSTICS": "1", "GRAPH_POLICY": "eager", "QWEN4_SM75_TUNING": "0", "QWEN4_HC_SP": "0"},
+    "normal": {"SAFETY_DIAGNOSTICS": "0", "GRAPH_POLICY": "default", "QWEN4_SM75_TUNING": "0", "QWEN4_HC_SP": "0"},
+    "fast": {"SAFETY_DIAGNOSTICS": "0", "GRAPH_POLICY": "auto", "QWEN4_SM75_TUNING": "auto", "QWEN4_HC_SP": "auto"},
+    "aggressive": {"SAFETY_DIAGNOSTICS": "0", "GRAPH_POLICY": "auto", "QWEN4_SM75_TUNING": "auto", "QWEN4_HC_SP": "1"},
+}
+
+
+def normalize_legacy_mode(value: str | None) -> str:
+    """Return the canonical legacy preset for MODE or "" when unknown."""
+    cleaned = (value or "").strip().lower()
+    cleaned = LEGACY_MODE_ALIASES.get(cleaned, cleaned)
+    return cleaned if cleaned in LEGACY_MODE_PRESETS else ""
+
+
+def legacy_mode_preset_values(mode: str | None) -> dict[str, str]:
+    return dict(LEGACY_MODE_PRESETS.get(normalize_legacy_mode(mode), {}))
+
+
+def legacy_mode_label(mode: str | None) -> str:
+    """Display label for a legacy MODE value ("" for unknown/empty/invalid)."""
+    cleaned = (mode or "").strip().lower()
+    return cleaned if cleaned in LEGACY_MODE_PRESETS else ""
+
 
 PROFILE_KEYS: tuple[str, ...] = (
-    "MODE",
+    "SAFETY_DIAGNOSTICS",
+    "GRAPH_POLICY",
+    "LIVE_METRICS",
+    "QWEN4_SM75_TUNING",
+    "QWEN4_HC_SP",
     "EXPERIMENTAL",
     "MODEL_FAMILY",
     "MODEL_VARIANT",
@@ -2211,7 +2333,7 @@ PROFILE_KEYS: tuple[str, ...] = (
     "MM_PROCESSOR_KWARGS",
 )
 
-PROFILE_RESET_KEYS = tuple(k for k in PROFILE_KEYS if k != "MODE")
+PROFILE_RESET_KEYS = tuple(k for k in PROFILE_KEYS if k not in {"MODE", *RUNTIME_POLICY_KEYS})
 
 PATH_KEYS = {
     "MODEL_DIR",
@@ -2264,6 +2386,11 @@ EXTRA_CONFIG_KEYS = (
     "GGUF_EXPERT_CACHE_SLOTS",
     "GGUF_FILE",
     "GGUF_MM_PROJ",
+    "SAFETY_DIAGNOSTICS",
+    "GRAPH_POLICY",
+    "LIVE_METRICS",
+    "QWEN4_SM75_TUNING",
+    "QWEN4_HC_SP",
     "MODE",
     "PORT",
     "SERVICE_SCOPE",
@@ -2339,6 +2466,8 @@ BOOLEAN_KEYS = {
     "SKIP_STARTUP_SMOKE",
     "VLLM_SM75_PREFER_HUMMING",
     "DEEPSEEK_MARLIN",
+    "SAFETY_DIAGNOSTICS",
+    "LIVE_METRICS",
 }
 
 
@@ -2764,6 +2893,8 @@ def score_profile(profile: ProfileInfo, family: str, quant: str, gpu_count: int)
     name = profile.relative.lower()
     if "/user/" in name:
         score += 2
+    if "/quality/" in name:
+        score += 30
     return score
 
 
@@ -3510,7 +3641,11 @@ class FieldSpec:
 
 
 FIELD_SPECS: tuple[FieldSpec, ...] = (
-    FieldSpec("MODE", "field_mode", "runtime", "choice", ("safe", "normal", "fast", "aggressive")),
+    FieldSpec("SAFETY_DIAGNOSTICS", "field_safety_diagnostics", "runtime", "toggle"),
+    FieldSpec("GRAPH_POLICY", "field_graph_policy", "runtime", "choice", GRAPH_POLICY_OPTIONS),
+    FieldSpec("LIVE_METRICS", "field_live_metrics", "service", "toggle"),
+    FieldSpec("QWEN4_SM75_TUNING", "field_qwen4_sm75_tuning", "runtime", "choice", TRISTATE_OPTIONS),
+    FieldSpec("QWEN4_HC_SP", "field_qwen4_hc_sp", "runtime", "choice", TRISTATE_OPTIONS),
     FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
     FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
     FieldSpec("VLLM_SM75_PREFER_HUMMING", "field_sm75_prefer_humming", "runtime", "choice", ("", "1", "0")),
@@ -3584,7 +3719,6 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("__mm_max_image_tokens__", "field_mm_max_image_tokens", "multimodal", "int"),
     FieldSpec("MM_PROCESSOR_KWARGS", "field_mm_processor_kwargs", "multimodal", "text"),
     FieldSpec("MM_LIMIT_JSON", "field_mm_limit_json", "multimodal", "text"),
-    FieldSpec("DISABLE_LOG_STATS", "field_live_metrics", "service", "toggle"),
     FieldSpec("ENFORCE_EAGER", "field_eager", "service", "toggle"),
     FieldSpec("NO_ASYNC_SCHEDULING", "field_no_async", "service", "toggle"),
     FieldSpec("VLLM_ALLOW_LONG_MAX_MODEL_LEN", "field_allow_long", "service", "toggle"),
@@ -3721,7 +3855,13 @@ def field_options_for_family(key: str, family: str, options: Sequence[str]) -> t
 
 EXTRA_LABELS: dict[str, dict[str, str]] = {
     "en": {
-        "field_mode": "Launch mode",
+        "field_mode": "Legacy launch mode preset (MODE, deprecated)",
+        "field_safety_diagnostics": "Safety diagnostics (SAFETY_DIAGNOSTICS)",
+        "field_graph_policy": "Graph policy (GRAPH_POLICY)",
+        "field_live_metrics": "Live metrics (LIVE_METRICS)",
+        "field_disable_log_stats": "Disable log stats (DISABLE_LOG_STATS, legacy)",
+        "field_qwen4_sm75_tuning": "Qwen4 SM75 tuned kernels (QWEN4_SM75_TUNING)",
+        "field_qwen4_hc_sp": "Qwen4 HC-SP (QWEN4_HC_SP)",
         "field_port": "API port",
         "field_served_name": "Served model name",
         "field_scope": "Service scope",
@@ -3780,7 +3920,13 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_disk_kv_min_tokens": "Disk KV auto minimum shared tokens",
     },
     "zh": {
-        "field_mode": "启动模式",
+        "field_mode": "旧启动模式预设（MODE，已弃用）",
+        "field_safety_diagnostics": "安全诊断（SAFETY_DIAGNOSTICS）",
+        "field_graph_policy": "图策略（GRAPH_POLICY）",
+        "field_live_metrics": "实时指标（LIVE_METRICS）",
+        "field_disable_log_stats": "关闭日志统计（DISABLE_LOG_STATS，旧参数）",
+        "field_qwen4_sm75_tuning": "Qwen4 SM75 调优内核（QWEN4_SM75_TUNING）",
+        "field_qwen4_hc_sp": "Qwen4 HC-SP（QWEN4_HC_SP）",
         "field_port": "API 端口",
         "field_served_name": "对外模型名",
         "field_scope": "服务范围",
@@ -3978,6 +4124,7 @@ class LauncherConfig:
         self.explicit: set[str] = set()
         self.profile: str = ""
         self.profile_file: str = ""
+        self.legacy_mode: str = ""
         self.state_raw: dict[str, str] = {}
         self.state_order: list[str] = []
         self.profiles: list[ProfileInfo] = []
@@ -4004,10 +4151,27 @@ class LauncherConfig:
         # profile with the previous state's PROFILE value.
         for key in ("PROFILE", "PROFILE_FILE", "launcher_state_version"):
             self.values.pop(key, None)
-        self.values.setdefault("MODE", "fast")
+        # Legacy MODE is a compatibility preset. Load it as the preset source
+        # (kept on the config for display/launch) and fill only axes that were
+        # not supplied explicitly in the state/profile.
+        self.legacy_mode = normalize_legacy_mode(self.values.get("MODE"))
+        if self.legacy_mode:
+            for key, preset_value in LEGACY_MODE_PRESETS[self.legacy_mode].items():
+                if not str(self.values.get(key, "")).strip():
+                    self.values[key] = preset_value
+        self.values.pop("MODE", None)
+        for key, default_value in RUNTIME_POLICY_DEFAULTS.items():
+            if not str(self.values.get(key, "")).strip():
+                self.values[key] = default_value
         self.values.setdefault("PORT", "8000")
         self.values.setdefault("SERVICE_SCOPE", "local")
-        self.values.setdefault("DISABLE_LOG_STATS", "0")
+        # LIVE_METRICS is the canonical live-metrics axis (default 1 == on).
+        # The legacy DISABLE_LOG_STATS=0|1 is read only when LIVE_METRICS is
+        # not present, and is migrated out of the state.
+        legacy_log_stats = str(self.values.pop("DISABLE_LOG_STATS", "")).strip()
+        if legacy_log_stats in {"0", "1"} and not self.state_raw.get("LIVE_METRICS"):
+            self.values["LIVE_METRICS"] = "0" if legacy_log_stats == "1" else "1"
+        self.values["LIVE_METRICS"] = "1" if str(self.values.get("LIVE_METRICS", "1")).strip() not in {"0", "1"} else str(self.values["LIVE_METRICS"]).strip()
         self.values.setdefault("START_TIMEOUT", "900")
         self.values["PROFILE_DIR"] = str(self.profile_dir)
         self.values["TEMPLATE_DIR"] = str(self.template_dir)
@@ -4034,11 +4198,9 @@ class LauncherConfig:
                 # Non-profile settings (including keys added by newer Launcher
                 # revisions) are console-managed and forwarded to launch.
                 self.explicit.add(key)
-        # Map the console live-metrics toggle to DISABLE_LOG_STATS consistently.
-        if not self.state_raw.get("DISABLE_LOG_STATS"):
-            self.values["DISABLE_LOG_STATS"] = "0" if self.ui_state.live_metrics else "1"
-        else:
-            self.ui_state.live_metrics = self.values.get("DISABLE_LOG_STATS", "0") != "1"
+        # Live metrics (LIVE_METRICS=1 by default) is the canonical axis; the
+        # console toggle mirrors it.
+        self.ui_state.live_metrics = self.values.get("LIVE_METRICS", "1") != "0"
         # Migrate the legacy DISABLE_CUSTOM_ALL_REDUCE boolean to the single
         # CUSTOM_ALL_REDUCE_MODE setting; launcher.sh rejects specifying both.
         legacy_reduce = self.values.get("DISABLE_CUSTOM_ALL_REDUCE", "").strip()
@@ -4144,8 +4306,24 @@ class LauncherConfig:
                 for default_key in DEFAULT_KV_DISK_CACHE_KEYS:
                     self.values.pop(default_key, None)
                     self.explicit.discard(default_key)
-        if key == "DISABLE_LOG_STATS":
-            self.ui_state.live_metrics = value != "1"
+        if key == "LIVE_METRICS":
+            if str(value).strip() not in {"0", "1"}:
+                self.values[key] = "1"
+            self.ui_state.live_metrics = str(self.values.get(key, "1")) != "0"
+        if key == "MODE":
+            # MODE is a deprecated compatibility preset; never keep it as an
+            # explicit axis or forward --mode. Fill only axes still unset.
+            preset = LEGACY_MODE_PRESETS.get(normalize_legacy_mode(value))
+            self.values.pop("MODE", None)
+            self.explicit.discard("MODE")
+            if preset:
+                self.legacy_mode = normalize_legacy_mode(value)
+                for axis, axis_value in preset.items():
+                    if not str(self.values.get(axis, "")).strip():
+                        self.values[axis] = axis_value
+            else:
+                self.values.pop(key, None)
+                self.explicit.discard(key)
         if key == "PROFILE_DIR":
             self.profile_dir = Path(value).expanduser() if value else self.profile_dir
             self.scan_profiles()
@@ -4220,7 +4398,17 @@ class LauncherConfig:
         for key, value in info.values.items():
             self.values[key] = value
             self.explicit.discard(key)
+        # Legacy profile MODE is loaded as a compatibility preset: fill axes
+        # the profile did not set itself.
+        profile_mode = normalize_legacy_mode(info.values.get("MODE", ""))
+        if profile_mode:
+            for key, preset_value in LEGACY_MODE_PRESETS[profile_mode].items():
+                if not str(info.values.get(key, "")).strip() and key not in self.explicit:
+                    self.values[key] = preset_value
         self.base = dict(info.values)
+        for key in RUNTIME_POLICY_KEYS:
+            if key in self.values and key not in self.base:
+                self.base[key] = self.values[key]
         self.profile = info.relative
         self.profile_file = ""
         family = (self.values.get("MODEL_FAMILY", "") or "").strip().lower()
@@ -4329,7 +4517,13 @@ class LauncherConfig:
         values: dict[str, str] = {}
         for key in PROFILE_KEYS:
             value = self.get(key, "")
-            if key == "MODE" and value not in {"fast", "normal"}:
+            if key == "MODE":
+                continue
+            if key == "GRAPH_POLICY" and value not in GRAPH_POLICY_OPTIONS:
+                continue
+            if key in {"QWEN4_SM75_TUNING", "QWEN4_HC_SP"} and value not in TRISTATE_OPTIONS:
+                continue
+            if key in {"SAFETY_DIAGNOSTICS", "LIVE_METRICS"} and value not in BOOL01_OPTIONS:
                 continue
             if key == "KV_CACHE_DTYPE" and value not in allowed_kv:
                 continue
@@ -4363,6 +4557,10 @@ class LauncherConfig:
 
     def save_state(self) -> None:
         state = dict(self.state_raw)
+        # Legacy MODE / DISABLE_LOG_STATS are migrated to explicit axes and
+        # must not be written back (state save uses explicit fields only).
+        state.pop("MODE", None)
+        state.pop("DISABLE_LOG_STATS", None)
         state["launcher_state_version"] = state.get("launcher_state_version", "2")
         state["MODEL_DIR"] = self.get("MODEL_DIR", "")
         state["PROFILE_DIR"] = str(self.profile_dir)
@@ -4403,7 +4601,9 @@ class LauncherConfig:
 
     def ui_effective(self, key: str) -> str:
         if key == "DISABLE_LOG_STATS":
-            return "0" if self.ui_state.live_metrics else "1"
+            return "0" if self.values.get("LIVE_METRICS", "1") != "0" else "1"
+        if key == "LIVE_METRICS":
+            return "0" if self.values.get("LIVE_METRICS", "1") == "0" else "1"
         return self.get(key, "")
 
     def build_launch_command(self) -> tuple[list[str], dict[str, str]]:
@@ -4419,7 +4619,8 @@ class LauncherConfig:
         if self.profile:
             args.extend(["--profile", self.profile])
         add_flag("--served-name", "SERVED_NAME")
-        add_flag("--mode", "MODE")
+        if values.get("MODE", "").strip():
+            add_flag("--mode", "MODE")
         add_flag("--gpu-devices", "GPU_DEVICES")
         add_flag("--tp-size", "TP_SIZE")
         add_flag("--pp-size", "PP_SIZE")
@@ -4440,7 +4641,7 @@ class LauncherConfig:
         for key, value in values.items():
             if key in PROFILE_KEYS or key in BASIC_FLAG_KEYS or key in PATH_KEYS or key in META_KEYS:
                 continue
-            if key.startswith("LAST_") or key in {"launcher_state_version", "PROFILE_FILE"}:
+            if key.startswith("LAST_") or key in {"launcher_state_version", "PROFILE_FILE", "MODE", "DISABLE_LOG_STATS"}:
                 continue
             if not re.match(r"^[A-Z][A-Z0-9_]*$", key):
                 continue
@@ -4460,8 +4661,13 @@ class LauncherConfig:
                 values["KV_DISK_CACHE_MIN_TOKENS"] = DEFAULT_KV_DISK_MIN_TOKENS
             for key in DEFAULT_KV_DISK_CACHE_KEYS:
                 pass_keys.add(key)
-        pass_keys.add("DISABLE_LOG_STATS")
-        values["DISABLE_LOG_STATS"] = self.ui_effective("DISABLE_LOG_STATS")
+        # Always pass the explicit runtime policy axes (legacy preset wins
+        # only for axes still unset in the state; values are already filled).
+        for key in RUNTIME_POLICY_KEYS:
+            pass_keys.add(key)
+            if not str(values.get(key, "")).strip():
+                values[key] = RUNTIME_POLICY_DEFAULTS.get(key, "")
+        values["LIVE_METRICS"] = self.ui_effective("LIVE_METRICS")
         # Always pass the model family/quant detected by the browser when no profile
         # is selected, so manual launches stay consistent with the UI summary.
         if not self.profile or self.profile not in {p.relative for p in self.profiles}:
@@ -4479,7 +4685,7 @@ class LauncherConfig:
                 and reasoning_parser_is_stale_for_family(value, family)
             ):
                 continue
-            if key == "DISABLE_LOG_STATS":
+            if key == "LIVE_METRICS":
                 value = self.ui_effective(key)
             if value == "":
                 if key in self.base:
@@ -4549,10 +4755,25 @@ class LauncherConfig:
             and key not in {"LOG_DIR", "STATE_FILE", "RUNTIME_ROOT"}
         }
         self.values = clean
-        self.values.setdefault("MODE", "fast")
+        # Re-apply legacy MODE snapshots as compatibility presets (explicit axes
+        # win) and migrate the deprecated DISABLE_LOG_STATS alias.
+        legacy_mode = normalize_legacy_mode(self.values.get("MODE"))
+        if legacy_mode:
+            for key, preset_value in LEGACY_MODE_PRESETS[legacy_mode].items():
+                if not str(self.values.get(key, "")).strip():
+                    self.values[key] = preset_value
+        self.values.pop("MODE", None)
+        for key, default_value in RUNTIME_POLICY_DEFAULTS.items():
+            if not str(self.values.get(key, "")).strip():
+                self.values[key] = default_value
+        legacy_log_stats = str(self.values.pop("DISABLE_LOG_STATS", "")).strip()
+        if legacy_log_stats in {"0", "1"} and not str(self.values.get("LIVE_METRICS", "")).strip():
+            self.values["LIVE_METRICS"] = "0" if legacy_log_stats == "1" else "1"
+        if str(self.values.get("LIVE_METRICS", "1")).strip() not in {"0", "1"}:
+            self.values["LIVE_METRICS"] = "1"
+        self.ui_state.live_metrics = self.values.get("LIVE_METRICS", "1") != "0"
         self.values.setdefault("PORT", "8000")
         self.values.setdefault("SERVICE_SCOPE", "local")
-        self.values.setdefault("DISABLE_LOG_STATS", "0")
         self.values.setdefault("START_TIMEOUT", "900")
         self.values["PROFILE_DIR"] = str(self.profile_dir)
         self.values["TEMPLATE_DIR"] = str(self.template_dir)
@@ -5122,6 +5343,322 @@ class UpdateManager:
                     }
                 else:
                     self.status["error"] = f"update.sh exited {rc}"
+
+
+# ---------------------------------------------------------------------------
+# Runtime image inspection and build manager
+# ---------------------------------------------------------------------------
+
+
+class RuntimeImageManager:
+    """Inspect and build the Docker runtime image without blocking the UI."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        env: dict[str, str] | None = None,
+        docker_command: str | None = None,
+    ):
+        self.root = Path(root).resolve()
+        self.script = self.root / "build.sh"
+        self.metadata = read_project_metadata(self.root)
+        self._env_override = env
+        self._docker_override = docker_command
+        self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._cached_states: dict[tuple[str, str], tuple[str, float]] = {}
+        self._cached_checking: set[tuple[str, str]] = set()
+        self.lines: deque[str] = deque(maxlen=900)
+        self.running = False
+        self.done = False
+        self.rc: int | None = None
+        self.cancelled = False
+        self.cancelling = False
+        self.started = 0.0
+        self._thread: threading.Thread | None = None
+        self._proc: subprocess.Popen[str] | None = None
+        self._cancel_event = threading.Event()
+
+    def _env(self) -> dict[str, str]:
+        return dict(os.environ if self._env_override is None else self._env_override)
+
+    def _docker_command(self, env: dict[str, str]) -> str:
+        return self._docker_override or env.get("VLLM_DOCKER_COMMAND", "") or "docker"
+
+    def _expand(self, value: str, env: dict[str, str]) -> str:
+        def replace(match: re.Match[str]) -> str:
+            key = match.group(1)
+            if key in self.metadata:
+                return self.metadata[key]
+            return env.get(key, match.group(0))
+
+        expanded = value
+        for _ in range(4):
+            updated = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", replace, expanded)
+            if updated == expanded:
+                break
+            expanded = updated
+        return expanded
+
+    def image_name(self, family: str = "") -> str:
+        env = self._env()
+        fork_release = self._expand(self.metadata.get("FORK_RELEASE", ""), env).strip()
+        vllm_version = self._expand(self.metadata.get("DOCKER_VLLM_VERSION", ""), env).strip()
+        fallback = ""
+        if fork_release and vllm_version:
+            fallback = f"vllm-2080ti:{fork_release}-vllm{vllm_version}"
+        requested = env.get("VLLM_DOCKER_IMAGE", "").strip()
+        default_image = requested or fallback
+        if family.strip().lower() == "nemochonk":
+            nemo = self._expand(self.metadata.get("NEMO_DOCKER_IMAGE", ""), env).strip()
+            if nemo:
+                return (
+                    env.get("VLLM_NEMO_DOCKER_IMAGE", "").strip()
+                    or requested
+                    or nemo
+                )
+        return default_image
+
+    def image_key(self, family: str = "") -> tuple[str, str]:
+        env = self._env()
+        return self._docker_command(env), self.image_name(family)
+
+    def image_state(self, family: str = "", *, force: bool = False, timeout: float = 5.0) -> str:
+        """Return present, missing, or unknown for the active runtime image."""
+        if not self.script.is_file():
+            return "unknown"
+        env = self._env()
+        if env.get("VLLM_RUNTIME_BACKEND", "docker") != "docker":
+            return "unknown"
+        docker = self._docker_command(env)
+        image = self.image_name(family)
+        if not image:
+            return "unknown"
+        key = (docker, image)
+        now = time.monotonic()
+        with self._state_lock:
+            cached = self._cached_states.get(key)
+            if not force and cached is not None:
+                ttl = 30.0 if cached[0] == "present" else 3.0
+                if now - cached[1] < ttl:
+                    return cached[0]
+        state = "unknown"
+        try:
+            result = subprocess.run(
+                [docker, "image", "inspect", image],
+                cwd=str(self.root),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            if result.returncode == 0:
+                state = "present"
+            else:
+                detail = f"{result.stderr or ''}\n{result.stdout or ''}".lower()
+                if any(
+                    marker in detail
+                    for marker in (
+                        "no such image",
+                        "no such object",
+                        "image not known",
+                        "not found",
+                        "does not exist",
+                    )
+                ):
+                    state = "missing"
+        except (OSError, subprocess.SubprocessError):
+            state = "unknown"
+        with self._state_lock:
+            self._cached_states[key] = (state, time.monotonic())
+        return state
+
+    def cached_state(self, family: str = "", *, max_age: float | None = None) -> str:
+        key = self.image_key(family)
+        with self._state_lock:
+            cached = self._cached_states.get(key)
+            if cached is None:
+                return "unknown"
+            if max_age is not None and time.monotonic() - cached[1] > max_age:
+                return "unknown"
+            return cached[0]
+
+    def mark_present(self, family: str = "") -> None:
+        key = self.image_key(family)
+        with self._state_lock:
+            self._cached_states[key] = ("present", time.monotonic())
+
+    def invalidate(self, family: str = "") -> None:
+        key = self.image_key(family)
+        with self._state_lock:
+            self._cached_states.pop(key, None)
+
+    def check_async(self, family: str = "") -> bool:
+        if not self.script.is_file():
+            return False
+        key = self.image_key(family)
+        with self._state_lock:
+            if key in self._cached_checking:
+                return False
+            self._cached_checking.add(key)
+
+        def worker() -> None:
+            try:
+                self.image_state(family, force=True)
+            finally:
+                with self._state_lock:
+                    self._cached_checking.discard(key)
+
+        threading.Thread(target=worker, name="launcher-image-check", daemon=True).start()
+        return True
+
+    def checking(self, family: str = "") -> bool:
+        key = self.image_key(family)
+        with self._state_lock:
+            return key in self._cached_checking
+
+    def build_command(self, family: str = "") -> list[str]:
+        args = ["bash", str(self.script)]
+        if family.strip().lower() == "nemochonk":
+            args.append("--with-nemochonk")
+        return args
+
+    def build_env(self, family: str = "") -> dict[str, str]:
+        env = self._env()
+        env.setdefault("VLLM_DOCKER_COMMAND", self._docker_command(env))
+        image = self.image_name(family)
+        if image:
+            if family.strip().lower() == "nemochonk":
+                env["VLLM_NEMO_DOCKER_IMAGE"] = image
+            else:
+                env["VLLM_DOCKER_IMAGE"] = image
+        return env
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "running": self.running,
+                "done": self.done,
+                "rc": self.rc,
+                "lines": list(self.lines),
+                "started": self.started,
+                "cancelling": self.cancelling,
+                "cancelled": self.cancelled,
+            }
+
+    def _log(self, line: str) -> None:
+        line = line.rstrip("\r\n")
+        if not line:
+            return
+        with self._lock:
+            self.lines.append(line[-1600:])
+
+    def start_build(self, family: str = "") -> bool:
+        if not self.script.is_file():
+            return False
+        with self._lock:
+            if self.running:
+                return False
+            self.running = True
+            self.done = False
+            self.rc = None
+            self.cancelled = False
+            self.cancelling = False
+            self.started = time.time()
+            self.lines.clear()
+        self._cancel_event.clear()
+        command = self.build_command(family)
+        self._log("$ " + " ".join(shlex.quote(part) for part in command))
+        thread = threading.Thread(
+            target=self._build_worker,
+            args=(family,),
+            name="launcher-image-build",
+            daemon=True,
+        )
+        self._thread = thread
+        thread.start()
+        return True
+
+    @staticmethod
+    def _signal_group(proc: subprocess.Popen[str], sig: int) -> None:
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.send_signal(sig)
+            except OSError:
+                pass
+
+    def cancel_build(self) -> None:
+        with self._lock:
+            if not self.running or self.cancelling:
+                return
+            self.cancelling = True
+            proc = self._proc
+        self._cancel_event.set()
+        self._log("$ cancelling build...")
+
+        def terminate() -> None:
+            if proc is not None and proc.poll() is None:
+                self._signal_group(proc, signal.SIGTERM)
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        return
+                    time.sleep(0.05)
+                if proc.poll() is None:
+                    self._signal_group(proc, signal.SIGKILL)
+
+        if proc is not None:
+            threading.Thread(target=terminate, name="launcher-image-build-cancel", daemon=True).start()
+
+    def _build_worker(self, family: str) -> None:
+        rc = 1
+        proc: subprocess.Popen[str] | None = None
+        command = self.build_command(family)
+        env = self.build_env(family)
+        try:
+            proc = subprocess.Popen(
+                command,
+                cwd=str(self.root),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
+            with self._lock:
+                self._proc = proc
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    self._log(line)
+                proc.stdout.close()
+            rc = proc.wait()
+        except Exception as exc:  # noqa: BLE001 - surface in the log
+            self._log(f"ERROR: {exc}")
+            rc = 1
+        finally:
+            cancelled = self._cancel_event.is_set()
+            if cancelled:
+                rc = 130
+                self._log("$ build cancelled")
+            if proc is not None and proc.poll() is None:
+                self._signal_group(proc, signal.SIGKILL)
+            if not cancelled and rc == 0:
+                self.mark_present(family)
+            else:
+                self.invalidate(family)
+            with self._lock:
+                self.running = False
+                self.done = True
+                self.rc = rc
+                self.cancelling = False
+                self.cancelled = cancelled
+                self._proc = None
 
 
 # ---------------------------------------------------------------------------
@@ -8802,6 +9339,24 @@ def _md_escape(value: Any) -> str:
     return str(value or "").replace("|", "\\|").replace("\n", " ")
 
 
+def benchmark_policy_summary(values: dict[str, Any]) -> str:
+    """Compact explicit-axis runtime policy label for historical snapshots."""
+    safety = str(values.get("SAFETY_DIAGNOSTICS", "") or "").strip()
+    graph = str(values.get("GRAPH_POLICY", "") or "").strip()
+    live = str(values.get("LIVE_METRICS", "") or "").strip()
+    if safety == "1":
+        return "safety-diagnostics"
+    if graph or live:
+        bits = []
+        if graph:
+            bits.append(f"graph={graph}")
+        if live:
+            bits.append(f"live={'on' if live != '0' else 'off'}")
+        return " ".join(bits)
+    mode = legacy_mode_label(values.get("MODE", ""))
+    return mode or "—"
+
+
 def build_benchmark_report(snapshot: dict[str, Any]) -> str:
     """Build a human-readable Markdown summary of one benchmark run."""
     lang = "zh" if str(snapshot.get("lang", "en")).startswith("zh") else "en"
@@ -8918,7 +9473,7 @@ def build_benchmark_report(snapshot: dict[str, Any]) -> str:
         (t("benchmark_report_model_family"), config_snapshot.get("model_family") or environment.get("model_family") or "—"),
         (t("benchmark_report_quantization"), values.get("QUANTIZATION", "—")),
         (t("benchmark_report_profile"), snapshot.get("profile") or config_snapshot.get("profile") or "—"),
-        (t("benchmark_report_mode"), values.get("MODE", "—")),
+        (t("benchmark_report_mode"), benchmark_policy_summary(values)),
         (t("benchmark_report_context"), values.get("MAX_MODEL_LEN", "—")),
         (t("benchmark_report_max_seqs"), values.get("MAX_NUM_SEQS", "—")),
         (t("benchmark_report_kv_dtype"), values.get("KV_CACHE_DTYPE", "—")),

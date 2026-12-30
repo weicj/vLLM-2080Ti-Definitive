@@ -4,9 +4,11 @@
 
 当前配置与吞吐见模型指南。本文记录测试口径、v0.3.8 自动 KV 实测，并保留 v0.3.7 和早期 post1 的实测结果。
 
+DFlash2 `n=7` 与 `n=15` 的补充实测（Launcher 真实任务、GSM8K/HumanEval E2E 及 100% 草稿接受率对照）见 [Muse-Glimmer DFlash2 投机宽度：n=7 对 n=15](muse-glimmer-dflash2-width.zh-CN.md)。
+
 ## v0.3.8 自动 KV 档实测
 
-v0.3.8 移除 Muse-Glimmer NVFP4、FP8 KV、INT4 和 INT8 profile 的固定 `KV_CACHE_MIB` 预算，让 vLLM 根据可用显存分配每张卡的 KV 池。所有发布的 NVFP4、FP8 KV、INT4 与 INT8 档都支持图文输入；Muse 视觉 MLP 在 TP rank 间做张量并行分片，低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。表中数据使用最终 v0.3.8 镜像（`vllm-2080ti:0.3.8-vllm0.34.0`，vLLM 0.34.0，CUDA 13.0，FlashInfer 0.7.3），在 Superserver 的 Tesla T10 上测得，INT8 还包含 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`；唯一例外是 INT4 FP8 KV 匹配基线对照，使用从评审工作树构建的 `vllm-2080ti:0.3.8-agent-muse-int4`（同一 Dockerfile 与 Muse 运行时）。发布的 INT4 1 × 1M、INT4 FP8 KV 2 × 262K 和 NVFP4 FP8 KV 1 × 900K 档已在最终镜像上独立复测（见下文）。2 × T10 TP2 使用 8、9 号卡（本次复测的 INT4 档使用 10、11 号卡；8 × 170K 档使用 6、7 号卡），4 × T10 TP2 × PP2 使用 6–9 号卡，4 × T10 TP4 使用 10–13 号卡。测试使用 fast 模式、配套 DFlash2/7 草稿和 FP16 草稿 KV、解码 CUDA Graph、表中目标 KV 精度，关闭前缀缓存，并使用 ` 1 2 3 4` 合成续写。Launcher 标准测试流程为：预热一次 4K/128，随后连续三次 4K/128（取中位数）、一次 32K/512；当 profile 允许一路以上并发时，再按 profile 并发数发送一次 128/8096（报告 N 路并发解码）。N 路并发解码在重叠区间两端各裁去 10%，每端最多 250 ms。所有正式采样均通过 token 数与重复续写校验。除特别注明外，调度参数为 512-token prefill 上限和 1 步间隔（`512 / 1`）；TP2 × PP2 NVFP4 4 × 1M 使用 `256 / 1`，8 × 512K 使用 Launcher 默认的 `128 / 4`。
+v0.3.8 移除 Muse-Glimmer NVFP4、FP8 KV、INT4 和 INT8 profile 的固定 `KV_CACHE_MIB` 预算，让 vLLM 根据可用显存分配每张卡的 KV 池。所有发布的 NVFP4、FP8 KV、INT4 与 INT8 档都支持图文输入；Muse 视觉 MLP 在 TP rank 间做张量并行分片，低显存的 2 × T10 和 FP8 TP4 档设置 `SKIP_MM_PROFILING=1` 以跳过多模态 profiling 峰值，同时推理时仍启用视觉塔。表中数据使用最终 v0.3.8 镜像（`vllm-2080ti:0.3.8-vllm0.34.0`，vLLM 0.34.0，CUDA 13.0，FlashInfer 0.7.3），在 Tesla T10 上测得，INT8 还包含 `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch`；唯一例外是 INT4 FP8 KV 匹配基线对照，使用从评审工作树构建的 `vllm-2080ti:0.3.8-agent-muse-int4`（同一 Dockerfile 与 Muse 运行时）。发布的 INT4 1 × 1M、INT4 FP8 KV 2 × 262K 和 NVFP4 FP8 KV 1 × 900K 档已在最终镜像上独立复测（见下文）。2 × T10 TP2 使用 8、9 号卡（本次复测的 INT4 档使用 10、11 号卡；8 × 170K 档使用 6、7 号卡），4 × T10 TP2 × PP2 使用 6–9 号卡，4 × T10 TP4 使用 10–13 号卡。测试使用 fast 模式、配套 DFlash2/7 草稿和 FP16 草稿 KV、解码 CUDA Graph、表中目标 KV 精度，关闭前缀缓存，并使用 ` 1 2 3 4` 合成续写。Launcher 标准测试流程为：预热一次 4K/128，随后连续三次 4K/128（取中位数）、一次 32K/512；当 profile 允许一路以上并发时，再按 profile 并发数发送一次 128/8096（报告 N 路并发解码）。N 路并发解码在重叠区间两端各裁去 10%，每端最多 250 ms。所有正式采样均通过 token 数与重复续写校验。除特别注明外，调度参数为 512-token prefill 上限和 1 步间隔（`512 / 1`）；TP2 × PP2 NVFP4 4 × 1M 使用 `256 / 1`，8 × 512K 使用 Launcher 默认的 `128 / 4`。
 
 2 × T10 通过视觉 MLP 张量并行分片把每卡模型加载从 12.09 GiB 降到 10.68 GiB；配合 `SKIP_MM_PROFILING=1`，自动 KV 分配可提供 3.1–3.4 GiB KV（每行启动容量见表格）。模型原生 `max_position_embeddings` 为 1,048,576，因此单路档为 1 × 1M；NVFP4 多路档在共享 KV 池中分配 2 × 750K、4 × 375K 和 8 × 170K，FP8 KV 档为 1 × 900K，INT4 档为 1 × 1M、2 × 650K 和 FP8 KV 2 × 262K。1 × 1M INT4 档分配 3.2 GiB（1,561,356 token），2 × 650K 档分配 2.9 GiB（1,381,687 token），FP8 KV 2 × 262K 档分配 873,434 token（3.33× 262,144）。早期 2 × 1M/4 × 512K/8 × 256K 档需要约 2M token，在 16 GiB 卡上只能以纯文本运行，因此改为上述多模态档位。4 × T10 FP8 TP4 通过视觉 MLP 分片把每卡加载从 12.68 GiB 降到 10.58 GiB；配合 `SKIP_MM_PROFILING=1` 和 `GPU_UTIL=0.92`，准入 1,067,528 KV token（1.02×），可启用视觉塔运行 1 × 1M。其余 4 × T10 NVFP4、FP8 与 INT8 TP2 × PP2 档同样使用图文输入。图像使用检查点默认 token 处理（`processor_config.json` 中 `max_image_tokens` 为 4096）；v0.3.8 移除此前 profile 中的 512 token 覆盖以保留图像细节。1280×960 图像卡片检查在 2 × T10 INT4 FP8 KV 2 × 262K 档（873,434 token）与最终镜像的 NVFP4 FP8 KV 1 × 900K 档（1,011,828 token）上均产生 1,532 个图像 token，正确读出颜色、形状和两段文字并保持对应启动 KV 容量；2 × T10 NVFP4/INT4、4 × T10 FP8 TP4 和两个 INT8 档均通过小图卡片 OCR/颜色/形状冒烟检查。自动 KV 分配在 TP2 × PP2 流水线上可能超过其报告的 fit（每级 0.15–0.49 GiB），8 路 profile 还需要为 CUDA Graph 捕获留出额外空间。因此所有 TP2 × PP2 自动 KV profile 使用 `GPU_UTIL=0.92`，其中 8 × 512K 使用 `0.90`，INT8 2 × 750K 使用 `0.91`；2 × T10 8 × 170K 使用 `0.93`，FP8 TP4 1 × 1M 使用 `0.92`，4 × T10 TP4 NVFP4 档使用 `0.90` 为 DFlash2 Graph 捕获留出余量，其余自动 KV NVFP4/FP8 档使用 `0.94`。INT4 档 1 × 1M 使用 `GPU_UTIL=0.92`，2 × 650K 与 FP8 KV 2 × 262K 档使用 `0.91`，为两路并发和暂存 prefill 留出激活显存余量；FP8 KV 档在 `0.94` 下曾将 KV 扩到 1,007,175 token 并在首个 4K prefill OOM。
 
@@ -59,11 +61,36 @@ Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 8、9
 
 优化后的强制通用 W8 路径的 prefill 仍比匹配 Humming 慢 2.7–2.9%，decode 慢 3.3–3.9%；因此默认 `auto` 让 W8 继续走 Humming，发布的 Muse INT8 档保持现有 Humming 路线。采用最终 W8 走 Humming 的默认策略后，测试镜像在 T10 6–9 上 4K/128 实测 1,317.77 / 151.39 tok/s、32K/512 为 1,452.18 / 153.06（启动 KV 410,974 tokens），日志中无 `SM75 generic` W8 分发记录，图像卡片与续写检查均通过。`VLLM_SM75_WINT8_LINEAR=off` 会让 Humming 配置强制走上游 Humming 路径，显式 `--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
 
+### SM75 Muse W4A8 decode 内核调优
+
+SM75 fractional-Q4 的 `w4a8.cu`/`libw4a8.so` 保持 prefill 主核（`M >= 65`）不变，新增小 batch 非 volatile decode 内核：`M 1–8` 用 MSTEPS 1、`M 9–16` 用 MSTEPS 2、`M 33–64` 用 MSTEPS 8 与 64 行窄 N CTA；`M 17–32` 保持已发布的 MSTEPS 4 小核。full token tile 的 `token_scales` 读取增加 `lane < 16` 守卫，修复精确尺寸 workspace（`rows = 2048`、对齐的 `rows > 2048` 或 graph capture 私有存储）下 128 字节尾部越界读。
+
+kernel-only decode 延迟（µs，shipped → tuned）：qkv M16/64 72.9/91.4 → 52.0/72.8；gate 72.4/92.0 → 51.4/72.9；o 27.2/42.0 → 23.0/32.7；gate_up 183.4/382.3 → 180.8/330.2；down 117.5/195.6 → 96.5/146.4；M17–32 与 shipped 路径在运行噪声内。prefill 五形状加权 M512 持续吞吐 84.67 TOPS（宽 `gate_up`/`down` 形状为 90–95 TOPS；小 N 的 qkv/gate 仍是限制形状），prefill 主核未改动。
+
+2 × T10 端到端（Muse-Glimmer-1.5-30B-INT4、TP2、DFlash2/7、GPU P0 1590MHz）在运行波动内：4K/128 prefill 2,753–2,840 → 2,868 tok/s，decode 162–165 → 165.3–165.8 tok/s；32K/512 prefill 2,461–2,485 → 2,484–2,507 tok/s，decode 99.5–99.8 → 100.0–100.1 tok/s。质量门禁（chat、JSON、tool、27K 长上下文、图像 placeholder、GSM8K 4 题、3 次重复）相对 shipped 库 token IDs 完全一致、`max|Δlogprob| = 0`、`ΔNLL = 0`；精确形状/ canary / CUDA graph 检查以及 compute-sanitizer 的 memcheck/racecheck/synccheck 均 0 错误。
+### SM75 通用 W8A8 per-warp 内核对比
+
+通用 `vllm_sm75_wint8` W8A8 内核新增 4 × 2 warp 分块 CTA 路径（CTA 128 × 128，每 warp 64 × 32，warp 私有 16-token 共享内存 epilogue），用于 `group_size=0` 且 `m >= 256` 的 W8。它保留已有的边界修复：row-tile 与尾 token clamp、尾 token 零操作数、统一的 epilogue 共享内存 stride 与大小，以及 >64 KiB 共享内存守卫。符合条件的 W8 per-channel 形状全部派发到 per-warp 内核；原先不可达的 direct 内核及其 launcher 已在本改动中移除。`VLLM_SM75_WINT8_LINEAR=auto` 默认策略不变：W8 仍走 Humming，只有设置 `VLLM_SM75_WINT8_LINEAR=force` 或 `--quantization sm75_wint8` 时才走通用路径。
+
+匹配的端到端测试在同一个 PCIe switch 上的 4 × T10（TP4）逐个启动服务完成，使用 Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8、TP4、FP8 目标 KV、DFlash2/7 与 FP16 草稿 KV、解码 CUDA Graph、关闭前缀缓存、`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`，以及仓库 Launcher 标准口径（`/v1/completions` token-ID 提示词、重复 ` 1 2 3 4`、预热加三次 4K/128 取中位数、一次 32K/512、`GPU_UTIL=0.90`）。每个实测请求的 token ID 均与预期一致。拓扑复核让两臂继续使用同一 PCIe switch 上的 4 × T10，并按 ABBA 顺序（generic → new → new → generic）运行；表中给出同 switch 第一轮数值，括号内为第二轮：
+
+| 路径 | 4K/128 prefill / decode | 32K/512 prefill / decode | 启动 KV tokens |
+| --- | ---: | ---: | ---: |
+| 0.3.8 发布通用 W8（`VLLM_SM75_WINT8_LINEAR=force`） | 1,521.37 / 130.42（第二轮：1,521.73 / 131.61） | 1,458.83 / 131.54（第二轮：1,456.51 / 133.62） | 800,768 |
+| 新 per-warp W8（`VLLM_SM75_WINT8_LINEAR=force` + 重编译 `.so`） | 1,655.02 / 131.86（第二轮：1,654.94 / 132.62） | 1,577.29 / 132.02（第二轮：1,582.97 / 133.55） | 800,768 |
+| Humming 默认（`VLLM_SM75_WINT8_LINEAR=auto`，暂定：此前跨 switch 测量，未在本轮同 switch 复测） | 1,547.03 / 128.12 | 1,485.69 / 125.06 | 807,496 |
+
+同一 PCIe switch 上新内核相对发布通用版：4K/128 prefill +8.8%，decode +0.9%；32K/512 prefill +8.4%，decode +0.2%（基本持平；第二轮配对为 4K +1.1% / +0.8%，32K +0.4% / −0.1%）。per-warp 内核把强制通用路径的 prefill 提升约 8–9%，但未达到 80% 算力目标；默认 `auto`（W8 继续走 Humming）不变。Humming 行以及此前相对 Humming 的增益（prefill 4K +7.5%、32K +8.0%）仅作为旧跨 switch 测量的暂定参考保留。负载下两臂均在 P0 1,590 MHz 运行。
+
+此前匹配轮次的质量门禁（`reasoning_effort=low`、`include_reasoning=true`、`muse_glimmer` reasoning/tool parser、`return_token_ids` 与 `logprobs`）：英文、中文、SQL、JSON、Python、工具调用、长上下文与收据图片提示在两条通用路径和 Humming 上均通过。发布通用路径与新 per-warp 路径在所有门禁提示及 4 题 GSM8K 上的生成 token ID 和 logprobs 完全一致，三次重复的 text/reasoning/token ID/logprobs 也逐位一致。Humming 在 4 题 GSM8K 上同样得分 4/4 且语义正确，但在解码 CUDA Graph 下并非确定性（例如同一提示三次重复长度为 57/52/52 tokens）。门禁本身在温度 0 下使用普通 `greedy` 采样。同 switch 复核中抽检 `chat_en` 与 `json_format`（各两次重复），发布通用与新 per-warp 两臂的 token ID、prompt token ID、logprobs 与 text/reasoning 再次逐位一致，且两次重复均确定。
+
+per-warp 内核还通过了 `test_sm75_wint8_realpath.py`（288 个未对齐 N/K/offset/bias/尾行用例，与参考打包路径最大差 0.0）、`test_sm75_wint8_stress.py`（独立 int32 参考、尾 N、canary、CUDA Graph 捕获；6 例，bad=0）、`test_sm75_wint8_tail_guard.py`（CPU 索引安全模拟）以及 compute-sanitizer 的 memcheck/racecheck/synccheck（强制路径 0 errors / 0 hazards）。
+
 ### SM75 FlashInfer FP8 verify tile-Q 对比
 
 默认 SM75 镜像应用 `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`，改编自 `lepoulet1/VLLM-SM75-lepoulet` 提交 `7851c990bcb4c087ba85b056b4084b5dc32e12e7`（`07-attn-glimmer.patch`，Apache-2.0；保留上游 FlashInfer 和 vLLM 声明）。在 SM75 上补丁通过 `MuseTileQ` 修改 FlashInfer FA2 planner：当打包 query 长度为 65–128、`head_dim`/`head_dim_qk` 为 128 且 KV 为 1 字节（FP8/FP4）时返回 `cta_tile_q=64`（上游为 128 行 tile）；其他形状保持上游 `FA2DetermineCtaTileQ` 结果。Muse-Glimmer DFlash2/7 校验步骤在 FP8 KV 上打包 8 query token × GQA 分组 16 = 128 行，因此 plan 从 128 变为 64。Dockerfile 还将 FA2 `batch_prefill.cu` 和 `batch_prefill_paged.cu` 的 include 指向打过补丁头文件的版本化副本（`scheduler_muse_tileq_v1.cuh`），使已有主机 FlashInfer JIT 缓存会重写生成的 host 源码并重编受影响的 batch-prefill 对象，而不会复用基线对象。
 
-匹配对比在 Superserver T10 12、13 号卡（2 × T10，TP2，PP1）进行：Muse-Glimmer-1.5-30B-NVFP4 及配套 DFlash2/7 草稿，`muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env`，fast 模式，目标 FP8 KV、草稿 FP16 KV，解码 CUDA Graph，关闭前缀缓存（`DISABLE_PREFIX_CACHING=1`），贪心采样，使用显式 token ID 提示（4K/32K 为合成 ` 1 2 3 4` 重复，另加四个自然提示）。基线和补丁镜像由同一份 v0.3.8 Dockerfile 构建（基线 56 层，补丁镜像增加最后的 FlashInfer 层，已核对共享前缀）。每个镜像在独立服务会话中各运行两轮（每轮先预热一次 4K/128）；表中给出 decode 均值 ± 样本标准差、中位数与样本数 `n`，以及 prefill 均值。切换镜像时复用保存的主机缓存中已编译 FP8 模块；最终带版本化 include 的镜像另行用对象 mtime 晚于镜像头文件的基线缓存验证（生成源码变化、对象重编译、probe plan 128→64）。
+匹配对比在同一 PCIe switch 的 2 × T10（TP2，PP1）上进行：Muse-Glimmer-1.5-30B-NVFP4 及配套 DFlash2/7 草稿，`muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env`，fast 模式，目标 FP8 KV、草稿 FP16 KV，解码 CUDA Graph，关闭前缀缓存（`DISABLE_PREFIX_CACHING=1`），贪心采样，使用显式 token ID 提示（4K/32K 为合成 ` 1 2 3 4` 重复，另加四个自然提示）。基线和补丁镜像由同一份 v0.3.8 Dockerfile 构建（基线 56 层，补丁镜像增加最后的 FlashInfer 层，已核对共享前缀）。每个镜像在独立服务会话中各运行两轮（每轮先预热一次 4K/128）；表中给出 decode 均值 ± 样本标准差、中位数与样本数 `n`，以及 prefill 均值。切换镜像时复用保存的主机缓存中已编译 FP8 模块；最终带版本化 include 的镜像另行用对象 mtime 晚于镜像头文件的基线缓存验证（生成源码变化、对象重编译、probe plan 128→64）。
 
 | 测量（prompt / completion） | 基线 decode tok/s | 补丁后 decode tok/s | Decode 变化（均值 / 中位数） | 基线 → 补丁后 prefill tok/s |
 | --- | --- | --- | ---: | ---: |
@@ -78,7 +105,7 @@ Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 8、9
 
 ## Post1 测试口径
 
-原 post1 实测使用 2026 年 12 月 21 日在 Superserver 上通过 `./build.sh` 构建的统一默认镜像，版本为 vLLM 0.34.0、CUDA 13.0 和 FlashInfer 0.7.3。TP2 使用 T10 8、9，TP4 使用同一 PCIe 交换芯片下的 T10 10–13。容器内可见的 GPU 和实际推理进程占用的 GPU 均核对了 UUID。每档使用官方权重和配套草稿、DFlash2/7、固定显存 KV 池和解码 CUDA Graph，测速关闭前缀缓存。
+原 post1 实测使用 2026 年 12 月 21 日通过 `./build.sh` 构建的统一默认镜像，版本为 vLLM 0.34.0、CUDA 13.0 和 FlashInfer 0.7.3。TP2 使用 T10 8、9，TP4 使用同一 PCIe 交换芯片下的 T10 10–13。容器内可见的 GPU 和实际推理进程占用的 GPU 均核对了 UUID。每档使用官方权重和配套草稿、DFlash2/7、固定显存 KV 池和解码 CUDA Graph，测速关闭前缀缓存。
 
 用新版 launcher 复现 post1 的调度口径时，加上 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。
 
@@ -174,9 +201,9 @@ Chat Completions 复测沿用同样的提示词，显式设置 `reasoning_effort
 | NVFP4 KV · 1 × 600,000 | Python LRU | 796.16 → 951.07 | 117.91 → 137.15 | 2,445 / 4,368 → 2,451 / 4,368 |
 | NVFP4 KV · 1 × 600,000 | 中文散文 | 741.48 → 914.65 | 34.42 → 39.88 | 825 / 13,356 → 912 / 14,490 |
 
-### Superserver 统一默认镜像复测 · 2026-12-21
+### 统一默认镜像复测 · 2026-12-21
 
-在 Superserver 上直接执行 `./build.sh` 构建统一默认镜像，镜像标签为
+在 GPU 主机上直接执行 `./build.sh` 构建统一默认镜像，镜像标签为
 `vllm-2080ti:0.3.7-post1-unified-default`。TP2 使用 T10 8、9。Launcher 自动选择
 默认镜像、Humming 和 Muse 的 FlashInfer 路线。沿用原来的 Python LRU 和中文散文题目，
 设置 `reasoning_effort=low`，输出上限为 1,024 tokens，预热后测三轮。Prefill 和
@@ -265,7 +292,7 @@ TP4 两档均支持图文输入、NVFP4 KV、DFlash2/7、FP16 草稿 KV 和解�
 
 ### TP2 × PP2
 
-使用 Meta 官方 NVFP4 主模型和 NVFP4 DFlash2/7 草稿。线性层使用 Humming，主模型 NVFP4 KV 使用 FlashInfer FA2。视觉编码器在第一段运行，草稿在最后一段运行。26/26 分层使用 Superserver 的 10–13 号 T10，两段加载显存分别为每卡 7.26 GiB 和 5.43 GiB。30/22 分层使用 6–9 号 T10，两段加载占用分别为每卡 7.78 GiB 和 4.92 GiB。每路配置均在权重原生的 1,048,576 token 上限内。
+使用 Meta 官方 NVFP4 主模型和 NVFP4 DFlash2/7 草稿。线性层使用 Humming，主模型 NVFP4 KV 使用 FlashInfer FA2。视觉编码器在第一段运行，草稿在最后一段运行。26/26 分层使用同一 PCIe switch 的 4 张 T10，两段加载显存分别为每卡 7.26 GiB 和 5.43 GiB。30/22 分层使用另一组同一 PCIe switch 的 4 张 T10，两段加载占用分别为每卡 7.78 GiB 和 4.92 GiB。每路配置均在权重原生的 1,048,576 token 上限内。
 
 | 上下文配置 | 实测并发 | 层数分配 | 每卡 KV MiB | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -276,7 +303,7 @@ TP4 两档均支持图文输入、NVFP4 KV、DFlash2/7、FP16 草稿 KV 和解�
 
 镜像基于 post2 的 vLLM 0.34.0 和 CUDA 13.0，使用 fast 模式、`FULL_DECODE_ONLY` CUDA Graph 和 FP16 草稿 KV，关闭前缀缓存。批预算为 2,048 token，每个调度步最多安排 512 个并发预填充 token。测速使用合成续写，单位为 tok/s，每种长度取预热后三轮的中位数。并发数据为合计吞吐，解码只统计各路共同解码的窗口。
 
-正式的 [4 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) 和 [8 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) 均使用 Superserver 的 6–9 号 T10、1,024-token 批预算和相同的 post2 构建镜像。四路档每步调度，预填充上限为 256 token，三轮测试均形成四路共同解码窗口且续写 token 全部匹配。八路档使用 Launcher 默认的 128-token 上限和 4 步间隔，单次并发测试的共同解码持续 90.859 秒，端到端合计输出吞吐 697.42 tok/s。该档预填充吞吐按 8 × 128 输入 token 除以最后一路首 token 的到达时间估算。两档均通过各自并发数的图像检查，无 KV 抢占。上下文容量来自 KV 池及启动准入检查。
+正式的 [4 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) 和 [8 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) 均使用同一 PCIe switch 的 4 张 T10、1,024-token 批预算和相同的 post2 构建镜像。四路档每步调度，预填充上限为 256 token，三轮测试均形成四路共同解码窗口且续写 token 全部匹配。八路档使用 Launcher 默认的 128-token 上限和 4 步间隔，单次并发测试的共同解码持续 90.859 秒，端到端合计输出吞吐 697.42 tok/s。该档预填充吞吐按 8 × 128 输入 token 除以最后一路首 token 的到达时间估算。两档均通过各自并发数的图像检查，无 KV 抢占。上下文容量来自 KV 池及启动准入检查。
 
 | 层数 | KV MiB/GPU | 调度（token / 步） | KV tokens | Input / output | Prefill / shared decode (tok/s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -286,7 +313,7 @@ TP4 两档均支持图文输入、NVFP4 KV、DFlash2/7、FP16 草稿 KV 和解�
 
 ## 4xT10 · FP8
 
-Superserver 使用同一组 T10（10–13）、TP4 × PP1、fast 模式、同一套 post2 验证镜像、DFlash2/7、FP16 草稿 KV 和 FULL decode CUDA Graph。关闭前缀缓存，批预算 1,024 token，测速统一使用 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。FP8 使用 Firworks、Marlin W8A16、FP8 KV 和 Meta BF16 草稿，主模型与草稿加载占用 12.68 GiB/卡。对照使用官方 NVFP4 checkpoint、KV 和配套草稿，占用 7.94 GiB/卡。 [FP8 权重](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+复测使用同一 PCIe switch 的 4 × T10（TP4 × PP1）、fast 模式、同一套 post2 验证镜像、DFlash2/7、FP16 草稿 KV 和 FULL decode CUDA Graph。关闭前缀缓存，批预算 1,024 token，测速统一使用 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。FP8 使用 Firworks、Marlin W8A16、FP8 KV 和 Meta BF16 草稿，主模型与草稿加载占用 12.68 GiB/卡。对照使用官方 NVFP4 checkpoint、KV 和配套草稿，占用 7.94 GiB/卡。 [FP8 权重](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 草稿](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
 
 | 路线 | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: |
@@ -305,7 +332,7 @@ Superserver 使用同一组 T10（10–13）、TP4 × PP1、fast 模式、同一
 
 ### TP2 × PP2
 
-使用相同的 Firworks FP8 权重和 Meta BF16 DFlash2/7 草稿。视觉编码器在第一段运行，草稿在最后一段运行。29/23 分层下，单路每卡 FP8 KV 预算为 2,400 MiB，双路为 2,272 MiB。2 × 450K 在 Superserver 的 6–9 号 T10 实测，表中其余数据来自 10–13 号 T10。
+使用相同的 Firworks FP8 权重和 Meta BF16 DFlash2/7 草稿。视觉编码器在第一段运行，草稿在最后一段运行。29/23 分层下，单路每卡 FP8 KV 预算为 2,400 MiB，双路为 2,272 MiB。2 × 450K 在 2 × T10 TP2 实测，表中其余数据来自同一 PCIe switch 的 4 × T10 TP4。
 
 | 上下文配置 | 层数分配 | 每卡 KV MiB | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
