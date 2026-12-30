@@ -9,7 +9,7 @@
 +            quant_config = getattr(model_config.hf_config, "quantization_config", None)
 +            supports_qwen4_autoround = (
 +                parallel_config.tensor_parallel_size == 2
-+                and model_config.quantization == "compressed-tensors"
++                and model_config.quantization in {"compressed-tensors", "humming"}
 +                and isinstance(quant_config, dict)
 +                and quant_config.get("provider") == "auto-round"
 +                and quant_config.get("format") == "pack-quantized"

@@ -27,11 +27,18 @@ RUN set -eux; \
     rm -rf /tmp/flashqla-sm75
 
 RUN --mount=type=bind,source=docker/sm75/patches/shared,target=/vllm-sm75-patches \
+    --mount=type=bind,source=docker/sm75/runtime/shared,target=/vllm-sm75-runtime \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     for file in /vllm-sm75-patches/*.patch; do \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
-    done
+    done; \
+    install -m 0644 /vllm-sm75-runtime/prefix_cache_scope.py \
+        "$site/vllm/v1/kv_offload/prefix_cache_scope.py"; \
+    python3 -m compileall -q \
+        "$site/vllm/config/vllm.py" \
+        "$site/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py" \
+        "$site/vllm/v1/kv_offload/prefix_cache_scope.py"
 
 FROM scratch AS inkling-sources
 ADD --checksum=sha256:0a9c5e743c075c728dea20c2d3fca1b23ac7da09324bcc4e74302c1a036ec6f1 \

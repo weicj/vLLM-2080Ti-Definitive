@@ -12,6 +12,9 @@ SPECULATIVE_METHOD=none
 SPECULATIVE_MODEL=unused/repo-id
 KV_DISK_CACHE_DIR=/mnt/nvme/kv-cache
 KV_DISK_CPU_BYTES=4294967296
+KV_DISK_CACHE_SCOPE=auto:30
+KV_DISK_CACHE_RATIO=75
+KV_DISK_CACHE_MIN_TOKENS=512
 ENABLE_PREFIX_CACHING=1
 DISABLE_PREFIX_CACHING=0
 CHECKPOINT_FINGERPRINT_CACHE_DIR="$fixture_dir/fingerprint-cache"
@@ -56,6 +59,9 @@ assert config["kv_role"] == "kv_both"
 extra = config["kv_connector_extra_config"]
 assert extra["cpu_bytes_to_use"] == 4294967296
 assert extra["spec_name"] == "TieringOffloadingSpec"
+assert extra["prefix_cache_scope"] == "auto:30"
+assert extra["prefix_cache_ratio"] == 0.75
+assert extra["prefix_cache_min_tokens"] == 512
 assert extra["secondary_tiers"] == [
     {
         "type": "fs",
@@ -63,6 +69,41 @@ assert extra["secondary_tiers"] == [
     }
 ]
 PY
+
+# Default scope remains upstream-compatible full; ratio accepts both fraction
+# and percent forms and displays normalized as percent. The display must
+# round-trip values at or below 1% (bare "1" means 100%, not 1%).
+[[ "$(format_disk_kv_ratio_percent 0.5)" == "50%" ]]
+[[ "$(format_disk_kv_ratio_percent 75%)" == "75%" ]]
+[[ "$(format_disk_kv_ratio_percent 75)" == "75%" ]]
+[[ "$(format_disk_kv_ratio_percent 1)" == "100%" ]]
+[[ "$(format_disk_kv_ratio_percent 0.01)" == "1%" ]]
+[[ "$(format_disk_kv_ratio_percent 1%)" == "1%" ]]
+[[ "$(format_disk_kv_ratio_percent 0.5%)" == "0.5%" ]]
+KV_DISK_CACHE_SCOPE=
+KV_DISK_CACHE_RATIO=75%
+validate_disk_kv_cache_config
+default_config=$(disk_kv_transfer_config)
+python3 - "$default_config" <<'PY'
+import json
+import sys
+
+extra = json.loads(sys.argv[1])["kv_connector_extra_config"]
+assert extra["prefix_cache_scope"] == "full"
+assert extra["prefix_cache_ratio"] == 0.75
+PY
+KV_DISK_CACHE_RATIO=$(format_disk_kv_ratio_percent 1%)
+validate_disk_kv_cache_config
+one_percent_config=$(disk_kv_transfer_config)
+python3 - "$one_percent_config" <<'PY'
+import json
+import sys
+
+extra = json.loads(sys.argv[1])["kv_connector_extra_config"]
+assert extra["prefix_cache_ratio"] == 0.01, extra
+PY
+KV_DISK_CACHE_SCOPE=auto:30
+KV_DISK_CACHE_RATIO=75
 
 MODEL_DIR=/mnt/models/test
 MODEL_FAMILY=qwen35
@@ -86,6 +127,24 @@ if validate_disk_kv_cache_config 2>/dev/null; then
   exit 1
 fi
 KV_DISK_CPU_BYTES=4294967296
+KV_DISK_CACHE_SCOPE=bogus
+if validate_disk_kv_cache_config 2>/dev/null; then
+  echo "invalid disk KV scope unexpectedly accepted" >&2
+  exit 1
+fi
+KV_DISK_CACHE_SCOPE=auto:30
+KV_DISK_CACHE_RATIO=0
+if validate_disk_kv_cache_config 2>/dev/null; then
+  echo "invalid disk KV ratio unexpectedly accepted" >&2
+  exit 1
+fi
+KV_DISK_CACHE_RATIO=75
+KV_DISK_CACHE_MIN_TOKENS=0
+if validate_disk_kv_cache_config 2>/dev/null; then
+  echo "invalid disk KV min tokens unexpectedly accepted" >&2
+  exit 1
+fi
+KV_DISK_CACHE_MIN_TOKENS=512
 
 DISABLE_PREFIX_CACHING=1
 if validate_disk_kv_cache_config 2>/dev/null; then
@@ -131,8 +190,12 @@ menu_select() { printf 'enabled\n'; }
 prompt_default() { printf '%s\n' "$2"; }
 KV_DISK_CACHE_DIR=/mnt/nvme/kv-cache
 KV_DISK_CPU_BYTES=4294967296
+KV_DISK_CACHE_SCOPE=auto:30
+KV_DISK_CACHE_RATIO=75
+KV_DISK_CACHE_MIN_TOKENS=512
 edit_disk_kv_cache_menu
 [[ "$KV_DISK_CACHE_DIR" == /mnt/nvme/kv-cache ]]
+[[ "$KV_DISK_CACHE_SCOPE" == auto:30 ]]
 
 MODEL_FAMILY=muse_glimmer
 MESSAGE_TYPE=text+image
@@ -165,5 +228,6 @@ fi
 menu_select() { printf 'disabled\n'; }
 edit_prefix_cache_menu
 [[ -z "$KV_DISK_CACHE_DIR" && -z "$KV_DISK_CPU_BYTES" ]]
+[[ -z "$KV_DISK_CACHE_SCOPE" && -z "$KV_DISK_CACHE_RATIO" && -z "$KV_DISK_CACHE_MIN_TOKENS" ]]
 
 echo "Disk KV cache launcher checks passed"

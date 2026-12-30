@@ -54,6 +54,8 @@ tested on 2xT10.
 
 AutoRound INT4 weights with FP8 target KV, DFlash2 n=7, P2P, RAM Engram and FULL decode graphs; tested on v0.3.5-post4. 4K/128 is a three-run median; 32K/512 is one warmed run.
 
+This shipped profile stays on compressed-tensors W4A16. An opt-in Humming experiment is documented in the [2 × T10 benchmark reference](../../docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-humming-route-for-autoround-int4): `--set QUANTIZATION=humming` selects Humming, and W4A8 requires `VLLM_HUMMING_INPUT_QUANT_CONFIG='{"dtype":"int8"}'`; without that variable Humming runs W4A16 rather than W4A8. The measured W4A8 gain was modest and the route is not a default.
+
 ## nvfp4_w4a16
 
 Weights [RadixArk NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · MTP draft [Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) · DFlash2 draft [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [Draft capture reference](https://github.com/incoai/splash/pull/951)
