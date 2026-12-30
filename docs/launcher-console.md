@@ -202,6 +202,23 @@ large profile sets stay browsable.
   incompatible model-specific settings (for example `QWEN4_*`, `MUSE_*`,
   `NEMO_*`, `GGUF_*` and `DECODE_CONTEXT_PARALLEL_SIZE`) from the state and
   from future `--set` arguments, even if they were previously edited.
+- `Guide` (`W`) opens a step-by-step profile wizard for the selected target
+  model: concurrency (`MAX_NUM_SEQS`), speculative decoding (AR, or DFlash2 /
+  DSpine2 / DSpark / MTP with their default prediction counts 7/7/7/3 and a
+  draft model when needed), KV precision, multimodal input and per-image token
+  budget (defaults to the model's maximum, for example 4096 on Muse), prefill
+  chunk size (`MAX_BATCHED_TOKENS`, default 2048), automatic KV allocation or a
+  fixed `KV_CACHE_MIB`, `GPU_UTIL` (default 0.9, must be strictly below 1.0;
+  values such as 0.9999999 are accepted), single-session context (default
+  262144), and automatic KV reallocation on allocation failure. Reallocation
+  either prefers concurrency (keeps `MAX_NUM_SEQS`, lowers context) or prefers
+  context (keeps `MAX_MODEL_LEN`, lowers concurrency), rounding the available
+  KV token capacity down conservatively first. The wizard starts the service
+  with the generated values; if startup fails it retries the conservative
+  configuration, and when the service passes it offers to save the profile
+  with an editable default name such as
+  `dflash2-fp8kv-2x262K-text-image.env` (context labels use decimal thousands,
+  so 262144 is written as 262K).
 - Current profile and matching information is persistent in the shared state
   file.
 

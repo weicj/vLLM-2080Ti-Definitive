@@ -606,7 +606,7 @@ while IFS= read -r -d '' file; do
   fi
   case "$profile_name" in
     *fp16kv-*) [[ "$kv" == float16 ]] || profile_error "$rel" "fp16kv filename requires KV_CACHE_DTYPE=float16" ;;
-    dflash2-nvfp4kv-*|mtp[1-9]*-nvfp4kv-*|nomtp-nvfp4kv-*) [[ "$kv" == nvfp4 ]] || profile_error "$rel" "nvfp4kv filename requires KV_CACHE_DTYPE=nvfp4" ;;
+    *nvfp4kv-*) [[ "$kv" == nvfp4 || "$kv" == nvfp4_ds_mla ]] || profile_error "$rel" "nvfp4kv filename requires KV_CACHE_DTYPE=nvfp4 or nvfp4_ds_mla" ;;
     *fp8kv-*) [[ "$kv" == fp8 || "$kv" == fp8_ds_mla ]] || profile_error "$rel" "fp8kv filename requires FP8 KV" ;;
     *tq4nc-*) [[ "$kv" == turboquant_4bit_nc ]] || profile_error "$rel" "tq4nc filename requires KV_CACHE_DTYPE=turboquant_4bit_nc" ;;
     *tqk8v4-*) [[ "$kv" == turboquant_k8v4 ]] || profile_error "$rel" "tqk8v4 filename requires KV_CACHE_DTYPE=turboquant_k8v4" ;;
@@ -623,8 +623,10 @@ while IFS= read -r -d '' file; do
     mtp|dflash|dspark)
       [[ "$speculative_tokens" =~ ^[1-9][0-9]*$ ]] || \
         profile_error "$rel" "$speculative_method requires positive SPECULATIVE_TOKENS"
-      if [[ "$speculative_method" == dspark && "$(read_profile_value "$file" MODEL_FAMILY)" != inkling2 ]]; then
-        profile_error "$rel" "SPECULATIVE_METHOD=dspark requires MODEL_FAMILY=inkling2"
+      if [[ "$speculative_method" == dspark ]] &&
+         [[ "$(read_profile_value "$file" MODEL_FAMILY)" != inkling2 &&
+            "$(read_profile_value "$file" MODEL_FAMILY)" != deepseek_v41 ]]; then
+        profile_error "$rel" "SPECULATIVE_METHOD=dspark requires MODEL_FAMILY=inkling2 or deepseek_v41"
       fi
       ;;
     *)

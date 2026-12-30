@@ -11,6 +11,7 @@ dependency terminal UI primitives used by the monitor.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import queue
 import re
@@ -232,6 +233,8 @@ class ConsoleApp(RenderMixin):
         self.help_open = False
         self.help_scroll = 0
         self.modal: dict[str, Any] | None = None
+        self._profile_guide_session: dict[str, Any] | None = None
+        self._profile_guide_launching = False
         self.toasts: list[dict[str, Any]] = []
         self.t = 0.0
         self.spinner = self.glyphs.spinner[0]
@@ -2228,9 +2231,7 @@ class ConsoleApp(RenderMixin):
 
     def open_save_profile_modal(self) -> None:
         def confirm(name: str) -> None:
-            target_dir = self.config.profile_dir / (self.config.get("MODEL_FAMILY", "") or "user") / "user"
-            safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip()).strip(".-") or "user-profile"
-            target = target_dir / f"{safe}.env"
+            target = self._profile_save_target(name)
             if target.exists():
                 self.open_confirm_modal(
                     self.tr("profiles_overwrite_title"),
@@ -2242,9 +2243,31 @@ class ConsoleApp(RenderMixin):
 
         self.open_input_modal(self.tr("profiles_save"), self.tr("profiles_name_label"), "", confirm)
 
-    def _do_save_profile(self, name: str) -> None:
+    def _profile_save_target(self, name: str) -> Path:
+        raw = name.strip()
+        if raw.lower().endswith(".env"):
+            raw = raw[:-4]
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw).strip(".-") or "user-profile"
+        family = self.config.get("MODEL_FAMILY", "")
+        if not family:
+            model_dir = self.config.get("MODEL_DIR", "")
+            if model_dir and Path(model_dir).is_dir():
+                family = data.detect_model_family(model_dir)
+        family = family or "qwen35"
+        target_dir = (
+            self.config.profile_dir
+            / data.profile_model_dir_for_family(
+                family,
+                self.config.get("MODEL_DIR", ""),
+                self.config.get("SERVED_NAME", ""),
+            )
+            / "user"
+        )
+        return target_dir / f"{safe}.env"
+
+    def _do_save_profile(self, name: str, *, schema_only: bool = False) -> None:
         try:
-            target = self.config.save_as_profile(name)
+            target = self.config.save_as_profile(name, include_runtime_policy=not schema_only)
         except OSError as exc:
             self.toast(str(exc), "danger")
             return
@@ -2261,6 +2284,721 @@ class ConsoleApp(RenderMixin):
         self._sync_profile_selection()
         self.profile_preview_scroll = 0
         self.toast(self.tr("profile_saved", name=target.name), "ok")
+
+    # -- profile guide --------------------------------------------------------
+
+    def open_profile_guide_modal(self) -> None:
+        model_dir = self.config.get("MODEL_DIR", "")
+        if not model_dir or not Path(model_dir).is_dir():
+            self.open_message_modal(
+                self.tr("profiles_guide"),
+                [self.tr("model_missing"), self.tr("model_missing_hint")],
+                [(self.tr("nav_models"), lambda: self.open_models_from_home()), (self.tr("close"), None)],
+            )
+            return
+        family = self.config.get("MODEL_FAMILY", "") or data.detect_model_family(model_dir)
+        quant = self.config.get("QUANTIZATION", "") or data.detect_quantization(model_dir, family)
+        variant = self.config.get("MODEL_VARIANT", "")
+        if not variant and quant in {"fp8", "nvfp4"}:
+            variant = quant
+        mm_defaults = data.profile_guide_mm_defaults(model_dir, family)
+        mm_supported = bool(mm_defaults.get("supported"))
+        current_kind = data.profile_guide_spec_kind_from_values(self.config.values, self.config.profile)
+        current_kv = self.config.get("KV_CACHE_DTYPE", "")
+        kv_options = data.profile_guide_kv_options(family, current_kv)
+        try:
+            concurrency = int(self.config.get("MAX_NUM_SEQS", "") or "1")
+        except (TypeError, ValueError):
+            concurrency = 1
+        if concurrency < 1:
+            concurrency = 1
+        try:
+            prefill = int(self.config.get("MAX_BATCHED_TOKENS", "") or "2048")
+        except (TypeError, ValueError):
+            prefill = 2048
+        if prefill < 1:
+            prefill = 2048
+        gpu_util = self.config.get("GPU_UTIL", "")
+        try:
+            gpu_value = float(gpu_util)
+        except (TypeError, ValueError):
+            gpu_value = 0.0
+        if not (math.isfinite(gpu_value) and 0.0 < gpu_value < 1.0):
+            gpu_util = "0.9"
+        try:
+            kv_mib = str(int(self.config.get("KV_CACHE_MIB", "") or "0") or "")
+        except (TypeError, ValueError):
+            kv_mib = ""
+        spec_tokens = 0
+        try:
+            spec_tokens = int(self.config.get("SPECULATIVE_TOKENS", "") or "0")
+        except (TypeError, ValueError):
+            spec_tokens = 0
+        if current_kind == "none":
+            spec_tokens = 0
+        elif spec_tokens <= 0:
+            spec_tokens = data.PROFILE_GUIDE_SPEC_DEFAULTS.get(current_kind, 7)
+        self._profile_guide_session = {
+            "model_dir": model_dir,
+            "served_name": self.config.get("SERVED_NAME", ""),
+            "family": family,
+            "quantization": quant or "auto",
+            "variant": variant or "custom",
+            "mm_defaults": mm_defaults,
+            "mm_supported": mm_supported,
+            "mm_processor_base": self.config.get("MM_PROCESSOR_KWARGS", ""),
+            "concurrency": concurrency,
+            "spec_enabled": current_kind != "none",
+            "spec_kind": current_kind if current_kind != "none" else "dflash2",
+            "spec_tokens": spec_tokens if current_kind != "none" else data.PROFILE_GUIDE_SPEC_DEFAULTS["dflash2"],
+            "draft_model": self.config.get("SPECULATIVE_MODEL", "") if current_kind != "none" else "",
+            "kv": current_kv if any(value == current_kv for value, _label in kv_options) else kv_options[0][0],
+            "kv_options": kv_options,
+            "multimodal": mm_supported,
+            "message_type": "text+image" if mm_supported else "text-only",
+            "mm_tokens": str(mm_defaults.get("max_tokens") or 4096) if mm_supported else "",
+            "prefill": prefill,
+            "kv_auto": not bool(kv_mib),
+            "kv_mib": kv_mib,
+            "gpu_util": gpu_util,
+            "context": 262144,
+            "retry_enabled": True,
+            "retry_mode": "concurrency",
+            "attempts": 0,
+            "history": [],
+        }
+        self._profile_guide_show("concurrency")
+
+    @staticmethod
+    def _profile_guide_topic_key(step: str) -> str:
+        return {
+            "concurrency": "profile_guide_concurrency_title",
+            "spec_enable": "profile_guide_spec_enable_title",
+            "spec_type": "profile_guide_spec_type_title",
+            "spec_tokens": "profile_guide_spec_tokens_title",
+            "draft": "profile_guide_draft_title",
+            "kv": "profile_guide_kv_title",
+            "mm": "profile_guide_mm_title",
+            "mm_tokens": "profile_guide_mm_tokens_title",
+            "prefill": "profile_guide_prefill_title",
+            "kv_budget": "profile_guide_kv_budget_title",
+            "kv_mib": "profile_guide_kv_mib_title",
+            "gpu_util": "profile_guide_gpu_util_title",
+            "context": "profile_guide_context_title",
+            "retry": "profile_guide_retry_title",
+            "retry_mode": "profile_guide_retry_mode_title",
+        }.get(step, "profile_guide_title")
+
+    def _profile_guide_kv_items(self, session: dict[str, Any]) -> list[tuple[str, str, str]]:
+        items: list[tuple[str, str, str]] = []
+        for value, label in session.get("kv_options", ()):
+            if session.get("spec_kind") == "dspine" and value != "fp8":
+                continue
+            text = label if label == value else f"{label} ({value})"
+            items.append((value, text, ""))
+        return items
+
+    def _profile_guide_choice_items(
+        self,
+        step: str,
+        session: dict[str, Any],
+    ) -> list[tuple[str, str, str]]:
+        tr = self.tr
+        if step == "spec_enable":
+            return [
+                ("no", tr("profile_guide_spec_ar"), tr("profile_guide_spec_ar_desc")),
+                ("yes", tr("profile_guide_spec_enable"), tr("profile_guide_spec_enable_desc")),
+            ]
+        if step == "spec_type":
+            items: list[tuple[str, str, str]] = []
+            for kind in data.PROFILE_GUIDE_SPEC_ORDER:
+                items.append(
+                    (
+                        kind,
+                        tr(f"profile_guide_spec_{kind}"),
+                        tr(f"profile_guide_spec_{kind}_desc"),
+                    )
+                )
+            return items
+        if step == "kv":
+            return self._profile_guide_kv_items(session)
+        if step == "mm":
+            return [
+                ("text+image", tr("profile_guide_mm_yes"), tr("profile_guide_mm_yes_desc")),
+                ("text-only", tr("profile_guide_mm_no"), tr("profile_guide_mm_no_desc")),
+            ]
+        if step == "kv_budget":
+            return [
+                ("auto", tr("profile_guide_kv_auto"), tr("profile_guide_kv_auto_desc")),
+                ("fixed", tr("profile_guide_kv_fixed"), tr("profile_guide_kv_fixed_desc")),
+            ]
+        if step == "retry":
+            return [
+                ("yes", tr("profile_guide_retry_yes"), tr("profile_guide_retry_yes_desc")),
+                ("no", tr("profile_guide_retry_no"), tr("profile_guide_retry_no_desc")),
+            ]
+        if step == "retry_mode":
+            return [
+                ("concurrency", tr("profile_guide_retry_concurrency"), tr("profile_guide_retry_concurrency_desc")),
+                ("context", tr("profile_guide_retry_context"), tr("profile_guide_retry_context_desc")),
+            ]
+        return []
+
+    def _profile_guide_text_spec(self, step: str, session: dict[str, Any]) -> dict[str, Any]:
+        tr = self.tr
+        spec_kind = str(session.get("spec_kind") or "dflash2")
+        default_tokens = data.PROFILE_GUIDE_SPEC_DEFAULTS.get(spec_kind, 7)
+        if step == "concurrency":
+            return {
+                "initial": str(session.get("concurrency", 1)),
+                "label": tr("profile_guide_concurrency_label"),
+                "note": "",
+            }
+        if step == "spec_tokens":
+            kind_label = tr(f"profile_guide_spec_{spec_kind}")
+            return {
+                "initial": str(session.get("spec_tokens") or default_tokens),
+                "label": tr("profile_guide_spec_tokens_label", kind=kind_label, default=default_tokens),
+                "note": tr("profile_guide_spec_dspine_tokens") if spec_kind == "dspine" else "",
+            }
+        if step == "draft":
+            initial = str(session.get("draft_model") or "")
+            if not initial:
+                initial = data.find_profile_guide_draft_model(
+                    session.get("model_dir", ""),
+                    spec_kind,
+                    self.config.get("SPECULATIVE_MODEL", ""),
+                )
+                session["draft_model"] = initial
+            return {
+                "initial": initial,
+                "label": tr("profile_guide_draft_label"),
+                "note": tr("profile_guide_dspine_locked_note") if spec_kind == "dspine" else "",
+            }
+        if step == "mm_tokens":
+            mm_defaults = session.get("mm_defaults") or {}
+            max_tokens = mm_defaults.get("max_tokens")
+            return {
+                "initial": str(session.get("mm_tokens") or max_tokens or 4096),
+                "label": tr("profile_guide_mm_tokens_label", max=max_tokens),
+                "note": tr("profile_guide_mm_tokens_note"),
+            }
+        if step == "prefill":
+            return {
+                "initial": str(session.get("prefill", 2048)),
+                "label": tr("profile_guide_prefill_label"),
+                "note": "",
+            }
+        if step == "kv_mib":
+            return {
+                "initial": str(session.get("kv_mib") or ""),
+                "label": tr("profile_guide_kv_mib_label"),
+                "note": "",
+            }
+        if step == "gpu_util":
+            return {
+                "initial": str(session.get("gpu_util") or "0.9"),
+                "label": tr("profile_guide_gpu_util_label"),
+                "note": tr("profile_guide_gpu_util_note"),
+            }
+        if step == "context":
+            return {
+                "initial": str(session.get("context", 262144)),
+                "label": tr("profile_guide_context_label"),
+                "note": tr("profile_guide_context_note"),
+            }
+        return {"initial": "", "label": "", "note": ""}
+
+    def _profile_guide_step_kind(self, step: str) -> str:
+        if step in {"spec_enable", "spec_type", "kv", "mm", "kv_budget", "retry", "retry_mode"}:
+            return "choice"
+        return "text"
+
+    def _profile_guide_total_steps(self, session: dict[str, Any]) -> int:
+        total = 8
+        if session.get("spec_enabled"):
+            total += 3
+            if session.get("spec_kind") == "mtp":
+                total -= 1
+        if session.get("mm_supported") and session.get("spec_kind") != "dspine":
+            total += 1
+            if session.get("multimodal"):
+                total += 1
+        if not session.get("kv_auto"):
+            total += 1
+        if session.get("retry_enabled"):
+            total += 1
+        return max(1, total)
+
+    def _profile_guide_show(self, step: str) -> None:
+        session = self._profile_guide_session
+        if session is None:
+            return
+        tr = self.tr
+        topic = tr(self._profile_guide_topic_key(step))
+        modal: dict[str, Any] = {
+            "kind": "profile_guide",
+            "step": step,
+            "mode": self._profile_guide_step_kind(step),
+            "title": tr("profile_guide_step_title", topic=topic),
+            "error": "",
+            "note": "",
+        }
+        progress = len(session.get("history", [])) + 1
+        total = self._profile_guide_total_steps(session)
+        modal["progress"] = tr("profile_guide_progress", step=progress, total=total)
+        if modal["mode"] == "choice":
+            items = self._profile_guide_choice_items(step, session)
+            modal["items"] = items
+            modal["selected"] = 0
+            if step == "spec_enable":
+                modal["selected"] = 1 if session.get("spec_enabled") else 0
+            elif step == "spec_type":
+                order = [item[0] for item in items]
+                current = session.get("spec_kind") or "dflash2"
+                modal["selected"] = order.index(current) if current in order else 0
+            elif step == "kv":
+                order = [item[0] for item in items]
+                modal["selected"] = order.index(session.get("kv")) if session.get("kv") in order else 0
+            elif step == "mm":
+                modal["selected"] = 0 if session.get("multimodal") else 1
+            elif step == "kv_budget":
+                modal["selected"] = 0 if session.get("kv_auto") else 1
+            elif step == "retry":
+                modal["selected"] = 0 if session.get("retry_enabled") else 1
+            elif step == "retry_mode":
+                modal["selected"] = 1 if session.get("retry_mode") == "context" else 0
+            modal["subtitle"] = ""
+            if step == "spec_type":
+                modal["subtitle"] = tr("profile_guide_spec_type_subtitle")
+            elif step == "kv":
+                modal["subtitle"] = tr("profile_guide_kv_subtitle")
+            if step == "spec_type" and session.get("spec_kind") == "dspine":
+                modal["note"] = tr("profile_guide_dspine_locked_note")
+        else:
+            text = self._profile_guide_text_spec(step, session)
+            modal["buffer"] = ui.TextBuffer(str(text.get("initial", "")))
+            modal["label"] = text.get("label", "")
+            modal["note"] = text.get("note", "")
+            modal["placeholder"] = ""
+        self.modal = modal
+
+    def _profile_guide_next(self, step: str) -> None:
+        session = self._profile_guide_session
+        if session is None:
+            return
+        current = self.modal.get("step") if self.modal else None
+        history = session.setdefault("history", [])
+        if current and (not history or history[-1] != current):
+            history.append(current)
+        self._profile_guide_show(step)
+
+    def _profile_guide_back(self) -> None:
+        session = self._profile_guide_session
+        if session is None:
+            return
+        history = session.get("history") or []
+        if not history:
+            return
+        step = history.pop()
+        self._profile_guide_show(step)
+
+    def _profile_guide_parse_int(self, text: str, message: str) -> tuple[bool, str]:
+        value = str(text).strip()
+        if not re.fullmatch(r"[1-9][0-9]*", value):
+            return False, message
+        return True, str(int(value))
+
+    def _profile_guide_validate_text(
+        self,
+        step: str,
+        text: str,
+        session: dict[str, Any],
+    ) -> tuple[bool, str]:
+        tr = self.tr
+        if step == "concurrency":
+            return self._profile_guide_parse_int(text, tr("profile_guide_positive_int"))
+        if step == "spec_tokens":
+            ok, parsed = self._profile_guide_parse_int(text, tr("profile_guide_positive_int"))
+            if not ok:
+                return False, parsed
+            if session.get("spec_kind") == "dspine" and parsed != "7":
+                return False, tr("profile_guide_spec_dspine_tokens")
+            return True, parsed
+        if step == "draft":
+            value = str(text).strip()
+            if not value:
+                return False, tr("model_missing_hint")
+            return True, value
+        if step == "mm_tokens":
+            return self._profile_guide_parse_int(text, tr("profile_guide_positive_int"))
+        if step == "prefill":
+            return self._profile_guide_parse_int(text, tr("profile_guide_positive_int"))
+        if step == "kv_mib":
+            return self._profile_guide_parse_int(text, tr("profile_guide_positive_mib"))
+        if step == "gpu_util":
+            raw = str(text).strip()
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                return False, tr("profile_guide_gpu_util_invalid")
+            if not (math.isfinite(value) and 0.0 < value < 1.0):
+                return False, tr("profile_guide_gpu_util_invalid")
+            formatted = f"{value:.15f}".rstrip("0").rstrip(".")
+            if not formatted or formatted == "0":
+                return False, tr("profile_guide_gpu_util_invalid")
+            return True, formatted
+        if step == "context":
+            ok, parsed = self._profile_guide_parse_int(text, tr("profile_guide_positive_int"))
+            if not ok:
+                return False, parsed
+            if session.get("spec_kind") == "dspine" and int(parsed) > 131072:
+                return False, tr("profile_guide_context_dspine_limit")
+            return True, parsed
+        return True, str(text).strip()
+
+    def _profile_guide_confirm(self) -> None:
+        modal = self.modal
+        if not modal or modal.get("kind") != "profile_guide":
+            return
+        session = self._profile_guide_session
+        if session is None:
+            self.modal = None
+            return
+        step = str(modal.get("step") or "")
+        if modal.get("mode") == "choice":
+            items = modal.get("items", [])
+            index = int(modal.get("selected", 0))
+            if not (0 <= index < len(items)):
+                return
+            value: Any = items[index][0]
+        else:
+            raw = modal["buffer"].text
+            ok, result = self._profile_guide_validate_text(step, raw, session)
+            if not ok:
+                modal["error"] = str(result)
+                return
+            value = result
+        tr = self.tr
+        if step == "concurrency":
+            session["concurrency"] = int(value)
+            self._profile_guide_next("spec_enable")
+            return
+        if step == "spec_enable":
+            enabled = value == "yes"
+            session["spec_enabled"] = enabled
+            if not enabled:
+                session["spec_kind"] = "none"
+                session["spec_tokens"] = 0
+                session["draft_model"] = ""
+                self._profile_guide_next("kv")
+            else:
+                if session.get("spec_kind") == "none":
+                    session["spec_kind"] = "dflash2"
+                    session["spec_tokens"] = data.PROFILE_GUIDE_SPEC_DEFAULTS["dflash2"]
+                self._profile_guide_next("spec_type")
+            return
+        if step == "spec_type":
+            kind = str(value)
+            if kind == "dspine":
+                family = session.get("family")
+                quant = session.get("quantization")
+                variant = session.get("variant") or ""
+                if family != "qwen4_moe" or quant != "fp8" or variant not in {"", "fp8"}:
+                    modal["error"] = tr("profile_guide_dspine_requires")
+                    return
+                session["kv"] = "fp8"
+                session["concurrency"] = 1
+                session["multimodal"] = False
+                session["message_type"] = "text-only"
+                if int(session.get("context", 262144)) > 131072:
+                    session["context"] = 131072
+            elif kind == "dspark":
+                if session.get("family") not in {"inkling2", "deepseek_v41"}:
+                    modal["error"] = tr("profile_guide_dspark_requires")
+                    return
+            previous = session.get("spec_kind")
+            session["spec_kind"] = kind
+            if kind != previous or int(session.get("spec_tokens") or 0) <= 0:
+                session["spec_tokens"] = data.PROFILE_GUIDE_SPEC_DEFAULTS.get(kind, 7)
+            self._profile_guide_next("spec_tokens")
+            return
+        if step == "spec_tokens":
+            session["spec_tokens"] = int(value)
+            if session.get("spec_kind") == "mtp":
+                self._profile_guide_next("kv")
+            else:
+                if not session.get("draft_model"):
+                    session["draft_model"] = data.find_profile_guide_draft_model(
+                        session.get("model_dir", ""),
+                        str(session.get("spec_kind") or "dflash2"),
+                        self.config.get("SPECULATIVE_MODEL", ""),
+                    )
+                self._profile_guide_next("draft")
+            return
+        if step == "draft":
+            session["draft_model"] = str(value)
+            self._profile_guide_next("kv")
+            return
+        if step == "kv":
+            session["kv"] = str(value)
+            if session.get("spec_kind") == "dspine":
+                session["multimodal"] = False
+                session["message_type"] = "text-only"
+                self._profile_guide_next("prefill")
+            elif not session.get("mm_supported"):
+                session["multimodal"] = False
+                session["message_type"] = "text-only"
+                self._profile_guide_next("prefill")
+            else:
+                self._profile_guide_next("mm")
+            return
+        if step == "mm":
+            message_type = str(value)
+            session["message_type"] = message_type
+            session["multimodal"] = message_type == "text+image"
+            if session["multimodal"]:
+                self._profile_guide_next("mm_tokens")
+            else:
+                self._profile_guide_next("prefill")
+            return
+        if step == "mm_tokens":
+            session["mm_tokens"] = str(value)
+            self._profile_guide_next("prefill")
+            return
+        if step == "prefill":
+            session["prefill"] = int(value)
+            self._profile_guide_next("kv_budget")
+            return
+        if step == "kv_budget":
+            auto = value == "auto"
+            session["kv_auto"] = auto
+            if auto:
+                session["kv_mib"] = ""
+                self._profile_guide_next("gpu_util")
+            else:
+                self._profile_guide_next("kv_mib")
+            return
+        if step == "kv_mib":
+            session["kv_mib"] = str(value)
+            self._profile_guide_next("gpu_util")
+            return
+        if step == "gpu_util":
+            session["gpu_util"] = str(value)
+            self._profile_guide_next("context")
+            return
+        if step == "context":
+            session["context"] = int(value)
+            self._profile_guide_next("retry")
+            return
+        if step == "retry":
+            enabled = value == "yes"
+            session["retry_enabled"] = enabled
+            if enabled:
+                self._profile_guide_next("retry_mode")
+            else:
+                session["retry_mode"] = ""
+                self._profile_guide_finish()
+            return
+        if step == "retry_mode":
+            session["retry_mode"] = str(value)
+            self._profile_guide_finish()
+            return
+
+    def _profile_guide_values(self, session: dict[str, Any]) -> dict[str, str]:
+        return {
+            "KV_CACHE_DTYPE": str(session.get("kv", "")),
+            "MAX_NUM_SEQS": str(session.get("concurrency", 1)),
+            "MAX_MODEL_LEN": str(session.get("context", 262144)),
+            "MESSAGE_TYPE": str(session.get("message_type") or "text-only"),
+            "SPECULATIVE_TOKENS": str(session.get("spec_tokens", 0)),
+        }
+
+    def _profile_guide_summary(self, session: dict[str, Any]) -> str:
+        kind = str(session.get("spec_kind") or "none")
+        tokens = int(session.get("spec_tokens") or 0)
+        if kind == "none":
+            spec = self.tr("profile_guide_spec_ar")
+        elif kind in {"mtp", "dspark"}:
+            spec = f"{self.tr(f'profile_guide_spec_{kind}')} {tokens}"
+        else:
+            spec = self.tr(f"profile_guide_spec_{kind}")
+        summary = self.tr(
+            "profile_guide_summary",
+            spec=spec,
+            kv=session.get("kv", ""),
+            concurrency=session.get("concurrency", 1),
+            context=session.get("context", 262144),
+            message=session.get("message_type") or "text-only",
+        )
+        return summary
+
+    def _profile_guide_apply_session(self, *, clear_profile: bool = False) -> None:
+        session = self._profile_guide_session
+        if session is None:
+            return
+        if clear_profile:
+            self.config.clear_profile()
+        config = self.config
+        kind = str(session.get("spec_kind") or "none")
+        draft = ""
+        if kind in {"dflash2", "dspine", "dspark"}:
+            draft = str(session.get("draft_model") or "")
+        method = data.PROFILE_GUIDE_SPEC_METHODS.get(kind, "none")
+        tokens = 0 if kind == "none" else int(session.get("spec_tokens") or 0)
+        message_type = str(session.get("message_type") or "text-only")
+        config.set("MODEL_FAMILY", str(session.get("family") or config.effective_family() or "qwen35"))
+        config.set("MODEL_VARIANT", str(session.get("variant") or "custom"))
+        config.set("QUANTIZATION", str(session.get("quantization") or "auto"))
+        config.set("MAX_NUM_SEQS", str(session.get("concurrency", 1)))
+        config.set("SPECULATIVE_METHOD", method)
+        config.set("SPECULATIVE_TOKENS", str(tokens))
+        config.set("SPECULATIVE_MODEL", draft)
+        config.set("KV_CACHE_DTYPE", str(session.get("kv") or "fp8"))
+        config.set("KV_CACHE_MIB", "" if session.get("kv_auto", True) else str(session.get("kv_mib") or ""))
+        config.set("MESSAGE_TYPE", message_type)
+        mm_processor = ""
+        if message_type == "text+image" and session.get("mm_supported"):
+            base = str(self.config.get("MM_PROCESSOR_KWARGS", "") or session.get("mm_processor_base", ""))
+            mm_processor = data.apply_profile_guide_mm_tokens(
+                base,
+                session.get("mm_defaults") or {},
+                str(session.get("mm_tokens") or ""),
+            )
+        config.set("MM_PROCESSOR_KWARGS", mm_processor)
+        if message_type != "text+image":
+            config.set("MM_IMAGE_LIMIT", "")
+            config.set("MM_LIMIT_JSON", "")
+        config.set("MAX_BATCHED_TOKENS", str(session.get("prefill", 2048)))
+        config.set("GPU_UTIL", str(session.get("gpu_util") or "0.9"))
+        config.set("MAX_MODEL_LEN", str(session.get("context", 262144)))
+        if kind == "dspine":
+            config.set("VLLM_KV_CACHE_LAYOUT", "BLNHC")
+            config.set("DECODE_CONTEXT_PARALLEL_SIZE", "1")
+            config.set("QWEN4_LOOP", "0")
+            config.set("DISABLE_PREFIX_CACHING", "1")
+            config.set("ENABLE_PREFIX_CACHING", "0")
+            config.set("LANGUAGE_MODEL_ONLY", "1")
+            config.set("SPECULATIVE_DRAFT_SAMPLE_METHOD", "greedy")
+        config.save_state()
+        self._after_config_changed(profile=True)
+
+    def _profile_guide_finish(self) -> None:
+        session = self._profile_guide_session
+        if session is None:
+            return
+        self._profile_guide_apply_session(clear_profile=True)
+        session["attempts"] = 0
+        session["running"] = False
+        self._profile_guide_launching = True
+        replace = bool(self.active_route())
+        self._launch_background(replace=replace)
+
+    def _profile_guide_launch_done(self) -> None:
+        snapshot = self.launch_snapshot()
+        rc = snapshot.get("rc")
+        session = self._profile_guide_session
+        self._launch_handled = True
+        if session is None:
+            self._profile_guide_launching = False
+            return
+        if snapshot.get("cancelled") or rc in {130, 131}:
+            self._profile_guide_launching = False
+            self._profile_guide_session = None
+            if rc == 131:
+                self.toast(self.tr("launch_cancel_failed"), "danger", ttl=5.0)
+            else:
+                self.toast(self.tr("launch_cancelled"), "info", ttl=4.0)
+            self.modal = {"kind": "launch"}
+            return
+        self._instance_cache_at = 0.0
+        self.controller.request_refresh()
+        if rc == 0:
+            self._profile_guide_launching = False
+            session["running"] = True
+            self.toast(self.tr("service_started"), "ok", ttl=4.5)
+            summary = self._profile_guide_summary(session)
+            self.open_message_modal(
+                self.tr("profile_guide_success_title"),
+                [self.tr("profile_guide_success_body", summary=summary)],
+                [
+                    (self.tr("profile_guide_save_profile"), self._profile_guide_open_save_modal),
+                    (self.tr("profile_guide_not_now"), self._profile_guide_not_now),
+                ],
+            )
+            return
+        self.toast(self.tr("service_start_failed"), "danger", ttl=5.0)
+        if not session.get("retry_enabled"):
+            self._profile_guide_launching = False
+            self.modal = {"kind": "launch"}
+            return
+        lines = snapshot.get("lines", [])
+        total = data.parse_kv_capacity_tokens(lines)
+        attempts = int(session.get("attempts") or 0)
+        retry = None
+        if total is not None and attempts < 5:
+            retry = data.profile_guide_retry_config(
+                int(session.get("concurrency") or 1),
+                int(session.get("context") or 1),
+                total,
+                str(session.get("retry_mode") or "concurrency"),
+            )
+        if retry is None:
+            self._profile_guide_launching = False
+            self.modal = {"kind": "launch"}
+            if total is not None:
+                self.toast(self.tr("profile_guide_retry_exhausted"), "danger", ttl=5.0)
+            return
+        session["concurrency"] = int(retry["MAX_NUM_SEQS"])
+        session["context"] = int(retry["MAX_MODEL_LEN"])
+        session["attempts"] = attempts + 1
+        self._profile_guide_apply_session()
+        self.toast(
+            self.tr(
+                "profile_guide_retry_toast",
+                total=total,
+                concurrency=session["concurrency"],
+                context=session["context"],
+            ),
+            "warn",
+            ttl=5.0,
+        )
+        self._launch_background(replace=False)
+
+    def _profile_guide_open_save_modal(self) -> None:
+        session = self._profile_guide_session
+        if session is None:
+            return
+        default_name = data.profile_guide_default_name(
+            self._profile_guide_values(session),
+            str(session.get("spec_kind") or "none"),
+        )
+
+        def confirm(name: str) -> None:
+            target = self._profile_save_target(name)
+            if target.exists():
+                self.open_confirm_modal(
+                    self.tr("profiles_overwrite_title"),
+                    self.tr("profiles_overwrite_body", path=target),
+                    lambda: self._profile_guide_save(name),
+                )
+            else:
+                self._profile_guide_save(name)
+
+        self.open_input_modal(
+            self.tr("profile_guide_save_title"),
+            self.tr("profile_guide_save_label", name=default_name),
+            default_name,
+            confirm,
+        )
+
+    def _profile_guide_save(self, name: str) -> None:
+        self._do_save_profile(name, schema_only=True)
+        self._profile_guide_session = None
+
+    def _profile_guide_not_now(self) -> None:
+        self._profile_guide_session = None
+        self.modal = None
 
     def policy_summary_text(self) -> str:
         safety = str(self.config.get("SAFETY_DIAGNOSTICS", "0") or "0")
@@ -4416,6 +5154,9 @@ class ConsoleApp(RenderMixin):
             }
 
     def _handle_launch_done(self) -> None:
+        if self._profile_guide_launching:
+            self._profile_guide_launch_done()
+            return
         snapshot = self.launch_snapshot()
         rc = snapshot.get("rc")
         self._launch_handled = True
@@ -4666,6 +5407,8 @@ class ConsoleApp(RenderMixin):
             snapshot = self.launch_snapshot()
             if snapshot.get("running") and not snapshot.get("done"):
                 self.launch_info["hidden"] = True
+        if modal and modal.get("kind") == "profile_guide":
+            self._profile_guide_session = None
         self.modal = None
 
     def modal_confirm(self) -> None:
@@ -4733,6 +5476,9 @@ class ConsoleApp(RenderMixin):
             if snapshot.get("done"):
                 self.close_modal()
             return
+        if kind == "profile_guide":
+            self._profile_guide_confirm()
+            return
 
     def _modal_button(self, index: int) -> None:
         modal = self.modal
@@ -4779,6 +5525,16 @@ class ConsoleApp(RenderMixin):
                 index = int(text) - 1
                 if 0 <= index < len(modal.get("buttons", [])):
                     self._modal_button(index)
+        elif kind == "profile_guide":
+            if modal.get("mode") == "text":
+                modal["buffer"].insert(text)
+                modal["error"] = ""
+            elif modal.get("mode") == "choice" and text.isdigit():
+                index = int(text) - 1
+                items = modal.get("items", [])
+                if 0 <= index < len(items):
+                    modal["selected"] = index
+                    self._profile_guide_confirm()
 
     def _modal_key(self, event: ui.KeyEvent) -> None:
         modal = self.modal
@@ -4961,6 +5717,58 @@ class ConsoleApp(RenderMixin):
                     self._scroll_build_log(0, absolute=0)
                 elif key == "end":
                     self._scroll_build_log(0, absolute=10**9)
+            return
+        if kind == "profile_guide":
+            if modal.get("mode") == "text":
+                buffer = modal["buffer"]
+                if key == "enter":
+                    self._profile_guide_confirm()
+                elif key == "esc":
+                    self.close_modal()
+                elif key == "backspace":
+                    buffer.backspace()
+                    modal["error"] = ""
+                elif key == "delete":
+                    buffer.delete()
+                    modal["error"] = ""
+                elif key == "left":
+                    buffer.move_left()
+                elif key == "right":
+                    buffer.move_right()
+                elif key == "home" or key == "ctrl-a":
+                    buffer.home()
+                elif key == "end" or key == "ctrl-e":
+                    buffer.end()
+                elif key == "ctrl-u":
+                    buffer.clear()
+                    modal["error"] = ""
+                elif key == "backtab":
+                    self._profile_guide_back()
+                return
+            items = modal.get("items", [])
+            if not items:
+                if key in {"esc", "enter"}:
+                    self.close_modal()
+                return
+            selected = int(modal.get("selected", 0))
+            if key == "up":
+                modal["selected"] = max(0, selected - 1)
+            elif key == "down":
+                modal["selected"] = min(len(items) - 1, selected + 1)
+            elif key == "pgup":
+                modal["selected"] = max(0, selected - 8)
+            elif key == "pgdn":
+                modal["selected"] = min(len(items) - 1, selected + 8)
+            elif key == "home":
+                modal["selected"] = 0
+            elif key == "end":
+                modal["selected"] = len(items) - 1
+            elif key == "enter":
+                self._profile_guide_confirm()
+            elif key == "esc":
+                self.close_modal()
+            elif key == "backtab":
+                self._profile_guide_back()
             return
 
     # -- event handling -------------------------------------------------------
@@ -5162,6 +5970,9 @@ class ConsoleApp(RenderMixin):
             return True
         if ch in {"s", "S"}:
             self.open_save_profile_modal()
+            return True
+        if ch in {"w", "W"}:
+            self.open_profile_guide_modal()
             return True
         if ch in {"c", "C"}:
             self.clear_profile()
@@ -5717,6 +6528,10 @@ class ConsoleApp(RenderMixin):
                 items = modal.get("items", [])
                 if items:
                     modal["selected"] = max(0, min(len(items) - 1, modal.get("selected", 0) + direction))
+            elif modal.get("kind") == "profile_guide" and modal.get("mode") == "choice":
+                items = modal.get("items", [])
+                if items:
+                    modal["selected"] = max(0, min(len(items) - 1, modal.get("selected", 0) + direction))
             elif modal.get("kind") == "notes":
                 modal["scroll"] = max(0, int(modal.get("scroll", 0)) + direction * 3)
             elif modal.get("kind") == "launch":
@@ -5953,6 +6768,15 @@ class ConsoleApp(RenderMixin):
                 if 0 <= idx < len(items):
                     self.modal["selected"] = idx
                     self.modal_confirm()
+            elif self.modal and self.modal.get("kind") == "profile_guide" and arguments:
+                idx = int(arguments[0])
+                items = self.modal.get("items", [])
+                if 0 <= idx < len(items):
+                    self.modal["selected"] = idx
+                    self._profile_guide_confirm()
+            return
+        if name == "profile_guide_back":
+            self._profile_guide_back()
             return
         if name == "modal_button":
             if arguments:
@@ -6129,6 +6953,9 @@ class ConsoleApp(RenderMixin):
             return
         if name == "profiles_save":
             self.open_save_profile_modal()
+            return
+        if name == "profiles_guide":
+            self.open_profile_guide_modal()
             return
         if name == "profiles_clear":
             self.clear_profile()

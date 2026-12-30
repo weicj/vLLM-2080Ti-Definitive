@@ -3551,6 +3551,306 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.config.get("MODEL_FAMILY"), "")
             self.assertFalse(any(k in app.config.values and k in data.PROFILE_KEYS for k in ("MAX_MODEL_LEN",)))
 
+    def _guide_text(self, app: lc.ConsoleApp, value: str) -> None:
+        app.modal["buffer"].text = str(value)
+        app.modal["buffer"].cursor = len(str(value))
+        app.handle_key(ui.KeyEvent("enter"))
+
+    def _guide_choice(self, app: lc.ConsoleApp, value: str) -> None:
+        items = app.modal.get("items", [])
+        values = [item[0] for item in items]
+        self.assertIn(value, values)
+        app.modal["selected"] = values.index(value)
+        app.handle_key(ui.KeyEvent("enter"))
+
+    def _guide_wait_for_message(self, app: lc.ConsoleApp) -> None:
+        for _ in range(200):
+            app.tick(0.02)
+            if app.modal and app.modal.get("kind") == "message":
+                return
+            time.sleep(0.01)
+        self.fail("profile guide did not reach the success prompt")
+
+    def test_profile_guide_ar_defaults_and_save(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            (root / "launcher.sh").write_text(
+                "#!/usr/bin/env bash\necho \"fake launcher started\"\nexit 0\n",
+                encoding="utf-8",
+            )
+            (root / "launcher.sh").chmod(0o755)
+            model = tmp_path / "Qwen3.8-27B-FP8"
+            write_model(model, model_type="qwen3_5", quant="fp8")
+            cfg = json.loads((model / "config.json").read_text(encoding="utf-8"))
+            cfg["vision_config"] = {"model_type": "vision"}
+            (model / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            app = self.make_app(tmp_path, root=root, page="profiles")
+            app.use_model_path(str(model))
+            app.open_profile_guide_modal()
+            self.assertEqual(app.modal["kind"], "profile_guide")
+            self.assertEqual(app.modal["step"], "concurrency")
+            self._guide_text(app, "4")
+            self.assertEqual(app.modal["step"], "spec_enable")
+            self.assertEqual(app.modal["selected"], 0)
+            self._guide_choice(app, "no")
+            self.assertEqual(app.modal["step"], "kv")
+            self._guide_choice(app, "fp8")
+            self.assertEqual(app.modal["step"], "mm")
+            self.assertEqual(app.modal["selected"], 0)
+            self._guide_choice(app, "text+image")
+            self.assertEqual(app.modal["step"], "mm_tokens")
+            self.assertEqual(app.modal["buffer"].text, "4096")
+            self._guide_text(app, "4096")
+            self.assertEqual(app.modal["step"], "prefill")
+            self.assertEqual(app.modal["buffer"].text, "2048")
+            self._guide_text(app, "2048")
+            self.assertEqual(app.modal["step"], "kv_budget")
+            self._guide_choice(app, "fixed")
+            self.assertEqual(app.modal["step"], "kv_mib")
+            self._guide_text(app, "32768")
+            self.assertEqual(app.modal["step"], "gpu_util")
+            self._guide_text(app, "1.0")
+            self.assertEqual(app.modal["step"], "gpu_util")
+            self.assertIn("strictly less than 1.0", app.modal["error"])
+            self._guide_text(app, "0.9999999")
+            self.assertEqual(app.modal["step"], "context")
+            self.assertEqual(app.modal["buffer"].text, "262144")
+            self._guide_text(app, "262144")
+            self.assertEqual(app.modal["step"], "retry")
+            self._guide_choice(app, "yes")
+            self.assertEqual(app.modal["step"], "retry_mode")
+            self._guide_choice(app, "concurrency")
+            self.assertEqual(app.modal["kind"], "launch")
+            self._guide_wait_for_message(app)
+            self.assertIn("Service passed", app.modal["title"])
+            self.assertIn("4×262144", app.modal["lines"][0] if "lines" in app.modal else app.modal.get("body", ""))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["kind"], "input")
+            self.assertEqual(app.modal["buffer"].text, "nomtp-fp8kv-4x262K-text-image.env")
+            app.handle_key(ui.KeyEvent("enter"))
+            saved = next(p for p in app.config.profiles if p.path.name == "nomtp-fp8kv-4x262K-text-image.env")
+            values = data.read_env_profile(saved.path)
+            self.assertEqual(values["SPECULATIVE_METHOD"], "none")
+            self.assertEqual(values["SPECULATIVE_TOKENS"], "0")
+            self.assertEqual(values["KV_CACHE_DTYPE"], "fp8")
+            self.assertEqual(values["KV_CACHE_MIB"], "32768")
+            self.assertEqual(values["MAX_NUM_SEQS"], "4")
+            self.assertEqual(values["MAX_MODEL_LEN"], "262144")
+            self.assertEqual(values["GPU_UTIL"], "0.9999999")
+            self.assertEqual(values["MESSAGE_TYPE"], "text+image")
+            self.assertIn('"max_image_tokens":4096', values["MM_PROCESSOR_KWARGS"])
+            for policy_key in ("GRAPH_POLICY", "LIVE_METRICS", "SAFETY_DIAGNOSTICS"):
+                self.assertNotIn(policy_key, values)
+            self.assertEqual(saved.relative.partition("/")[0], "qwen38-27b")
+            self.assertEqual(app.config.profile, saved.relative)
+
+    def test_profile_guide_spec_order_defaults_and_dspine_constraints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            model = tmp_path / "Qwen4-35B-A3B-FP8"
+            write_model(model, model_type="qwen4_moe", quant="fp8")
+            draft = tmp_path / "Qwen4-35B-A3B-DSpine2-b8"
+            write_model(draft, model_type="qwen4_moe", quant="fp8")
+            app = self.make_app(tmp_path, page="profiles")
+            app.use_model_path(str(model))
+            app.open_profile_guide_modal()
+            self._guide_text(app, "4")
+            self._guide_choice(app, "yes")
+            self.assertEqual(app.modal["step"], "spec_type")
+            self.assertEqual([item[0] for item in app.modal["items"]], ["dflash2", "dspine", "dspark", "mtp"])
+            self._guide_choice(app, "dflash2")
+            self.assertEqual(app.modal["step"], "spec_tokens")
+            self.assertEqual(app.modal["buffer"].text, "7")
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertIsNone(app.modal)
+            app.open_profile_guide_modal()
+            self._guide_text(app, "4")
+            self._guide_choice(app, "yes")
+            self._guide_choice(app, "mtp")
+            self.assertEqual(app.modal["step"], "spec_tokens")
+            self.assertEqual(app.modal["buffer"].text, "3")
+            app.handle_key(ui.KeyEvent("esc"))
+            app.open_profile_guide_modal()
+            self._guide_text(app, "4")
+            self._guide_choice(app, "yes")
+            self._guide_choice(app, "dspark")
+            self.assertEqual(app.modal["step"], "spec_type")
+            self.assertIn("Inkling2", app.modal["error"])
+            app.handle_key(ui.KeyEvent("esc"))
+            app.open_profile_guide_modal()
+            self._guide_text(app, "4")
+            self._guide_choice(app, "yes")
+            self._guide_choice(app, "dspine")
+            self.assertEqual(app.modal["step"], "spec_tokens")
+            self.assertEqual(app.modal["buffer"].text, "7")
+            self._guide_text(app, "7")
+            self.assertEqual(app.modal["step"], "draft")
+            self.assertIn("DSpine2-b8", app.modal["buffer"].text)
+            self._guide_text(app, app.modal["buffer"].text)
+            self.assertEqual(app.modal["step"], "kv")
+            self.assertEqual([item[0] for item in app.modal["items"]], ["fp8"])
+            self._guide_choice(app, "fp8")
+            self.assertEqual(app.modal["step"], "prefill")
+            session = app._profile_guide_session
+            self.assertEqual(session["concurrency"], 1)
+            self.assertEqual(session["context"], 131072)
+            self.assertEqual(session["message_type"], "text-only")
+            self.assertEqual(
+                data.profile_guide_default_name(
+                    app._profile_guide_values(session),
+                    session["spec_kind"],
+                ),
+                "dspine2-fp8kv-1x131K-text-only.env",
+            )
+            ink_tmp = tmp_path / "ink"
+            ink_tmp.mkdir()
+            ink_model = tmp_path / "Inkling-2-Mini"
+            write_model(ink_model, model_type="inkling2", quant="fp8")
+            ink_cfg = json.loads((ink_model / "config.json").read_text(encoding="utf-8"))
+            ink_cfg["architectures"] = ["Inkling2ForCausalLM"]
+            (ink_model / "config.json").write_text(json.dumps(ink_cfg), encoding="utf-8")
+            ink = self.make_app(ink_tmp, page="profiles")
+            ink.use_model_path(str(ink_model))
+            ink.open_profile_guide_modal()
+            self._guide_text(ink, "2")
+            self._guide_choice(ink, "yes")
+            self._guide_choice(ink, "dspark")
+            self.assertEqual(ink.modal["step"], "spec_tokens")
+            self.assertEqual(ink.modal["buffer"].text, "7")
+
+    def test_profile_guide_retry_reallocation_modes(self) -> None:
+        self.assertEqual(data.conservative_kv_tokens(882456), 880000)
+        self.assertEqual(
+            data.profile_guide_retry_config(4, 250000, 882456, "concurrency"),
+            {"MAX_NUM_SEQS": 4, "MAX_MODEL_LEN": 220000},
+        )
+        self.assertEqual(
+            data.profile_guide_retry_config(4, 250000, 882456, "context"),
+            {"MAX_NUM_SEQS": 3, "MAX_MODEL_LEN": 250000},
+        )
+        self.assertIsNone(data.profile_guide_retry_config(4, 250000, 1000000, "concurrency"))
+        self.assertEqual(data.parse_kv_capacity_tokens(["GPU KV cache size: 882,456 tokens"]), 882456)
+        self.assertEqual(data.parse_kv_capacity_tokens(["GPU KV tokens: 640000"]), 640000)
+        with tempfile.TemporaryDirectory() as tmp:
+            muse = Path(tmp) / "Muse-Glimmer-1.5-30B"
+            write_model(muse, model_type="muse_glimmer", quant="nvfp4")
+            cfg = json.loads((muse / "config.json").read_text(encoding="utf-8"))
+            cfg["vision_config"] = {"model_type": "vision"}
+            (muse / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            (muse / "processor_config.json").write_text(
+                json.dumps({"image_processor": {"max_image_tokens": 4096}}),
+                encoding="utf-8",
+            )
+            defaults = data.profile_guide_mm_defaults(muse, "muse_glimmer")
+            self.assertTrue(defaults["supported"])
+            self.assertEqual(defaults["max_tokens"], 4096)
+            self.assertEqual(
+                data.apply_profile_guide_mm_tokens("", defaults, "4096"),
+                '{"images_kwargs":{"max_image_tokens":4096}}',
+            )
+        self.assertEqual(
+            data.profile_guide_default_name(
+                {
+                    "KV_CACHE_DTYPE": "nvfp4_ds_mla",
+                    "MAX_NUM_SEQS": "2",
+                    "MAX_MODEL_LEN": "1048576",
+                    "MESSAGE_TYPE": "text-only",
+                },
+                "none",
+            ),
+            "nomtp-nvfp4kv-2x1048K-text-only.env",
+        )
+
+    def test_profile_guide_auto_retry_and_resave(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            marker = tmp_path / "first-run"
+            launcher = root / "launcher.sh"
+            launcher.write_text(
+                "#!/usr/bin/env bash\n"
+                f"if [ ! -f '{marker}' ]; then\n"
+                f"  touch '{marker}'\n"
+                "  echo 'ERROR: GPU KV cache size: 882,456 tokens, need 1000000 tokens'\n"
+                "  exit 2\n"
+                "fi\n"
+                "echo 'fake launcher started'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            launcher.chmod(0o755)
+            model = tmp_path / "Qwen3.8-27B-FP8"
+            write_model(model, model_type="qwen3_5", quant="fp8")
+            app = self.make_app(tmp_path, root=root, page="profiles")
+            app.use_model_path(str(model))
+            app.open_profile_guide_modal()
+            self._guide_text(app, "4")
+            self._guide_choice(app, "no")
+            self._guide_choice(app, "fp8")
+            # Text-only model: no multimodal step.
+            self.assertEqual(app.modal["step"], "prefill")
+            self._guide_text(app, "2048")
+            self._guide_choice(app, "auto")
+            self.assertEqual(app.modal["step"], "gpu_util")
+            self._guide_text(app, "0.9")
+            self._guide_text(app, "250000")
+            self.assertEqual(app.modal["step"], "retry")
+            self._guide_choice(app, "yes")
+            self.assertEqual(app.modal["step"], "retry_mode")
+            self._guide_choice(app, "concurrency")
+            self._guide_wait_for_message(app)
+            self.assertIn("Service passed", app.modal["title"])
+            self.assertEqual(app.config.get("MAX_NUM_SEQS"), "4")
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "220000")
+            self.assertTrue(
+                any("880000" in item["text"] or "882456" in item["text"] for item in app.toasts)
+            )
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["buffer"].text, "nomtp-fp8kv-4x220K-text-only.env")
+
+    def test_profile_guide_rendering_mouse_and_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            model = tmp_path / "Qwen3.8-27B-FP8"
+            write_model(model, model_type="qwen3_5", quant="fp8")
+            app = self.make_app(tmp_path, page="profiles")
+            app.use_model_path(str(model))
+            cv = app.build_canvas(112, 32)
+            self.assertTrue(any(isinstance(hit.action, tuple) and hit.action[0] == "profiles_guide" for hit in cv.hits))
+            app.handle_action(("profiles_guide",))
+            lines = "\n".join(app.snapshot_lines(112, 32, "none"))
+            self.assertIn("Profile guide · Concurrency", lines)
+            self.assertIn("Max concurrent sessions", lines)
+            self._guide_text(app, "2")
+            self.assertEqual(app.modal["step"], "spec_enable")
+            lines = "\n".join(app.snapshot_lines(112, 32, "none"))
+            self.assertIn("No draft model (AR)", lines)
+            self.assertIn("Use a speculative draft model", lines)
+            cv = app.build_canvas(112, 32)
+            hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action[0] == "modal_choice"
+                and hit.action[1] == 1
+            )
+            app.handle_mouse(ui.MouseEvent("press", hit.x + 2, hit.y, 0))
+            self.assertEqual(app.modal["step"], "spec_type")
+            self.assertEqual([item[0] for item in app.modal["items"]], ["dflash2", "dspine", "dspark", "mtp"])
+            app.handle_key(ui.KeyEvent("backtab"))
+            self.assertEqual(app.modal["step"], "spec_enable")
+            self.assertEqual(app.modal["selected"], 1)
+            zh_dir = tmp_path / "zh"
+            zh_dir.mkdir()
+            zh = self.make_app(zh_dir, page="profiles", lang="zh")
+            zh.config.set_model(str(model))
+            zh.open_profile_guide_modal()
+            zh_lines = "\n".join(zh.snapshot_lines(112, 32, "none"))
+            self.assertIn("配置指引 · 并发数", zh_lines)
+
     def test_profile_lists_are_cached_and_invalidate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

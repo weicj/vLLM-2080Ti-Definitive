@@ -31,7 +31,7 @@ import urllib.parse
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 try:  # pragma: no cover - import style depends on how the module is loaded
     from .launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
@@ -1277,8 +1277,91 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profiles_folder_hint": "Folder · Enter opens",
         "profiles_folder_open": "Open folder",
         "profiles_path": "Path",
-        "footer_profiles": "↑↓ move · Enter apply · A folders · / filter · M matching · S save · C clear · R refresh · [ ] preview",
-        "footer_profiles_tree": "↑↓ move · Enter open/apply · ←/B up · G root · A show all · / filter · M matching · S save · C clear · R refresh",
+        "footer_profiles": "↑↓ move · Enter apply · A folders · / filter · M matching · W guide · S save · C clear · R refresh · [ ] preview",
+        "footer_profiles_tree": "↑↓ move · Enter open/apply · ←/B up · G root · A show all · / filter · M matching · W guide · S save · C clear · R refresh",
+        "profiles_guide": "Guide",
+        "profile_guide_title": "Profile guide",
+        "profile_guide_step_title": "Profile guide · {topic}",
+        "profile_guide_progress": "Step {step}/{total}",
+        "profile_guide_back": "Back",
+        "profile_guide_next": "Next",
+        "profile_guide_start": "Start service",
+        "profile_guide_dspine_requires": "DSpine2 requires a Qwen4 FP8 target model (MODEL_FAMILY=qwen4_moe, MODEL_VARIANT=fp8, QUANTIZATION=fp8).",
+        "profile_guide_dspark_requires": "DSpark requires an Inkling2 or DeepSeek-V4.1 target model.",
+        "profile_guide_dspine_locked_note": "The DSpine2 route locks concurrency=1, text-only input, FP8 KV and context <= 131072.",
+        "profile_guide_context_dspine_limit": "DSpine2 supports at most 131072 context tokens.",
+        "profile_guide_concurrency_title": "Concurrency",
+        "profile_guide_concurrency_label": "Max concurrent sessions (MAX_NUM_SEQS)",
+        "profile_guide_spec_enable_title": "Speculative decoding",
+        "profile_guide_spec_enable_label": "Enable speculative decoding?",
+        "profile_guide_spec_ar": "No draft model (AR)",
+        "profile_guide_spec_ar_desc": "Autoregressive decoding: SPECULATIVE_METHOD=none, SPECULATIVE_TOKENS=0",
+        "profile_guide_spec_enable": "Use a speculative draft model",
+        "profile_guide_spec_enable_desc": "Choose draft type and count",
+        "profile_guide_spec_type_title": "Speculative type",
+        "profile_guide_spec_type_subtitle": "Options are ordered: DFlash2, DSpine2, DSpark, MTP",
+        "profile_guide_spec_dflash2": "DFlash2",
+        "profile_guide_spec_dflash2_desc": "Default 7 draft tokens; separate DFlash2 draft model",
+        "profile_guide_spec_dspine": "DSpine2",
+        "profile_guide_spec_dspine_desc": "Default 7 draft tokens; Qwen4 FP8 DSpine2 draft",
+        "profile_guide_spec_dspark": "DSpark",
+        "profile_guide_spec_dspark_desc": "Default 7 draft tokens; Inkling2 / DeepSeek DSpark draft",
+        "profile_guide_spec_mtp": "MTP",
+        "profile_guide_spec_mtp_desc": "Default 3 draft tokens; model-native MTP head",
+        "profile_guide_spec_tokens_title": "Prediction count",
+        "profile_guide_spec_tokens_label": "{kind} draft tokens per step (default {default})",
+        "profile_guide_spec_dspine_tokens": "DSpine2 requires exactly 7 draft tokens.",
+        "profile_guide_draft_title": "Draft model",
+        "profile_guide_draft_label": "Draft model directory (leave blank to keep current or auto-detect)",
+        "profile_guide_positive_int": "Enter a positive integer.",
+        "profile_guide_kv_title": "KV precision",
+        "profile_guide_kv_subtitle": "Choose the target model's KV cache precision",
+        "profile_guide_mm_title": "Multimodal input",
+        "profile_guide_mm_yes": "Enable text + image",
+        "profile_guide_mm_yes_desc": "Keep multimodal inputs enabled",
+        "profile_guide_mm_no": "Text only",
+        "profile_guide_mm_no_desc": "Disable image inputs",
+        "profile_guide_mm_tokens_title": "Multimodal reservation",
+        "profile_guide_mm_tokens_label": "Reserved tokens per image (default max supported: {max})",
+        "profile_guide_mm_tokens_note": "This sets the image token limit (images_kwargs.max_image_tokens or the model's image-size limit).",
+        "profile_guide_prefill_title": "Prefill chunk",
+        "profile_guide_prefill_label": "Max batched/prefill tokens (MAX_BATCHED_TOKENS)",
+        "profile_guide_kv_budget_title": "KV capacity",
+        "profile_guide_kv_budget_label": "Use all available GPU memory for KV allocation?",
+        "profile_guide_kv_auto": "Automatic KV allocation",
+        "profile_guide_kv_auto_desc": "Let vLLM allocate KV cache from the remaining GPU memory within GPU_UTIL",
+        "profile_guide_kv_fixed": "Fixed KV budget",
+        "profile_guide_kv_fixed_desc": "Set a fixed KV_CACHE_MIB budget per GPU",
+        "profile_guide_kv_mib_title": "Fixed KV budget",
+        "profile_guide_kv_mib_label": "KV budget per GPU (MiB)",
+        "profile_guide_positive_mib": "Enter a positive MiB value.",
+        "profile_guide_gpu_util_title": "GPU memory utilization",
+        "profile_guide_gpu_util_label": "GPU memory utilization (0 < value < 1, default 0.9)",
+        "profile_guide_gpu_util_note": "Leave headroom for temporary workspace allocations. The value must be below 1.0; extreme values such as 0.9999999 are accepted.",
+        "profile_guide_gpu_util_invalid": "Enter a number greater than 0 and strictly less than 1.0.",
+        "profile_guide_context_title": "Single-session context",
+        "profile_guide_context_label": "Target context length in tokens (default 262144 = 262K)",
+        "profile_guide_context_note": "Profile names use decimal thousands (1K = 1000 tokens), so 262144 is written as 262K.",
+        "profile_guide_retry_title": "KV allocation fallback",
+        "profile_guide_retry_label": "Automatically reallocate if KV allocation fails?",
+        "profile_guide_retry_yes": "Automatic retry",
+        "profile_guide_retry_yes_desc": "Retry with a conservative configuration derived from the available KV tokens",
+        "profile_guide_retry_no": "Do not retry",
+        "profile_guide_retry_no_desc": "Show the startup failure without changing the configuration",
+        "profile_guide_retry_mode_title": "Reallocation priority",
+        "profile_guide_retry_concurrency": "Prefer concurrency",
+        "profile_guide_retry_concurrency_desc": "Keep MAX_NUM_SEQS and reduce the per-session context",
+        "profile_guide_retry_context": "Prefer context length",
+        "profile_guide_retry_context_desc": "Keep MAX_MODEL_LEN and reduce MAX_NUM_SEQS",
+        "profile_guide_retry_toast": "KV capacity {total} tokens is below target; retrying {concurrency} × {context}.",
+        "profile_guide_retry_exhausted": "KV allocation failed and no further conservative configuration could be derived.",
+        "profile_guide_success_title": "Service passed",
+        "profile_guide_success_body": "Service started with {summary}. Save this configuration as a profile?",
+        "profile_guide_save_profile": "Save profile",
+        "profile_guide_not_now": "Not now",
+        "profile_guide_save_title": "Save profile",
+        "profile_guide_save_label": "Profile name (editable default: {name})",
+        "profile_guide_summary": "{spec} · {kv} · {concurrency}×{context} · {message}",
         "file_browser_title": "Select file — {label}",
         "file_browser_subtitle": "File browser · Enter open/select · U use file · M manual",
         "file_use": "Use file",
@@ -1580,8 +1663,91 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profiles_folder_hint": "目录 · Enter 进入",
         "profiles_folder_open": "进入目录",
         "profiles_path": "位置",
-        "footer_profiles": "↑↓ 移动 · Enter 应用 · A 目录 · / 筛选 · M 仅匹配 · S 保存 · C 清除 · R 刷新 · [ ] 预览",
-        "footer_profiles_tree": "↑↓ 移动 · Enter 进入/应用 · ←/B 上级 · G 根目录 · A 显示全部 · / 筛选 · M 仅匹配 · S 保存 · C 清除",
+        "footer_profiles": "↑↓ 移动 · Enter 应用 · A 目录 · / 筛选 · M 仅匹配 · W 指引 · S 保存 · C 清除 · R 刷新 · [ ] 预览",
+        "footer_profiles_tree": "↑↓ 移动 · Enter 进入/应用 · ←/B 上级 · G 根目录 · A 显示全部 · / 筛选 · M 仅匹配 · W 指引 · S 保存 · C 清除",
+        "profiles_guide": "指引",
+        "profile_guide_title": "配置指引",
+        "profile_guide_step_title": "配置指引 · {topic}",
+        "profile_guide_progress": "第 {step}/{total} 步",
+        "profile_guide_back": "上一步",
+        "profile_guide_next": "下一步",
+        "profile_guide_start": "启动服务",
+        "profile_guide_dspine_requires": "DSpine2 需要 Qwen4 FP8 目标模型（MODEL_FAMILY=qwen4_moe、MODEL_VARIANT=fp8、QUANTIZATION=fp8）。",
+        "profile_guide_dspark_requires": "DSpark 需要 Inkling2 或 DeepSeek-V4.1 目标模型。",
+        "profile_guide_dspine_locked_note": "DSpine2 路线锁定并发=1、仅文本、FP8 KV 且上下文 ≤ 131072。",
+        "profile_guide_context_dspine_limit": "DSpine2 最多支持 131072 上下文 tokens。",
+        "profile_guide_concurrency_title": "并发数",
+        "profile_guide_concurrency_label": "最大并发会话数（MAX_NUM_SEQS）",
+        "profile_guide_spec_enable_title": "投机解码",
+        "profile_guide_spec_enable_label": "是否启用投机解码草稿模型？",
+        "profile_guide_spec_ar": "不使用草稿模型（AR）",
+        "profile_guide_spec_ar_desc": "自回归解码：SPECULATIVE_METHOD=none，SPECULATIVE_TOKENS=0",
+        "profile_guide_spec_enable": "启用投机解码草稿模型",
+        "profile_guide_spec_enable_desc": "选择类型与预测数",
+        "profile_guide_spec_type_title": "投机类型",
+        "profile_guide_spec_type_subtitle": "选项顺序：DFlash2、DSpine2、DSpark、MTP",
+        "profile_guide_spec_dflash2": "DFlash2",
+        "profile_guide_spec_dflash2_desc": "预测数默认 7；使用独立 DFlash2 草稿模型",
+        "profile_guide_spec_dspine": "DSpine2",
+        "profile_guide_spec_dspine_desc": "预测数默认 7；Qwen4 FP8 专用 DSpine2 草稿",
+        "profile_guide_spec_dspark": "DSpark",
+        "profile_guide_spec_dspark_desc": "预测数默认 7；Inkling2 / DeepSeek DSpark 草稿",
+        "profile_guide_spec_mtp": "MTP",
+        "profile_guide_spec_mtp_desc": "预测数默认 3；模型内置 MTP 头",
+        "profile_guide_spec_tokens_title": "预测数",
+        "profile_guide_spec_tokens_label": "{kind} 每步预测 token 数（默认 {default}）",
+        "profile_guide_spec_dspine_tokens": "DSpine2 要求预测数固定为 7。",
+        "profile_guide_draft_title": "草稿模型",
+        "profile_guide_draft_label": "草稿模型目录（留空则保留当前值或自动探测）",
+        "profile_guide_positive_int": "请输入正整数。",
+        "profile_guide_kv_title": "KV 精度",
+        "profile_guide_kv_subtitle": "选择目标模型的 KV 缓存精度",
+        "profile_guide_mm_title": "多模态",
+        "profile_guide_mm_yes": "启用文本 + 图像",
+        "profile_guide_mm_yes_desc": "保留多模态输入能力",
+        "profile_guide_mm_no": "仅文本",
+        "profile_guide_mm_no_desc": "关闭图像输入",
+        "profile_guide_mm_tokens_title": "多模态预留",
+        "profile_guide_mm_tokens_label": "单图预留 token 数（默认按最大支持值：{max}）",
+        "profile_guide_mm_tokens_note": "写入图像 token 上限（images_kwargs.max_image_tokens 或模型的图像尺寸限制）。",
+        "profile_guide_prefill_title": "预填充 chunk",
+        "profile_guide_prefill_label": "最大批处理/预填充 token 数（MAX_BATCHED_TOKENS）",
+        "profile_guide_kv_budget_title": "KV 容量",
+        "profile_guide_kv_budget_label": "是否允许将全部显存容量用于 KV 分配？",
+        "profile_guide_kv_auto": "自动 KV 分配",
+        "profile_guide_kv_auto_desc": "由 vLLM 在 GPU_UTIL 限额内使用剩余显存分配 KV 缓存",
+        "profile_guide_kv_fixed": "固定 KV 预算",
+        "profile_guide_kv_fixed_desc": "为每张 GPU 指定固定 KV_CACHE_MIB 预算",
+        "profile_guide_kv_mib_title": "固定 KV 预算",
+        "profile_guide_kv_mib_label": "每张 GPU 的 KV 预算（MiB）",
+        "profile_guide_positive_mib": "请输入大于 0 的 MiB 数值。",
+        "profile_guide_gpu_util_title": "显存容量利用率",
+        "profile_guide_gpu_util_label": "GPU 显存利用率（0 < 数值 < 1，默认 0.9）",
+        "profile_guide_gpu_util_note": "需要为临时工作区预留冗余，必须小于 1.0；可填 0.9999999 等极值，越接近 1 越极限。",
+        "profile_guide_gpu_util_invalid": "请输入大于 0 且严格小于 1.0 的数值。",
+        "profile_guide_context_title": "单会话目标上下文",
+        "profile_guide_context_label": "目标上下文长度（tokens，默认 262144 = 262K）",
+        "profile_guide_context_note": "配置命名使用十进制千位（1K = 1000 tokens），262144 写作 262K。",
+        "profile_guide_retry_title": "KV 分配失败回退",
+        "profile_guide_retry_label": "KV 分配失败时自动再分配？",
+        "profile_guide_retry_yes": "自动再分配",
+        "profile_guide_retry_yes_desc": "根据实际可用 KV token 保守重算并重试启动",
+        "profile_guide_retry_no": "不自动重试",
+        "profile_guide_retry_no_desc": "直接展示启动失败信息，不修改配置",
+        "profile_guide_retry_mode_title": "再分配优先模式",
+        "profile_guide_retry_concurrency": "并发优先",
+        "profile_guide_retry_concurrency_desc": "保住并发数，调小单会话上下文",
+        "profile_guide_retry_context": "上下文优先",
+        "profile_guide_retry_context_desc": "保住单会话上下文，调小并发数",
+        "profile_guide_retry_toast": "实际 KV 容量 {total} tokens 低于目标，改用 {concurrency} × {context} 重试。",
+        "profile_guide_retry_exhausted": "KV 分配失败，无法继续推导更保守的配置。",
+        "profile_guide_success_title": "服务通过",
+        "profile_guide_success_body": "服务已使用 {summary} 启动成功，是否保存该配置？",
+        "profile_guide_save_profile": "保存配置",
+        "profile_guide_not_now": "暂不保存",
+        "profile_guide_save_title": "保存配置",
+        "profile_guide_save_label": "配置名称（可修改默认名：{name}）",
+        "profile_guide_summary": "{spec} · {kv} · {concurrency}×{context} · {message}",
         "file_browser_title": "选择文件 — {label}",
         "file_browser_subtitle": "文件浏览器 · Enter 进入/选择 · U 选择文件 · M 手动输入",
         "file_use": "选择文件",
@@ -2096,7 +2262,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "4. Models, Profiles & GPU",
             (
                 "Models: browse folders containing config.json or .gguf files. D switches target/draft, U or Enter uses a folder, B/← goes up, H home, G models root, R recent, M manual path, C clears draft, / filters and X clears the filter.",
-                "Profiles: Enter applies the highlighted profile, A toggles folders/Show all, / filters, M shows matching profiles only, S saves the current configuration as a profile, C clears the profile and [ ] scroll the preview. Choosing a target model also updates family/quantization and auto-applies the best profile when Auto-apply matching profile is on.",
+                "Profiles: Enter applies the highlighted profile, A toggles folders/Show all, / filters, M shows matching profiles only, W opens the profile guide (wizard with automatic KV allocation retry), S saves the current configuration as a profile, C clears the profile and [ ] scroll the preview. Choosing a target model also updates family/quantization and auto-applies the best profile when Auto-apply matching profile is on.",
                 "GPU: click GPUs or press G to toggle; the GPU workspace and Instances page refresh live nvidia-smi memory/utilisation in the background, and R forces an immediate refresh; select DP and a TP × PP layout satisfying DP × TP × PP = selected GPU count; O applies the recommended order and M edits GPU devices manually.",
             ),
         ),
@@ -2198,7 +2364,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "4. 模型、Profile 与 GPU",
             (
                 "模型浏览器列出含 config.json 或 .gguf 的目录：D 切换目标/草稿，U 或 Enter 使用目录，B/← 上一级，H 主目录，G 模型根目录，R 最近目录，M 手动路径，C 清除草稿，/ 筛选，X 清空筛选。",
-                "Profile 浏览器：Enter 应用高亮配置，A 切换目录/显示全部，/ 筛选，M 仅匹配当前模型，S 把当前配置保存为 Profile，C 清除 Profile，[ ] 滚动预览。选中目标模型会同步家族/量化，并在开启自动匹配时应用最佳 Profile。",
+                "Profile 浏览器：Enter 应用高亮配置，A 切换目录/显示全部，/ 筛选，M 仅匹配当前模型，W 打开 Profile 建立指引（含 KV 分配失败自动重试向导），S 把当前配置保存为 Profile，C 清除 Profile，[ ] 滚动预览。选中目标模型会同步家族/量化，并在开启自动匹配时应用最佳 Profile。",
                 "GPU：点击显卡或按 G 勾选；GPU 页面与实例页会在后台自动刷新 nvidia-smi 显存/利用率，按 R 可立即刷新；选择 DP 与满足 DP × TP × PP = 所选 GPU 数的 TP × PP 布局；O 采用推荐顺序，M 手动输入设备编号。",
             ),
         ),
@@ -4222,6 +4388,383 @@ def detect_default_lang() -> str:
     return "en"
 
 
+# ---------------------------------------------------------------------------
+# Profile guide helpers
+# ---------------------------------------------------------------------------
+
+PROFILE_GUIDE_SPEC_ORDER: tuple[str, ...] = ("dflash2", "dspine", "dspark", "mtp")
+PROFILE_GUIDE_SPEC_DEFAULTS: dict[str, int] = {
+    "dflash2": 7,
+    "dspine": 7,
+    "dspark": 7,
+    "mtp": 3,
+}
+PROFILE_GUIDE_SPEC_METHODS: dict[str, str] = {
+    "none": "none",
+    "dflash2": "dflash",
+    "dspine": "dflash",
+    "dspark": "dspark",
+    "mtp": "mtp",
+}
+PROFILE_GUIDE_KV_OPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "muse_glimmer": (
+        ("fp8", "FP8"),
+        ("float16", "FP16"),
+        ("nvfp4", "NVFP4"),
+        ("int4_group32_swa_fp16", "INT4"),
+    ),
+    "qwen4_moe": (("fp8", "FP8"), ("nvfp4", "NVFP4"), ("float16", "FP16")),
+    "qwen4": (("fp8", "FP8"), ("float16", "FP16")),
+    "qwen35": (
+        ("fp8", "FP8"),
+        ("float16", "FP16"),
+        ("turboquant_4bit_nc", "TurboQuant 4-bit"),
+        ("turboquant_k8v4", "TurboQuant K8V4"),
+    ),
+    "qwen35moe": (("fp8", "FP8"), ("float16", "FP16")),
+    "inkling2": (("fp8", "FP8"), ("float16", "FP16")),
+    "nemochonk": (("fp8_ds_mla", "FP8 MLA"), ("nvfp4", "NVFP4"), ("float16", "FP16")),
+    "deepseek_v41": (("nvfp4_ds_mla", "NVFP4 MLA"),),
+}
+_PROFILE_GUIDE_DEFAULT_KV_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("fp8", "FP8"),
+    ("float16", "FP16"),
+    ("nvfp4", "NVFP4"),
+)
+_PROFILE_GUIDE_KV_TOKENS: dict[str, str] = {
+    "float16": "fp16kv",
+    "fp16": "fp16kv",
+    "fp8": "fp8kv",
+    "fp8_ds_mla": "fp8kv",
+    "nvfp4": "nvfp4kv",
+    "nvfp4_ds_mla": "nvfp4kv",
+    "int4_group32_swa_fp16": "int4kv",
+    "turboquant_4bit_nc": "tq4nc",
+    "turboquant_k8v4": "tqk8v4",
+}
+_PROFILE_GUIDE_FAMILY_MM_DEFAULTS: dict[str, tuple[str, int]] = {
+    "muse_glimmer": ("images_kwargs", 4096),
+    "qwen4_moe": ("images_kwargs", 4096),
+    "qwen4": ("images_kwargs", 4096),
+    "qwen35": ("images_kwargs", 4096),
+    "qwen35moe": ("images_kwargs", 4096),
+    "nemochonk": ("images_kwargs", 4096),
+    "gemma4": ("images_kwargs", 4096),
+    "inkling2": ("images_kwargs", 4096),
+}
+_PROFILE_GUIDE_MULTIMODAL_FAMILIES = frozenset(
+    {
+        "muse_glimmer",
+        "qwen4_moe",
+        "qwen4",
+        "qwen35",
+        "qwen35moe",
+        "nemochonk",
+        "gemma4",
+        "inkling2",
+    }
+)
+
+
+def profile_guide_kv_options(family: str, current: str = "") -> list[tuple[str, str]]:
+    family = (family or "").strip().lower()
+    options = list(
+        PROFILE_GUIDE_KV_OPTIONS.get(family, _PROFILE_GUIDE_DEFAULT_KV_OPTIONS)
+    )
+    current = (current or "").strip()
+    if current and all(value != current for value, _label in options):
+        options.insert(0, (current, current))
+    return options
+
+
+def profile_guide_spec_kind_from_values(
+    values: dict[str, str] | Mapping[str, str],
+    profile: str = "",
+) -> str:
+    method = str(values.get("SPECULATIVE_METHOD", "") or "").strip().lower()
+    tokens = str(values.get("SPECULATIVE_TOKENS", "") or "").strip()
+    draft = str(values.get("SPECULATIVE_MODEL", "") or "")
+    if method in {"", "none"} or tokens == "0":
+        return "none"
+    if method == "dflash":
+        hint = f"{draft} {profile}".lower()
+        if "dspine2" in hint or "dspine" in hint:
+            return "dspine"
+        return "dflash2"
+    if method in {"dspark", "mtp"}:
+        return method
+    return "none"
+
+
+def model_supports_multimodal(path: str | Path) -> bool:
+    directory = Path(path).expanduser() if path else Path()
+    config = read_json_file(directory / "config.json") if directory.is_dir() else {}
+    text_cfg = config.get("text_config") if isinstance(config.get("text_config"), dict) else {}
+    if isinstance(config.get("vision_config"), dict) and config["vision_config"]:
+        return True
+    if isinstance(text_cfg.get("vision_config"), dict) and text_cfg["vision_config"]:
+        return True
+    if config.get("image_token_id") is not None or config.get("vision_start_token_id") is not None:
+        return True
+    arch = config.get("architectures")
+    if isinstance(arch, list):
+        for item in arch:
+            name = str(item)
+            if "VL" in name or "ConditionalGeneration" in name or "Vision" in name:
+                return True
+    processor = read_json_file(directory / "processor_config.json") if directory.is_dir() else {}
+    if isinstance(processor.get("image_processor"), dict) and processor["image_processor"]:
+        return True
+    return False
+
+
+def profile_guide_mm_defaults(path: str | Path, family: str = "") -> dict[str, Any]:
+    directory = Path(path).expanduser() if path else Path()
+    family = (family or "").strip().lower()
+    config_present = directory.is_dir() and (directory / "config.json").is_file()
+    config = read_json_file(directory / "config.json") if directory.is_dir() else {}
+    processor = read_json_file(directory / "processor_config.json") if directory.is_dir() else {}
+    preprocessor = read_json_file(directory / "preprocessor_config.json") if directory.is_dir() else {}
+    supported = model_supports_multimodal(directory) or (
+        not config_present and family in _PROFILE_GUIDE_MULTIMODAL_FAMILIES
+    )
+    image_processor = processor.get("image_processor") if isinstance(processor.get("image_processor"), dict) else {}
+    max_tokens = image_processor.get("max_image_tokens")
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, (int, float)) or int(max_tokens) <= 0:
+        max_tokens = None
+    else:
+        max_tokens = int(max_tokens)
+    mode = ""
+    pixels_per_token = 0
+    default_shortest = 0
+    if max_tokens is not None:
+        mode = "images_kwargs"
+    else:
+        size = preprocessor.get("size") if isinstance(preprocessor.get("size"), dict) else {}
+        try:
+            longest = int(size.get("longest_edge") or 0)
+            shortest = int(size.get("shortest_edge") or 0)
+            patch = int(preprocessor.get("patch_size") or 0)
+            merge = int(preprocessor.get("merge_size") or 0)
+        except (TypeError, ValueError):
+            longest = shortest = patch = merge = 0
+        if longest > 0 and patch > 0 and merge > 0:
+            pixels_per_token = (patch * merge) * (patch * merge)
+            max_tokens = max(1, longest // pixels_per_token)
+            default_shortest = shortest
+            mode = "size"
+    if mode == "" and family in _PROFILE_GUIDE_FAMILY_MM_DEFAULTS:
+        mode, fallback_tokens = _PROFILE_GUIDE_FAMILY_MM_DEFAULTS[family]
+        if max_tokens is None:
+            max_tokens = fallback_tokens
+    if not supported:
+        return {"supported": False, "mode": "", "max_tokens": None, "pixels_per_token": 0, "default_shortest_edge": 0}
+    if mode == "":
+        mode = "images_kwargs"
+    if max_tokens is None:
+        max_tokens = 4096
+    return {
+        "supported": True,
+        "mode": mode,
+        "max_tokens": int(max_tokens),
+        "pixels_per_token": int(pixels_per_token),
+        "default_shortest_edge": int(default_shortest),
+    }
+
+
+def apply_profile_guide_mm_tokens(
+    processor_kwargs: str,
+    defaults: Mapping[str, Any],
+    tokens: str,
+) -> str:
+    try:
+        token_count = int(str(tokens).strip())
+    except (TypeError, ValueError):
+        return processor_kwargs
+    if token_count <= 0:
+        return processor_kwargs
+    mode = str(defaults.get("mode") or "")
+    if mode == "images_kwargs":
+        return set_mm_max_image_tokens(processor_kwargs, str(token_count))
+    if mode != "size":
+        return processor_kwargs
+    pixels_per_token = int(defaults.get("pixels_per_token") or 0)
+    if pixels_per_token <= 0:
+        return processor_kwargs
+    text = str(processor_kwargs or "").strip()
+    try:
+        payload = json.loads(text) if text else {}
+    except (TypeError, ValueError):
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    size = payload.get("size") if isinstance(payload.get("size"), dict) else {}
+    longest = token_count * pixels_per_token
+    shortest = size.get("shortest_edge")
+    try:
+        shortest_int = int(shortest) if shortest is not None else 0
+    except (TypeError, ValueError):
+        shortest_int = 0
+    if shortest_int <= 0:
+        shortest_int = int(defaults.get("default_shortest_edge") or 0)
+    if shortest_int <= 0 or shortest_int > longest:
+        shortest_int = longest
+    payload["size"] = {"shortest_edge": shortest_int, "longest_edge": longest}
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def find_profile_guide_draft_model(target_dir: str | Path, spec_kind: str, current: str = "") -> str:
+    current_text = str(current or "").strip()
+    if current_text:
+        candidate = Path(current_text).expanduser()
+        if candidate.is_dir():
+            return str(candidate)
+        if "/" in current_text or current_text.startswith((".", "~")):
+            return current_text
+    target = Path(str(target_dir or "")).expanduser()
+    if not target.is_dir():
+        return ""
+    kind = (spec_kind or "").lower()
+    tokens_by_kind = {
+        "dflash2": ("dflash2",),
+        "dspine": ("dspine2", "dspine"),
+        "dspark": ("dspark",),
+    }
+    tokens = tokens_by_kind.get(kind, ())
+    if not tokens:
+        return ""
+    parent = target.parent
+    candidates: list[tuple[int, str, Path]] = []
+    try:
+        children = list(parent.iterdir())
+    except OSError:
+        return ""
+    for child in children:
+        if child == target or not child.is_dir():
+            continue
+        lower = child.name.lower()
+        score = 0
+        for index, token in enumerate(tokens):
+            if token in lower:
+                score = max(score, 10 - index)
+        if kind == "dflash2" and "assistant" in lower and target.name.lower().split("-")[-1] in lower:
+            score = max(score, 5)
+        if score:
+            candidates.append((-score, child.name.casefold(), child))
+    if candidates:
+        candidates.sort()
+        return str(candidates[0][2])
+    return ""
+
+
+def conservative_kv_tokens(total_tokens: int) -> int:
+    try:
+        total = int(total_tokens)
+    except (TypeError, ValueError):
+        return 0
+    if total <= 0:
+        return 0
+    if total >= 10000:
+        return (total // 10000) * 10000
+    if total >= 1000:
+        return (total // 1000) * 1000
+    return total
+
+
+def profile_guide_retry_config(
+    concurrency: int,
+    context: int,
+    total_kv_tokens: int,
+    mode: str,
+) -> dict[str, int] | None:
+    try:
+        concurrency = int(concurrency)
+        context = int(context)
+        total_kv_tokens = int(total_kv_tokens)
+    except (TypeError, ValueError):
+        return None
+    if concurrency < 1 or context < 1 or total_kv_tokens < 1:
+        return None
+    available = conservative_kv_tokens(total_kv_tokens)
+    if available < 1:
+        return None
+    mode = (mode or "").strip().lower()
+    if mode == "concurrency":
+        new_concurrency = concurrency
+        new_context = available // new_concurrency
+        if new_context >= 1000:
+            new_context = (new_context // 1000) * 1000
+        if new_context < 1 or new_context >= context:
+            return None
+        return {"MAX_NUM_SEQS": new_concurrency, "MAX_MODEL_LEN": int(new_context)}
+    if mode == "context":
+        new_context = context
+        new_concurrency = available // new_context
+        if new_concurrency >= concurrency:
+            return None
+        if new_concurrency < 1:
+            new_concurrency = 1
+            new_context = available
+            if new_context >= 1000:
+                new_context = (new_context // 1000) * 1000
+        if new_context < 1:
+            return None
+        if new_concurrency == concurrency and new_context == context:
+            return None
+        return {"MAX_NUM_SEQS": int(new_concurrency), "MAX_MODEL_LEN": int(new_context)}
+    return None
+
+
+def parse_kv_capacity_tokens(lines: Sequence[str] | str) -> int | None:
+    text = lines if isinstance(lines, str) else "\n".join(str(line) for line in lines)
+    patterns = (
+        r"GPU KV tokens:\s*([0-9][0-9,]*)",
+        r"GPU KV cache size:\s*([0-9][0-9,]*)\s*tokens",
+        r"estimated maximum model length is\s*([0-9][0-9,]*)",
+    )
+    for pattern in patterns:
+        matches = re.findall(pattern, text, flags=re.IGNORECASE)
+        if matches:
+            try:
+                return int(matches[-1].replace(",", ""))
+            except ValueError:
+                continue
+    return None
+
+
+def profile_guide_default_name(
+    values: Mapping[str, str] | dict[str, str],
+    spec_kind: str,
+) -> str:
+    kind = (spec_kind or "none").strip().lower()
+    if kind == "none":
+        decoder = "nomtp"
+    elif kind == "dflash2":
+        decoder = "dflash2"
+    elif kind == "dspine":
+        decoder = "dspine2"
+    elif kind in {"dspark", "mtp"}:
+        tokens = str(values.get("SPECULATIVE_TOKENS", "") or "")
+        if not tokens.isdigit() or int(tokens) <= 0:
+            tokens = str(PROFILE_GUIDE_SPEC_DEFAULTS.get(kind, 1))
+        decoder = f"{kind}{tokens}"
+    else:
+        decoder = re.sub(r"[^A-Za-z0-9_.-]+", "-", kind).strip("-") or "nomtp"
+    kv = str(values.get("KV_CACHE_DTYPE", "") or "").strip().lower()
+    kv_token = _PROFILE_GUIDE_KV_TOKENS.get(kv, re.sub(r"[^a-z0-9]+", "", kv) or "kv")
+    try:
+        concurrency = max(1, int(str(values.get("MAX_NUM_SEQS", "1") or "1")))
+    except (TypeError, ValueError):
+        concurrency = 1
+    try:
+        context = max(1, int(str(values.get("MAX_MODEL_LEN", "1") or "1")) // 1000)
+    except (TypeError, ValueError):
+        context = 1
+    message = "text-image" if str(values.get("MESSAGE_TYPE", "") or "") == "text+image" else "text-only"
+    raw = f"{decoder}-{kv_token}-{concurrency}x{context}K-{message}.env"
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", raw).strip("-")
+
+
 class LauncherConfig:
     """Editable view of Launcher state + profile values."""
 
@@ -4612,8 +5155,11 @@ class LauncherConfig:
         target.insert(0, path)
         del target[12:]
 
-    def save_as_profile(self, name: str) -> Path:
-        safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip()).strip(".-") or "user-profile"
+    def save_as_profile(self, name: str, *, include_runtime_policy: bool = True) -> Path:
+        raw_name = name.strip()
+        if raw_name.lower().endswith(".env"):
+            raw_name = raw_name[:-4]
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_name).strip(".-") or "user-profile"
         family = self.get("MODEL_FAMILY", "")
         if not family:
             model_dir = self.get("MODEL_DIR", "")
@@ -4655,6 +5201,8 @@ class LauncherConfig:
         for key in PROFILE_KEYS:
             value = self.get(key, "")
             if key == "MODE":
+                continue
+            if key in RUNTIME_POLICY_KEYS and not include_runtime_policy:
                 continue
             if key == "GRAPH_POLICY" and value not in GRAPH_POLICY_OPTIONS:
                 continue

@@ -1771,6 +1771,7 @@ class RenderMixin:
         buttons.extend(
             [
                 ("profiles_toggle_match", t("matches_only"), self.profile_match_only),
+                ("profiles_guide", t("profiles_guide"), False),
                 ("profiles_save", t("profiles_save"), False),
                 ("profiles_clear", t("profiles_clear"), False),
             ]
@@ -4507,6 +4508,8 @@ class RenderMixin:
             self._draw_modal_build(cv, modal)
         elif kind == "benchmark_results":
             self._draw_modal_benchmark_results(cv, modal)
+        elif kind == "profile_guide":
+            self._draw_modal_profile_guide(cv, modal)
 
     def _modal_frame(self, cv: ui.Canvas, w: int, h: int, title: str, *, border: str | None = None) -> tuple[int, int, int, int, int, int, int, int]:
         theme = self.theme
@@ -4588,6 +4591,207 @@ class RenderMixin:
         cancel_x = ok_x - cancel_w - 1
         self._button(cv, cancel_x, row_y, cancel_label, ("modal_cancel",), bg_override=theme.panel_alt, max_width=cancel_w)
         self._button(cv, ok_x, row_y, ok_label, ("modal_ok",), primary=True, max_width=ok_w, bg_override=theme.panel_alt)
+
+    def _draw_modal_profile_guide(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
+        theme = self.theme
+        t = self.tr
+        mode = modal.get("mode")
+        items = list(modal.get("items", [])) if mode == "choice" else []
+        if mode == "choice":
+            frame_h = min(cv.height - 3, max(9, len(items) + 8))
+        else:
+            frame_h = min(cv.height - 3, 12)
+        x, y, w, h, ix, iy, iw, ih = self._modal_frame(cv, 78, frame_h, str(modal.get("title", "")))
+        if iw < 8 or ih < 4:
+            return
+        row = iy
+        progress = str(modal.get("progress", ""))
+        if progress:
+            cv.put_text(ix, row, ui.clip_text(progress, iw), fg=theme.muted, bg=theme.panel_alt, max_width=iw)
+            row += 1
+        if mode == "choice":
+            subtitle = str(modal.get("subtitle", ""))
+            if subtitle:
+                cv.put_text(
+                    ix,
+                    row,
+                    ui.clip_text(subtitle, iw, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text,
+                    bg=theme.panel_alt,
+                    bold=True,
+                    max_width=iw,
+                )
+                row += 1
+            note = str(modal.get("note", ""))
+            if note:
+                wrapped = ui.wrap_text(note, max(8, iw - 2))
+                if wrapped:
+                    cv.put_text(
+                        ix,
+                        row,
+                        ui.clip_text(wrapped[0], iw, ellipsis=self.glyphs.ellipsis),
+                        fg=theme.muted,
+                        bg=theme.panel_alt,
+                        max_width=iw,
+                    )
+                    row += 1
+            buttons_y = iy + ih - 1
+            hint_y = max(row, buttons_y - 1)
+            items_y = row
+            available = max(1, hint_y - items_y)
+            visible = min(len(items), available) if items else 1
+            if not items:
+                cv.put_text(ix + 1, items_y, t("no_matches"), fg=theme.muted, bg=theme.panel_alt)
+            selected = max(0, min(len(items) - 1, int(modal.get("selected", 0)))) if items else 0
+            modal["selected"] = selected
+            scroll = int(modal.get("scroll", 0))
+            if selected < scroll:
+                scroll = selected
+            elif selected >= scroll + visible:
+                scroll = selected - visible + 1
+            scroll = max(0, min(max(0, len(items) - visible), scroll))
+            modal["scroll"] = scroll
+            for offset in range(visible):
+                idx = scroll + offset
+                if idx >= len(items):
+                    break
+                value, label, desc = items[idx]
+                yrow = items_y + offset
+                is_selected = idx == selected
+                bg = theme.accent_tint if is_selected else theme.panel_alt
+                cv.fill(ix, yrow, iw, 1, bg=bg)
+                if is_selected:
+                    cv.put_text(ix, yrow, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
+                number = f"{idx + 1}. "
+                desc_w = ui.display_width(desc) if desc else 0
+                show_desc = bool(desc) and iw >= 36 and desc_w + 12 < iw
+                label_room = iw - 3 - (desc_w + 1 if show_desc else 0) - len(number)
+                cv.put_text(
+                    ix + 2,
+                    yrow,
+                    ui.clip_text(number + str(label), max(4, label_room), ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text if is_selected else theme.ink,
+                    bg=bg,
+                    bold=is_selected,
+                    max_width=max(4, label_room),
+                )
+                if show_desc:
+                    cv.put_text(ix + iw - desc_w, yrow, desc, fg=theme.muted, bg=bg, max_width=desc_w)
+                cv.add_hit(ix, yrow, iw, 1, ("modal_choice", idx))
+            cv.put_text(
+                ix,
+                hint_y,
+                ui.clip_text(t("modal_hint_choice"), iw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.faint,
+                bg=theme.panel_alt,
+                max_width=iw,
+            )
+        else:
+            label = str(modal.get("label", ""))
+            cv.put_text(
+                ix,
+                row,
+                ui.clip_text(label, iw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.accent_text,
+                bg=theme.panel_alt,
+                bold=True,
+                max_width=iw,
+            )
+            row += 1
+            field_y = row
+            cv.fill(ix, field_y, iw, 1, bg=theme.panel_high)
+            ui.draw_input_text(
+                cv,
+                ix + 1,
+                field_y,
+                max(4, iw - 2),
+                modal["buffer"],
+                placeholder=str(modal.get("placeholder", "")),
+                bg=theme.panel_high,
+                focused=True,
+                max_lines=1,
+                placeholder_fg=theme.faint,
+            )
+            cv.add_hit(ix, field_y, iw, 1, ("modal_block",))
+            row += 1
+            error = str(modal.get("error", ""))
+            buttons_y = iy + ih - 1
+            if error:
+                cv.put_text(
+                    ix,
+                    row,
+                    ui.clip_text(error, iw, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.danger,
+                    bg=theme.panel_alt,
+                    bold=True,
+                    max_width=iw,
+                )
+                row += 1
+            note = str(modal.get("note", ""))
+            if note:
+                for line in ui.wrap_text(note, max(8, iw - 2))[:3]:
+                    if row >= buttons_y - 1:
+                        break
+                    cv.put_text(
+                        ix,
+                        row,
+                        ui.clip_text(line, iw, ellipsis=self.glyphs.ellipsis),
+                        fg=theme.muted,
+                        bg=theme.panel_alt,
+                        max_width=iw,
+                    )
+                    row += 1
+            hint_y = max(row, buttons_y - 1)
+            cv.put_text(
+                ix,
+                hint_y,
+                ui.clip_text(t("modal_hint_text"), iw, ellipsis=self.glyphs.ellipsis),
+                fg=theme.faint,
+                bg=theme.panel_alt,
+                max_width=iw,
+            )
+        buttons_y = iy + ih - 1
+        session = getattr(self, "_profile_guide_session", None) or {}
+        if session.get("history"):
+            back_label = t("profile_guide_back")
+            self._button(
+                cv,
+                ix,
+                buttons_y,
+                back_label,
+                ("profile_guide_back",),
+                bg_override=theme.panel_alt,
+                max_width=ui.display_width(f"[ {back_label} ]"),
+            )
+        cancel_label = t("cancel")
+        next_label = (
+            t("profile_guide_start")
+            if modal.get("step") in {"retry", "retry_mode"}
+            else t("profile_guide_next")
+        )
+        next_w = ui.display_width(f"[ {next_label} ]")
+        cancel_w = ui.display_width(f"[ {cancel_label} ]")
+        next_x = ix + iw - next_w
+        cancel_x = next_x - cancel_w - 1
+        self._button(
+            cv,
+            cancel_x,
+            buttons_y,
+            cancel_label,
+            ("modal_cancel",),
+            bg_override=theme.panel_alt,
+            max_width=cancel_w,
+        )
+        self._button(
+            cv,
+            next_x,
+            buttons_y,
+            next_label,
+            ("modal_ok",),
+            primary=True,
+            max_width=next_w,
+            bg_override=theme.panel_alt,
+        )
 
     def _draw_modal_choice(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
         theme = self.theme
