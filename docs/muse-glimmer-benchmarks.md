@@ -6,7 +6,7 @@ The model guides list the current presets and throughput. This reference documen
 
 ## v0.3.8 automatic-KV profiles
 
-v0.3.8 removes the fixed `KV_CACHE_MIB` budgets from Muse-Glimmer NVFP4, FP8-KV, INT4 and INT8 profiles and lets vLLM allocate each GPU KV cache from available memory. All shipped NVFP4, FP8-KV, INT4 and INT8 profiles accept text and images; the Muse vision MLP is tensor-parallel sharded across TP ranks, and low-memory 2 × T10 and FP8 TP4 profiles set `SKIP_MM_PROFILING=1` to avoid the multimodal profiling peak while keeping the vision tower active at inference. The table rows use the final v0.3.8 image (`vllm-2080ti:0.3.8-vllm0.34.0`, vLLM 0.34.0, CUDA 13.0, FlashInfer 0.7.3) on Superserver Tesla T10s, including `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch` for INT8, except the INT4 FP8-KV matched baseline comparison, which used `vllm-2080ti:0.3.8-agent-muse-int4` built from the review worktree with the same Dockerfile and Muse runtime. The shipped INT4 1 × 1M, INT4 FP8-KV 2 × 262K and NVFP4 FP8-KV 1 × 900K routes were independently revalidated on the final image (see below). 2 × T10 TP2 used GPUs 8 and 9 (the revalidated INT4 rows used GPUs 10 and 11), except the 8 × 170K run which used GPUs 6–7; 4 × T10 TP2 × PP2 used GPUs 6–9, and 4 × T10 TP4 used GPUs 10–13. Runs used fast mode, the matching DFlash2/7 assistant with FP16 draft KV, decode CUDA Graphs, the target KV precision listed, prefix caching disabled, and synthetic continuation of ` 1 2 3 4`. The launcher-standard benchmark ran one warm-up 4K/128 request, three sequential 4K/128 requests (median reported), one 32K/512 request, and, when the profile allows more than one stream, one 128/8096 request at the profile concurrency (N-way concurrent decode reported). Concurrent decode trims 10% from each end of the overlapping interval, up to 250 ms per end. Every recorded request passed the token-count and repeated-continuation checks. Scheduler settings are the 512-token prefill cap and one-step interval (`512 / 1`) unless noted; the TP2 × PP2 NVFP4 4 × 1M benchmark used `256 / 1`, and the 8 × 512K benchmark used the launcher defaults `128 / 4`.
+v0.3.8 removes the fixed `KV_CACHE_MIB` budgets from Muse-Glimmer NVFP4, FP8-KV, INT4 and INT8 profiles and lets vLLM allocate each GPU KV cache from available memory. All shipped NVFP4, FP8-KV, INT4 and INT8 profiles accept text and images; the Muse vision MLP is tensor-parallel sharded across TP ranks, and low-memory 2 × T10 and FP8 TP4 profiles set `SKIP_MM_PROFILING=1` to avoid the multimodal profiling peak while keeping the vision tower active at inference. The table rows use the final v0.3.8 image (`vllm-2080ti:0.3.8-vllm0.34.0`, vLLM 0.34.0, CUDA 13.0, FlashInfer 0.7.3) on Tesla T10s, including `docker/sm75/patches/humming/humming-int8-epilogue-scale.patch` for INT8, except the INT4 FP8-KV matched baseline comparison, which used `vllm-2080ti:0.3.8-agent-muse-int4` built from the review worktree with the same Dockerfile and Muse runtime. The shipped INT4 1 × 1M, INT4 FP8-KV 2 × 262K and NVFP4 FP8-KV 1 × 900K routes were independently revalidated on the final image (see below). 2 × T10 TP2 used a same-PCIe-switch pair (the revalidated INT4 rows used another same-switch pair), except the 8 × 170K run which also used a same-switch pair; 4 × T10 TP2 × PP2 used a same-PCIe-switch 4 × T10 set, and 4 × T10 TP4 used a same-PCIe-switch 4 × T10 set. Runs used fast mode, the matching DFlash2/7 assistant with FP16 draft KV, decode CUDA Graphs, the target KV precision listed, prefix caching disabled, and synthetic continuation of ` 1 2 3 4`. The launcher-standard benchmark ran one warm-up 4K/128 request, three sequential 4K/128 requests (median reported), one 32K/512 request, and, when the profile allows more than one stream, one 128/8096 request at the profile concurrency (N-way concurrent decode reported). Concurrent decode trims 10% from each end of the overlapping interval, up to 250 ms per end. Every recorded request passed the token-count and repeated-continuation checks. Scheduler settings are the 512-token prefill cap and one-step interval (`512 / 1`) unless noted; the TP2 × PP2 NVFP4 4 × 1M benchmark used `256 / 1`, and the 8 × 512K benchmark used the launcher defaults `128 / 4`.
 
 On 2 × T10, tensor-parallel sharding of the vision MLP reduces model loading from 12.09 GiB to 10.68 GiB per GPU; with `SKIP_MM_PROFILING=1`, automatic KV allocation exposes 3.1–3.4 GiB of KV cache (exact startup capacity per row in the table). The model's native `max_position_embeddings` is 1,048,576, so the single-stream profile is 1 × 1M; NVFP4 multi-stream profiles share the KV pool as 2 × 750K, 4 × 375K and 8 × 170K, the FP8 KV profile uses 1 × 900K, and the INT4 profiles use 1 × 1M, 2 × 650K and FP8 KV 2 × 262K. The 1 × 1M INT4 profile allocates 3.2 GiB (1,561,356 tokens), the 2 × 650K profile allocates 2.9 GiB (1,381,687 tokens), and the FP8-KV 2 × 262K profile allocates 873,434 tokens (3.33× 262,144). The earlier 2 × 1M/4 × 512K/8 × 256K presets required about 2M tokens and could only run text-only on 16 GiB cards, so they were replaced by these multimodal profiles. On 4 × T10 FP8 TP4, vision-MLP sharding reduces loading from 12.68 GiB to 10.58 GiB per GPU; with `SKIP_MM_PROFILING=1` and `GPU_UTIL=0.92`, it admits 1,067,528 KV tokens (1.02×) for 1 × 1M with images enabled. All other 4 × T10 NVFP4, FP8 and INT8 TP2 × PP2 routes also use text-and-image inputs. Images use the checkpoint's default tokenization (`max_image_tokens` 4096 in `processor_config.json`); v0.3.8 removed the earlier 512-token profile override to preserve image detail. A 1280×960 image-card check produced 1,532 image tokens and correctly read the colors, shapes and both text strings with the same startup KV capacity on both the 2 × T10 INT4 FP8-KV 2 × 262K route (873,434 tokens) and the final-image NVFP4 FP8-KV 1 × 900K route (1,011,828 tokens); the small image-card OCR/color/shape smoke check passes on 2 × T10 NVFP4/INT4, 4 × T10 FP8 TP4 and both INT8 routes. Automatic KV allocation can overshoot its reported fit on the TP2 × PP2 pipeline (0.15–0.49 GiB per stage), and 8-stream profiles need extra CUDA-graph headroom. All TP2 × PP2 automatic-KV profiles therefore use `GPU_UTIL=0.92`, except the 8 × 512K profile at `0.90` and the INT8 2 × 750K profile at `0.91`; the 2 × T10 8 × 170K profile uses `0.93`, the FP8 TP4 1 × 1M profile uses `0.92`, the 4 × T10 TP4 NVFP4 profiles use `0.90` for DFlash2 graph-capture headroom, and the remaining automatic-KV NVFP4/FP8 profiles use `0.94`. The INT4 profiles use `GPU_UTIL=0.92` for 1 × 1M and `0.91` for 2 × 650K and the FP8-KV 2 × 262K profile; `0.94` over-allocated 1,007,175 KV tokens and OOM'd on the first 4K prefill, so the FP8-KV route keeps the dual-stream headroom.
 
@@ -46,24 +46,110 @@ Final-image revalidation (independent reruns; table rows above retain the matche
 
 ### SM75 generic W8A8/W4A8 backend comparison
 
-The default SM75 image also installs the model-agnostic `vllm_sm75_wint8` operator (`docker/sm75/runtime/w_int8/`) and the `sm75-wint8.patch` Humming dispatch patch. An earlier branch comparison on T10s 6–9 measured the generic W8 path at 1,236.95 / 143.65 tok/s at 4K/128 and 1,438.42 / 147.90 at 32K/512 versus 1,262.16 / 149.08 and 1,471.29 / 153.33 for Humming. A follow-up optimization pass added per-channel fast paths, chunk prefetch, and direct code stores to the activation quantizer, but the generic W8 path still trailed Humming, so the default dispatch policy now promotes only eligible W4 (`pack-quantized`) layers; W8 (`int-quantized`) layers stay on Humming unless `VLLM_SM75_WINT8_LINEAR=force` or explicit `--quantization sm75_wint8` is used.
+The default SM75 image also installs the model-agnostic `vllm_sm75_wint8` operator (`docker/sm75/runtime/w_int8/`) and the `sm75-wint8.patch` Humming dispatch patch. An earlier branch comparison on a same-PCIe-switch 4 × T10 TP4 set measured the generic W8 path at 1,236.95 / 143.65 tok/s at 4K/128 and 1,438.42 / 147.90 at 32K/512 versus 1,262.16 / 149.08 and 1,471.29 / 153.33 for Humming. A follow-up optimization pass added per-channel fast paths, chunk prefetch, and direct code stores to the activation quantizer, but the generic W8 path still trailed Humming, so the default dispatch policy now promotes only eligible W4 (`pack-quantized`) layers; W8 (`int-quantized`) layers stay on Humming unless `VLLM_SM75_WINT8_LINEAR=force` or explicit `--quantization sm75_wint8` is used.
 
-The matched follow-up comparison below used two images built from the same v0.3.8 `Dockerfile`: `vllm-2080ti:0.3.8-agent-baseline` (no new runtime) and `vllm-2080ti:0.3.8-agent-w4a8-test` with the runtime and patch. Both ran on the same four cards (T10s 8, 9, 12, 13) with Launcher-equivalent direct launch, fast mode, DFlash2/7, FP16 draft KV, decode CUDA Graphs, prefix caching disabled, `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`, and the same 4K/128 (warm-up plus three-run median) and 32K/512 (one run) synthetic continuation method. Every measured request generated the expected `1 2 3 4` tokens; both images passed the image-card OCR/color/shape probe and the startup KV capacity check.
+The matched follow-up comparison below used two images built from the same v0.3.8 `Dockerfile`: `vllm-2080ti:0.3.8-agent-baseline` (no new runtime) and `vllm-2080ti:0.3.8-agent-w4a8-test` with the runtime and patch. Both ran on the same four T10 cards (a same-PCIe-switch 4 × T10 TP4 set) with Launcher-equivalent direct launch, fast mode, DFlash2/7, FP16 draft KV, decode CUDA Graphs, prefix caching disabled, `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`, and the same 4K/128 (warm-up plus three-run median) and 32K/512 (one run) synthetic continuation method. Every measured request generated the expected `1 2 3 4` tokens; both images passed the image-card OCR/color/shape probe and the startup KV capacity check.
 
-Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8, TP4, FP8 target KV, T10s 8, 9, 12, 13 (same four cards for both images), `dflash2-fp8kv-1x262K-text-image.env`:
+Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8, TP4, FP8 target KV, same-PCIe-switch 4 × T10 (same four cards for both images), `dflash2-fp8kv-1x262K-text-image.env`:
 
 | Backend | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: | ---: |
 | Humming W8A8 baseline (matched control) | 410,974 | 1,320.28 / 143.56 | 1,477.88 / 145.34 |
 | Generic `vllm_sm75_wint8` (W8 forced; `VLLM_SM75_WINT8_LINEAR=force` or explicit config) | 410,974 | 1,285.13 / 137.91 | 1,435.75 / 140.48 |
 
-The optimized forced generic W8 path remained 2.7–2.9% slower in prefill and 3.3–3.9% slower in decode than matched Humming; therefore default `auto` leaves W8 on Humming and shipped Muse INT8 profiles keep the existing Humming route. With that final W8-on-Humming default on T10s 6–9, the test image measured 1,317.77 / 151.39 tok/s at 4K/128 and 1,452.18 / 153.06 at 32K/512 (410,974 startup KV tokens), logged no `SM75 generic` W8 dispatch line, and passed the image-card and continuation probes. `VLLM_SM75_WINT8_LINEAR=off` forces upstream Humming on the Humming config, and explicit `--quantization sm75_wint8` forces the generic path for eligible layers. Muse-Glimmer-1.5-30B-INT4 uses the unchanged fractional-Q4 `libw4a8.so` fast path: on T10s 8–9 with `dflash2-int4kv-1x1M-text-image.env`, the test image measured 2,508.28 / 180.03 at 4K/128 and 2,487.50 / 179.86 at 32K/512 versus baseline 2,439.53 / 178.05 and 2,457.83 / 180.47, with identical 1,561,356 startup KV tokens and passing image-card and continuation checks (within run-to-run variation).
+The optimized forced generic W8 path remained 2.7–2.9% slower in prefill and 3.3–3.9% slower in decode than matched Humming; therefore default `auto` leaves W8 on Humming and shipped Muse INT8 profiles keep the existing Humming route. With that final W8-on-Humming default on a same-PCIe-switch 4 × T10 TP4 set, the test image measured 1,317.77 / 151.39 tok/s at 4K/128 and 1,452.18 / 153.06 at 32K/512 (410,974 startup KV tokens), logged no `SM75 generic` W8 dispatch line, and passed the image-card and continuation probes. `VLLM_SM75_WINT8_LINEAR=off` forces upstream Humming on the Humming config, and explicit `--quantization sm75_wint8` forces the generic path for eligible layers. Muse-Glimmer-1.5-30B-INT4 uses the unchanged fractional-Q4 `libw4a8.so` fast path: on a same-PCIe-switch 2 × T10 TP2 pair with `dflash2-int4kv-1x1M-text-image.env`, the test image measured 2,508.28 / 180.03 at 4K/128 and 2,487.50 / 179.86 at 32K/512 versus baseline 2,439.53 / 178.05 and 2,457.83 / 180.47, with identical 1,561,356 startup KV tokens and passing image-card and continuation checks (within run-to-run variation).
+
+### SM75 generic W8A8 per-warp kernel comparison
+
+The generic `vllm_sm75_wint8` W8A8 kernel now has a 4 × 2 warp-tiled CTA path
+(CTA 128 × 128, 64 × 32 per warp, warp-private 16-token shared-memory epilogue)
+used for W8 with `group_size=0` and `m >= 256`. It keeps the existing boundary
+fixes: row-tile and tail-token clamps, zero-operand tail tokens, a single
+epilogue shared-memory stride and size, and a >64 KiB shared-memory guard.
+Eligible W8 per-channel shapes dispatch to the per-warp kernel; the previous
+unreachable direct kernel and its launcher were removed in this change.
+`VLLM_SM75_WINT8_LINEAR=auto` is unchanged: W8 stays on Humming unless
+`VLLM_SM75_WINT8_LINEAR=force` or `--quantization sm75_wint8` is set.
+
+Matched end-to-end runs on 4 × T10 (TP4) on one PCIe switch, one server at a
+time, used Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8, TP4, FP8 target
+KV, DFlash2/7 with FP16 draft KV, decode CUDA Graphs, prefix caching disabled,
+`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`, and the
+Repository Launcher standard method (`/v1/completions` token-ID prompts with
+repeated ` 1 2 3 4`, warm-up plus three 4K/128 runs taking the median, one
+32K/512 run, `GPU_UTIL=0.90`). Every measured request matched its expected
+token IDs. A topology recheck kept both arms on the same PCIe switch and ran
+ABBA order (generic → new → new → generic); the table reports the same-switch
+round-1 values with round-2 values in parentheses:
+
+| Arm | 4K/128 prefill / decode | 32K/512 prefill / decode | Startup KV tokens |
+| --- | ---: | ---: | ---: |
+| Shipped generic W8 (`VLLM_SM75_WINT8_LINEAR=force`) | 1,521.37 / 130.42 (round 2: 1,521.73 / 131.61) | 1,458.83 / 131.54 (round 2: 1,456.51 / 133.62) | 800,768 |
+| New per-warp W8 (`VLLM_SM75_WINT8_LINEAR=force` + rebuilt `.so`) | 1,655.02 / 131.86 (round 2: 1,654.94 / 132.62) | 1,577.29 / 132.02 (round 2: 1,582.97 / 133.55) | 800,768 |
+| Humming default (`VLLM_SM75_WINT8_LINEAR=auto`, provisional: previous cross-switch measurement, not re-measured in the same-switch recheck) | 1,547.03 / 128.12 | 1,485.69 / 125.06 | 807,496 |
+
+New vs shipped generic on the same PCIe switch: 4K/128 prefill +8.8%, decode
++0.9%; 32K/512 prefill +8.4%, decode +0.2% (flat; round-2 pairs give +1.1% /
++0.8% at 4K and +0.4% / −0.1% at 32K). The per-warp kernel improves forced
+generic prefill by about 8–9% but does not reach the 80% utilization target;
+default `auto` (W8 stays on Humming) is unchanged. The Humming row and the
+earlier relative-to-Humming figures (+7.5% at 4K and +8.0% at 32K prefill) are
+retained only as provisional context from the previous cross-switch run. Under
+load both same-switch arms ran at P0 1,590 MHz.
+
+Quality gate from the earlier matched runs (`reasoning_effort=low`,
+`include_reasoning=true`, `muse_glimmer` reasoning/tool parsers,
+`return_token_ids` and `logprobs`): English, Chinese, SQL, JSON, Python,
+tool-call, long-context and receipt image prompts all passed on both generic
+arms and Humming. The shipped generic arm and the new per-warp arm produced
+identical generated token IDs and identical logprobs on every gate prompt and
+all 4 GSM8K tasks, and three repeats were bit-identical for
+text/reasoning/token IDs/logprobs. Humming scored the same 4/4 GSM8K and
+produced semantically correct answers but was not deterministic under decode
+CUDA Graphs (e.g. 3 repeats of one prompt gave 57/52/52 tokens). The gate itself
+uses plain `greedy` sampling at temperature 0. In the same-switch recheck, a
+spot check (`chat_en` and `json_format`, two repeats each) again produced
+identical token IDs, prompt token IDs, logprobs and text/reasoning between the
+shipped generic and new per-warp arms, with both repeats deterministic.
+
+The per-warp kernel was also checked by `test_sm75_wint8_realpath.py` (288
+unaligned-N/K/offset/bias/tail cases, max difference 0.0 vs the reference
+packing path), `test_sm75_wint8_stress.py` (independent int32 reference, tail
+N, canary, CUDA graph capture; 6 cases, bad=0), `test_sm75_wint8_tail_guard.py`
+(CPU index-safety simulation) and compute-sanitizer memcheck/racecheck/synccheck
+(0 errors / 0 hazards on the forced path).
+
+### SM75 Muse W4A8 decode kernel tuning
+
+The SM75 fractional-Q4 `w4a8.cu`/`libw4a8.so` kernel keeps the existing
+prefill main kernel (`M >= 65`) unchanged and adds a non-volatile decode kernel
+for small batches: `M 1–8` uses MSTEPS 1, `M 9–16` uses MSTEPS 2, and
+`M 33–64` uses MSTEPS 8 with 64-row narrow-N CTAs; `M 17–32` keeps the shipped
+MSTEPS 4 small kernel. The full-token-tile `token_scales` load is also guarded
+by `lane < 16`, fixing a 128-byte tail over-read when an exact-size workspace is
+used (`rows = 2048`, aligned `rows > 2048`, or private graph-capture storage).
+
+Kernel-only decode latency (µs, shipped → tuned): qkv at M16/64
+72.9/91.4 → 52.0/72.8; gate 72.4/92.0 → 51.4/72.9; o 27.2/42.0 → 23.0/32.7;
+gate_up 183.4/382.3 → 180.8/330.2; down 117.5/195.6 → 96.5/146.4. M 17–32 is
+within run noise of the shipped path. Prefill weighted five-shape throughput at
+M512 is 84.67 TOPS (wide `gate_up`/`down` shapes are 90–95 TOPS; small-N
+qkv/gate remain the limiting shapes), and the prefill kernel was not changed.
+
+End-to-end 2 × T10 runs (Muse-Glimmer-1.5-30B-INT4, TP2, DFlash2/7, GPU P0
+1590 MHz) were within run-to-run variation: 4K/128 prefill 2,753–2,840 →
+2,868 tok/s, decode 162–165 → 165.3–165.8 tok/s; 32K/512 prefill 2,461–2,485 →
+2,484–2,507 tok/s, decode 99.5–99.8 → 100.0–100.1 tok/s. The quality gate
+(chat, JSON, tool, 27K long-context, image placeholder, GSM8K 4 tasks, three
+repeats) produced identical token IDs, `max|Δlogprob| = 0` and `ΔNLL = 0`
+against the shipped library; exact-shape checks, canary/CUDA graph checks and
+compute-sanitizer memcheck/racecheck/synccheck all report zero errors.
 
 ### SM75 FlashInfer FP8 verify tile-Q comparison
 
 The default SM75 image applies `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`, adapted from `lepoulet1/VLLM-SM75-lepoulet` commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7` (`07-attn-glimmer.patch`, Apache-2.0; upstream FlashInfer and vLLM notices are preserved). On SM75 the patch changes the FlashInfer FA2 planner through `MuseTileQ`: packed query lengths 65–128 with 128-dim `head_dim`/`head_dim_qk` and 1-byte (FP8/FP4) KV return `cta_tile_q=64` instead of the upstream 128-row tile; every other shape keeps the upstream `FA2DetermineCtaTileQ` result. The Muse-Glimmer DFlash2/7 verification step packs 8 query tokens × GQA group 16 = 128 rows on FP8 KV, so its plan moves from 128 to 64. The Dockerfile also points the FA2 `batch_prefill.cu` and `batch_prefill_paged.cu` includes at a versioned copy of the patched header (`scheduler_muse_tileq_v1.cuh`), so an existing host FlashInfer JIT cache rewrites the generated host source and rebuilds the affected batch-prefill object instead of reusing baseline objects.
 
-Matched comparison on Superserver T10s 12 and 13 (2 × T10, TP2, PP1): Muse-Glimmer-1.5-30B-NVFP4 with its DFlash2/7 assistant, `muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env`, fast mode, FP8 target KV and FP16 draft KV, decode CUDA Graphs, prefix caching disabled (`DISABLE_PREFIX_CACHING=1`), greedy sampling, and explicit token-ID prompts (4K/32K synthetic repeats of ` 1 2 3 4` plus four natural prompts). The baseline and patched images were built from the same v0.3.8 Dockerfile (56-layer baseline; patched adds the final FlashInfer layer, shared prefix verified). Each image ran in two independent server sessions after one 4K/128 warm-up; the table reports decode mean ± sample standard deviation, median and sample count `n`, and mean prefill. Switching images reused JIT-compiled FP8 modules from the saved host cache; the final versioned-include image was separately verified against a baseline cache whose objects had newer mtimes than the image header (generated source changed, object rebuilt, probe plan changed 128→64).
+Matched comparison on 2 × T10 (TP2, PP1) on one PCIe switch: Muse-Glimmer-1.5-30B-NVFP4 with its DFlash2/7 assistant, `muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env`, fast mode, FP8 target KV and FP16 draft KV, decode CUDA Graphs, prefix caching disabled (`DISABLE_PREFIX_CACHING=1`), greedy sampling, and explicit token-ID prompts (4K/32K synthetic repeats of ` 1 2 3 4` plus four natural prompts). The baseline and patched images were built from the same v0.3.8 Dockerfile (56-layer baseline; patched adds the final FlashInfer layer, shared prefix verified). Each image ran in two independent server sessions after one 4K/128 warm-up; the table reports decode mean ± sample standard deviation, median and sample count `n`, and mean prefill. Switching images reused JIT-compiled FP8 modules from the saved host cache; the final versioned-include image was separately verified against a baseline cache whose objects had newer mtimes than the image header (generated source changed, object rebuilt, probe plan changed 128→64).
 
 | Measurement (prompt / completion) | Baseline decode tok/s | Patched decode tok/s | Decode change (mean / median) | Baseline → patched prefill tok/s |
 | --- | --- | --- | ---: | ---: |
@@ -78,7 +164,7 @@ The historical tables below retain their original profile revisions and measurem
 
 ## Post1 benchmark method
 
-The original post1 measurements use the unified default image built on Superserver on 2026-12-21 with `./build.sh`, vLLM 0.34.0, CUDA 13.0 and FlashInfer 0.7.3. The launcher used T10s 8 and 9 for TP2 and T10s 10–13 for TP4. The four-card set shares a PCIe switch. GPU UUIDs were checked in the container and against the worker processes. Runs used the official checkpoint and assistant, DFlash2/7, a fixed GPU KV pool, decode CUDA Graphs, and disabled prefix caching.
+The original post1 measurements use the unified default image built on 2026-12-21 with `./build.sh`, vLLM 0.34.0, CUDA 13.0 and FlashInfer 0.7.3. The launcher used T10s 8 and 9 for TP2 and T10s 10–13 for TP4. The four-card set shares a PCIe switch. GPU UUIDs were checked in the container and against the worker processes. Runs used the official checkpoint and assistant, DFlash2/7, a fixed GPU KV pool, decode CUDA Graphs, and disabled prefix caching.
 
 To reproduce the post1 scheduler settings with the current launcher, pass `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`.
 
@@ -188,9 +274,9 @@ decode and draft counts summed across all three runs.
 | NVFP4 KV · 1 × 600,000 | Python LRU | 796.16 → 951.07 | 117.91 → 137.15 | 2,445 / 4,368 → 2,451 / 4,368 |
 | NVFP4 KV · 1 × 600,000 | Chinese prose | 741.48 → 914.65 | 34.42 → 39.88 | 825 / 13,356 → 912 / 14,490 |
 
-### Unified default-image Superserver retest · 2026-12-21
+### Unified default-image retest · 2026-12-21
 
-The unified image was built on Superserver with `./build.sh` and tagged
+The unified image was built with `./build.sh` and tagged
 `vllm-2080ti:0.3.7-post1-unified-default`. TP2 used T10 8 and 9. The launcher
 automatically selected the default image, Humming and the Muse FlashInfer route.
 The original Python LRU and Chinese prose prompts used `reasoning_effort=low`,
@@ -292,7 +378,7 @@ The pipeline used Meta's NVFP4 target and NVFP4 DFlash2/7 assistant, Humming lin
 
 The post2-based image used vLLM 0.34.0, CUDA 13.0, fast mode, `FULL_DECODE_ONLY` CUDA Graphs and FP16 draft KV. Prefix caching was off. The batch budget was 2,048 tokens, with a 512-token concurrent prefill cap every scheduler step. Throughput is the median of three warmed synthetic continuation runs in tok/s. Concurrent throughput is aggregate, with decode measured during the shared decode window.
 
-The shipped [4 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) and [8 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) profiles used Superserver T10s 6–9, a 1,024-token batch budget and the same post2-based image. The four-stream benchmark used a 256-token cap every scheduler step. All three runs per workload had a shared decode window and matching continuation tokens. The eight-stream profile used the launcher defaults of 128 tokens every four steps. One concurrent run had a shared decode window of 90.859 s and end-to-end completion throughput of 697.42 tok/s. Its prefill rate is estimated from 8 × 128 input tokens divided by the last request’s first-token offset. Both profiles passed image checks at their configured concurrency with zero KV preemptions. Context capacity comes from the allocated KV pool and startup admission check.
+The shipped [4 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env) and [8 × 500,000](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7-post3/profiles/4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env) profiles used a same-PCIe-switch 4 × T10 TP4 set, a 1,024-token batch budget and the same post2-based image. The four-stream benchmark used a 256-token cap every scheduler step. All three runs per workload had a shared decode window and matching continuation tokens. The eight-stream profile used the launcher defaults of 128 tokens every four steps. One concurrent run had a shared decode window of 90.859 s and end-to-end completion throughput of 697.42 tok/s. Its prefill rate is estimated from 8 × 128 input tokens divided by the last request’s first-token offset. Both profiles passed image checks at their configured concurrency with zero KV preemptions. Context capacity comes from the allocated KV pool and startup admission check.
 
 | Layer split | KV MiB/GPU | Schedule (tokens / steps) | KV tokens | Input / output | Prefill / shared decode (tok/s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -302,7 +388,7 @@ The shipped [4 × 1,048,576](https://github.com/weicj/vLLM-2080Ti-Definitive/blo
 
 ## 4xT10 · FP8
 
-Superserver used T10s 10–13, TP4 × PP1, fast mode, the same patched post2 image, DFlash2/7, FP16 draft KV, and FULL decode CUDA Graphs. Prefix caching was disabled. The batch budget was 1,024 tokens, and timing used `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. FP8 used the Firworks weights, Marlin W8A16, FP8 KV, and Meta's BF16 assistant. Target and draft loading used 12.68 GiB per GPU. The control used Meta's NVFP4 checkpoint, NVFP4 KV, and the matching NVFP4 assistant, using 7.94 GiB per GPU. [FP8 checkpoint](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+The retest used 4 × T10 (TP4 × PP1, same PCIe switch), fast mode, the same patched post2 image, DFlash2/7, FP16 draft KV, and FULL decode CUDA Graphs. Prefix caching was disabled. The batch budget was 1,024 tokens, and timing used `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. FP8 used the Firworks weights, Marlin W8A16, FP8 KV, and Meta's BF16 assistant. Target and draft loading used 12.68 GiB per GPU. The control used Meta's NVFP4 checkpoint, NVFP4 KV, and the matching NVFP4 assistant, using 7.94 GiB per GPU. [FP8 checkpoint](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · [BF16 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
 
 | Route | 4K/128 prefill / decode | 32K/512 prefill / decode |
 | --- | ---: | ---: |

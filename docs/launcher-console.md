@@ -119,6 +119,16 @@ configuration summary (target/draft model, profile, topology, runtime).
   through the existing monitor bridge and can switch straight to Chat.
 - Starting requires a valid target model directory and GPU/DP/TP/PP topology.
   Missing pieces open a short dialog with a shortcut to the right page.
+- **Runtime image build**: when `build.sh` is present, the console inspects the
+  active Docker runtime image (`VLLM_DOCKER_IMAGE`, or the NemoChonk image for
+  that family) in the background. Home → Readiness shows whether the image is
+  present. On the first interactive open with a missing image, the console
+  offers **Build image** / **Later** (it never starts a build without
+  confirmation). Home replaces **Start service** with **Build image** until the
+  image exists; pressing Start while it is still missing opens the same prompt.
+  The build runs `./build.sh` (or `./build.sh --with-nemochonk` for NemoChonk)
+  in a background thread with a scrollable log dialog: `X` cancels the build,
+  `Esc` hides the dialog, and a successful build offers **Start service**.
 - **Live metrics** (`DISABLE_LOG_STATS=0`): on by default in the console so
   monitor and chat speed indicators have data. Toggle it off in Home or
   Settings → Service when you need the published benchmark route unchanged
@@ -697,7 +707,8 @@ model-family detection (NemoChonk, Muse/Qwen DFlash assistants),
 model-specific settings filtering/coloring, multi-instance creation/ports/
 switching/lifecycle, JIT cache bind/reuse/delete/clear, update.sh check JSON /
 release notes / UpdateManager streaming, startup auto-check and release-notes
-dialogs, single-focus nav/category/content keyboard navigation, the shared
+dialogs, runtime image detection and in-console build prompt/log/cancel flow,
+single-focus nav/category/content keyboard navigation, the shared
 directory and file browser for path/file settings, hierarchical Profiles view
 with Show all, cross-family profile switching that clears stale model-specific
 keys, scrollable launch logs with keyboard/wheel and draggable scrollbar

@@ -879,7 +879,7 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(config.get("MODEL_FAMILY"), "qwen35")
             self.assertEqual(config.profile, "2x2080Ti/qwen/route.env")
             config.values.update({"GPU_DEVICES": "0,1", "DP_SIZE": "2", "TP_SIZE": "1", "PP_SIZE": "1", "PORT": "8080"})
-            config.set("DISABLE_LOG_STATS", "0")
+            config.set("LIVE_METRICS", "1")
             config.set("MAX_NUM_SEQS", "2")
             config.save_state()
             saved_state = data.parse_shell_state(state_file.read_text())
@@ -901,7 +901,8 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertIn("2", args)
             self.assertIn("--set", args)
             self.assertIn("MAX_NUM_SEQS=2", args)
-            self.assertIn("DISABLE_LOG_STATS=0", args)
+            self.assertIn("LIVE_METRICS=1", args)
+            self.assertNotIn("DISABLE_LOG_STATS=0", args)
             config2.set("KV_DISK_CACHE_DIR", "/tmp/kv-cache")
             args_disk, _ = config2.build_launch_command()
             self.assertIn("KV_DISK_CACHE_DIR=/tmp/kv-cache", args_disk)
@@ -924,6 +925,105 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertFalse(config3.supports_dp())
             args3, _ = config3.build_launch_command()
             self.assertNotIn("--dp-size", args3)
+
+    def test_runtime_policy_axes_and_legacy_mode_presets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "launcher.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (root / "model").mkdir()
+            write_model(root / "model", model_type="qwen3_5", quant="fp8")
+            pdir = root / "profiles"
+            pdir.mkdir()
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "state"
+            # Legacy saved MODE=normal with no explicit axes loads as a preset
+            # and does not resurrect MODE.
+            state_file.write_text("MODE=normal\nPORT=8000\n", encoding="utf-8")
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(data.legacy_mode_preset_values("normal")["GRAPH_POLICY"], "default")
+            self.assertEqual(data.legacy_mode_preset_values("stable")["SAFETY_DIAGNOSTICS"], "1")
+            self.assertEqual(data.legacy_mode_preset_values("bogus"), {})
+            self.assertEqual(config.legacy_mode, "normal")
+            self.assertEqual(config.get("GRAPH_POLICY"), "default")
+            self.assertEqual(config.get("QWEN4_SM75_TUNING"), "0")
+            self.assertEqual(config.get("QWEN4_HC_SP"), "0")
+            self.assertEqual(config.get("SAFETY_DIAGNOSTICS"), "0")
+            self.assertEqual(config.get("LIVE_METRICS"), "1")
+            self.assertNotIn("MODE", config.values)
+            args, _ = config.build_launch_command()
+            self.assertNotIn("--mode", args)
+            self.assertIn("GRAPH_POLICY=default", args)
+            self.assertIn("LIVE_METRICS=1", args)
+            self.assertNotIn("DISABLE_LOG_STATS=0", args)
+            # Explicit axes win over the legacy preset.
+            state_file.write_text("MODE=normal\nGRAPH_POLICY=piecewise\n", encoding="utf-8")
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(config.get("QWEN4_SM75_TUNING"), "0")
+            # Explicit axes survive a save/reload round trip.
+            config.set("SAFETY_DIAGNOSTICS", "1")
+            config.set("LIVE_METRICS", "0")
+            config.set("QWEN4_SM75_TUNING", "1")
+            config.set("QWEN4_HC_SP", "1")
+            config.save_state()
+            saved = data.parse_shell_state(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved.get("SAFETY_DIAGNOSTICS"), "1")
+            self.assertEqual(saved.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(saved.get("LIVE_METRICS"), "0")
+            self.assertEqual(saved.get("QWEN4_SM75_TUNING"), "1")
+            self.assertEqual(saved.get("QWEN4_HC_SP"), "1")
+            self.assertNotIn("MODE", saved)
+            self.assertNotIn("DISABLE_LOG_STATS", saved)
+            reloaded = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(reloaded.get("SAFETY_DIAGNOSTICS"), "1")
+            self.assertEqual(reloaded.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(reloaded.get("LIVE_METRICS"), "0")
+            self.assertFalse(reloaded.ui_state.live_metrics)
+            self.assertEqual(reloaded.get("QWEN4_SM75_TUNING"), "1")
+            self.assertEqual(reloaded.get("QWEN4_HC_SP"), "1")
+            # Legacy DISABLE_LOG_STATS=1 maps to LIVE_METRICS=0.
+            state_file.write_text("DISABLE_LOG_STATS=1\n", encoding="utf-8")
+            legacy = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(legacy.get("LIVE_METRICS"), "0")
+            self.assertNotIn("DISABLE_LOG_STATS", legacy.values)
+            # Saved profiles use explicit axes, never MODE/DISABLE_LOG_STATS.
+            legacy.set("MODEL_DIR", str(root / "model"))
+            legacy.set("MODEL_FAMILY", "qwen35")
+            saved_profile = data.read_env_profile(legacy.save_as_profile("axes-profile"))
+            self.assertIn("GRAPH_POLICY", saved_profile)
+            self.assertIn("LIVE_METRICS", saved_profile)
+            self.assertNotIn("MODE", saved_profile)
+            self.assertNotIn("DISABLE_LOG_STATS", saved_profile)
+            self.assertTrue(set(saved_profile) <= set(data.PROFILE_KEYS))
 
     def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1559,6 +1659,115 @@ class ConsoleDataTests(unittest.TestCase):
             missing_check = missing.check_sync()
             self.assertIn("update.sh was not found", missing_check["error"])
             self.assertFalse(missing.start_update())
+
+    def test_runtime_image_manager_resolve_build_and_cancel(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "PROJECT_RELEASE.env").write_text(
+                'FORK_RELEASE="0.3.8"\n'
+                'DOCKER_VLLM_VERSION="0.34.0"\n'
+                'NEMO_DOCKER_IMAGE="vllm-2080ti:${FORK_RELEASE}-nemo-vllm0.36.0rc1.dev217"\n',
+                encoding="utf-8",
+            )
+            build_script = root / "build.sh"
+            build_script.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo \"args=$*\"\n"
+                "echo \"default_image=${VLLM_DOCKER_IMAGE:-}\"\n"
+                "echo \"nemo_image=${VLLM_NEMO_DOCKER_IMAGE:-}\"\n"
+                "echo 'build complete'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_docker = root / "fake-docker.sh"
+            fake_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \"$3\" == missing:* ]]; then\n"
+                "  echo \"Error response from daemon: No such image: $3\" >&2\n"
+                "  exit 1\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_docker.chmod(0o755)
+            env = {
+                "VLLM_DOCKER_COMMAND": str(fake_docker),
+                "VLLM_DOCKER_IMAGE": "custom:default",
+                "PATH": os.environ.get("PATH", ""),
+            }
+            manager = data.RuntimeImageManager(root, env=env)
+            self.assertEqual(manager.image_name("qwen4_moe"), "custom:default")
+            self.assertEqual(
+                manager.image_name("nemochonk"),
+                "custom:default",
+            )
+            base_env = {"VLLM_DOCKER_COMMAND": str(fake_docker), "PATH": os.environ.get("PATH", "")}
+            self.assertEqual(
+                data.RuntimeImageManager(root, env=base_env).image_name("nemochonk"),
+                "vllm-2080ti:0.3.8-nemo-vllm0.36.0rc1.dev217",
+            )
+            env["VLLM_NEMO_DOCKER_IMAGE"] = "custom:nemo"
+            self.assertEqual(manager.image_name("nemochonk"), "custom:nemo")
+            self.assertEqual(manager.image_state("qwen4_moe"), "present")
+
+            missing_env = {
+                "VLLM_DOCKER_COMMAND": str(fake_docker),
+                "VLLM_DOCKER_IMAGE": "missing:tag",
+                "PATH": os.environ.get("PATH", ""),
+            }
+            missing = data.RuntimeImageManager(root, env=missing_env)
+            self.assertEqual(missing.image_state("qwen4_moe"), "missing")
+            self.assertEqual(missing.image_state("qwen4_moe"), "missing")
+
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            done = manager.snapshot()
+            self.assertTrue(done["done"])
+            self.assertEqual(done["rc"], 0)
+            self.assertTrue(any("args=" in line for line in done["lines"]))
+            self.assertTrue(any("default_image=custom:default" in line for line in done["lines"]))
+            self.assertFalse(any("--with-nemochonk" in line for line in done["lines"]))
+
+            self.assertTrue(manager.start_build("nemochonk"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            nemo_done = manager.snapshot()
+            self.assertEqual(nemo_done["rc"], 0)
+            self.assertTrue(any("--with-nemochonk" in line for line in nemo_done["lines"]))
+            self.assertTrue(any("nemo_image=custom:nemo" in line for line in nemo_done["lines"]))
+
+            build_script.write_text("echo 'boom' >&2\nexit 7\n", encoding="utf-8")
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            failed = manager.snapshot()
+            self.assertEqual(failed["rc"], 7)
+            self.assertIn("boom", failed["lines"][-1])
+
+            build_script.write_text(
+                "#!/usr/bin/env bash\necho 'building'\nsleep 30\necho 'never'\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and "building" not in manager.snapshot()["lines"]:
+                time.sleep(0.02)
+            manager.cancel_build()
+            deadline = time.time() + 8
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            cancelled = manager.snapshot()
+            self.assertFalse(cancelled["running"])
+            self.assertTrue(cancelled["cancelled"])
+            self.assertEqual(cancelled["rc"], 130)
+
+            build_script.unlink()
+            self.assertFalse(manager.start_build())
+            self.assertEqual(manager.image_state(), "unknown")
 
     def test_jit_cache_manager_bind_reuse_delete_clear(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2563,19 +2772,23 @@ class ConsoleAppTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._env_patch = mock.patch.dict(os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": GPU_SPEC})
         cls._env_patch.start()
+        cls._image_patch = mock.patch.object(data.RuntimeImageManager, "image_state", return_value="present")
+        cls._image_patch.start()
 
     @classmethod
     def tearDownClass(cls) -> None:
+        cls._image_patch.stop()
         cls._env_patch.stop()
 
     def make_app(self, tmp: Path, **kwargs) -> lc.ConsoleApp:
+        root = kwargs.pop("root", ROOT)
         log_dir = tmp / "logs"
         log_dir.mkdir(exist_ok=True)
         profile_dir = tmp / "profiles"
         template_dir = profile_dir / "templates"
         template_dir.mkdir(parents=True, exist_ok=True)
         app = lc.ConsoleApp(
-            root=ROOT,
+            root=root,
             log_dir=log_dir,
             state_file=log_dir / "start-manager.state",
             profile_dir=profile_dir,
@@ -2589,6 +2802,45 @@ class ConsoleAppTests(unittest.TestCase):
         )
         app.controller.stop()
         return app
+
+    def test_console_legacy_mode_presets_and_live_metrics_toggle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="settings")
+            app.config.set("MODEL_FAMILY", "qwen4_moe")
+            app.switch_page("settings")
+            categories = app.settings_categories()
+            app.select_setting_category(categories.index("runtime"))
+            keys = [spec.key for spec in app.settings_fields()]
+            self.assertIn("SAFETY_DIAGNOSTICS", keys)
+            self.assertIn("GRAPH_POLICY", keys)
+            self.assertIn("QWEN4_SM75_TUNING", keys)
+            self.assertIn("QWEN4_HC_SP", keys)
+            self.assertNotIn("MODE", keys)
+            app.select_setting_category(categories.index("service"))
+            self.assertIn("LIVE_METRICS", [spec.key for spec in app.settings_fields()])
+            self.assertNotIn("DISABLE_LOG_STATS", [spec.key for spec in app.settings_fields()])
+            # Toggle live metrics through the home shortcut (v) updates LIVE_METRICS.
+            app.switch_page("home")
+            app.handle_text("v")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "0")
+            self.assertFalse(app.ui_state.live_metrics)
+            app.handle_text("v")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "1")
+            self.assertTrue(app.ui_state.live_metrics)
+
+    def test_home_policy_summary_uses_explicit_axes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home")
+            app.config.set("GRAPH_POLICY", "piecewise")
+            self.assertEqual(app.policy_summary_text(), "graph=piecewise live=on")
+            app.config.set("SAFETY_DIAGNOSTICS", "1")
+            self.assertEqual(app.policy_summary_text(), "safety-diagnostics")
+            self.assertEqual(lc.instance_mode_summary({"MODE": "fast"}), "fast")
+            self.assertEqual(
+                lc.instance_mode_summary({"GRAPH_POLICY": "piecewise", "LIVE_METRICS": "0"}),
+                "graph=piecewise live=off",
+            )
 
     def test_snapshot_pages_bilingual_and_mouse_language_help(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3015,22 +3267,24 @@ class ConsoleAppTests(unittest.TestCase):
             app.switch_page("settings")
             app.select_setting_category(app.settings_categories().index("runtime"))
             cv = app.build_canvas(112, 32)
-            field_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
-            app.handle_mouse(ui.MouseEvent("press", field_hit.x + 1, field_hit.y, 0))
+            graph_index = [f.key for f in app.settings_fields()].index("GRAPH_POLICY")
+            graph_hit = next(h for h in cv.hits if h.action == ("settings_field", graph_index))
+            app.handle_mouse(ui.MouseEvent("press", graph_hit.x + 1, graph_hit.y, 0))
             self.assertEqual(app.modal["kind"], "choice")
             values = [item[0] for item in app.modal["items"]]
             self.assertIn("__custom__", values)
-            app.handle_action(("modal_choice", values.index("normal")))
-            self.assertEqual(app.config.get("MODE"), "normal")
+            app.handle_action(("modal_choice", values.index("piecewise")))
+            self.assertEqual(app.config.get("GRAPH_POLICY"), "piecewise")
             self.assertNotIn("appearance", app.settings_categories())
             app.select_setting_category(app.settings_categories().index("service"))
             fields = app.settings_fields()
-            live_index = [f.key for f in fields].index("DISABLE_LOG_STATS")
+            live_index = [f.key for f in fields].index("LIVE_METRICS")
             app.activate_setting(live_index)
             self.assertFalse(app.ui_state.live_metrics)
-            self.assertEqual(app.config.get("DISABLE_LOG_STATS"), "1")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "0")
             app.activate_setting(live_index)
             self.assertTrue(app.ui_state.live_metrics)
+            self.assertEqual(app.config.get("LIVE_METRICS"), "1")
             app.switch_page("system")
             app.select_system_category(app.system_categories().index("appearance"))
             fields = app.system_fields()
@@ -3092,6 +3346,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertNotIn("PORT", runtime_keys)
             self.assertNotIn("SERVICE_SCOPE", runtime_keys)
             self.assertNotIn("MAX_MODEL_LEN", runtime_keys)
+            self.assertTrue({"SAFETY_DIAGNOSTICS", "GRAPH_POLICY"} <= runtime_keys)
             app.select_setting_category(categories.index("steering"))
             steering_keys = {spec.key for spec in app.settings_fields()}
             self.assertEqual(
@@ -4139,6 +4394,113 @@ class ConsoleAppTests(unittest.TestCase):
             app3.close()
             app.close()
             app2.close()
+
+    def test_missing_runtime_image_prompts_and_builds_inside_console(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            (root / "VERSION").write_text("9.9.9\n", encoding="utf-8")
+            (root / "PROJECT_RELEASE.env").write_text(
+                'FORK_RELEASE="9.9.9"\nDOCKER_VLLM_VERSION="1.2.3"\n',
+                encoding="utf-8",
+            )
+            marker = tmp_path / "image-built"
+            build_script = root / "build.sh"
+            build_script.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo \"args=$*\"\n"
+                "echo \"image=${VLLM_DOCKER_IMAGE:-}\"\n"
+                "echo 'build complete'\n"
+                f"touch '{marker}'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            build_script.chmod(0o755)
+            log_dir = tmp_path / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            profile_dir = tmp_path / "profiles"
+            (profile_dir / "templates").mkdir(parents=True)
+            model = tmp_path / "model"
+            write_model(model, model_type="qwen3_5")
+            state_file.write_text(
+                f"MODEL_DIR={model}\nMODE=fast\nPORT=8000\nMAX_NUM_SEQS=2\n",
+                encoding="utf-8",
+            )
+            app = lc.ConsoleApp(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=profile_dir,
+                template_dir=profile_dir / "templates",
+                ui_state_path=tmp_path / "ui.json",
+                lang="en",
+                snapshot=True,
+                page="home",
+            )
+            app.controller.stop()
+            app.snapshot = False
+            app.config.save_state()
+
+            def image_state(*_args, **_kwargs):
+                return "present" if marker.exists() else "missing"
+
+            app.image_manager.image_state = mock.Mock(side_effect=image_state)
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                app.tick(0.02)
+                if app.modal and app.modal.get("kind") == "confirm":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertIn("Build runtime image", app.modal["title"])
+            self.assertIn("vllm-2080ti:9.9.9-vllm1.2.3", app.modal["body"])
+
+            app.handle_key(ui.KeyEvent("esc"))
+            home_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Build image", home_text)
+            self.assertIn("Runtime image", home_text)
+            self.assertIn("missing", home_text)
+            self.assertNotIn("Start service", home_text)
+            self.assertIn("build", app.home_action_ids())
+
+            app._launch_background = mock.Mock()
+            app.start_launch()
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertIn("Build runtime image", app.modal["title"])
+            app._launch_background.assert_not_called()
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["kind"], "build")
+            app.snapshot = True
+            for _ in range(300):
+                app.tick(0.02)
+                snapshot = app.build_snapshot()
+                if not snapshot["running"] and snapshot["done"]:
+                    break
+                time.sleep(0.01)
+            snapshot = app.build_snapshot()
+            self.assertFalse(snapshot["running"])
+            self.assertTrue(snapshot["done"])
+            self.assertEqual(snapshot["rc"], 0)
+            self.assertTrue(any("args=" in line for line in snapshot["lines"]))
+            self.assertTrue(any("image=vllm-2080ti:9.9.9-vllm1.2.3" in line for line in snapshot["lines"]))
+            self.assertTrue(any("build complete" in line for line in snapshot["lines"]))
+            self.assertTrue(marker.exists())
+            self.assertEqual(app.cached_runtime_image_state(), "present")
+            self.assertTrue(any("built successfully" in item["text"] for item in app.toasts))
+            build_modal = "\n".join(app.snapshot_lines(112, 32, "none"))
+            self.assertIn("Build finished", build_modal)
+            self.assertIn("Start service", build_modal)
+            app.start_launch = mock.Mock()
+            app.handle_action(("modal_build_start",))
+            self.assertIsNone(app.modal)
+            app.start_launch.assert_called_once()
+            app.modal = None
+            final_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Start service", final_text)
+            self.assertNotIn("Build image", final_text)
+            app.close()
 
     def test_fake_launch_cancel_stops_process_and_cleans_new_pid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -5650,8 +6012,11 @@ class ConsoleAppTests(unittest.TestCase):
             app.select_setting_category(app.settings_categories().index("service"))
             service_keys = [spec.key for spec in app.settings_fields()]
             self.assertNotIn("PROFILE_DIR", service_keys)
+            # Console exposes explicit runtime policy axes and hides the
+            # removed VLLM_AGGRESSIVE_ALLOWLIST from Settings and advanced.
             self.assertNotIn("TEMPLATE_DIR", service_keys)
-            self.assertIn("DISABLE_LOG_STATS", service_keys)
+            self.assertIn("LIVE_METRICS", service_keys)
+            self.assertNotIn("DISABLE_LOG_STATS", service_keys)
             self.assertNotIn("START_TIMEOUT", service_keys)
             self.assertNotIn("SKIP_STARTUP_SMOKE", service_keys)
             self.assertNotIn("CUDA_DEVICE_ORDER", service_keys)
@@ -5918,6 +6283,7 @@ class ConsoleAppTests(unittest.TestCase):
                         "COLORTERM": "truecolor",
                         "LAUNCHER_CONSOLE_GPU_SPEC": GPU_SPEC,
                         "LAUNCHER_UI_STATE": str(tmp_path / "ui.json"),
+                        "VLLM_DOCKER_COMMAND": str(tmp_path / "no-such-docker"),
                     }
                 )
                 args = [
@@ -6489,7 +6855,8 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],
                 [
-                    "MODE",
+                    "SAFETY_DIAGNOSTICS",
+                    "GRAPH_POLICY",
                     "OPTIMIZATION_LEVEL",
                     "ATTENTION_BACKEND",
                     "QUANTIZATION",
@@ -6502,7 +6869,11 @@ class ConsoleAppTests(unittest.TestCase):
             app.config.values["MODEL_FAMILY"] = "qwen4_moe"
             app.select_setting_category(categories.index("runtime"))
             runtime_keys = [spec.key for spec in app.settings_fields()]
-            self.assertEqual(runtime_keys[0], "VLLM_SM75_PREFER_HUMMING")
+            self.assertIn("QWEN4_SM75_TUNING", runtime_keys)
+            self.assertIn("QWEN4_HC_SP", runtime_keys)
+            self.assertEqual(runtime_keys[0], "QWEN4_SM75_TUNING")
+            self.assertEqual(runtime_keys[1], "QWEN4_HC_SP")
+            self.assertEqual(runtime_keys[2], "VLLM_SM75_PREFER_HUMMING")
             self.assertNotIn("DEEPSEEK_MARLIN", runtime_keys)
             self.assertNotIn("MAMBA_CACHE_MODE", runtime_keys)
             spec = data.FIELD_BY_KEY["VLLM_SM75_PREFER_HUMMING"]
@@ -6518,6 +6889,8 @@ class ConsoleAppTests(unittest.TestCase):
             runtime_keys = [spec.key for spec in app.settings_fields()]
             self.assertEqual(runtime_keys[0], "DEEPSEEK_MARLIN")
             self.assertNotIn("VLLM_SM75_PREFER_HUMMING", runtime_keys)
+            self.assertNotIn("QWEN4_SM75_TUNING", runtime_keys)
+            self.assertNotIn("QWEN4_HC_SP", runtime_keys)
             app.apply_config_value("DEEPSEEK_MARLIN", "0")
             args, _env = app.config.build_launch_command()
             self.assertIn("DEEPSEEK_MARLIN=0", args)
@@ -6556,7 +6929,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],
                 [
-                    "DISABLE_LOG_STATS",
+                    "LIVE_METRICS",
                     "ENFORCE_EAGER",
                     "NO_ASYNC_SCHEDULING",
                     "VLLM_ALLOW_LONG_MAX_MODEL_LEN",

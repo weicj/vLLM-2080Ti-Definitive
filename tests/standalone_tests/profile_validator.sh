@@ -46,18 +46,18 @@ case_dir="$TEST_ROOT/no-mode"
 write_valid_profile "$case_dir" >/dev/null
 expect_valid "$case_dir"
 
-for mode in fast normal; do
+for mode in safe normal fast aggressive; do
   case_dir="$TEST_ROOT/mode-$mode"
   profile=$(write_valid_profile "$case_dir")
   printf 'MODE=%s\n' "$mode" >> "$profile"
   expect_valid "$case_dir"
 done
 
-for mode in safe aggressive invalid; do
+for mode in invalid stable speed; do
   case_dir="$TEST_ROOT/bad-mode-$mode"
   profile=$(write_valid_profile "$case_dir")
   printf 'MODE=%s\n' "$mode" >> "$profile"
-  expect_invalid "$case_dir" 'MODE may be omitted or set to fast/normal'
+  expect_invalid "$case_dir" 'MODE may be omitted or set to safe/normal/fast/aggressive'
 done
 
 for key in PROFILE_GROUP COMPATIBLE_MODES SERVED_NAME ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING MAMBA_CACHE_MODE LANGUAGE_MODEL_ONLY UNKNOWN_PROFILE_KEY; do

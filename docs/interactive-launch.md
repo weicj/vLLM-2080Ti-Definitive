@@ -12,7 +12,7 @@ and applies profiles as editable presets. Use `./launcher.sh --classic` (or
 1. Choose target model weights and the optional DFlash draft checkpoint.
 2. Apply a profile, select a chat template, and edit runtime parameters.
 3. Select GPU devices, choose the DP size (default 1), then choose the TP/PP topology for each DP replica. The launcher checks peer access and shows the rank layout. The selected GPU count must equal `DP × TP × PP`; for four GPUs, DP1 allows TP1×PP4, TP2×PP2 or TP4×PP1, while DP2 allows only TP1×PP2 or TP2×PP1. DP4 uses TP1×PP1.
-4. Select a launch mode. `fast` is the default for validated profiles. `normal`, `safe`, and `aggressive` provide the other runtime policies.
+4. Open the runtime policy menu. Cross-model runtime policy uses explicit axes: `SAFETY_DIAGNOSTICS`, `GRAPH_POLICY`, and `LIVE_METRICS` (on by default). Qwen4-only `QWEN4_SM75_TUNING` and `QWEN4_HC_SP` appear in the Qwen4 runtime submenu; HC-SP on TP2×PP2 is an explicit experimental opt-in with a warning. Legacy `MODE` (`fast`, `normal`, `safe`, `aggressive`) is still accepted as a compatibility preset and is mapped onto the explicit fields; explicit fields win. `VLLM_AGGRESSIVE_ALLOWLIST` was removed and is an error if present.
 5. Set the API port.
 6. Choose `local only` or `local + LAN`. LAN mode enables browser CORS and Private Network Access preflights by default.
 7. Open help.
@@ -42,7 +42,7 @@ Start a route without entering the menu.
 ./launcher.sh \
   --model-dir /path/to/model \
   --profile qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env \
-  --gpu-devices 0,1 --tp-size 2 --pp-size 1 --mode fast
+  --gpu-devices 0,1 --tp-size 2 --pp-size 1 --graph-policy default
 ```
 
 The [non-interactive launch guide](non-interactive-launch.md) covers automation, LAN access, disk KV settings and experimental host-memory options.
@@ -59,7 +59,8 @@ Open the full-screen console directly (forwarding arguments after `--console`):
 ./launcher.sh --console --lang zh --page chat
 ```
 
-The monitor reads `/metrics` when the service runs with `DISABLE_LOG_STATS=0`.
-Launcher's `fast`, `normal` and `aggressive` modes default to `DISABLE_LOG_STATS=1`
-to keep the published runtime routes unchanged; the monitor shows a reminder in
-that case.
+Launcher enables live metrics by default (`LIVE_METRICS=1`, which exposes `/metrics`);
+set `LIVE_METRICS=0` (or the deprecated `DISABLE_LOG_STATS=1`) to pass
+`--disable-log-stats`. The monitor reads `/metrics` when it is enabled and shows a
+reminder when statistics are disabled. `--mode` remains as a deprecated compatibility
+preset; legacy `MODE` values are mapped onto the explicit fields and explicit fields win.

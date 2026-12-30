@@ -225,7 +225,7 @@ DCP1 配置关闭解码上下文分片；DSpine2 使用 Tencent DSpine2-b8 草�
 ### 4x16G FP8 配置
 
 - TP2 × PP2 配置使用显存利用率 0.94、MTP n=3 或 DFlash2 n=7、均衡的 21/19 或 22/18 解码层划分、50,176 像素图像处理，以及 fast 模式 SM75 tuned QSA/GDN/PCIe 内核（不启用 HC sequence parallelism）。单、双路 MTP 使用 4,096-token 分块；4 × 280K MTP 使用 1,024-token 分块，使四卡峰值差保持在 3% 以内并容纳四路并发；两档增量 DFlash2 使用 2,048-token 分块，并需要 `docker/sm75/patches/qwen4/dflash2-pp2.patch`。实测使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`。
-- TP4 配置使用 DCP2、DFlash2 n=7、静态 FP8 KV、显存利用率 0.96、4,096-token 分块、FP16 草稿 KV、内存 Engram 和 FULL decode CUDA Graph。实测使用 v0.3.5-post4。双路及三路配置允许单条请求使用整批预填充预算。
+- TP4 配置使用 DCP2、DFlash2 n=7、静态 FP8 KV、显存利用率 0.96、4,096-token 分块、FP16 草稿 KV、内存 Engram 和 FULL decode CUDA Graph。实测使用 v0.3.5-post4。双路及三路配置允许单条请求使用整批预填充预算。这些 FP8 DCP2 配置在默认注入改动之前就已接收两项 SM75 QSA prefill flag，默认行为不变。2026-12-29 的 off/on 复测覆盖 DCP1/DSpine2，并包含 FP8 DCP2 3 × 200K 稳定性 A/B（PASS；130K prefill +13.4%、200K +12.6%；见 [DCP2 稳定性 A/B 小节](../../docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md#fp8-dcp2-3--200k-稳定性-ab2026-12-29)）。
 - 五档 TP2 × PP2 与三档 TP4 配置均通过启动 smoke、图像问答、预热及合成续写。启动 FP8 KV 池覆盖 1.12M–1.30M tokens；4 × 280K DFlash2 尝试因 KV 准入不足（1,006,250 < 1,120,000）未发布。启动与峰值差为四张卡之间的极差，均保持在 3% 以内；长 prompt 的多 chunk 可在排队 chunk 之间重叠 PP0 与 PP1 工作，而单个 4K chunk 没有跨阶段 overlap。
 - 850K 单路配置在预热后测了一轮 102,400 输入、512 输出，达到 5,787.38 / 338.05 tok/s，并在 v0.3.5 上通过了 849,872 输入 / 128 输出的满窗口测试。
 
@@ -234,19 +234,21 @@ DCP1 配置关闭解码上下文分片；DSpine2 使用 Tencent DSpine2-b8 草�
 ### 4x16G NVFP4 配置
 
 - TP2 × PP2 配置采用 22/18 解码层划分，3 × 1M 与 4 × 800K 使用显存利用率 0.94，8 × 400K 使用 0.95，分块为 4,096 token，启用 tuned SM75 内核和 50,176 像素图像处理；实测使用 v0.3.7-post3 与运行时镜像 `vllm-2080ti:0.3.7-post3-vllm0.34.0`。NVFP4 权重搭配 NVFP4 KV，草稿使用同级 FP8 检查点的 MTP 权重。
-- TP4 配置使用 DCP2、DFlash2 n=7、FP8 KV、FP16 草稿 KV；1 × 1M 与 2 × 524K 使用显存利用率 0.95，4 × 262K 使用静态 KV 与 0.96；实测使用 v0.3.5-post4。双路配置允许单条请求使用整批预填充预算；四路配置在并发时每路限制为 1,024 token 预填充上限。
+- TP4 配置使用 DCP2、DFlash2 n=7、FP8 KV、FP16 草稿 KV；1 × 1M 与 2 × 524K 使用显存利用率 0.95，4 × 262K 使用静态 KV 与 0.96；实测使用 v0.3.5-post4。双路配置允许单条请求使用整批预填充预算；四路配置在并发时每路限制为 1,024 token 预填充上限。NVFP4 TP4 DCP2 配置（`4x262K`）不在旧的 FP8-only 注入条件内，现在会收到默认 SM75 QSA prefill flag；该注入只有 launcher schema 测试覆盖（2026-12-29 的 DCP2 稳定性 A/B 覆盖 FP8 3 × 200K，不含 NVFP4 4 × 262K）。
 - 三档 TP2 × PP2 配置均通过启动 smoke、图像问答、预热及合成续写。启动 NVFP4 KV 池容量为 3.21M–3.49M tokens，可覆盖 3 × 1M、4 × 800K 与 8 × 400K，其中 1M 上下文最多可容纳三路；8 × 400K 使用 0.95，因为 0.94 下八路与 CUDA Graph 开销会使 KV 池低于 8 × 400K。四卡启动与峰值差保持在 3% 以内。NVFP4 权重 + NVFP4 KV 的 DFlash2 候选未发布：3 × 1M 因 KV 准入不足（2,868,163 < 3,145,728）失败，2 × 1M 因 DFlash2 草稿 KV 与目标 embedding 副本位于 PP1，启动差 5.35%、峰值差 5.75%。
 - 三档 TP4 配置均通过标称并发的图像问答与合成续写。
 
 ### DCP1 与循环配置（4x16G）
 
-- DCP1 配置（FP8 和 NVFP4）在 4 × T10 16 GiB、同一 PCIe switch 下 P2P 和基于 vLLM v0.34.0 的 v0.3.5-post4 运行时上实测。配置启用 DFlash2 n=7、FP8 主 KV、FP16 草稿 KV、Humming、内存 Engram 和 FULL decode CUDA Graph，分块为 4,096 token。
+- DCP1 配置（FP8 和 NVFP4）在 4 × T10 16 GiB、同一 PCIe switch 下 P2P 和基于 vLLM v0.34.0 的 v0.3.5-post4 运行时上实测。配置启用 DFlash2 n=7、FP8 主 KV、FP16 草稿 KV、Humming、内存 Engram 和 FULL decode CUDA Graph，分块为 4,096 token。QSA 模型家族现在默认开启两项 SM75 QSA prefill flag：`MODEL_FAMILY=qwen4` 路线（Qwen4Exp，包括 Qwen3.8-Flash-Next）无需 `QWEN4_SM75_TUNING` 即可收到，`qwen4_moe` tuned 路线（`QWEN4_SM75_TUNING=1`）保持原有默认；对任一 flag 显式设为 `=0`（`--set` 或导出环境变量）可回退 Triton。`Qwen4Exp` 实际生效的是 attention WMMA 内核，indexer cuBLAS 仍被运行时 gate 限制为 `Qwen4Moe`；详见 [SM75 QSA prefill 默认值与 off/on 实测](../../docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)。
 - v0.3.5-post4 实验性循环配置使用 Looped Qwen4 v3，循环三次，开启 FP8 主 KV、FP16 草稿 KV 和 DFlash2 n=7。请在 Launcher 运行时菜单中设置适配器路径。[循环模式用法](../../docs/non-interactive-launch.zh-CN.md#qwen4-循环模式)
 - 两档循环配置均使用同一 PCIe 交换芯片下的四张 T10 和 Humming 专家算子；均通过图像问答和标称并发的纯文本续写。4K/128 取预热后三次中位数，32K/512 取预热后一次。
 
 ## 启动
 
 先运行 `./build.sh` 构建当前版本镜像，再从仓库根目录启动。相对的 `SPECULATIVE_MODEL` 名称会解析为目标模型目录旁的兄弟目录。TP2 × PP2 的 DFlash2 增量配置需要带 `dflash2-pp2.patch` 的运行时镜像。
+
+QSA 模型默认开启两项 SM75 QSA prefill flag（Qwen4Exp `MODEL_FAMILY=qwen4` 路线和 tuned Qwen4Moe 路线）；追加 `--set VLLM_SM75_QSA_INDEXER_CUBLAS=0 --set VLLM_SM75_QSA_ATTN_CUDA=0` 可回退到 Triton prefill 路径（见 [默认值与 off/on 实测](../../docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)）。
 
 ```bash
 ./launcher.sh --profile qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/mtp3-fp8kv-1x1M-text-image.env \

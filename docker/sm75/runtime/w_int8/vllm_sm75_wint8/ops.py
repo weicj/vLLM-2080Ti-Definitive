@@ -111,6 +111,25 @@ def _check_cuda(t: torch.Tensor, name: str) -> None:
         raise ValueError(f"{name} must be a CUDA tensor")
 
 
+def _check_scratch_buffer(t: torch.Tensor, device: torch.device, name: str) -> None:
+    """Validate a caller-provided scratch buffer before a raw-pointer kernel.
+
+    The native GEMM/quantize kernels dereference ``data_ptr()`` directly, so
+    non-contiguous views, expanded (stride-0) tensors and buffers on another
+    GPU would silently read or write the wrong memory.
+    """
+    _check_cuda(t, name)
+    if t.device != device:
+        raise ValueError(
+            f"{name} must be on {device}, got {t.device}"
+        )
+    if not t.is_contiguous():
+        raise ValueError(
+            f"{name} must be contiguous (got shape {tuple(t.shape)}, "
+            f"stride {t.stride()})"
+        )
+
+
 def _param_matrix(
     t: Optional[torch.Tensor],
     n: int,
@@ -409,10 +428,13 @@ def pack_w4_signed_weights(
 
 
 class _Workspace:
-    __slots__ = ("cap", "codes", "sums", "scales")
+    __slots__ = ("cap", "kpad", "groups", "device", "codes", "sums", "scales")
 
     def __init__(self, cap: int, kpad: int, groups: int, device: torch.device):
         self.cap = cap
+        self.kpad = int(kpad)
+        self.groups = int(groups)
+        self.device = device
         mpad = (cap + 63) // 64 * 64
         sum_stride = (cap + 7) // 8 * 8
         self.codes = torch.empty(mpad * kpad, dtype=torch.uint8, device=device)
@@ -426,19 +448,47 @@ _WORKSPACES: dict[tuple[torch.device, int, int], _Workspace] = {}
 _DEFAULT_WORKSPACE_ROWS = 256
 
 
+def _workspace_key(
+    device: torch.device, kpad: int, groups: int
+) -> tuple[int, int, int, int]:
+    """Return the (device index, current stream, kpad, groups) scratch key.
+
+    Scratch tensors are reused only on the CUDA stream that allocated them,
+    so a quantization on one stream cannot overwrite scratch another stream
+    is still reading in a GEMM.
+    """
+    if getattr(device, "type", None) != "cuda":
+        raise ValueError(f"scratch device must be CUDA, got {device}")
+    if device.index is None:
+        raise ValueError(
+            f"scratch device must have an explicit CUDA ordinal, got {device}"
+        )
+    stream = int(torch.cuda.current_stream(device).cuda_stream)
+    return (int(device.index), stream, int(kpad), int(groups))
+
+
+def _private_workspace(
+    device: torch.device, rows: int, kpad: int, groups: int
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    mpad = (rows + 63) // 64 * 64
+    sum_stride = (rows + 7) // 8 * 8
+    codes = torch.empty(mpad * kpad, dtype=torch.uint8, device=device)
+    sums = torch.empty(groups * sum_stride, dtype=torch.int32, device=device)
+    scales = torch.empty(rows, dtype=torch.float32, device=device)
+    return codes, sums, scales
+
+
 def _workspace_for(
     device: torch.device, rows: int, kpad: int, groups: int
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    key = (device, int(kpad), int(groups))
+    if rows == 0:
+        return _private_workspace(device, rows, kpad, groups)
+    capturing = bool(torch.cuda.is_current_stream_capturing())
+    if capturing:
+        return _private_workspace(device, rows, kpad, groups)
+    key = _workspace_key(device, kpad, groups)
     ws = _WORKSPACES.get(key)
     if ws is None or ws.cap < rows:
-        if ws is not None and torch.cuda.is_current_stream_capturing():
-            mpad = (rows + 63) // 64 * 64
-            sum_stride = (rows + 7) // 8 * 8
-            codes = torch.empty(mpad * kpad, dtype=torch.uint8, device=device)
-            sums = torch.empty(groups * sum_stride, dtype=torch.int32, device=device)
-            scales = torch.empty(rows, dtype=torch.float32, device=device)
-            return codes, sums, scales
         cap = max(rows, _DEFAULT_WORKSPACE_ROWS)
         cap = (cap + 63) // 64 * 64
         ws = _Workspace(cap, kpad, groups, device)
@@ -493,21 +543,26 @@ def quantize_activations(
     elif codes is None or sums is None or scales is None:
         raise ValueError("pass all of codes/sums/scales or none of them")
     else:
-        _check_cuda(codes, "codes")
-        _check_cuda(sums, "sums")
-        _check_cuda(scales, "scales")
+        _check_scratch_buffer(codes, device, "codes")
+        _check_scratch_buffer(sums, device, "sums")
+        _check_scratch_buffer(scales, device, "scales")
         code_mpad = (rows + 63) // 64 * 64
         sum_stride = (rows + 7) // 8 * 8
-        if codes.numel() < code_mpad * kp or codes.dtype != torch.uint8:
+        if codes.dtype != torch.uint8 or codes.numel() < code_mpad * kp:
             raise ValueError(
-                f"codes needs >= {code_mpad * kp} uint8 elements"
+                f"codes needs >= {code_mpad * kp} uint8 elements, "
+                f"got {codes.dtype} with {codes.numel()}"
             )
-        if sums.numel() < groups * sum_stride or sums.dtype != torch.int32:
+        if sums.dtype != torch.int32 or sums.numel() < groups * sum_stride:
             raise ValueError(
-                f"sums needs >= {groups * sum_stride} int32 elements"
+                f"sums needs >= {groups * sum_stride} int32 elements, "
+                f"got {sums.dtype} with {sums.numel()}"
             )
-        if scales.numel() < rows or scales.dtype != torch.float32:
-            raise ValueError(f"scales needs >= {rows} float32 elements")
+        if scales.dtype != torch.float32 or scales.numel() < rows:
+            raise ValueError(
+                f"scales needs >= {rows} float32 elements, "
+                f"got {scales.dtype} with {scales.numel()}"
+            )
     if rows == 0:
         return ActQuant(codes, sums, scales, 0, width, kp, groups, gs)
     stream = _stream(device)
@@ -601,12 +656,34 @@ def linear(
     *,
     bias: Optional[torch.Tensor] = None,
     round_scale_fp16: bool = False,
+    act_buffers: Optional[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = None,
 ) -> torch.Tensor:
-    """Convenience wrapper: quantize activations then run the GEMM."""
+    """Convenience wrapper: quantize activations then run the GEMM.
+
+    ``act_buffers`` may pass explicit ``(codes, sums, scales)`` scratch
+    tensors; they are validated like the direct ``quantize_activations``
+    arguments.  Without it a stream-scoped workspace is used.
+    """
+    if act_buffers is not None and (
+        not isinstance(act_buffers, tuple) or len(act_buffers) != 3
+    ):
+        raise ValueError("act_buffers must be (codes, sums, scales)")
     x2d = x.reshape(-1, x.size(-1))
-    act = quantize_activations(
-        x2d, weight.group_size, round_scale_fp16=round_scale_fp16
-    )
+    if act_buffers is None:
+        act = quantize_activations(
+            x2d,
+            weight.group_size,
+            round_scale_fp16=round_scale_fp16,
+        )
+    else:
+        act = quantize_activations(
+            x2d,
+            weight.group_size,
+            round_scale_fp16=round_scale_fp16,
+            codes=act_buffers[0],
+            sums=act_buffers[1],
+            scales=act_buffers[2],
+        )
     out = gemm(weight, act, bias=bias)
     return out.view(*x.shape[:-1], weight.n)
 
