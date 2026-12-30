@@ -1,0 +1,44 @@
+--- a/vllm/config/vllm.py
++++ b/vllm/config/vllm.py
+@@ -2941,12 +2941,19 @@
+         )
+ 
+     def _resolve_mm_embedding_inputs(self) -> None:
+-        """Accept embedding inputs, tensor optional, on disaggregated consumers.
++        """Accept embedding inputs, tensor optional, on EC consumers.
+ 
+-        An EC consumer loads embeddings from its connector. A KV consumer
+-        receives the prompt KV produced from those embeddings, so it does not
+-        need the tensors either. On every other deployment a missing tensor is
+-        a client error and must keep failing fast in the frontend.
++        An EC consumer loads embeddings from its connector, so it does not
++        need the tensors and embedding inputs are enabled for it. A KV
++        consumer alone must not auto-enable embedding inputs: a local KV
++        connector such as SimpleCPUOffloadConnector runs as kv_both and
++        produces its own prompt KV, so it still has to encode multimodal
++        inputs itself. Auto-enabling embedding inputs for it would make
++        modalities with a --limit-mm-per-prompt of 0 (e.g. video) look
++        embedding-only and inflate the encoder budget. A KV consumer gets
++        allow_missing_mm_embeddings only when the user explicitly opts in
++        with --enable-mm-embeds. On every other deployment a missing tensor
++        is a client error and must keep failing fast in the frontend.
+         """
+         model_config = self.model_config
+         if model_config is None:
+@@ -2961,11 +2968,12 @@
+         is_kv_consumer = kv_config is not None and kv_config.is_kv_consumer
+         # Derived, so overwrite unconditionally rather than honouring a value
+         # that was set by hand.
+-        # A language-model-only KV consumer (text-only P/D) stays text-only
+-        # unless the user opts in with --enable-mm-embeds.
++        # Only an EC consumer auto-enables embedding inputs. A KV consumer
++        # (including kv_both local offload) may omit the tensor only after
++        # an explicit --enable-mm-embeds opt-in, which never triggers the
++        # flip below because enable_mm_embeds is already True.
+         mm_config.allow_missing_mm_embeddings = is_ec_consumer or (
+-            is_kv_consumer
+-            and (not mm_config.language_model_only or mm_config.enable_mm_embeds)
++            is_kv_consumer and mm_config.enable_mm_embeds
+         )
+         if not mm_config.allow_missing_mm_embeddings:
+             return
