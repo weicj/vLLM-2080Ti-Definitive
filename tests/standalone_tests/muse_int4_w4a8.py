@@ -78,9 +78,44 @@ def check_projection(group_size: int) -> None:
     torch.testing.assert_close(captured, expected, rtol=2e-3, atol=2e-2)
 
 
+def _print_validation_plan() -> None:
+    """Best-effort pointer to the CPU inventory of remaining GPU gaps.
+
+    The plan tool is CPU-only and never runs kernels; it lists the GPU
+    commands and acceptance metrics for fused/chunked, peer numerics,
+    graph capture and W4A8-vs-FP16 quality that still need an exclusive
+    parity window.
+    """
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    tool = root / "tools" / "muse_w4a8_validation_plan.py"
+    if not tool.exists():
+        return
+    sys.path.insert(0, str(tool.parent))
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("muse_w4a8_validation_plan", tool)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        report = module.audit()
+    except Exception as exc:  # pragma: no cover - optional helper
+        print(f"Muse W4A8 validation plan unavailable: {exc}")
+        return
+    gaps = [gap["id"] for gap in report["gaps"]]
+    print(
+        "Muse W4A8 remaining GPU checks: "
+        + ", ".join(gaps)
+        + f" (run `python3 {tool.relative_to(root)} --format-gpu`)"
+    )
+
+
 if __name__ == "__main__":
     assert torch.cuda.get_device_capability() == (7, 5)
     torch.manual_seed(602)
     for size in (128, 256):
         check_projection(size)
+    _print_validation_plan()
     print("Muse INT4 W4A8 projection and CUDA Graph checks passed")

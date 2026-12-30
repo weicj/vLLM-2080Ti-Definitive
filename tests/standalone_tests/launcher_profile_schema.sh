@@ -34,6 +34,104 @@ JSON
 )
 
 (
+  models=$(mktemp -d)
+  trap 'rm -rf -- "$models"' EXIT
+  mkdir -p "$models/ct-nvfp4-model" "$models/fallback-FP8" "$models/ct-pack-nested"
+  mkdir -p "$models/qwen4-wrapper" "$models/qwen38-pack" "$models/unknown-int" \
+    "$models/ct-conflict-FP8" "$models/fallback-invalid-FP8" "$models/modelopt-fp8" \
+    "$models/inkling-modelopt-nvfp4" "$models/muse-modelopt-mixed" \
+    "$models/muse-ct-float" "$models/modelopt-mxfp8-FP8" "$models/ct-mxfp8-FP8"
+  cat > "$models/ct-nvfp4-model/config.json" <<'JSON'
+{"model_type":"qwen3_5","architectures":["Qwen3_5ForCausalLM"],
+ "quantization_config":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized",
+   "config_groups":{"group_0":{"format":"nvfp4-pack-quantized","targets":["FusedMoE"],
+     "weights":{"num_bits":4,"type":"float","strategy":"tensor_group","group_size":16,"symmetric":true}}},
+   "ignore":["re:^(?!.*experts).*$","lm_head"]}}
+JSON
+  MODEL_FAMILY=qwen35
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-nvfp4-model")" "generic compressed-tensors NVFP4 detection"
+  cat > "$models/fallback-FP8/config.json" <<'JSON'
+{"model_type":"qwen3_5"}
+JSON
+  assert_eq fp8 "$(guess_quantization "$models/fallback-FP8")" "directory-name fallback after unrecognized config"
+  cat > "$models/ct-pack-nested/config.json" <<'JSON'
+{"model_type":"gemma4",
+ "quantization_config":{"quant_method":"compressed-tensors",
+   "config_groups":{"group_0":{"format":"pack-quantized","targets":["FusedMoE"]}}}}
+JSON
+  MODEL_FAMILY=gemma4
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-pack-nested")" "nested compressed-tensors format detection"
+  cat > "$models/qwen4-wrapper/config.json" <<'JSON'
+{"model_type":"qwen4_moe","text_config":{"quantization_config":{
+  "quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}}
+JSON
+  assert_eq modelopt_mixed "$(guess_quantization "$models/qwen4-wrapper")" "text_config modelopt mixed detection"
+  cat > "$models/qwen38-pack/config.json" <<'JSON'
+{"model_type":"qwen3_8","architectures":["Qwen3_8ForCausalLM"],
+ "quantization_config":{"quant_method":"compressed-tensors","format":"pack-quantized"}}
+JSON
+  MODEL_FAMILY=qwen35
+  assert_eq compressed-tensors "$(guess_quantization "$models/qwen38-pack")" "Qwen3.8 compressed-tensors detection"
+  cat > "$models/unknown-int/config.json" <<'JSON'
+{"model_type":"muse_glimmer",
+ "quantization_config":{"quant_method":"compressed-tensors","format":"int-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/unknown-int")" "unknown compressed-tensors format does not guess"
+  cat > "$models/ct-conflict-FP8/config.json" <<'JSON'
+{"model_type":"qwen3_5",
+ "quantization_config":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized"}}
+JSON
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-conflict-FP8")" "config wins over conflicting directory name"
+  printf 'not json\n' > "$models/fallback-invalid-FP8/config.json"
+  assert_eq fp8 "$(guess_quantization "$models/fallback-invalid-FP8")" "invalid config falls back to directory name"
+  cat > "$models/modelopt-fp8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"FP8"}}
+JSON
+  assert_eq modelopt "$(guess_quantization "$models/modelopt-fp8")" "modelopt FP8 detection"
+  cat > "$models/inkling-modelopt-nvfp4/config.json" <<'JSON'
+{"model_type":"inkling2","quantization_config":{"quant_method":"modelopt","quant_algo":"NVFP4"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/inkling-modelopt-nvfp4")" "unknown modelopt NVFP4 leaves auto-detection to vLLM"
+  cat > "$models/muse-modelopt-mixed/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}
+JSON
+  assert_eq modelopt_mixed "$(guess_quantization "$models/muse-modelopt-mixed")" "Muse modelopt mixed detection"
+  cat > "$models/muse-ct-float/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"compressed-tensors","format":"float-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/muse-ct-float")" "unrecognized compressed-tensors float format does not guess"
+  cat > "$models/modelopt-mxfp8-FP8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"MXFP8"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/modelopt-mxfp8-FP8")" "unknown modelopt MXFP8 ignores fp8 directory name"
+  cat > "$models/ct-mxfp8-FP8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"compressed-tensors","format":"mxfp8-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/ct-mxfp8-FP8")" "unknown compressed-tensors MXFP8 does not guess from directory name"
+  MODEL_DIR="$models/ct-nvfp4-model"
+  QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=0
+  unset 'CONFIG_OVERRIDE_SOURCE[QUANTIZATION]'
+  refresh_quantization_after_model_select
+  assert_eq compressed-tensors "$QUANTIZATION" "profile humming is replaced on model switch"
+  QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=1
+  refresh_quantization_after_model_select
+  assert_eq humming "$QUANTIZATION" "explicit humming survives model selection"
+  QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=0
+  set_config_override QUANTIZATION humming cli
+  refresh_quantization_after_model_select
+  assert_eq humming "$QUANTIZATION" "CLI humming survives model selection"
+  unset 'CONFIG_OVERRIDE_SOURCE[QUANTIZATION]'
+  unset 'CONFIG_OVERRIDE_UNSET[QUANTIZATION]'
+  QUANTIZATION=fp8
+  QUANTIZATION_USER_SELECTED=0
+  refresh_quantization_after_model_select
+  assert_eq compressed-tensors "$QUANTIZATION" "auto-detected quantization replaces stale preset"
+)
+
+(
   unset REASONING_PARSER VLLM_DOCKER_IMAGE SM75_MUSE_TP2
   REQUESTED_VLLM_DOCKER_IMAGE=""
   export REQUESTED_VLLM_DOCKER_IMAGE
@@ -766,6 +864,27 @@ done
 )
 
 (
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env"
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 1000000 "$MAX_MODEL_LEN" "Muse INT4 3x1M context"
+  assert_eq 3 "$MAX_NUM_SEQS" "Muse INT4 3x1M concurrency"
+  assert_eq 2048 "$MAX_BATCHED_TOKENS" "Muse INT4 3x1M prefill batch"
+  assert_eq 0.92 "$GPU_UTIL" "Muse INT4 3x1M GPU utilization"
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 3x1M staging budget"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
+  ! grep -Fxq -- '--kv-cache-memory-bytes' <<<"$args"
+)
+
+(
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
@@ -1013,6 +1132,160 @@ done
   apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
   assert_eq "" "${QWEN4_PARALLEL:-}" "Qwen4 pipeline preset does not carry over"
   assert_eq "" "${QWEN4_PP_LAYER_PARTITION:-}" "Qwen4 pipeline partition does not carry over"
+)
+
+(
+  unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
+  unset SPECULATIVE_MODEL SPECULATIVE_CONFIG SPECULATIVE_METHOD SPECULATIVE_TOKENS
+  unset SPECULATIVE_ATTENTION_BACKEND SPECULATIVE_KV_CACHE_DTYPE SPECULATIVE_MAX_MODEL_LEN
+  unset SPECULATIVE_DRAFT_TP_SIZE SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH MTP_K
+  unset QWEN4_PARALLEL DECODE_CONTEXT_PARALLEL_SIZE KV_DISK_CACHE_DIR
+  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_QWEN4_SM75_TUNING
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  qsa_root=$(mktemp -d)
+  trap 'rm -rf "$qsa_root"' EXIT
+  mkdir -p "$qsa_root/Qwen4-35B-A3B-FP8" \
+    "$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk" \
+    "$qsa_root/Qwen4-35B-A3B-DFlash2" \
+    "$qsa_root/Qwen4-35B-A3B-DSpine2-b8" \
+    "$qsa_root/Qwen3.8-Flash-Next"
+  printf '%s\n' \
+    '{"model_type":"qwen4_moe","architectures":["Qwen4MoeForConditionalGeneration"],"text_config":{"max_position_embeddings":1048576},"quantization_config":{"quant_method":"fp8"}}' \
+    > "$qsa_root/Qwen4-35B-A3B-FP8/config.json"
+  printf '%s\n' \
+    '{"model_type":"qwen4_moe","architectures":["Qwen4MoeForConditionalGeneration"],"text_config":{"max_position_embeddings":1048576},"quantization_config":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}' \
+    > "$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk/config.json"
+  printf '%s\n' '{"architectures":["DFlash2DraftModel"]}' \
+    > "$qsa_root/Qwen4-35B-A3B-DFlash2/config.json"
+  printf '%s\n' '{"architectures":["Qwen4DSpine2DraftModel"]}' \
+    > "$qsa_root/Qwen4-35B-A3B-DSpine2-b8/config.json"
+  printf '%s\n' \
+    '{"model_type":"qwen4_exp","architectures":["Qwen4ExpForConditionalGeneration"],"text_config":{"max_position_embeddings":262144,"ple_layer_ids":[1]}}' \
+    > "$qsa_root/Qwen3.8-Flash-Next/config.json"
+  touch "$qsa_root/dummy.gguf" "$qsa_root/dummy-mm.safetensors"
+  GPU_DEVICES=10,11,12,13
+  MODE=fast
+  HF_HOME=$qsa_root
+  HF_HUB_CACHE=$qsa_root
+  nvidia-smi() {
+    if [[ "$*" == *compute_cap* ]]; then
+      printf '7.5\n7.5\n7.5\n7.5\n'
+    elif [[ "$*" == *uuid* ]]; then
+      printf 'GPU-test\nGPU-test\nGPU-test\nGPU-test\n'
+    else
+      printf 'GPU-test\n'
+    fi
+  }
+  recommend_gpu_rank_order() { return 0; }
+
+  assert_qsa_flags() {
+    local label=$1 opts
+    docker_server_options
+    opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+    grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts" || {
+      echo "QSA attention not enabled for $label" >&2
+      return 1
+    }
+    grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts" || {
+      echo "QSA indexer not enabled for $label" >&2
+      return 1
+    }
+  }
+
+  MODEL_DIR=$qsa_root/Qwen4-35B-A3B-FP8
+  SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DFlash2
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x220K-text-image-dcp1.env"
+  prepare_runtime_defaults
+  assert_eq 4 "$TP_SIZE" "Qwen4 DCP1 tensor parallelism"
+  build_args 127.0.0.1
+  assert_qsa_flags "Qwen4 FP8 DCP1"
+
+  MODEL_DIR=$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/experimental/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-1x800K-text-image-dcp1.env"
+  prepare_runtime_defaults
+  assert_eq modelopt_mixed "$QUANTIZATION" "Qwen4 NVFP4 DCP1 quantization"
+  build_args 127.0.0.1
+  assert_qsa_flags "Qwen4 NVFP4 DCP1"
+
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-4x262K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 2 "$DECODE_CONTEXT_PARALLEL_SIZE" "Qwen4 NVFP4 DCP2 context parallel size"
+  build_args 127.0.0.1
+  assert_qsa_flags "Qwen4 NVFP4 DCP2"
+
+  MODEL_DIR=$qsa_root/Qwen4-35B-A3B-FP8
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x850K-text-image.env"
+  prepare_runtime_defaults
+  build_args 127.0.0.1
+  assert_qsa_flags "Qwen4 FP8 DCP2"
+
+  MODE=fast
+  unset MM_LIMIT_JSON MM_IMAGE_LIMIT LANGUAGE_MODEL_ONLY SKIP_MM_PROFILING
+  SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DSpine2-b8
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dspine2-fp8kv-1x131K-text-only.env"
+  prepare_runtime_defaults
+  build_args 127.0.0.1
+  assert_qsa_flags "Qwen4 DSpine2 DCP1"
+
+  SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DFlash2
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x220K-text-image-dcp1.env"
+  prepare_runtime_defaults
+  build_args 127.0.0.1
+  export VLLM_SM75_QSA_ATTN_CUDA=0 VLLM_SM75_QSA_INDEXER_CUBLAS=0
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=0' <<<"$opts"
+  grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=0' <<<"$opts"
+  ! grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts"
+  ! grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts"
+  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
+
+  # Qwen3.8-Flash-Next is MODEL_FAMILY=qwen4 (Qwen4Exp), not qwen4_moe: the
+  # explicit tuning axis stays at its default "auto" but resolves off, so QSA
+  # defaults must be model-family gated.
+  unset QWEN4_SM75_TUNING VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
+  MODEL_DIR=$qsa_root/Qwen3.8-Flash-Next
+  SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DFlash2
+  GGUF_FILE=$qsa_root/dummy.gguf
+  GGUF_MM_PROJ=$qsa_root/dummy-mm.safetensors
+  MODE=fast
+  apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/gguf_iq1_m_coder/4x16G/tp4/dflash2-fp8kv-3x262K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next model family"
+  assert_eq auto "${QWEN4_SM75_TUNING:-}" "Qwen3.8-Flash-Next keeps default QWEN4_SM75_TUNING=auto"
+  build_args 127.0.0.1
+  assert_eq 0 "${QWEN4_SM75_TUNING_RESOLVED:-}" "Qwen3.8-Flash-Next resolves tuning off"
+  assert_qsa_flags "Qwen3.8-Flash-Next GGUF route"
+
+  export VLLM_SM75_QSA_ATTN_CUDA=0 VLLM_SM75_QSA_INDEXER_CUBLAS=0
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=0' <<<"$opts"
+  grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=0' <<<"$opts"
+  ! grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts"
+  ! grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts"
+  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
+
+  apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/gguf_ud_q2_0/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env"
+  assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next UD-Q2_0 model family"
+  apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/nvfp4_w4a16/8x16G/tp8/dflash2-fp8kv-3x240K-text-image.env"
+  assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next NVFP4 model family"
+
+  MODEL_FAMILY=qwen35
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  ! grep -Eq '^VLLM_SM75_QSA_(ATTN_CUDA|INDEXER_CUBLAS)=1$' <<<"$opts"
+
+  MODE=normal
+  SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DFlash2
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x220K-text-image-dcp1.env"
+  prepare_runtime_defaults
+  build_args 127.0.0.1
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  ! grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts"
+  ! grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts"
 )
 
 (
@@ -1418,6 +1691,52 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   apply_profile_overrides "$profile_file"
   assert_eq '' "${NCCL_P2P_LEVEL:-}" "empty CLI NCCL P2P override clears profile value"
   validate_nccl_p2p_level
+)
+
+(
+  cache_dir=$(mktemp -d)
+  profile_file=$(mktemp)
+  trap 'rm -rf "$cache_dir"; rm -f "$profile_file"' EXIT
+  HF_HOME=$cache_dir/hf
+  HF_HUB_CACHE=$cache_dir/hf/hub
+  LOG_DIR=$cache_dir/logs
+  STATE_FILE=$LOG_DIR/start-manager.state
+  unset VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+
+  assert_eq 1 "$(normalize_cudagraph_memory_profile_value true)" "graph memory estimate true"
+  assert_eq 0 "$(normalize_cudagraph_memory_profile_value off)" "graph memory estimate off"
+  if normalize_cudagraph_memory_profile_value sometimes 2>/dev/null; then
+    echo "invalid graph memory estimate unexpectedly accepted" >&2
+    exit 1
+  fi
+  assert_eq "on (vLLM default)" "$(current_cudagraph_memory_profile_label)" "graph memory estimate default"
+  profile_key_is_allowed VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+
+  printf '%s\n' \
+    'MODEL_FAMILY=qwen4_moe' \
+    'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0' > "$profile_file"
+  apply_profile_overrides "$profile_file"
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "profile graph memory estimate"
+  summary=$(profile_summary "$profile_file")
+  grep -Eq 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS[[:space:]]+0' <<<"$summary" || {
+    echo "profile summary did not include graph memory estimate" >&2
+    exit 1
+  }
+
+  docker_runtime_options
+  printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}" | grep -Fxq VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS || {
+    echo "docker runtime did not forward VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" >&2
+    exit 1
+  }
+
+  save_manager_state
+  grep -Fxq 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0' "$STATE_FILE"
+  unset VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+  load_manager_state
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "graph memory estimate restored from manager state"
+
+  parse_launcher_args --vllm-memory-profiler-estimate-cudagraphs 0
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "graph memory estimate CLI flag"
 )
 
 echo "launcher_profile_schema_ok"

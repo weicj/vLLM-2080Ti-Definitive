@@ -119,6 +119,16 @@ configuration summary (target/draft model, profile, topology, runtime).
   through the existing monitor bridge and can switch straight to Chat.
 - Starting requires a valid target model directory and GPU/DP/TP/PP topology.
   Missing pieces open a short dialog with a shortcut to the right page.
+- **Runtime image build**: when `build.sh` is present, the console inspects the
+  active Docker runtime image (`VLLM_DOCKER_IMAGE`, or the NemoChonk image for
+  that family) in the background. Home → Readiness shows whether the image is
+  present. On the first interactive open with a missing image, the console
+  offers **Build image** / **Later** (it never starts a build without
+  confirmation). Home replaces **Start service** with **Build image** until the
+  image exists; pressing Start while it is still missing opens the same prompt.
+  The build runs `./build.sh` (or `./build.sh --with-nemochonk` for NemoChonk)
+  in a background thread with a scrollable log dialog: `X` cancels the build,
+  `Esc` hides the dialog, and a successful build offers **Start service**.
 - **Live metrics** (`DISABLE_LOG_STATS=0`): on by default in the console so
   monitor and chat speed indicators have data. Toggle it off in Home or
   Settings → Service when you need the published benchmark route unchanged
@@ -331,6 +341,9 @@ buttons. Start a service first; without an active endpoint the page explains
 how to start one from Home. Measurements run in a background thread, so
 switching pages does not stop the run, and each finished test is logged
 immediately in the Progress & results card.
+Progress logs, row labels, notes, the results modal and the saved report are
+localized at render time from the active UI language, so switching languages
+while a run or results modal is open updates the benchmark data immediately.
 
 1. **Standard single-session repeat** (`/v1/completions`, repeated
    `1 2 3 4` sequence with unique prefixes): 4K/128 runs one warm-up plus three
@@ -533,6 +546,11 @@ fallback used by the standalone monitor) and adds mouse interaction:
   inner width of the card, so the chart adapts when the terminal is resized
   instead of staying right-aligned in a fixed-width block; narrow layouts fall
   back to a compact sparkline when space is insufficient.
+  Live prefill speed prefers `vllm:prefill_computed_tokens`, incremented each
+  engine step by prompt tokens scheduled for prefill compute (cached prompt and
+  decode tokens excluded; recomputed tokens counted again), so long prompts
+  show speed before the first token; older runtimes fall back to
+  `vllm:prompt_tokens`.
 - **Slots & cache**: expanded per-slot rows (`S1`, `S2`, …) with context tokens
   and a progress bar (`context / MAX_MODEL_LEN`), prefixed prefill/decode
   speeds, each slot's share of the engine KV-cache pool, and prefix reuse from
@@ -650,6 +668,19 @@ the details page for the active instance.
 - New instances clone the active model/profile/settings; launching checks port
   and GPU conflicts against running/launching instances before starting. The
   existing JIT cache binding runs automatically after a successful launch.
+- The Instances card also has **Save preset**, **Load preset** and **Import
+  preset** buttons. Presets are user-owned full-configuration snapshots saved
+  outside the repository under
+  `${XDG_CONFIG_HOME:-~/.config}/vllm-2080ti/instance-presets` (or the
+  directory next to a custom `LAUNCHER_UI_STATE`; `LAUNCHER_INSTANCE_PRESET_DIR`
+  overrides it). They include model/draft paths, served name, endpoint
+  port/scope/CORS settings, GPU topology, route/profile values and global
+  chat/tool/reasoning/prefix-cache defaults. Loading a preset applies it to the
+  active instance configuration; if that instance is running the console asks
+  for confirmation and the service must be restarted to use the new settings.
+  Importing a JSON preset file stores it under its saved name and loads it
+  immediately. Saving/loading uses the same JSON format and files as
+  `launcher.sh --instance-preset` / `--save-instance-preset`.
 
 ## State, startup and safety
 
@@ -675,11 +706,16 @@ the details page for the active instance.
 - Console-only metadata (`launcher-instances.json`, `jit-caches.json`, and the
   per-instance state/log directories) lives under the same UI state / log
   directories as the console and is intentionally git-ignored.
+- Instance presets are stored separately from repository profiles and console
+  instance metadata; they are never shipped with the repository. The preset
+  store is shared with the non-interactive launcher through
+  `LAUNCHER_INSTANCE_PRESET_DIR` and defaults to the user config directory.
 
 ## Verification
 
 ```bash
 bash tests/standalone_tests/launcher_console.sh
+bash tests/standalone_tests/launcher_instance_presets.sh
 python3 tests/standalone_tests/test_launcher_console.py
 bash tests/standalone_tests/launcher_cli_monitor.sh
 python3 tests/standalone_tests/test_launcher_monitor.py
@@ -695,9 +731,11 @@ cancellation/error handling, foldable thought/code/HTML rendering, bilingual
 page snapshots, model/profile/settings/topology mouse and modal flows,
 model-family detection (NemoChonk, Muse/Qwen DFlash assistants),
 model-specific settings filtering/coloring, multi-instance creation/ports/
-switching/lifecycle, JIT cache bind/reuse/delete/clear, update.sh check JSON /
+switching/lifecycle, user instance-preset save/load/import and CLI round-trips,
+JIT cache bind/reuse/delete/clear, update.sh check JSON /
 release notes / UpdateManager streaming, startup auto-check and release-notes
-dialogs, single-focus nav/category/content keyboard navigation, the shared
+dialogs, runtime image detection and in-console build prompt/log/cancel flow,
+single-focus nav/category/content keyboard navigation, the shared
 directory and file browser for path/file settings, hierarchical Profiles view
 with Show all, cross-family profile switching that clears stale model-specific
 keys, scrollable launch logs with keyboard/wheel and draggable scrollbar

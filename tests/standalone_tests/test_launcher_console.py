@@ -673,6 +673,82 @@ class ConsoleDataTests(unittest.TestCase):
         self.assertEqual(parsed, values)
         self.assertEqual(data.shell_quote("a b"), "'a b'")
 
+    def test_instance_preset_store_roundtrip_and_portability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = data.PresetStore(root / "instance-presets")
+            info = store.save(
+                "Muse 2xT10 / 650K",
+                {
+                    "MODEL_DIR": "/models/Muse-Glimmer",
+                    "SERVED_NAME": "muse",
+                    "PORT": "8012",
+                    "SERVICE_SCOPE": "lan",
+                    "GPU_DEVICES": "0,1",
+                    "REASONING_MODE": "on",
+                    "LOG_DIR": "/repo/run-logs",
+                    "STATE_FILE": "/repo/run-logs/start-manager.state",
+                    "LAUNCHER_INSTANCE_PRESET_DIR": "/tmp/presets",
+                    "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH": "0",
+                },
+                explicit=["PORT"],
+            )
+            self.assertEqual(info.name, "Muse 2xT10 / 650K")
+            self.assertEqual(info.port, "8012")
+            self.assertTrue(info.path.is_file())
+            payload = json.loads(info.path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema"], data.presets.SCHEMA)
+            self.assertNotIn("LOG_DIR", payload["values"])
+            self.assertNotIn("STATE_FILE", payload["values"])
+            self.assertNotIn("LAUNCHER_INSTANCE_PRESET_DIR", payload["values"])
+            self.assertEqual(payload["values"]["MODEL_DIR"], "/models/Muse-Glimmer")
+            loaded = store.load("muse 2xt10 / 650k")
+            self.assertEqual(loaded["values"]["SERVICE_SCOPE"], "lan")
+            self.assertEqual(loaded["explicit"], ["PORT"])
+
+            exported = root / "backup" / "muse.json"
+            store.export(info.id, str(exported))
+            imported, existed = store.import_file(str(exported), name="Imported Muse")
+            self.assertFalse(existed)
+            self.assertEqual(imported.name, "Imported Muse")
+            self.assertEqual(imported.port, "8012")
+            with self.assertRaises(data.PresetError):
+                store.import_file(str(exported), name="imported muse", overwrite=False)
+            with self.assertRaises(data.PresetError):
+                store.load("missing")
+
+            # Legacy shell state files can be imported without executing them.
+            state = root / "start-manager.state"
+            state.write_text(
+                "launcher_state_version=2\n"
+                "MODEL_DIR='/models/Qwen with spaces'\n"
+                "PORT=8000\n"
+                "SERVICE_SCOPE=local\n"
+                "LOG_DIR=/repo/run-logs\n",
+                encoding="utf-8",
+            )
+            state_info, _ = store.import_file(str(state), name="From State")
+            self.assertEqual(state_info.model_dir, "/models/Qwen with spaces")
+
+            # Dangerous shell-control settings are rejected on import.
+            bad = root / "bad.json"
+            bad.write_text(
+                json.dumps(
+                    {
+                        "schema": data.presets.SCHEMA,
+                        "version": 1,
+                        "name": "bad",
+                        "values": {"MODEL_DIR": "/models/x", "LD_PRELOAD": "/tmp/evil.so"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(data.PresetError):
+                store.import_file(str(bad))
+
+            store.delete("Imported Muse")
+            self.assertFalse(store.exists("Imported Muse"))
+
     def test_model_detection_and_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -728,6 +804,304 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertFalse(gsum.has_config)
             self.assertEqual(gsum.gguf_files, ["model-Q4_K_M.gguf"])
 
+    def test_compressed_tensors_nvfp4_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = {
+                "ct-nvfp4-model": {
+                    "model_type": "qwen3_5",
+                    "architectures": ["Qwen3_5ForCausalLM"],
+                    "quantization_config": {
+                        "quant_method": "compressed-tensors",
+                        "format": "nvfp4-pack-quantized",
+                        "config_groups": {
+                            "group_0": {
+                                "format": "nvfp4-pack-quantized",
+                                "targets": ["FusedMoE"],
+                                "weights": {
+                                    "num_bits": 4,
+                                    "type": "float",
+                                    "strategy": "tensor_group",
+                                    "group_size": 16,
+                                    "symmetric": True,
+                                },
+                            }
+                        },
+                        "ignore": ["re:^(?!.*experts).*$", "lm_head"],
+                    },
+                },
+                "ct-pack-nested": {
+                    "model_type": "gemma4",
+                    "quantization_config": {
+                        "quant_method": "compressed-tensors",
+                        "config_groups": {
+                            "group_0": {
+                                "format": "pack-quantized",
+                                "targets": ["FusedMoE"],
+                            }
+                        },
+                    },
+                },
+            }
+            for name, config in models.items():
+                model = Path(tmp) / name
+                model.mkdir()
+                (model / "config.json").write_text(
+                    json.dumps(config), encoding="utf-8"
+                )
+                with self.subTest(model=name):
+                    self.assertEqual(
+                        data.detect_quantization(model), "compressed-tensors"
+                    )
+                    summary = data.read_model_summary(model)
+                    self.assertEqual(summary.quant, "compressed-tensors")
+
+    def test_quantization_detection_matrix_and_explicit_humming(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = {
+                "qwen38-pack": (
+                    {
+                        "model_type": "qwen3_8",
+                        "architectures": ["Qwen3_8ForCausalLM"],
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "pack-quantized",
+                        },
+                    },
+                    "compressed-tensors",
+                ),
+                "qwen4-wrapper": (
+                    {
+                        "model_type": "qwen4_moe",
+                        "text_config": {
+                            "quantization_config": {
+                                "quant_method": "modelopt",
+                                "quant_algo": "MIXED_PRECISION",
+                            }
+                        },
+                    },
+                    "modelopt_mixed",
+                ),
+                "muse-fp8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {"quant_method": "fp8"},
+                    },
+                    "fp8",
+                ),
+                "unknown-int": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "int-quantized",
+                        },
+                    },
+                    "",
+                ),
+                "ct-conflict-FP8": (
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "nvfp4-pack-quantized",
+                        },
+                    },
+                    "compressed-tensors",
+                ),
+                "modelopt-nvfp4": (
+                    {
+                        "model_type": "inkling2",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "NVFP4",
+                        },
+                    },
+                    "",
+                ),
+                "modelopt-w4a16-nvfp4": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "W4A16_NVFP4",
+                        },
+                    },
+                    "",
+                ),
+                "modelopt-mixed": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MIXED_PRECISION",
+                        },
+                    },
+                    "modelopt_mixed",
+                ),
+                "modelopt-fp8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "FP8",
+                        },
+                    },
+                    "modelopt",
+                ),
+                "modelopt-mxfp8-FP8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MXFP8",
+                        },
+                    },
+                    "",
+                ),
+                "ct-mxfp8-FP8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "mxfp8-quantized",
+                        },
+                    },
+                    "",
+                ),
+                "muse-ct-float": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "float-quantized",
+                        },
+                    },
+                    "",
+                ),
+            }
+            for name, (config, expected) in cases.items():
+                model = Path(tmp) / name
+                model.mkdir()
+                (model / "config.json").write_text(
+                    json.dumps(config), encoding="utf-8"
+                )
+                with self.subTest(model=name):
+                    self.assertEqual(
+                        data.detect_quantization(model), expected
+                    )
+
+            invalid = Path(tmp) / "fallback-invalid-FP8"
+            invalid.mkdir()
+            (invalid / "config.json").write_text("not json", encoding="utf-8")
+            self.assertEqual(data.detect_quantization(invalid), "fp8")
+
+            no_quant = Path(tmp) / "plain-FP8"
+            no_quant.mkdir()
+            (no_quant / "config.json").write_text(
+                json.dumps({"model_type": "qwen3_5"}), encoding="utf-8"
+            )
+            self.assertEqual(data.detect_quantization(no_quant), "fp8")
+
+            ct_model = Path(tmp) / "ct-nvfp4-model"
+            ct_model.mkdir()
+            (ct_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "nvfp4-pack-quantized",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            log_dir = Path(tmp) / "logs"
+            log_dir.mkdir()
+            pdir = Path(tmp) / "profiles"
+            pdir.mkdir()
+            config = data.LauncherConfig(
+                root=Path(tmp),
+                log_dir=log_dir,
+                state_file=log_dir / "state",
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(ct_model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
+            self.assertEqual(config.get("MODEL_FAMILY"), "qwen35")
+
+            # Non-explicit/profile-provided detection still follows the model.
+            config.explicit.discard("QUANTIZATION")
+            config.set_model(str(ct_model))
+            self.assertEqual(config.get("QUANTIZATION"), "compressed-tensors")
+
+    def test_model_switch_clears_stale_quantization_when_detection_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            pdir = root / "profiles"
+            pdir.mkdir()
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=log_dir / "state",
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            mxfp8_model = root / "modelopt-mxfp8-FP8"
+            mxfp8_model.mkdir()
+            (mxfp8_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MXFP8",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(data.detect_quantization(mxfp8_model), "")
+
+            # Explicit prior quantization is reset to auto-detect.
+            config.set("QUANTIZATION", "modelopt_mixed")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "")
+            args, _env = config.build_launch_command()
+            self.assertFalse(
+                [arg for arg in args if arg.startswith("QUANTIZATION=")], args
+            )
+
+            # Quantization detected from the previous model is also cleared.
+            previous_model = root / "previous-FP8"
+            previous_model.mkdir()
+            (previous_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {"quant_method": "fp8"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config.set_model(str(previous_model))
+            self.assertEqual(config.get("QUANTIZATION"), "fp8")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "")
+            saved = data.parse_shell_state((log_dir / "state").read_text())
+            self.assertEqual(saved.get("QUANTIZATION", ""), "")
+
+            # An explicit humming override is still preserved.
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
+
     def test_custom_all_reduce_mode_migrates_legacy_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -772,12 +1146,21 @@ class ConsoleDataTests(unittest.TestCase):
                 "GPU_UTIL=0.9\nMAX_NUM_SEQS=1\nMESSAGE_TYPE=text-only\nSPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\n",
                 encoding="utf-8",
             )
+            (pdir / "qwen4-35b-a3b" / "quality" / "fp8_w8a16" / "2x16G" / "tp2").mkdir(parents=True)
+            (pdir / "qwen4-35b-a3b" / "quality" / "fp8_w8a16" / "2x16G" / "tp2" / "quality.env").write_text(
+                "MODE=fast\nMODEL_FAMILY=qwen35\nQUANTIZATION=fp8\nKV_CACHE_DTYPE=float16\n"
+                "MAX_MODEL_LEN=131072\nGPU_UTIL=0.92\nMAX_NUM_SEQS=1\nMESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\n",
+                encoding="utf-8",
+            )
             profiles = data.scan_profiles(pdir)
-            self.assertEqual(len(profiles), 2)
+            self.assertEqual(len(profiles), 3)
             ranked = data.ranked_profiles(profiles, "qwen35", "fp8", 2)
-            self.assertEqual(ranked[0].relative, "2x2080Ti/qwen/a/match.env")
+            self.assertEqual(ranked[0].relative, "qwen4-35b-a3b/quality/fp8_w8a16/2x16G/tp2/quality.env")
+            self.assertEqual(ranked[1].relative, "2x2080Ti/qwen/a/match.env")
             self.assertGreater(ranked[0].score, ranked[1].score)
-            self.assertEqual(ranked[0].topology_hint, "2G")
+            self.assertEqual(ranked[0].topology_hint, "2x16G TP2")
+            self.assertEqual(ranked[1].topology_hint, "2G")
             # save_as_profile fills schema-required defaults for sparse configs
             ui_state = data.UiState(lang="en")
             config = data.LauncherConfig(
@@ -870,7 +1253,7 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(config.get("MODEL_FAMILY"), "qwen35")
             self.assertEqual(config.profile, "2x2080Ti/qwen/route.env")
             config.values.update({"GPU_DEVICES": "0,1", "DP_SIZE": "2", "TP_SIZE": "1", "PP_SIZE": "1", "PORT": "8080"})
-            config.set("DISABLE_LOG_STATS", "0")
+            config.set("LIVE_METRICS", "1")
             config.set("MAX_NUM_SEQS", "2")
             config.save_state()
             saved_state = data.parse_shell_state(state_file.read_text())
@@ -892,7 +1275,8 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertIn("2", args)
             self.assertIn("--set", args)
             self.assertIn("MAX_NUM_SEQS=2", args)
-            self.assertIn("DISABLE_LOG_STATS=0", args)
+            self.assertIn("LIVE_METRICS=1", args)
+            self.assertNotIn("DISABLE_LOG_STATS=0", args)
             config2.set("KV_DISK_CACHE_DIR", "/tmp/kv-cache")
             args_disk, _ = config2.build_launch_command()
             self.assertIn("KV_DISK_CACHE_DIR=/tmp/kv-cache", args_disk)
@@ -915,6 +1299,105 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertFalse(config3.supports_dp())
             args3, _ = config3.build_launch_command()
             self.assertNotIn("--dp-size", args3)
+
+    def test_runtime_policy_axes_and_legacy_mode_presets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "launcher.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (root / "model").mkdir()
+            write_model(root / "model", model_type="qwen3_5", quant="fp8")
+            pdir = root / "profiles"
+            pdir.mkdir()
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "state"
+            # Legacy saved MODE=normal with no explicit axes loads as a preset
+            # and does not resurrect MODE.
+            state_file.write_text("MODE=normal\nPORT=8000\n", encoding="utf-8")
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(data.legacy_mode_preset_values("normal")["GRAPH_POLICY"], "default")
+            self.assertEqual(data.legacy_mode_preset_values("stable")["SAFETY_DIAGNOSTICS"], "1")
+            self.assertEqual(data.legacy_mode_preset_values("bogus"), {})
+            self.assertEqual(config.legacy_mode, "normal")
+            self.assertEqual(config.get("GRAPH_POLICY"), "default")
+            self.assertEqual(config.get("QWEN4_SM75_TUNING"), "0")
+            self.assertEqual(config.get("QWEN4_HC_SP"), "0")
+            self.assertEqual(config.get("SAFETY_DIAGNOSTICS"), "0")
+            self.assertEqual(config.get("LIVE_METRICS"), "1")
+            self.assertNotIn("MODE", config.values)
+            args, _ = config.build_launch_command()
+            self.assertNotIn("--mode", args)
+            self.assertIn("GRAPH_POLICY=default", args)
+            self.assertIn("LIVE_METRICS=1", args)
+            self.assertNotIn("DISABLE_LOG_STATS=0", args)
+            # Explicit axes win over the legacy preset.
+            state_file.write_text("MODE=normal\nGRAPH_POLICY=piecewise\n", encoding="utf-8")
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(config.get("QWEN4_SM75_TUNING"), "0")
+            # Explicit axes survive a save/reload round trip.
+            config.set("SAFETY_DIAGNOSTICS", "1")
+            config.set("LIVE_METRICS", "0")
+            config.set("QWEN4_SM75_TUNING", "1")
+            config.set("QWEN4_HC_SP", "1")
+            config.save_state()
+            saved = data.parse_shell_state(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved.get("SAFETY_DIAGNOSTICS"), "1")
+            self.assertEqual(saved.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(saved.get("LIVE_METRICS"), "0")
+            self.assertEqual(saved.get("QWEN4_SM75_TUNING"), "1")
+            self.assertEqual(saved.get("QWEN4_HC_SP"), "1")
+            self.assertNotIn("MODE", saved)
+            self.assertNotIn("DISABLE_LOG_STATS", saved)
+            reloaded = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(reloaded.get("SAFETY_DIAGNOSTICS"), "1")
+            self.assertEqual(reloaded.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(reloaded.get("LIVE_METRICS"), "0")
+            self.assertFalse(reloaded.ui_state.live_metrics)
+            self.assertEqual(reloaded.get("QWEN4_SM75_TUNING"), "1")
+            self.assertEqual(reloaded.get("QWEN4_HC_SP"), "1")
+            # Legacy DISABLE_LOG_STATS=1 maps to LIVE_METRICS=0.
+            state_file.write_text("DISABLE_LOG_STATS=1\n", encoding="utf-8")
+            legacy = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(legacy.get("LIVE_METRICS"), "0")
+            self.assertNotIn("DISABLE_LOG_STATS", legacy.values)
+            # Saved profiles use explicit axes, never MODE/DISABLE_LOG_STATS.
+            legacy.set("MODEL_DIR", str(root / "model"))
+            legacy.set("MODEL_FAMILY", "qwen35")
+            saved_profile = data.read_env_profile(legacy.save_as_profile("axes-profile"))
+            self.assertIn("GRAPH_POLICY", saved_profile)
+            self.assertIn("LIVE_METRICS", saved_profile)
+            self.assertNotIn("MODE", saved_profile)
+            self.assertNotIn("DISABLE_LOG_STATS", saved_profile)
+            self.assertTrue(set(saved_profile) <= set(data.PROFILE_KEYS))
 
     def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1551,6 +2034,115 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertIn("update.sh was not found", missing_check["error"])
             self.assertFalse(missing.start_update())
 
+    def test_runtime_image_manager_resolve_build_and_cancel(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "PROJECT_RELEASE.env").write_text(
+                'FORK_RELEASE="0.3.8"\n'
+                'DOCKER_VLLM_VERSION="0.34.0"\n'
+                'NEMO_DOCKER_IMAGE="vllm-2080ti:${FORK_RELEASE}-nemo-vllm0.36.0rc1.dev217"\n',
+                encoding="utf-8",
+            )
+            build_script = root / "build.sh"
+            build_script.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo \"args=$*\"\n"
+                "echo \"default_image=${VLLM_DOCKER_IMAGE:-}\"\n"
+                "echo \"nemo_image=${VLLM_NEMO_DOCKER_IMAGE:-}\"\n"
+                "echo 'build complete'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_docker = root / "fake-docker.sh"
+            fake_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \"$3\" == missing:* ]]; then\n"
+                "  echo \"Error response from daemon: No such image: $3\" >&2\n"
+                "  exit 1\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_docker.chmod(0o755)
+            env = {
+                "VLLM_DOCKER_COMMAND": str(fake_docker),
+                "VLLM_DOCKER_IMAGE": "custom:default",
+                "PATH": os.environ.get("PATH", ""),
+            }
+            manager = data.RuntimeImageManager(root, env=env)
+            self.assertEqual(manager.image_name("qwen4_moe"), "custom:default")
+            self.assertEqual(
+                manager.image_name("nemochonk"),
+                "custom:default",
+            )
+            base_env = {"VLLM_DOCKER_COMMAND": str(fake_docker), "PATH": os.environ.get("PATH", "")}
+            self.assertEqual(
+                data.RuntimeImageManager(root, env=base_env).image_name("nemochonk"),
+                "vllm-2080ti:0.3.8-nemo-vllm0.36.0rc1.dev217",
+            )
+            env["VLLM_NEMO_DOCKER_IMAGE"] = "custom:nemo"
+            self.assertEqual(manager.image_name("nemochonk"), "custom:nemo")
+            self.assertEqual(manager.image_state("qwen4_moe"), "present")
+
+            missing_env = {
+                "VLLM_DOCKER_COMMAND": str(fake_docker),
+                "VLLM_DOCKER_IMAGE": "missing:tag",
+                "PATH": os.environ.get("PATH", ""),
+            }
+            missing = data.RuntimeImageManager(root, env=missing_env)
+            self.assertEqual(missing.image_state("qwen4_moe"), "missing")
+            self.assertEqual(missing.image_state("qwen4_moe"), "missing")
+
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            done = manager.snapshot()
+            self.assertTrue(done["done"])
+            self.assertEqual(done["rc"], 0)
+            self.assertTrue(any("args=" in line for line in done["lines"]))
+            self.assertTrue(any("default_image=custom:default" in line for line in done["lines"]))
+            self.assertFalse(any("--with-nemochonk" in line for line in done["lines"]))
+
+            self.assertTrue(manager.start_build("nemochonk"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            nemo_done = manager.snapshot()
+            self.assertEqual(nemo_done["rc"], 0)
+            self.assertTrue(any("--with-nemochonk" in line for line in nemo_done["lines"]))
+            self.assertTrue(any("nemo_image=custom:nemo" in line for line in nemo_done["lines"]))
+
+            build_script.write_text("echo 'boom' >&2\nexit 7\n", encoding="utf-8")
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            failed = manager.snapshot()
+            self.assertEqual(failed["rc"], 7)
+            self.assertIn("boom", failed["lines"][-1])
+
+            build_script.write_text(
+                "#!/usr/bin/env bash\necho 'building'\nsleep 30\necho 'never'\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and "building" not in manager.snapshot()["lines"]:
+                time.sleep(0.02)
+            manager.cancel_build()
+            deadline = time.time() + 8
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            cancelled = manager.snapshot()
+            self.assertFalse(cancelled["running"])
+            self.assertTrue(cancelled["cancelled"])
+            self.assertEqual(cancelled["rc"], 130)
+
+            build_script.unlink()
+            self.assertFalse(manager.start_build())
+            self.assertEqual(manager.image_state(), "unknown")
+
     def test_jit_cache_manager_bind_reuse_delete_clear(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -1870,6 +2462,28 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertLess(
                     report.index("Code"), report.index("Scientific computing")
                 )
+                zh_snapshot = runner.snapshot(lang="zh")
+                zh_rows = {row["key"]: row for row in zh_snapshot["rows"]}
+                self.assertEqual(zh_snapshot["lang"], "zh")
+                self.assertEqual(zh_rows["std_4k"]["label"], "4K/128 连续复读")
+                self.assertIn("三轮中位数", zh_rows["std_4k"]["note"])
+                self.assertIn("提前结束于 96/16384 tokens", zh_rows["real_code"]["note"])
+                self.assertTrue(
+                    any("4K/128 预热" in line for line in zh_snapshot["logs"])
+                )
+                zh_long = zh_snapshot["long"]
+                self.assertIn("满上下文输入 32512 tokens", zh_long[1]["note"])
+                zh_report = data.build_benchmark_report(zh_snapshot)
+                self.assertIn("总体性能测试报告", zh_report)
+                self.assertIn("4K/128 连续复读", zh_report)
+                self.assertIn("三轮中位数", zh_report)
+                # The original language snapshot remains independent.
+                en_again = runner.snapshot()
+                self.assertEqual(en_again["lang"], "en")
+                self.assertEqual(
+                    en_again["rows"][0]["label"], "4K/128 repeat"
+                )
+                self.assertIn("3-run median", en_again["rows"][0]["note"])
         finally:
             server.stop()
 
@@ -2554,19 +3168,23 @@ class ConsoleAppTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._env_patch = mock.patch.dict(os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": GPU_SPEC})
         cls._env_patch.start()
+        cls._image_patch = mock.patch.object(data.RuntimeImageManager, "image_state", return_value="present")
+        cls._image_patch.start()
 
     @classmethod
     def tearDownClass(cls) -> None:
+        cls._image_patch.stop()
         cls._env_patch.stop()
 
     def make_app(self, tmp: Path, **kwargs) -> lc.ConsoleApp:
+        root = kwargs.pop("root", ROOT)
         log_dir = tmp / "logs"
         log_dir.mkdir(exist_ok=True)
         profile_dir = tmp / "profiles"
         template_dir = profile_dir / "templates"
         template_dir.mkdir(parents=True, exist_ok=True)
         app = lc.ConsoleApp(
-            root=ROOT,
+            root=root,
             log_dir=log_dir,
             state_file=log_dir / "start-manager.state",
             profile_dir=profile_dir,
@@ -2580,6 +3198,45 @@ class ConsoleAppTests(unittest.TestCase):
         )
         app.controller.stop()
         return app
+
+    def test_console_legacy_mode_presets_and_live_metrics_toggle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="settings")
+            app.config.set("MODEL_FAMILY", "qwen4_moe")
+            app.switch_page("settings")
+            categories = app.settings_categories()
+            app.select_setting_category(categories.index("runtime"))
+            keys = [spec.key for spec in app.settings_fields()]
+            self.assertIn("SAFETY_DIAGNOSTICS", keys)
+            self.assertIn("GRAPH_POLICY", keys)
+            self.assertIn("QWEN4_SM75_TUNING", keys)
+            self.assertIn("QWEN4_HC_SP", keys)
+            self.assertNotIn("MODE", keys)
+            app.select_setting_category(categories.index("service"))
+            self.assertIn("LIVE_METRICS", [spec.key for spec in app.settings_fields()])
+            self.assertNotIn("DISABLE_LOG_STATS", [spec.key for spec in app.settings_fields()])
+            # Toggle live metrics through the home shortcut (v) updates LIVE_METRICS.
+            app.switch_page("home")
+            app.handle_text("v")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "0")
+            self.assertFalse(app.ui_state.live_metrics)
+            app.handle_text("v")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "1")
+            self.assertTrue(app.ui_state.live_metrics)
+
+    def test_home_policy_summary_uses_explicit_axes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home")
+            app.config.set("GRAPH_POLICY", "piecewise")
+            self.assertEqual(app.policy_summary_text(), "graph=piecewise live=on")
+            app.config.set("SAFETY_DIAGNOSTICS", "1")
+            self.assertEqual(app.policy_summary_text(), "safety-diagnostics")
+            self.assertEqual(lc.instance_mode_summary({"MODE": "fast"}), "fast")
+            self.assertEqual(
+                lc.instance_mode_summary({"GRAPH_POLICY": "piecewise", "LIVE_METRICS": "0"}),
+                "graph=piecewise live=off",
+            )
 
     def test_snapshot_pages_bilingual_and_mouse_language_help(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2636,6 +3293,95 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertEqual(app.home_focus, len(app.home_action_ids()) - 1)
                 app.handle_key(ui.KeyEvent("right"))
                 self.assertEqual(app.home_focus, 0)
+
+    def test_instance_preset_save_apply_import_and_missing_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            model_dir = tmp_path / "Muse-Glimmer-1.5-30B"
+            write_model(model_dir, model_type="qwen3_5", quant="fp8")
+            logs = tmp_path / "logs"
+            logs.mkdir()
+            state_file = logs / "start-manager.state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model_dir}\n"
+                "SERVED_NAME=muse-650k\n"
+                "MODE=fast\n"
+                "PORT=8012\n"
+                "SERVICE_SCOPE=lan\n"
+                "GPU_DEVICES=0,1\n"
+                "DP_SIZE=1\n"
+                "TP_SIZE=2\n"
+                "PP_SIZE=1\n"
+                "REASONING_MODE=on\n"
+                "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=0\n",
+                encoding="utf-8",
+            )
+            preset_root = tmp_path / "instance-presets"
+            with mock.patch.dict(os.environ, {"LAUNCHER_INSTANCE_PRESET_DIR": str(preset_root)}):
+                app = self.make_app(tmp_path, page="instances")
+                self.assertTrue(str(app.preset_store.root).startswith(str(preset_root)))
+                app.open_save_preset_modal()
+                self.assertEqual(app.modal["kind"], "input")
+                app.modal["buffer"].set_text("Console Muse")
+                app.modal_confirm()
+                self.assertTrue(any(info.name == "Console Muse" for info in app.preset_store.list()))
+                payload = app.preset_store.load("Console Muse")
+                self.assertEqual(payload["values"]["MODEL_DIR"], str(model_dir))
+                self.assertEqual(payload["values"]["PORT"], "8012")
+                self.assertEqual(payload["values"]["SERVICE_SCOPE"], "lan")
+                self.assertEqual(payload["values"]["REASONING_MODE"], "on")
+
+                app.config.set("PORT", "9999")
+                app.config.set("SERVED_NAME", "changed")
+                app.config.save_state()
+                app.apply_instance_preset("Console Muse")
+                self.assertEqual(app.config.get("PORT"), "8012")
+                self.assertEqual(app.config.get("SERVED_NAME"), "muse-650k")
+                self.assertEqual(app.config.get("SERVICE_SCOPE"), "lan")
+                self.assertEqual(app.config.get("REASONING_MODE"), "on")
+
+                # Importing through the console loads the imported preset.
+                source = tmp_path / "imported.json"
+                app.preset_store.export("Console Muse", str(source))
+                data_obj = json.loads(source.read_text(encoding="utf-8"))
+                data_obj["name"] = "Imported Muse"
+                data_obj["values"]["PORT"] = "8123"
+                source.write_text(json.dumps(data_obj), encoding="utf-8")
+                app.open_import_preset_modal()
+                self.assertEqual(app.modal["kind"], "input")
+                app.modal["buffer"].set_text(str(source))
+                app.modal_confirm()
+                self.assertEqual(app.config.get("PORT"), "8123")
+                self.assertEqual(app.config.get("SERVED_NAME"), "muse-650k")
+                self.assertTrue(any(info.name == "Imported Muse" for info in app.preset_store.list()))
+
+                # A preset whose route profile is not installed must still load
+                # with its self-contained saved values.
+                app.preset_store.save(
+                    "Missing Profile",
+                    {
+                        "MODEL_DIR": str(model_dir),
+                        "SERVED_NAME": "missing-profile-model",
+                        "PROFILE": "does/not/exist.env",
+                        "PORT": "8124",
+                        "SERVICE_SCOPE": "local",
+                    },
+                )
+                app.apply_instance_preset("Missing Profile")
+                self.assertEqual(app.config.get("PORT"), "8124")
+                self.assertEqual(app.config.get("SERVED_NAME"), "missing-profile-model")
+                self.assertEqual(app.config.profile, "")
+                self.assertEqual(app.config.profile_file, "")
+
+                # A running instance asks before replacing its configuration.
+                with mock.patch.object(app.instances, "is_running", return_value=True):
+                    app.apply_instance_preset("Console Muse")
+                self.assertEqual(app.modal["kind"], "confirm")
+                self.assertIn("Console Muse", app.modal["body"])
+                app.modal_confirm()
+                self.assertEqual(app.config.get("PORT"), "8012")
+                app.close()
 
     def test_quit_requires_confirmation_and_service_shortcuts_are_removed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3006,22 +3752,24 @@ class ConsoleAppTests(unittest.TestCase):
             app.switch_page("settings")
             app.select_setting_category(app.settings_categories().index("runtime"))
             cv = app.build_canvas(112, 32)
-            field_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
-            app.handle_mouse(ui.MouseEvent("press", field_hit.x + 1, field_hit.y, 0))
+            graph_index = [f.key for f in app.settings_fields()].index("GRAPH_POLICY")
+            graph_hit = next(h for h in cv.hits if h.action == ("settings_field", graph_index))
+            app.handle_mouse(ui.MouseEvent("press", graph_hit.x + 1, graph_hit.y, 0))
             self.assertEqual(app.modal["kind"], "choice")
             values = [item[0] for item in app.modal["items"]]
             self.assertIn("__custom__", values)
-            app.handle_action(("modal_choice", values.index("normal")))
-            self.assertEqual(app.config.get("MODE"), "normal")
+            app.handle_action(("modal_choice", values.index("piecewise")))
+            self.assertEqual(app.config.get("GRAPH_POLICY"), "piecewise")
             self.assertNotIn("appearance", app.settings_categories())
             app.select_setting_category(app.settings_categories().index("service"))
             fields = app.settings_fields()
-            live_index = [f.key for f in fields].index("DISABLE_LOG_STATS")
+            live_index = [f.key for f in fields].index("LIVE_METRICS")
             app.activate_setting(live_index)
             self.assertFalse(app.ui_state.live_metrics)
-            self.assertEqual(app.config.get("DISABLE_LOG_STATS"), "1")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "0")
             app.activate_setting(live_index)
             self.assertTrue(app.ui_state.live_metrics)
+            self.assertEqual(app.config.get("LIVE_METRICS"), "1")
             app.switch_page("system")
             app.select_system_category(app.system_categories().index("appearance"))
             fields = app.system_fields()
@@ -3083,6 +3831,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertNotIn("PORT", runtime_keys)
             self.assertNotIn("SERVICE_SCOPE", runtime_keys)
             self.assertNotIn("MAX_MODEL_LEN", runtime_keys)
+            self.assertTrue({"SAFETY_DIAGNOSTICS", "GRAPH_POLICY"} <= runtime_keys)
             app.select_setting_category(categories.index("steering"))
             steering_keys = {spec.key for spec in app.settings_fields()}
             self.assertEqual(
@@ -3874,11 +4623,15 @@ class ConsoleAppTests(unittest.TestCase):
                 slot.ttft = None
                 slot.chunks = 0
                 slot.decode_rate = 0.0
+                slot.prefill_rate = None
+                view.prefill = 420.0
                 app.refresh_views_snapshot()
                 live = app.active_route().live_requests
                 self.assertEqual(live[0]["finish"], "prefill")
+                self.assertAlmostEqual(live[0]["prefill_tok_s"], 420.0)
                 text = "\n".join(app.snapshot_lines(160, 40, "none"))
                 self.assertIn("Prefill", text)
+                view.prefill = 0.0
 
                 # Requests not sent by console chat are inferred from the
                 # running gauge and updated throughput, then disappear when
@@ -4130,6 +4883,113 @@ class ConsoleAppTests(unittest.TestCase):
             app3.close()
             app.close()
             app2.close()
+
+    def test_missing_runtime_image_prompts_and_builds_inside_console(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            (root / "VERSION").write_text("9.9.9\n", encoding="utf-8")
+            (root / "PROJECT_RELEASE.env").write_text(
+                'FORK_RELEASE="9.9.9"\nDOCKER_VLLM_VERSION="1.2.3"\n',
+                encoding="utf-8",
+            )
+            marker = tmp_path / "image-built"
+            build_script = root / "build.sh"
+            build_script.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo \"args=$*\"\n"
+                "echo \"image=${VLLM_DOCKER_IMAGE:-}\"\n"
+                "echo 'build complete'\n"
+                f"touch '{marker}'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            build_script.chmod(0o755)
+            log_dir = tmp_path / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            profile_dir = tmp_path / "profiles"
+            (profile_dir / "templates").mkdir(parents=True)
+            model = tmp_path / "model"
+            write_model(model, model_type="qwen3_5")
+            state_file.write_text(
+                f"MODEL_DIR={model}\nMODE=fast\nPORT=8000\nMAX_NUM_SEQS=2\n",
+                encoding="utf-8",
+            )
+            app = lc.ConsoleApp(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=profile_dir,
+                template_dir=profile_dir / "templates",
+                ui_state_path=tmp_path / "ui.json",
+                lang="en",
+                snapshot=True,
+                page="home",
+            )
+            app.controller.stop()
+            app.snapshot = False
+            app.config.save_state()
+
+            def image_state(*_args, **_kwargs):
+                return "present" if marker.exists() else "missing"
+
+            app.image_manager.image_state = mock.Mock(side_effect=image_state)
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                app.tick(0.02)
+                if app.modal and app.modal.get("kind") == "confirm":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertIn("Build runtime image", app.modal["title"])
+            self.assertIn("vllm-2080ti:9.9.9-vllm1.2.3", app.modal["body"])
+
+            app.handle_key(ui.KeyEvent("esc"))
+            home_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Build image", home_text)
+            self.assertIn("Runtime image", home_text)
+            self.assertIn("missing", home_text)
+            self.assertNotIn("Start service", home_text)
+            self.assertIn("build", app.home_action_ids())
+
+            app._launch_background = mock.Mock()
+            app.start_launch()
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertIn("Build runtime image", app.modal["title"])
+            app._launch_background.assert_not_called()
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["kind"], "build")
+            app.snapshot = True
+            for _ in range(300):
+                app.tick(0.02)
+                snapshot = app.build_snapshot()
+                if not snapshot["running"] and snapshot["done"]:
+                    break
+                time.sleep(0.01)
+            snapshot = app.build_snapshot()
+            self.assertFalse(snapshot["running"])
+            self.assertTrue(snapshot["done"])
+            self.assertEqual(snapshot["rc"], 0)
+            self.assertTrue(any("args=" in line for line in snapshot["lines"]))
+            self.assertTrue(any("image=vllm-2080ti:9.9.9-vllm1.2.3" in line for line in snapshot["lines"]))
+            self.assertTrue(any("build complete" in line for line in snapshot["lines"]))
+            self.assertTrue(marker.exists())
+            self.assertEqual(app.cached_runtime_image_state(), "present")
+            self.assertTrue(any("built successfully" in item["text"] for item in app.toasts))
+            build_modal = "\n".join(app.snapshot_lines(112, 32, "none"))
+            self.assertIn("Build finished", build_modal)
+            self.assertIn("Start service", build_modal)
+            app.start_launch = mock.Mock()
+            app.handle_action(("modal_build_start",))
+            self.assertIsNone(app.modal)
+            app.start_launch.assert_called_once()
+            app.modal = None
+            final_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Start service", final_text)
+            self.assertNotIn("Build image", final_text)
+            app.close()
 
     def test_fake_launch_cancel_stops_process_and_cleans_new_pid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -5641,8 +6501,11 @@ class ConsoleAppTests(unittest.TestCase):
             app.select_setting_category(app.settings_categories().index("service"))
             service_keys = [spec.key for spec in app.settings_fields()]
             self.assertNotIn("PROFILE_DIR", service_keys)
+            # Console exposes explicit runtime policy axes and hides the
+            # removed VLLM_AGGRESSIVE_ALLOWLIST from Settings and advanced.
             self.assertNotIn("TEMPLATE_DIR", service_keys)
-            self.assertIn("DISABLE_LOG_STATS", service_keys)
+            self.assertIn("LIVE_METRICS", service_keys)
+            self.assertNotIn("DISABLE_LOG_STATS", service_keys)
             self.assertNotIn("START_TIMEOUT", service_keys)
             self.assertNotIn("SKIP_STARTUP_SMOKE", service_keys)
             self.assertNotIn("CUDA_DEVICE_ORDER", service_keys)
@@ -5909,6 +6772,7 @@ class ConsoleAppTests(unittest.TestCase):
                         "COLORTERM": "truecolor",
                         "LAUNCHER_CONSOLE_GPU_SPEC": GPU_SPEC,
                         "LAUNCHER_UI_STATE": str(tmp_path / "ui.json"),
+                        "VLLM_DOCKER_COMMAND": str(tmp_path / "no-such-docker"),
                     }
                 )
                 args = [
@@ -6191,7 +7055,14 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("长文稳定性柱状图", zh_chart_text)
                 self.assertIn("prefill 峰值", zh_chart_text)
                 self.assertIn("decode 峰值", zh_chart_text)
+                self.assertIn("4K/128 连续复读", zh_chart_text)
+                self.assertIn("生成文本报告", zh_chart_text)
+                self.assertNotIn("4K/128 repeat", zh_chart_text)
                 app.lang = "en"
+                en_chart_again = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("4K/128 repeat", en_chart_again)
+                self.assertIn("Save text report", en_chart_again)
+                self.assertNotIn("4K/128 连续复读", en_chart_again)
                 self.assertLess(
                     chart_text.index("Code"),
                     chart_text.index("Scientific computing"),
@@ -6480,7 +7351,8 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],
                 [
-                    "MODE",
+                    "SAFETY_DIAGNOSTICS",
+                    "GRAPH_POLICY",
                     "OPTIMIZATION_LEVEL",
                     "ATTENTION_BACKEND",
                     "QUANTIZATION",
@@ -6493,7 +7365,11 @@ class ConsoleAppTests(unittest.TestCase):
             app.config.values["MODEL_FAMILY"] = "qwen4_moe"
             app.select_setting_category(categories.index("runtime"))
             runtime_keys = [spec.key for spec in app.settings_fields()]
-            self.assertEqual(runtime_keys[0], "VLLM_SM75_PREFER_HUMMING")
+            self.assertIn("QWEN4_SM75_TUNING", runtime_keys)
+            self.assertIn("QWEN4_HC_SP", runtime_keys)
+            self.assertEqual(runtime_keys[0], "QWEN4_SM75_TUNING")
+            self.assertEqual(runtime_keys[1], "QWEN4_HC_SP")
+            self.assertEqual(runtime_keys[2], "VLLM_SM75_PREFER_HUMMING")
             self.assertNotIn("DEEPSEEK_MARLIN", runtime_keys)
             self.assertNotIn("MAMBA_CACHE_MODE", runtime_keys)
             spec = data.FIELD_BY_KEY["VLLM_SM75_PREFER_HUMMING"]
@@ -6509,6 +7385,8 @@ class ConsoleAppTests(unittest.TestCase):
             runtime_keys = [spec.key for spec in app.settings_fields()]
             self.assertEqual(runtime_keys[0], "DEEPSEEK_MARLIN")
             self.assertNotIn("VLLM_SM75_PREFER_HUMMING", runtime_keys)
+            self.assertNotIn("QWEN4_SM75_TUNING", runtime_keys)
+            self.assertNotIn("QWEN4_HC_SP", runtime_keys)
             app.apply_config_value("DEEPSEEK_MARLIN", "0")
             args, _env = app.config.build_launch_command()
             self.assertIn("DEEPSEEK_MARLIN=0", args)
@@ -6547,7 +7425,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],
                 [
-                    "DISABLE_LOG_STATS",
+                    "LIVE_METRICS",
                     "ENFORCE_EAGER",
                     "NO_ASYNC_SCHEDULING",
                     "VLLM_ALLOW_LONG_MAX_MODEL_LEN",

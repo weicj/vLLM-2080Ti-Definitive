@@ -11,7 +11,9 @@
 ```text
 profiles/muse15-30b/
 ├── int4_w4a8/
-│   └── 2x16G/
+│   ├── 2x16G/
+│   │   └── tp2/
+│   └── 2x22G/
 │       └── tp2/
 ├── nvfp4_w4a16/
 │   ├── 2x16G/
@@ -48,6 +50,18 @@ W4A8 语言投影配合按 token 动态量化的 INT8 激活，全局层使用 I
 开启前缀缓存并启用可选的 SWA 下一轮保留（全局 launcher 设置 `--prefix-cache-retention-interval 17920 --prefix-cache-next-turn-retention 1`）时，1x1M 路线在 2xT10 贪心多轮实测中第 2 轮复用 7,094 个提示中的 7,040 个 token，第 3 轮复用 7,137–7,138 个中的 7,104 个，未缓存第 2 轮 token 从 246 降至 54；见[启动指南](../../docs/non-interactive-launch.zh-CN.md#swa-下一轮前缀保留)。该选项默认关闭。
 
 DFlash 路线还支持可选的 `VLLM_DFLASH_PREP_SEQ_LENS` 开关（默认 `0` 关闭；`1` 复用精确预取的 `seq_lens`，`2` 每次复用都校验）。在 2 × T10 INT4 路线的固定 token A/B 中，模式 1 在 12 个一致性用例里与 baseline token ID 完全一致，4K/128 与 32K/512 decode 分别提升 20.5% 和 25.1%，prefill 无回退；可通过 `--set VLLM_DFLASH_PREP_SEQ_LENS=1` 启用。测试方法、缓存 prompt 行为及被拒绝的 3D attention 变体见 [DFlash 精确 seq_lens 预取](../../docs/muse-glimmer-benchmarks.zh-CN.md#dflash-prep-seq-lens)。
+
+在 2 × T10 上对 DFlash2 `n=15` 与已交付 `n=7` 的 Launcher 真实任务、GSM8K 和 HumanEval 补充对比见 [Muse-Glimmer DFlash2 投机宽度](../../docs/muse-glimmer-dflash2-width.zh-CN.md)；发布的默认值仍为 `n=7`。
+
+### 2x22G
+
+在 2x2080Ti 22 GiB 上测试（3 × 1M 档报告）。
+
+| Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,105,272 | 3,599.73 / 258.30 | 3,121.66 / 261.99 | 516.57 |
+
+2 × 2080 Ti 22 GiB 三路档使用 `MAX_BATCHED_TOKENS=2048` 与 `GPU_UTIL=0.92`；报告的启动 KV 池为 3,105,272 token（3.11× 1,000,000），可通过 3 × 1,000,000 并发准入检查。参考数据在开启前缀缓存且 benchmark 使用唯一前缀的条件下测得：4K/128 与 32K/512 为单路 prefill / decode tok/s，最后一列为 3 路 128/8096 共享解码区间合计 decode tok/s。图像冒烟通过。该配置依据这份 2 × 2080 Ti 22 GiB 报告加入；报告未包含满上下文 3 × 1M 压力检查。
 
 ## nvfp4_w4a16
 
@@ -218,3 +232,15 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
   --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
   --prefill-schedule-interval 1
 ```
+
+## quality
+
+`quality/` 目录保存质量优先的路由，不是最大上下文路由；当匹配时，Launcher Console 的自动匹配会优先选用 quality 路由作为质量优先默认，常规路由仍可选择以获得最大上下文与吞吐。
+
+### 2x16G
+
+| Profile | 目标 KV | 草稿 KV | 投机解码 | 并发 × 每请求上下文 |
+| --- | --- | --- | --- | ---: |
+| [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 |
+
+INT4 权重、FP8 目标 KV、FP16 草稿 KV。INT4 KV 与 hybrid KV 路由不纳入 quality 目录。

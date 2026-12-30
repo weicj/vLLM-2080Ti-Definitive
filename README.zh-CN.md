@@ -65,6 +65,7 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 | 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,401 / 180 | 2,484 / 179 | — |
 | 2 × T10 | TP2 | INT4 group32 | **2 × 650K** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
 | 2 × T10 | TP2 | FP8 | **2 × 262K** | 2 | 2,297 / 198 | 2,418 / 199 | 349 |
+| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | 3,600 / 258 | 3,122 / 262 | 517 |
 
 #### NVFP4
 
@@ -103,6 +104,8 @@ profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留�
 · **投机解码** · 所有行使用 DFlash2 (n=7)，草稿 KV 为 FP16。真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景。4K/128 取三次顺序测试的中位数，32K/512 为单次测试，两者均为单路。测试关闭前缀缓存。最后一列为按 Profile 并发数发送 128 输入 / 8,096 输出请求时的 N 路并发解码。
+
+2 × 2080Ti 22G 3 × 1M 行由外部测试报告：2,048-token batch、`GPU_UTIL=0.92`、前缀缓存开启且 benchmark 使用唯一前缀（启动 KV 3,105,272 tokens）。
 
 详细测试模型卡以及各 Profile 具体情况，请查看 [Profile 与测试方法](profiles/muse15-30b/README.zh-CN.md)。
 
@@ -358,8 +361,7 @@ GPU/布局选择、实时监控、多并发对话、性能测试、更新/JIT �
 
 ![Launcher 控制台监控工作区四路并发预览](docs/assets/launcher-console-monitor.zh-CN.png)
 
-命令行监控运行 `./launcher.sh --monitor`；启动服务时使用 `DISABLE_LOG_STATS=0`
-暴露实时指标。[CLI 监控台指南](docs/launcher-monitor.zh-CN.md)
+命令行监控运行 `./launcher.sh --monitor`；Launcher 默认开启实时指标（`LIVE_METRICS=1`）。[CLI 监控台指南](docs/launcher-monitor.zh-CN.md)
 
 非交互启动双卡 Muse NVFP4：
 
@@ -367,7 +369,7 @@ GPU/布局选择、实时监控、多并发对话、性能测试、更新/JIT �
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
 PROFILE=muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
-GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
+GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 GRAPH_POLICY=auto \
 NON_INTERACTIVE=1 ./launcher.sh
 ```
 
@@ -383,9 +385,7 @@ NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时重�
 目录结构和路线字段见 [Profile 指南](profiles/README.zh-CN.md)。多权重 Qwen 和
 Muse 模型使用 `profiles/<硬件>/<模型>/<权重>/`。
 
-模式：`normal`（稳定日常）、`fast`（默认，已调优）、`aggressive`（最快，质量风险
-更高）、`safe`（保守回退）。Profile 只选择路线参数；GPU、端口、模型路径、
-chat template 和 reasoning 默认值由 launcher 管理。
+运行策略使用显式轴：`SAFETY_DIAGNOSTICS`（默认关闭）、`GRAPH_POLICY`（默认 `auto`）、`LIVE_METRICS`（默认开启），以及 Qwen4 专用的 `QWEN4_SM75_TUNING`、`QWEN4_HC_SP`（TP2×PP2 上开启 HC-SP 是显式实验项并给出警告）。旧 `MODE`（`normal`、`fast`、`aggressive`、`safe`）是已弃用的兼容预设，显式字段优先；`--mode` 仍作为兼容预设可用。`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。Profile 只选择路线参数；GPU、端口、模型路径、chat template 和 reasoning 默认值由 launcher 管理。
 
 ## ❓ Q&A
 

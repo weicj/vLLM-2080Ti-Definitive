@@ -11,7 +11,7 @@
 1. 选择主模型权重和可选的 DFlash 草稿权重。
 2. 应用 Profile，选择 chat template，编辑运行参数。
 3. 选择 GPU，先选择 DP 大小（默认 1），再为每个 DP 副本选择 TP/PP 拓扑。Launcher 会检查 P2P，并显示 rank 布局。所选 GPU 数必须等于 `DP × TP × PP`：四卡在 DP1 下可选 TP1×PP4、TP2×PP2 或 TP4×PP1；选择 DP2 后只能选 TP1×PP2 或 TP2×PP1；DP4 使用 TP1×PP1。
-4. 选择启动模式。已验证 Profile 默认使用 `fast`，另外提供 `normal`、`safe` 和 `aggressive`。
+4. 打开运行策略菜单。跨模型运行策略使用显式轴：`SAFETY_DIAGNOSTICS`、`GRAPH_POLICY` 与 `LIVE_METRICS`（默认开启）。Qwen4 专用的 `QWEN4_SM75_TUNING` 和 `QWEN4_HC_SP` 只出现在 Qwen4 运行子菜单；TP2×PP2 上开启 HC-SP 属于显式实验项并会给出警告。旧 `MODE`（`fast`、`normal`、`safe`、`aggressive`）仍可作为兼容预设映射到显式字段，显式字段优先；`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。
 5. 设置 API 端口。
 6. 选择 `local only` 或 `local + LAN`。LAN 模式默认启用浏览器 CORS 和 Private Network Access 预检。
 7. 查看帮助。
@@ -41,7 +41,7 @@ NemoChonk 使用 `./build.sh --with-nemochonk` 构建的 nightly 镜像。其它
 ./launcher.sh \
   --model-dir /path/to/model \
   --profile qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env \
-  --gpu-devices 0,1 --tp-size 2 --pp-size 1 --mode fast
+  --gpu-devices 0,1 --tp-size 2 --pp-size 1 --graph-policy default
 ```
 
 [非交互启动说明](non-interactive-launch.zh-CN.md) 介绍自动化、局域网访问、磁盘 KV 和实验性的主存配置。
@@ -58,6 +58,7 @@ NemoChonk 使用 `./build.sh --with-nemochonk` 构建的 nightly 镜像。其它
 ./launcher.sh --console --lang zh --page chat
 ```
 
-服务以 `DISABLE_LOG_STATS=0` 启动时，监控台会读取 `/metrics`。Launcher 的
-`fast`、`normal` 和 `aggressive` 模式默认设置 `DISABLE_LOG_STATS=1` 以保持已验证
-运行路线不变；这种情况下监控台会在界面中给出提示。
+Launcher 默认开启实时指标（`LIVE_METRICS=1`，暴露 `/metrics`）；设置
+`LIVE_METRICS=0`（或已弃用的 `DISABLE_LOG_STATS=1`）会传入 `--disable-log-stats`。
+开启时监控台读取 `/metrics`，统计关闭时会给出提示。`--mode` 仍作为已弃用的兼容预设，
+旧 `MODE` 值会映射到显式字段，显式字段优先。

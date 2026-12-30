@@ -95,6 +95,13 @@ Profile、拓扑、运行参数）。
   服务，并可直接切到对话页。
 - 启动要求有效的目标模型目录以及 GPU/DP/TP/PP 拓扑；缺失时会弹出提示并提供前往
   对应页面的快捷按钮。
+- **运行时镜像构建**：仓库存在 `build.sh` 时，控制台会在后台检查当前 Docker
+  运行时镜像（`VLLM_DOCKER_IMAGE`，NemoChonk 家族使用对应镜像）。首页“就绪检查”
+  显示镜像是否已就绪。首次交互打开且镜像缺失时会弹出 **构建镜像** / **稍后**
+  确认框（不会未经确认自动构建）。在镜像构建完成前，首页用 **构建镜像** 替代
+  **启动服务**；此时按启动也会打开同一确认框。构建在后台线程运行
+  `./build.sh`（NemoChonk 为 `./build.sh --with-nemochonk`）并显示可滚动日志弹窗：
+  `X` 取消构建，`Esc` 收起弹窗，构建成功后弹窗提供 **启动服务** 按钮。
 - **实时指标**（`DISABLE_LOG_STATS=0`）：控制台默认开启，便于监控与对话统计速度。
   如需保持已验证的性能路线不变（`DISABLE_LOG_STATS=1`），可在首页或
   “设置 → 服务”中关闭。
@@ -245,6 +252,8 @@ Profile、拓扑、运行参数）。
 可用 `[`/`]` 或“思考” `-`/`+` 按钮循环允许的模式。请先在首页启动服务；没有可用服务时
 页面会给出启动提示。测试在后台线程运行，切换页面不会中断，进度与结果卡片会实时显示
 步骤和日志。
+进度日志、测试项名称、备注、结果弹窗与保存的报告都按当前界面语言实时渲染，因此测试
+运行中或结果弹窗打开时切换语言，性能测试数据会立即同步切换。
 
 1. **标准单会话连续复读**（`/v1/completions`，使用唯一前缀复读 `1 2 3 4`）：
    4K/128 预热后测三轮取中位数；32K/512 预热后测一轮，与仓库 Profile 测速口径一致；
@@ -381,6 +390,10 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
   最近 60 秒；历史卡片副标题仍表示最近 60 秒窗口，llm-visuals 风格的阶梯块填充）。采样会重采样/拉伸到
   卡片完整内部宽度，终端缩放时波形随宽度适配，而不是固定在右侧留下大片空白；
   窄布局空间不足时回退为单行 sparkline。
+  实时 prefill 速度优先来自每个引擎步进按调度预填充 token 数递增的
+  `vllm:prefill_computed_tokens`（不含缓存 prompt 与 decode token，重算 token 会
+  再次计入），长 prompt 在产生首个 token 前也会显示；旧运行时回退到
+  `vllm:prompt_tokens`。
 - **槽位与缓存**：直接展开每个槽位（`S1`、`S2`…）：上下文 token 数与进度条
   （`上下文 / MAX_MODEL_LEN`）、带前缀的 prefill/decode 速度、该槽位占引擎 KV 缓存池的
   比例，以及对话 usage 上报的前缀复用比例（服务未提供逐槽位 cached token 时显示 `—`）。
@@ -462,6 +475,7 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
   `F3`/`F4` 切换实例。
 - 新建时自动克隆当前模型/Profile/设置；启动前会检查与运行中/启动中实例的端口和 GPU
   冲突；启动成功后自动绑定 JIT 缓存。
+- 实例卡片还提供 **保存预设 / 载入预设 / 导入预设** 按钮。预设是用户自有的完整配置快照，默认保存在仓库之外的 `${XDG_CONFIG_HOME:-~/.config}/vllm-2080ti/instance-presets`（自定义 `LAUNCHER_UI_STATE` 时位于其同目录的 `instance-presets`；可用 `LAUNCHER_INSTANCE_PRESET_DIR` 覆盖）。快照包含模型与草稿路径、对外模型名、端口/范围/CORS 端点、GPU 拓扑、路线/Profile 字段，以及全局对话/工具/思考/前缀缓存默认设置。载入预设会应用到当前实例配置；如果实例正在运行，控制台会先确认，重启服务后才会使用新设置。导入 JSON 预设文件会按文件中的名称保存并立即载入。保存/载入与 `launcher.sh --instance-preset` / `--save-instance-preset` 使用同一套 JSON 格式和文件。
 
 ## 状态、启动与安全
 
@@ -482,11 +496,14 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
   添加任何生成文件。
 - 控制台专用元数据（`launcher-instances.json`、`jit-caches.json` 与实例状态/日志
   目录）位于 UI 状态/日志目录下，不纳入 git。
+- 实例预设独立于仓库 Profile 和控制台实例元数据保存，不随仓库发布。预设目录通过
+  `LAUNCHER_INSTANCE_PRESET_DIR` 与非交互 launcher 共享，默认位于用户配置目录。
 
 ## 验证
 
 ```bash
 bash tests/standalone_tests/launcher_console.sh
+bash tests/standalone_tests/launcher_instance_presets.sh
 python3 tests/standalone_tests/test_launcher_console.py
 bash tests/standalone_tests/launcher_cli_monitor.sh
 python3 tests/standalone_tests/test_launcher_monitor.py
@@ -499,7 +516,7 @@ bash tools/validate_profiles.sh
 拓扑辅助函数、对话 SSE 解析与取消/错误处理、
 思考链/代码/HTML 折叠渲染、中英文页面快照、模型/Profile/设置/拓扑的鼠标与弹窗流程、
 模型底座识别（NemoChonk、Muse/Qwen DFlash 草稿）、模型专属设置过滤与着色、多实例创建/
-端口/切换/生命周期、JIT 缓存绑定/复用/删除/清空、
+端口/切换/生命周期、用户实例预设保存/载入/导入与 CLI 往返、JIT 缓存绑定/复用/删除/清空、
 update.sh 检查 JSON/Release 说明与 UpdateManager 流式日志、启动自动检查与更新说明弹窗、
 单焦点键盘层级导航、路径/文件设置共用的目录与文件浏览器、Profiles 目录层级与
 “显示全部”切换、切换模型家族时清理残留模型专属参数、启动日志键盘/滚轮滚动与拖动滚动条、
@@ -507,7 +524,7 @@ update.sh 检查 JSON/Release 说明与 UpdateManager 流式日志、启动自�
 系统 → 帮助与关于页及滚动、全部测试组基准引擎/报告测试（可选温度、按模型思考档位、正文/
 思考链分开统计、MAX_NUM_SEQS=1 跳过并发、并发每路平均图表、长文上下文上限/满上下文档位、
 测试集勾选与警告、下方从左到右的 prefill/decode 柱状图）与性能测试工作区结果弹窗、
-前缀缓存单一开关迁移、监控波形/槽位缓存、服务会话整体峰值与实时进行中请求行及 256 色主题映射、纯键盘流程
+运行时镜像检测与控制台内构建确认/日志/取消流程、前缀缓存单一开关迁移、监控波形/槽位缓存、服务会话整体峰值与实时进行中请求行及 256 色主题映射、纯键盘流程
 （含折叠块、消息弹窗导航与实例切换）、假 vLLM 服务下的实时监控与并发对话、
 后台启动成功/失败/取消，以及 PTY 下的
 鼠标导航、语言切换、帮助、Ctrl+C 确认后干净退出，以及多终端尺寸下的监控布局检查。
