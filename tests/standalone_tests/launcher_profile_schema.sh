@@ -34,6 +34,104 @@ JSON
 )
 
 (
+  models=$(mktemp -d)
+  trap 'rm -rf -- "$models"' EXIT
+  mkdir -p "$models/ct-nvfp4-model" "$models/fallback-FP8" "$models/ct-pack-nested"
+  mkdir -p "$models/qwen4-wrapper" "$models/qwen38-pack" "$models/unknown-int" \
+    "$models/ct-conflict-FP8" "$models/fallback-invalid-FP8" "$models/modelopt-fp8" \
+    "$models/inkling-modelopt-nvfp4" "$models/muse-modelopt-mixed" \
+    "$models/muse-ct-float" "$models/modelopt-mxfp8-FP8" "$models/ct-mxfp8-FP8"
+  cat > "$models/ct-nvfp4-model/config.json" <<'JSON'
+{"model_type":"qwen3_5","architectures":["Qwen3_5ForCausalLM"],
+ "quantization_config":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized",
+   "config_groups":{"group_0":{"format":"nvfp4-pack-quantized","targets":["FusedMoE"],
+     "weights":{"num_bits":4,"type":"float","strategy":"tensor_group","group_size":16,"symmetric":true}}},
+   "ignore":["re:^(?!.*experts).*$","lm_head"]}}
+JSON
+  MODEL_FAMILY=qwen35
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-nvfp4-model")" "generic compressed-tensors NVFP4 detection"
+  cat > "$models/fallback-FP8/config.json" <<'JSON'
+{"model_type":"qwen3_5"}
+JSON
+  assert_eq fp8 "$(guess_quantization "$models/fallback-FP8")" "directory-name fallback after unrecognized config"
+  cat > "$models/ct-pack-nested/config.json" <<'JSON'
+{"model_type":"gemma4",
+ "quantization_config":{"quant_method":"compressed-tensors",
+   "config_groups":{"group_0":{"format":"pack-quantized","targets":["FusedMoE"]}}}}
+JSON
+  MODEL_FAMILY=gemma4
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-pack-nested")" "nested compressed-tensors format detection"
+  cat > "$models/qwen4-wrapper/config.json" <<'JSON'
+{"model_type":"qwen4_moe","text_config":{"quantization_config":{
+  "quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}}
+JSON
+  assert_eq modelopt_mixed "$(guess_quantization "$models/qwen4-wrapper")" "text_config modelopt mixed detection"
+  cat > "$models/qwen38-pack/config.json" <<'JSON'
+{"model_type":"qwen3_8","architectures":["Qwen3_8ForCausalLM"],
+ "quantization_config":{"quant_method":"compressed-tensors","format":"pack-quantized"}}
+JSON
+  MODEL_FAMILY=qwen35
+  assert_eq compressed-tensors "$(guess_quantization "$models/qwen38-pack")" "Qwen3.8 compressed-tensors detection"
+  cat > "$models/unknown-int/config.json" <<'JSON'
+{"model_type":"muse_glimmer",
+ "quantization_config":{"quant_method":"compressed-tensors","format":"int-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/unknown-int")" "unknown compressed-tensors format does not guess"
+  cat > "$models/ct-conflict-FP8/config.json" <<'JSON'
+{"model_type":"qwen3_5",
+ "quantization_config":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized"}}
+JSON
+  assert_eq compressed-tensors "$(guess_quantization "$models/ct-conflict-FP8")" "config wins over conflicting directory name"
+  printf 'not json\n' > "$models/fallback-invalid-FP8/config.json"
+  assert_eq fp8 "$(guess_quantization "$models/fallback-invalid-FP8")" "invalid config falls back to directory name"
+  cat > "$models/modelopt-fp8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"FP8"}}
+JSON
+  assert_eq modelopt "$(guess_quantization "$models/modelopt-fp8")" "modelopt FP8 detection"
+  cat > "$models/inkling-modelopt-nvfp4/config.json" <<'JSON'
+{"model_type":"inkling2","quantization_config":{"quant_method":"modelopt","quant_algo":"NVFP4"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/inkling-modelopt-nvfp4")" "unknown modelopt NVFP4 leaves auto-detection to vLLM"
+  cat > "$models/muse-modelopt-mixed/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}
+JSON
+  assert_eq modelopt_mixed "$(guess_quantization "$models/muse-modelopt-mixed")" "Muse modelopt mixed detection"
+  cat > "$models/muse-ct-float/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"compressed-tensors","format":"float-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/muse-ct-float")" "unrecognized compressed-tensors float format does not guess"
+  cat > "$models/modelopt-mxfp8-FP8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"modelopt","quant_algo":"MXFP8"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/modelopt-mxfp8-FP8")" "unknown modelopt MXFP8 ignores fp8 directory name"
+  cat > "$models/ct-mxfp8-FP8/config.json" <<'JSON'
+{"model_type":"muse_glimmer","quantization_config":{"quant_method":"compressed-tensors","format":"mxfp8-quantized"}}
+JSON
+  assert_eq "" "$(guess_quantization "$models/ct-mxfp8-FP8")" "unknown compressed-tensors MXFP8 does not guess from directory name"
+  MODEL_DIR="$models/ct-nvfp4-model"
+  QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=0
+  unset 'CONFIG_OVERRIDE_SOURCE[QUANTIZATION]'
+  refresh_quantization_after_model_select
+  assert_eq compressed-tensors "$QUANTIZATION" "profile humming is replaced on model switch"
+  QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=1
+  refresh_quantization_after_model_select
+  assert_eq humming "$QUANTIZATION" "explicit humming survives model selection"
+  QUANTIZATION=humming
+  QUANTIZATION_USER_SELECTED=0
+  set_config_override QUANTIZATION humming cli
+  refresh_quantization_after_model_select
+  assert_eq humming "$QUANTIZATION" "CLI humming survives model selection"
+  unset 'CONFIG_OVERRIDE_SOURCE[QUANTIZATION]'
+  unset 'CONFIG_OVERRIDE_UNSET[QUANTIZATION]'
+  QUANTIZATION=fp8
+  QUANTIZATION_USER_SELECTED=0
+  refresh_quantization_after_model_select
+  assert_eq compressed-tensors "$QUANTIZATION" "auto-detected quantization replaces stale preset"
+)
+
+(
   unset REASONING_PARSER VLLM_DOCKER_IMAGE SM75_MUSE_TP2
   REQUESTED_VLLM_DOCKER_IMAGE=""
   export REQUESTED_VLLM_DOCKER_IMAGE
@@ -762,6 +860,27 @@ done
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'fp8'
   grep -Fxq -- '--skip-mm-profiling' <<<"$args"
+  ! grep -Fxq -- '--kv-cache-memory-bytes' <<<"$args"
+)
+
+(
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env"
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 1000000 "$MAX_MODEL_LEN" "Muse INT4 3x1M context"
+  assert_eq 3 "$MAX_NUM_SEQS" "Muse INT4 3x1M concurrency"
+  assert_eq 2048 "$MAX_BATCHED_TOKENS" "Muse INT4 3x1M prefill batch"
+  assert_eq 0.92 "$GPU_UTIL" "Muse INT4 3x1M GPU utilization"
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 3x1M staging budget"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
   ! grep -Fxq -- '--kv-cache-memory-bytes' <<<"$args"
 )
 
@@ -1580,6 +1699,49 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   assert_eq 1 "${ALLOW_KV_OVERSUBSCRIPTION:-}" "KV oversubscription CLI flag"
   parse_launcher_args --allow-kv-oversubscription=0
   assert_eq 0 "${ALLOW_KV_OVERSUBSCRIPTION:-}" "KV oversubscription explicit value"
+  cache_dir=$(mktemp -d)
+  profile_file=$(mktemp)
+  trap 'rm -rf "$cache_dir"; rm -f "$profile_file"' EXIT
+  HF_HOME=$cache_dir/hf
+  HF_HUB_CACHE=$cache_dir/hf/hub
+  LOG_DIR=$cache_dir/logs
+  STATE_FILE=$LOG_DIR/start-manager.state
+  unset VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+
+  assert_eq 1 "$(normalize_cudagraph_memory_profile_value true)" "graph memory estimate true"
+  assert_eq 0 "$(normalize_cudagraph_memory_profile_value off)" "graph memory estimate off"
+  if normalize_cudagraph_memory_profile_value sometimes 2>/dev/null; then
+    echo "invalid graph memory estimate unexpectedly accepted" >&2
+    exit 1
+  fi
+  assert_eq "on (vLLM default)" "$(current_cudagraph_memory_profile_label)" "graph memory estimate default"
+  profile_key_is_allowed VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+
+  printf '%s\n' \
+    'MODEL_FAMILY=qwen4_moe' \
+    'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0' > "$profile_file"
+  apply_profile_overrides "$profile_file"
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "profile graph memory estimate"
+  summary=$(profile_summary "$profile_file")
+  grep -Eq 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS[[:space:]]+0' <<<"$summary" || {
+    echo "profile summary did not include graph memory estimate" >&2
+    exit 1
+  }
+
+  docker_runtime_options
+  printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}" | grep -Fxq VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS || {
+    echo "docker runtime did not forward VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" >&2
+    exit 1
+  }
+
+  save_manager_state
+  grep -Fxq 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0' "$STATE_FILE"
+  unset VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+  load_manager_state
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "graph memory estimate restored from manager state"
+
+  parse_launcher_args --vllm-memory-profiler-estimate-cudagraphs 0
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "graph memory estimate CLI flag"
 )
 
 echo "launcher_profile_schema_ok"
