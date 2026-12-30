@@ -1,19 +1,23 @@
 --- a/vllm/config/vllm.py
 +++ b/vllm/config/vllm.py
-@@ -2958,7 +2958,16 @@
+@@ -2958,7 +2958,20 @@
          ec_config = self.ec_transfer_config
          kv_config = self.kv_transfer_config
          is_ec_consumer = ec_config is not None and ec_config.is_ec_consumer
 -        is_kv_consumer = kv_config is not None and kv_config.is_kv_consumer
-+        # OffloadingConnector runs inside the engine and never accepts prompt
-+        # KV produced by another instance. Treating its kv_both role as a
-+        # disaggregated KV consumer would flip enable_mm_embeds on multimodal
-+        # models and inflate the encoder budget for disabled modalities
-+        # (vllm-project/vllm#76843).
++        # OffloadingConnector and SimpleCPUOffloadConnector run inside the
++        # engine and never accept prompt KV produced by another instance.
++        # Treating their kv_both role as a disaggregated KV consumer would flip
++        # enable_mm_embeds on multimodal models and inflate the encoder budget
++        # for disabled modalities (vllm-project/vllm#76843).
++        local_kv_connectors = {
++            "OffloadingConnector",
++            "SimpleCPUOffloadConnector",
++        }
 +        is_kv_consumer = (
 +            kv_config is not None
 +            and kv_config.is_kv_consumer
-+            and kv_config.kv_connector != "OffloadingConnector"
++            and kv_config.kv_connector not in local_kv_connectors
 +        )
          # Derived, so overwrite unconditionally rather than honouring a value
          # that was set by hand.
