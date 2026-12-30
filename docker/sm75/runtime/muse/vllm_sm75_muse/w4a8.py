@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ctypes as ct
+import os
 from pathlib import Path
 
 import torch
@@ -308,34 +309,116 @@ class _Workspace:
         self.scales = torch.empty(cap, dtype=torch.float32, device=device)
 
 
-_WORKSPACES: dict[tuple[torch.device, int], _Workspace] = {}
+# Scratch tensors are reused only on the CUDA stream that allocated them: a
+# quantization on stream A must never write into scratch another stream is
+# still reading for its GEMM.  Keys include the device index and current
+# stream.  Non-captured calls may grow a stream's workspace; graph capture
+# always gets private allocations so a captured pointer is never retired.
+_WORKSPACES: dict[tuple[int, int, int], _Workspace] = {}
 _DEFAULT_WORKSPACE_ROWS = 2048
 
 
-def get_workspace(x: torch.Tensor, rows: int, k: int):
+def _check_scratch_input(
+    x: torch.Tensor, rows: int, k: int, *, input_width: int | None = None
+) -> None:
+    """Validate a quantized-activation scratch request before allocation.
+
+    ``k`` is the width of the *quantized output* / scratch.  Ordinary
+    quantizers consume a tensor of the same width, but the fused SwiGLU path
+    (``muse_fast.silu_quant``) consumes a ``[rows, 2 * k]`` gate/up stack and
+    writes the post-SwiGLU activations into a half-width ``[rows, k]``
+    scratch.  Callers that pre-transform the activation pass the consumed
+    input width explicitly via ``input_width``; everything else keeps the
+    strict ``x.shape == (rows, k)`` check.
+    """
+    if input_width is None:
+        input_width = k
+    if not isinstance(rows, int) or isinstance(rows, bool) or rows < 0:
+        raise ValueError(f"rows must be a non-negative int, got {rows!r}")
+    if not isinstance(k, int) or isinstance(k, bool) or k <= 0 or k % 256 != 0:
+        raise ValueError(
+            f"width must be a positive multiple of 256, got {k!r}"
+        )
+    if (
+        not isinstance(input_width, int)
+        or isinstance(input_width, bool)
+        or input_width < k
+        or input_width % k != 0
+    ):
+        raise ValueError(
+            f"input_width must be a positive multiple of k, got {input_width!r}"
+        )
+    if x.dtype != torch.float16:
+        raise ValueError(
+            f"Muse W4A8 requires FP16 scratch input, got {x.dtype}"
+        )
+    if x.ndim != 2 or tuple(x.shape) != (rows, input_width):
+        raise ValueError(
+            f"scratch input shape {tuple(x.shape)} != ({rows}, {input_width})"
+        )
+    if not x.is_contiguous():
+        raise ValueError("scratch input must be contiguous")
+
+
+def _current_stream_id(device: torch.device) -> int:
+    stream = torch.cuda.current_stream(device)
+    return int(stream.cuda_stream)
+
+
+def workspace_key(x: torch.Tensor, k: int) -> tuple[int, int, int]:
+    """Return the (device index, current stream, width) scratch key."""
+    device = x.device
+    if getattr(device, "type", None) != "cuda":
+        raise ValueError(f"scratch input must be a CUDA tensor, got {device}")
+    if device.index is None:
+        raise ValueError(
+            f"scratch input must have an explicit CUDA ordinal, got {device}"
+        )
+    return (int(device.index), _current_stream_id(device), int(k))
+
+
+def _private_workspace(x: torch.Tensor, rows: int, k: int):
+    mpad = (rows + 63) // 64 * 64
+    codes = torch.empty(mpad * k, dtype=torch.uint8, device=x.device)
+    groups = k // 256
+    sums = torch.empty(
+        groups * ((rows + 7) // 8 * 8),
+        dtype=torch.int32,
+        device=x.device,
+    )
+    scales = torch.empty(rows, dtype=torch.float32, device=x.device)
+    return codes, sums, scales
+
+
+def clear_workspaces() -> None:
+    """Drop cached activation workspaces (useful in tests)."""
+    _WORKSPACES.clear()
+
+
+def get_workspace(
+    x: torch.Tensor, rows: int, k: int, *, input_width: int | None = None
+):
     """Return reusable scratch tensors.
 
     A shared workspace avoids per-call allocation in decode and keeps CUDA
-    graph replay stable.  If a non-captured call needs more rows than the
-    cached capacity we grow it; during graph capture we fall back to private
-    allocations so a captured pointer is never retired.
+    graph replay stable.  The cache is isolated per CUDA device and current
+    stream, so a quantization on one stream can never overwrite scratch a
+    GEMM on another stream is still reading.  If a non-captured call needs
+    more rows than the stream's cached capacity we grow it; during graph
+    capture we always fall back to private allocations so a captured pointer
+    is never retired by a later eager growth.
+
+    ``k`` is always the quantized output (scratch) width; fused inputs that
+    feed a wider tensor (e.g. ``silu_quant`` reading a ``2 * k`` gate/up
+    stack) pass ``input_width``.
     """
-    key = (x.device, int(k))
+    _check_scratch_input(x, rows, k, input_width=input_width)
+    key = workspace_key(x, k)
+    capturing = bool(torch.cuda.is_current_stream_capturing())
+    if rows == 0 or capturing:
+        return _private_workspace(x, rows, k)
     ws = _WORKSPACES.get(key)
     if ws is None or ws.cap < rows:
-        if ws is not None and torch.cuda.is_current_stream_capturing():
-            mpad = (rows + 63) // 64 * 64
-            codes = torch.empty(
-                mpad * k, dtype=torch.uint8, device=x.device
-            )
-            groups = k // 256
-            sums = torch.empty(
-                groups * ((rows + 7) // 8 * 8),
-                dtype=torch.int32,
-                device=x.device,
-            )
-            scales = torch.empty(rows, dtype=torch.float32, device=x.device)
-            return codes, sums, scales
         cap = max(rows, _DEFAULT_WORKSPACE_ROWS)
         cap = (cap + 63) // 64 * 64
         ws = _Workspace(cap, k, x.device)
@@ -360,6 +443,38 @@ _FLAG_REGION_BYTES = 4096
 _PEER_SLOTS = 8
 _PEER_COMMS: dict[tuple[int, int], "PeerAllReduce"] = {}
 _PEER_DISABLED: dict[tuple[int, int], str] = {}
+_PEER_TRUST_ENV = "VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED"
+
+
+def _peer_pipeline_allowed() -> bool:
+    """Conservative entry gate for the private CUDA-IPC peer pipeline.
+
+    Launcher-side P2P / custom-all-reduce disable switches make the private
+    peer path unsafe: the exchange buffer is allocated with raw ``cudaMalloc``
+    and never counted in the KV budget.  When such switches are present the
+    caller falls back to NCCL.  ``VLLM_MUSE_W4A8_PEER=0`` is an unconditional
+    opt-out.
+    """
+    for name in (
+        "VLLM_DISABLE_CUSTOM_ALL_REDUCE",
+        "VLLM_DISABLE_P2P",
+        "NCCL_P2P_DISABLE",
+    ):
+        if os.getenv(name, "").strip().lower() in {"1", "true", "yes"}:
+            return False
+    peer_env = os.getenv("VLLM_MUSE_W4A8_PEER")
+    if peer_env is not None:
+        return peer_env.strip() not in {"0", "false", "False", "off", "OFF"}
+    return True
+
+
+def _fused_peer_reduce_trusted() -> bool:
+    """Fused peer reduce is opt-in until the flag watchdog is GPU-validated."""
+    return os.getenv(_PEER_TRUST_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 def _exchange_handles(handle: bytes, device: torch.device | int) -> bytes:
@@ -382,6 +497,13 @@ def _exchange_handles(handle: bytes, device: torch.device | int) -> bytes:
 
 class PeerAllReduce:
     """Two-rank peer exchange buffer and pipelined GEMM/all-reduce entry."""
+
+    def __new__(cls, *args, **kwargs):
+        obj = super().__new__(cls)
+        # ``__new__`` bypasses ``__init__``; default the fused guard closed so
+        # a partially built instance never silently enables fused reduce.
+        obj.fused_supported = False
+        return obj
 
     def __init__(
         self,
@@ -439,6 +561,10 @@ class PeerAllReduce:
         self.remote_flags = self.peer_base + self.flags_off
         self.seq = 1
         self.bslot = 0
+        # `fused_supported` defaults to False in __new__; it stays closed
+        # unless the runtime is explicitly trusted to use the peer flag
+        # watchdog (not yet GPU-validated).
+        self.fused_supported = _fused_peer_reduce_trusted()
 
     def fits(self, rows: int, n: int) -> bool:
         return rows <= self.max_rows and n <= self.max_cols
@@ -503,6 +629,11 @@ class PeerAllReduce:
         npad: int,
         compute_stream: int,
     ) -> dict:
+        if not self.fused_supported:
+            raise RuntimeError(
+                "fused peer reduce disabled until the peer flag watchdog is "
+                "GPU-validated"
+            )
         chunk_rows = self.chunk_rows
         nchunks = (rows + chunk_rows - 1) // chunk_rows
         if nchunks > 16:
@@ -556,6 +687,8 @@ def get_peer_comm(
     max_cols: int = 8192,
     chunk_rows: int = 128,
 ) -> PeerAllReduce | None:
+    if not _peer_pipeline_allowed():
+        return None
     key = (int(device), int(local_dev))
     if key in _PEER_COMMS:
         return _PEER_COMMS[key]

@@ -73,24 +73,31 @@
 truecolor 回退到 256 色时会在 xterm-256 色立方与灰阶渐变中取最接近的颜色（避免深色
 主题变成灰色底）；非 UTF-8 终端自动切换为 ASCII 字符集。
 
+实时 prefill 吞吐优先读取运行时的 `vllm:prefill_computed_tokens` 计数器：它按每个
+引擎步进调度的 prompt 预填充 token 数递增（不含前缀缓存命中的 prompt token 与 decode
+token；抢占后重新计算的 prompt token 会再次计入），因此长 prompt 在预填充过程中即可
+看到实时 prefill 速度。运行时不提供该指标时回退到 `vllm:prompt_tokens`（该计数在
+请求产生首个 token 时才更新）。
+
 ## 启用实时统计
 
 监控台从 `http://127.0.0.1:<port>/metrics` 读取 vLLM 的 Prometheus 指标。只有
-开启引擎统计日志时，vLLM 才会暴露这些指标。Launcher 的 `fast`、`normal` 和
-`aggressive` 模式默认设置 `DISABLE_LOG_STATS=1`，以保持已验证性能路线不变，因此
-这样启动且正在运行的服务会显示 **METRICS OFF** 和启动提示。
+开启引擎统计日志时，vLLM 才会暴露这些指标。Launcher 默认开启实时指标
+（`LIVE_METRICS=1`），新启动的路线会暴露 `/metrics`；以 `LIVE_METRICS=0`
+（或已弃用的 `DISABLE_LOG_STATS=1`）启动的服务会显示 **METRICS OFF** 和提示。
+旧 `MODE` 值作为兼容预设映射到显式字段，显式字段优先。
 
 需要查看实时监控时，请在启动服务时开启统计：
 
 ```bash
 # 非交互启动：显式传入 Launcher 参数
-./launcher.sh --profile ... --set DISABLE_LOG_STATS=0 ...
+./launcher.sh --profile ... --set LIVE_METRICS=1 ...
 ```
 
-也可以在环境中设置 `DISABLE_LOG_STATS=0`，或在交互式运行参数中把
-**Disable log stats** 切换为关闭后再启动。当 `/metrics` 无法访问时，监控台还会
-尝试从服务日志的 vLLM 吞吐统计行回退读取；如果统计日志也被关闭，则两个来源都
-不存在。
+`LIVE_METRICS=1` 为默认值；设置 `LIVE_METRICS=0` 或 `--no-live-metrics` 会传入
+`--disable-log-stats`。已弃用的 `DISABLE_LOG_STATS=0|1` 别名仍可读取，但与
+`LIVE_METRICS` 冲突会立即报错。当 `/metrics` 无法访问时，监控台还会尝试从服务
+日志的 vLLM 吞吐统计行回退读取；如果统计日志也被关闭，则两个来源都不存在。
 
 监控台不会修改 Launcher 的默认运行参数或基准测试路线。
 

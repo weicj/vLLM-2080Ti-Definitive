@@ -49,6 +49,8 @@ With prefix caching enabled and the opt-in SWA next-turn retention (global launc
 
 DFlash routes also accept the opt-in `VLLM_DFLASH_PREP_SEQ_LENS` flag (`0` off by default, `1` reuse exact prefetched `seq_lens`, `2` verify every reuse). On the 2 × T10 INT4 route, mode 1 matched baseline token IDs in all 12 parity cases and raised decode by 20.5% at 4K/128 and 25.1% at 32K/512 in a fixed-token A/B without a prefill regression; enable it with `--set VLLM_DFLASH_PREP_SEQ_LENS=1`. Method, cached-prompt behavior and the rejected 3D-attention variant are documented in [DFlash exact seq_lens prefetch](../../docs/muse-glimmer-benchmarks.md#dflash-prep-seq-lens).
 
+A separate 2 × T10 check of DFlash2 `n=15` against the shipped `n=7` on Launcher real tasks, GSM8K and HumanEval is documented in [Muse-Glimmer DFlash2 speculative width](../../docs/muse-glimmer-dflash2-width.md); `n=7` remains the shipped default.
+
 ## nvfp4_w4a16
 
 Weights [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
@@ -218,3 +220,19 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
   --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
   --prefill-schedule-interval 1
 ```
+
+## quality
+
+The `quality/` tree holds fidelity-first routes. They are not the default
+maximum-context routes; the Launcher Console auto-apply prefers a matching
+quality route as the quality-first default while the regular routes remain
+selectable for maximum context and throughput.
+
+### 2x16G
+
+| Profile | Target KV | Draft KV | Speculative | Concurrency × context per request |
+| --- | --- | --- | --- | ---: |
+| [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 |
+
+INT4 weights with FP8 target KV and FP16 draft KV. INT4 KV and hybrid KV
+routes are intentionally excluded from the quality tree.
