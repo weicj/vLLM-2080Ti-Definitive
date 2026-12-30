@@ -864,6 +864,27 @@ done
 )
 
 (
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env"
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 1000000 "$MAX_MODEL_LEN" "Muse INT4 3x1M context"
+  assert_eq 3 "$MAX_NUM_SEQS" "Muse INT4 3x1M concurrency"
+  assert_eq 2048 "$MAX_BATCHED_TOKENS" "Muse INT4 3x1M prefill batch"
+  assert_eq 0.92 "$GPU_UTIL" "Muse INT4 3x1M GPU utilization"
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 3x1M staging budget"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
+  ! grep -Fxq -- '--kv-cache-memory-bytes' <<<"$args"
+)
+
+(
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
