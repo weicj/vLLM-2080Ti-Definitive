@@ -324,6 +324,16 @@ RUN --mount=type=bind,source=docker/sm75/patches/humming/humming-int8-epilogue-s
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-int8-epilogue-scale.patch
 
+# Humming SM75 Stream-K FP16 partial sums must be accumulated in slice order;
+# atomics otherwise depend on CTA completion order and make greedy logprobs
+# drift between runs. Keep this small layer shared by every generic route.
+RUN --mount=type=bind,source=docker/sm75/patches/humming/humming-stream-k-order.patch,target=/humming-stream-k-order.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /humming-stream-k-order.patch; \
+    grep -q 'use_atomic_stream_k' "$site/humming/include/humming/epilogue/gmem_writer.cuh"; \
+    grep -q 'use_atomic_stream_k' "$site/humming/include/humming/epilogue/pipeline.cuh"
+
 # Generic SM75 W4/W8 x INT8-activation linear backend. The operator package is
 # model-agnostic; the patch registers the explicit `sm75_wint8` config and lets
 # eligible SM75 FP16 Humming W8/W4 INT8-activation layers opt into it automatically.

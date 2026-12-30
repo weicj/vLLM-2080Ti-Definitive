@@ -8,7 +8,7 @@
 面向双 RTX 2080 Ti 及其他 SM75 GPU 的 vLLM 专用推理运行时，包括 Tesla T10/T40/T4、TITAN RTX 和 Quadro RTX 6000/8000。
 本硬件定向 fork 维护复现上述 Turing 推理栈所需的 SM75 补丁、launcher profile 和验证资料。
 
-当前版本：v0.3.9-dev146
+当前版本：v0.3.9-dev147
 最新版本：v0.3.8
 [版本记录](CHANGELOG.md)
 
