@@ -9,8 +9,9 @@ Covers unified FP8 KV scale source/validation/warning:
   * default scale=1.0 emits a single startup warning
   * VLLM_SM75_KV_CALIBRATE_OUT / EXPECT_LAYERS without a file fail fast
   * decode and SM75 short-prefill helpers resolve identical scales/factors
-  * the calibration patch applies cleanly after nvfp4-kv on the upstream
-    qsa.py shape and the Dockerfile installs the module + patch.
+  * the calibration patch applies cleanly on the real 0.3.x qsa.py shape
+    (post nvfp4-kv/sm75-performance) and the Dockerfile installs the module +
+    patch.
   * when both the fp16-kv and kv-scale-calibration patches are present, the
     order nvfp4-kv -> fp16-kv -> kv-scale-calibration still applies cleanly.
 """

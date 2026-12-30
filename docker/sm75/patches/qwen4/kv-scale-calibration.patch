@@ -1,10 +1,10 @@
 # qsa.py FP8 KV scale resolution/validation.
 # Apply after nvfp4-kv.patch and before compact-prefix-cache.patch.  Hunks are
-# anchored on the upstream qsa.py shape so the patch applies independently of
+# anchored on the real 0.3.x qsa.py shape so the patch applies independently of
 # the fp16-kv patch when both are merged.
 --- a/vllm/models/qwen4_exp/nvidia/qsa.py
 +++ b/vllm/models/qwen4_exp/nvidia/qsa.py
-@@ -249,8 +249,14 @@
+@@ -290,8 +290,14 @@
                  value_cache = value_cache.view(torch.float8_e4m3fn)
              # Host-side per-tensor dequant scales (Python floats), as used by
              # other host-scale backends; folded into the kernel's scales.
@@ -18,18 +18,19 @@
 +                self.kv_cache_dtype, getattr(layer, "layer_name", "?"),
 +                layer._k_scale_float, layer._v_scale_float,
 +            )
-         if query.dtype != torch.bfloat16 or key_cache.dtype not in (
-             torch.bfloat16,
+         if query.dtype not in (torch.bfloat16, torch.float16) or key_cache.dtype not in (
+             query.dtype,
              torch.float8_e4m3fn,
-@@ -274,6 +280,7 @@
-             k_scale=k_scale,
-             v_scale=v_scale,
-             output_gate=output_gate[:num_tokens],
-+            kv_cache_dtype=self.kv_cache_dtype,
-         )
-         return output
- 
-@@ -416,6 +423,7 @@
+@@ -338,7 +344,7 @@
+                 query[:num_tokens], key_cache, value_cache, logical_indices,
+                 attn_metadata.block_table, prefill_max_seq_len, k_scale, v_scale,
+                 output=output[:num_tokens], output_gate=output_gate[:num_tokens],
+-                nvfp4=self.nvfp4,
++                nvfp4=self.nvfp4, kv_cache_dtype=self.kv_cache_dtype,
+             )
+             logger.info_once("SM75 local short QSA prefill, %d rows.", num_tokens)
+             return output
+@@ -664,6 +670,7 @@
          self.kv_sharing_target_layer_name = None
          self.kv_cache = torch.tensor([])
          set_default_quant_scales(self, register_buffer=True)
@@ -37,7 +38,7 @@
  
          self.attn_backend = Qwen4ExpQSABackend
          self.impl: Qwen4ExpQSAImpl = Qwen4ExpQSAImpl(  # type: ignore[assignment]
-@@ -472,9 +480,44 @@
+@@ -744,9 +751,44 @@
              raise ValueError(f"Duplicate layer name: {self.layer_name}")
          static_context[self.layer_name] = self
  
