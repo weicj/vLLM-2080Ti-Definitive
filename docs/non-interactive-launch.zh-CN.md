@@ -175,7 +175,27 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
 
 文件系统层不会自动淘汰旧文件，也没有磁盘配额；请使用空间充足的专用卷，监控用量，并在服务停止后清理过期缓存。`KV_DISK_CPU_BYTES` 只限制主机内存暂存空间。启用磁盘缓存时 launcher 固定 `PYTHONHASHSEED=0`，并拒绝其他值，以保证重启后的块哈希稳定。
 
+连接器在 prefill 期间会带来固定的每步调度/worker 开销，并不与写入字节数成正比。一次社区 Muse-Glimmer 1.5 30B NVFP4 测试（图文输入、FP8 KV、DFlash2/7、2 × RTX 2080Ti 22 GB、64,000 token prompt）中，启用连接器时 `full`、`fixed:32768` 和 `auto` 三种模式的冷 prefill 均约 36 秒，而不启用连接器约 16 秒；范围策略减少的是磁盘写入量和重启复用范围，不是冷 prefill 时间。该测试中连接器空闲时的可用显存也更低（约 0.69 GB/卡，对照约 1.42 GB/卡），规划 KV 预算时需要预留显存余量。
+
+启用 host IPC（例如 Docker Compose 中的 `ipc: host`）时，CPU 暂存层会映射 `/dev/shm/vllm_offload_<engine_id>.mmap`（适用时还有每个 rank 的分片后缀），大小由暂存分配决定。正常关闭引擎会 unlink 该文件，但容器被直接重启或强杀时，旧 `engine_id` 的文件可能残留；每次重启都会创建新文件，因此 `/dev/shm` 可能按每次重启数 GiB 增长。停止服务后请检查 `/dev/shm`，确认没有运行中的引擎使用对应文件后再手动删除残留的 `vllm_offload_*.mmap`；正在运行的引擎的 mmap 文件不能删除。
+
 在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存。Launcher 使用 `kv_role: kv_both` 的 `OffloadingConnector` 会让 vLLM 把已禁用（`limit=0`）的 `video` 模态当作只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。Launcher 会拒绝该组合；在上游 vLLM 修复前请关闭磁盘 KV，或改用纯文本路线。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
+
+### 前缀范围策略
+
+磁盘层按内容寻址的块哈希链保存每个 KV 块，因此只要请求前缀相同，尾部不同也能命中。范围策略决定每个请求持久化和查找多少 token：
+
+| 设置 | 含义 |
+| --- | --- |
+| `full`（或 `all`，默认） | 缓存完整 prompt 前缀（vLLM 原始行为）。 |
+| `KV_DISK_CACHE_SCOPE=auto`（可选开启） | 与最近 `auto:<window>` 个已完成的 prompt prefill（默认窗口 `30`）比较，取最长公共 token 前缀。如果公共前缀短于 `KV_DISK_CACHE_MIN_TOKENS`（默认 `512`），回退到按 `KV_DISK_CACHE_RATIO`（默认 `75`，即 75%）截取当前 prompt。 |
+| `auto:<window>` | 同上，自定义最近完成 prefill 窗口，范围 1–64。 |
+| `fixed:<tokens>` 或直接写 `<tokens>` | 只缓存前 N 个 prompt token。 |
+| `ratio:<fraction>` 或 `ratio:<percent>` | 缓存 prompt 的前 N 比例；`KV_DISK_CACHE_RATIO` 是默认比例（`75` 或 `75%` 表示 `0.75`）。 |
+
+最终范围会被限制在 prompt 长度内，并向下同时对齐到连接器的哈希步长与所有 KV 分组 chunk 边界（含 SWA/Mamba），同时把范围边界保留为 SWA/Mamba 稀疏存储检查点，因此在边界处查找在重启后仍可命中。存在旧式 EAGLE/MTP 草稿分组（未使用 lookahead 哈希）时，查找仍保留 vLLM 的下一 token 证明块校验，因此实际命中会保守地落在所选范围上限以下一个对齐单位（混用更粗分组 chunk 时还可能继续向下取整）；存储会在范围上限内保留一段密集的 SWA 尾部，使降级后的边界及其证明块都存在；若证明位置的下一 token 不同，则会丢弃未校验的尾部，不会复用陈旧草稿 KV。`full` 保持默认且维持上游行为。`auto` 的比较历史仅存在于每个引擎进程的内存中（最多 64 个已完成 prompt prefill；`auto:<window>` 最多检查最新的 64 个），不跨重启持久化，也不在连接器实例间共享；因此重启后的第一个请求走比例回退。只有完整 prompt prefill 完成后才会记录；中止、失败、被忽略或仅部分计算的请求不会进入历史。该策略面向 agent 工作负载：每个请求共享固定的 system prompt，仅尾部上下文变化；第一个请求先按比例预热缓存，后续请求把持久化和查找收窄到公共 system-prefix 边界。由于持续增长的多轮对话可能要等下一轮才持久化最新尾部，需要立即持久化尾部时请使用 `full`；已知固定共享长度时可用 `fixed:<tokens>`。
+
+Launcher 控制台的 **System → paths → Disk KV cache directory** 可指定磁盘目录，**Settings → Cache** 提供上述三个范围字段；这些值会保存到 launcher 状态，也可用 `--set` 传入。
 
 ```bash
 ./launcher.sh \
@@ -183,10 +203,15 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
   --gpu-devices 0,1,2,3 --tp-size 4 \
   --set KV_DISK_CACHE_DIR=/path/to/ssd-cache \
   --set KV_DISK_CPU_BYTES=4294967296 \
+  --set KV_DISK_CACHE_SCOPE=auto \
+  --set KV_DISK_CACHE_RATIO=75 \
+  --set KV_DISK_CACHE_MIN_TOKENS=512 \
   --print-config
 ```
 
 去掉 `--print-config` 即可启动。启用后 launcher 会要求打开前缀缓存，并设置稳定的 `PYTHONHASHSEED`。停止服务前应等待 `vllm:kv_offload_tiering_active_cascade_jobs` 回到零。重启后可查看 `vllm:external_prefix_cache_hits_total`，以及文件系统层的 `vllm:kv_offload_tiering_chunk_hits_total`、`vllm:kv_offload_tiering_read_bytes_total`。
+
+已在超服 2 × T10 主机用可选开启的 `auto` 范围验证重启后的磁盘复用：Qwen4-35B-A3B-W4A16 两个请求均复用 2,304 个 prompt token（文件系统块命中 6/6）。
 
 checkpoint 内容指纹默认缓存到 `.cache/checkpoint-fingerprints`。只有解析后的
 目标/草稿根目录、完整文件集合以及每个文件的设备/inode/大小/mtime/ctime 均完全

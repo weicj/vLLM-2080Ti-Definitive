@@ -241,6 +241,24 @@ cache data while the service is stopped. `KV_DISK_CPU_BYTES` limits only host
 RAM staging. The launcher fixes `PYTHONHASHSEED=0` when disk caching is enabled
 and rejects another value, so block hashes stay stable across restarts.
 
+The connector adds a fixed per-step scheduler/worker cost during prefill that is
+not proportional to the bytes stored. In a community Muse-Glimmer 1.5 30B NVFP4
+probe (text+image, FP8 KV, DFlash2/7, 2 × RTX 2080Ti 22 GB, 64,000-token
+prompt), cold prefill took about 36 s with the connector in `full`,
+`fixed:32768`, and `auto` modes, versus about 16 s without it; the scope policy
+reduced disk bytes and restart reuse scope, not cold prefill time. Idle free
+VRAM was also lower with the connector (~0.69 GB/card versus ~1.42 GB/card
+without in that probe), so reserve GPU memory headroom when sizing KV budgets.
+
+With host IPC enabled (for example `ipc: host` in Docker Compose), the CPU
+staging tier maps `/dev/shm/vllm_offload_<engine_id>.mmap` (plus per-rank shard
+suffixes when applicable), sized from the staging allocation. A normal engine
+shutdown unlinks it, but an abrupt container restart or kill can leave the old
+`engine_id` file behind; each restart allocates a new one, so `/dev/shm` can
+grow by gigabytes per restart. After stopping the service, check `/dev/shm` and
+remove stale `vllm_offload_*.mmap` files manually only while no running engine
+uses them. Do not delete mmap files of a live engine.
+
 The checkpoint content fingerprint is cached under
 `.cache/checkpoint-fingerprints` by default. A cached digest is reused only
 after the resolved target/draft roots, the full checkpoint file set, and every
@@ -257,12 +275,58 @@ disk KV or use a text-only route until upstream vLLM fixes it.
 See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)
 and [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
 
+### Prefix scope policy
+
+The disk tier keys every chunk by its content-addressed block-hash chain, so a
+reused prompt prefix is already shareable regardless of the tail. The scope
+policy controls how much of each prompt is persisted and looked up:
+
+| Setting | Meaning |
+| --- | --- |
+| `full` (or `all`, default) | Cache the full prompt prefix (vLLM's upstream behavior). |
+| `KV_DISK_CACHE_SCOPE=auto` (opt-in) | Compare each prompt with the last `auto:<window>` completed prompt prefills (default window `30`) and use their longest common token prefix. If the shared prefix is shorter than `KV_DISK_CACHE_MIN_TOKENS` (default `512`), fall back to `KV_DISK_CACHE_RATIO` of the prompt. |
+| `auto:<window>` | Same automatic policy with a custom recent-prefill window, from 1 to 64. |
+| `fixed:<tokens>` or plain `<tokens>` | Cache only the first N prompt tokens. |
+| `ratio:<fraction>` or `ratio:<percent>` | Cache the first fraction of the prompt; `KV_DISK_CACHE_RATIO` is the default fraction (`75` or `75%` means `0.75`). |
+
+The selected cap is clamped to the prompt and aligned down to the connector
+hash stride and every KV-cache group's chunk alignment (including SWA and
+Mamba groups), and the scope boundary is retained as a sparse SWA/Mamba store
+checkpoint, so lookups at the stored boundary still hit after a restart. When
+legacy EAGLE/MTP draft groups (without lookahead hashes) are present, lookup
+keeps vLLM's next-token proof-chunk check, so the served hit is conservatively
+one alignment unit below the selected cap (and may round down further for
+coarser mixed-group chunks); the store retains a dense SWA tail inside the cap
+so that reduced boundary and its proof chunk are available, and a prompt whose
+next token differs at the proof position drops the unverified tail instead of
+reusing stale draft KV. `full` remains the default and keeps upstream behavior.
+The `auto` comparison history is in-memory per engine process (at most 64
+completed prompt prefills; `auto:<window>` inspects at most the newest 64), is
+not persisted across restarts, and is not shared between connector instances;
+the first request after restart therefore uses the ratio fallback. A prompt is
+recorded only after its full prefill completes; aborted, failed, ignored, or
+partial requests are not recorded. The policy is
+designed for agent workloads where every request shares a stable system prompt
+and changes only the trailing context: the first request warms the cache (using
+the ratio fallback), and later requests narrow persistence and lookup to the
+shared system-prefix boundary. Because a growing multi-turn conversation can
+persist its newest tail only on the following turn, use `full` when immediate
+tail persistence matters, or use a fixed token count when the shared prefix
+length is known.
+
+The launcher console exposes the directory at **System → paths → Disk KV cache
+directory** and the three scope fields under **Settings → Cache**. They are persisted
+in launcher state and can also be passed with `--set`.
+
 ```bash
 ./launcher.sh \
   --model-dir /path/to/Qwen3.8-27B-AWQ-INT4 \
   --gpu-devices 0,1,2,3 --tp-size 4 \
   --set KV_DISK_CACHE_DIR=/path/to/ssd-cache \
   --set KV_DISK_CPU_BYTES=4294967296 \
+  --set KV_DISK_CACHE_SCOPE=auto \
+  --set KV_DISK_CACHE_RATIO=75 \
+  --set KV_DISK_CACHE_MIN_TOKENS=512 \
   --print-config
 ```
 
@@ -272,3 +336,7 @@ for `vllm:kv_offload_tiering_active_cascade_jobs` to return to zero. Compare
 `vllm:external_prefix_cache_hits_total` and the filesystem tier's
 `vllm:kv_offload_tiering_chunk_hits_total` and
 `vllm:kv_offload_tiering_read_bytes_total` after restarting.
+
+Validated on the Superserver 2 × T10 host with the opt-in `auto` scope after a
+service restart: Qwen4-35B-A3B-W4A16 reused 2,304 prompt tokens on both probe
+requests (6/6 filesystem chunk hits).
