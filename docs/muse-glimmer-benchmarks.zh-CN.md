@@ -59,6 +59,14 @@ Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8，TP4，FP8 主 KV，T10 8、9
 
 优化后的强制通用 W8 路径的 prefill 仍比匹配 Humming 慢 2.7–2.9%，decode 慢 3.3–3.9%；因此默认 `auto` 让 W8 继续走 Humming，发布的 Muse INT8 档保持现有 Humming 路线。采用最终 W8 走 Humming 的默认策略后，测试镜像在 T10 6–9 上 4K/128 实测 1,317.77 / 151.39 tok/s、32K/512 为 1,452.18 / 153.06（启动 KV 410,974 tokens），日志中无 `SM75 generic` W8 分发记录，图像卡片与续写检查均通过。`VLLM_SM75_WINT8_LINEAR=off` 会让 Humming 配置强制走上游 Humming 路径，显式 `--quantization sm75_wint8` 对符合条件的层强制启用通用路径。Muse-Glimmer-1.5-30B-INT4 使用未改动的 fractional-Q4 `libw4a8.so` 快速路径：在 T10 8–9 和 `dflash2-int4kv-1x1M-text-image.env` 上，测试镜像 4K/128 为 2,508.28 / 180.03、32K/512 为 2,487.50 / 179.86；基线为 2,439.53 / 178.05 与 2,457.83 / 180.47；两者启动 KV tokens 均为 1,561,356，图像卡片与续写检查均通过（差异在运行波动范围内）。
 
+### SM75 Muse W4A8 decode 内核调优
+
+SM75 fractional-Q4 的 `w4a8.cu`/`libw4a8.so` 保持 prefill 主核（`M >= 65`）不变，新增小 batch 非 volatile decode 内核：`M 1–8` 用 MSTEPS 1、`M 9–16` 用 MSTEPS 2、`M 33–64` 用 MSTEPS 8 与 64 行窄 N CTA；`M 17–32` 保持已发布的 MSTEPS 4 小核。full token tile 的 `token_scales` 读取增加 `lane < 16` 守卫，修复精确尺寸 workspace（`rows = 2048`、对齐的 `rows > 2048` 或 graph capture 私有存储）下 128 字节尾部越界读。
+
+kernel-only decode 延迟（µs，shipped → tuned）：qkv M16/64 72.9/91.4 → 52.0/72.8；gate 72.4/92.0 → 51.4/72.9；o 27.2/42.0 → 23.0/32.7；gate_up 183.4/382.3 → 180.8/330.2；down 117.5/195.6 → 96.5/146.4；M17–32 与 shipped 路径在运行噪声内。prefill 五形状加权 M512 持续吞吐 84.67 TOPS（宽 `gate_up`/`down` 形状为 90–95 TOPS；小 N 的 qkv/gate 仍是限制形状），prefill 主核未改动。
+
+2 × T10 端到端（Muse-Glimmer-1.5-30B-INT4、TP2、DFlash2/7、GPU P0 1590MHz）在运行波动内：4K/128 prefill 2,753–2,840 → 2,868 tok/s，decode 162–165 → 165.3–165.8 tok/s；32K/512 prefill 2,461–2,485 → 2,484–2,507 tok/s，decode 99.5–99.8 → 100.0–100.1 tok/s。质量门禁（chat、JSON、tool、27K 长上下文、图像 placeholder、GSM8K 4 题、3 次重复）相对 shipped 库 token IDs 完全一致、`max|Δlogprob| = 0`、`ΔNLL = 0`；精确形状/ canary / CUDA graph 检查以及 compute-sanitizer 的 memcheck/racecheck/synccheck 均 0 错误。
+
 ### SM75 FlashInfer FP8 verify tile-Q 对比
 
 默认 SM75 镜像应用 `docker/sm75/patches/muse/flashinfer-fp8-verify-tile-q.patch`，改编自 `lepoulet1/VLLM-SM75-lepoulet` 提交 `7851c990bcb4c087ba85b056b4084b5dc32e12e7`（`07-attn-glimmer.patch`，Apache-2.0；保留上游 FlashInfer 和 vLLM 声明）。在 SM75 上补丁通过 `MuseTileQ` 修改 FlashInfer FA2 planner：当打包 query 长度为 65–128、`head_dim`/`head_dim_qk` 为 128 且 KV 为 1 字节（FP8/FP4）时返回 `cta_tile_q=64`（上游为 128 行 tile）；其他形状保持上游 `FA2DetermineCtaTileQ` 结果。Muse-Glimmer DFlash2/7 校验步骤在 FP8 KV 上打包 8 query token × GQA 分组 16 = 128 行，因此 plan 从 128 变为 64。Dockerfile 还将 FA2 `batch_prefill.cu` 和 `batch_prefill_paged.cu` 的 include 指向打过补丁头文件的版本化副本（`scheduler_muse_tileq_v1.cuh`），使已有主机 FlashInfer JIT 缓存会重写生成的 host 源码并重编受影响的 batch-prefill 对象，而不会复用基线对象。
