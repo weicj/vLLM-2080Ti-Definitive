@@ -252,7 +252,8 @@ right pane already names the selected model family):
   (`DECODE_CONTEXT_PARALLEL_SIZE`, shown only for families that support it),
   prefix caching (a single canonical `ENABLE_PREFIX_CACHING` toggle; legacy
   `DISABLE_PREFIX_CACHING` state is migrated instead of shown as a conflicting
-  second switch), hybrid KV manager toggle, Mamba cache mode, disk KV cache
+  second switch), prefix retention interval, SWA next-turn prefix retention,
+  hybrid KV manager toggle, Mamba cache mode, disk KV cache
   directory (opens the directory browser), CPU staging bytes, disk prefix scope
   (`auto`/`full`/`fixed:N`/`ratio:R`), auto fallback ratio and minimum shared
   tokens, and the FlashInfer full-context KV staging budget in MiB for

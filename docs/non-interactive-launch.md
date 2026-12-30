@@ -193,8 +193,11 @@ request releases its blocks, the patch caches the sliding-window tail and
 refreshes the prefix checkpoints at the recently-used end of the free queue.
 
 This is a global launcher setting, not a route-profile field, and it is off
-by default. It requires prefix caching and is skipped for EAGLE/MTP
-speculative decoding; DFlash2 on Muse INT4 is supported. Enable it with
+by default. It requires prefix caching and applies to sliding-window attention
+groups; EAGLE/MTP speculative decoding (`use_eagle` groups) skips it, while
+DFlash2 on Muse INT4/FP8 remains supported. It is available for SWA routes
+such as Muse; hybrid full-attention/linear-attention routes without SWA layers
+(such as Qwen4 and Qwen3.5/3.8) are unaffected. Enable it with
 `--prefix-cache-next-turn-retention 1` (or
 `--set PREFIX_CACHE_NEXT_TURN_RETENTION=1`); the launcher exports
 `VLLM_SWA_NEXT_TURN_RETENTION=1` to the container. Use
@@ -233,8 +236,9 @@ and 7,040/98 cache counts and token-identical outputs to the patched image
 with retention off. The 200-token turn-1 and decode outputs matched
 token-for-token; multi-turn greedy outputs shared 24–26 turn-2 prefix tokens
 and then diverged because cached and recomputed KV paths are not numerically
-identical. This is an experimental opt-in feature validated only on this
-route, not a default profile setting.
+identical. This is an opt-in option, not a default profile setting. The
+launcher console exposes it under **Cache** as **SWA next-turn prefix
+retention** together with the retention interval.
 
 ## Looped Qwen4
 

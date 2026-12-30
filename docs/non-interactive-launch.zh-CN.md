@@ -143,7 +143,9 @@ lepoulet1 的
 补丁会缓存滑动窗口尾部，并把前缀检查点刷新到空闲队列最近使用的一端。
 
 这是 Launcher 的全局设置，不是路线 Profile 字段，默认关闭。它要求开启前缀缓存，
-并在 EAGLE/MTP 投机解码时跳过；Muse INT4 上的 DFlash2 受支持。使用
+并在 EAGLE/MTP 投机解码（`use_eagle` 组）时跳过；Muse INT4/FP8 上的 DFlash2 受支持。
+该选项作用于滑动窗口注意力组，适用于 Muse 等含 SWA 层的路线；Qwen4、Qwen3.5/3.8
+等全注意力+线性注意力混合路线不含 SWA 层，开关不会改变其缓存行为。使用
 `--prefix-cache-next-turn-retention 1`（或
 `--set PREFIX_CACHE_NEXT_TURN_RETENTION=1`）开启；launcher 会向容器导出
 `VLLM_SWA_NEXT_TURN_RETENTION=1`。用
@@ -178,7 +180,8 @@ interval 17920`，并在服务命令中加入 `--env VLLM_SWA_NEXT_TURN_RETENTIO
 缓存计数，且输出与补丁镜像关闭保留时逐 token 一致。第 1 轮 200-token 输出和
 decode 输出逐 token 一致；多轮贪心输出在第 2 轮共享前 24–26 个 token 后分叉，
 原因是缓存路径与重算路径的 KV 数值不完全相同。该功能仍是仅在上述路线验证过的
-实验性可选项，不是默认 Profile 设置。
+可选项，不是默认 Profile 设置；launcher console 在 **缓存** 分类中提供 **SWA
+下一轮前缀保留** 开关及保留检查间隔。
 
 ## Qwen4 循环模式
 
