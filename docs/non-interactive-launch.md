@@ -23,6 +23,22 @@ Useful options include `--model-dir`, `--speculative-model`, `--profile`,
 launcher/runtime settings. Do not add Prefix Cache, Mamba cache, GPU, DP size, port, or
 model-path fields to a profile; the validator rejects them.
 
+Use `--preflight` after resolving a configuration to run read-only host checks
+before starting Docker or loading a model: checkpoint and draft visibility,
+profile readability, writable log/state/runtime paths, TCP port availability,
+runtime image presence, selected GPU visibility/SM75/memory state, and disk KV
+storage/fingerprint checks. It exits with status `1` if any check fails.
+`--preflight-json` emits the same report as one JSON object for scripts and CI;
+warnings are reported but do not fail the command.
+
+```bash
+./launcher.sh \
+  --model-dir /path/to/Qwen3.8-27B-INT4 \
+  --profile qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env \
+  --gpu-devices 0,1 --tp-size 2 --pp-size 1 \
+  --port 8000 --preflight
+```
+
 Prefix Cache is a global launcher setting and defaults to enabled. Use
 `--set DISABLE_PREFIX_CACHING=1` to turn it off. Routes that require Prefix
 Cache to be disabled are listed under **Experimental profiles**.
