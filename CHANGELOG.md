@@ -2,6 +2,17 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## Unreleased
+
+- **SM75 generic W8A8 per-warp kernel:** a 4 × 2 warp-tiled CTA path for
+  `group_size=0` W8 (`m >= 256`) with per-tile/tail guards raises the forced
+  generic path above shipped generic (4K/128 prefill +10–14%, 32K/512 prefill
+  +8–12%) and slightly above Humming default (+7–8% prefill, about −2% decode)
+  while producing bit-identical token IDs and logprobs to shipped generic and
+  passing the strict quality gate. `VLLM_SM75_WINT8_LINEAR=auto` keeps W8 on
+  Humming; use `force` or `--quantization sm75_wint8` to opt in.
+  [Benchmarks](docs/muse-glimmer-benchmarks.md).
+
 ## v0.3.8
 
 2026-12-28
