@@ -235,7 +235,7 @@ run_launcher safety-clean \
   || fail "SAFETY_DIAGNOSTICS=1 clean run failed: $(cat "$TEST_ROOT/safety-clean.err")"
 grep -q '^  Safety diagnostics:   1 (source: cli)' "$TEST_ROOT/safety-clean.out" || fail "safety source label"
 grep -q '^  Graph policy:         eager (source: preset) -> eager' "$TEST_ROOT/safety-clean.out" || fail "safety eager graph"
-grep -q '^  Effective launch env: ENFORCE_EAGER=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0' "$TEST_ROOT/safety-clean.out" \
+grep -q '^  Effective launch env: ENFORCE_EAGER=1 KV_CACHE_DTYPE=auto SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0' "$TEST_ROOT/safety-clean.out" \
   || fail "safety effective env"
 grep -Fq -- '--enforce-eager' "$TEST_ROOT/safety-clean.out" || fail "safety missing --enforce-eager"
 ! grep -Fq -- '--compilation-config' "$TEST_ROOT/safety-clean.out" || fail "safety emitted compilation config"
@@ -254,7 +254,7 @@ run_launcher safe-legacy \
   -- --print-config --mode safe \
   || fail "legacy --mode safe must exit 0: $(cat "$TEST_ROOT/safe-legacy.err")"
 grep -q 'SAFETY DIAGNOSTICS — DIAGNOSTIC / QUALITY ORACLE ONLY — NOT FOR PRODUCTION' "$TEST_ROOT/safe-legacy.out" || fail "safe banner missing"
-grep -q '^  Effective launch env: ENFORCE_EAGER=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0' "$TEST_ROOT/safe-legacy.out" \
+grep -q '^  Effective launch env: ENFORCE_EAGER=1 KV_CACHE_DTYPE=auto SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0' "$TEST_ROOT/safe-legacy.out" \
   || fail "legacy safe effective env"
 grep -q 'WARNING: SAFETY_DIAGNOSTICS=1 overrides conflicting settings' "$TEST_ROOT/safe-legacy.err" || fail "legacy safe conflict warning missing"
 grep -q 'KV_CACHE_DTYPE=nvfp4->float16' "$TEST_ROOT/safe-legacy.err" || fail "legacy safe KV conflict"
@@ -343,7 +343,7 @@ run_launcher legacy-stable \
   || fail "legacy MODE=stable print-config failed: $(cat "$TEST_ROOT/legacy-stable.err")"
 grep -q 'WARNING: MODE=stable is a legacy alias' "$TEST_ROOT/legacy-stable.err" || fail "stable alias warning missing"
 grep -q '^  Safety diagnostics:   1 ' "$TEST_ROOT/legacy-stable.out" || fail "stable did not map to SAFETY_DIAGNOSTICS=1"
-grep -q '^  Effective launch env: ENFORCE_EAGER=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0' "$TEST_ROOT/legacy-stable.out" \
+grep -q '^  Effective launch env: ENFORCE_EAGER=1 KV_CACHE_DTYPE=auto SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0' "$TEST_ROOT/legacy-stable.out" \
   || fail "stable alias did not enforce safe derived env"
 
 run_launcher legacy-speed \
@@ -388,7 +388,7 @@ run_mode_cycle() {
       printf "fast4: E=%s L=%s G=%s\n" "${ENFORCE_EAGER:-}" "${DISABLE_LOG_STATS:-}" "${GRAPH_POLICY:-}"
     ' _ "$ROOT/launcher.sh" > "$TEST_ROOT/cycle-$label.out" 2> "$TEST_ROOT/cycle-$label.err"
   grep -qx 'fast: E=0 L=0 M=detailed' "$TEST_ROOT/cycle-$label.out" || fail "cycle-$label fast (initial E=$initial): $(cat "$TEST_ROOT/cycle-$label.out")"
-  grep -qx 'safe: E=1 L=0 KV=float16 SPEC=none TOK=0 M= PRE=1' "$TEST_ROOT/cycle-$label.out" || fail "cycle-$label safe: $(cat "$TEST_ROOT/cycle-$label.out")"
+      grep -qx 'safe: E=1 L=0 KV=auto SPEC=none TOK=0 M= PRE=1' "$TEST_ROOT/cycle-$label.out" || fail "cycle-$label safe: $(cat "$TEST_ROOT/cycle-$label.out")"
   grep -qx 'fast2: E=0 L=0 SPEC=none TOK=0' "$TEST_ROOT/cycle-$label.out" || fail "cycle-$label fast2: $(cat "$TEST_ROOT/cycle-$label.out")"
   grep -qx 'fast3: M=detailed' "$TEST_ROOT/cycle-$label.out" || fail "cycle-$label fast3"
   grep -qx 'normal: E=0 L=1 G=default' "$TEST_ROOT/cycle-$label.out" || fail "cycle-$label normal: $(cat "$TEST_ROOT/cycle-$label.out")"

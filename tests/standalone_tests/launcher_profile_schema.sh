@@ -1122,8 +1122,9 @@ done
   ! grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=1' <<<"$opts"
   unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
 
-  # Qwen3.8-Flash-Next is MODEL_FAMILY=qwen4 (Qwen4Exp), which never sets
-  # QWEN4_SM75_TUNING, so QSA defaults must be model-family gated.
+  # Qwen3.8-Flash-Next is MODEL_FAMILY=qwen4 (Qwen4Exp), not qwen4_moe: the
+  # explicit tuning axis stays at its default "auto" but resolves off, so QSA
+  # defaults must be model-family gated.
   unset QWEN4_SM75_TUNING VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
   MODEL_DIR=$qsa_root/Qwen3.8-Flash-Next
   SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DFlash2
@@ -1133,8 +1134,9 @@ done
   apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/gguf_iq1_m_coder/4x16G/tp4/dflash2-fp8kv-3x262K-text-image.env"
   prepare_runtime_defaults
   assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next model family"
-  assert_eq "" "${QWEN4_SM75_TUNING:-}" "Qwen3.8-Flash-Next leaves QWEN4_SM75_TUNING unset"
+  assert_eq auto "${QWEN4_SM75_TUNING:-}" "Qwen3.8-Flash-Next keeps default QWEN4_SM75_TUNING=auto"
   build_args 127.0.0.1
+  assert_eq 0 "${QWEN4_SM75_TUNING_RESOLVED:-}" "Qwen3.8-Flash-Next resolves tuning off"
   assert_qsa_flags "Qwen3.8-Flash-Next GGUF route"
 
   export VLLM_SM75_QSA_ATTN_CUDA=0 VLLM_SM75_QSA_INDEXER_CUBLAS=0
