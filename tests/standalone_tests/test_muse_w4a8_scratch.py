@@ -29,6 +29,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 W4A8_PATH = ROOT / "docker/sm75/runtime/muse/vllm_sm75_muse/w4a8.py"
 WINT8_OPS_PATH = ROOT / "docker/sm75/runtime/w_int8/vllm_sm75_wint8/ops.py"
+MUSE_FAST_PATH = ROOT / "docker/sm75/runtime/muse/vllm_sm75_muse/muse_fast.py"
 
 
 class _FakeFunc:
@@ -292,6 +293,89 @@ def test_w4a8_growth_is_stream_scoped():
     assert [t.data_ptr() for t in big] != [t.data_ptr() for t in small]
 
 
+def test_w4a8_fused_allowance_and_strict_default():
+    w4a8 = _load_w4a8()
+    torch_mod = w4a8._test_torch
+    w4a8.clear_workspaces()
+    _set_stream(torch_mod, 111)
+    # The fused SwiGLU consumer reads [rows, 2*k] and writes [rows, k].
+    fused_in = FakeTensor((1024, 19968))
+    codes, sums, scales = w4a8.get_workspace(
+        fused_in, 1024, 9984, input_width=19968
+    )
+    mpad = (1024 + 63) // 64 * 64
+    groups = 9984 // 256
+    sum_stride = (1024 + 7) // 8 * 8
+    assert codes.numel() == mpad * 9984
+    assert sums.numel() == groups * sum_stride
+    assert scales.numel() == 1024
+    # Ordinary callers stay strict: neither the fused input nor a wrong
+    # explicit input_width is accepted without opting in.
+    _expect_value_error(
+        lambda: w4a8.get_workspace(fused_in, 1024, 9984), "shape"
+    )
+    _expect_value_error(
+        lambda: w4a8.get_workspace(FakeTensor((8, 768)), 8, 512, input_width=768),
+        "multiple of k",
+    )
+    _expect_value_error(
+        lambda: w4a8.get_workspace(FakeTensor((8, 512)), 8, 512, input_width=1024),
+        "shape",
+    )
+    _expect_value_error(
+        lambda: w4a8.get_workspace(
+            FakeTensor((8, 512), dtype=F32), 8, 512, input_width=512
+        ),
+        "FP16",
+    )
+    _expect_value_error(
+        lambda: w4a8.get_workspace(
+            FakeTensor((8, 512), stride=(0, 1), contiguous=False),
+            8,
+            512,
+            input_width=512,
+        ),
+        "contiguous",
+    )
+
+
+def test_silu_quant_fused_input_regression():
+    """Muse INT4 TP2 startup: silu_quant reads [rows, 2*k] for a [rows, k] scratch."""
+    w4a8 = _load_w4a8()
+    torch_mod = w4a8._test_torch
+    w4a8.clear_workspaces()
+    _set_stream(torch_mod, 111)
+    muse_fast = _load_muse_fast(w4a8)
+    gate_up = FakeTensor((1024, 19968))
+    result = muse_fast.silu_quant(gate_up)
+    assert result is not None, "fused silu_quant must accept contiguous FP16 gate/up"
+    shape, rows, k, codes, sums, scales = result
+    assert shape == (1024, 9984)
+    assert rows == 1024
+    assert k == 9984
+    mpad = (1024 + 63) // 64 * 64
+    groups = 9984 // 256
+    sum_stride = (1024 + 7) // 8 * 8
+    assert codes.numel() == mpad * 9984
+    assert sums.numel() == groups * sum_stride
+    assert scales.numel() == 1024
+    calls = w4a8._test_lib.funcs["muse_w4a8_silu_quantize"].calls
+    assert len(calls) == 1
+    assert calls[0][4] == 1024 and calls[0][5] == 111
+    # Rejected inputs still fall back to the non-fused path (None).
+    try:
+        assert muse_fast.silu_quant(FakeTensor((1024, 9984))) is None
+        assert muse_fast.silu_quant(FakeTensor((1024, 19968), dtype=F32)) is None
+        assert (
+            muse_fast.silu_quant(
+                FakeTensor((1024, 19968), stride=(0, 1), contiguous=False)
+            )
+            is None
+        )
+    finally:
+        muse_fast._restore_stub_modules()
+
+
 def _expect_value_error(fn, needle):
     try:
         fn()
@@ -353,6 +437,48 @@ def test_w4a8_zero_rows_returns_empty_workspace():
 
 class _FakeLibForOps(_FakeLib):
     pass
+
+
+def _load_muse_fast(w4a8):
+    """Load muse_fast.py as a package sibling of the stub w4a8 module."""
+    torch_mod = w4a8._test_torch
+    pkg = types.ModuleType("vllm_sm75_muse")
+    pkg.__path__ = []
+    pkg.w4a8 = w4a8
+    lib = _FakeLib()
+    spec = importlib.util.spec_from_file_location(
+        "vllm_sm75_muse.muse_fast", MUSE_FAST_PATH
+    )
+    module = importlib.util.module_from_spec(spec)
+    saved = {
+        name: sys.modules.get(name)
+        for name in (
+            "torch",
+            "vllm_sm75_muse",
+            "vllm_sm75_muse.w4a8",
+            "vllm_sm75_muse.muse_fast",
+        )
+    }
+    sys.modules["torch"] = torch_mod
+    sys.modules["vllm_sm75_muse"] = pkg
+    sys.modules["vllm_sm75_muse.w4a8"] = w4a8
+    sys.modules["vllm_sm75_muse.muse_fast"] = module
+
+    def _restore():
+        for name, value in saved.items():
+            if value is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = value
+
+    module._restore_stub_modules = _restore
+    try:
+        with patch.object(ctypes, "CDLL", return_value=lib):
+            spec.loader.exec_module(module)
+    except BaseException:
+        _restore()
+        raise
+    return module
 
 
 def _load_wint8_ops():

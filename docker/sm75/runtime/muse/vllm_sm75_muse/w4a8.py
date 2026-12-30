@@ -318,21 +318,43 @@ _WORKSPACES: dict[tuple[int, int, int], _Workspace] = {}
 _DEFAULT_WORKSPACE_ROWS = 2048
 
 
-def _check_scratch_input(x: torch.Tensor, rows: int, k: int) -> None:
-    """Validate a quantized-activation scratch request before allocation."""
+def _check_scratch_input(
+    x: torch.Tensor, rows: int, k: int, *, input_width: int | None = None
+) -> None:
+    """Validate a quantized-activation scratch request before allocation.
+
+    ``k`` is the width of the *quantized output* / scratch.  Ordinary
+    quantizers consume a tensor of the same width, but the fused SwiGLU path
+    (``muse_fast.silu_quant``) consumes a ``[rows, 2 * k]`` gate/up stack and
+    writes the post-SwiGLU activations into a half-width ``[rows, k]``
+    scratch.  Callers that pre-transform the activation pass the consumed
+    input width explicitly via ``input_width``; everything else keeps the
+    strict ``x.shape == (rows, k)`` check.
+    """
+    if input_width is None:
+        input_width = k
     if not isinstance(rows, int) or isinstance(rows, bool) or rows < 0:
         raise ValueError(f"rows must be a non-negative int, got {rows!r}")
     if not isinstance(k, int) or isinstance(k, bool) or k <= 0 or k % 256 != 0:
         raise ValueError(
             f"width must be a positive multiple of 256, got {k!r}"
         )
+    if (
+        not isinstance(input_width, int)
+        or isinstance(input_width, bool)
+        or input_width < k
+        or input_width % k != 0
+    ):
+        raise ValueError(
+            f"input_width must be a positive multiple of k, got {input_width!r}"
+        )
     if x.dtype != torch.float16:
         raise ValueError(
             f"Muse W4A8 requires FP16 scratch input, got {x.dtype}"
         )
-    if x.ndim != 2 or tuple(x.shape) != (rows, k):
+    if x.ndim != 2 or tuple(x.shape) != (rows, input_width):
         raise ValueError(
-            f"scratch input shape {tuple(x.shape)} != ({rows}, {k})"
+            f"scratch input shape {tuple(x.shape)} != ({rows}, {input_width})"
         )
     if not x.is_contiguous():
         raise ValueError("scratch input must be contiguous")
@@ -373,7 +395,9 @@ def clear_workspaces() -> None:
     _WORKSPACES.clear()
 
 
-def get_workspace(x: torch.Tensor, rows: int, k: int):
+def get_workspace(
+    x: torch.Tensor, rows: int, k: int, *, input_width: int | None = None
+):
     """Return reusable scratch tensors.
 
     A shared workspace avoids per-call allocation in decode and keeps CUDA
@@ -383,8 +407,12 @@ def get_workspace(x: torch.Tensor, rows: int, k: int):
     more rows than the stream's cached capacity we grow it; during graph
     capture we always fall back to private allocations so a captured pointer
     is never retired by a later eager growth.
+
+    ``k`` is always the quantized output (scratch) width; fused inputs that
+    feed a wider tensor (e.g. ``silu_quant`` reading a ``2 * k`` gate/up
+    stack) pass ``input_width``.
     """
-    _check_scratch_input(x, rows, k)
+    _check_scratch_input(x, rows, k, input_width=input_width)
     key = workspace_key(x, k)
     capturing = bool(torch.cuda.is_current_stream_capturing())
     if rows == 0 or capturing:

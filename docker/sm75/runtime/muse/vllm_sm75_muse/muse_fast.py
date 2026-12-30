@@ -87,7 +87,11 @@ def silu_quant(gate_up):
         return None
     from . import w4a8
 
-    codes, sums, scales = w4a8.get_workspace(gate_up, rows, 9984)
+    # Fused SwiGLU consumes the [rows, 2*k] gate/up stack but writes the
+    # post-SwiGLU [rows, k] activations into a half-width scratch.
+    codes, sums, scales = w4a8.get_workspace(
+        gate_up, rows, 9984, input_width=gate_up.shape[1]
+    )
     w4a8.silu_quantize(
         gate_up,
         codes,
