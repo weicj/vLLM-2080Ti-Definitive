@@ -1476,6 +1476,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   DISABLE_PREFIX_CACHING
   VLLM_ENFORCE_STRICT_TOOL_CALLING
   VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+  VLLM_DFLASH_PREP_SEQ_LENS
   MAMBA_CACHE_MODE
   ENFORCE_EAGER
   ACTIVATION_STEERING
@@ -1585,6 +1586,7 @@ INSTANCE_PRESET_EXTRA_KEYS=(
   VLLM_INT8KV_FA_PREFILL
   SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH
   SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION
+  VLLM_DFLASH_PREP_SEQ_LENS
   SPECULATIVE_DRAFT_TP_SIZE
   SPECULATIVE_MAX_MODEL_LEN
   SPECULATIVE_ATTENTION_BACKEND
@@ -2950,6 +2952,7 @@ save_manager_state() {
     printf 'TOOL_PARSER_PLUGIN=%q\n' "${TOOL_PARSER_PLUGIN:-}"
     printf 'VLLM_ENFORCE_STRICT_TOOL_CALLING=%q\n' "${VLLM_ENFORCE_STRICT_TOOL_CALLING:-}"
     printf 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=%q\n' "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}"
+    printf 'VLLM_DFLASH_PREP_SEQ_LENS=%q\n' "${VLLM_DFLASH_PREP_SEQ_LENS:-}"
     # Mode-derived values (ENFORCE_EAGER / DISABLE_LOG_STATS) are not saved:
     # they are recomputed by apply_mode from MODE on every run.
     printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-}"
@@ -7752,6 +7755,16 @@ validate_spec_decode_metrics() {
   esac
 }
 
+validate_dflash_prep_seq_lens() {
+  local value=${VLLM_DFLASH_PREP_SEQ_LENS:-}
+  [[ -n "$value" ]] || return 0
+  if [[ ! "$value" =~ ^[012]$ ]]; then
+    echo "ERROR: VLLM_DFLASH_PREP_SEQ_LENS must be 0 (off), 1 (reuse), or 2 (verify)." >&2
+    return 1
+  fi
+  export VLLM_DFLASH_PREP_SEQ_LENS
+}
+
 graph_policy_normalize() {
   case "${1:-}" in
     auto|eager|default|piecewise|full_decode_only|full_and_piecewise) printf '%s\n' "$1" ;;
@@ -10101,6 +10114,7 @@ prepare_runtime_defaults() {
   validate_runtime_policy || { echo "ERROR: invalid runtime configuration (runtime policy)." >&2; exit 1; }
   validate_optimization_level || return 1
   validate_spec_decode_metrics || return 1
+  validate_dflash_prep_seq_lens || return 1
   validate_speculative_route || return 1
   validate_dspine2_route || return 1
   local speculative_method
@@ -10232,6 +10246,7 @@ Launch summary:
   CUDA graph memory estimate: $(current_cudagraph_memory_profile_label)
   Spec decode:          $(current_speculative_label)
   Spec metrics:         ${PER_REQUEST_SPEC_DECODE_METRICS:-none}
+  FlashInfer spec prefetch: ${VLLM_DFLASH_PREP_SEQ_LENS:-0}
   DFlash draft fetch:   $(current_dflash_download_route_label)
   Message type:         $message_type
   Chat template:        $(current_template_label)

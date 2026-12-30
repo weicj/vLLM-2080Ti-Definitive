@@ -197,7 +197,8 @@ Profile、拓扑、运行参数）。
   最小共享 token 数，以及 NemoChonk 和 Muse INT4 KV 的 FlashInfer 整段 KV 暂存预算（MiB）。
 - **投机解码**：投机方式（`none`/`mtp`/`dflash`/`dflash2`/`dspark`）、token 数、
   草稿模型路径（打开草稿浏览器）、草稿采样方式、草稿注意力后端/KV 精度、草稿 TP 大小、
-  本地 argmax 归约；逐请求投机指标属于诊断项，放在最后。
+  本地 argmax 归约、FlashInfer 投机 `seq_lens` 预取（`VLLM_DFLASH_PREP_SEQ_LENS`）；
+  逐请求投机指标属于诊断项，放在最后。
 - **并行**：Qwen4 布局与 PP 层切分（校验合计 40）、Muse 布局与层切分（校验合计 52）、
   NemoChonk 布局与层切分（校验 4 段合计 40）、自定义 all-reduce 模式（`auto`/`off`）、
   支持架构的解码上下文并行，以及 NCCL P2P 级别（`NCCL_P2P_LEVEL`）。界面只保留这一个 all-reduce 控件；旧的

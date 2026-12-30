@@ -259,7 +259,8 @@ right pane already names the selected model family):
   NemoChonk and Muse INT4 KV.
 - **Speculative**: speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`),
   tokens, draft path (opens the draft model browser), draft sampling method,
-  attention backend/KV precision, draft TP size, local argmax reduction and
+  attention backend/KV precision, draft TP size, local argmax reduction,
+  FlashInfer speculative `seq_lens` prefetch (`VLLM_DFLASH_PREP_SEQ_LENS`) and
   per-request speculative metrics.
 - **Parallel**: Qwen4 layout/layer partition (validated to total 40), Muse
   layout/layer partition (validated to 52), NemoChonk layout/layer partition

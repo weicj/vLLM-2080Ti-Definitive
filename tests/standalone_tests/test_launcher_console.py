@@ -1508,6 +1508,10 @@ class ConsoleDataTests(unittest.TestCase):
         }
         self.assertTrue(required <= set(data.FIELD_BY_KEY))
         self.assertEqual(data.FIELD_BY_KEY["OPTIMIZATION_LEVEL"].options, ("", "0", "1", "2", "3"))
+        self.assertEqual(
+            data.FIELD_BY_KEY["VLLM_DFLASH_PREP_SEQ_LENS"].options,
+            ("", "0", "1", "2"),
+        )
         self.assertIn("dspark", data.FIELD_BY_KEY["SPECULATIVE_METHOD"].options)
         self.assertIn("text+image", data.FIELD_BY_KEY["MESSAGE_TYPE"].options)
         self.assertIn("int8_per_token_head", data.FIELD_BY_KEY["KV_CACHE_DTYPE"].options)
