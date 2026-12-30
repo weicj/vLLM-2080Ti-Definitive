@@ -6,7 +6,7 @@ import torch
 import triton
 import triton.language as tl
 
-from ..qsa_kv_scale import (
+from .qsa_kv_scale import (
     E4M3_HALF_EXPONENT,
     decode_scale_factors,
     validate_scale_for_prefill,

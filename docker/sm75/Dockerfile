@@ -181,6 +181,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
         "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-runtime/build-sm75.py "$site"; \
     python3 -c 'import vllm.models.qwen4_exp.nvidia.qsa_kv_scale as k; assert k.SCALE_FILE_SCHEMA == "qwen4_fp8_kv_scales_v1"; print("qsa_kv_scale import OK", k.SCALE_FILE_SCHEMA)'; \
+    python3 -c 'import vllm.models.qwen4_exp.nvidia.qsa_sm75_prefill; print("qsa_sm75_prefill import OK")'; \
     test -f "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_det_topk.so"; \
     python3 -c 'import vllm.models.qwen4_exp.nvidia.ops.qsa_indexer as m; assert "_qsa_det_topk" not in m.__dict__; op = m._get_qsa_det_topk(); assert callable(op.canonicalize_topk); assert op.API_VERSION == 2; assert op.API_CONTRACT == "qsa_det_topk.v2"; assert op.FAILURE_SENTINEL == -1; assert op.SUPPORTS_FAILURE_SENTINEL is True; print("qsa_indexer import + qsa_det_topk ABI smoke OK:", op.API_VERSION, op.API_CONTRACT)'; \
     python3 -m compileall -q "$site/vllm/models/qwen4_exp/common" \
