@@ -2619,24 +2619,7 @@ class RenderMixin:
         cached = getattr(self, "_project_metadata_cache", None)
         if cached is not None:
             return cached
-        meta: dict[str, str] = {}
-        try:
-            text = (self.root / "PROJECT_RELEASE.env").read_text(
-                encoding="utf-8", errors="replace"
-            )
-        except OSError:
-            text = ""
-        for raw_line in text.splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            key = key.strip()
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            if key:
-                meta[key] = value
+        meta = data.read_project_metadata(self.root)
         self._project_metadata_cache = meta
         return meta
 

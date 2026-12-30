@@ -79,7 +79,9 @@ real benchmark or smoke result that proves the changed path still works.
 
 - Do not commit local caches, model weights, logs, temporary workspace state,
   run outputs, or generated native build artifacts.
-- Keep `README.md`, `README.zh-CN.md`, `CHANGELOG.md`, `VERSION`, and
-  `PROJECT_RELEASE.env` aligned for releases.
+- `VERSION` is the single source of truth for the fork release version.
+  `PROJECT_RELEASE.env` derives `FORK_RELEASE` from it, `README.md` and
+  `README.zh-CN.md` link to it, and `CHANGELOG.md`'s top release entry matches
+  it at release time.
 - Release tags and GitHub Releases are separate. Pushing a tag is not enough to
   update the GitHub Release page.

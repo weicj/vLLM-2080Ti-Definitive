@@ -1922,6 +1922,9 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(payload["mode"], "archive")
             self.assertEqual(payload["local_version"], "0.3.7-post3")
             self.assertEqual(payload["remote_version"], "0.3.8")
+            metadata = data.read_project_metadata(root)
+            self.assertEqual(metadata["VERSION"], "0.3.7-post3")
+            self.assertEqual(metadata["FORK_RELEASE"], "0.3.7-post3")
             self.assertTrue(payload["available"])
             self.assertTrue(payload["can_update"])
             self.assertEqual(payload["error"], "")
@@ -6085,6 +6088,13 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn(str(app.state_file), about_text)
             self.assertIn((Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip(), about_text)
             self.assertIn("vLLM 0.34.0", about_text)
+            repo_version = (Path(__file__).resolve().parents[2] / "VERSION").read_text(
+                encoding="utf-8"
+            ).strip()
+            self.assertEqual(
+                app._project_metadata().get("FORK_RELEASE"),
+                repo_version,
+            )
             self.assertEqual(
                 app._project_metadata().get("PROJECT_NAME"),
                 "vLLM 2080 Ti Definitive Edition",
