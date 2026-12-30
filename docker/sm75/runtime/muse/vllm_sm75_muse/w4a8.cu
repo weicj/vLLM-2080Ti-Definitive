@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 #ifndef W4A8_MODE
 #define W4A8_MODE 0
@@ -29,6 +30,10 @@
 #define W4A8_SUMS_Q 3
 #endif
 constexpr int kTokenGroup = W4A8_TOKEN_GROUP;
+// Upper bound for peer-flag polling.  -1 (default) preserves the legacy
+// unbounded wait; a non-negative value aborts once exceeded instead of
+// hanging the GPU forever on a lost peer.
+constexpr long long kPeerFlagTimeoutNs = -1;
 // bit 0: skip global loads, bit 1: skip compute, bit 2: skip group epi,
 // bit 3: skip final global store
 #define W4A8_NOLOAD ((W4A8_MODE & 1) != 0)
@@ -45,6 +50,14 @@ __device__ __forceinline__ void mma_s8_k16_nv(int& c0, int& c1, unsigned a,
         "{%0,%1}, {%2}, {%3}, {%0,%1};\n"
         : "+r"(c0), "+r"(c1)
         : "r"(a), "r"(b));
+}
+
+bool fp_fused_peer_allowed() {
+    const char* v = std::getenv("VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED");
+    if (v == nullptr) return false;
+    return std::strcmp(v, "1") == 0 || std::strcmp(v, "true") == 0 ||
+           std::strcmp(v, "TRUE") == 0 || std::strcmp(v, "yes") == 0 ||
+           std::strcmp(v, "YES") == 0;
 }
 
 constexpr int kMSteps = 8; // per warp token block is 64
@@ -634,10 +647,17 @@ __device__ __forceinline__ float inv_rms_6656_buf(const half2 (&x)[13],
     return rsqrtf(v * (1.f / 6656.f) + eps);
 }
 
-__device__ __forceinline__ void wait_peer_flag(const int* flag, int seq) {
+// Polls a peer flag.  Note: enabling a real timeout also requires an
+// outbound keep-alive / source-lifetime guarantee in the Python bridge, so
+// kPeerFlagTimeoutNs stays -1 (unbounded) until a GPU parity run validates
+// the watchdog; callers must not continue with a partially received buffer.
+__device__ __forceinline__ void wait_peer_flag(const int* flag, int seq,
+                                               long long timeout_ns) {
     if (flag != nullptr) {
         if (threadIdx.x == 0) {
             const int* fp = flag;
+            unsigned long long start_ns = 0;
+            if (timeout_ns >= 0) start_ns = clock64();
             for (;;) {
                 int v;
                 asm volatile("ld.global.cv.u32 %0, [%1];"
@@ -645,6 +665,12 @@ __device__ __forceinline__ void wait_peer_flag(const int* flag, int seq) {
                              : "l"(fp)
                              : "memory");
                 if (v >= seq) break;
+                if (timeout_ns >= 0 &&
+                    clock64() - start_ns > (unsigned long long)timeout_ns) {
+                    printf("w4a8 peer flag timeout: slot=%d seq=%d\n", seq & 63,
+                           seq);
+                    __trap();
+                }
                 __nanosleep(64);
             }
         }
@@ -662,7 +688,7 @@ __global__ __launch_bounds__(256) void norm_quant_post_attn_fused_kernel(
     int base_seq, int chunk_rows, half2* __restrict__ residual_out,
     int8_t* __restrict__ codes, int32_t* __restrict__ sums,
     float* __restrict__ scales, int m, int sum_stride, int code_mpad,
-    float eps_post, float eps_preff) {
+    float eps_post, float eps_preff, long long timeout_ns) {
     const int token = blockIdx.x;
     if (token >= m) return;
     const int tid = threadIdx.x;
@@ -670,7 +696,7 @@ __global__ __launch_bounds__(256) void norm_quant_post_attn_fused_kernel(
     const int warp = tid >> 5;
     {
         const int target = base_seq + token / chunk_rows;
-        wait_peer_flag(flag + (target & 63), target);
+        wait_peer_flag(flag + (target & 63), target, timeout_ns);
     }
     const int64_t row = static_cast<int64_t>(token) * 3328;
     half2 x[13];
@@ -811,7 +837,7 @@ __global__ __launch_bounds__(256) void norm_residual_fused_kernel(
     const int tid = threadIdx.x;
     {
         const int target = base_seq + token / chunk_rows;
-        wait_peer_flag(flag + (target & 63), target);
+        wait_peer_flag(flag + (target & 63), target, kPeerFlagTimeoutNs);
     }
     const int64_t row = static_cast<int64_t>(token) * 3328;
     half2 a[13];
@@ -887,6 +913,21 @@ void fused_post_attn_norm_quant(
     int32_t* sums, float* scales, int m, float eps_post, float eps_preff,
     cudaStream_t stream) {
     if (m <= 0) return;
+    // All kernel pointers below are declared __restrict__; aliasing any of
+    // them is undefined behaviour, so reject overlapping ranges outright.
+    const __half* ptrs[] = {x_local, x_peer, hidden, w_post, w_preff,
+                            residual_out};
+    for (int i = 0; i < 6; ++i) {
+        for (int j = i + 1; j < 6; ++j) {
+            if (ptrs[i] != nullptr && ptrs[i] == ptrs[j]) {
+                std::fprintf(stderr,
+                             "fused_post_attn_norm_quant requires distinct "
+                             "tensor buffers (input %d aliases %d)\n",
+                             i, j);
+                std::abort();
+            }
+        }
+    }
     const int code_mpad = (m + 63) & ~63;
     const int sum_stride = (m + 7) & ~7;
     norm_quant_post_attn_fused_kernel<<<m, 256, 0, stream>>>(
@@ -896,7 +937,7 @@ void fused_post_attn_norm_quant(
         reinterpret_cast<const half2*>(w_post),
         reinterpret_cast<const half2*>(w_preff), flag, base_seq, chunk_rows,
         reinterpret_cast<half2*>(residual_out), codes, sums, scales, m,
-        sum_stride, code_mpad, eps_post, eps_preff);
+        sum_stride, code_mpad, eps_post, eps_preff, kPeerFlagTimeoutNs);
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -905,6 +946,18 @@ void fused_norm_residual(const __half* x_local, const __half* x_peer,
                          const int* flag, int base_seq, int chunk_rows,
                          __half* y, int m, float eps, cudaStream_t stream) {
     if (m <= 0) return;
+    const __half* ptrs[] = {x_local, x_peer, residual, w, y};
+    for (int i = 0; i < 5; ++i) {
+        for (int j = i + 1; j < 5; ++j) {
+            if (ptrs[i] != nullptr && ptrs[i] == ptrs[j]) {
+                std::fprintf(stderr,
+                             "fused_norm_residual requires distinct tensor "
+                             "buffers (input %d aliases %d)\n",
+                             i, j);
+                std::abort();
+            }
+        }
+    }
     norm_residual_fused_kernel<<<m, 256, 0, stream>>>(
         reinterpret_cast<const half2*>(x_local),
         reinterpret_cast<const half2*>(x_peer),
@@ -2132,14 +2185,19 @@ void w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
     CUDA_CHECK(cudaGetLastError());
 }
 
+// local may alias peer (out is the local buffer); out must not alias either
+// restrict input.  The kernel performs out = local + peer.
 __global__ void w4a8_reduce_add_kernel(const __half* __restrict__ local,
                                       const __half* __restrict__ peer,
-                                      __half* __restrict__ out, int numel,
-                                      int call_id, int* __restrict__ peer_flags,
-                                      int* __restrict__ own_flags, int slot) {
+                                      __half* out, int numel, int call_id,
+                                      int* __restrict__ peer_flags,
+                                      int* __restrict__ own_flags, int slot,
+                                      long long timeout_ns) {
     if (threadIdx.x == 0) {
         const int* fp = peer_flags + slot;
         const int* fo = own_flags + slot;
+        unsigned long long start_ns = 0;
+        if (timeout_ns >= 0) start_ns = clock64();
         for (;;) {
             int vp, vo;
             asm volatile("ld.global.cv.u32 %0, [%1];"
@@ -2151,6 +2209,12 @@ __global__ void w4a8_reduce_add_kernel(const __half* __restrict__ local,
                          : "l"(fo)
                          : "memory");
             if (vp >= call_id && vo >= call_id) break;
+            if (timeout_ns >= 0 &&
+                clock64() - start_ns > (unsigned long long)timeout_ns) {
+                printf("w4a8 peer flag timeout: slot=%d seq=%d\n", slot,
+                       call_id);
+                __trap();
+            }
             __nanosleep(64);
         }
     }
@@ -2209,6 +2273,12 @@ void w4a8_gemm_pipeline_impl(
     int* local_own_flags = local_flags + 64;
     if (k % 256 != 0) {
         std::fprintf(stderr, "w4a8_gemm_pipeline requires K %% 256 == 0\n");
+        std::abort();
+    }
+    if (fused && !fp_fused_peer_allowed()) {
+        std::fprintf(stderr,
+                     "w4a8_gemm_pipeline_copy is disabled without "
+                     "VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED=1\n");
         std::abort();
     }
     static constexpr int kMaxChunks = 16;
@@ -2283,7 +2353,7 @@ void w4a8_gemm_pipeline_impl(
             int slot = seqs[i] & 63;
             w4a8_reduce_add_kernel<<<blocks, 256, 0, compute_stream>>>(
                 out + offset, local_recv + offset, out + offset, numel, seqs[i],
-                local_flags, local_own_flags, slot);
+                local_flags, local_own_flags, slot, kPeerFlagTimeoutNs);
             CUDA_CHECK(cudaGetLastError());
         }
     }
