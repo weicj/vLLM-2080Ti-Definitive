@@ -99,6 +99,22 @@ console 的 Service 设置也提供同一开关）后，只会跳过 launcher �
 这不是容量提升，只改变准入策略。仍需为 prefill 激活留出余量，并在目标负载下
 检查实时 KV 总和。该开关默认关闭。
 
+## SM75 FlashInfer PCIe 归约
+
+在 SM75 多卡路线上，自定义 all-reduce 默认启用；当满足以下全部条件时，launcher
+会自动选择 FlashInfer 的 PCIe IPC all-reduce：`TP_SIZE > 1`、未设置
+`NCCL_P2P_DISABLE=1`、未关闭自定义 all-reduce（`CUSTOM_ALL_REDUCE_MODE=off` 或
+`DISABLE_CUSTOM_ALL_REDUCE=1`）、所选 GPU 的计算能力均为 7.5、GPU rank 顺序检查
+通过，且未显式设置 `VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC`。该策略与模型族无关，
+适用于 Qwen4、Qwen3.5/3.8、Muse、DeepSeek 及其他 SM75 路线；TP1 × 纯 PP 布局保持
+不变。
+
+显式设置 `VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0` 或 `1` 始终优先。启动时
+launcher 仍会检查所有 TP 对以及相邻 PP 对的 P2P 访问；检查失败会回落到 NCCL
+共享内存传输，强制设置 `VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0`，并添加
+`--disable-custom-all-reduce`。`--print-config` 的 `Custom all-reduce` 字段会显示
+最终选择。Qwen3.8 2x220K 前缀缓存路线有意保留 NCCL，不自动启用。
+
 ## SWA 下一轮前缀保留
 
 前缀缓存通常只复用已完成请求的全注意力 KV 块；滑动窗口 KV 块在请求结束时释放，

@@ -159,6 +159,23 @@ muse_nvfp4_humming_selected() {
     { muse_fast_runtime_selected && [[ "$KV_CACHE_DTYPE" == fp8 ]]; }
 }
 
+# FlashInfer PCIe IPC all-reduce is a generic SM75 multi-GPU optimization.
+# Keep explicit overrides authoritative, skip non-TP layouts (no TP all-reduce),
+# require a validated P2P rank order, and preserve the known Qwen3.8 2x220K
+# prefix-cache route that intentionally uses NCCL.
+docker_pcie_ipc_auto_eligible() {
+  [[ -n "${GPU_DEVICES:-}" &&
+     "${NCCL_P2P_DISABLE:-0}" != 1 &&
+     "${CUSTOM_ALL_REDUCE_MODE:-}" != off &&
+     "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
+     ! -v VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC ]] || return 1
+  (( ${TP_SIZE:-1} > 1 )) || return 1
+  is_on_sm75_gpu_set 2>/dev/null || return 1
+  ! docker_t10_220k_prefix_cache 2>/dev/null || return 1
+  recommend_gpu_rank_order "${GPU_DEVICES}" "${TP_SIZE}" \
+    "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1
+}
+
 docker_server_options() {
   local draft file cache_dir gpu_uuids gpu uuid layout
   local -a indices=() uuids=()
@@ -239,12 +256,6 @@ docker_server_options() {
       --env "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:$expandable_segments"
       --env "VLLM_ENGINE_READY_TIMEOUT_S=${VLLM_ENGINE_READY_TIMEOUT_S:-${START_TIMEOUT:-900}}"
     )
-    if [[ "${NCCL_P2P_DISABLE:-0}" != 1 &&
-          "${CUSTOM_ALL_REDUCE_MODE:-}" != off &&
-          "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
-          ! -v VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC ]]; then
-      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
-    fi
     if [[ "$FLASH_NEXT_ROUTE" == gguf ]]; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN_AUDIT_COMPACT_Q2=1
         --env VLLM_QWEN_AUDIT_GROUPED_PREFILL=1
@@ -259,7 +270,6 @@ docker_server_options() {
   if [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]]; then
     DOCKER_RUNTIME_OPTIONS+=(
       --env VLLM_QWEN4_SM75_TUNING=1
-      --env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1
     )
     # The environment loop forwards only exported variables.
     if ! compgen -e -X '!VLLM_QWEN4_SM75_GDN_WARPS' >/dev/null; then
@@ -311,12 +321,7 @@ docker_server_options() {
   if [[ -n "$layout" ]]; then
     DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_KV_CACHE_LAYOUT=$layout")
   fi
-  if [[ ! -v VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC &&
-        "${NCCL_P2P_DISABLE:-0}" != 1 &&
-        "${CUSTOM_ALL_REDUCE_MODE:-}" != off &&
-        "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ]] &&
-     is_docker_tp4_t10_qwen_profile && ! docker_t10_220k_prefix_cache &&
-     recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1; then
+  if docker_pcie_ipc_auto_eligible; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
   fi
   IFS=, read -r -a indices <<<"$GPU_DEVICES"
