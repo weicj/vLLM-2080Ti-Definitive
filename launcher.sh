@@ -5954,6 +5954,15 @@ apply_mode() {
       set_derived_default ENFORCE_EAGER 1
       ;;
   esac
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
+    # Qwen4Exp QSA accepts auto (FP16 on SM75 half models), bfloat16,
+    # float16/fp16, fp8/fp8_e4m3 and nvfp4 main KV. Normalize the explicit
+    # FP16 spellings (including the MODE=safe FP16 oracle) to "auto" so the
+    # value is resolvable by vLLM and accepted by QSA.
+    case "${KV_CACHE_DTYPE:-}" in
+      float16|fp16) KV_CACHE_DTYPE=auto ;;
+    esac
+  fi
   if [[ -n "${VLLM_ACTIVATION_STEERING_CAPTURE:-}" && "${MODEL_FAMILY:-}" == nemochonk ]]; then
     if ! config_key_has_explicit_value ENFORCE_EAGER; then
       ENFORCE_EAGER=1
@@ -8074,6 +8083,22 @@ prepare_runtime_defaults() {
   normalize_mode
   SERVICE_SCOPE=${SERVICE_SCOPE:-local}
   validate_api_allowed_origins || return 1
+  if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
+    # Normalize float16/fp16 before launch so direct invocations and state
+    # files that bypass apply_mode still reach QSA with a supported value.
+    case "${KV_CACHE_DTYPE:-}" in
+      float16|fp16) KV_CACHE_DTYPE=auto ;;
+    esac
+    # Reject any other unknown dtype here instead of failing after the worker
+    # has loaded the model.
+    case "${KV_CACHE_DTYPE:-}" in
+      ""|auto|float16|fp16|bfloat16|fp8|fp8_e4m3|nvfp4) ;;
+      *)
+        echo "ERROR: Qwen4 routes only support KV_CACHE_DTYPE auto/float16/fp16, bfloat16, fp8, fp8_e4m3 or nvfp4; got '${KV_CACHE_DTYPE}'." >&2
+        return 1
+        ;;
+    esac
+  fi
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" != nemochonk &&
         "$MODEL_FAMILY" != muse_glimmer ]]; then
     local nvfp4_route
@@ -8718,11 +8743,14 @@ run_start_flow() {
   print_review
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
     if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ||
-          "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == nemochonk ||
+          "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == qwen4_moe ||
+          "$MODEL_FAMILY" == nemochonk ||
           "$MODEL_FAMILY" == muse_glimmer || "$MODEL_FAMILY" == inkling2 ]]; then
       local host_arg=127.0.0.1
       [[ "$SERVICE_SCOPE" == lan ]] && host_arg=0.0.0.0
       build_args "$host_arg"
+      printf '  Effective launch env: ENFORCE_EAGER=%s KV_CACHE_DTYPE=%s SPECULATIVE_METHOD=%s SPECULATIVE_TOKENS=%s\n' \
+        "${ENFORCE_EAGER:-}" "${KV_CACHE_DTYPE:-}" "${SPECULATIVE_METHOD:-}" "${SPECULATIVE_TOKENS:-}"
       server_command_summary
       echo
     fi
