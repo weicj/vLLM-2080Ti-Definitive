@@ -1830,6 +1830,15 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
     "vllm-2080ti:9.9.9-test-nemo-vllm0.36.0rc1.dev217" \
     "$NEMO_DOCKER_IMAGE" \
     "Nemo image tag derives from VERSION"
+  repo_version=$(tr -d '[:space:]' < "$ROOT/VERSION")
+  grep -Fq "Current: v$repo_version" "$ROOT/README.md" || {
+    echo "README.md does not display the current version v$repo_version" >&2
+    exit 1
+  }
+  grep -Fq "当前版本：v$repo_version" "$ROOT/README.zh-CN.md" || {
+    echo "README.zh-CN.md does not display the current version v$repo_version" >&2
+    exit 1
+  }
 )
 
 (

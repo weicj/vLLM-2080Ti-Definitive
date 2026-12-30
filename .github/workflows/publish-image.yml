@@ -95,9 +95,16 @@ jobs:
             exit 1
           }
 
-          # VERSION is the single source of truth; README links to it and
-          # PROJECT_RELEASE.env derives FORK_RELEASE from it. Only CHANGELOG's
-          # top release entry is expected to match at publish time.
+          # VERSION is the single source of truth; PROJECT_RELEASE.env derives
+          # FORK_RELEASE from it, and both READMEs display the literal version.
+          # Keep CHANGELOG's top release entry aligned at publish time.
+          escaped=${FORK_RELEASE//./\\.}
+          for doc in README.md README.zh-CN.md; do
+            grep -qE "v${escaped}([^0-9]|$)" "$doc" || {
+              echo "$doc does not mention v$FORK_RELEASE." >&2
+              exit 1
+            }
+          done
           [[ "$(grep -m1 '^## v' CHANGELOG.md)" == "## v$FORK_RELEASE" ]] || {
             echo "CHANGELOG.md top release entry is not v$FORK_RELEASE." >&2
             exit 1
