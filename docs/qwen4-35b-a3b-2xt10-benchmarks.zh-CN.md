@@ -29,7 +29,7 @@ export VLLM_HUMMING_INPUT_QUANT_CONFIG='{"dtype":"int8"}'
   --set DISABLE_PREFIX_CACHING=1 --set QUANTIZATION=humming
 ```
 
-在 Superserver T10 6、7 上，带补丁运行时对默认 compressed-tensors W4A16 路线的配对持久中位数为：
+在同一 PCIe switch 的 2 × T10 上，带补丁运行时对默认 compressed-tensors W4A16 路线的配对持久中位数为：
 
 | 场景 | W4A16 基线 | Humming + int8 输入 | 变化 |
 | --- | ---: | ---: | ---: |

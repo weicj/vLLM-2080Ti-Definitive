@@ -6,7 +6,7 @@
 
 ## 测试条件
 
-除特别说明外，测试在 Superserver 的 Tesla T10 双卡上进行，使用官方 `Muse-Glimmer-1.5-30B-INT4` 权重和 `Muse-Glimmer-1.5-30B-INT4-assistant` 草稿，路由为历史 2 × 262K 档 `muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env`（2 × T10、TP2、FP8 目标 KV、FP16 草稿 KV、`MAX_MODEL_LEN=262144`、`MAX_NUM_SEQS=2`、解码 CUDA Graph），使用 Launcher fast 模式、`DISABLE_PREFIX_CACHING=1` 以及 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。该档文件后来改名为 `dflash2-fp8kv-2x400K-text-image.env`；launcher 的旧档名映射会把旧名解析到新档，因此下面命令显式传入 `--set MAX_MODEL_LEN=262144` 以复现这些 262K 测量条件。该路线使用 fractional-Q4 `libw4a8.so` W4A8 语言投影和按 token 动态量化的 INT8 激活；launcher 汇总里打印的 `W/A type` 标签仅按目录名推断，不代表实际运行时路径。
+除特别说明外，测试在 Tesla T10 双卡上进行，使用官方 `Muse-Glimmer-1.5-30B-INT4` 权重和 `Muse-Glimmer-1.5-30B-INT4-assistant` 草稿，路由为历史 2 × 262K 档 `muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env`（2 × T10、TP2、FP8 目标 KV、FP16 草稿 KV、`MAX_MODEL_LEN=262144`、`MAX_NUM_SEQS=2`、解码 CUDA Graph），使用 Launcher fast 模式、`DISABLE_PREFIX_CACHING=1` 以及 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。该档文件后来改名为 `dflash2-fp8kv-2x400K-text-image.env`；launcher 的旧档名映射会把旧名解析到新档，因此下面命令显式传入 `--set MAX_MODEL_LEN=262144` 以复现这些 262K 测量条件。该路线使用 fractional-Q4 `libw4a8.so` W4A8 语言投影和按 token 动态量化的 INT8 激活；launcher 汇总里打印的 `W/A type` 标签仅按目录名推断，不代表实际运行时路径。
 
 两种宽度各自启动独立的 TP2 服务进程，通过 `--set SPECULATIVE_TOKENS=7` 或 `15` 切换。模型启动时间（fast 模式下每个 TP2 实例约 4 分钟）不计入端到端（E2E）时间。结果为 `temperature=1.0` 下的单轮会话，因此两种宽度的输出长度不同；对比应看有效吞吐和延迟，而不是完全相同的 token 数。
 

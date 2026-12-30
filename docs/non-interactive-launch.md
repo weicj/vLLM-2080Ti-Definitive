@@ -180,7 +180,7 @@ next-turn on, interval 17920` and adds `--env VLLM_SWA_NEXT_TURN_RETENTION=1`
 to the server command. Without `--print-config`, the same command starts the
 service.
 
-On Superserver T10s 6–7 with Muse-Glimmer 1.5 30B INT4 (TP2, DFlash2/7,
+On a same-PCIe-switch 2 × T10 pair with Muse-Glimmer 1.5 30B INT4 (TP2, DFlash2/7,
 `dflash2-int4kv-1x1M-text-image.env`, fast mode, greedy decoding, retention
 interval 17,920, three seeds), enabling next-turn retention on the same
 patched image raised turn-2 prefix-cache reuse from 6,848 to 7,040 tokens on
@@ -300,7 +300,7 @@ shared runtime patch excludes `OffloadingConnector` from that consumer check,
 so the encoder budget stays at 4,096 tokens. See
 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) and
 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
-On the Superserver 2 × T10 host, a Muse-Glimmer-1.5-30B-INT4 probe after
+On a 2 × T10 host, a Muse-Glimmer-1.5-30B-INT4 probe after
 restart reused 2,944 and 2,368 prompt tokens (677/677 filesystem chunk hits,
 180,244,480 bytes read back) with the encoder budget at 4,096 tokens and no
 startup OOM. A separate image-prompt probe of the same route with an image
@@ -372,6 +372,6 @@ for `vllm:kv_offload_tiering_active_cascade_jobs` to return to zero. Compare
 `vllm:kv_offload_tiering_chunk_hits_total` and
 `vllm:kv_offload_tiering_read_bytes_total` after restarting.
 
-Validated on the Superserver 2 × T10 host with the opt-in `auto` scope after a
+Validated on a 2 × T10 host with the opt-in `auto` scope after a
 service restart: Qwen4-35B-A3B-W4A16 reused 2,304 prompt tokens on both probe
 requests (6/6 filesystem chunk hits).

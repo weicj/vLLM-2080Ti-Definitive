@@ -29,7 +29,7 @@ export VLLM_HUMMING_INPUT_QUANT_CONFIG='{"dtype":"int8"}'
   --set DISABLE_PREFIX_CACHING=1 --set QUANTIZATION=humming
 ```
 
-On Superserver T10 6,7 with the patched runtime, paired persistent medians against the default compressed-tensors W4A16 route were:
+On a same-PCIe-switch 2 × T10 pair with the patched runtime, paired persistent medians against the default compressed-tensors W4A16 route were:
 
 | Case | W4A16 baseline | Humming + int8 input | Delta |
 | --- | ---: | ---: | ---: |

@@ -13,7 +13,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="${REPO_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
-EVIDENCE_ROOT="${EVIDENCE_ROOT:-/home/max/results/vllm-longctx-20261229}"
+EVIDENCE_ROOT="${EVIDENCE_ROOT:-./dcp2-evidence}"
 SCRIPTS_DIR="${SCRIPTS_DIR:-$EVIDENCE_ROOT/scripts}"
 MODEL_DIR="${MODEL_DIR:-/mnt/fxllm/safetensor/qwen/Qwen4-35B-A3B-FP8}"
 SPEC_MODEL="${SPEC_MODEL:-/mnt/fxllm/safetensor/qwen/Qwen4-35B-A3B-DFlash2}"

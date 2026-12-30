@@ -134,7 +134,7 @@ block size 倍数，`0` 表示保留语义检查点。关闭前缀缓存时开�
 interval 17920`，并在服务命令中加入 `--env VLLM_SWA_NEXT_TURN_RETENTION=1`。
 去掉 `--print-config` 即启动服务。
 
-在 Superserver 6–7 号 T10 上，以 Muse-Glimmer 1.5 30B INT4（TP2、DFlash2/7、
+在同一 PCIe switch 的 2 × T10 上，以 Muse-Glimmer 1.5 30B INT4（TP2、DFlash2/7、
 `dflash2-int4kv-1x1M-text-image.env`、fast 模式、贪心解码、保留间隔 17,920、
 3 个随机种子）实测：在同一补丁镜像上开启下一轮保留后，第 2 轮 7,094-token
 提示的前缀复用从 6,848 提高到 7,040 tokens（未缓存 246 → 54，−78.0%；缓存
@@ -200,7 +200,7 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
 启用 host IPC（例如 Docker Compose 中的 `ipc: host`）时，CPU 暂存层会映射 `/dev/shm/vllm_offload_<engine_id>.mmap`（适用时还有每个 rank 的分片后缀），大小由暂存分配决定。正常关闭引擎会 unlink 该文件，但容器被直接重启或强杀时，旧 `engine_id` 的文件可能残留；每次重启都会创建新文件，因此 `/dev/shm` 可能按每次重启数 GiB 增长。停止服务后请检查 `/dev/shm`，确认没有运行中的引擎使用对应文件后再手动删除残留的 `vllm_offload_*.mmap`；正在运行的引擎的 mmap 文件不能删除。
 
 Muse-Glimmer 图文路线支持磁盘 KV 缓存。vLLM 0.34.0 曾把引擎内 `kv_role: kv_both` 的 `OffloadingConnector` 当作分离式 KV consumer，使已禁用（`limit=0`）的 `video` 模态看起来像只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。共享运行时补丁将 `OffloadingConnector` 排除在该 consumer 判定之外，编码器预算保持 4,096 token。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
-在超服 2 × T10 主机上，Muse-Glimmer-1.5-30B-INT4 服务重启后的探测请求复用 2,944 与 2,368 个 prompt token（677/677 文件系统块命中，读回 180,244,480 字节），编码器预算保持 4,096 token，未发生启动 OOM。
+在 2 × T10 主机上，Muse-Glimmer-1.5-30B-INT4 服务重启后的探测请求复用 2,944 与 2,368 个 prompt token（677/677 文件系统块命中，读回 180,244,480 字节），编码器预算保持 4,096 token，未发生启动 OOM。
 同一路线的图文探测（图像加短文本，共 342 个 prompt token，其中 164 个图像 token）冷启动创建了 320 个缓存 token，写入 113 个文件共 29 MiB；使用同一磁盘缓存目录重启后，同一图文请求返回 HTTP 200，`cached_tokens=320`、`created_cache_tokens=0`，编码器预算仍为 4,096 token，启动过程未发生 OOM。
 
 ### 前缀范围策略
@@ -233,7 +233,7 @@ Launcher 控制台的 **System → paths → Disk KV cache directory** 可指定
 
 去掉 `--print-config` 即可启动。启用后 launcher 会要求打开前缀缓存，并设置稳定的 `PYTHONHASHSEED`。停止服务前应等待 `vllm:kv_offload_tiering_active_cascade_jobs` 回到零。重启后可查看 `vllm:external_prefix_cache_hits_total`，以及文件系统层的 `vllm:kv_offload_tiering_chunk_hits_total`、`vllm:kv_offload_tiering_read_bytes_total`。
 
-已在超服 2 × T10 主机用可选开启的 `auto` 范围验证重启后的磁盘复用：Qwen4-35B-A3B-W4A16 两个请求均复用 2,304 个 prompt token（文件系统块命中 6/6）。
+已在 2 × T10 主机用可选开启的 `auto` 范围验证重启后的磁盘复用：Qwen4-35B-A3B-W4A16 两个请求均复用 2,304 个 prompt token（文件系统块命中 6/6）。
 
 checkpoint 内容指纹默认缓存到 `.cache/checkpoint-fingerprints`。只有解析后的
 目标/草稿根目录、完整文件集合以及每个文件的设备/inode/大小/mtime/ctime 均完全

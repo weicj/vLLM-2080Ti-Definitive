@@ -5,17 +5,17 @@
 
 语言：[English](README.md) | 简体中文
 
-面向双 RTX 2080 Ti 及其他 SM75 GPU 的 vLLM 专用推理运行时，包括 Tesla
-T10/T40/T4、TITAN RTX 和 Quadro RTX 6000/8000。
+面向双 RTX 2080 Ti 及其他 SM75 GPU 的 vLLM 专用推理运行时，包括 Tesla T10/T40/T4、TITAN RTX 和 Quadro RTX 6000/8000。
+本硬件定向 fork 维护复现上述 Turing 推理栈所需的 SM75 补丁、launcher profile 和验证资料。
 
-这个硬件定向 fork 维护复现上述 Turing 推理栈所需的 SM75 补丁、launcher
-profile 和验证资料。它基于上游 vLLM；再发布派生版本时保留上游许可证与
-`github.com/weicj` 项目署名。
+当前版本：v0.3.9-dev146
+最新版本：v0.3.8
+[版本记录](CHANGELOG.md)
 
-[Discord 交流群](https://discord.gg/VFqVVySdMS) · 最新版本 **v0.3.8**
-（默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0；[版本与 digest](PROJECT_RELEASE.env)）·
-[版本记录](CHANGELOG.md)。0.3.x 使用 Docker 部署；原生构建见
-[0.2.x 发行版](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3)。
+0.3.x 使用 Docker 部署。默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0（[版本与 digest](PROJECT_RELEASE.env)）。
+
+本项目基于上游 vLLM；再发布派生版本时保留上游许可证与 `github.com/weicj` 项目署名。
+[加入 Discord 交流群](https://discord.gg/VFqVVySdMS)。
 
 ## 💡 主要支持架构
 

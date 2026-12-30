@@ -5,19 +5,17 @@
 
 Language: English | [简体中文](README.zh-CN.md)
 
-The definitive vLLM inference runtime for dual RTX 2080 Ti and other SM75 GPUs,
-including Tesla T10/T40/T4, TITAN RTX, and Quadro RTX 6000/8000.
+The definitive vLLM inference runtime for dual RTX 2080 Ti and other SM75 GPUs, including Tesla T10/T40/T4, TITAN RTX, and Quadro RTX 6000/8000.
+This hardware-focused fork maintains the SM75 patches, launcher profiles, and validation evidence needed to reproduce these Turing inference stacks.
 
-This hardware-focused fork maintains the SM75 patches, launcher profiles, and
-validation evidence needed to reproduce these Turing inference stacks. It is
-based on upstream vLLM; retain the upstream license and attribution to
-`github.com/weicj` in derivatives.
+Current: v0.3.9-dev146
+Latest: v0.3.8
+[CHANGELOG](CHANGELOG.md)
 
-[Discord community](https://discord.gg/VFqVVySdMS) · Latest version **v0.3.8**
-(default image: official vLLM 0.34.0 base, CUDA 13.0;
-[versions and digests](PROJECT_RELEASE.env)) · [CHANGELOG](CHANGELOG.md).
-0.3.x deployments use Docker; native builds remain in the
-[0.2.x release](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.2.2-post3).
+0.3.x deployments use Docker. Default image: official vLLM 0.34.0 base, CUDA 13.0 ([versions and digests](PROJECT_RELEASE.env)).
+
+It is based on upstream vLLM; retain the upstream license and attribution to `github.com/weicj` in derivatives.
+[Join Discord community](https://discord.gg/VFqVVySdMS).
 
 ## 💡 Primary GPU Architecture
 
