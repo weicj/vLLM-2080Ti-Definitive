@@ -14,7 +14,11 @@ qwen4 = site / "vllm/models/qwen4_exp/nvidia"
 for name, filename, target, python_module, defines in (
     ("qwen4_sm75_gdn", "gdn_checkpoints.cu", site, True, ["-DQWEN4_SM75_GDN_COLS=1"]),
     ("qwen4_sm75_qsa_wmma", "qsa_sm75_wmma.cu", qwen4, False, []),
-    ("qwen4_sm75_qsa_paged", "qsa_sm75_paged.cu", qwen4 / "ops", True, ["--use_fast_math"]),
+    # Keep deterministic FP32 arithmetic consistent with the other Qwen4
+    # extensions: no fast-math for the paged QSA kernel. Re-benchmark
+    # 2x2080Ti / 4xT10 performance separately; correctness/determinism first.
+    ("qwen4_sm75_qsa_paged", "qsa_sm75_paged.cu", qwen4 / "ops", True, []),
+    ("qsa_det_topk", "qsa_det_topk.cu", qwen4 / "ops", True, ["-std=c++20"]),
     ("qwen4_sm75_dcp_direct_fp32", "dcp_direct_a2a_fp32.cu", qwen4, False, []),
 ):
     with tempfile.TemporaryDirectory(prefix=name) as build_dir:
