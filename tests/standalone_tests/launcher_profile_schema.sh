@@ -846,6 +846,26 @@ done
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env"
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 262144 "$MAX_MODEL_LEN" "Muse INT4 four-stream context"
+  assert_eq 4 "$MAX_NUM_SEQS" "Muse INT4 four-stream concurrency"
+  assert_eq 0.89 "$GPU_UTIL" "Muse INT4 four-stream GPU utilization"
+  assert_eq 16 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 four-stream staging budget"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
+  ! grep -Fxq -- '--kv-cache-memory-bytes' <<<"$args"
+)
+
+(
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
   muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env"
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
