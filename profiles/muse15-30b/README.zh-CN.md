@@ -49,6 +49,8 @@ W4A8 语言投影配合按 token 动态量化的 INT8 激活，全局层使用 I
 
 DFlash 路线还支持可选的 `VLLM_DFLASH_PREP_SEQ_LENS` 开关（默认 `0` 关闭；`1` 复用精确预取的 `seq_lens`，`2` 每次复用都校验）。在 2 × T10 INT4 路线的固定 token A/B 中，模式 1 在 12 个一致性用例里与 baseline token ID 完全一致，4K/128 与 32K/512 decode 分别提升 20.5% 和 25.1%，prefill 无回退；可通过 `--set VLLM_DFLASH_PREP_SEQ_LENS=1` 启用。测试方法、缓存 prompt 行为及被拒绝的 3D attention 变体见 [DFlash 精确 seq_lens 预取](../../docs/muse-glimmer-benchmarks.zh-CN.md#dflash-prep-seq-lens)。
 
+在 2 × T10 上对 DFlash2 `n=15` 与已交付 `n=7` 的 Launcher 真实任务、GSM8K 和 HumanEval 补充对比见 [Muse-Glimmer DFlash2 投机宽度](../../docs/muse-glimmer-dflash2-width.zh-CN.md)；发布的默认值仍为 `n=7`。
+
 ## nvfp4_w4a16
 
 权重 [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 草稿 [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)

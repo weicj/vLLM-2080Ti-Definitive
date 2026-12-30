@@ -49,6 +49,8 @@ With prefix caching enabled and the opt-in SWA next-turn retention (global launc
 
 DFlash routes also accept the opt-in `VLLM_DFLASH_PREP_SEQ_LENS` flag (`0` off by default, `1` reuse exact prefetched `seq_lens`, `2` verify every reuse). On the 2 × T10 INT4 route, mode 1 matched baseline token IDs in all 12 parity cases and raised decode by 20.5% at 4K/128 and 25.1% at 32K/512 in a fixed-token A/B without a prefill regression; enable it with `--set VLLM_DFLASH_PREP_SEQ_LENS=1`. Method, cached-prompt behavior and the rejected 3D-attention variant are documented in [DFlash exact seq_lens prefetch](../../docs/muse-glimmer-benchmarks.md#dflash-prep-seq-lens).
 
+A separate 2 × T10 check of DFlash2 `n=15` against the shipped `n=7` on Launcher real tasks, GSM8K and HumanEval is documented in [Muse-Glimmer DFlash2 speculative width](../../docs/muse-glimmer-dflash2-width.md); `n=7` remains the shipped default.
+
 ## nvfp4_w4a16
 
 Weights [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
