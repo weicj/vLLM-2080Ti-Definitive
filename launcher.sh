@@ -3105,9 +3105,14 @@ prepare_disk_kv_checkpoint_fingerprint() {
   if [[ "$method" != none && "$method" != mtp && -n "$method" ]]; then
     draft_checkpoint=$(effective_speculative_model)
   fi
+  local -a fingerprint_args=("$MODEL_DIR" "$draft_checkpoint")
+  if [[ "${CHECKPOINT_FINGERPRINT_CACHE:-1}" != 0 ]]; then
+    local cache_dir=${CHECKPOINT_FINGERPRINT_CACHE_DIR:-"${RUNTIME_ROOT:-$MANAGER_ROOT}/.cache/checkpoint-fingerprints"}
+    fingerprint_args+=(--cache-dir "$cache_dir")
+  fi
   DISK_KV_CHECKPOINT_FINGERPRINT=$(
     python3 "$PROJECT_ROOT/tools/checkpoint_fingerprint.py" \
-      "$MODEL_DIR" "$draft_checkpoint"
+      "${fingerprint_args[@]}"
   ) || return 1
 }
 

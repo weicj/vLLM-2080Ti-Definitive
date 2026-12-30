@@ -183,6 +183,13 @@ cache data while the service is stopped. `KV_DISK_CPU_BYTES` limits only host
 RAM staging. The launcher fixes `PYTHONHASHSEED=0` when disk caching is enabled
 and rejects another value, so block hashes stay stable across restarts.
 
+The checkpoint content fingerprint is cached under
+`.cache/checkpoint-fingerprints` by default. A cached digest is reused only
+after the resolved target/draft roots, the full checkpoint file set, and every
+file's device/inode/size/mtime/ctime identity match; any change or corrupt
+entry triggers a full re-hash. Set `CHECKPOINT_FINGERPRINT_CACHE_DIR` to move
+the cache or `CHECKPOINT_FINGERPRINT_CACHE=0` to disable it.
+
 Disk KV caching is unavailable for Muse-Glimmer text and image routes on
 vLLM 0.34.0. The OffloadingConnector `kv_role: kv_both` role makes vLLM treat
 the disabled (`limit=0`) video modality as an embedding-only modality and
