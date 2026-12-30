@@ -227,7 +227,7 @@ DCP1 disables decode context sharding; DSpine2 uses Tencent's DSpine2-b8 draft a
 ### 4x16G FP8 profiles
 
 - TP2 × PP2 profiles use GPU utilization 0.94, MTP n=3 or DFlash2 n=7, balanced 21/19 or 22/18 decoder partitions, 50,176-pixel image processing, and fast-mode SM75 tuned QSA/GDN/PCIe kernels without HC sequence parallelism. Single- and dual-stream MTP use 4,096-token chunks; 4 × 280K MTP uses 1,024-token chunks to keep the four-card peak gap under 3% and fit four concurrent streams; the two incremental DFlash2 profiles use 2,048-token chunks and require `docker/sm75/patches/qwen4/dflash2-pp2.patch`. Tests use v0.3.7-post3 and runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0`.
-- TP4 profiles use DCP2, DFlash2 n=7, static FP8 KV, GPU utilization 0.96, 4,096-token chunks, FP16 draft KV, RAM Engram and FULL decode CUDA Graph. Tests use v0.3.5-post4. Dual- and triple-stream profiles allow each request to use the full prefill batch budget.
+- TP4 profiles use DCP2, DFlash2 n=7, static FP8 KV, GPU utilization 0.96, 4,096-token chunks, FP16 draft KV, RAM Engram and FULL decode CUDA Graph. Tests use v0.3.5-post4. Dual- and triple-stream profiles allow each request to use the full prefill batch budget. These FP8 DCP2 profiles already received both SM75 QSA prefill flags before the default-injection change; their default behavior is unchanged. The 2026-12-29 off/on rerun covers DCP1/DSpine2, plus the FP8 DCP2 3 × 200K stability A/B (PASS; prefill +13.4% at 130K and +12.6% at 200K; see the [DCP2 stability A/B section](../../docs/qwen4-35b-a3b-4xt10-experiments.md#fp8-dcp2-3--200k-stability-ab-2026-12-29)).
 - All five TP2 × PP2 profiles and all three TP4 profiles passed startup smoke, image QA, warmup and synthetic continuation. Startup FP8 KV pools cover 1.12M–1.30M tokens; the 4 × 280K DFlash2 attempt failed KV admission (1,006,250 < 1,120,000) and is not shipped. Startup/peak gaps are the spread across all four cards and stay within 3%; long multi-chunk prompts can overlap PP0 and PP1 work across queued chunks, while a single 4K chunk has no cross-stage overlap.
 - The 850K profile also measured 5,787.38 / 338.05 tok/s at 102,400 input and 512 output tokens after warmup, and completed a full-window 849,872 input / 128 output run on v0.3.5.
 
@@ -236,19 +236,21 @@ DCP1 disables decode context sharding; DSpine2 uses Tencent's DSpine2-b8 draft a
 ### 4x16G NVFP4 profiles
 
 - TP2 × PP2 profiles use a 22/18 decoder partition, GPU utilization 0.94 for 3 × 1M and 4 × 800K and 0.95 for 8 × 400K, 4,096-token chunks, tuned SM75 kernels and 50,176-pixel image processing; tests use v0.3.7-post3 and runtime image `vllm-2080ti:0.3.7-post3-vllm0.34.0`. NVFP4 weights pair with NVFP4 KV, using the sibling FP8 checkpoint's MTP weights as the draft.
-- TP4 profiles use DCP2, DFlash2 n=7, FP8 KV, FP16 draft KV, GPU utilization 0.95 for 1 × 1M and 2 × 524K and 0.96 for 4 × 262K with static KV; tests use v0.3.5-post4. The dual-stream profile allows each request to use the full prefill batch budget; the four-stream profile uses a 1,024-token concurrent prefill cap per request.
+- TP4 profiles use DCP2, DFlash2 n=7, FP8 KV, FP16 draft KV, GPU utilization 0.95 for 1 × 1M and 2 × 524K and 0.96 for 4 × 262K with static KV; tests use v0.3.5-post4. The dual-stream profile allows each request to use the full prefill batch budget; the four-stream profile uses a 1,024-token concurrent prefill cap per request. The NVFP4 TP4 DCP2 profile (`4x262K`) was not covered by the old FP8-only injection condition and now receives the default SM75 QSA prefill flags; its injection is covered by launcher schema tests only (the 2026-12-29 DCP2 stability A/B covers the FP8 3 × 200K profile, not NVFP4 4 × 262K).
 - All three TP2 × PP2 profiles passed startup smoke, image QA, warmup and synthetic continuation. The startup NVFP4 KV pool holds 3.21M–3.49M tokens, fitting 3 × 1M, 4 × 800K and 8 × 400K; a 1 × 1M profile is not shipped because the pool already covers more than three concurrent 1M requests, while 4 × 1M does not fit. The 8 × 400K profile uses 0.95 because eight-stream and CUDA-graph overhead at 0.94 left the KV pool below 8 × 400K. Four-card startup/peak gaps stay within 3%. NVFP4 weights + NVFP4 KV DFlash2 candidates were not promoted: 3 × 1M failed KV admission (2,868,163 < 3,145,728), and 2 × 1M showed 5.35% startup and 5.75% peak gaps because DFlash2 draft KV and the target embedding copy reside on PP1.
 - All three TP4 profiles passed image QA and synthetic continuation at their listed concurrency.
 
 ### DCP1 and Loop profiles (4x16G)
 
-- DCP1 profiles (FP8 and NVFP4) were tested on 4 × T10 16 GiB, PCIe P2P under one switch, and the v0.3.5-post4 runtime based on official vLLM v0.34.0. They use DFlash2 n=7, FP8 target KV, FP16 draft KV, Humming, RAM Engram and FULL decode CUDA Graph, with 4,096-token chunks.
+- DCP1 profiles (FP8 and NVFP4) were tested on 4 × T10 16 GiB, PCIe P2P under one switch, and the v0.3.5-post4 runtime based on official vLLM v0.34.0. They use DFlash2 n=7, FP8 target KV, FP16 draft KV, Humming, RAM Engram and FULL decode CUDA Graph, with 4,096-token chunks. For QSA model families the launcher now defaults both SM75 QSA prefill flags to on: `MODEL_FAMILY=qwen4` routes (Qwen4Exp, including Qwen3.8-Flash-Next) receive them without `QWEN4_SM75_TUNING`, and `qwen4_moe` tuned routes (`QWEN4_SM75_TUNING=1`) keep their default; explicit `=0` for either flag (`--set` or exported env) restores the Triton fallback. For `Qwen4Exp` the attention WMMA kernel is effective while indexer cuBLAS remains runtime-gated to `Qwen4Moe`; see [SM75 QSA prefill defaults and off/on evidence](../../docs/qwen4-35b-a3b-4xt10-experiments.md#sm75-qsa-prefill-defaults-and-offon-evidence).
 - The v0.3.5-post4 experimental Loop profiles use Looped Qwen4 v3 with three passes, FP8 target KV, FP16 draft KV and DFlash2 n=7. Set the adapter path in the Launcher runtime menu. [Looped Qwen4 setup](../../docs/non-interactive-launch.md#looped-qwen4)
 - Both Loop profiles used four T10s under one PCIe switch and Humming expert kernels; both passed image QA and synthetic text continuation at their listed concurrency. The 4K/128 column reports the median of three warmed runs; 32K/512 reports one warmed run.
 
 ## Launch
 
 Run `./build.sh` first, then launch from the repository root. Relative `SPECULATIVE_MODEL` names resolve as sibling directories next to the target model directory. TP2 × PP2 DFlash2 incremental profiles require the `dflash2-pp2.patch` runtime image.
+
+For QSA models, both SM75 QSA prefill flags default to on (Qwen4Exp `MODEL_FAMILY=qwen4` routes and tuned Qwen4Moe routes); append `--set VLLM_SM75_QSA_INDEXER_CUBLAS=0 --set VLLM_SM75_QSA_ATTN_CUDA=0` to fall back to the Triton prefill path (see [defaults and off/on evidence](../../docs/qwen4-35b-a3b-4xt10-experiments.md#sm75-qsa-prefill-defaults-and-offon-evidence)).
 
 ```bash
 ./launcher.sh --profile qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/mtp3-fp8kv-1x1M-text-image.env \
@@ -296,3 +298,20 @@ Dual-2080Ti NVFP4-KV reference:
   --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
   --gpu-devices 0,1 --tp-size 2 --mode fast
 ```
+
+## quality
+
+The `quality/` tree holds fidelity-first routes that trade throughput and
+context capacity for lower numerical drift. Regular routes above remain the
+maximum-context/throughput options; the Launcher Console auto-apply prefers a
+matching quality route as the quality-first default.
+
+### 4x16G
+
+| Profile | Target KV | Speculative | Concurrency × context per request | Parallelism |
+| --- | --- | --- | ---: | --- |
+| [dflash2-fp16kv-2x262K-text-image.env](quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env) | FP16 | DFlash2/7 | 2 × 262,144 | TP4 |
+
+This route uses NVFP4 weights with FP16 main KV and DFlash2 FP16 draft KV.
+Use it for quality-first or tool-calling workloads; lower the request context
+if you need more than two concurrent long sequences.

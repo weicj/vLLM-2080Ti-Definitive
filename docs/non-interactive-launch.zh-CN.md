@@ -146,3 +146,9 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
 ```
 
 去掉 `--print-config` 即可启动。启用后 launcher 会要求打开前缀缓存，并设置稳定的 `PYTHONHASHSEED`。停止服务前应等待 `vllm:kv_offload_tiering_active_cascade_jobs` 回到零。重启后可查看 `vllm:external_prefix_cache_hits_total`，以及文件系统层的 `vllm:kv_offload_tiering_chunk_hits_total`、`vllm:kv_offload_tiering_read_bytes_total`。
+
+checkpoint 内容指纹默认缓存到 `.cache/checkpoint-fingerprints`。只有解析后的
+目标/草稿根目录、完整文件集合以及每个文件的设备/inode/大小/mtime/ctime 均完全
+匹配时才会复用缓存摘要；任何文件变化或损坏缓存都会触发完整重算。可用
+`CHECKPOINT_FINGERPRINT_CACHE_DIR` 调整缓存目录，或设置
+`CHECKPOINT_FINGERPRINT_CACHE=0` 关闭缓存。

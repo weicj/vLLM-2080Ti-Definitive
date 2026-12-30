@@ -2,6 +2,23 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## Unreleased
+
+- **SM75 generic W8A8 per-warp kernel:** a 4 × 2 warp-tiled CTA path for
+  `group_size=0` W8 (`m >= 256`) with per-tile/tail guards raises the forced
+  generic path above shipped generic (4K/128 prefill +10–14%, 32K/512 prefill
+  +8–12%) and slightly above Humming default (+7–8% prefill, about −2% decode)
+  while producing bit-identical token IDs and logprobs to shipped generic and
+  passing the strict quality gate. `VLLM_SM75_WINT8_LINEAR=auto` keeps W8 on
+  Humming; use `force` or `--quantization sm75_wint8` to opt in.
+- **Muse SM75 W4A8 decode kernel:** lower decode latency for M 1–64
+  (non-volatile MMA and per-range MSTEPS 1/2/8; M 17–32 keeps the shipped
+  MSTEPS 4 path and M ≥ 65 is unchanged) and guard the token-scale tail load
+  for exact-size/large-M workspaces. Bit-identical outputs, logprobs, and
+  deterministic repeats against the shipped library; 2×T10 E2E throughput is
+  within ±1% while kernel-only M 16/64 latency drops 15–30%.
+  [Benchmarks](docs/muse-glimmer-benchmarks.md).
+
 ## v0.3.8
 
 2026-12-28
@@ -99,6 +116,16 @@ share one state, schema and startup path.
   normalizes the Nemo override directory. See [SM75 build inputs](docker/sm75/README.md).
 - Moves profiles to the model-first layout with legacy path aliases; updates
   `VERSION` and `PROJECT_RELEASE.env` to `0.3.8`.
+- Repins the vLLM 0.34.0 base image to the same linux/amd64 digest on Docker
+  Hub after the previous ECR Public digest was removed upstream.
+
+### Credits
+
+- Thanks to @JohnieBraaf (PR #302), @finty1k0 (PR #318), @luciertanner
+  (PR #336), @coolio986 (PR #343) and @qqkane (PR #345).
+- Thanks to @lepoulet1 for the SM75 reference work, to the lvb-s SM75 port,
+  upstream vLLM, and the NemoChonk implementation team and contributors to
+  PRs #300, #306, #307, #309, #310 and #312.
 
 ## v0.3.7-post3
 

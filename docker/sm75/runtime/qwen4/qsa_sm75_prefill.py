@@ -6,6 +6,12 @@ import torch
 import triton
 import triton.language as tl
 
+from ..qsa_kv_scale import (
+    E4M3_HALF_EXPONENT,
+    decode_scale_factors,
+    validate_scale_for_prefill,
+)
+
 
 @triton.jit
 def _masked_softmax(
@@ -50,7 +56,7 @@ def _fill_selection_mask(
 
 def qsa_short_prefill(
     query, key_cache, value_cache, selected, block_table, context_length, k_scale, v_scale,
-    *, output=None, output_gate=None, nvfp4=False,
+    *, output=None, output_gate=None, nvfp4=False, kv_cache_dtype=None,
 ):
     """Compute a DCP shard's attention over the same selected tokens.
 
@@ -71,12 +77,14 @@ def qsa_short_prefill(
     return qsa_short_prefill_rows(
         query, key, value, valid_pages, selected, k_scale, v_scale,
         output=output, output_gate=output_gate, nvfp4=nvfp4,
+        kv_cache_dtype=kv_cache_dtype,
     )
 
 
 def qsa_short_prefill_rows(
     query, key, value, valid_pages, selected, k_scale, v_scale, *,
     causal_suffix=False, output=None, output_gate=None, nvfp4=False,
+    kv_cache_dtype=None,
 ):
     rows, heads, dim = query.shape
     context_length = key.shape[0]
@@ -92,11 +100,31 @@ def qsa_short_prefill_rows(
         log2_scale = math.log2(math.e) / math.sqrt(dim)
         out_scale = 1.0
     else:
-        # Follow the sparse SM75 kernel's exact exponent rebias before its dot.
-        key = key.view(torch.float8_e4m3fn).to(torch.float16).mul_(2.0 ** -8)
-        value = value.view(torch.float8_e4m3fn).to(torch.float16).mul_(2.0 ** -8)
-        log2_scale = k_scale * 256 * (1 / math.sqrt(dim)) * math.log2(math.e)
-        out_scale = v_scale * 256
+        # FP8 E4M3 path: the caller passes the same per-layer dequant scales
+        # that decode resolves (VLLM_SM75_KV_SCALE_FILE -> layer scales ->
+        # default 1.0).  Re-validate finite/positive here so a stale or
+        # corrupted scale can never reach softmax, and reject non-FP8 caches
+        # instead of byte-decoding arbitrary dtype bits as E4M3.
+        k_scale, v_scale = validate_scale_for_prefill(
+            kv_cache_dtype, "qsa_sm75_prefill", k_scale, v_scale,
+        )
+        if key.dtype != torch.uint8 or value.dtype != torch.uint8:
+            raise ValueError(
+                "qsa_sm75_prefill FP8 path expects uint8 E4M3 caches, got "
+                f"key={key.dtype} value={value.dtype}"
+            )
+        # Follow the sparse SM75 kernel's exact exponent rebias before its
+        # dot: e4m3 bytes are decoded at 2**-8 in fp16 (exact) and the
+        # matching 2**8 factor multiplies the dequant scales below.  The
+        # 2**-8/256 pair nets to 1, so the effective dequant scale is exactly
+        # k_scale/v_scale (identical to decode's host-side scales).
+        key = key.view(torch.float8_e4m3fn).to(torch.float16).mul_(
+            2.0 ** E4M3_HALF_EXPONENT
+        )
+        value = value.view(torch.float8_e4m3fn).to(torch.float16).mul_(
+            2.0 ** E4M3_HALF_EXPONENT
+        )
+        log2_scale, out_scale = decode_scale_factors(k_scale, v_scale, dim)
     tile_rows = 256
     if output is None:
         output = torch.empty(query.shape, device=query.device, dtype=torch.float32)
