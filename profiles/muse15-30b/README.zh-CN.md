@@ -218,3 +218,15 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
   --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
   --prefill-schedule-interval 1
 ```
+
+## quality
+
+`quality/` 目录保存质量优先的路由，不是最大上下文路由；当匹配时，Launcher Console 的自动匹配会优先选用 quality 路由作为质量优先默认，常规路由仍可选择以获得最大上下文与吞吐。
+
+### 2x16G
+
+| Profile | 目标 KV | 草稿 KV | 投机解码 | 并发 × 每请求上下文 |
+| --- | --- | --- | --- | ---: |
+| [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 |
+
+INT4 权重、FP8 目标 KV、FP16 草稿 KV。INT4 KV 与 hybrid KV 路由不纳入 quality 目录。

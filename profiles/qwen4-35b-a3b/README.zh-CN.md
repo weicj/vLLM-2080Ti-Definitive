@@ -296,3 +296,15 @@ TP4 DFlash2 参考：
   --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
   --gpu-devices 0,1 --tp-size 2 --mode fast
 ```
+
+## quality
+
+`quality/` 目录保存质量优先的路由：用更低的吞吐和上下文容量换取更小的数值漂移。上面的常规路由仍作为最大上下文与吞吐选项；当匹配时，Launcher Console 的自动匹配会优先选用 quality 路由作为质量优先默认。
+
+### 4x16G
+
+| Profile | 目标 KV | 投机解码 | 并发 × 每请求上下文 | 并行 |
+| --- | --- | --- | ---: | --- |
+| [dflash2-fp16kv-2x262K-text-image.env](quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env) | FP16 | DFlash2/7 | 2 × 262,144 | TP4 |
+
+该路由使用 NVFP4 权重、FP16 主 KV 和 DFlash2 FP16 草稿 KV。适合质量优先或工具调用场景；需要更多长序列并发时请降低单请求上下文。

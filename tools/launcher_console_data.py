@@ -2877,6 +2877,8 @@ def score_profile(profile: ProfileInfo, family: str, quant: str, gpu_count: int)
     name = profile.relative.lower()
     if "/user/" in name:
         score += 2
+    if "/quality/" in name:
+        score += 30
     return score
 
 
