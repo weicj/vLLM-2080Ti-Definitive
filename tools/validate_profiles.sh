@@ -268,8 +268,8 @@ while IFS= read -r -d '' file; do
   done
 
   mode=$(read_profile_value "$file" MODE)
-  if [[ -n "$mode" && "$mode" != fast && "$mode" != normal ]]; then
-    profile_error "$rel" "MODE may be omitted or set to fast/normal, got $mode"
+  if [[ -n "$mode" && "$mode" != safe && "$mode" != normal && "$mode" != fast && "$mode" != aggressive ]]; then
+    profile_error "$rel" "MODE may be omitted or set to safe/normal/fast/aggressive, got $mode"
   fi
 
   experimental=$(read_profile_value "$file" EXPERIMENTAL)

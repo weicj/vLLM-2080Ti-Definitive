@@ -87,22 +87,25 @@ get an ASCII glyph set.
 
 The monitor reads vLLM Prometheus counters from
 `http://127.0.0.1:<port>/metrics`. vLLM exposes those counters only when engine
-statistics logging is enabled. Launcher's `fast`, `normal` and `aggressive`
-modes default to `DISABLE_LOG_STATS=1` to match the published performance
-routes, so an already-running service started that way shows **METRICS OFF**
-with a reminder.
+statistics logging is enabled. Launcher enables live metrics by default
+(`LIVE_METRICS=1`), so newly started routes expose `/metrics`; a service started
+with `LIVE_METRICS=0` (or the deprecated `DISABLE_LOG_STATS=1`) shows
+**METRICS OFF** with a reminder. Legacy `MODE` values are compatibility presets
+mapped onto the explicit fields; explicit fields win.
 
 Start the service with statistics enabled when you want the live dashboard:
 
 ```bash
 # Non-interactive: pass the launcher key explicitly
-./launcher.sh --profile ... --set DISABLE_LOG_STATS=0 ...
+./launcher.sh --profile ... --set LIVE_METRICS=1 ...
 ```
 
-or set `DISABLE_LOG_STATS=0` in the environment, or toggle **Disable log stats**
-off in the interactive runtime parameters before starting. The monitor also
-falls back to vLLM's throughput lines in the service log when `/metrics` is not
-readable; if statistics logging is disabled, neither source exists.
+`LIVE_METRICS=1` is the default; set `LIVE_METRICS=0` or
+`--no-live-metrics` to pass `--disable-log-stats`. The deprecated
+`DISABLE_LOG_STATS=0|1` alias is still read but conflicts with `LIVE_METRICS`
+fail fast. The monitor also falls back to vLLM's throughput lines in the
+service log when `/metrics` is not readable; if statistics logging is disabled,
+neither source exists.
 
 The monitor does not change Launcher's default runtime parameters or benchmark
 routes.

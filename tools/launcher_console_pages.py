@@ -915,7 +915,7 @@ class RenderMixin:
             row_y = iy + 3
             summary_bits = [
                 f"{t('label_port')} {self.config.get('PORT', '8000')}",
-                f"{t('label_mode')} {self.config.get('MODE', 'fast')}",
+                f"{t('label_mode')} {self.policy_summary_text()}",
                 f"{t('label_scope')} {self.config.get('SERVICE_SCOPE', 'local')}",
                 f"{t('label_seqs')} {self.max_concurrent_slots()}",
             ]
@@ -989,7 +989,7 @@ class RenderMixin:
             profile_sub = t("home_profile_recommended", count=matches) if matches else ""
         live_sub = t("home_live_metrics_on" if self.ui_state.live_metrics else "home_live_metrics_off")
         runtime_bits = [
-            f"{t('label_mode')} {self.config.get('MODE', 'fast')}",
+            f"{t('label_mode')} {self.policy_summary_text()}",
             f"{t('label_port')} {self.config.get('PORT', '8000')}",
             f"{t('label_scope')} {self.config.get('SERVICE_SCOPE', 'local')}",
             f"{t('label_seqs')} {self.max_concurrent_slots()}",

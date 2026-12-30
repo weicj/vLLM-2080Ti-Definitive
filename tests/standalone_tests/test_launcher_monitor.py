@@ -593,7 +593,7 @@ class RenderTests(unittest.TestCase):
             lm.StyleRenderer("none", lm.BG).render_line(line) for line in help_lines
         )
         self.assertIn("LIVE MONITOR · KEYS", help_text)
-        self.assertIn("DISABLE_LOG_STATS=0", help_text)
+        self.assertIn("LIVE_METRICS=1", help_text)
         empty = self.render([], 100, 26)
         empty_text = "\n".join(
             lm.StyleRenderer("none", lm.BG).render_line(line) for line in empty
@@ -615,7 +615,7 @@ class RenderTests(unittest.TestCase):
             for line in self.render([disabled], 100, 26)
         )
         self.assertIn("METRICS DISABLED", text)
-        self.assertIn("DISABLE_LOG_STATS=0", text)
+        self.assertIn("LIVE_METRICS=1", text)
 
         unreachable = synthetic_route(
             status="unreachable",
@@ -779,7 +779,7 @@ class IntegrationTests(unittest.TestCase):
             )
             output = self.run_once(root, state)
             self.assertIn("METRICS OFF", output)
-            self.assertIn("DISABLE_LOG_STATS=0", output)
+            self.assertIn("LIVE_METRICS=1", output)
 
     def test_once_snapshot_falls_back_to_existing_log(self):
         def respond(_path: str, _count: int) -> tuple[str, int]:
