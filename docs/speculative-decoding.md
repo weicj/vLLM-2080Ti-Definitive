@@ -50,6 +50,8 @@ SGLang comparison, BF16 activation/KV, 2,048-token prefill chunk, 36,864-token c
 
 DFlash2 drafts positions in parallel and has a higher per-step verification cost than autoregressive MTP. Its selector/Markov-style draft design keeps the incremental cost of more candidates relatively flat, so lowering `n` from 7 rarely gives a perceptible speedup and can lower real-task throughput on code and synthetic continuation. `n=7` is therefore the native setting, not a speed-score special case.
 
+A Muse-Glimmer 2 × T10 INT4 check of `n=15` against the shipped `n=7` is recorded in [Muse-Glimmer DFlash2 speculative width](muse-glimmer-dflash2-width.md). Both widths started and completed requests; at 100% draft acceptance `n=15` reached 1.67–1.69× decode, but on launcher real tasks and GSM8K/HumanEval at the model card's recommended sampling settings acceptance fell and E2E was slower than `n=7`, so `n=7` remains the shipped setting.
+
 ## MTP depth
 
 MTP is more sensitive to workload than DFlash2: each additional draft token adds a sequential draft-and-verify step, and useful acceptance usually plateaus at `k=3–4`.
