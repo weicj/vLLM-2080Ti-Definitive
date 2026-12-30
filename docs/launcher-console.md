@@ -280,7 +280,8 @@ right pane already names the selected model family):
   directory (opens the directory browser), CPU staging bytes, disk prefix scope
   (`auto`/`full`/`fixed:N`/`ratio:R`), auto fallback ratio and minimum shared
   tokens, and the FlashInfer full-context KV staging budget in MiB for
-  NemoChonk and Muse INT4 KV.
+  NemoChonk and Muse INT4 KV. The Muse INT4 staging budget is a Launcher-level
+  setting saved in Launcher state/instance presets, not in route profiles.
 - **Speculative**: speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`),
   tokens, draft path (opens the draft model browser), draft sampling method,
   attention backend/KV precision, draft TP size, local argmax reduction,

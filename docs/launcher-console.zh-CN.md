@@ -209,6 +209,7 @@ Profile、拓扑、运行参数）。
   前缀保留检查间隔、SWA 下一轮前缀保留、混合 KV 管理切换、Mamba 缓存模式、磁盘 KV 缓存目录（打开目录浏览器）、CPU
   暂存字节数、磁盘前缀范围（`auto`/`full`/`fixed:N`/`ratio:R`）、自动回退比例与
   最小共享 token 数，以及 NemoChonk 和 Muse INT4 KV 的 FlashInfer 整段 KV 暂存预算（MiB）。
+  Muse INT4 的暂存预算属于 Launcher 级设置，保存在 Launcher 状态/实例预设中，不写入路线 Profile。
 - **投机解码**：投机方式（`none`/`mtp`/`dflash`/`dflash2`/`dspark`）、token 数、
   草稿模型路径（打开草稿浏览器）、草稿采样方式、草稿注意力后端/KV 精度、草稿 TP 大小、
   本地 argmax 归约、FlashInfer 投机 `seq_lens` 预取（`VLLM_DFLASH_PREP_SEQ_LENS`）；

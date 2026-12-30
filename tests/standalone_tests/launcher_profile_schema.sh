@@ -824,6 +824,31 @@ done
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
   assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 profile staging budget"
+  if profile_key_is_allowed MUSE_INT4_FLASHINFER_STAGING_MIB; then
+    echo "MUSE_INT4_FLASHINFER_STAGING_MIB must not be allowed in route profiles" >&2
+    exit 1
+  fi
+  staging_profile=$(mktemp)
+  trap 'rm -f -- "$staging_profile"' EXIT
+  cat > "$staging_profile" <<'ENV'
+MODEL_FAMILY=muse_glimmer
+MODEL_VARIANT=int4
+QUANTIZATION=fractional_q4
+KV_CACHE_DTYPE=int4_group32_swa_fp16
+MUSE_INT4_FLASHINFER_STAGING_MIB=16
+MAX_MODEL_LEN=262144
+GPU_UTIL=0.89
+MAX_NUM_SEQS=4
+MESSAGE_TYPE=text+image
+SPECULATIVE_METHOD=dflash
+SPECULATIVE_TOKENS=7
+ENV
+  if validate_profile_keys_for_launcher "$staging_profile" 2>/dev/null; then
+    echo "profile staging budget unexpectedly accepted" >&2
+    exit 1
+  fi
+  rm -f -- "$staging_profile"
+  trap - EXIT
 
   parse_launcher_args --set MUSE_INT4_FLASHINFER_STAGING_MIB=64
   apply_profile_overrides "$muse_profile"
@@ -861,7 +886,11 @@ done
   assert_eq 262144 "$MAX_MODEL_LEN" "Muse INT4 four-stream context"
   assert_eq 4 "$MAX_NUM_SEQS" "Muse INT4 four-stream concurrency"
   assert_eq 0.89 "$GPU_UTIL" "Muse INT4 four-stream GPU utilization"
-  assert_eq 16 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 four-stream staging budget"
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 four-stream staging budget"
+  MUSE_INT4_FLASHINFER_STAGING_MIB=16
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 16 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 Launcher staging override"
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'

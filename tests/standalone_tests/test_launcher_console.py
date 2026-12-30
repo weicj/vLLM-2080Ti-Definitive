@@ -4527,7 +4527,10 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn(f"{muse_staging}=64", args)
             self.assertNotIn(f"{nemo_staging}=96", args)
             data_map = data.read_env_profile(app.config.save_as_profile("muse-prefill"))
-            self.assertEqual(data_map[muse_staging], "64")
+            self.assertNotIn(muse_staging, data_map)
+            self.assertEqual(app.config.get(muse_staging), "64")
+            self.assertIn(muse_staging, app.config.state_raw)
+            self.assertNotIn(muse_staging, app.config.base)
 
             app.config.values.update(MODEL_FAMILY="inkling2", KV_CACHE_DTYPE="fp8")
             app.select_setting_category(app.settings_categories().index("context"))

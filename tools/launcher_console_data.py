@@ -2522,7 +2522,6 @@ PROFILE_KEYS: tuple[str, ...] = (
     "KV_CACHE_MIB",
     "MUSE_PARALLEL",
     "MUSE_PP_LAYER_PARTITION",
-    "MUSE_INT4_FLASHINFER_STAGING_MIB",
     "QWEN4_PARALLEL",
     "QWEN4_PP_LAYER_PARTITION",
     "NEMO_KV_GPU_MIB",
@@ -2661,6 +2660,7 @@ EXTRA_CONFIG_KEYS = (
     "CUDA_VISIBLE_DEVICES",
     "CUDA_DEVICE_ORDER",
     "SKIP_STARTUP_SMOKE",
+    "MUSE_INT4_FLASHINFER_STAGING_MIB",
 )
 
 BOOLEAN_KEYS = {
@@ -5281,10 +5281,6 @@ class LauncherConfig:
             if key in {"SAFETY_DIAGNOSTICS", "LIVE_METRICS"} and value not in BOOL01_OPTIONS:
                 continue
             if key == "KV_CACHE_DTYPE" and value not in allowed_kv:
-                continue
-            if key == "MUSE_INT4_FLASHINFER_STAGING_MIB" and (
-                family != "muse_glimmer" or self.get("KV_CACHE_DTYPE") != "int4_group32_swa_fp16"
-            ):
                 continue
             if key == "INKLING_PREFIX_TILE" and family != "inkling2":
                 continue

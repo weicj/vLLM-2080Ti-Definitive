@@ -40,7 +40,7 @@ required_keys=(
 allowed_key() {
   case "$1" in
     MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|MAX_MODEL_LEN|GPU_UTIL|\
-MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -372,12 +372,6 @@ while IFS= read -r -d '' file; do
   if [[ -n "$inkling_prefix_tile" && ( ! "$inkling_prefix_tile" =~ ^[1-9][0-9]*$ ||
         "$(read_profile_value "$file" MODEL_FAMILY)" != inkling2 ) ]]; then
     profile_error "$rel" "INKLING_PREFIX_TILE requires a positive integer on an Inkling2 profile"
-  fi
-  muse_staging_mib=$(read_profile_value "$file" MUSE_INT4_FLASHINFER_STAGING_MIB)
-  if [[ -n "$muse_staging_mib" && ( ! "$muse_staging_mib" =~ ^[1-9][0-9]*$ ||
-        "$kv" != int4_group32_swa_fp16 ||
-        "$(read_profile_value "$file" MODEL_FAMILY)" != muse_glimmer ) ]]; then
-    profile_error "$rel" "MUSE_INT4_FLASHINFER_STAGING_MIB requires a positive integer on a Muse INT4 KV profile"
   fi
   muse_parallel=$(read_profile_value "$file" MUSE_PARALLEL)
   if [[ -n "$muse_parallel" && ( "$muse_parallel" != tp2pp2 ||
