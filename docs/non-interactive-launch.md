@@ -159,6 +159,27 @@ PP pair; on failure it falls back to NCCL shared-memory transport, forces
 `Custom all-reduce`. The Qwen3.8 2x220K prefix-cache route is intentionally
 excluded and keeps NCCL.
 
+## FlashInfer speculative seq_lens prefetch
+
+The SM75 image includes an opt-in FlashInfer metadata prefetch adapted from
+[lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)
+(Apache-2.0, commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`,
+`docker/sm75/patches/dflash/0001-dflash-prep-seq-lens.patch`). It is available to
+any speculative route whose target uses the FlashInfer attention backend, not
+only Muse DFlash2. `VLLM_DFLASH_PREP_SEQ_LENS=0|1|2` defaults to `0` (off):
+mode `1` reuses exact `seq_lens` copied to the host on a side stream; mode `2`
+also verifies every reused value against the original synchronous read and raises
+on a mismatch. New, finished or preempted requests, prefill batches, pipeline or
+data parallelism, PCP and adaptive verification keep the original synchronous
+path.
+
+Enable it with `--vllm-dflash-prep-seq-lens 1` (or
+`--set VLLM_DFLASH_PREP_SEQ_LENS=2` for verification). The launcher rejects
+values other than `0`, `1`, or `2` and passes the exported variable to the
+container. `--print-config` reports it under `FlashInfer spec prefetch`. The
+existing controlled Muse 2xT10 INT4 measurements and parity detail are in the
+[Muse benchmarks](muse-glimmer-benchmarks.md#dflash-prep-seq-lens).
+
 ## SWA next-turn prefix retention
 
 Prefix caching normally reuses only the full-attention KV blocks of a completed

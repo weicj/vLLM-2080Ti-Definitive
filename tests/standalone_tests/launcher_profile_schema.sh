@@ -1930,4 +1930,43 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   }
 )
 
+(
+  unset VLLM_DFLASH_PREP_SEQ_LENS
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  validate_dflash_prep_seq_lens
+  for value in 0 1 2; do
+    export VLLM_DFLASH_PREP_SEQ_LENS=$value
+    validate_dflash_prep_seq_lens
+  done
+  for value in 3 -1 true "1 "; do
+    export VLLM_DFLASH_PREP_SEQ_LENS="$value"
+    if validate_dflash_prep_seq_lens >/dev/null 2>&1; then
+      echo "invalid VLLM_DFLASH_PREP_SEQ_LENS=$value unexpectedly accepted" >&2
+      exit 1
+    fi
+  done
+  unset VLLM_DFLASH_PREP_SEQ_LENS
+
+  parse_launcher_args --set VLLM_DFLASH_PREP_SEQ_LENS=2
+  assert_eq 2 "$VLLM_DFLASH_PREP_SEQ_LENS" "DFlash prefetch --set"
+  validate_dflash_prep_seq_lens
+  parse_launcher_args --vllm-dflash-prep-seq-lens 1
+  assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "DFlash prefetch CLI flag"
+  validate_dflash_prep_seq_lens
+
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  MODEL_DIR=$model_dir
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  nvidia-smi() { printf 'GPU-test\n'; }
+  docker_runtime_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_DFLASH_PREP_SEQ_LENS' <<<"$opts" || {
+    echo "VLLM_DFLASH_PREP_SEQ_LENS was not forwarded to docker" >&2
+    exit 1
+  }
+)
+
 echo "launcher_profile_schema_ok"

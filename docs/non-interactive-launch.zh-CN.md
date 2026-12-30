@@ -115,6 +115,23 @@ launcher 仍会检查所有 TP 对以及相邻 PP 对的 P2P 访问；检查失�
 `--disable-custom-all-reduce`。`--print-config` 的 `Custom all-reduce` 字段会显示
 最终选择。Qwen3.8 2x220K 前缀缓存路线有意保留 NCCL，不自动启用。
 
+## FlashInfer 投机解码 seq_lens 预取
+
+SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
+[lepoulet1/VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)
+（Apache-2.0，commit `7851c990bcb4c087ba85b056b4084b5dc32e12e7`，
+`docker/sm75/patches/dflash/0001-dflash-prep-seq-lens.patch`）。它适用于所有目标
+模型使用 FlashInfer 注意力后端的投机解码路线，不限于 Muse DFlash2。
+`VLLM_DFLASH_PREP_SEQ_LENS=0|1|2` 默认 `0`（关闭）：模式 `1` 复用侧流提前复制到
+主机的精确 `seq_lens`；模式 `2` 每次复用都会与原始同步读取结果校验，不一致时报错。
+新请求、完成或抢占请求、prefill 批次、流水线/数据并行、PCP 与自适应验证仍走
+原始同步路径。
+
+使用 `--vllm-dflash-prep-seq-lens 1` 开启（或 `--set VLLM_DFLASH_PREP_SEQ_LENS=2`
+启用逐次校验）。launcher 会拒绝 `0`/`1`/`2` 以外的值，并把导出的变量传入容器。
+`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。已有 2×T10 Muse INT4
+对照测量与一致性细节见 [Muse 基准](muse-glimmer-benchmarks.zh-CN.md#dflash-prep-seq-lens)。
+
 ## SWA 下一轮前缀保留
 
 前缀缓存通常只复用已完成请求的全注意力 KV 块；滑动窗口 KV 块在请求结束时释放，
