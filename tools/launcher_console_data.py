@@ -2684,24 +2684,45 @@ def detect_model_family(path: str | Path) -> str:
 def detect_quantization(path: str | Path, family: str | None = None) -> str:
     directory = Path(path)
     config = read_json_file(directory / "config.json") if (directory / "config.json").is_file() else {}
-    family = family or detect_model_family(directory)
-    if family == "qwen4_moe" and config:
-        quant = config.get("quantization_config") or {}
-        text_cfg = config.get("text_config")
-        if isinstance(text_cfg, dict) and not quant:
-            quant = text_cfg.get("quantization_config") or {}
-        if isinstance(quant, dict):
-            method = quant.get("quant_method")
-            if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
+    quant = config.get("quantization_config") if config else {}
+    text_cfg = config.get("text_config") if config else None
+    if not isinstance(quant, dict):
+        quant = {}
+    if isinstance(text_cfg, dict) and not quant:
+        quant = text_cfg.get("quantization_config") or {}
+        if not isinstance(quant, dict):
+            quant = {}
+    if isinstance(quant, dict):
+        method = quant.get("quant_method")
+        if method == "modelopt":
+            algo = str(quant.get("quant_algo") or "")
+            if algo == "MIXED_PRECISION":
                 method = "modelopt_mixed"
-            if method in {"fp8", "modelopt", "modelopt_mixed"}:
-                return str(method)
-            if (
-                method == "compressed-tensors"
-                and quant.get("provider") == "auto-round"
-                and quant.get("format") == "pack-quantized"
-            ):
-                return str(method)
+            elif algo == "FP8":
+                method = "modelopt"
+            else:
+                # Leave unknown ModelOpt variants (NVFP4, MXFP8, custom
+                # algorithms) to vLLM's config-driven auto-detection.
+                method = None
+        if method in {"fp8", "modelopt", "modelopt_mixed"}:
+            return str(method)
+        formats: set[str] = set()
+        if isinstance(quant.get("format"), str):
+            formats.add(quant["format"])
+        groups = quant.get("config_groups")
+        if isinstance(groups, dict):
+            for group in groups.values():
+                if isinstance(group, dict) and isinstance(group.get("format"), str):
+                    formats.add(group["format"])
+        if method == "compressed-tensors" and formats & {
+            "pack-quantized",
+            "nvfp4-pack-quantized",
+        }:
+            return str(method)
+        if quant:
+            # An explicit quantization config is authoritative: do not fall
+            # back to directory-name heuristics when its variant is unknown.
+            return ""
     lower = str(path).lower()
     if "fp8" in lower:
         return "fp8"
@@ -4446,8 +4467,19 @@ class LauncherConfig:
         family = detect_model_family(directory)
         quant = detect_quantization(directory, family)
         self.set("MODEL_FAMILY", family)
-        if quant:
+        preserve_explicit_humming = (
+            self.get("QUANTIZATION") == "humming"
+            and "QUANTIZATION" in self.explicit
+        )
+        if preserve_explicit_humming:
+            pass
+        elif quant:
             self.set("QUANTIZATION", quant)
+        elif "QUANTIZATION" in self.values or "QUANTIZATION" in self.base:
+            # The new model has no safely mapped quantization (for example
+            # modelopt MXFP8). Keep an explicit empty override so a stale
+            # previous model/profile value cannot force the wrong quantizer.
+            self.set("QUANTIZATION", "")
         self.note_recent("target", text)
         # Drop a profile that belongs to another model family; auto-match if enabled.
         current = self.current_profile_info()

@@ -51,6 +51,7 @@ MONITOR_MODE=${MONITOR_MODE:-0}
 MONITOR_ONCE=${MONITOR_ONCE:-0}
 CONSOLE_MODE=${CONSOLE_MODE:-0}
 LAUNCHER_CLASSIC=${LAUNCHER_CLASSIC:-0}
+QUANTIZATION_USER_SELECTED=${QUANTIZATION_USER_SELECTED:-0}
 CONSOLE_ARGS=()
 
 # ---------------------------------------------------------------------------
@@ -2346,6 +2347,9 @@ apply_profile_overrides() {
     fi
     printf -v "$key" '%s' "$value"
     export "$key"
+    if [[ "$key" == QUANTIZATION ]]; then
+      QUANTIZATION_USER_SELECTED=0
+    fi
     if [[ "$key" == MODE ]]; then
       PROFILE_MODE_APPLIED=1
     fi
@@ -2836,6 +2840,7 @@ save_manager_state() {
     printf 'TP_SIZE=%q\n' "$saved_tp_size"
     printf 'PP_SIZE=%q\n' "$saved_pp_size"
     printf 'QUANTIZATION=%q\n' "${QUANTIZATION:-}"
+    printf 'QUANTIZATION_USER_SELECTED=%q\n' "${QUANTIZATION_USER_SELECTED:-0}"
     printf 'KV_CACHE_MIB=%q\n' "${KV_CACHE_MIB:-}"
     printf 'MUSE_PARALLEL=%q\n' "${MUSE_PARALLEL:-}"
     printf 'MUSE_PP_LAYER_PARTITION=%q\n' "${MUSE_PP_LAYER_PARTITION:-}"
@@ -4960,7 +4965,7 @@ select_weight_dir() {
     return 0
   fi
   MODEL_DIR="$selected"
-  QUANTIZATION=$(guess_quantization "$MODEL_DIR")
+  refresh_quantization_after_model_select
   draft_model=$(select_model_path draft "Draft model path or repo (DFlash only)" "${SPECULATIVE_MODEL:-}" 0) || return 0
   SPECULATIVE_MODEL="$draft_model"
   save_manager_state
@@ -5471,6 +5476,7 @@ edit_runtime_parameters() {
   MODEL_VARIANT=$(prompt_optional "Weight precision/profile variant" "${MODEL_VARIANT:-}") || return 0
   SERVED_NAME=$(prompt_default "Served model name" "${SERVED_NAME:-${MODEL_DIR:+$(basename "$MODEL_DIR")}}") || return 0
   QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, humming, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || return 0
+  QUANTIZATION_USER_SELECTED=1
 
   kv_choice=$(menu_select "KV precision" "${KV_CACHE_DTYPE:-fp16}" fp16 int8_per_token_head turboquant_k8v4 turboquant_4bit_nc) || return 0
   if [[ "$kv_choice" == "fp16" ]]; then
@@ -5979,6 +5985,7 @@ runtime_parameter_menu() {
         ;;
       "vLLM --quantization:"*)
         QUANTIZATION=$(prompt_default "vLLM --quantization (empty/auto, fp8, gptq_marlin, awq_marlin, compressed-tensors, humming, quark)" "${QUANTIZATION:-$(guess_quantization "${MODEL_DIR:-}")}") || continue
+        QUANTIZATION_USER_SELECTED=1
         save_manager_state
         ;;
       "KV precision:"*)
@@ -6791,24 +6798,65 @@ guess_model_family() {
 
 guess_quantization() {
   local dir=${1,,}
-  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && -r "$1/config.json" ]]; then
-    python3 - "$1/config.json" <<'PY_QUANT'
+  local config=${1:+$1/config.json}
+  local detected=""
+  if [[ -n "$config" && -r "$config" ]]; then
+    detected=$(python3 - "$config" <<'PY_QUANT'
 import json
 import sys
 
-with open(sys.argv[1], encoding="utf-8") as stream:
-    config = json.load(stream)
-quant = config.get("quantization_config") or config.get("text_config", {}).get("quantization_config") or {}
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        config = json.load(stream)
+except (OSError, ValueError):
+    raise SystemExit(0)
+if not isinstance(config, dict):
+    raise SystemExit(0)
+text_config = config.get("text_config")
+if not isinstance(text_config, dict):
+    text_config = {}
+quant = config.get("quantization_config")
+if not isinstance(quant, dict):
+    quant = {}
+if not quant:
+    quant = text_config.get("quantization_config") or {}
+    if not isinstance(quant, dict):
+        quant = {}
 method = quant.get("quant_method")
-if method == "modelopt" and quant.get("quant_algo") == "MIXED_PRECISION":
-    method = "modelopt_mixed"
+if method == "modelopt":
+    algo = str(quant.get("quant_algo") or "")
+    if algo == "MIXED_PRECISION":
+        method = "modelopt_mixed"
+    elif algo == "FP8":
+        method = "modelopt"
+    else:
+        # Leave unknown ModelOpt variants (NVFP4, MXFP8, custom
+        # algorithms) to vLLM's config-driven auto-detection.
+        method = None
+formats = set()
+if isinstance(quant.get("format"), str):
+    formats.add(quant["format"])
+groups = quant.get("config_groups")
+if isinstance(groups, dict):
+    for group in groups.values():
+        if isinstance(group, dict) and isinstance(group.get("format"), str):
+            formats.add(group["format"])
 if method in {"fp8", "modelopt", "modelopt_mixed"} or (
     method == "compressed-tensors"
-    and quant.get("provider") == "auto-round"
-    and quant.get("format") == "pack-quantized"
+    and bool(formats & {"pack-quantized", "nvfp4-pack-quantized"})
 ):
     print(method)
+elif quant:
+    # An explicit quantization config is authoritative: do not fall back to
+    # directory-name heuristics when its variant is unrecognized.
+    print("__no_guess__")
 PY_QUANT
+  )
+  fi
+  if [[ "$detected" == "__no_guess__" ]]; then
+    return 0
+  elif [[ -n "$detected" ]]; then
+    printf '%s\n' "$detected"
   elif [[ "$dir" == *fp8* ]]; then
     echo fp8
   elif [[ "$dir" == *gptq* ]]; then
@@ -6820,6 +6868,20 @@ PY_QUANT
   else
     echo ""
   fi
+}
+
+refresh_quantization_after_model_select() {
+  local detected
+  detected=$(guess_quantization "${MODEL_DIR:-}")
+  # Humming is an explicit runtime opt-in. Do not let config auto-detection
+  # replace a user-selected quantization backend when changing target models.
+  if [[ "${QUANTIZATION:-}" == humming ]] &&
+     { config_key_has_override QUANTIZATION ||
+       [[ "${QUANTIZATION_USER_SELECTED:-0}" == 1 ]]; }; then
+    return 0
+  fi
+  QUANTIZATION=$detected
+  QUANTIZATION_USER_SELECTED=0
 }
 
 guess_precision_scheme() {

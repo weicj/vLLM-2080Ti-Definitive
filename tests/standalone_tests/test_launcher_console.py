@@ -804,6 +804,304 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertFalse(gsum.has_config)
             self.assertEqual(gsum.gguf_files, ["model-Q4_K_M.gguf"])
 
+    def test_compressed_tensors_nvfp4_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = {
+                "ct-nvfp4-model": {
+                    "model_type": "qwen3_5",
+                    "architectures": ["Qwen3_5ForCausalLM"],
+                    "quantization_config": {
+                        "quant_method": "compressed-tensors",
+                        "format": "nvfp4-pack-quantized",
+                        "config_groups": {
+                            "group_0": {
+                                "format": "nvfp4-pack-quantized",
+                                "targets": ["FusedMoE"],
+                                "weights": {
+                                    "num_bits": 4,
+                                    "type": "float",
+                                    "strategy": "tensor_group",
+                                    "group_size": 16,
+                                    "symmetric": True,
+                                },
+                            }
+                        },
+                        "ignore": ["re:^(?!.*experts).*$", "lm_head"],
+                    },
+                },
+                "ct-pack-nested": {
+                    "model_type": "gemma4",
+                    "quantization_config": {
+                        "quant_method": "compressed-tensors",
+                        "config_groups": {
+                            "group_0": {
+                                "format": "pack-quantized",
+                                "targets": ["FusedMoE"],
+                            }
+                        },
+                    },
+                },
+            }
+            for name, config in models.items():
+                model = Path(tmp) / name
+                model.mkdir()
+                (model / "config.json").write_text(
+                    json.dumps(config), encoding="utf-8"
+                )
+                with self.subTest(model=name):
+                    self.assertEqual(
+                        data.detect_quantization(model), "compressed-tensors"
+                    )
+                    summary = data.read_model_summary(model)
+                    self.assertEqual(summary.quant, "compressed-tensors")
+
+    def test_quantization_detection_matrix_and_explicit_humming(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = {
+                "qwen38-pack": (
+                    {
+                        "model_type": "qwen3_8",
+                        "architectures": ["Qwen3_8ForCausalLM"],
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "pack-quantized",
+                        },
+                    },
+                    "compressed-tensors",
+                ),
+                "qwen4-wrapper": (
+                    {
+                        "model_type": "qwen4_moe",
+                        "text_config": {
+                            "quantization_config": {
+                                "quant_method": "modelopt",
+                                "quant_algo": "MIXED_PRECISION",
+                            }
+                        },
+                    },
+                    "modelopt_mixed",
+                ),
+                "muse-fp8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {"quant_method": "fp8"},
+                    },
+                    "fp8",
+                ),
+                "unknown-int": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "int-quantized",
+                        },
+                    },
+                    "",
+                ),
+                "ct-conflict-FP8": (
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "nvfp4-pack-quantized",
+                        },
+                    },
+                    "compressed-tensors",
+                ),
+                "modelopt-nvfp4": (
+                    {
+                        "model_type": "inkling2",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "NVFP4",
+                        },
+                    },
+                    "",
+                ),
+                "modelopt-w4a16-nvfp4": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "W4A16_NVFP4",
+                        },
+                    },
+                    "",
+                ),
+                "modelopt-mixed": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MIXED_PRECISION",
+                        },
+                    },
+                    "modelopt_mixed",
+                ),
+                "modelopt-fp8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "FP8",
+                        },
+                    },
+                    "modelopt",
+                ),
+                "modelopt-mxfp8-FP8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MXFP8",
+                        },
+                    },
+                    "",
+                ),
+                "ct-mxfp8-FP8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "mxfp8-quantized",
+                        },
+                    },
+                    "",
+                ),
+                "muse-ct-float": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "float-quantized",
+                        },
+                    },
+                    "",
+                ),
+            }
+            for name, (config, expected) in cases.items():
+                model = Path(tmp) / name
+                model.mkdir()
+                (model / "config.json").write_text(
+                    json.dumps(config), encoding="utf-8"
+                )
+                with self.subTest(model=name):
+                    self.assertEqual(
+                        data.detect_quantization(model), expected
+                    )
+
+            invalid = Path(tmp) / "fallback-invalid-FP8"
+            invalid.mkdir()
+            (invalid / "config.json").write_text("not json", encoding="utf-8")
+            self.assertEqual(data.detect_quantization(invalid), "fp8")
+
+            no_quant = Path(tmp) / "plain-FP8"
+            no_quant.mkdir()
+            (no_quant / "config.json").write_text(
+                json.dumps({"model_type": "qwen3_5"}), encoding="utf-8"
+            )
+            self.assertEqual(data.detect_quantization(no_quant), "fp8")
+
+            ct_model = Path(tmp) / "ct-nvfp4-model"
+            ct_model.mkdir()
+            (ct_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "nvfp4-pack-quantized",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            log_dir = Path(tmp) / "logs"
+            log_dir.mkdir()
+            pdir = Path(tmp) / "profiles"
+            pdir.mkdir()
+            config = data.LauncherConfig(
+                root=Path(tmp),
+                log_dir=log_dir,
+                state_file=log_dir / "state",
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(ct_model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
+            self.assertEqual(config.get("MODEL_FAMILY"), "qwen35")
+
+            # Non-explicit/profile-provided detection still follows the model.
+            config.explicit.discard("QUANTIZATION")
+            config.set_model(str(ct_model))
+            self.assertEqual(config.get("QUANTIZATION"), "compressed-tensors")
+
+    def test_model_switch_clears_stale_quantization_when_detection_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            pdir = root / "profiles"
+            pdir.mkdir()
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=log_dir / "state",
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            mxfp8_model = root / "modelopt-mxfp8-FP8"
+            mxfp8_model.mkdir()
+            (mxfp8_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MXFP8",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(data.detect_quantization(mxfp8_model), "")
+
+            # Explicit prior quantization is reset to auto-detect.
+            config.set("QUANTIZATION", "modelopt_mixed")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "")
+            args, _env = config.build_launch_command()
+            self.assertFalse(
+                [arg for arg in args if arg.startswith("QUANTIZATION=")], args
+            )
+
+            # Quantization detected from the previous model is also cleared.
+            previous_model = root / "previous-FP8"
+            previous_model.mkdir()
+            (previous_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {"quant_method": "fp8"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config.set_model(str(previous_model))
+            self.assertEqual(config.get("QUANTIZATION"), "fp8")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "")
+            saved = data.parse_shell_state((log_dir / "state").read_text())
+            self.assertEqual(saved.get("QUANTIZATION", ""), "")
+
+            # An explicit humming override is still preserved.
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
+
     def test_custom_all_reduce_mode_migrates_legacy_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
