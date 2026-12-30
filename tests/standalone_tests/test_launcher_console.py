@@ -1505,6 +1505,8 @@ class ConsoleDataTests(unittest.TestCase):
             "DECODE_CONTEXT_PARALLEL_SIZE",
             "NCCL_P2P_LEVEL",
             "OPTIMIZATION_LEVEL",
+            "PREFIX_CACHE_RETENTION_INTERVAL",
+            "PREFIX_CACHE_NEXT_TURN_RETENTION",
         }
         self.assertTrue(required <= set(data.FIELD_BY_KEY))
         self.assertEqual(data.FIELD_BY_KEY["OPTIMIZATION_LEVEL"].options, ("", "0", "1", "2", "3"))
@@ -1536,7 +1538,8 @@ class ConsoleDataTests(unittest.TestCase):
                 "NEMO_PARALLEL=pp4\nNEMO_PP_LAYER_PARTITION=12,10,10,8\nNEMO_KV_GPU_MIB=1024\n"
                 "ACTIVATION_STEERING=1\nACTIVATION_STEERING_VECTORS=/vectors/steer.json\n"
                 "ACTIVATION_STEERING_CAPTURE=capture-1\nVLLM_KV_CACHE_LAYOUT=LBNHC\n"
-                "NCCL_P2P_LEVEL=SYS\n",
+                "NCCL_P2P_LEVEL=SYS\nPREFIX_CACHE_RETENTION_INTERVAL=17920\n"
+                "PREFIX_CACHE_NEXT_TURN_RETENTION=1\n",
                 encoding="utf-8",
             )
             config = data.LauncherConfig(
@@ -1561,6 +1564,8 @@ class ConsoleDataTests(unittest.TestCase):
                 "ACTIVATION_STEERING_CAPTURE=capture-1",
                 "VLLM_KV_CACHE_LAYOUT=LBNHC",
                 "NCCL_P2P_LEVEL=SYS",
+                "PREFIX_CACHE_RETENTION_INTERVAL=17920",
+                "PREFIX_CACHE_NEXT_TURN_RETENTION=1",
             ):
                 self.assertIn(item, args)
 

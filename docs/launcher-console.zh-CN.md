@@ -192,7 +192,7 @@ Profile、拓扑、运行参数）。
   int4/int8 变体）、KV 容量/布局、解码上下文并行度 `DECODE_CONTEXT_PARALLEL_SIZE`
   （仅支持的架构显示）、前缀缓存（只保留唯一的 `ENABLE_PREFIX_CACHING` 开关；
   旧 `DISABLE_PREFIX_CACHING` 状态会自动迁移，不再显示冲突的第二个开关）、
-  混合 KV 管理切换、Mamba 缓存模式、磁盘 KV 缓存目录（打开目录浏览器）、CPU
+  前缀保留检查间隔、SWA 下一轮前缀保留、混合 KV 管理切换、Mamba 缓存模式、磁盘 KV 缓存目录（打开目录浏览器）、CPU
   暂存字节数、磁盘前缀范围（`auto`/`full`/`fixed:N`/`ratio:R`）、自动回退比例与
   最小共享 token 数，以及 NemoChonk 和 Muse INT4 KV 的 FlashInfer 整段 KV 暂存预算（MiB）。
 - **投机解码**：投机方式（`none`/`mtp`/`dflash`/`dflash2`/`dspark`）、token 数、
