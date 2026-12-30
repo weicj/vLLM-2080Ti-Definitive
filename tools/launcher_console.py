@@ -6337,7 +6337,7 @@ class ConsoleApp(RenderMixin):
         if manager is None:
             return None
         try:
-            return manager.snapshot()
+            return manager.snapshot(lang=self.lang)
         except Exception:  # noqa: BLE001 - keep UI alive
             return None
 
@@ -6609,7 +6609,7 @@ class ConsoleApp(RenderMixin):
         if not snap:
             self.toast(self.tr("benchmark_progress_idle"), "warn")
             return None
-        report = data.build_benchmark_report(snap)
+        report = data.build_benchmark_report(snap, lang=self.lang)
         target = path or (
             self.log_dir
             / f"benchmark-report-{time.strftime('%Y%m%d-%H%M%S', time.localtime())}.md"
@@ -6652,11 +6652,17 @@ class ConsoleApp(RenderMixin):
         ):
             self.toast(self.tr("benchmark_progress_idle"), "warn")
             return
-        def save_callback(snapshot_value: dict[str, Any] = snap) -> None:
-            self.save_benchmark_report(snapshot_value)
+        def save_callback() -> None:
+            current = self.benchmark_snapshot()
+            self.save_benchmark_report(current or snap)
         self.modal = {
             "kind": "benchmark_results",
             "snapshot": snap,
+            "benchmark_live": self.benchmark_manager is not None,
+            "button_i18n": [
+                "benchmark_report_save",
+                "benchmark_report_close",
+            ],
             "selected": 0,
             "buttons": [
                 (self.tr("benchmark_report_save"), save_callback),

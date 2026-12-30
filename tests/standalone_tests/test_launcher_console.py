@@ -2088,6 +2088,28 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertLess(
                     report.index("Code"), report.index("Scientific computing")
                 )
+                zh_snapshot = runner.snapshot(lang="zh")
+                zh_rows = {row["key"]: row for row in zh_snapshot["rows"]}
+                self.assertEqual(zh_snapshot["lang"], "zh")
+                self.assertEqual(zh_rows["std_4k"]["label"], "4K/128 连续复读")
+                self.assertIn("三轮中位数", zh_rows["std_4k"]["note"])
+                self.assertIn("提前结束于 96/16384 tokens", zh_rows["real_code"]["note"])
+                self.assertTrue(
+                    any("4K/128 预热" in line for line in zh_snapshot["logs"])
+                )
+                zh_long = zh_snapshot["long"]
+                self.assertIn("满上下文输入 32512 tokens", zh_long[1]["note"])
+                zh_report = data.build_benchmark_report(zh_snapshot)
+                self.assertIn("总体性能测试报告", zh_report)
+                self.assertIn("4K/128 连续复读", zh_report)
+                self.assertIn("三轮中位数", zh_report)
+                # The original language snapshot remains independent.
+                en_again = runner.snapshot()
+                self.assertEqual(en_again["lang"], "en")
+                self.assertEqual(
+                    en_again["rows"][0]["label"], "4K/128 repeat"
+                )
+                self.assertIn("3-run median", en_again["rows"][0]["note"])
         finally:
             server.stop()
 
@@ -6570,7 +6592,14 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("长文稳定性柱状图", zh_chart_text)
                 self.assertIn("prefill 峰值", zh_chart_text)
                 self.assertIn("decode 峰值", zh_chart_text)
+                self.assertIn("4K/128 连续复读", zh_chart_text)
+                self.assertIn("生成文本报告", zh_chart_text)
+                self.assertNotIn("4K/128 repeat", zh_chart_text)
                 app.lang = "en"
+                en_chart_again = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("4K/128 repeat", en_chart_again)
+                self.assertIn("Save text report", en_chart_again)
+                self.assertNotIn("4K/128 连续复读", en_chart_again)
                 self.assertLess(
                     chart_text.index("Code"),
                     chart_text.index("Scientific computing"),

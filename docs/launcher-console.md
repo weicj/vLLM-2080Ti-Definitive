@@ -341,6 +341,9 @@ buttons. Start a service first; without an active endpoint the page explains
 how to start one from Home. Measurements run in a background thread, so
 switching pages does not stop the run, and each finished test is logged
 immediately in the Progress & results card.
+Progress logs, row labels, notes, the results modal and the saved report are
+localized at render time from the active UI language, so switching languages
+while a run or results modal is open updates the benchmark data immediately.
 
 1. **Standard single-session repeat** (`/v1/completions`, repeated
    `1 2 3 4` sequence with unique prefixes): 4K/128 runs one warm-up plus three
