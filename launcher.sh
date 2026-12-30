@@ -44,6 +44,251 @@ CONSOLE_MODE=${CONSOLE_MODE:-0}
 LAUNCHER_CLASSIC=${LAUNCHER_CLASSIC:-0}
 CONSOLE_ARGS=()
 
+# ---------------------------------------------------------------------------
+# Central launch runtime policy (explicit axes + legacy MODE presets)
+#
+# Runtime behavior is controlled by explicit fields (env / --set / flags):
+#   SAFETY_DIAGNOSTICS=0|1   hard safety gate (default 0). 1 = eager/no graph,
+#                            no speculation, FP16 KV, no compilation config,
+#                            no quantized KV, no prefix/disk cache, no steering,
+#                            local-only scope, no custom/lossy kernels.
+#   GRAPH_POLICY=eager|default|auto|piecewise|full_decode_only|full_and_piecewise
+#                            (default auto: route-recommended graphs matching the
+#                            previous default fast behavior; explicit values
+#                            override the route default where supported, else
+#                            fail fast).
+#   QWEN4_SM75_TUNING=auto|0|1 (default auto: Qwen4+SM75 tuned-kernel preset
+#                            (VLLM_QWEN4_SM75_TUNING=1 and companions) where the
+#                            route conditions allow; 0 disables; 1 requires a
+#                            supported Qwen4 SM75 route).
+#   QWEN4_HC_SP=auto|0|1    (default auto: Qwen4 HyperConnection sequence
+#                            parallelism (--enable-hc-sp) on the validated
+#                            PP1 condition only; 1 also enables the
+#                            experimental TP2xPP2 condition; 0 disables).
+#   LIVE_METRICS=0|1         (default 1: engine stats enabled, exposes
+#                            Prometheus /metrics; 0 passes --disable-log-stats).
+# Legacy MODE (safe|normal|fast|aggressive, plus stable/speed aliases) is a
+# compatibility preset that only fills explicit fields that were not supplied
+# directly: --mode/--set/env MODE is deprecated and warned about.
+# VLLM_AGGRESSIVE_ALLOWLIST is removed: if present it is an explicit error.
+# ---------------------------------------------------------------------------
+CANONICAL_LAUNCH_MODES=(safe normal fast aggressive)
+GRAPH_POLICY_VALUES=(eager default auto piecewise full_decode_only full_and_piecewise)
+TRISTATE_VALUES=(auto 0 1)
+RUNTIME_POLICY_FIELDS=(SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP LIVE_METRICS)
+# Keys derived from explicit policy fields (never persisted, never read from
+# inherited env as user intent; only CLI/--set overrides win).
+MODE_DERIVED_KEYS=(
+  ENFORCE_EAGER
+  DISABLE_LOG_STATS
+  SPECULATIVE_ATTENTION_BACKEND
+  SPECULATIVE_KV_CACHE_DTYPE
+  PER_REQUEST_SPEC_DECODE_METRICS
+  QWEN4_SM75_TUNING
+)
+LEGACY_MODE_SOURCE=""
+LEGACY_MODE_VALUE=""
+
+mode_is_canonical() {
+  case "${1:-}" in
+    safe|normal|fast|aggressive) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Legacy aliases are accepted for old state files / scripts, but the caller
+# is warned and the alias is normalized to its canonical tier.
+normalize_mode_value() {
+  local value=${1:-}
+  case "$value" in
+    "") printf 'fast\n' ;;
+    stable)
+      printf 'WARNING: MODE=stable is a legacy alias; use SAFETY_DIAGNOSTICS=1 or --mode safe.\n' >&2
+      printf 'safe\n'
+      ;;
+    speed|speedup)
+      printf 'WARNING: MODE=%s is a legacy alias; use the explicit fields (GRAPH_POLICY=default QWEN4_SM75_TUNING=0 QWEN4_HC_SP=0) or --mode normal.\n' "$value" >&2
+      printf 'normal\n'
+      ;;
+    safe|normal|fast|aggressive) printf '%s\n' "$value" ;;
+    *)
+      printf 'ERROR: invalid MODE=%s (legacy presets: safe, normal, fast or aggressive).\n' "$value" >&2
+      return 1
+      ;;
+  esac
+}
+
+normalize_mode() {
+  local normalized
+  normalized=$(normalize_mode_value "${MODE:-}") || return 1
+  MODE=$normalized
+}
+
+mode_is_safe() {
+  runtime_policy_bool SAFETY_DIAGNOSTICS 0
+}
+
+mode_is_aggressive() {
+  [[ "${MODE:-}" == aggressive ]]
+}
+
+runtime_policy_bool() {
+  local key=$1 default=${2:-0} value
+  value=$(normalize_bool "${!key:-$default}" 2>/dev/null || true)
+  [[ -n "$value" ]] || value=$default
+  [[ "$value" == 1 ]]
+}
+
+# Raw "was this key supplied directly (not just defaulted)?" helpers.
+runtime_policy_cli_set() {
+  local key=$1
+  [[ -n "${CONFIG_OVERRIDE_SOURCE[$key]:-}" && "${CONFIG_OVERRIDE_SOURCE[$key]}" != env ]]
+}
+
+runtime_policy_explicit() {
+  local key=$1
+  if [[ -n "${CONFIG_OVERRIDE_SOURCE[$key]:-}" ]]; then
+    [[ -z "${CONFIG_OVERRIDE_UNSET[$key]:-}" ]] || return 1
+    [[ -n "${!key:-}" ]]
+    return
+  fi
+  [[ -n "${!key:-}" ]]
+}
+
+# Normalized explicit-field value; empty means unset.
+runtime_policy_value() {
+  printf '%s\n' "${!1:-}"
+}
+
+runtime_policy_tristate_valid() {
+  case "${1:-}" in
+    auto|0|1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+rt_bool01() {
+  case "${1:-}" in
+    1) printf '1\n' ;;
+    *) printf '0\n' ;;
+  esac
+}
+
+runtime_policy_tri_enabled() {
+  local key=$1
+  case "${!key:-auto}" in
+    1) return 0 ;;
+    0) return 1 ;;
+    auto) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# In-process legacy preset application (used by profiles / saved state, which
+# are loaded after CLI/env overrides). A legacy mode never overwrites an
+# explicit explicit field; it fills only the axes that are still unset, and
+# records whether it was used.
+runtime_policy_apply_legacy_mode() {
+  local mode=$1 source=${2:-legacy} normalized
+  [[ -n "$mode" ]] || return 0
+  if [[ -n "${CONFIG_OVERRIDE_SOURCE[MODE]:-}" && "$source" == MODE ]]; then
+    source=${CONFIG_OVERRIDE_SOURCE[MODE]}
+  fi
+  normalized=$(normalize_mode_value "$mode") || return 1
+  local safety=0 graph=auto tuning=auto hcsp=auto
+  case "$normalized" in
+    safe)
+      safety=1; graph=eager; tuning=0; hcsp=0 ;;
+    normal)
+      safety=0; graph=default; tuning=0; hcsp=0 ;;
+    fast)
+      safety=0; graph=auto; tuning=auto; hcsp=auto ;;
+    aggressive)
+      safety=0; graph=auto; tuning=auto; hcsp=1 ;;
+  esac
+  local filled=()
+  # A legacy preset fills only axes that are still unset; an explicit value
+  # from CLI/--set or a non-empty env variable wins. A previous preset value
+  # (CONFIG_OVERRIDE_SOURCE=preset) may be replaced by a newer MODE.
+  local src
+  src=${CONFIG_OVERRIDE_SOURCE[SAFETY_DIAGNOSTICS]:-}
+  if [[ -z "${SAFETY_DIAGNOSTICS:-}" ]]; then
+    SAFETY_DIAGNOSTICS=$safety; filled+=(SAFETY_DIAGNOSTICS=$safety)
+  fi
+  src=${CONFIG_OVERRIDE_SOURCE[GRAPH_POLICY]:-}
+  if [[ -z "$src" || "$src" == preset ]]; then
+    GRAPH_POLICY=$graph; filled+=(GRAPH_POLICY=$graph)
+  fi
+  src=${CONFIG_OVERRIDE_SOURCE[QWEN4_SM75_TUNING]:-}
+  if [[ -z "$src" || "$src" == preset ]]; then
+    QWEN4_SM75_TUNING=$tuning; filled+=(QWEN4_SM75_TUNING=$tuning)
+  fi
+  src=${CONFIG_OVERRIDE_SOURCE[QWEN4_HC_SP]:-}
+  if [[ -z "$src" || "$src" == preset ]]; then
+    QWEN4_HC_SP=$hcsp; filled+=(QWEN4_HC_SP=$hcsp)
+  fi
+  CONFIG_OVERRIDE_SOURCE[GRAPH_POLICY]=preset
+  CONFIG_OVERRIDE_SOURCE[QWEN4_SM75_TUNING]=preset
+  CONFIG_OVERRIDE_SOURCE[QWEN4_HC_SP]=preset
+  CONFIG_OVERRIDE_SOURCE[SAFETY_DIAGNOSTICS]=preset
+  export SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP
+  LEGACY_MODE_SOURCE=$source
+  LEGACY_MODE_VALUE=$normalized
+  if [[ "$normalized" != fast || "$source" == cli || "$source" == env ]]; then
+    echo "WARNING: legacy MODE=$mode ($source) is deprecated; mapped to ${filled[*]:-explicit fields (preset ignored)}. Use SAFETY_DIAGNOSTICS/GRAPH_POLICY/QWEN4_SM75_TUNING/QWEN4_HC_SP directly." >&2
+  fi
+  MODE=$normalized
+  return 0
+}
+
+# Active graph policy (never empty after apply_runtime_policy; defaults auto).
+graph_policy_value() {
+  local value=${GRAPH_POLICY:-}
+  [[ -n "$value" ]] || value=auto
+  printf '%s\n' "$value"
+}
+
+graph_policy_is_explicit_override() {
+  case "$(graph_policy_value)" in
+    piecewise|full_decode_only|full_and_piecewise) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Feature predicates now depend on SAFETY_DIAGNOSTICS only (not MODE).
+mode_allows_fast_features() {
+  ! mode_is_safe
+}
+
+mode_allows_graph_compilation() {
+  ! mode_is_safe
+}
+
+mode_allows_speculative() {
+  ! mode_is_safe
+}
+
+mode_allows_quantized_kv() {
+  ! mode_is_safe
+}
+
+# VLLM_AGGRESSIVE_ALLOWLIST was removed. If present, fail loudly and name the
+# replacement fields instead of silently ignoring or honoring it.
+validate_aggressive_allowlist() {
+  if [[ -n "${VLLM_AGGRESSIVE_ALLOWLIST:-}" ]]; then
+    echo "ERROR: VLLM_AGGRESSIVE_ALLOWLIST was removed; use QWEN4_HC_SP=1 (Qwen4 HC-SP) or GRAPH_POLICY=full_decode_only." >&2
+    return 1
+  fi
+  return 0
+}
+migrate_legacy_aggressive_allowlist() {
+  validate_aggressive_allowlist
+}
+
+mode_unknown_warn() {
+  echo "WARNING: MODE=${MODE:-} is a legacy preset value; use explicit SAFETY_DIAGNOSTICS/GRAPH_POLICY/QWEN4_SM75_TUNING/QWEN4_HC_SP fields." >&2
+}
+
 banner() {
   cat <<EOF
 ============================================================
@@ -467,9 +712,13 @@ is_dspine2_route() {
 effective_speculative_method() {
   local method model_ref
 
+  # NOTE: this helper is intentionally a pure printer that may return 1 when
+  # no method can be resolved (callers in `$(...)` rely on that). It must
+  # never leave a failing status from an intermediate assignment: under
+  # `set -e` a non-zero command substitution aborts the whole launcher.
   if [[ -n "${SPECULATIVE_CONFIG:-}" ]]; then
     method=$(json_config_field "$SPECULATIVE_CONFIG" method 2>/dev/null || true)
-    method=$(normalize_speculative_method_value "$method")
+    method=$(normalize_speculative_method_value "${method}" 2>/dev/null || true)
     if [[ -n "$method" ]]; then
       printf '%s\n' "$method"
       return 0
@@ -477,7 +726,7 @@ effective_speculative_method() {
 
     model_ref=$(json_config_field "$SPECULATIVE_CONFIG" model 2>/dev/null || true)
     if [[ -n "$model_ref" ]]; then
-      method=$(infer_speculative_method_from_model_ref "$model_ref")
+      method=$(infer_speculative_method_from_model_ref "$model_ref" 2>/dev/null || true)
       if [[ -n "$method" ]]; then
         printf '%s\n' "$method"
         return 0
@@ -486,15 +735,19 @@ effective_speculative_method() {
     return 0
   fi
 
-  method=$(normalize_speculative_method_value "${SPECULATIVE_METHOD:-}")
+  method=$(normalize_speculative_method_value "${SPECULATIVE_METHOD:-}" 2>/dev/null || true)
   if [[ -n "$method" ]]; then
     printf '%s\n' "$method"
     return 0
   fi
 
-  if [[ "${MTP_K:-0}" =~ ^[0-9]+$ ]] && (( MTP_K > 0 )); then
+  MTP_K=${MTP_K:-0}
+  if [[ "$MTP_K" =~ ^[0-9]+$ ]] && (( MTP_K > 0 )); then
     printf 'mtp\n'
   fi
+  # Explicit status: the trailing conditional must not leak `false` to
+  # callers under `set -e`.
+  return 0
 }
 
 effective_speculative_tokens() {
@@ -551,68 +804,120 @@ nemochonk_decode_capture_sizes() {
   fi
 }
 
+# Normalized graph policy mode: auto -> route recommendation (previous
+# default fast), default -> conservative (previous normal), eager -> no graphs.
+# Explicit piecewise/full_decode_only/full_and_piecewise override the route
+# default. Returns 1 when the explicit policy is not supported by the route.
+graph_cudagraph_mode() {
+  local tokens=${1:-$(effective_speculative_tokens)}
+  local method=${2:-$(effective_speculative_method)}
+  local policy
+  policy=$(graph_policy_value)
+  if mode_is_safe || [[ "$policy" == eager ]] || [[ "${ENFORCE_EAGER:-0}" == 1 ]]; then
+    return 0
+  fi
+  case "$policy" in
+    piecewise) printf 'PIECEWISE\n'; return 0 ;;
+    full_decode_only) printf 'FULL_DECODE_ONLY\n'; return 0 ;;
+    full_and_piecewise) printf 'FULL_AND_PIECEWISE\n'; return 0 ;;
+    default)
+      # Conservative: prefill graphs for speculative routes only; never
+      # inherit the fast-only FULL_DECODE_ONLY route defaults.
+      if [[ "$tokens" =~ ^[0-9]+$ ]] && (( tokens > 0 )) || [[ -n "${SPECULATIVE_CONFIG:-}" ]]; then
+        printf 'PIECEWISE\n'
+      fi
+      return 0
+      ;;
+    auto) ;;
+    *)
+      echo "ERROR: invalid GRAPH_POLICY=$policy." >&2
+      return 1
+      ;;
+  esac
+  # auto: route-recommended graph policy (matches previous default fast).
+  # Autoregressive routes with no explicit graph policy stay on upstream
+  # defaults.
+  if [[ "$tokens" =~ ^[0-9]+$ ]] && (( tokens == 0 )) && [[ -z "${SPECULATIVE_CONFIG:-}" ]]; then
+    return 0
+  fi
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
+    printf 'FULL_DECODE_ONLY\n'
+  elif [[ "${MODEL_FAMILY:-}" == qwen35 && "${TP_SIZE:-}" == 2 &&
+        "${MESSAGE_TYPE:-}" == text+image && "${KV_CACHE_DTYPE:-}" == turboquant_* &&
+        "$method" == mtp ]]; then
+    # FULL replay on this route can corrupt generation after an image prompt.
+    printf 'PIECEWISE\n'
+  elif [[ "$method" == dflash && "${MODEL_VARIANT:-}" == fp8 &&
+          ( "${KV_CACHE_DTYPE:-}" == fp8 || "${MESSAGE_TYPE:-}" == text+image ) ]] &&
+       is_docker_tp4_t10_qwen_profile; then
+    # Reserve KV space for the 2x220K and 240K routes and capture decode.
+    printf 'FULL_DECODE_ONLY\n'
+  fi
+}
+
+# Legacy name kept for callers/tests: route default with no graph policy
+# override. Returns the auto-policy mode (ignoring explicit graph overrides).
+docker_default_cudagraph_mode() {
+  local saved_policy=${GRAPH_POLICY:-}
+  local out=""
+  GRAPH_POLICY=auto
+  out=$(graph_cudagraph_mode "${1:-$(effective_speculative_tokens)}" "${2:-$(effective_speculative_method)}" 2>/dev/null || true)
+  GRAPH_POLICY=$saved_policy
+  printf '%s' "$out"
+}
+
+resolved_graph_mode() {
+  # Effective cudagraph_mode used by build_args, or empty for upstream
+  # defaults (no --compilation-config emitted).
+  local mode=""
+  if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
+    printf '%s\n' "$(json_config_field "$COMPILATION_CONFIG_JSON" cudagraph_mode 2>/dev/null || printf 'custom')"
+    return 0
+  fi
+  if mode_is_safe || [[ "${ENFORCE_EAGER:-0}" == 1 ]]; then
+    printf 'eager\n'
+    return 0
+  fi
+  mode=$(graph_cudagraph_mode) || return 1
+  printf '%s\n' "${mode:-upstream_defaults}"
+}
+
 current_cudagraph_capture_label() {
+  local mode
   if [[ "${ENFORCE_EAGER:-0}" == 1 ]]; then
     printf 'disabled\n'
   elif [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     printf 'custom\n'
-  elif [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
-    local query_len=$(($(effective_speculative_tokens) + 1))
-    printf 'PIECEWISE (%s tokens per request, up to %s requests)\n' "$query_len" "$MAX_NUM_SEQS"
-  elif [[ "${MODEL_FAMILY:-}" == muse_glimmer && "$(effective_speculative_method)" == dflash ]]; then
-    printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
-  elif [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$MODE" == fast ]]; then
-    printf 'FULL_DECODE_ONLY (up to %s requests)\n' "$MAX_NUM_SEQS"
-  elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
-          ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
+  elif type -t nemochonk_prefill_capture_sizes >/dev/null 2>&1 &&
+       [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
+          ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]] &&
+       [[ "$(graph_policy_value)" != default && "$(graph_policy_value)" != eager &&
+          "$(graph_policy_value)" != piecewise && "$(graph_policy_value)" != full_decode_only &&
+          "$(graph_policy_value)" != full_and_piecewise ]]; then
     printf 'FULL_AND_PIECEWISE (prefill %s; decode %s)\n' "$(nemochonk_prefill_capture_sizes)" "$(nemochonk_decode_capture_sizes)"
-  elif [[ -n "${FLASH_NEXT_ROUTE:-}" && "$MODE" == fast ]]; then
-    printf '%s requests (1–%s)\n' "$MAX_NUM_SEQS" "$MAX_NUM_SEQS"
   else
-    printf 'upstream defaults\n'
-  fi
-}
-
-docker_default_cudagraph_mode() {
-  local tokens=${1:-$(effective_speculative_tokens)}
-  local method=${2:-$(effective_speculative_method)}
-
-  if [[ "$MODE" == fast && ( -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == qwen4_moe ) ]]; then
-    printf 'FULL_DECODE_ONLY'
-  elif [[ "$MODE" == normal ]]; then
-    if [[ "$tokens" -gt 0 || -n "${SPECULATIVE_CONFIG:-}" ]]; then
-      printf 'PIECEWISE'
-    fi
-  elif [[ "$MODE" != safe ]]; then
-    # FULL replay on this route can corrupt generation after an image prompt.
-    if [[ "${MODEL_FAMILY:-}" == qwen35 && "${TP_SIZE:-}" == 2 &&
-          "${MESSAGE_TYPE:-}" == text+image && "${KV_CACHE_DTYPE:-}" == turboquant_* &&
-          "$method" == mtp ]]; then
-      printf 'PIECEWISE'
-    elif [[ "$method" == dflash && "${MODEL_VARIANT:-}" == fp8 &&
-            ( "${KV_CACHE_DTYPE:-}" == fp8 || "${MESSAGE_TYPE:-}" == text+image ) ]] &&
-         is_docker_tp4_t10_qwen_profile; then
-      # Reserve KV space for the 2x220K and 240K routes and capture decode.
-      printf 'FULL_DECODE_ONLY'
-    fi
+    mode=$(graph_cudagraph_mode) || mode=""
+    case "$mode" in
+      FULL_DECODE_ONLY) printf 'FULL_DECODE_ONLY (up to %s requests)\n' "${MAX_NUM_SEQS:-1}" ;;
+      PIECEWISE) printf 'PIECEWISE\n' ;;
+      FULL_AND_PIECEWISE) printf 'FULL_AND_PIECEWISE\n' ;;
+      *) printf 'upstream defaults\n' ;;
+    esac
   fi
 }
 
 spec_graph_policy_label() {
-  local graph_mode
+  local mode=""
   if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     printf 'custom'
-  elif [[ "$MODE" == safe ]]; then
-    printf 'eager'
-  elif [[ "${MODEL_FAMILY:-}" == muse_glimmer && "$(effective_speculative_method)" == dflash ]]; then
-    printf 'FULL_DECODE_ONLY'
-  elif [[ "${MODEL_FAMILY:-}" == nemochonk && ( "$(effective_speculative_method)" == mtp ||
-          ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
-    printf 'FULL_AND_PIECEWISE'
-  else
-    graph_mode=$(docker_default_cudagraph_mode)
-    printf '%s' "${graph_mode:-upstream defaults}"
+    return 0
   fi
+  if mode_is_safe || [[ "${ENFORCE_EAGER:-0}" == 1 ]] || [[ "$(graph_policy_value)" == eager ]]; then
+    printf 'eager'
+    return 0
+  fi
+  mode=$(graph_cudagraph_mode) || mode=""
+  printf '%s' "${mode:-upstream defaults}"
 }
 
 default_speculative_attention_backend() {
@@ -976,6 +1281,11 @@ profile_speculative_label() {
 
 ROUTE_PROFILE_KEYS=(
   MODE
+  SAFETY_DIAGNOSTICS
+  GRAPH_POLICY
+  QWEN4_HC_SP
+  LIVE_METRICS
+  QWEN4_SM75_TUNING
   EXPERIMENTAL
   MODEL_FAMILY
   MODEL_VARIANT
@@ -1016,6 +1326,11 @@ ROUTE_PROFILE_KEYS=(
 )
 
 PROFILE_RESET_KEYS=(
+  SAFETY_DIAGNOSTICS
+  GRAPH_POLICY
+  QWEN4_HC_SP
+  LIVE_METRICS
+  QWEN4_SM75_TUNING
   EXPERIMENTAL
   MODEL_FAMILY
   MODEL_VARIANT
@@ -1078,6 +1393,11 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   GGUF_FILE
   GGUF_MM_PROJ
   MODE
+  SAFETY_DIAGNOSTICS
+  GRAPH_POLICY
+  QWEN4_HC_SP
+  LIVE_METRICS
+  QWEN4_SM75_TUNING
   OPTIMIZATION_LEVEL
   PORT
   SERVICE_SCOPE
@@ -1153,6 +1473,10 @@ declare -A CONFIG_BOOLEAN_KEYS=()
 declare -A CONFIG_OVERRIDE_SOURCE=()
 declare -A CONFIG_OVERRIDE_UNSET=()
 CONFIG_REGISTRY_INITIALIZED=0
+# Overrides that were registered from the exported environment. Mode-derived
+# keys are never treated as user overrides: apply_mode recomputes them from
+# MODE on every run (prevents safe<->fast stickiness).
+declare -A CONFIG_ENV_OVERRIDES=()
 
 config_key_to_flag() {
   local key=${1,,}
@@ -1238,6 +1562,56 @@ config_key_has_override() {
   [[ -n "${CONFIG_OVERRIDE_SOURCE[$key]+x}" ]]
 }
 
+mode_key_is_derived() {
+  local key=$1 item
+  for item in "${MODE_DERIVED_KEYS[@]}"; do
+    [[ "$item" == "$key" ]] && return 0
+  done
+  return 1
+}
+
+mode_key_is_user_override() {
+  # An explicit CLI / --set / interactive override (source != env), still set
+  # (not unset via --unset), and not a mode-derived value supplied only via env.
+  # QWEN4_SM75_TUNING is a real explicit axis (auto|0|1) in addition to being
+  # the resolved internal flag, so an exported value is honored.
+  local key=$1
+  config_key_has_explicit_value "$key" || return 1
+  if [[ "$key" == QWEN4_SM75_TUNING ]]; then
+    return 0
+  fi
+  [[ "${CONFIG_OVERRIDE_SOURCE[$key]:-}" == env ]] && return 1
+  if mode_key_is_derived "$key" && var_is_inherited_env "$key"; then
+    return 1
+  fi
+  return 0
+}
+
+var_is_inherited_env() {
+  # True when KEY was present in the environment this process inherited.
+  local key=$1 entry
+  [[ -r "/proc/$$/environ" ]] || return 1
+  while IFS= read -r -d '' entry; do
+    [[ "${entry%%=*}" == "$key" ]] && return 0
+  done <"/proc/$$/environ"
+  return 1
+}
+
+mode_override_honored() {
+  local key=$1
+  mode_key_is_user_override "$key"
+}
+
+mode_clear_derived_values() {
+  # Reset every mode-derived setting before applying MODE so values from a
+  # previous mode, profile, saved state or exported env never stick. Explicit
+  # CLI/--set overrides are preserved (safe mode then overrides them).
+  local key
+  for key in "${MODE_DERIVED_KEYS[@]}"; do
+    mode_key_is_user_override "$key" && continue
+    unset "$key"
+  done
+}
 config_key_has_explicit_value() {
   local key=$1
   [[ -n "${CONFIG_OVERRIDE_SOURCE[$key]+x}" && -z "${CONFIG_OVERRIDE_UNSET[$key]+x}" ]]
@@ -1261,6 +1635,7 @@ set_config_override() {
   export "$key"
   CONFIG_OVERRIDE_SOURCE["$key"]="$source"
   unset "CONFIG_OVERRIDE_UNSET[$key]"
+  unset "CONFIG_ENV_OVERRIDES[$key]"
 }
 
 unset_config_override() {
@@ -1293,14 +1668,37 @@ parse_set_assignment() {
 register_env_config_overrides() {
   init_config_registry
 
-  local key
+  local key previous_source
   for key in "${!CONFIG_KNOWN_KEYS[@]}"; do
     env_var_is_exported "$key" || continue
     config_key_has_override "$key" && continue
     CONFIG_OVERRIDE_SOURCE["$key"]=env
+    CONFIG_ENV_OVERRIDES["$key"]=1
+    case "$key" in
+      QWEN4_SM75_TUNING) QWEN4_SM75_TUNING_SOURCE=env ;;
+      LIVE_METRICS) LIVE_METRICS_EXPLICIT=1 ;;
+    esac
     if [[ -z "${!key:-}" ]]; then
       CONFIG_OVERRIDE_UNSET["$key"]=1
     fi
+  done
+  # Derived keys are never user overrides when they come from the exported
+  # environment: drop them so apply_runtime_policy recomputes them. Exception:
+  # the legacy DISABLE_LOG_STATS env alias is still read (deprecated) to let a
+  # user opt into/out of live metrics.
+  for key in "${MODE_DERIVED_KEYS[@]}"; do
+    [[ "${CONFIG_OVERRIDE_SOURCE[$key]:-}" == env ]] || continue
+    if [[ "$key" == DISABLE_LOG_STATS ]]; then
+      DISABLE_LOG_STATS_LEGACY_ENV=${DISABLE_LOG_STATS:-}
+      continue
+    fi
+    if [[ "$key" == QWEN4_SM75_TUNING ]]; then
+      # QWEN4_SM75_TUNING is an explicit axis (auto|0|1) and also the
+      # resolved internal flag; do not drop an exported value.
+      continue
+    fi
+    unset "CONFIG_OVERRIDE_SOURCE[$key]" "CONFIG_OVERRIDE_UNSET[$key]" "CONFIG_ENV_OVERRIDES[$key]"
+    unset "$key" || true
   done
 }
 
@@ -1350,6 +1748,50 @@ parse_launcher_args() {
       --classic)
         CONSOLE_MODE=0
         LAUNCHER_CLASSIC=1
+        ;;
+      --mode)
+        (($#)) || die "--mode expects safe, normal, fast, or aggressive."
+        set_config_override MODE "$1" cli
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --mode=*)
+        set_config_override MODE "${arg#--mode=}" cli
+        NON_INTERACTIVE=1
+        ;;
+      --graph-policy)
+        (($#)) || die "--graph-policy expects a value."
+        set_config_override GRAPH_POLICY "$1" cli
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --graph-policy=*)
+        set_config_override GRAPH_POLICY "${arg#--graph-policy=}" cli
+        NON_INTERACTIVE=1
+        ;;
+      --safety-diagnostics)
+        set_config_override SAFETY_DIAGNOSTICS 1 cli
+        NON_INTERACTIVE=1
+        ;;
+      --safe-diagnostics)
+        set_config_override SAFETY_DIAGNOSTICS 1 cli
+        NON_INTERACTIVE=1
+        ;;
+      --no-safe-diagnostics)
+        set_config_override SAFETY_DIAGNOSTICS 0 cli
+        NON_INTERACTIVE=1
+        ;;
+      --no-safety-diagnostics)
+        set_config_override SAFETY_DIAGNOSTICS 0 cli
+        NON_INTERACTIVE=1
+        ;;
+      --live-metrics)
+        set_config_override LIVE_METRICS 1 cli
+        NON_INTERACTIVE=1
+        ;;
+      --no-live-metrics)
+        set_config_override LIVE_METRICS 0 cli
+        NON_INTERACTIVE=1
         ;;
       --set)
         (($#)) || die "--set expects KEY=VALUE."
@@ -1408,7 +1850,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-    MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -1553,13 +1995,23 @@ apply_profile_overrides() {
   [[ -f "$file" ]] || return 0
   validate_profile_keys_for_launcher "$file" || return 1
 
-  local key value profile_mode
+  local key value profile_mode profile_mode_value
   reset_route_profile_fields
   profile_mode=$(read_profile_value "$file" MODE)
-  if [[ -n "$profile_mode" ]] && ! config_key_has_override MODE; then
-    PROFILE_MODE_PREVIOUS=${MODE:-}
+  if [[ -n "$profile_mode" ]]; then
+    profile_mode_value=$(normalize_mode_value "$profile_mode") || {
+      echo "ERROR: profile $file sets an invalid MODE=$profile_mode." >&2
+      return 1
+    }
+    profile_mode=$profile_mode_value
   fi
-  if [[ "$PROFILE_MODE_APPLIED" == "1" ]] && ! config_key_has_override MODE; then
+  if [[ -n "$profile_mode" ]] && ! config_key_has_override MODE; then
+    if [[ "$PROFILE_MODE_APPLIED" != "1" ]]; then
+      PROFILE_MODE_PREVIOUS=${MODE:-}
+    fi
+    PROFILE_MODE_LEGACY_VALUE=$profile_mode
+  fi
+  if [[ "$PROFILE_MODE_APPLIED" == "1" ]] && ! config_key_has_override MODE && [[ -z "$profile_mode" ]]; then
     if [[ -n "$PROFILE_MODE_PREVIOUS" ]]; then
       MODE=$PROFILE_MODE_PREVIOUS
       export MODE
@@ -1568,9 +2020,11 @@ apply_profile_overrides() {
     fi
     PROFILE_MODE_APPLIED=0
     PROFILE_MODE_PREVIOUS=
+    PROFILE_MODE_LEGACY_VALUE=
   fi
   while IFS= read -r key; do
     [[ -n "$key" ]] || continue
+    [[ "$key" == MODE ]] && continue
     config_key_has_override "$key" && continue
     value=$(read_profile_value "$file" "$key")
     if [[ "$key" == GPU_UTIL ]]; then
@@ -1582,6 +2036,16 @@ apply_profile_overrides() {
       PROFILE_MODE_APPLIED=1
     fi
   done < <(sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' "$file" | sort -u)
+  # The profile loop applies the raw value; install the normalized tier so
+  # print_review and the derived env agree with the profile. A profile MODE
+  # is a legacy preset only: apply it to still-unset explicit axes with a
+  # deprecation warning, and never export MODE to the runtime.
+  if [[ -n "$profile_mode" ]] && ! config_key_has_override MODE; then
+    MODE=$profile_mode
+    export MODE
+    runtime_policy_apply_legacy_mode "$PROFILE_MODE_LEGACY_VALUE" "profile $file" || return 1
+    PROFILE_MODE_APPLIED=1
+  fi
 }
 
 translate_legacy_profile_relative() {
@@ -1945,7 +2409,7 @@ resolve_profile_file() {
 
 is_qwen4_t10_dcp2_static_kv_profile() {
   local profile_file
-  [[ "${QWEN4_SM75_TUNING:-0}" == 1 &&
+  [[ "${QWEN4_SM75_TUNING_RESOLVED:-0}" == 1 &&
      "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 2 && -z "${KV_DISK_CACHE_DIR:-}" ]] || return 1
   profile_file=$(resolve_profile_file) || return 1
   if [[ "${QUANTIZATION:-}" == fp8 ]]; then
@@ -1999,7 +2463,8 @@ load_manager_state() {
   local -A prefill_overrides=()
   for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL \
     MUSE_INT4_FLASHINFER_STAGING_MIB NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS \
-    INKLING_PREFIX_TILE; do
+    INKLING_PREFIX_TILE "${MODE_DERIVED_KEYS[@]}" \
+    "${RUNTIME_POLICY_FIELDS[@]}"; do
     config_key_has_override "$key" || continue
     prefill_overrides["$key"]=${!key-}
   done
@@ -2012,6 +2477,19 @@ load_manager_state() {
       unset "$key"
     fi
   done
+  # Derived values are never restored from saved state: they are recomputed
+  # from the explicit runtime axes. Explicit CLI/--set overrides still win.
+  for key in "${MODE_DERIVED_KEYS[@]}"; do
+    config_key_has_override "$key" && continue
+    unset "$key"
+  done
+  # New state files no longer write MODE; old state files wrote MODE as a
+  # legacy preset. Apply it only to axes not supplied directly.
+  if [[ -n "${MODE:-}" ]]; then
+    local _saved_legacy_mode=$MODE
+    unset MODE || true
+    runtime_policy_apply_legacy_mode "$_saved_legacy_mode" "state" || true
+  fi
   if [[ "$launcher_state_version" == 1 &&
         "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 &&
         "${MM_IMAGE_LIMIT:-}" == 1 &&
@@ -2115,7 +2593,8 @@ save_manager_state() {
     printf 'TOOL_CALL_PARSER=%q\n' "${TOOL_CALL_PARSER:-}"
     printf 'TOOL_PARSER_PLUGIN=%q\n' "${TOOL_PARSER_PLUGIN:-}"
     printf 'VLLM_ENFORCE_STRICT_TOOL_CALLING=%q\n' "${VLLM_ENFORCE_STRICT_TOOL_CALLING:-}"
-    printf 'ENFORCE_EAGER=%q\n' "${ENFORCE_EAGER:-}"
+    # Mode-derived values (ENFORCE_EAGER / DISABLE_LOG_STATS) are not saved:
+    # they are recomputed by apply_mode from MODE on every run.
     printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-}"
     printf 'ACTIVATION_STEERING_VECTORS=%q\n' "${ACTIVATION_STEERING_VECTORS:-}"
     printf 'ACTIVATION_STEERING_CAPTURE=%q\n' "${ACTIVATION_STEERING_CAPTURE:-}"
@@ -2124,8 +2603,11 @@ save_manager_state() {
     printf 'DISABLE_PREFIX_CACHING=%q\n' "${DISABLE_PREFIX_CACHING:-}"
     printf 'CUSTOM_ALL_REDUCE_MODE=%q\n' "${CUSTOM_ALL_REDUCE_MODE:-}"
     printf 'DISABLE_CUSTOM_ALL_REDUCE=%q\n' "${DISABLE_CUSTOM_ALL_REDUCE:-}"
-    printf 'DISABLE_LOG_STATS=%q\n' "${DISABLE_LOG_STATS:-}"
-    printf 'MODE=%q\n' "${MODE:-fast}"
+    printf 'SAFETY_DIAGNOSTICS=%q\n' "${SAFETY_DIAGNOSTICS:-0}"
+    printf 'GRAPH_POLICY=%q\n' "${GRAPH_POLICY:-auto}"
+    printf 'QWEN4_HC_SP=%q\n' "${QWEN4_HC_SP:-auto}"
+    printf 'LIVE_METRICS=%q\n' "${LIVE_METRICS:-1}"
+    printf 'QWEN4_SM75_TUNING=%q\n' "${QWEN4_SM75_TUNING:-auto}"
     printf 'PORT=%q\n' "${PORT:-8000}"
     printf 'SERVICE_SCOPE=%q\n' "${SERVICE_SCOPE:-local}"
     printf 'API_ALLOWED_ORIGINS=%q\n' "${API_ALLOWED_ORIGINS:-}"
@@ -2149,7 +2631,8 @@ save_manager_state() {
     printf 'LAST_PERF_CONCURRENCY_DECODE=%q\n' "${LAST_PERF_CONCURRENCY_DECODE:-}"
     printf 'LAST_PERF_CONCURRENCY_WINDOW=%q\n' "${LAST_PERF_CONCURRENCY_WINDOW:-}"
     printf 'LAST_PERF_CONCURRENCY_NOTE=%q\n' "${LAST_PERF_CONCURRENCY_NOTE:-}"
-  } > "$STATE_FILE"
+  } > "$STATE_FILE.tmp"
+  mv -f -- "$STATE_FILE.tmp" "$STATE_FILE"
 }
 
 list_profiles() {
@@ -3722,14 +4205,40 @@ Profiles are optional. They are presets only; the current menu values are the
 actual launch configuration.
 
 Notes:
-  - safe mode: eager fallback. Use it only for diagnosis or conservative
-    fallback, not as the formal serving performance route.
-  - normal mode: non-eager conservative override for routes that should not
-    use full graph execution.
-  - fast mode: default production route with non-eager + full graph execution.
-    Published profile performance uses this mode.
-  - aggressive mode: more aggressive mode with the highest performance and
-    quality risk.
+  - Runtime policy axes (cross-model): SAFETY_DIAGNOSTICS=0|1 (default 0),
+    GRAPH_POLICY=eager|default|auto|piecewise|full_decode_only|full_and_piecewise
+    (default auto: route-recommended graphs matching the default fast route;
+    explicit piecewise/full_decode_only/full_and_piecewise override the route
+    default and fail fast when the route does not support them;
+    COMPILATION_CONFIG_JSON still wins over GRAPH_POLICY and conflicts fail
+    fast for explicit graph policies), LIVE_METRICS=0|1 (default 1: engine
+    stats enabled and /metrics exposed; 0 adds --disable-log-stats). Legacy
+    DISABLE_LOG_STATS=0|1 is still read (deprecated; conflict with
+    LIVE_METRICS fails fast). Aliases: --graph-policy VALUE,
+    --safety-diagnostics / --no-safety-diagnostics, --live-metrics /
+    --no-live-metrics, and --set KEY=VALUE.
+  - Safety diagnostics (SAFETY_DIAGNOSTICS=1): hard gate forcing eager/no graph,
+    FP16 KV, no speculative decoding, no compilation config, no quantized KV,
+    no prefix/disk cache, no steering, local-only scope, no tuned/custom
+    kernels. Explicit conflicting settings fail fast; legacy --mode safe keeps
+    the historical force-with-warning compatibility.
+  - Qwen4-specific axes (only apply to Qwen4 models; other models fail fast
+    when forced on):
+      QWEN4_SM75_TUNING=auto|0|1 (default auto: Qwen4+SM75 tuned kernels
+        (VLLM_QWEN4_SM75_TUNING=1 + QSA companion env) when the route/
+        topology/quantization/KV conditions match; 1 requires a supported
+        route and fails fast otherwise; 0 disables).
+      QWEN4_HC_SP=auto|0|1 (default auto: --enable-hc-sp on the validated Qwen4
+        PP1 route only; TP2xPP2 is off by default; 1 also enables the
+        experimental TP2xPP2 path with a warning; 0 disables).
+  - Legacy MODE presets (deprecated, warned about; explicit fields win):
+      safe -> SAFETY_DIAGNOSTICS=1; normal -> GRAPH_POLICY=default,
+      QWEN4_SM75_TUNING=0, QWEN4_HC_SP=0; fast -> GRAPH_POLICY=auto,
+      QWEN4_SM75_TUNING=auto, QWEN4_HC_SP=auto; aggressive -> GRAPH_POLICY=auto,
+      QWEN4_SM75_TUNING=auto, QWEN4_HC_SP=1. VLLM_AGGRESSIVE_ALLOWLIST was
+      removed (error if present).
+  - Host memory gate: startup requires MemAvailable >= VLLM_MIN_MEM_AVAILABLE_GIB
+    (default 60 GiB for concurrent 2xT10 services; set 0 to disable).
   - Local + LAN enables browser CORS and Private Network Access by default.
     In Advanced options, set API allowed origins to [] to disable cross-origin
     access or a JSON list to restrict allowed sites. Empty uses the scope default.
@@ -3774,7 +4283,8 @@ Notes:
     under the model directory or HF_HOME).
   - --print-config prints the final launch summary and exits without starting.
   - --monitor opens the read-only CLI monitor; --monitor-once prints one
-    snapshot. Start services with DISABLE_LOG_STATS=0 to expose /metrics.
+    snapshot. LIVE_METRICS=1 (default) exposes /metrics; LIVE_METRICS=0 disables
+    engine stats (equivalent to DISABLE_LOG_STATS=1).
   - --console (or --tui) opens the full-screen mouse-aware bilingual Launcher
     console: model/profile browsers, topology picker, live monitor and
     concurrent chat windows. Arguments after --console are passed to the
@@ -4176,7 +4686,10 @@ apply_profile_preset_menu() {
   echo "Profile applied. Use \"Edit current runtime parameters\" if you want to override fields."
   echo
   apply_profile_overrides "$profile_file"
-  normalize_mode
+  if [[ -n "${MODE:-}" ]]; then
+    runtime_policy_apply_legacy_mode "${MODE}" "profile $profile_file" || true
+    unset MODE || true
+  fi
   save_manager_state
   pause_enter
 }
@@ -4209,7 +4722,11 @@ save_current_profile_menu() {
 
   mkdir -p "$target_dir"
   : > "$target_file.tmp"
-  write_profile_entry "$target_file.tmp" MODE "${MODE:-fast}"
+  write_profile_entry "$target_file.tmp" SAFETY_DIAGNOSTICS "${SAFETY_DIAGNOSTICS:-0}"
+  write_profile_entry "$target_file.tmp" GRAPH_POLICY "${GRAPH_POLICY:-auto}"
+  write_profile_entry "$target_file.tmp" QWEN4_HC_SP "${QWEN4_HC_SP:-auto}"
+  write_profile_entry "$target_file.tmp" LIVE_METRICS "${LIVE_METRICS:-1}"
+  write_profile_entry "$target_file.tmp" QWEN4_SM75_TUNING "${QWEN4_SM75_TUNING:-auto}"
   write_profile_entry "$target_file.tmp" MODEL_FAMILY "${MODEL_FAMILY:-}"
   write_profile_entry "$target_file.tmp" MODEL_VARIANT "${MODEL_VARIANT:-}"
   write_profile_entry "$target_file.tmp" QUANTIZATION "${QUANTIZATION:-}"
@@ -4256,7 +4773,7 @@ save_current_profile_menu() {
   PROFILE="$family_dir/user/${safe_name}.env"
   save_manager_state
   echo "Saved profile: $target_file"
-  echo "Launch mode: ${MODE:-fast}"
+  echo "Runtime policy: safety=${SAFETY_DIAGNOSTICS:-0} graph=${GRAPH_POLICY:-auto} tuning=${QWEN4_SM75_TUNING:-auto} hc-sp=${QWEN4_HC_SP:-auto} live-metrics=${LIVE_METRICS:-1}"
   echo
   pause_enter
 }
@@ -4588,7 +5105,14 @@ edit_advanced_parameters() {
   fi
   CUSTOM_ALL_REDUCE_MODE=$(prompt_optional "Custom all-reduce mode (auto/off)" "${CUSTOM_ALL_REDUCE_MODE:-auto}") || return 0
   unset DISABLE_CUSTOM_ALL_REDUCE
-  DISABLE_LOG_STATS=$(prompt_toggle01 "Disable log stats" "${DISABLE_LOG_STATS:-0}") || return 0
+  local live_metrics_opt
+  live_metrics_opt=$(prompt_segmented "Live metrics (Prometheus /metrics; 1=on exposes /metrics, 0=off)" "$(ui_policy_live_value)" 0 1) || return 0
+  LIVE_METRICS=$live_metrics_opt
+  local graph_policy_opt safety_opt
+  safety_opt=$(prompt_segmented "Safety diagnostics" "$(ui_policy_safety_value)" 0 1) || return 0
+  SAFETY_DIAGNOSTICS=$safety_opt
+  graph_policy_opt=$(prompt_segmented "Graph policy" "$(ui_policy_graph_label)" auto eager default piecewise full_decode_only full_and_piecewise) || return 0
+  GRAPH_POLICY=$graph_policy_opt
   normalize_message_type_defaults || return 1
 }
 
@@ -4981,7 +5505,7 @@ runtime_parameter_menu() {
   local quantization_value kv_value context_value gpu_util_value
   local batch_tokens_value max_sequences_value spec_decode_value spec_metrics_value message_type_value
   local template_value reasoning_value tool_calling_value prefix_cache_value disk_kv_value
-  local activation_steering_value
+  local activation_steering_value safety_value graph_value live_value
 
   while true; do
     model_family_value=$(menu_value "${MODEL_FAMILY:-$(guess_model_family "${MODEL_DIR:-}")}")
@@ -5002,6 +5526,9 @@ runtime_parameter_menu() {
     prefix_cache_value=$(menu_value "$(current_prefix_cache_label)")
     disk_kv_value=$(menu_value "${KV_DISK_CACHE_DIR:-disabled}")
     activation_steering_value=$(menu_value "$(current_activation_steering_label)")
+    safety_value=$(menu_value "$(ui_policy_safety_label)")
+    graph_value=$(menu_value "$(ui_policy_graph_label)")
+    live_value=$(menu_value "$(ui_policy_live_label)")
 
     if is_tty; then
       clear >/dev/tty 2>/dev/null || true
@@ -5028,6 +5555,9 @@ runtime_parameter_menu() {
       "Prefix cache: $prefix_cache_value"
       "Disk KV cache: $disk_kv_value"
       "Activation steering: $activation_steering_value"
+      "Safety diagnostics: $safety_value"
+      "Graph policy: $graph_value"
+      "Live metrics (Prometheus /metrics): $live_value"
       "Advanced options"
       "Edit all fields"
       "Return"
@@ -5047,7 +5577,9 @@ runtime_parameter_menu() {
     fi
     if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
       choices=("Qwen4 routed experts: $(current_qwen4_moe_label)"
-        "Looped Qwen4: ${QWEN4_LOOP:-0}" "${choices[@]}")
+        "Looped Qwen4: ${QWEN4_LOOP:-0}"
+        "Qwen4 SM75 tuned kernels: $(ui_policy_qwen4_tuning_label)"
+        "Qwen4 HC-SP: $(ui_policy_qwen4_hcsp_label)" "${choices[@]}")
     fi
     selected=$(menu_select "Runtime parameter" "Return" "${choices[@]}") || return 0
     case "$selected" in
@@ -5158,6 +5690,18 @@ runtime_parameter_menu() {
         edit_activation_steering_settings || continue
         save_manager_state
         ;;
+      "Safety diagnostics:"*)
+        select_runtime_policy_menu || true
+        ;;
+      "Graph policy:"*)
+        select_runtime_policy_menu || true
+        ;;
+      "Live metrics"*)
+        select_runtime_policy_menu || true
+        ;;
+      "Qwen4 SM75 tuned kernels:"*|"Qwen4 HC-SP:"*)
+        select_qwen4_runtime_menu || true
+        ;;
       "Advanced options")
         advanced_parameter_menu || continue
         save_manager_state
@@ -5172,25 +5716,101 @@ runtime_parameter_menu() {
   done
 }
 
-normalize_mode() {
-  # Compatibility shim for older state files or scripts.
-  case "${MODE:-}" in
-    "")
-      MODE=fast
-      ;;
-    stable)
-      MODE=safe
-      ;;
-    speed)
-      MODE=normal
-      ;;
-  esac
+# ---- interactive runtime-policy helpers -----------------------------------
+ui_runtime_policy_value() { printf '%s\n' "${1:-}"; }
+ui_policy_bool_label() { case "${1:-0}" in 1) printf on ;; *) printf off ;; esac; }
+ui_policy_tri_label() { case "${1:-auto}" in 1) printf on ;; 0) printf off ;; *) printf auto ;; esac; }
+ui_policy_graph_label() { printf '%s\n' "${GRAPH_POLICY:-auto}"; }
+ui_policy_live_label() { ui_policy_bool_label "${LIVE_METRICS:-1}"; }
+ui_policy_safety_label() { ui_policy_bool_label "${SAFETY_DIAGNOSTICS:-0}"; }
+ui_policy_safety_value() { case "${SAFETY_DIAGNOSTICS:-0}" in 1) printf '1\n' ;; *) printf '0\n' ;; esac; }
+ui_policy_live_value() { case "${LIVE_METRICS:-1}" in 1) printf '1\n' ;; *) printf '0\n' ;; esac; }
+ui_policy_qwen4_tuning_value() { case "${QWEN4_SM75_TUNING:-auto}" in 1) printf '1\n' ;; 0) printf '0\n' ;; *) printf 'auto\n' ;; esac; }
+ui_policy_qwen4_hcsp_value() { case "${QWEN4_HC_SP:-auto}" in 1) printf '1\n' ;; 0) printf '0\n' ;; *) printf 'auto\n' ;; esac; }
+ui_policy_qwen4_tuning_label() { ui_policy_tri_label "${QWEN4_SM75_TUNING:-auto}"; }
+ui_policy_qwen4_hcsp_label() { ui_policy_tri_label "${QWEN4_HC_SP:-auto}"; }
+
+# Legacy state/profile value normalize (also keeps state readable).
+ui_policy_graph_value() { case "${1:-auto}" in auto|eager|default|piecewise|full_decode_only|full_and_piecewise) printf '%s\n' "$1" ;; *) return 1 ;; esac; }
+
+select_runtime_policy_menu() {
+  # Cross-model axes only: safety diagnostics, graph policy, live metrics.
+  local choice
+  while true; do
+    choice=$(menu_select "Runtime policy" "Return" \
+      "Safety diagnostics: $(ui_policy_safety_label)" \
+      "Graph policy: $(ui_policy_graph_label)" \
+      "Live metrics (Prometheus /metrics): $(ui_policy_live_label)" \
+      "Return") || return 0
+    case "$choice" in
+      "Safety diagnostics:"*)
+        local current answer
+        current=$(ui_policy_safety_value)
+        answer=$(prompt_segmented "Safety diagnostics (eager, FP16 KV, no spec/graphs/cache/steering)" "$current" 0 1) || continue
+        if [[ "$answer" == 1 ]]; then SAFETY_DIAGNOSTICS=1; else SAFETY_DIAGNOSTICS=0; fi
+        save_manager_state
+        ;;
+      "Graph policy:"*)
+        local current=${GRAPH_POLICY:-auto} answer
+        answer=$(prompt_segmented "Graph policy" "$current" auto eager default piecewise full_decode_only full_and_piecewise) || continue
+        GRAPH_POLICY=$answer
+        save_manager_state
+        ;;
+      "Live metrics"*)
+        local current answer
+        current=$(ui_policy_live_value)
+        answer=$(prompt_segmented "Live metrics (Prometheus /metrics)" "$current" 0 1) || continue
+        if [[ "$answer" == 1 ]]; then LIVE_METRICS=1; else LIVE_METRICS=0; fi
+        save_manager_state
+        ;;
+      Return) return 0 ;;
+    esac
+  done
 }
 
+select_qwen4_runtime_menu() {
+  # Qwen4-only model-specific items (only shown when MODEL_FAMILY=qwen4_moe).
+  local choice
+  while true; do
+    choice=$(menu_select "Qwen4 runtime options" "Return" \
+      "Qwen4 SM75 tuned kernels: $(ui_policy_qwen4_tuning_label)" \
+      "Qwen4 HC-SP: $(ui_policy_qwen4_hcsp_label)" \
+      "Return") || return 0
+    case "$choice" in
+      "Qwen4 SM75 tuned kernels:"*)
+        local answer
+        answer=$(prompt_segmented "Qwen4 SM75 tuned kernels (Qwen4+SM75 only)" "$(ui_policy_qwen4_tuning_value)" auto 0 1) || continue
+        case "$answer" in
+          1) QWEN4_SM75_TUNING=1 ;;
+          0) QWEN4_SM75_TUNING=0 ;;
+          *) QWEN4_SM75_TUNING=auto ;;
+        esac
+        save_manager_state
+        ;;
+      "Qwen4 HC-SP:"*)
+        local answer
+        answer=$(prompt_segmented "Qwen4 HC-SP (PP1 only; TP2xPP2 on is experimental)" "$(ui_policy_qwen4_hcsp_value)" auto 0 1) || continue
+        case "$answer" in
+          1)
+            QWEN4_HC_SP=1
+            if [[ "${PP_SIZE:-1}" != 1 || "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
+              echo "WARNING: Qwen4 HC-SP is PP1-only; enabling it on TP2xPP2 keeps the old experimental path and is not validated." >&2
+              pause_enter
+            fi
+            ;;
+          0) QWEN4_HC_SP=0 ;;
+          *) QWEN4_HC_SP=auto ;;
+        esac
+        save_manager_state
+        ;;
+      Return) return 0 ;;
+    esac
+  done
+}
+
+# Legacy alias used by older menu code paths (now explicit axes only).
 select_mode_menu() {
-  normalize_mode
-  MODE=$(prompt_segmented "Launch mode" "${MODE:-fast}" safe normal fast aggressive) || return 0
-  save_manager_state
+  select_runtime_policy_menu
 }
 
 input_port_menu() {
@@ -5276,7 +5896,7 @@ show_launch_status() {
   echo "  GPU devices:  ${GPU_DEVICES:-${CUDA_VISIBLE_DEVICES:-unknown}}"
   echo "  DP / TP / PP: DP${DP_SIZE:-1} x TP${TP_SIZE:-1} x PP${PP_SIZE:-1}"
   echo "  Rank layout:  $(format_tp_rank_groups "${GPU_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "${TP_SIZE:-1}" "${DP_SIZE:-1}" || true)"
-  echo "  Mode:         ${MODE:-fast}"
+  echo "  Runtime policy: safety=${SAFETY_DIAGNOSTICS:-0} graph=${GRAPH_POLICY:-auto} tuning=${QWEN4_SM75_TUNING:-auto} hc-sp=${QWEN4_HC_SP:-auto} live-metrics=${LIVE_METRICS:-1}"
   echo "  Scope:        ${SERVICE_SCOPE:-local}"
   echo "  Local API:    ${LAST_API_LOCAL:-http://127.0.0.1:${PORT:-8000}/v1}"
   if [[ -n "${LAST_API_LAN:-}" ]]; then
@@ -5935,7 +6555,11 @@ default_gpu_util() {
 set_derived_default() {
   local key=$1
   local value=$2
-  config_key_has_explicit_value "$key" && return 0
+  # Set a mode-derived default. Explicit CLI/--set/user overrides win. Values
+  # previously computed from another MODE are cleared by
+  # mode_clear_derived_values; exported-env values are dropped by
+  # register_env_config_overrides and never count as user intent.
+  mode_override_honored "$key" && return 0
   if [[ -n "${!key+x}" && -n "${!key}" ]]; then
     return 0
   fi
@@ -5943,17 +6567,343 @@ set_derived_default() {
   export "$key"
 }
 
-apply_mode() {
-  normalize_mode
-  case "$MODE" in
-    normal|fast|aggressive)
-      set_derived_default ENFORCE_EAGER 0
-      set_derived_default DISABLE_LOG_STATS 1
-      ;;
-    safe)
-      set_derived_default ENFORCE_EAGER 1
-      ;;
-  esac
+mode_set_forced() {
+  # Unconditionally assign a mode-derived policy value (used by safe mode and
+  # mode-owned resets). Warns when an explicit user value is overridden.
+  local key=$1 value=$2 reason=${3:-mode policy}
+  local previous=${!key:-}
+  if config_key_has_explicit_value "$key" && [[ "$previous" != "$value" ]]; then
+    echo "WARNING: MODE=${MODE:-fast}: explicit ${key}=${previous} conflicts with ${reason}; forcing ${key}=${value}." >&2
+  fi
+  printf -v "$key" '%s' "$value"
+  export "$key"
+}
+
+mode_key_is_unset() {
+  [[ -z "${!1+x}" || -z "${!1}" ]]
+}
+
+safe_mode_banner_lines() {
+  cat <<'EOF'
+===============================================================
+ SAFETY DIAGNOSTICS — DIAGNOSTIC / QUALITY ORACLE ONLY — NOT FOR PRODUCTION
+ Forced: ENFORCE_EAGER=1, KV_CACHE_DTYPE=float16, SPECULATIVE_METHOD=none,
+         SPECULATIVE_TOKENS=0, no compilation config, no quantized KV,
+         no prefix cache / disk KV, no steering, no tuned/custom kernels,
+         no DFlash2 / DSpine2. Local binding only.
+===============================================================
+EOF
+}
+
+# True when SAFETY_DIAGNOSTICS=1 was selected directly (CLI/--set/env or
+# legacy --mode safe), not merely left on by a profile/state or a previous run.
+runtime_policy_safe_is_explicit() {
+  [[ "${SAFETY_DIAGNOSTICS:-}" == 1 ]] || return 1
+  runtime_policy_cli_set SAFETY_DIAGNOSTICS && return 0
+  runtime_policy_cli_set MODE && return 0
+  [[ "${SAFETY_DIAGNOSTICS_SOURCE:-}" == env ]] && return 0
+  [[ "${MODE:-}" == safe || "${MODE:-}" == stable ]] && return 0
+  return 1
+}
+
+apply_runtime_policy_safe() {
+  # Non-bypassable SAFETY_DIAGNOSTICS=1 enforcement. Explicit hard conflicts
+  # (precision, KV, graph compilation, spec route, tuned kernels) fail fast;
+  # soft runtime knobs are forced off with a clear warning. The legacy
+  # --mode safe preset keeps the historical force-with-warning behavior for
+  # compatibility; an explicit SAFETY_DIAGNOSTICS=1 is strict (only for
+  # directly supplied conflicts).
+  local conflicts=() hard=()
+  [[ "${SAFETY_DIAGNOSTICS:-0}" == 1 ]] || return 0
+  local strict=${SAFETY_DIAGNOSTICS_STRICT:-1}
+  runtime_policy_safe_is_explicit || strict=0
+  local legacy_preset=0
+  if [[ "${MODE:-}" == safe || "${MODE:-}" == stable ]] || [[ "${LEGACY_MODE_VALUE:-}" == safe ]]; then
+    legacy_preset=1
+    # Legacy --mode safe / MODE=safe compatibility: force-with-warning instead
+    # of failing fast on conflicts.
+    strict=0
+  fi
+
+  if [[ "${ENFORCE_EAGER:-}" != 1 ]]; then
+    conflicts+=("ENFORCE_EAGER=${ENFORCE_EAGER:-unset}->1")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 && -n "${CONFIG_OVERRIDE_SOURCE[ENFORCE_EAGER]:-}" && "${CONFIG_OVERRIDE_SOURCE[ENFORCE_EAGER]}" != env ]]; then
+      hard+=("ENFORCE_EAGER=${ENFORCE_EAGER:-} conflicts with SAFETY_DIAGNOSTICS=1 (requires eager/no graph)")
+    fi
+  fi
+  if [[ "${GRAPH_POLICY:-}" != eager ]]; then
+    conflicts+=("GRAPH_POLICY=${GRAPH_POLICY:-auto}->eager")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 && "$legacy_preset" != 1 && ( -n "${CONFIG_OVERRIDE_SOURCE[GRAPH_POLICY]:-}" || "${GRAPH_POLICY_SOURCE:-}" == env ) && "${GRAPH_POLICY:-}" != auto && "${GRAPH_POLICY:-}" != eager ]]; then
+      # auto is the default (safe forces eager); only an explicit non-eager
+      # graph policy conflicts.
+      hard+=("GRAPH_POLICY=${GRAPH_POLICY:-} conflicts with SAFETY_DIAGNOSTICS=1 (requires eager)")
+    fi
+  fi
+  mode_set_forced ENFORCE_EAGER 1 "safety diagnostics (eager oracle)"
+  mode_set_forced GRAPH_POLICY eager "safety diagnostics (no graphs)"
+
+  KV_CACHE_DTYPE=${KV_CACHE_DTYPE:-}
+  if [[ -n "${KV_CACHE_DTYPE:-}" && "${KV_CACHE_DTYPE}" != float16 ]]; then
+    conflicts+=("KV_CACHE_DTYPE=$KV_CACHE_DTYPE->float16")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 && ( -n "${CONFIG_OVERRIDE_SOURCE[KV_CACHE_DTYPE]:-}" || "${KV_CACHE_DTYPE_SOURCE:-}" == env ) ]]; then
+      hard+=("KV_CACHE_DTYPE=$KV_CACHE_DTYPE conflicts with SAFETY_DIAGNOSTICS=1 (only FP16 KV is allowed)")
+    fi
+  fi
+  mode_set_forced KV_CACHE_DTYPE float16 "safety diagnostics (FP16 KV oracle)"
+  export KV_CACHE_DTYPE
+  unset VLLM_KV_CACHE_LAYOUT || true
+
+  local method
+  method=$(effective_speculative_method)
+  if [[ -n "$method" && "$method" != none ]]; then
+    conflicts+=("SPECULATIVE_METHOD=$method->none")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 && ( -n "${CONFIG_OVERRIDE_SOURCE[SPECULATIVE_METHOD]:-}" || "${SPECULATIVE_METHOD_SOURCE:-}" == env || -n "${SPECULATIVE_TOKENS:-}" ) ]]; then
+      hard+=("SPECULATIVE_METHOD=$method conflicts with SAFETY_DIAGNOSTICS=1 (no speculative decoding)")
+    fi
+  fi
+  if [[ -n "${SPECULATIVE_CONFIG:-}" ]]; then
+    conflicts+=("SPECULATIVE_CONFIG->disabled")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 ]]; then
+      hard+=("SPECULATIVE_CONFIG conflicts with SAFETY_DIAGNOSTICS=1 (no speculative decoding)")
+    fi
+    unset SPECULATIVE_CONFIG || true
+  fi
+  if [[ -n "${SPECULATIVE_MODEL:-}" ]]; then
+    conflicts+=("SPECULATIVE_MODEL->cleared")
+    unset SPECULATIVE_MODEL || true
+  fi
+  mode_set_forced SPECULATIVE_METHOD none "safety diagnostics (autoregressive oracle)"
+  mode_set_forced SPECULATIVE_TOKENS 0 "safety diagnostics (autoregressive oracle)"
+  [[ -n "${MTP_K:-}" && "${MTP_K}" != 0 ]] && conflicts+=("MTP_K=$MTP_K->0")
+  MTP_K=0
+  export MTP_K
+  unset SPECULATIVE_ATTENTION_BACKEND SPECULATIVE_KV_CACHE_DTYPE SPECULATIVE_DRAFT_TP_SIZE \
+    SPECULATIVE_MAX_MODEL_LEN SPECULATIVE_DRAFT_SAMPLE_METHOD \
+    SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION \
+    PER_REQUEST_SPEC_DECODE_METRICS || true
+  if [[ "${QWEN4_SM75_TUNING:-auto}" != 0 ]]; then
+    conflicts+=("QWEN4_SM75_TUNING=${QWEN4_SM75_TUNING:-auto}->off")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 && "${QWEN4_SM75_TUNING:-auto}" == 1 ]]; then
+      hard+=("QWEN4_SM75_TUNING=1 conflicts with SAFETY_DIAGNOSTICS=1 (no tuned/custom kernels)")
+    fi
+  fi
+  mode_set_forced QWEN4_SM75_TUNING 0 "safety diagnostics (no tuned/custom kernels)"
+  if [[ "${QWEN4_HC_SP:-auto}" != 0 ]]; then
+    conflicts+=("QWEN4_HC_SP=${QWEN4_HC_SP:-auto}->off")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
+      hard+=("QWEN4_HC_SP=1 conflicts with SAFETY_DIAGNOSTICS=1 (no tuned kernels)")
+    fi
+  fi
+  mode_set_forced QWEN4_HC_SP 0 "safety diagnostics (no tuned kernels)"
+  QWEN4_SM75_TUNING_RESOLVED=0
+  if declare -F QWEN4_SM75_TUNING_EFFECTIVE >/dev/null 2>&1; then :; fi
+
+  if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
+    conflicts+=("COMPILATION_CONFIG_JSON->disabled")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 ]]; then
+      hard+=("COMPILATION_CONFIG_JSON conflicts with SAFETY_DIAGNOSTICS=1 (graphs/compilation are disabled)")
+    fi
+    unset COMPILATION_CONFIG_JSON || true
+  fi
+  if [[ -n "${OPTIMIZATION_LEVEL:-}" ]]; then
+    conflicts+=("OPTIMIZATION_LEVEL=$OPTIMIZATION_LEVEL->disabled")
+    unset OPTIMIZATION_LEVEL || true
+  fi
+  if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
+    conflicts+=("KV_DISK_CACHE_DIR=$KV_DISK_CACHE_DIR->disabled")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 ]]; then
+      hard+=("KV_DISK_CACHE_DIR conflicts with SAFETY_DIAGNOSTICS=1 (no disk prefix cache)")
+    fi
+    unset KV_DISK_CACHE_DIR KV_DISK_CPU_BYTES KV_DISK_CACHE_SCOPE KV_DISK_CACHE_RATIO KV_DISK_CACHE_MIN_TOKENS || true
+  fi
+  if [[ "$(normalize_bool "${DISABLE_PREFIX_CACHING:-0}")" != 1 || "${ENABLE_PREFIX_CACHING:-}" != 0 ]]; then
+    conflicts+=("prefix-caching->disabled")
+  fi
+  mode_set_forced DISABLE_PREFIX_CACHING 1 "safety diagnostics (no prefix cache)"
+  mode_set_forced ENABLE_PREFIX_CACHING 0 "safety diagnostics (no prefix cache)"
+  if [[ -n "${ACTIVATION_STEERING:-}${ACTIVATION_STEERING_VECTORS:-}${ACTIVATION_STEERING_CAPTURE:-}${VLLM_ACTIVATION_STEERING_VECTORS:-}${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
+    conflicts+=("ACTIVATION_STEERING->disabled")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 && ( -n "${CONFIG_OVERRIDE_SOURCE[ACTIVATION_STEERING]:-}" || "${ACTIVATION_STEERING_SOURCE:-}" == env ) ]]; then
+      hard+=("ACTIVATION_STEERING conflicts with SAFETY_DIAGNOSTICS=1 (no steering)")
+    fi
+  fi
+  mode_set_forced ACTIVATION_STEERING 0 "safety diagnostics (no steering)"
+  unset ACTIVATION_STEERING_VECTORS ACTIVATION_STEERING_CAPTURE \
+    VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE || true
+
+  if is_dspine2_route || { [[ "${SPECULATIVE_MODEL:-}" == *DSpine2* || "${SPECULATIVE_MODEL:-}" == *DFlash* ]]; }; then
+    conflicts+=("DFlash2/DSpine2 route->disabled")
+  fi
+  unset SPECULATIVE_MODEL || true
+
+  if [[ "${SERVICE_SCOPE:-local}" == lan || "${SERVICE_SCOPE:-local}" == 0.0.0.0 ]]; then
+    conflicts+=("SERVICE_SCOPE=$SERVICE_SCOPE->local")
+  fi
+  mode_set_forced SERVICE_SCOPE local "safety diagnostics (local diagnostics only)"
+
+  if [[ "${CUSTOM_ALL_REDUCE_MODE:-}" == auto || ( -z "${CUSTOM_ALL_REDUCE_MODE:-}" && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ) ]]; then
+    conflicts+=("custom-all-reduce->disabled")
+  fi
+  mode_set_forced CUSTOM_ALL_REDUCE_MODE off "safety diagnostics (no custom all-reduce)"
+  unset DISABLE_CUSTOM_ALL_REDUCE DISABLE_HYBRID_KV_CACHE_MANAGER ALLOW_KV_OVERSUBSCRIPTION \
+    PER_REQUEST_SPEC_DECODE_METRICS || true
+
+  if [[ "${#hard[@]}" -gt 0 ]]; then
+    local item
+    for item in "${hard[@]}"; do
+      echo "ERROR: SAFETY_DIAGNOSTICS=1: $item" >&2
+    done
+    return 1
+  fi
+  if [[ "${#conflicts[@]}" -gt 0 ]]; then
+    SAFE_MODE_CONFLICTS="${conflicts[*]}"
+    echo "WARNING: SAFETY_DIAGNOSTICS=1 overrides conflicting settings: ${conflicts[*]}" >&2
+  fi
+  SAFE_MODE_ENFORCED=1
+  [[ "${ENFORCE_EAGER}" == 1 && "${KV_CACHE_DTYPE}" == float16 &&
+     "${SPECULATIVE_METHOD}" == none && "${SPECULATIVE_TOKENS}" == 0 &&
+     "${GRAPH_POLICY}" == eager ]] || {
+    echo "ERROR: SAFETY_DIAGNOSTICS=1 enforcement failed (internal invariant)." >&2
+    return 1
+  }
+}
+
+# Backward-compatible alias for callers/tests.
+apply_mode_strict_safe() {
+  apply_runtime_policy_safe
+}
+
+apply_runtime_policy() {
+  # Resolve legacy MODE preset first (only fills still-unset axes), then
+  # normalize/validate explicit fields, then apply derived values. SAFETY
+  # hard gate wins over every other axis.
+  local stale_mode=${MODE:-}
+  if [[ -n "$stale_mode" ]]; then
+    runtime_policy_apply_legacy_mode "$stale_mode" "MODE" || return 1
+    unset MODE || true
+  fi
+  # Legacy allowlist migration (hc_sp_tp2pp2 -> QWEN4_HC_SP=1; others error).
+  migrate_legacy_aggressive_allowlist || return 1
+
+  # Explicit fields, defaulted now that any legacy preset has been applied.
+  # Record whether each value arrived directly from env/CLI so the safety gate
+  # can distinguish explicit conflicts from leftovers/defaults.
+  # Source marker: the last CONFIG_OVERRIDE_SOURCE (cli/--set/env), or
+  # "preset" for values installed by a legacy preset / profile / state, or
+  # empty for defaults. This is only used for strict safety diagnostics
+  # fail-fast decisions; it does not affect the values themselves.
+  if [[ -z "${SAFETY_DIAGNOSTICS_SOURCE:-}" ]]; then
+    if [[ -n "${CONFIG_OVERRIDE_SOURCE[SAFETY_DIAGNOSTICS]:-}" ]]; then
+      SAFETY_DIAGNOSTICS_SOURCE=${CONFIG_OVERRIDE_SOURCE[SAFETY_DIAGNOSTICS]}
+    elif [[ -n "${SAFETY_DIAGNOSTICS:-}" || -n "${CONFIG_OVERRIDE_SOURCE[MODE]:-}" || -n "${LEGACY_MODE_SOURCE:-}" ]]; then
+      SAFETY_DIAGNOSTICS_SOURCE=preset
+    fi
+  fi
+  if [[ -z "${GRAPH_POLICY_SOURCE:-}" ]]; then
+    if [[ -n "${CONFIG_OVERRIDE_SOURCE[GRAPH_POLICY]:-}" ]]; then
+      GRAPH_POLICY_SOURCE=${CONFIG_OVERRIDE_SOURCE[GRAPH_POLICY]}
+    elif [[ -n "${GRAPH_POLICY:-}" || -n "${CONFIG_OVERRIDE_SOURCE[MODE]:-}" || -n "${LEGACY_MODE_SOURCE:-}" ]]; then
+      GRAPH_POLICY_SOURCE=preset
+    fi
+  fi
+  if [[ -z "${KV_CACHE_DTYPE_SOURCE:-}" ]]; then
+    if [[ -n "${CONFIG_OVERRIDE_SOURCE[KV_CACHE_DTYPE]:-}" ]]; then
+      KV_CACHE_DTYPE_SOURCE=${CONFIG_OVERRIDE_SOURCE[KV_CACHE_DTYPE]}
+    fi
+  fi
+  if [[ -z "${SPECULATIVE_METHOD_SOURCE:-}" ]]; then
+    if [[ -n "${CONFIG_OVERRIDE_SOURCE[SPECULATIVE_METHOD]:-}" ]]; then
+      SPECULATIVE_METHOD_SOURCE=${CONFIG_OVERRIDE_SOURCE[SPECULATIVE_METHOD]}
+    fi
+  fi
+  if [[ -z "${ACTIVATION_STEERING_SOURCE:-}" ]]; then
+    if [[ -n "${CONFIG_OVERRIDE_SOURCE[ACTIVATION_STEERING]:-}" ]]; then
+      ACTIVATION_STEERING_SOURCE=${CONFIG_OVERRIDE_SOURCE[ACTIVATION_STEERING]}
+    fi
+  fi
+  if [[ -n "${CONFIG_OVERRIDE_SOURCE[LIVE_METRICS]:-}" && "${CONFIG_OVERRIDE_SOURCE[LIVE_METRICS]}" != preset ]]; then
+    LIVE_METRICS_EXPLICIT=1
+  fi
+  LIVE_METRICS=${LIVE_METRICS:-1}
+  SAFETY_DIAGNOSTICS=${SAFETY_DIAGNOSTICS:-0}
+  GRAPH_POLICY=${GRAPH_POLICY:-auto}
+  QWEN4_SM75_TUNING=${QWEN4_SM75_TUNING:-auto}
+  QWEN4_HC_SP=${QWEN4_HC_SP:-auto}
+  LIVE_METRICS=${LIVE_METRICS:-1}
+  export SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP LIVE_METRICS
+
+  validate_runtime_policy_fields || return 1
+
+  # Derived values are always recomputed from the axes; exported env/state
+  # values for derived keys never stick. Preserve only the legacy
+  # DISABLE_LOG_STATS value that came from exported env or explicit override.
+  local legacy_disable_log_stats=""
+  if [[ -n "${DISABLE_LOG_STATS_LEGACY_ENV+x}" ]]; then
+    legacy_disable_log_stats=${DISABLE_LOG_STATS_LEGACY_ENV:-}
+  elif runtime_policy_cli_set DISABLE_LOG_STATS || { [[ -n "${CONFIG_OVERRIDE_SOURCE[DISABLE_LOG_STATS]:-}" ]] && [[ "${CONFIG_OVERRIDE_SOURCE[DISABLE_LOG_STATS]}" != preset ]]; }; then
+    legacy_disable_log_stats=${DISABLE_LOG_STATS:-}
+  fi
+  mode_clear_derived_values
+
+  # LIVE_METRICS canonical; legacy DISABLE_LOG_STATS is read-only compatibility.
+  # A stale DISABLE_LOG_STATS value (e.g. exported env after an explicit
+  # LIVE_METRICS=1 in the same process) must not conflict with the explicit
+  # canonical field; an actually-exported legacy value is detected via
+  # DISABLE_LOG_STATS_LEGACY_EXPLICIT.
+  # Keep the default in a differently named variable: LIVE_METRICS may be
+  # re-exported/defaulted above, and DISABLE_LOG_STATS is intentionally only
+  # the legacy input until this block recomputes it.
+  local live_metrics_canonical=$LIVE_METRICS
+  local legacy_value=${legacy_disable_log_stats:-}
+  # DISABLE_LOG_STATS may be inherited in the shell environment but shadowed
+  # by a local/exported assignment in the calling script (bash then reads the
+  # shell variable, not the imported value). Only treat it as a user override
+  # when it was actually registered as an env/CLI override.
+  local legacy_source=${CONFIG_OVERRIDE_SOURCE[DISABLE_LOG_STATS]:-}
+  local has_legacy=0
+  if [[ -n "${DISABLE_LOG_STATS_LEGACY_ENV+x}" ]]; then
+    has_legacy=1
+  elif [[ -n "${legacy_value:-}" ]] && [[ "$legacy_source" == cli || "$legacy_source" == env ]]; then
+    has_legacy=1
+  fi
+  if (( has_legacy == 1 )); then
+    DISABLE_LOG_STATS=${legacy_value:-}
+    local legacy_disabled
+    legacy_disabled=$(normalize_bool "$DISABLE_LOG_STATS" 2>/dev/null || true)
+    if [[ -z "$legacy_disabled" ]]; then
+      echo "ERROR: DISABLE_LOG_STATS must be 0 or 1 (got $DISABLE_LOG_STATS); prefer LIVE_METRICS=0|1." >&2
+      return 1
+    fi
+    local from_legacy=$(( legacy_disabled == 1 ? 0 : 1 ))
+    if [[ -n "${LIVE_METRICS_EXPLICIT:-}" ]]; then
+      local explicit_live
+      explicit_live=$(normalize_bool "$LIVE_METRICS" 2>/dev/null || true)
+      if [[ "$explicit_live" != "$from_legacy" ]]; then
+        echo "ERROR: LIVE_METRICS=$LIVE_METRICS conflicts with legacy DISABLE_LOG_STATS=$DISABLE_LOG_STATS (LIVE_METRICS=1 - DISABLE_LOG_STATS=0 -$from_legacy)." >&2
+        return 1
+      fi
+    else
+      echo "WARNING: DISABLE_LOG_STATS=$DISABLE_LOG_STATS is deprecated; use LIVE_METRICS=$from_legacy." >&2
+      live_metrics_canonical=$from_legacy
+    fi
+  fi
+  if [[ "$live_metrics_canonical" == 1 ]]; then
+    DISABLE_LOG_STATS=0
+  else
+    DISABLE_LOG_STATS=1
+  fi
+  export DISABLE_LOG_STATS
+
+  # ENFORCE_EAGER follows GRAPH_POLICY (eager) or SAFETY_DIAGNOSTICS=1.
+  if mode_is_safe || [[ "$GRAPH_POLICY" == eager ]]; then
+    mode_set_forced ENFORCE_EAGER 1 "graph policy eager"
+  else
+    mode_set_forced ENFORCE_EAGER 0 "graph policy $GRAPH_POLICY"
+  fi
+
+  if [[ "${SAFETY_DIAGNOSTICS}" == 1 ]]; then
+    apply_runtime_policy_safe || return 1
+  fi
   if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
     # Qwen4Exp QSA accepts auto (FP16 on SM75 half models), bfloat16,
     # float16/fp16, fp8/fp8_e4m3 and nvfp4 main KV. Normalize the explicit
@@ -5962,14 +6912,23 @@ apply_mode() {
     case "${KV_CACHE_DTYPE:-}" in
       float16|fp16) KV_CACHE_DTYPE=auto ;;
     esac
+    export KV_CACHE_DTYPE
   fi
   if [[ -n "${VLLM_ACTIVATION_STEERING_CAPTURE:-}" && "${MODEL_FAMILY:-}" == nemochonk ]]; then
-    if ! config_key_has_explicit_value ENFORCE_EAGER; then
+    if ! mode_override_honored ENFORCE_EAGER; then
       ENFORCE_EAGER=1
     elif [[ "${ENFORCE_EAGER:-0}" != 1 ]]; then
       echo "WARNING: NemoChonk residual capture needs eager prefill; ENFORCE_EAGER=0 will not record capture residuals." >&2
     fi
   fi
+  # Spec runtime defaults are recomputed from the active route.
+  if ! mode_is_safe && declare -F apply_speculative_runtime_defaults >/dev/null 2>&1; then
+    apply_speculative_runtime_defaults
+  fi
+}
+
+apply_mode() {
+  apply_runtime_policy "$@"
 }
 
 build_generated_speculative_config() {
@@ -6179,7 +7138,9 @@ validate_dspine2_route() {
     return 1
   fi
 
-  if [[ "$MODE" != fast || "${ENFORCE_EAGER:-0}" == 1 ||
+  if mode_is_safe || [[ "${GRAPH_POLICY:-auto}" == default ]] ||
+        [[ "${GRAPH_POLICY:-auto}" == piecewise ]] ||
+        [[ "${ENFORCE_EAGER:-0}" == 1 ||
         "${MAX_NUM_SEQS:-1}" != 1 ||
         "${MESSAGE_TYPE:-}" != text-only ||
         "${LANGUAGE_MODEL_ONLY:-0}" != 1 ||
@@ -6190,7 +7151,7 @@ validate_dspine2_route() {
         "${DISABLE_CUSTOM_ALL_REDUCE:-0}" == 1 ||
         "${NCCL_P2P_DISABLE:-0}" == 1 ||
         "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" == 0 ]]; then
-    echo "ERROR: DSpine2 requires fast CUDA-Graph decoding, one text-only sequence, and disabled prefix/disk cache." >&2
+    echo "ERROR: DSpine2 requires a graph-enabled GRAPH_POLICY=auto/full_decode_only route, one text-only sequence, and disabled prefix/disk cache." >&2
     return 1
   fi
 
@@ -6260,16 +7221,215 @@ validate_spec_decode_metrics() {
   esac
 }
 
-validate_mode_kv_policy() {
-  normalize_mode
-  case "$MODE" in
-    safe|normal|fast|aggressive)
+graph_policy_normalize() {
+  case "${1:-}" in
+    auto|eager|default|piecewise|full_decode_only|full_and_piecewise) printf '%s\n' "$1" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Returns 0 when the explicit graph policy is supported on the current route.
+graph_policy_supported() {
+  local policy=$1 family=${MODEL_FAMILY:-}
+  case "$policy" in
+    auto|eager|default) return 0 ;;
+    full_decode_only)
+      case "$family" in
+        qwen4_moe|muse_glimmer|nemochonk|deepseek_v41) return 0 ;;
+        qwen35|qwen35moe|qwen4) return 0 ;;
+        *) return 1 ;;
+      esac
       ;;
+    piecewise)
+      case "$family" in
+        deepseek_v41|qwen35|qwen35moe|qwen4|qwen4_moe|muse_glimmer|nemochonk|inkling2) return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    full_and_piecewise)
+      case "$family" in
+        nemochonk) return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+validate_runtime_policy_fields() {
+  local errors=0
+  case "${SAFETY_DIAGNOSTICS:-0}" in
+    0|1) ;;
     *)
-      echo "ERROR: MODE must be safe, normal, fast, or aggressive." >&2
-      return 1
+      echo "ERROR: SAFETY_DIAGNOSTICS must be 0 or 1 (got ${SAFETY_DIAGNOSTICS:-})." >&2
+      errors=1
       ;;
   esac
+  case "${GRAPH_POLICY:-auto}" in
+    eager|default|auto|piecewise|full_decode_only|full_and_piecewise) ;;
+    *)
+      echo "ERROR: GRAPH_POLICY must be eager, default, auto, piecewise, full_decode_only, or full_and_piecewise (got ${GRAPH_POLICY:-})." >&2
+      errors=1
+      ;;
+  esac
+  case "${QWEN4_SM75_TUNING:-auto}" in
+    auto|0|1) ;;
+    *)
+      echo "ERROR: QWEN4_SM75_TUNING must be auto, 0, or 1 (got ${QWEN4_SM75_TUNING:-})." >&2
+      errors=1
+      ;;
+  esac
+  case "${QWEN4_HC_SP:-auto}" in
+    auto|0|1) ;;
+    *)
+      echo "ERROR: QWEN4_HC_SP must be auto, 0, or 1 (got ${QWEN4_HC_SP:-})." >&2
+      errors=1
+      ;;
+  esac
+  case "${LIVE_METRICS:-1}" in
+    0|1) ;;
+    *)
+      echo "ERROR: LIVE_METRICS must be 0 or 1 (got ${LIVE_METRICS:-})." >&2
+      errors=1
+      ;;
+  esac
+  if [[ -n "${MODEL_FAMILY:-}" && "${GRAPH_POLICY:-auto}" != auto && "${GRAPH_POLICY:-auto}" != eager ]]; then
+    if ! graph_policy_supported "${GRAPH_POLICY}"; then
+      echo "ERROR: GRAPH_POLICY=${GRAPH_POLICY} is not supported for model family ${MODEL_FAMILY}." >&2
+      errors=1
+    fi
+  fi
+  if [[ -n "${COMPILATION_CONFIG_JSON:-}" && "${GRAPH_POLICY:-auto}" != auto && "${GRAPH_POLICY:-auto}" != default && "${GRAPH_POLICY:-auto}" != eager ]]; then
+    local comp_mode
+    comp_mode=$(json_config_field "$COMPILATION_CONFIG_JSON" cudagraph_mode 2>/dev/null || true)
+    local want_mode
+    case "${GRAPH_POLICY}" in
+      piecewise) want_mode=PIECEWISE ;;
+      full_decode_only) want_mode=FULL_DECODE_ONLY ;;
+      full_and_piecewise) want_mode=FULL_AND_PIECEWISE ;;
+    esac
+    if [[ -z "$comp_mode" || "${comp_mode^^}" != "$want_mode" ]]; then
+      echo "ERROR: GRAPH_POLICY=${GRAPH_POLICY} conflicts with COMPILATION_CONFIG_JSON (cudagraph_mode=${comp_mode:-unset}); set only one or make them agree." >&2
+      errors=1
+    fi
+  fi
+  if [[ -n "${VLLM_AGGRESSIVE_ALLOWLIST:-}" ]]; then
+    migrate_legacy_aggressive_allowlist || errors=1
+  fi
+  return "$errors"
+}
+
+validate_mode_kv_policy() {
+  # The probe function runs inside `if`, so errexit is suspended for the
+  # whole body: a failing probe must accumulate `errors` and report them,
+  # not abort the launcher before the summary is printed. The wrapper then
+  # converts the result into this function's own exit status.
+  local r=0
+  _validate_mode_kv_policy_checks "$@" || r=$?
+  return "$r"
+}
+
+_validate_mode_kv_policy_checks() {
+  # Suspend errexit while probing: individual failing checks must accumulate
+  # into `errors` and be reported, not abort the launcher mid-validation.
+  local saved_opts=$- rc=0
+  set +e
+  _validate_mode_kv_policy_probe "$@"
+  rc=$?
+  case "$saved_opts" in *e*) set -e ;; esac
+  return "$rc"
+}
+
+_validate_mode_kv_policy_probe() {
+  # New-style runtime policy validation. Legacy aliases in MODE are still
+  # normalized for compatibility; the semantic checks are driven by the
+  # explicit axes, not by MODE.
+  local errors=0
+  if [[ -n "${MODE:-}" ]]; then
+    normalize_mode || return 1
+  fi
+  validate_runtime_policy_fields || errors=1
+  local kv=${KV_CACHE_DTYPE:-} method tokens spec_method
+  method=$(effective_speculative_method || true)
+  tokens=$(effective_speculative_tokens || true)
+  spec_method=$method
+
+  if [[ "${SAFETY_DIAGNOSTICS:-0}" == 1 ]]; then
+    [[ "${ENFORCE_EAGER:-0}" == 1 ]] || {
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 requires ENFORCE_EAGER=1 (eager diagnostic oracle)." >&2
+      errors=1
+    }
+    [[ "${GRAPH_POLICY:-eager}" == eager ]] || {
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 requires GRAPH_POLICY=eager." >&2
+      errors=1
+    }
+    if [[ -n "$kv" && "$kv" != float16 ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids quantized KV_CACHE_DTYPE=$kv (only float16 allowed)." >&2
+      errors=1
+    fi
+    if [[ -n "$method" && "$method" != none ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids speculative decoding (SPECULATIVE_METHOD=$method)." >&2
+      errors=1
+    fi
+    if [[ -n "${SPECULATIVE_CONFIG:-}" ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids SPECULATIVE_CONFIG." >&2
+      errors=1
+    fi
+    if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids COMPILATION_CONFIG_JSON (graphs/compilation)." >&2
+      errors=1
+    fi
+    if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids KV_DISK_CACHE_DIR (disk prefix cache)." >&2
+      errors=1
+    fi
+    if [[ "${ENABLE_PREFIX_CACHING:-1}" != 0 && "${DISABLE_PREFIX_CACHING:-0}" != 1 ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids prefix caching (set ENABLE_PREFIX_CACHING=0 / DISABLE_PREFIX_CACHING=1)." >&2
+      errors=1
+    fi
+    local steering_enabled=""
+    if [[ -n "${ACTIVATION_STEERING:-}" ]]; then
+      steering_enabled=$(normalize_bool "${ACTIVATION_STEERING}" 2>/dev/null || true)
+    fi
+    if [[ "$steering_enabled" == 1 ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids activation steering." >&2
+      errors=1
+    fi
+    if [[ -n "${ACTIVATION_STEERING_VECTORS:-}${ACTIVATION_STEERING_CAPTURE:-}${VLLM_ACTIVATION_STEERING_VECTORS:-}${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids activation steering vectors/capture." >&2
+      errors=1
+    fi
+    if [[ "${QWEN4_SM75_TUNING:-auto}" == 1 ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids QWEN4_SM75_TUNING=1 custom kernels." >&2
+      errors=1
+    fi
+    if [[ "${QWEN4_HC_SP:-auto}" == 1 ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids QWEN4_HC_SP=1." >&2
+      errors=1
+    fi
+    if is_dspine2_route; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids the DSpine2 route." >&2
+      errors=1
+    fi
+  fi
+  # Explicit graph policy validation (non-eager modes only).
+  if [[ "${SAFETY_DIAGNOSTICS:-0}" != 1 ]]; then
+    if [[ "${GRAPH_POLICY:-auto}" == eager && "${ENFORCE_EAGER:-1}" != 1 ]]; then
+      echo "ERROR: GRAPH_POLICY=eager requires ENFORCE_EAGER=1 (set by apply_runtime_policy before validation)." >&2
+      errors=1
+    fi
+    if [[ "${GRAPH_POLICY:-auto}" != eager && "${GRAPH_POLICY:-auto}" != auto && "${GRAPH_POLICY:-auto}" != default && "${ENFORCE_EAGER:-0}" == 1 ]]; then
+      echo "ERROR: ENFORCE_EAGER=1 conflicts with GRAPH_POLICY=${GRAPH_POLICY:-auto} (use GRAPH_POLICY=eager)." >&2
+      errors=1
+    fi
+  fi
+  validate_aggressive_allowlist || errors=1
+  return "$errors"
+}
+
+# Alias for new callers.
+validate_runtime_policy() {
+  validate_mode_kv_policy "$@"
 }
 
 validate_optimization_level() {
@@ -6304,6 +7464,82 @@ qwen_sm75_prefers_humming() {
       ;;
     *) return 1 ;;
   esac
+}
+
+# Determine whether the current route qualifies for the Qwen4 SM75 tuned-kernel
+# preset and the validated PP1 HC-SP path. Sets:
+#   QWEN4_SM75_TUNING_ELIGIBLE (route/topology/quantization/KV match)
+#   QWEN4_SM75_HC_SP_ELIGIBLE   (PP1 validated HC-SP route)
+# This is the single source of truth used by both build_args and print_review.
+qwen4_sm75_route_eligibility() {
+  QWEN4_SM75_TUNING_ELIGIBLE=0
+  QWEN4_SM75_HC_SP_ELIGIBLE=0
+  [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] || return 0
+  local qwen4_profile
+  qwen4_profile=$(resolve_profile_file 2>/dev/null) || qwen4_profile=""
+  if [[ "${PP_SIZE:-1}" == 1 &&
+        "${QWEN4_LOOP:-0}" == 0 && ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
+        ( ( "${TP_SIZE:-}" == 4 &&
+            ( "${QUANTIZATION:-}" == modelopt_mixed || "${QUANTIZATION:-}" == fp8 ) ) ||
+          ( "${TP_SIZE:-}" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
+            ( "${QUANTIZATION:-}" == modelopt_mixed ||
+              ( ( "${QUANTIZATION:-}" == compressed-tensors || "${QUANTIZATION:-}" == humming ) &&
+                "${MODEL_VARIANT:-}" == w4a16 &&
+                "$qwen4_profile" == "$PROFILE_DIR"/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/* ) ) ) ) &&
+        "${NCCL_P2P_DISABLE:-0}" != 1 &&
+        "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
+        "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
+        "$(effective_speculative_method 2>/dev/null || printf none)" == dflash ]] &&
+      is_on_sm75_gpu_set 2>/dev/null &&
+      recommend_gpu_rank_order "${GPU_DEVICES:-}" "${TP_SIZE:-}" "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1; then
+    QWEN4_SM75_TUNING_ELIGIBLE=1
+    QWEN4_SM75_HC_SP_ELIGIBLE=1
+  fi
+  if [[ "${PP_SIZE:-1}" == 2 &&
+        "${QWEN4_PARALLEL:-}" == tp2pp2 &&
+        "${QWEN4_LOOP:-0}" == 0 && ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
+        ( "${TP_SIZE:-}" == 2 &&
+          ( "${QUANTIZATION:-}" == modelopt_mixed || "${QUANTIZATION:-}" == fp8 ) ) &&
+        "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
+        "${NCCL_P2P_DISABLE:-0}" != 1 &&
+        "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
+        "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ]] &&
+      is_on_sm75_gpu_set 2>/dev/null &&
+      recommend_gpu_rank_order "${GPU_DEVICES:-}" "${TP_SIZE:-}" 2 >/dev/null 2>&1; then
+    QWEN4_SM75_TUNING_ELIGIBLE=1
+  fi
+  return 0
+}
+
+# Resolve the explicit QWEN4_SM75_TUNING axis against route eligibility:
+# auto -> eligible (0/1), 0 -> 0, 1 -> 1 or fail fast when not supported.
+resolve_qwen4_sm75_tuning() {
+  local -a need_tokens=()
+  QWEN4_SM75_TUNING_RESOLVED=0
+  qwen4_sm75_route_eligibility || return 1
+  if [[ "${MODEL_FAMILY:-}" != qwen4_moe ]]; then
+    if [[ "${QWEN4_SM75_TUNING:-auto}" == 1 ]]; then
+      echo "ERROR: QWEN4_SM75_TUNING=1 is only supported for Qwen4 (qwen4_moe) models on SM75." >&2
+      return 1
+    fi
+    return 0
+  fi
+  case "${QWEN4_SM75_TUNING:-auto}" in
+    1)
+      if [[ "${QWEN4_SM75_TUNING_ELIGIBLE}" != 1 ]]; then
+        echo "ERROR: QWEN4_SM75_TUNING=1 requires Qwen4 on SM75 with a supported route/topology/quantization/KV (Qwen4 DFlash TP2/PP1, TP4/PP1, or TP2xPP2 fp8/nvfp4)." >&2
+        return 1
+      fi
+      QWEN4_SM75_TUNING_RESOLVED=1
+      ;;
+    0) QWEN4_SM75_TUNING_RESOLVED=0 ;;
+    auto) QWEN4_SM75_TUNING_RESOLVED=${QWEN4_SM75_TUNING_ELIGIBLE} ;;
+    *)
+      echo "ERROR: QWEN4_SM75_TUNING must be auto, 0, or 1 (got ${QWEN4_SM75_TUNING:-})." >&2
+      return 1
+      ;;
+  esac
+  return 0
 }
 
 build_args() {
@@ -6372,44 +7608,33 @@ build_args() {
   if qwen_sm75_prefers_humming; then
     QWEN_SM75_PREFER_HUMMING=1
   fi
-  QWEN4_SM75_TUNING=0
+  # Qwen4 SM75 tuned-kernel preset (legacy fast condition). Recomputed from
+  # the explicit QWEN4_SM75_TUNING knob every time build_args runs.
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     VLLM_ARGS+=(--trust-remote-code --kernel-config.enable_jit_warmup=false)
     if [[ "$QWEN_SM75_PREFER_HUMMING" == 0 ]]; then
       VLLM_ARGS+=(--moe-backend marlin)
     fi
-    local qwen4_profile
-    qwen4_profile=$(resolve_profile_file) || qwen4_profile=""
-    if [[ "$MODE" == fast && "${PP_SIZE:-1}" == 1 &&
-          "${QWEN4_LOOP:-0}" == 0 && ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
-          ( ( "$TP_SIZE" == 4 &&
-              ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) ||
-            ( "$TP_SIZE" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
-              ( "$QUANTIZATION" == modelopt_mixed ||
-                ( "$QUANTIZATION" == compressed-tensors && "$MODEL_VARIANT" == w4a16 &&
-                  "$qwen4_profile" == "$PROFILE_DIR"/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/* ) ) ) ) &&
-          "${NCCL_P2P_DISABLE:-0}" != 1 &&
-          "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
-          "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
-          "$(effective_speculative_method)" == dflash ]] &&
-        is_on_sm75_gpu_set &&
-        recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1; then
-      QWEN4_SM75_TUNING=1
-      VLLM_ARGS+=(--enable-hc-sp)
-    elif [[ "$MODE" == fast && "${PP_SIZE:-1}" == 2 &&
-          "${QWEN4_PARALLEL:-}" == tp2pp2 &&
-          "${QWEN4_LOOP:-0}" == 0 && ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
-          ( "$TP_SIZE" == 2 &&
-            ( "$QUANTIZATION" == modelopt_mixed || "$QUANTIZATION" == fp8 ) ) &&
-          "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
-          "${NCCL_P2P_DISABLE:-0}" != 1 &&
-          "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
-          "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 ]] &&
-        is_on_sm75_gpu_set &&
-        recommend_gpu_rank_order "$GPU_DEVICES" "$TP_SIZE" 2 >/dev/null 2>&1; then
-      # TP2 x PP2 can use the tuned QSA/GDN kernels, but HC sequence
-      # parallelism is restricted to PP1 in the runtime.
-      QWEN4_SM75_TUNING=1
+  fi
+  resolve_qwen4_sm75_tuning || return 1
+  if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_SM75_HC_SP_ELIGIBLE}" == 1 ]]; then
+    case "${QWEN4_HC_SP:-auto}" in
+      0) ;;
+      1|auto) VLLM_ARGS+=(--enable-hc-sp) ;;
+    esac
+  elif [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_SM75_TUNING_ELIGIBLE}" == 1 && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
+    # TP2xPP2 explicit opt-in: keep the old experimental hc_sp_tp2pp2 capability.
+    VLLM_ARGS+=(--enable-hc-sp)
+    echo "WARNING: QWEN4_HC_SP=1 on Qwen4 TP2xPP2 enables the experimental, unvalidated HC-SP path (HC-SP is normally PP1-only)." >&2
+  fi
+  if [[ "$MODEL_FAMILY" != qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
+    echo "ERROR: QWEN4_HC_SP=1 is only supported for Qwen4 (qwen4_moe) models." >&2
+    return 1
+  fi
+  if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
+    if [[ "${QWEN4_SM75_HC_SP_ELIGIBLE}" != 1 && "${QWEN4_SM75_TUNING_ELIGIBLE}" != 1 ]]; then
+      echo "ERROR: QWEN4_HC_SP=1 requires a supported Qwen4 route (SM75, PP1 validated route, or TP2xPP2 experimental); got PP=${PP_SIZE:-1}, TP=${TP_SIZE:-1}, QWEN4_PARALLEL=${QWEN4_PARALLEL:-}." >&2
+      return 1
     fi
   fi
   if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
@@ -6578,9 +7803,69 @@ else:
     VLLM_ARGS+=(--speculative-config "$generated_speculative_config")
   fi
 
-  local cudagraph_mode
+  # Graph/compilation policy: GRAPH_POLICY=eager emits no --compilation-config;
+  # explicit piecewise/full_decode_only/full_and_piecewise override the route
+  # default; auto follows the route-recommended policy. COMPILATION_CONFIG_JSON
+  # wins over GRAPH_POLICY (an explicit conflicting graph override is rejected
+  # during validation).
+  # In-process (tests / library callers) may set MODE without calling
+  # apply_runtime_policy; apply the deprecated preset here only for still-unset
+  # axes so build_args reflects the intended legacy behavior.
+  if [[ -n "${MODE:-}" ]]; then
+    local _ba_mode=${MODE:-}
+    runtime_policy_apply_legacy_mode "$_ba_mode" "MODE" || return 1
+    unset MODE || true
+  fi
+  local cudagraph_mode graph_policy_now graph_mode_effective
+  graph_policy_now=$(graph_policy_value)
+  # Stale ENFORCE_EAGER from an earlier run in this process must not disable
+  # graphs unless the active policy is eager (apply_runtime_policy sets it).
+  if [[ "$graph_policy_now" != eager && "${SAFETY_DIAGNOSTICS:-0}" != 1 ]]; then
+    ENFORCE_EAGER=0
+  fi
   if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     VLLM_ARGS+=(--compilation-config "$COMPILATION_CONFIG_JSON")
+  elif mode_is_safe || [[ "$graph_policy_now" == eager ]] || [[ "${ENFORCE_EAGER:-0}" == 1 ]]; then
+    :
+  elif ! graph_mode_effective=$(graph_cudagraph_mode "$spec_tokens" "$spec_method"); then
+    return 1
+  elif [[ "$graph_policy_now" == piecewise || "$graph_policy_now" == full_decode_only || "$graph_policy_now" == full_and_piecewise ]]; then
+    case "$graph_mode_effective" in
+      PIECEWISE)
+        if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+          local qlen=$((spec_tokens + 1))
+          if [[ "$MODEL_FAMILY" == deepseek_v41 ]]; then
+            local sizes
+            sizes=$(seq -s, "$qlen" "$qlen" "$((MAX_NUM_SEQS * qlen))")
+            VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"use_breakable_cudagraph\":true,\"cudagraph_mode\":\"PIECEWISE\",\"cudagraph_capture_sizes\":[$sizes]}")
+          else
+            VLLM_ARGS+=(--compilation-config '{"cudagraph_mode":"PIECEWISE"}')
+          fi
+        else
+          VLLM_ARGS+=(--compilation-config '{"cudagraph_mode":"PIECEWISE"}')
+        fi
+        ;;
+      FULL_DECODE_ONLY)
+        if [[ "$MODEL_FAMILY" == muse_glimmer && "$spec_method" == dflash ]]; then
+          local sizes
+          sizes=$(seq -s, 1 "$MAX_NUM_SEQS")
+          VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"cudagraph_mode\":\"FULL_DECODE_ONLY\",\"decode_cudagraph_capture_request_sizes\":[$sizes]}")
+        else
+          VLLM_ARGS+=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY"}')
+        fi
+        ;;
+      FULL_AND_PIECEWISE)
+        if [[ "${MODEL_FAMILY:-}" == nemochonk ]]; then
+          local prefill_sizes decode_sizes
+          prefill_sizes=$(nemochonk_prefill_capture_sizes)
+          decode_sizes=$(nemochonk_decode_capture_sizes)
+          VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"use_breakable_cudagraph\":true,\"cudagraph_mode\":\"FULL_AND_PIECEWISE\",\"prefill_cudagraph_capture_token_sizes\":[$prefill_sizes],\"decode_cudagraph_capture_request_sizes\":[$decode_sizes]}")
+        else
+          VLLM_ARGS+=(--compilation-config '{"cudagraph_mode":"FULL_AND_PIECEWISE"}')
+        fi
+        ;;
+      *) return 1 ;;
+    esac
   elif [[ "$MODEL_FAMILY" == nemochonk && ( "$spec_method" == mtp ||
           ( "${PP_SIZE:-1}" == 4 && -z "${NEMO_KV_GPU_MIB:-}" ) ) ]]; then
     local prefill_sizes decode_sizes
@@ -6593,15 +7878,24 @@ else:
     local sizes query_len=$((spec_tokens + 1))
     sizes=$(seq -s, "$query_len" "$query_len" "$((MAX_NUM_SEQS * query_len))")
     VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"use_breakable_cudagraph\":true,\"cudagraph_mode\":\"PIECEWISE\",\"cudagraph_capture_sizes\":[$sizes]}")
-  elif [[ "$MODEL_FAMILY" == qwen4_moe && "$MODE" == fast ]]; then
-    VLLM_ARGS+=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY"}')
+  elif [[ "$MODEL_FAMILY" == qwen4_moe && "$graph_policy_now" == auto ]] ||
+       [[ "$MODEL_FAMILY" == qwen4_moe && "$graph_policy_now" == default && ( "$spec_tokens" =~ ^[0-9]+$ && (( spec_tokens > 0 )) || -n "${SPECULATIVE_CONFIG:-}" ) ]] ||
+       { [[ "$MODEL_FAMILY" == qwen4_moe ]] && [[ "$graph_policy_now" == default ]] && [[ "$graph_mode_effective" == PIECEWISE ]]; }; then
+    # auto: Qwen4 keeps the exact legacy fast JSON
+    # ({"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY"}); default: PIECEWISE
+    # only for speculative routes.
+    if [[ "$graph_policy_now" == auto && "$graph_mode_effective" == FULL_DECODE_ONLY ]]; then
+      VLLM_ARGS+=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY"}')
+    elif [[ -n "$graph_mode_effective" ]]; then
+      VLLM_ARGS+=(--compilation-config "{\"cudagraph_mode\":\"$graph_mode_effective\"}")
+    fi
   elif [[ "$MODEL_FAMILY" == muse_glimmer && "$spec_method" == dflash && "${ENFORCE_EAGER:-0}" != 1 ]] ||
-       [[ -n "${FLASH_NEXT_ROUTE:-}" && "${MODE:-fast}" == fast ]]; then
+       { [[ -n "${FLASH_NEXT_ROUTE:-}" ]] && [[ "$graph_policy_now" == auto || "$graph_mode_effective" == FULL_DECODE_ONLY ]] && [[ "${ENFORCE_EAGER:-0}" != 1 ]]; }; then
     local sizes
     sizes=$(seq -s, 1 "$MAX_NUM_SEQS")
     VLLM_ARGS+=(--compilation-config "{\"mode\":0,\"cudagraph_mode\":\"FULL_DECODE_ONLY\",\"decode_cudagraph_capture_request_sizes\":[$sizes]}")
   else
-    cudagraph_mode=$(docker_default_cudagraph_mode "$spec_tokens" "$spec_method")
+    cudagraph_mode=$(graph_cudagraph_mode "$spec_tokens" "$spec_method") || return 1
     if [[ -n "$cudagraph_mode" ]]; then
       VLLM_ARGS+=(--compilation-config "{\"cudagraph_mode\":\"$cudagraph_mode\"}")
     fi
@@ -6655,6 +7949,20 @@ flash_next_docker_entrypoint() {
     SERVER_COMMAND=(-m vllm_sm75_flash_next)
   fi
 }
+
+# Preserve tools/docker_runtime.sh's docker_server_options under an alias and
+# pass the resolved tuning flag (0|1). The explicit axis value (auto|0|1)
+# stays available for print_review/validation.
+if declare -F docker_server_options >/dev/null 2>&1; then
+  eval "$(declare -f docker_server_options | sed '1s/docker_server_options/docker_runtime_server_options/')"
+  docker_server_options() {
+    # Explicit callers (tests / older code) may set QWEN4_SM75_TUNING=1
+    # directly; otherwise use the resolved flag computed by build_args.
+    local tuning_flag=${QWEN4_SM75_TUNING_RESOLVED:-0}
+    [[ "${QWEN4_SM75_TUNING:-auto}" == 1 ]] && tuning_flag=1
+    QWEN4_SM75_TUNING="$tuning_flag" docker_runtime_server_options "$@"
+  }
+fi
 
 start_server_process() {
   local pid_file=$1 log_file=$2 container
@@ -6954,7 +8262,7 @@ run_compile_prewarm() {
     echo "Original max model len: $original_len"
     echo "Prewarm max model len: $prewarm_len"
     echo "Model: $MODEL_DIR"
-    echo "Mode: $MODE"
+    echo "Runtime policy: safety=${SAFETY_DIAGNOSTICS:-0} graph=${GRAPH_POLICY:-auto} tuning=${QWEN4_SM75_TUNING:-auto} hc-sp=${QWEN4_HC_SP:-auto} live-metrics=${LIVE_METRICS:-1}"
     echo "GPU devices: ${GPU_DEVICES:-}"
     echo "Parallel layout: DP${DP_SIZE:-1} x TP${TP_SIZE:-1} x PP${PP_SIZE:-1}"
     echo "DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-}" "${TP_SIZE:-1}" "${DP_SIZE:-1}" || true)"
@@ -7374,6 +8682,37 @@ select_model_runtime_image() {
   fi
 }
 
+host_mem_available_gib() {
+  # Print MemAvailable in GiB from /proc/meminfo (or VLLM_MEMINFO_FILE for
+  # tests / mocked hosts). Empty output when unavailable.
+  local meminfo=${VLLM_MEMINFO_FILE:-/proc/meminfo}
+  [[ -r "$meminfo" ]] || return 0
+  awk '/^MemAvailable:/ { printf "%d\n", int($2 / 1048576); exit }' "$meminfo"
+}
+
+host_memory_gate() {
+  # Refuse to launch when the host has too little free memory for concurrent
+  # services. VLLM_MIN_MEM_AVAILABLE_GIB=0 disables the gate.
+  local min_gib=${VLLM_MIN_MEM_AVAILABLE_GIB:-60}
+  local available
+  if [[ ! "$min_gib" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: VLLM_MIN_MEM_AVAILABLE_GIB must be a nonnegative integer (got ${min_gib})." >&2
+    return 1
+  fi
+  (( min_gib > 0 )) || return 0
+  available=$(host_mem_available_gib || true)
+  if [[ -z "$available" ]]; then
+    echo "WARNING: cannot read MemAvailable from ${VLLM_MEMINFO_FILE:-/proc/meminfo}; skipping host memory gate (required ${min_gib} GiB)." >&2
+    return 0
+  fi
+  if (( available < min_gib )); then
+    echo "ERROR: host MemAvailable is ${available} GiB, below VLLM_MIN_MEM_AVAILABLE_GIB=${min_gib} GiB." >&2
+    echo "ERROR: free host memory, stop other services, or lower/disable the gate (VLLM_MIN_MEM_AVAILABLE_GIB=0)." >&2
+    return 1
+  fi
+  return 0
+}
+
 launch_server() {
   mkdir -p "$LOG_DIR"
   local safe_name log_file pid_file host_arg url_host gpu_count divisor
@@ -7453,7 +8792,7 @@ launch_server() {
     echo "Served name: $SERVED_NAME"
     echo "Model: $MODEL_DIR"
     echo "Profile: ${PROFILE:-manual}"
-    echo "Mode: $MODE"
+    echo "Runtime policy: safety=${SAFETY_DIAGNOSTICS:-0} graph=${GRAPH_POLICY:-auto} tuning=${QWEN4_SM75_TUNING:-auto} hc-sp=${QWEN4_HC_SP:-auto} live-metrics=${LIVE_METRICS:-1}"
     echo "GPU devices: ${GPU_DEVICES:-}"
     echo "Parallel layout: DP${DP_SIZE:-1} x TP${TP_SIZE:-1} x PP${PP_SIZE:-1}"
     echo "DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-}" "${TP_SIZE:-1}" "${DP_SIZE:-1}" || true)"
@@ -7472,16 +8811,19 @@ launch_server() {
   echo
   echo "Starting server..."
   echo "  Log: $log_file"
-  echo "  Mode: $MODE"
+  echo "  Runtime policy: safety=${SAFETY_DIAGNOSTICS:-0} graph=${GRAPH_POLICY:-auto} tuning=${QWEN4_SM75_TUNING:-auto} hc-sp=${QWEN4_HC_SP:-auto} live-metrics=${LIVE_METRICS:-1}"
   echo "  MTP graph policy: $(spec_graph_policy_label)"
   echo "  TileLang disabled: ${VLLM_DISABLE_TILELANG:-0}"
   echo "  DFlash draft fetch: $(current_dflash_download_route_label)"
   echo "  TQ diagnostics: $(current_tq_diagnostics_label)"
   echo "  Strict tool calling: VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}"
   echo "  Activation steering: $(current_activation_steering_label)"
+  echo "  Host memory gate: MemAvailable $(host_mem_available_gib || true) GiB, requires >= ${VLLM_MIN_MEM_AVAILABLE_GIB:-60} GiB (0 disables)"
   echo "  Served name: $SERVED_NAME"
   echo "  Model: $MODEL_DIR"
   echo "  Bind: $host_arg:$PORT"
+
+  host_memory_gate || return 1
 
   start_server_process "$pid_file" "$log_file" || return 1
 
@@ -8079,16 +9421,35 @@ prepare_runtime_defaults() {
     echo "ERROR: vLLM $DOCKER_VLLM_VERSION removed disable_padded_drafter_batch." >&2
     return 1
   fi
-  MODE=${MODE:-fast}
-  normalize_mode
+  # Legacy MODE (env/CLI/profile) is resolved by apply_runtime_policy; here we
+  # only need the safety gate applied before route validation that safe itself
+  # fixes up (e.g. quantized KV, speculative route).
+  migrate_legacy_aggressive_allowlist || return 1
+  if [[ -n "${MODE:-}" ]]; then
+    local _legacy_mode=${MODE:-}
+    runtime_policy_apply_legacy_mode "$_legacy_mode" "MODE" || return 1
+    unset MODE || true
+  fi
+  if [[ "${SAFETY_DIAGNOSTICS:-0}" == 1 ]] && declare -F apply_runtime_policy_safe >/dev/null 2>&1; then
+    # Safe is enforced before any tier-specific validation below so the
+    # oracle route is never rejected for settings safe itself forces off
+    # (quantized KV, speculative decode, compilation config...). apply_mode
+    # runs again after prepare_runtime_defaults for the final state.
+    apply_mode_strict_safe || return 1
+  fi
   SERVICE_SCOPE=${SERVICE_SCOPE:-local}
   validate_api_allowed_origins || return 1
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     # Normalize float16/fp16 before launch so direct invocations and state
     # files that bypass apply_mode still reach QSA with a supported value.
-    case "${KV_CACHE_DTYPE:-}" in
-      float16|fp16) KV_CACHE_DTYPE=auto ;;
-    esac
+    # Leave SAFETY_DIAGNOSTICS=1 input untouched so the strict safety gate
+    # does not misread the normalized "auto" value as a user conflict;
+    # apply_runtime_policy normalizes after the safety checks.
+    if [[ "${SAFETY_DIAGNOSTICS:-0}" != 1 ]]; then
+      case "${KV_CACHE_DTYPE:-}" in
+        float16|fp16) KV_CACHE_DTYPE=auto ;;
+      esac
+    fi
     # Reject any other unknown dtype here instead of failing after the worker
     # has loaded the model.
     case "${KV_CACHE_DTYPE:-}" in
@@ -8103,14 +9464,15 @@ prepare_runtime_defaults() {
         "$MODEL_FAMILY" != muse_glimmer ]]; then
     local nvfp4_route
     nvfp4_route="${PP_SIZE:-1}:$(effective_speculative_method):$(effective_speculative_tokens)"
-    if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != modelopt_mixed ||
-          "$MODE" != fast || "$TP_SIZE" != 2 ||
+    if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != modelopt_mixed ]] ||
+       ! mode_allows_graph_compilation || ! mode_allows_fast_features || [[
+          "$TP_SIZE" != 2 ||
           "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 || "${QWEN4_LOOP:-0}" == 1 ||
           "${ENFORCE_EAGER:-0}" == 1 ||
           "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}" == 1 ||
           ( -n "${MAMBA_CACHE_MODE:-}" && "${MAMBA_CACHE_MODE:-}" != align ) ]] ||
        ! is_on_sm75_gpu_set; then
-      echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2, fast mode, DCP1 and mamba align." >&2
+      echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2, a graph-enabled fast/aggressive tier, DCP1 and mamba align." >&2
       return 1
     fi
     case "$nvfp4_route" in
@@ -8142,12 +9504,12 @@ prepare_runtime_defaults() {
     esac
   fi
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" == muse_glimmer ]]; then
-    if [[ "$QUANTIZATION" != modelopt_mixed || "$MODE" != fast ||
+    if [[ "$QUANTIZATION" != modelopt_mixed ]] || ! mode_allows_graph_compilation || ! mode_allows_fast_features || [[
           "$(effective_speculative_method)" != dflash ||
           "$(effective_speculative_tokens)" != 7 ]] ||
        ! muse_nvfp4_parallel_supported || ! is_on_sm75_gpu_set ||
        ! is_dflash2_draft "$(effective_speculative_model)"; then
-      echo "ERROR: Muse NVFP4 KV requires SM75 TP2 x PP1, TP4 x PP1, or a Muse TP2 x PP2 route, with fast mode and DFlash2 n=7." >&2
+      echo "ERROR: Muse NVFP4 KV requires SM75 TP2 x PP1, TP4 x PP1, or a Muse TP2 x PP2 route, with a graph-enabled fast/aggressive tier and DFlash2 n=7." >&2
       return 1
     fi
   fi
@@ -8168,6 +9530,13 @@ prepare_runtime_defaults() {
   fi
   apply_speculative_runtime_defaults
   apply_prefix_cache_defaults || return 1
+  if [[ "${SAFETY_DIAGNOSTICS:-0}" == 1 ]]; then
+    # Re-assert the non-bypassable safety contract AFTER profile/runtime-default
+    # resolution (prefix-cache/spec/steering defaults computed above must not
+    # smuggle non-safe settings back in). apply_runtime_policy runs again after
+    # collect_config_env; this keeps the pre-validation state consistent.
+    apply_runtime_policy_safe || return 1
+  fi
   if is_docker_tp4_t10_qwen_profile && ! config_key_has_override GPU_UTIL; then
     # Refresh saved defaults when Prefix Cache was changed in the menu.
     GPU_UTIL=$(docker_profile_gpu_util "$(resolve_profile_file)" "$GPU_UTIL")
@@ -8188,13 +9557,13 @@ prepare_runtime_defaults() {
       VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-1}
     fi
   fi
-  validate_mode_kv_policy
+  validate_runtime_policy || { echo "ERROR: invalid runtime configuration (runtime policy)." >&2; exit 1; }
   validate_optimization_level || return 1
-  validate_spec_decode_metrics
+  validate_spec_decode_metrics || return 1
   validate_speculative_route || return 1
   validate_dspine2_route || return 1
   local speculative_method
-  speculative_method=$(effective_speculative_method)
+  speculative_method=$(effective_speculative_method || true)
   case "${QWEN4_LOOP:-0}" in
     0) ;;
     1)
@@ -8233,13 +9602,17 @@ prepare_runtime_defaults() {
 }
 
 collect_config_env() {
-  local profile_file
+  local profile_file rc=0
   if profile_file=$(resolve_profile_file); then
     apply_profile_overrides "$profile_file" || die "Invalid profile: $profile_file"
   elif [[ -n "${PROFILE_FILE:-}${PROFILE:-}" ]]; then
     die "Profile not found: ${PROFILE_FILE:-$PROFILE}"
   fi
-  prepare_runtime_defaults || die "Invalid runtime configuration."
+  prepare_runtime_defaults || rc=$?
+  if (( rc != 0 )); then
+    echo "ERROR: invalid runtime configuration." >&2
+    exit "$rc"
+  fi
 }
 
 print_review() {
@@ -8248,6 +9621,9 @@ print_review() {
     clear >/dev/tty 2>/dev/null || true
   fi
   banner
+  if [[ "${SAFETY_DIAGNOSTICS:-0}" == 1 ]]; then
+    safe_mode_banner_lines
+  fi
   local message_type=${MESSAGE_TYPE:-text-only} ple_label=n/a kv_budget=auto
   local kv_layout
   kv_layout=$(docker_resolved_kv_cache_layout)
@@ -8269,6 +9645,7 @@ print_review() {
     kv_budget+=", hot expert slots ${GGUF_EXPERT_CACHE_SLOTS:-0}"
   fi
 
+  resolve_qwen4_sm75_tuning 2>/dev/null || true
   cat <<EOF
 Launch summary:
   Fork release:         v$VERSION
@@ -8317,7 +9694,13 @@ Launch summary:
   Reasoning default:    $(current_reasoning_label)
   Tool calling:         $(current_tool_calling_label)
   Prompt details:       ${ENABLE_PROMPT_TOKENS_DETAILS:-1}
-  Mode:                 $MODE
+  Safety diagnostics:   ${SAFETY_DIAGNOSTICS:-0} (source: ${SAFETY_DIAGNOSTICS_SOURCE:-default})
+  Graph policy:         ${GRAPH_POLICY:-auto} (source: ${GRAPH_POLICY_SOURCE:-default}) -> $(resolved_graph_mode 2>/dev/null || printf 'invalid')
+  Qwen4 SM75 tuning:    ${QWEN4_SM75_TUNING:-auto} (resolved: ${QWEN4_SM75_TUNING_RESOLVED:-0})
+  Qwen4 HC-SP:          ${QWEN4_HC_SP:-auto}
+  Live metrics:         ${LIVE_METRICS:-1} (DISABLE_LOG_STATS=${DISABLE_LOG_STATS:-0})
+  Legacy mode preset:   ${LEGACY_MODE_VALUE:-none}${LEGACY_MODE_SOURCE:+ (source: $LEGACY_MODE_SOURCE)}
+  Effective launch env: ENFORCE_EAGER=${ENFORCE_EAGER:-<unset>} KV_CACHE_DTYPE=${KV_CACHE_DTYPE:-<unset>} SPECULATIVE_METHOD=${SPECULATIVE_METHOD:-<unset>} SPECULATIVE_TOKENS=${SPECULATIVE_TOKENS:-<unset>}
   Spec graph policy:    $(spec_graph_policy_label)
   Strict tool calling:  VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}
   Activation steering:  $(current_activation_steering_label)
@@ -8430,7 +9813,7 @@ main_menu_item_text() {
       printf '3. GPU/DP/TP/PP:    %s / DP%s TP%s x PP%s' \
         "$(menu_value "$gpu_devices")" "$dp_size" "$tp_size" "$pp_size"
       ;;
-    4) printf '4. Launch mode:      %s' "${MODE:-fast}" ;;
+    4) printf '4. Runtime policy:   safety=%s graph=%s live-metrics=%s' "$(ui_policy_safety_label)" "$(ui_policy_graph_label)" "$(ui_policy_live_label)" ;;
     5) printf '5. Port:             %s' "${PORT:-8000}" ;;
     6) printf '6. Service scope:    %s' "$(current_scope_label)" ;;
     7) printf '7. Help' ;;
@@ -8639,7 +10022,6 @@ service_manager() {
      normalized_devices=$(gpu_devices_to_indices "$GPU_DEVICES"); then
     GPU_DEVICES=$normalized_devices
   fi
-  MODE=${MODE:-fast}
   PORT=${PORT:-8000}
   SERVICE_SCOPE=${SERVICE_SCOPE:-local}
 
@@ -8692,7 +10074,7 @@ service_manager() {
         select_gpu_devices_menu
         ;;
       4)
-        select_mode_menu
+        select_runtime_policy_menu
         ;;
       5)
         input_port_menu
@@ -8736,8 +10118,8 @@ has_arg() {
 }
 
 run_start_flow() {
-  collect_config_env
-  apply_mode
+  collect_config_env || return 1
+  apply_runtime_policy || return 1
   set_sm75_runtime_env
   START_TIMEOUT=${START_TIMEOUT:-900}
   print_review

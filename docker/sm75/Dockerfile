@@ -158,7 +158,16 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
         /qwen4-runtime/qsa_direct_dcp_fp32.py "$site/vllm/models/qwen4_exp/nvidia/"; \
     install -m 0644 /qwen4-runtime/qsa_sm75_paged.py /qwen4-runtime/qsa_nvfp4.py \
         "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
+    if ! cmp -s "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py" \
+        /qwen4-runtime/qsa_indexer_det_topk_base.py; then \
+        echo "ERROR: patched ops/qsa_indexer.py no longer matches qsa_indexer_det_topk_base.py; a qwen4 patch changed the base file. Rebase qsa_indexer_det_topk.py and refresh the baseline snapshot instead of silently overwriting future patches." >&2; \
+        exit 1; \
+    fi; \
+    install -m 0644 /qwen4-runtime/qsa_indexer_det_topk.py \
+        "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-runtime/build-sm75.py "$site"; \
+    test -f "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_det_topk.so"; \
+    python3 -c 'import vllm.models.qwen4_exp.nvidia.ops.qsa_indexer as m; assert "_qsa_det_topk" not in m.__dict__; op = m._get_qsa_det_topk(); assert callable(op.canonicalize_topk); assert op.API_VERSION == 2; assert op.API_CONTRACT == "qsa_det_topk.v2"; assert op.FAILURE_SENTINEL == -1; assert op.SUPPORTS_FAILURE_SENTINEL is True; print("qsa_indexer import + qsa_det_topk ABI smoke OK:", op.API_VERSION, op.API_CONTRACT)'; \
     python3 -m compileall -q "$site/vllm/models/qwen4_exp/common" \
         "$site/vllm/models/qwen4_exp/nvidia" \
         "$site/vllm/model_executor/layers/sm75_fused_fragments.py" \
