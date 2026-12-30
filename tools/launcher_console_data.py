@@ -4635,6 +4635,7 @@ def find_profile_guide_draft_model(target_dir: str | Path, spec_kind: str, curre
         return ""
     parent = target.parent
     candidates: list[tuple[int, str, Path]] = []
+    target_tokens = _profile_guide_name_tokens(target.name)
     try:
         children = list(parent.iterdir())
     except OSError:
@@ -4643,17 +4644,42 @@ def find_profile_guide_draft_model(target_dir: str | Path, spec_kind: str, curre
         if child == target or not child.is_dir():
             continue
         lower = child.name.lower()
-        score = 0
+        kind_score = 0
         for index, token in enumerate(tokens):
             if token in lower:
-                score = max(score, 10 - index)
-        if kind == "dflash2" and "assistant" in lower and target.name.lower().split("-")[-1] in lower:
-            score = max(score, 5)
-        if score:
-            candidates.append((-score, child.name.casefold(), child))
+                kind_score = max(kind_score, 30 - index * 5)
+        if not kind_score:
+            continue
+        child_tokens = _profile_guide_name_tokens(child.name)
+        overlap = len(set(target_tokens) & set(child_tokens))
+        same_family = bool(target_tokens and child_tokens and target_tokens[0] == child_tokens[0])
+        score = kind_score + overlap * 20 + (10 if same_family else 0)
+        candidates.append((-score, child.name.casefold(), child))
     if candidates:
         candidates.sort()
         return str(candidates[0][2])
+    return ""
+
+
+def _profile_guide_name_tokens(name: str) -> list[str]:
+    return [token for token in re.split(r"[^a-z0-9]+", str(name or "").casefold()) if token]
+
+
+def profile_guide_infer_variant(path: str | Path, quantization: str = "") -> str:
+    quant = str(quantization or "").strip().lower()
+    if quant in {"fp8", "nvfp4"}:
+        return quant
+    tokens = set(_profile_guide_name_tokens(Path(str(path or "")).name))
+    if tokens & {"nvfp4", "mxfp4"}:
+        return "nvfp4"
+    if tokens & {"fp8"}:
+        return "fp8"
+    if tokens & {"int4", "w4a16", "w4a8", "awq", "gptq"}:
+        return "int4"
+    if tokens & {"int8", "w8a8"}:
+        return "int8"
+    if tokens & {"gguf"}:
+        return "gguf"
     return ""
 
 

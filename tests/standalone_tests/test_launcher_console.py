@@ -3720,6 +3720,57 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(ink.modal["step"], "spec_tokens")
             self.assertEqual(ink.modal["buffer"].text, "7")
 
+    def test_profile_guide_infers_qwen4_variant_and_matching_draft(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            (root / "launcher.sh").write_text(
+                "#!/usr/bin/env bash\necho \"fake launcher started\"\nexit 0\n",
+                encoding="utf-8",
+            )
+            (root / "launcher.sh").chmod(0o755)
+            model = tmp_path / "Qwen4-35B-A3B-NVFP4-RadixArk"
+            write_model(model, model_type="qwen4_moe", quant="modelopt_mixed")
+            cfg = json.loads((model / "config.json").read_text(encoding="utf-8"))
+            cfg["vision_config"] = {"model_type": "vision"}
+            (model / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            write_model(tmp_path / "Qwen3.8-27B-DFlash2", model_type="qwen3_5")
+            write_model(tmp_path / "Qwen4-35B-A3B-DFlash2", model_type="qwen4_moe")
+            app = self.make_app(tmp_path, root=root, page="profiles")
+            app.ui_state.auto_match_profile = False
+            app.use_model_path(str(model))
+            self.assertEqual(app.config.get("MODEL_FAMILY"), "qwen4_moe")
+            self.assertEqual(app.config.get("MODEL_VARIANT"), "")
+            app.open_profile_guide_modal()
+            self._guide_text(app, "1")
+            self._guide_choice(app, "yes")
+            self._guide_choice(app, "dflash2")
+            self._guide_text(app, "7")
+            self.assertEqual(app.modal["step"], "draft")
+            self.assertEqual(Path(app.modal["buffer"].text).name, "Qwen4-35B-A3B-DFlash2")
+            self._guide_text(app, app.modal["buffer"].text)
+            self._guide_choice(app, "fp8")
+            self._guide_choice(app, "text-only")
+            self._guide_text(app, "2048")
+            self._guide_choice(app, "auto")
+            self._guide_text(app, "0.9")
+            self._guide_text(app, "262144")
+            self._guide_choice(app, "yes")
+            self._guide_choice(app, "concurrency")
+            self._guide_wait_for_message(app)
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["buffer"].text, "dflash2-fp8kv-1x262K-text-only.env")
+            app.handle_key(ui.KeyEvent("enter"))
+            saved = next(
+                p for p in app.config.profiles
+                if p.path.name == "dflash2-fp8kv-1x262K-text-only.env"
+            )
+            values = data.read_env_profile(saved.path)
+            self.assertEqual(values["MODEL_VARIANT"], "nvfp4")
+            self.assertEqual(values["QUANTIZATION"], "modelopt_mixed")
+            self.assertEqual(Path(values["SPECULATIVE_MODEL"]).name, "Qwen4-35B-A3B-DFlash2")
+
     def test_profile_guide_retry_reallocation_modes(self) -> None:
         self.assertEqual(data.conservative_kv_tokens(882456), 880000)
         self.assertEqual(

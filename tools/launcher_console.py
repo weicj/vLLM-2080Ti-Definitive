@@ -2299,8 +2299,8 @@ class ConsoleApp(RenderMixin):
         family = self.config.get("MODEL_FAMILY", "") or data.detect_model_family(model_dir)
         quant = self.config.get("QUANTIZATION", "") or data.detect_quantization(model_dir, family)
         variant = self.config.get("MODEL_VARIANT", "")
-        if not variant and quant in {"fp8", "nvfp4"}:
-            variant = quant
+        if not variant:
+            variant = data.profile_guide_infer_variant(model_dir, quant)
         mm_defaults = data.profile_guide_mm_defaults(model_dir, family)
         mm_supported = bool(mm_defaults.get("supported"))
         current_kind = data.profile_guide_spec_kind_from_values(self.config.values, self.config.profile)
