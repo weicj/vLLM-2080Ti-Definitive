@@ -1663,16 +1663,27 @@ current_custom_all_reduce_label() {
     printf 'off (legacy setting)\n'
     return 0
   fi
-  if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
-    printf 'auto (P2P check, NCCL fallback)\n'
-    return 0
-  fi
   if [[ -n "${FLASH_NEXT_ROUTE:-}" ]]; then
     if [[ "${NCCL_P2P_DISABLE:-0}" == 1 || "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" == 0 ]]; then
       printf 'NCCL\n'
     else
       printf 'FlashInfer PCIe IPC with NCCL fallback\n'
     fi
+    return 0
+  fi
+  if [[ "${NCCL_P2P_DISABLE:-0}" == 1 ||
+        "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" == 0 ]]; then
+    if (( ${TP_SIZE:-1} > 1 )); then
+      printf 'NCCL\n'
+      return 0
+    fi
+  elif [[ "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-}" == 1 ]] ||
+       docker_pcie_ipc_auto_eligible 2>/dev/null; then
+    printf 'FlashInfer PCIe IPC with NCCL fallback\n'
+    return 0
+  fi
+  if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+    printf 'auto (P2P check, NCCL fallback)\n'
     return 0
   fi
   if [[ "$mode" == auto ]]; then

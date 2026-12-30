@@ -140,6 +140,25 @@ This is not a capacity increase: it changes admission only. Leave headroom for
 prefill activations and verify the live KV sum under the target workload. The
 default remains off.
 
+## SM75 FlashInfer PCIe all-reduce
+
+On SM75 multi-GPU routes, custom all-reduce is enabled by default and FlashInfer's
+PCIe IPC all-reduce is selected automatically when all of the following hold:
+`TP_SIZE > 1`, `NCCL_P2P_DISABLE` is not `1`, custom all-reduce is not disabled
+(`CUSTOM_ALL_REDUCE_MODE=off` or `DISABLE_CUSTOM_ALL_REDUCE=1`), all selected
+GPUs report compute capability 7.5, the launcher's GPU rank-order check succeeds,
+and `VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC` is not set explicitly. This policy
+is model-family independent and applies to Qwen4, Qwen3.5/3.8, Muse, DeepSeek and
+other SM75 routes. TP1 x PP-only layouts are not changed.
+
+An explicit `VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0` or `1` always wins. At
+startup the launcher still verifies P2P access across every TP pair and adjacent
+PP pair; on failure it falls back to NCCL shared-memory transport, forces
+`VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0`, and adds
+`--disable-custom-all-reduce`. `--print-config` reports the selected mode under
+`Custom all-reduce`. The Qwen3.8 2x220K prefix-cache route is intentionally
+excluded and keeps NCCL.
+
 ## SWA next-turn prefix retention
 
 Prefix caching normally reuses only the full-attention KV blocks of a completed

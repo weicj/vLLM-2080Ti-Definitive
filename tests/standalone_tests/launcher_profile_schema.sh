@@ -1832,4 +1832,102 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
     "Nemo image tag derives from VERSION"
 )
 
+(
+  unset VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC NCCL_P2P_DISABLE
+  unset CUSTOM_ALL_REDUCE_MODE DISABLE_CUSTOM_ALL_REDUCE
+  MODEL_DIR=$model_dir
+  RUNTIME_ROOT=$model_dir
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  DP_SIZE=1
+  MODEL_FAMILY=qwen35
+  MODEL_VARIANT=w4a16
+  QUANTIZATION=nvfp4
+  KV_CACHE_DTYPE=fp8
+  nvidia-smi() { printf 'GPU-test\n'; }
+  printf '%s\n' '{"model_type":"qwen3_5"}' > "$model_dir/config.json"
+
+  pcie_enabled() {
+    docker_server_options
+    printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}" |
+      grep -Fxq 'VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1'
+  }
+  pcie_disabled() {
+    ! pcie_enabled
+  }
+
+  is_on_sm75_gpu_set() { return 0; }
+  docker_t10_220k_prefix_cache() { return 1; }
+  recommend_gpu_rank_order() { return 0; }
+  pcie_enabled || {
+    echo "generic SM75 TP2 route did not auto-enable PCIe IPC" >&2
+    exit 1
+  }
+  assert_eq 'FlashInfer PCIe IPC with NCCL fallback' \
+    "$(current_custom_all_reduce_label)" \
+    "generic PCIe IPC label"
+
+  export VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0' <<<"$opts" || {
+    echo "explicit PCIe IPC disable was not forwarded" >&2
+    exit 1
+  }
+  pcie_disabled || {
+    echo "explicit PCIe IPC disable was overridden" >&2
+    exit 1
+  }
+  assert_eq 'NCCL' "$(current_custom_all_reduce_label)" "explicit PCIe IPC off label"
+  unset VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC
+
+  NCCL_P2P_DISABLE=1 pcie_disabled || {
+    echo "NCCL_P2P_DISABLE=1 must disable auto PCIe IPC" >&2
+    exit 1
+  }
+  unset NCCL_P2P_DISABLE
+  CUSTOM_ALL_REDUCE_MODE=off pcie_disabled || {
+    echo "CUSTOM_ALL_REDUCE_MODE=off must disable auto PCIe IPC" >&2
+    exit 1
+  }
+  unset CUSTOM_ALL_REDUCE_MODE
+  DISABLE_CUSTOM_ALL_REDUCE=1 pcie_disabled || {
+    echo "DISABLE_CUSTOM_ALL_REDUCE=1 must disable auto PCIe IPC" >&2
+    exit 1
+  }
+  unset DISABLE_CUSTOM_ALL_REDUCE
+
+  TP_SIZE=1
+  PP_SIZE=4
+  pcie_disabled || {
+    echo "TP1 x PP4 has no TP all-reduce and must not auto-enable PCIe IPC" >&2
+    exit 1
+  }
+  TP_SIZE=2
+  PP_SIZE=1
+
+  is_on_sm75_gpu_set() { return 1; }
+  pcie_disabled || {
+    echo "non-SM75 route must not auto-enable PCIe IPC" >&2
+    exit 1
+  }
+  is_on_sm75_gpu_set() { return 0; }
+
+  recommend_gpu_rank_order() { return 1; }
+  pcie_disabled || {
+    echo "unverified GPU rank order must not auto-enable PCIe IPC" >&2
+    exit 1
+  }
+  recommend_gpu_rank_order() { return 0; }
+
+  docker_t10_220k_prefix_cache() { return 0; }
+  pcie_disabled || {
+    echo "Qwen3.8 2x220K prefix-cache exception must keep NCCL" >&2
+    exit 1
+  }
+)
+
 echo "launcher_profile_schema_ok"
