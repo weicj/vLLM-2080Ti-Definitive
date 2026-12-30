@@ -3,7 +3,8 @@
 Language: English | [简体中文](README.zh-CN.md)
 
 Profile files are organized by model, quantization, hardware capacity, and
-topology. Experimental routes add an `experimental/` level under each model:
+topology. Experimental routes add an `experimental/` level under each model,
+and fidelity-first routes add a `quality/` level:
 
 ```text
 profiles/
@@ -27,13 +28,17 @@ profiles/
 │   │   │   └── tp4/
 │   │   └── 4x22G/
 │   │       └── tp4/
-│   └── experimental/
+│   ├── experimental/
 │       ├── nvfp4_w4a16/
 │       │   ├── 2x16G/
 │       │   │   └── tp2/
 │       │   └── 4x16G/
 │       │       └── tp4/
 │       └── fp8_w8a16/
+│           └── 4x16G/
+│               └── tp4/
+│   └── quality/
+│       └── nvfp4_w4a16/
 │           └── 4x16G/
 │               └── tp4/
 ├── qwen38-27b/
@@ -146,6 +151,15 @@ files also set `EXPERIMENTAL=1`, and their model guide marks the corresponding
 sections and routes as experimental. In the classic Launcher, open
 **Profile preset → Experimental profiles**; the Launcher Console shows them in
 the model hierarchy.
+
+Quality-first routes live under `profiles/<model>/quality/`. They keep the
+same profile format but trade throughput and context capacity for lower
+numerical drift (for example FP16 target KV on Qwen4, or FP8 target KV with
+FP16 draft KV on Muse). Regular routes remain the default for maximum context
+and throughput and stay selectable; when a quality route matches the model
+family, quantization, and GPU count, the Launcher Console auto-apply prefers it
+as the quality-first default. The validator enforces the allowed KV precision
+for each quality subtree.
 
 The Launcher also resolves legacy hardware-first paths and historical profile
 filenames in saved state and scripts to the new layout, including the

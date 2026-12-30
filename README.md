@@ -366,7 +366,7 @@ to force the console from scripts. See the [Launcher console guide](docs/launche
 
 ![Launcher Console Monitor workspace with four concurrent decodes](docs/assets/launcher-console-monitor.png)
 
-Run `./launcher.sh --monitor` for the read-only CLI monitor; start services with `DISABLE_LOG_STATS=0` to expose live metrics. [CLI monitor guide](docs/launcher-monitor.md)
+Run `./launcher.sh --monitor` for the read-only CLI monitor; the launcher enables live metrics by default (`LIVE_METRICS=1`). [CLI monitor guide](docs/launcher-monitor.md)
 
 Non-interactive Muse NVFP4 launch on two T10s:
 
@@ -374,7 +374,7 @@ Non-interactive Muse NVFP4 launch on two T10s:
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
 PROFILE=muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
-GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
+GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 GRAPH_POLICY=auto \
 NON_INTERACTIVE=1 ./launcher.sh
 ```
 
@@ -392,10 +392,7 @@ image when using GHCR.
 See the [Profile guide](profiles/README.md) for layout and route fields.
 Multi-weight Qwen and Muse models use `profiles/<hardware>/<model>/<weight>/`.
 
-Modes: `normal` (stable daily), `fast` (default, tuned), `aggressive` (fastest,
-higher quality risk) and `safe` (conservative fallback). Profiles select route
-parameters only; the launcher owns GPU selection, port, model paths, chat
-template and reasoning defaults.
+Runtime policy uses explicit axes: `SAFETY_DIAGNOSTICS` (default off), `GRAPH_POLICY` (default `auto`), `LIVE_METRICS` (default on), plus Qwen4-only `QWEN4_SM75_TUNING` and `QWEN4_HC_SP` (TP2×PP2 HC-SP is an explicit experimental opt-in with a warning). Legacy `MODE` (`normal`, `fast`, `aggressive`, `safe`) is a deprecated compatibility preset; explicit fields win. `--mode` still works as a compatibility preset. `VLLM_AGGRESSIVE_ALLOWLIST` was removed and is an error if present. Profiles select route parameters only; the launcher owns GPU selection, port, model paths, chat template and reasoning defaults.
 
 ## ❓ Q&A
 

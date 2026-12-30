@@ -810,6 +810,9 @@ class RenderMixin:
             return
         hero_h = 7 if h >= 22 else 6
         ok, message = self.validate_launch_config()
+        if ok and self.cached_runtime_image_state() == "missing":
+            ok = False
+            message = t("runtime_image_missing")
         route = self.active_route()
         launch = self.launch_snapshot()
         self._card(
@@ -882,6 +885,7 @@ class RenderMixin:
             "start": t("start"),
             "stop": t("stop"),
             "restart": t("restart"),
+            "build": t("build_image_running") if self.build_snapshot().get("running") else t("build_image"),
             "chat": t("open_chat"),
             "monitor": t("open_monitor"),
         }
@@ -889,7 +893,7 @@ class RenderMixin:
             labels["start"] = t("launch_modal_title")
         for idx, action in enumerate(actions):
             label = labels.get(action, action)
-            primary = action in {"start", "stop"} and not (launch.get("running") and action == "start")
+            primary = action in {"start", "stop", "build"} and not (launch.get("running") and action == "start")
             if launch.get("running") and action == "start":
                 primary = False
             danger = action == "stop"
@@ -915,7 +919,7 @@ class RenderMixin:
             row_y = iy + 3
             summary_bits = [
                 f"{t('label_port')} {self.config.get('PORT', '8000')}",
-                f"{t('label_mode')} {self.config.get('MODE', 'fast')}",
+                f"{t('label_mode')} {self.policy_summary_text()}",
                 f"{t('label_scope')} {self.config.get('SERVICE_SCOPE', 'local')}",
                 f"{t('label_seqs')} {self.max_concurrent_slots()}",
             ]
@@ -989,7 +993,7 @@ class RenderMixin:
             profile_sub = t("home_profile_recommended", count=matches) if matches else ""
         live_sub = t("home_live_metrics_on" if self.ui_state.live_metrics else "home_live_metrics_off")
         runtime_bits = [
-            f"{t('label_mode')} {self.config.get('MODE', 'fast')}",
+            f"{t('label_mode')} {self.policy_summary_text()}",
             f"{t('label_port')} {self.config.get('PORT', '8000')}",
             f"{t('label_scope')} {self.config.get('SERVICE_SCOPE', 'local')}",
             f"{t('label_seqs')} {self.max_concurrent_slots()}",
@@ -1098,6 +1102,14 @@ class RenderMixin:
             (gpu_count > 0, t("topology_gpus"), str(gpu_count)),
             (self.max_concurrent_slots() > 0, t("max_concurrency"), str(self.max_concurrent_slots())),
         ]
+        if self.image_manager.script.is_file():
+            image_state = self.cached_runtime_image_state()
+            if image_state == "present":
+                items.insert(1, (True, t("home_runtime_image"), self.current_runtime_image().split(":", 1)[-1]))
+            elif image_state == "missing":
+                items.insert(1, (False, t("home_runtime_image"), t("runtime_image_missing_short")))
+            else:
+                items.insert(1, (None, t("home_runtime_image"), t("runtime_image_checking") if self._image_checking else t("runtime_image_unknown")))
         for idx, (state, label, value) in enumerate(items):
             if idx >= ih:
                 break
@@ -4508,6 +4520,8 @@ class RenderMixin:
             self._draw_modal_notes(cv, modal)
         elif kind == "launch":
             self._draw_modal_launch(cv, modal)
+        elif kind == "build":
+            self._draw_modal_build(cv, modal)
         elif kind == "benchmark_results":
             self._draw_modal_benchmark_results(cv, modal)
 
@@ -4942,6 +4956,150 @@ class RenderMixin:
             ]
         else:
             specs = [(t("close"), ("modal_close",), False, False)]
+        bx = ix + iw
+        for label, action, primary, danger in reversed(specs):
+            bw = ui.display_width(f"[ {label} ]")
+            if bx - bw < ix:
+                break
+            bx -= bw
+            self._button(
+                cv,
+                bx,
+                buttons_y,
+                label,
+                action,
+                primary=primary,
+                danger=danger,
+                bg_override=theme.panel_alt,
+                max_width=bw,
+            )
+            bx -= 1
+
+    def _draw_modal_build(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
+        theme = self.theme
+        t = self.tr
+        snapshot = self.build_snapshot()
+        running = bool(snapshot.get("running"))
+        cancelling = bool(snapshot.get("cancelling"))
+        cancelled = bool(snapshot.get("cancelled"))
+        rc = snapshot.get("rc")
+        if running:
+            title = t("build_cancelling") if cancelling else t("build_modal_title")
+            border = theme.warn if cancelling else theme.accent
+        elif cancelled:
+            title = t("build_cancelled")
+            border = theme.warn
+        elif rc == 0:
+            title = t("build_modal_done")
+            border = theme.ok
+        else:
+            title = t("build_modal_failed")
+            border = theme.danger
+        width, height = cv.width, cv.height
+        frame_w = min(96, width - 8)
+        frame_h = min(30, height - 4)
+        x, y, w, h, ix, iy, iw, ih = self._modal_frame(cv, frame_w, frame_h, title, border=border)
+        if iw < 8 or ih < 4:
+            return
+        elapsed = max(0.0, time.time() - float(snapshot.get("started") or time.time()))
+        row_y = iy
+        if running:
+            status = (
+                f"{self.spinner} {t('build_cancelling')}  {elapsed:.0f}s"
+                if cancelling
+                else f"{self.spinner} {t('build_modal_running')}  {elapsed:.0f}s"
+            )
+            status_color = theme.warn
+            hint = t("build_cancelling_status") if cancelling else t("build_hint_cancel")
+        elif cancelled:
+            status = f"{'!' if self.glyphs.unicode else 'x'} {t('build_cancelled')}"
+            status_color = theme.warn
+            hint = t("build_cancelled_hint")
+        elif rc == 0:
+            status = f"{'✓' if self.glyphs.unicode else '+'} {t('build_modal_done')}"
+            status_color = theme.ok
+            hint = t("build_done_hint")
+        else:
+            status = f"{'✖' if self.glyphs.unicode else 'x'} {t('build_modal_failed')}"
+            status_color = theme.danger
+            hint = t("build_failed_hint")
+        cv.put_text(ix, row_y, ui.clip_text(status, iw, ellipsis=self.glyphs.ellipsis), fg=status_color, bg=theme.panel_alt, bold=True, max_width=iw)
+        if hint:
+            hw = ui.display_width(hint)
+            if ui.display_width(status) + hw + 4 < iw:
+                cv.put_text(ix + iw - hw, row_y, hint, fg=theme.muted, bg=theme.panel_alt, max_width=hw)
+        log_y = iy + 1
+        log_h = max(1, ih - 2)
+        lines = snapshot.get("lines", [])
+        total = len(lines)
+        modal["log_total"] = total
+        modal["log_visible"] = log_h
+        max_top = max(0, total - log_h)
+        if self.build_log_top is None:
+            top = max_top
+        else:
+            top = max(0, min(max_top, self.build_log_top))
+            if top >= max_top:
+                self.build_log_top = None
+        scrollable = total > log_h
+        text_w = max(8, iw - (1 if scrollable else 0))
+        if not lines:
+            cv.put_text(ix, log_y, ui.clip_text(t("build_modal_running"), text_w, ellipsis=self.glyphs.ellipsis), fg=theme.faint, bg=theme.panel_alt, italic=True, max_width=text_w)
+        else:
+            visible = lines[top : top + log_h]
+            for idx, line in enumerate(visible):
+                lower = line.lower()
+                if "error" in lower or "failed" in lower or line.startswith("✖"):
+                    color = theme.danger
+                elif "warn" in lower:
+                    color = theme.warn
+                elif line.startswith("$"):
+                    color = theme.accent_text
+                else:
+                    color = theme.ink_soft
+                cv.put_text(
+                    ix,
+                    log_y + idx,
+                    ui.clip_text(line, text_w, ellipsis=self.glyphs.ellipsis),
+                    fg=color,
+                    bg=theme.panel_alt,
+                    max_width=text_w,
+                )
+        cv.add_hit(ix, log_y, iw, log_h, ("build_log_scroll",), wheel=True)
+        if scrollable:
+            self._scrollbar(
+                cv,
+                ix + iw - 1,
+                log_y,
+                log_h,
+                total=total,
+                visible=log_h,
+                top=top,
+                bg=theme.panel_alt,
+                target="build_log",
+            )
+        buttons_y = iy + ih - 1
+        specs: list[tuple[str, object, bool, bool]] = []
+        if running:
+            if cancelling:
+                specs = [(t("hide"), ("modal_close",), False, False)]
+            else:
+                specs = [
+                    (t("build_cancel"), ("build_cancel",), True, True),
+                    (t("hide"), ("modal_close",), False, False),
+                ]
+        elif cancelled:
+            specs = [(t("close"), ("modal_close",), False, False)]
+        elif rc == 0:
+            specs = [
+                (t("build_start_service"), ("modal_build_start",), True, False),
+                (t("close"), ("modal_close",), False, False),
+            ]
+        else:
+            specs = [
+                (t("build_retry"), ("build_retry",), True, False),
+                (t("close"), ("modal_close",), False, False),
+            ]
         bx = ix + iw
         for label, action, primary, danger in reversed(specs):
             bw = ui.display_width(f"[ {label} ]")
@@ -6506,6 +6664,22 @@ class RenderMixin:
         theme = self.theme
         t = self.tr
         snapshot = modal.get("snapshot") or {}
+        if modal.get("benchmark_live") and hasattr(self, "benchmark_snapshot"):
+            try:
+                latest = self.benchmark_snapshot()
+            except Exception:  # noqa: BLE001 - keep modal rendering alive
+                latest = None
+            if latest and not latest.get("running"):
+                snapshot = latest
+                modal["snapshot"] = latest
+        button_keys = modal.get("button_i18n")
+        if button_keys:
+            modal_buttons = list(modal.get("buttons") or [])
+            for idx, key in enumerate(button_keys):
+                if idx < len(modal_buttons):
+                    _, callback = modal_buttons[idx]
+                    modal_buttons[idx] = (t(str(key)), callback)
+            modal["buttons"] = modal_buttons
         rows = list(snapshot.get("rows") or [])
         long_rows = list(snapshot.get("long") or [])
         selected_long_rows = [row for row in long_rows if row.get("selected")]
