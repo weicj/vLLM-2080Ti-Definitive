@@ -4,6 +4,20 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 
 ## Unreleased
 
+- **SM75 generic W8A8 per-warp kernel:** a 4 × 2 warp-tiled CTA path for
+  `group_size=0` W8 (`m >= 256`) with per-tile/tail guards raises the forced
+  generic path above shipped generic (4K/128 prefill +10–14%, 32K/512 prefill
+  +8–12%) and slightly above Humming default (+7–8% prefill, about −2% decode)
+  while producing bit-identical token IDs and logprobs to shipped generic and
+  passing the strict quality gate. `VLLM_SM75_WINT8_LINEAR=auto` keeps W8 on
+  Humming; use `force` or `--quantization sm75_wint8` to opt in.
+- **Muse SM75 W4A8 decode kernel:** lower decode latency for M 1–64
+  (non-volatile MMA and per-range MSTEPS 1/2/8; M 17–32 keeps the shipped
+  MSTEPS 4 path and M ≥ 65 is unchanged) and guard the token-scale tail load
+  for exact-size/large-M workspaces. Bit-identical outputs, logprobs, and
+  deterministic repeats against the shipped library; 2×T10 E2E throughput is
+  within ±1% while kernel-only M 16/64 latency drops 15–30%.
+  [Benchmarks](docs/muse-glimmer-benchmarks.md).
 - **Muse-Glimmer 1.5 30B:** extend the INT4 FP8-KV profile from 2 × 262K to
   2 × 400K (908,714 startup KV tokens) and rename it to
   `dflash2-fp8kv-2x400K-text-image.env`. Saved launcher state and

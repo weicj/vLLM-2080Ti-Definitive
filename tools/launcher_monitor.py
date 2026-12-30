@@ -297,6 +297,7 @@ class MetricsData:
             key in self.counters or key in self.gauges
             for key in (
                 "vllm:prompt_tokens",
+                "vllm:prefill_computed_tokens",
                 "vllm:generation_tokens",
                 "vllm:request_success",
                 "vllm:num_requests_running",
@@ -1134,7 +1135,12 @@ class RouteState:
 
         if not rates:
             return
-        prefill = rates.get("vllm:prompt_tokens")
+        # Prefer the per-step computed-token counter so live prefill speed is
+        # visible while a long prompt is still prefilling. prompt_tokens only
+        # advances when the request emits its first token.
+        prefill = rates.get("vllm:prefill_computed_tokens")
+        if prefill is None:
+            prefill = rates.get("vllm:prompt_tokens")
         decode = rates.get("vllm:generation_tokens")
         req_rate = rates.get("vllm:request_success")
         prefill_value = max(0.0, prefill or 0.0) if prefill is not None else 0.0
@@ -2699,11 +2705,11 @@ def status_panel_content(
         lines.append([])
         if route.stats_disabled:
             lines.append(txt("This service uses --disable-log-stats.", INK))
-            lines.append(txt("Relaunch with DISABLE_LOG_STATS=0", MUTED))
+            lines.append(txt("Relaunch with LIVE_METRICS=1", MUTED))
             lines.append(txt("to stream live throughput and recent speeds.", MUTED))
         else:
             lines.append(txt("/metrics is reachable but exposes no vLLM counters.", INK))
-            lines.append(txt("Enable DISABLE_LOG_STATS=0 and restart", MUTED))
+            lines.append(txt("Enable LIVE_METRICS=1 and restart", MUTED))
             lines.append(txt("the service to see live throughput.", MUTED))
         lines.append([])
         lines.append(cat(("PID ", Style(FAINT)), (str(route.pid), Style(INK_SOFT))))
@@ -3155,7 +3161,7 @@ def render_engine_panel(
             lines.append(txt("metrics endpoint unavailable; streaming log stats", WARN))
     elif route.status == "stats-off":
         lines.append(txt(clip_text("Stats logging is disabled for this service.", inner_width, glyphs.ellipsis), WARN))
-        lines.append(txt(clip_text("Start with DISABLE_LOG_STATS=0 to enable metrics.", inner_width, glyphs.ellipsis), MUTED))
+        lines.append(txt(clip_text("Start with LIVE_METRICS=1 to enable metrics.", inner_width, glyphs.ellipsis), MUTED))
         if route.api_root:
             lines.append(cat(("API  ", Style(FAINT)), (clip_text(route.api_root, max(8, inner_width - 6), glyphs.ellipsis), Style(INK_SOFT))))
         if route.log_file:
@@ -3513,8 +3519,8 @@ def render_help(width: int, height: int, glyphs: Glyphs) -> list[Line]:
         [],
         txt("NOTES", MUTED, bold=True),
         cat(("  ", Style()), ("Read-only: never starts, stops or restarts a service.", Style(INK_SOFT))),
-        cat(("  ", Style()), ("Start services with ", Style(INK_SOFT)), ("DISABLE_LOG_STATS=0", Style(ACCENT_TEXT, bold=True)), (" to expose /metrics.", Style(INK_SOFT))),
-        cat(("  ", Style()), ("Launcher's fast/normal/aggressive modes default to DISABLE_LOG_STATS=1.", Style(MUTED))),
+        cat(("  ", Style()), ("Launcher enables ", Style(INK_SOFT)), ("LIVE_METRICS=1", Style(ACCENT_TEXT, bold=True)), (" by default to expose /metrics.", Style(INK_SOFT))),
+        cat(("  ", Style()), ("Set LIVE_METRICS=0 or --no-live-metrics to pass --disable-log-stats.", Style(MUTED))),
     ]
     content = [clip_line(row, inner_width) for row in rows[:inner_height]]
     return panel(width, height, "HELP", content, glyphs)

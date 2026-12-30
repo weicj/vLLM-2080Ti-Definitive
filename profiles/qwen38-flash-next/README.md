@@ -82,7 +82,7 @@ Experimental TP8 × PP1 profile with DCP=2, PCIe P2P, Marlin W4A16 experts, FP8 
 ### NVFP4 profile
 
 - Select this preset from **Experimental profiles**. The table uses compact KV allocation with the global Prefix Cache setting disabled. With Prefix Cache enabled on v0.3.7-post3, the same 3,200 MiB per GPU reported 642,352 KV tokens, or an estimated 2.68 requests at 240,000 tokens each; FULL decode CUDA Graphs started successfully, and a second request with the same system prompt hit 15,360 of 15,630 input tokens.
-- Measured on a Docker image built from v0.3.5-post2 (vLLM v0.34.0, CUDA 13.0) with SM75 GDN and paged QSA optimizations. To reproduce, export these values before starting Launcher in fast mode and pass them through to Docker:
+- Measured on a Docker image built from v0.3.5-post2 (vLLM v0.34.0, CUDA 13.0) with SM75 GDN and paged QSA optimizations. On that runtime, reproduce by exporting these values before starting Launcher in fast mode and passing them through to Docker:
 
 ```bash
 export VLLM_QWEN4_SM75_TUNING=1
@@ -91,4 +91,5 @@ export VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1
 export VLLM_SM75_QSA_ATTN_CUDA=1
 ```
 
+- Current launcher default and architecture limit: for the `qwen4` (`Qwen4ExpForConditionalGeneration` / `qwen4_exp`) family, the launcher now injects `VLLM_SM75_QSA_ATTN_CUDA=1` and `VLLM_SM75_QSA_INDEXER_CUBLAS=1` by default even though `QWEN4_SM75_TUNING` is never set for this family; explicit `=0` for either flag (`--set` or exported env) restores the Triton fallback. For Qwen3.8-Flash-Next the QSA attention WMMA kernel is effective; the indexer cuBLAS flag is currently a no-op because the runtime `tune_sm75` gate only accepts `Qwen4MoeForConditionalGeneration`. Extending indexer cuBLAS to `Qwen4Exp` requires a separate runtime/vLLM source change and new measurements. No new Qwen3.8-Flash-Next runtime A/B was run for this default-injection change.
 - The GPU KV pool reports 720,000 tokens at startup with CPU and SSD KV offload disabled. Throughput runs used the launcher's repeated `1 2 3 4` sequence and verified all output token IDs. Throughput is in tok/s. For three simultaneous requests, prefill ends at the last first token and decode uses the shared decode window. At each concurrency, 4K/128 reports the median of three runs and 32K/512 reports one run.

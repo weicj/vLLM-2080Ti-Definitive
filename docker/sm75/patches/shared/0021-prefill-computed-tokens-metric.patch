@@ -1,0 +1,139 @@
+--- a/vllm/v1/core/sched/output.py
++++ b/vllm/v1/core/sched/output.py
+@@ -306,6 +306,10 @@ class SchedulerOutput:
+     # drafter can skip proposing them.
+     skip_drafts: bool = False
+ 
++    # Prompt tokens scheduled for prefill compute in this scheduling step
++    # (excludes cached prompt tokens and decode/speculative tokens).
++    num_prefill_computed_tokens: int = 0
++
+     @classmethod
+     def make_empty(cls) -> "SchedulerOutput":
+         return cls(
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -1741,6 +1741,9 @@ class Scheduler(SchedulerInterface):
+         # Check if the scheduling constraints are satisfied.
+         total_num_scheduled_tokens = sum(num_scheduled_tokens.values())
+         assert total_num_scheduled_tokens <= self.max_num_scheduled_tokens
++        num_prefill_computed_tokens = self._count_scheduled_prefill_tokens(
++            num_scheduled_tokens
++        )
+         # Count this step before stamping the cadence below, so that
+         # last_prefill_step includes the step that carried the prefill.
+         if total_num_scheduled_tokens > 0:
+@@ -1844,6 +1847,7 @@ class Scheduler(SchedulerInterface):
+             scheduled_cached_reqs=cached_reqs_data,
+             num_scheduled_tokens=num_scheduled_tokens,
+             total_num_scheduled_tokens=total_num_scheduled_tokens,
++            num_prefill_computed_tokens=num_prefill_computed_tokens,
+             scheduled_spec_decode_tokens=scheduled_spec_decode_tokens,
+             scheduled_encoder_inputs=scheduled_encoder_inputs,
+             scheduled_encoder_input_stats=scheduled_encoder_input_stats,
+@@ -1959,6 +1963,33 @@ class Scheduler(SchedulerInterface):
+         self.waiting.prepend_request(request)
+         self.reset_preempted_req_ids.add(request.request_id)
+ 
++    def _count_scheduled_prefill_tokens(
++        self, num_scheduled_tokens: dict[str, int]
++    ) -> int:
++        """Count prompt tokens scheduled for compute in this step.
++
++        Cached prompt tokens and already-computed tokens are excluded. Prompt
++        tokens recomputed after preemption are counted again when rescheduled.
++        """
++        num_prefill_computed_tokens = 0
++        for req_id, scheduled_tokens in num_scheduled_tokens.items():
++            request = self.requests.get(req_id)
++            if request is None or scheduled_tokens <= 0:
++                continue
++            prompt_tokens = max(0, int(request.num_prompt_tokens))
++            start = max(
++                0, min(prompt_tokens, int(request.num_computed_tokens))
++            )
++            end = max(
++                start,
++                min(
++                    prompt_tokens,
++                    int(request.num_computed_tokens) + scheduled_tokens,
++                ),
++            )
++            num_prefill_computed_tokens += end - start
++        return num_prefill_computed_tokens
++
+     def _update_after_schedule(self, scheduler_output: SchedulerOutput) -> None:
+         # Advance the number of computed tokens for the request AFTER
+         # the request is scheduled.
+@@ -2823,6 +2854,7 @@ class Scheduler(SchedulerInterface):
+                 cudagraph_stats,
+                 perf_stats,
+                 ec_connector_stats=ec_connector_stats,
++                num_prefill_computed_tokens=scheduler_output.num_prefill_computed_tokens,
+             )
+         ) is not None:
+             # Return stats to only one of the front-ends.
+@@ -3490,6 +3522,7 @@ class Scheduler(SchedulerInterface):
+         cudagraph_stats: CUDAGraphStat | None = None,
+         perf_stats: PerfStats | None = None,
+         ec_connector_stats: ECConnectorStats | None = None,
++        num_prefill_computed_tokens: int = 0,
+     ) -> SchedulerStats | None:
+         if not self.log_stats:
+             return None
+@@ -3519,6 +3552,7 @@ class Scheduler(SchedulerInterface):
+             num_skipped_waiting_reqs=num_deferred,
+             num_kv_fetch_reqs_by_stage=self._kv_fetch_counts.copy(),
+             kv_cache_usage=self.kv_cache_manager.usage,
++            num_prefill_computed_tokens=int(num_prefill_computed_tokens),
+             prefix_cache_stats=prefix_cache_stats,
+             connector_prefix_cache_stats=connector_prefix_cache_stats,
+             kv_cache_eviction_events=eviction_events,
+--- a/vllm/v1/metrics/loggers.py
++++ b/vllm/v1/metrics/loggers.py
+@@ -753,6 +753,22 @@ class PrometheusStatLogger(AggregateStatLoggerBase):
+             counter_prompt_tokens, per_engine_labelvalues
+         )
+ 
++        # Live prefill progress: prompt tokens scheduled for compute per
++        # scheduler step, so monitors can show prefill speed before the first
++        # output token. Cached prompt tokens and decode tokens are excluded;
++        # preempted/recomputed prompt tokens are counted again.
++        counter_prefill_computed_tokens = self._counter_cls(
++            name="vllm:prefill_computed_tokens",
++            documentation=(
++                "Prompt tokens scheduled for prefill compute per engine step; "
++                "excludes cached prompt and decode tokens, counts recomputation."
++            ),
++            labelnames=labelnames,
++        )
++        self.counter_prefill_computed_tokens = create_metric_per_engine(
++            counter_prefill_computed_tokens, per_engine_labelvalues
++        )
++
+         # Labeled prompt token counters by source
+         counter_prompt_tokens_by_source = self._counter_cls(
+             name="vllm:prompt_tokens_by_source",
+@@ -1163,6 +1179,10 @@ class PrometheusStatLogger(AggregateStatLoggerBase):
+                     scheduler_stats.num_kv_fetch_reqs_by_stage.get(stage, 0)
+                 )
+             self.gauge_kv_cache_usage[engine_idx].set(scheduler_stats.kv_cache_usage)
++            if scheduler_stats.num_prefill_computed_tokens:
++                self.counter_prefill_computed_tokens[engine_idx].inc(
++                    scheduler_stats.num_prefill_computed_tokens
++                )
+ 
+             self.counter_prefix_cache_queries[engine_idx].inc(
+                 scheduler_stats.prefix_cache_stats.queries
+--- a/vllm/v1/metrics/stats.py
++++ b/vllm/v1/metrics/stats.py
+@@ -237,6 +237,9 @@ class SchedulerStats:
+ 
+     kv_cache_usage: float = 0.0
+     iteration_details: SchedulerIterationDetails | None = None
++    # Prompt tokens scheduled for prefill compute in this engine step (excludes
++    # cached prompt tokens and decode/speculative tokens).
++    num_prefill_computed_tokens: int = 0
+ 
+     prefix_cache_stats: PrefixCacheStats = field(default_factory=PrefixCacheStats)
+     connector_prefix_cache_stats: PrefixCacheStats | None = None

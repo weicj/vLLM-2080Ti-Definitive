@@ -269,8 +269,15 @@ docker_server_options() {
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
     fi
   fi
-  if [[ "${QWEN4_SM75_TUNING:-0}" == 1 && "$TP_SIZE" == 2 ]] ||
-     { [[ "${QUANTIZATION:-}" == fp8 ]] && is_qwen4_t10_dcp2_static_kv_profile; }; then
+  if [[ "${MODEL_FAMILY:-}" == qwen4 ]] ||
+     { [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] && [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]]; }; then
+    # QSA models share the native QSA prefill paths. Qwen4Exp routes
+    # (MODEL_FAMILY=qwen4, including Qwen3.8-Flash-Next) never set
+    # QWEN4_SM75_TUNING, so gate them on the model family; the runtime guards
+    # the kernels by SM75, FP16 dtype and head/shape constraints. Qwen4Moe
+    # keeps its tuned-route gate. Inject both flags for a uniform QSA route
+    # policy; the indexer cuBLAS gate currently accepts Qwen4Moe only. Keep
+    # explicit user overrides, including =0 to fall back to the Triton paths.
     if [[ ! -v VLLM_SM75_QSA_INDEXER_CUBLAS ]]; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_CUBLAS=1)
     fi
