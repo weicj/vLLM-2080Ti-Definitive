@@ -379,7 +379,11 @@ RUN --mount=type=bind,source=docker/sm75/patches/kv_cache/swa-next-turn-retentio
         "$site/vllm/v1/core/single_type_kv_cache_manager.py"; \
     python3 -c 'import vllm.envs as envs; assert envs.VLLM_SWA_NEXT_TURN_RETENTION is False; from vllm.v1.core.block_pool import BlockPool; assert hasattr(BlockPool, "refresh_cached_blocks")'
 
-# DFlash exact seq_lens prefetch for FlashInfer metadata (opt-in).
+# DFlash exact seq_lens prefetch for FlashInfer metadata (opt-in), plus the
+# FP32 rejection-sampling residual fix backported from vllm-project/vllm#65176
+# (head commit 4826cce2b7cca9937c9b4f89adf925b6545d2036). The kernel patch is
+# applied verbatim from that PR; only the standalone regression test is adapted
+# to this repository's tests/standalone_tests layout.
 # VLLM_DFLASH_PREP_SEQ_LENS=0|1|2 defaults to 0 (off); mode 2 verifies the
 # prefetched values against the original synchronous read.
 # Adapted from lepoulet1/VLLM-SM75-lepoulet 7851c990bcb4c087ba85b056b4084b5dc32e12e7
@@ -389,8 +393,11 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /dflash-patches/0001-dflash-prep-seq-lens.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /dflash-patches/0002-rejection-sampling-residual-fp32.patch; \
     python3 -m compileall -q \
         "$site/vllm/envs.py" \
         "$site/vllm/v1/attention/backends/flashinfer.py" \
-        "$site/vllm/v1/worker/gpu/model_runner.py"; \
-    python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0'
+        "$site/vllm/v1/worker/gpu/model_runner.py" \
+        "$site/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py"; \
+    python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; from vllm.v1.worker.gpu.spec_decode import rejection_sampler_utils as rsu; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0; assert hasattr(rsu, "_compute_max_and_sumexp_excluding_max")'
