@@ -698,7 +698,10 @@ if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
       profile_error "$legacy" "legacy nvfp4kv alias target does not use KV_CACHE_DTYPE=nvfp4"
     fi
   done
-  mapfile -t actual_profiles < <(find "$PROFILE_DIR" -type f -name '*.env' ! -path "$PROFILE_DIR/local/*" -printf '%P\n' | sort)
+  mapfile -t actual_profiles < <(
+    find "$PROFILE_DIR" -type f -name '*.env' \
+      ! -path "$PROFILE_DIR/local/*" ! -path "*/user/*" -printf '%P\n' | sort
+  )
   if (( ${#actual_profiles[@]} != ${#expected_profiles[@]} )); then
     profile_error "<profile-matrix>" "expected exactly ${#expected_profiles[@]} official profiles, found ${#actual_profiles[@]}"
   else

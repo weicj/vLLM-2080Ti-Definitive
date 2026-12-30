@@ -159,4 +159,10 @@ sed -i 's/^KV_CACHE_DTYPE=.*/KV_CACHE_DTYPE=fp8/' \
   "$case_dir/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"
 expect_invalid "$case_dir" 'Qwen4 quality profiles require KV_CACHE_DTYPE=float16'
 
+case_dir="$TEST_ROOT/user-profile-ok"
+profile=$(write_valid_profile "$case_dir")
+mkdir -p "$case_dir/qwen38-27b/user"
+cp "$profile" "$case_dir/qwen38-27b/user/nomtp-fp16kv-1x131K-text-only.env"
+expect_valid "$case_dir"
+
 echo "profile_validator_ok"
