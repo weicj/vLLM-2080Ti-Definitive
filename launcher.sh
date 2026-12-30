@@ -580,6 +580,26 @@ normalize_bool() {
   esac
 }
 
+normalize_cudagraph_memory_profile_value() {
+  case "${1,,}" in
+    1|yes|y|true|on) printf '1\n' ;;
+    0|no|n|false|off) printf '0\n' ;;
+    *)
+      echo "ERROR: VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS must be 0 or 1 (or true/false)." >&2
+      return 1
+      ;;
+  esac
+}
+
+current_cudagraph_memory_profile_label() {
+  case "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" in
+    "") printf 'on (vLLM default)\n' ;;
+    1) printf 'on\n' ;;
+    0) printf 'off\n' ;;
+    *) printf 'invalid (%s)\n' "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" ;;
+  esac
+}
+
 read_profile_value() {
   local file=$1
   local key=$2
@@ -1313,6 +1333,7 @@ ROUTE_PROFILE_KEYS=(
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   DECODE_CONTEXT_PARALLEL_SIZE
   NCCL_P2P_LEVEL
   ENABLE_YARN
@@ -1358,6 +1379,7 @@ PROFILE_RESET_KEYS=(
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   DECODE_CONTEXT_PARALLEL_SIZE
   NCCL_P2P_LEVEL
   ENABLE_YARN
@@ -1434,6 +1456,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
   VLLM_ENFORCE_STRICT_TOOL_CALLING
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   MAMBA_CACHE_MODE
   ENFORCE_EAGER
   ACTIVATION_STEERING
@@ -1461,6 +1484,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
   VLLM_ENFORCE_STRICT_TOOL_CALLING
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   ENFORCE_EAGER
   ACTIVATION_STEERING
   NO_ASYNC_SCHEDULING
@@ -2140,7 +2164,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -2883,6 +2907,7 @@ save_manager_state() {
     printf 'TOOL_CALL_PARSER=%q\n' "${TOOL_CALL_PARSER:-}"
     printf 'TOOL_PARSER_PLUGIN=%q\n' "${TOOL_PARSER_PLUGIN:-}"
     printf 'VLLM_ENFORCE_STRICT_TOOL_CALLING=%q\n' "${VLLM_ENFORCE_STRICT_TOOL_CALLING:-}"
+    printf 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=%q\n' "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}"
     # Mode-derived values (ENFORCE_EAGER / DISABLE_LOG_STATS) are not saved:
     # they are recomputed by apply_mode from MODE on every run.
     printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-}"
@@ -3883,6 +3908,7 @@ profile_summary() {
     INKLING_PREFIX_TILE
     NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
+    VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
     DECODE_CONTEXT_PARALLEL_SIZE
     NCCL_P2P_LEVEL
     MAX_MODEL_LEN
@@ -5056,6 +5082,9 @@ save_current_profile_menu() {
   fi
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
   write_profile_entry "$target_file.tmp" VLLM_KV_CACHE_LAYOUT "${VLLM_KV_CACHE_LAYOUT:-}"
+  if [[ -n "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" ]]; then
+    write_profile_entry "$target_file.tmp" VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS"
+  fi
   write_profile_entry "$target_file.tmp" DECODE_CONTEXT_PARALLEL_SIZE "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
   write_profile_entry "$target_file.tmp" NCCL_P2P_LEVEL "${NCCL_P2P_LEVEL:-}"
   write_profile_entry "$target_file.tmp" MAX_MODEL_LEN "${MAX_MODEL_LEN:-}"
@@ -5403,6 +5432,7 @@ edit_advanced_parameters() {
   fi
   LANGUAGE_MODEL_ONLY=$(prompt_toggle01 "Language-model only" "${LANGUAGE_MODEL_ONLY:-1}") || return 0
   SKIP_MM_PROFILING=$(prompt_toggle01 "Skip multimodal profiling" "${SKIP_MM_PROFILING:-1}") || return 0
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=$(prompt_toggle01 "Estimate CUDA graph memory before KV allocation" "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-1}") || return 0
   ENFORCE_EAGER=$(prompt_toggle01 "Enforce eager" "${ENFORCE_EAGER:-0}") || return 0
   NO_ASYNC_SCHEDULING=$(prompt_toggle01 "No async scheduling" "${NO_ASYNC_SCHEDULING:-0}") || return 0
   DISABLE_HYBRID_KV_CACHE_MANAGER=$(prompt_toggle01 "Disable hybrid KV cache manager" "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}") || return 0
@@ -8320,6 +8350,9 @@ server_command_summary() {
   if [[ -n "${NCCL_P2P_LEVEL:-}" ]]; then
     printf '%q ' --env "NCCL_P2P_LEVEL=$NCCL_P2P_LEVEL"
   fi
+  if [[ -n "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" ]]; then
+    printf '%q ' --env "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS"
+  fi
   if [[ "$(current_prefix_cache_next_turn_label)" == on ]]; then
     printf '%q ' --env VLLM_SWA_NEXT_TURN_RETENTION=1
   fi
@@ -9565,6 +9598,10 @@ prepare_runtime_defaults() {
     echo "ERROR: Model directory does not exist: $MODEL_DIR" >&2
     return 1
   fi
+  if [[ -n "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" ]]; then
+    VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=$(normalize_cudagraph_memory_profile_value "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS") || return 1
+    export VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+  fi
   local detected_model_family
   detected_model_family=$(guess_model_family "$MODEL_DIR")
   if [[ -z "${MODEL_FAMILY:-}" ]] || {
@@ -9995,6 +10032,7 @@ Launch summary:
   Prefill interval:     ${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL} scheduler steps
   No async scheduling:  ${NO_ASYNC_SCHEDULING:-0}
   CUDA graph captures:  $(current_cudagraph_capture_label)
+  CUDA graph memory estimate: $(current_cudagraph_memory_profile_label)
   Spec decode:          $(current_speculative_label)
   Spec metrics:         ${PER_REQUEST_SPEC_DECODE_METRICS:-none}
   DFlash draft fetch:   $(current_dflash_download_route_label)

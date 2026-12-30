@@ -145,6 +145,19 @@ tested on 4xT10.
 
 TP2 × PP2 profiles use MTP n=3 or incremental DFlash2 n=7 with fast-mode SM75 tuned kernels; TP4 profiles use DCP2 and DFlash2 n=7 with FP8 KV.
 
+### Startup memory profiling
+
+`VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS` defaults to `1` (enabled) in vLLM: startup runs a one-off CUDA graph memory estimate and reserves that estimate before allocating the KV cache. A route can disable it explicitly in its profile or on the command line:
+
+```bash
+./launcher.sh --profile qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-3x200K-text-image.env \
+  --vllm-memory-profiler-estimate-cudagraphs 0
+```
+
+or add `VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0` to a profile. Disabling the estimate can return conservative graph headroom to the KV pool, but graph memory is then not pre-reserved; validate graph capture, health, and OOM headroom on the exact hardware before relying on it (see [issue #372](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/372)). Shipped profiles keep the vLLM default.
+
+The separate `--skip-mm-profiling` flag is controlled by `SKIP_MM_PROFILING`: text-only profiles default to skipping multimodal profiling; text+image profiles default to profiling it unless the profile overrides it.
+
 ### 4x22G
 
 tested on 4x2080Ti 22 GiB.
