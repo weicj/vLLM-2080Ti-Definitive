@@ -131,7 +131,12 @@ RUN --mount=type=bind,source=docker/sm75/runtime/deepseek-v41,target=/deepseek-v
         "$site/vllm_gguf_plugin/quantization/sm75_gate_up.py"
 
 # Qwen4 checkpoint registration from vllm/vllm-openai:qwen4 (f247de72).
+# qsa.py patch order: nvfp4-kv, then fp16-kv (if present), then
+# kv-scale-calibration, then compact-prefix-cache. kv-scale-calibration only
+# touches the FP8 scale/decode paths; if fp16-kv is present, it applies before
+# kv-scale-calibration (its dtype-guard hunks do not touch the FP8 scale code).
 RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
+    --mount=type=bind,source=docker/sm75/runtime/qwen4/nvidia,target=/qwen4-runtime/nvidia \
     --mount=type=bind,source=docker/sm75/runtime/qwen4,target=/qwen4-runtime \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
@@ -150,12 +155,14 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75-cublas-paged-wmma.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/nvfp4-kv.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/fp16-kv.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/kv-scale-calibration.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/compact-prefix-cache.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/moe-topk.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dflash2-pp2.patch; \
     install -m 0644 /qwen4-runtime/moe_topk.py "$site/vllm/models/qwen4_exp/nvidia/"; \
     install -m 0644 /qwen4-runtime/qsa_sm75_prefill.py /qwen4-runtime/qsa_sm75_wmma.py \
-        /qwen4-runtime/qsa_direct_dcp_fp32.py "$site/vllm/models/qwen4_exp/nvidia/"; \
+        /qwen4-runtime/qsa_direct_dcp_fp32.py /qwen4-runtime/nvidia/qsa_kv_scale.py \
+        "$site/vllm/models/qwen4_exp/nvidia/"; \
     install -m 0644 /qwen4-runtime/qsa_sm75_paged.py /qwen4-runtime/qsa_nvfp4.py \
         "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
     if ! cmp -s "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py" \
@@ -166,6 +173,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-runtime/qsa_indexer_det_topk.py \
         "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-runtime/build-sm75.py "$site"; \
+    python3 -c 'import vllm.models.qwen4_exp.nvidia.qsa_kv_scale as k; assert k.SCALE_FILE_SCHEMA == "qwen4_fp8_kv_scales_v1"; print("qsa_kv_scale import OK", k.SCALE_FILE_SCHEMA)'; \
     test -f "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_det_topk.so"; \
     python3 -c 'import vllm.models.qwen4_exp.nvidia.ops.qsa_indexer as m; assert "_qsa_det_topk" not in m.__dict__; op = m._get_qsa_det_topk(); assert callable(op.canonicalize_topk); assert op.API_VERSION == 2; assert op.API_CONTRACT == "qsa_det_topk.v2"; assert op.FAILURE_SENTINEL == -1; assert op.SUPPORTS_FAILURE_SENTINEL is True; print("qsa_indexer import + qsa_det_topk ABI smoke OK:", op.API_VERSION, op.API_CONTRACT)'; \
     python3 -m compileall -q "$site/vllm/models/qwen4_exp/common" \
