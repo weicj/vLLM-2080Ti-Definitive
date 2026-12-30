@@ -183,6 +183,7 @@ class ConsoleApp(RenderMixin):
         self.log_dir = active_record.log_dir
         self.state_file = active_record.state_file
         self.config = self.instances.config_for(active_record)
+        self.preset_store = data.PresetStore(ui_state_path=ui_state_path)
         self.controller = MonitorController(self.log_dir, self.state_file, interval=0.5)
         self._controller_started = False
         stored_jit = overrides.get("JIT_CACHE_DIR", "").strip()
@@ -3189,6 +3190,149 @@ class ConsoleApp(RenderMixin):
             danger=True,
         )
 
+    # -- instance preset actions ---------------------------------------------
+
+    def open_save_preset_modal(self) -> None:
+        model = self.config.get("MODEL_DIR", "")
+        base = self.config.get("SERVED_NAME", "") or (Path(model).name if model else "")
+        port = self.config.get("PORT", "") or "8000"
+        default = f"{base}-{port}" if base else "instance-preset"
+
+        def confirm(name: str) -> None:
+            name = name.strip()
+            if not name:
+                return
+            existing = next(
+                (info for info in self.preset_store.list() if info.name.casefold() == name.casefold()),
+                None,
+            )
+            if existing is not None:
+                self.open_confirm_modal(
+                    self.tr("presets_overwrite_title"),
+                    self.tr("presets_overwrite_body", name=name),
+                    lambda: self._do_save_preset(name),
+                )
+            else:
+                self._do_save_preset(name)
+
+        self.open_input_modal(
+            self.tr("presets_save_title"),
+            self.tr("presets_name_label"),
+            default,
+            confirm,
+        )
+
+    def _do_save_preset(self, name: str) -> None:
+        try:
+            info = self.config.save_instance_preset(self.preset_store, name)
+        except data.PresetError as exc:
+            self.toast(str(exc), "danger")
+            return
+        self.toast(self.tr("presets_saved", name=info.name), "ok", ttl=4.5)
+
+    def open_load_preset_modal(self) -> None:
+        infos = self.preset_store.list()
+        if not infos:
+            self.open_message_modal(
+                self.tr("presets_load_title"),
+                [self.tr("presets_empty", path=str(self.preset_store.root))],
+                [
+                    (self.tr("presets_import"), self.open_import_preset_modal),
+                    (self.tr("close"), None),
+                ],
+            )
+            return
+        items: list[tuple[Any, str, str]] = []
+        for info in infos:
+            model = Path(info.model_dir).name if info.model_dir else "-"
+            endpoint = f":{info.port}" if info.port else "-"
+            if info.service_scope:
+                endpoint += f" ({info.service_scope})"
+            profile = info.profile or "manual"
+            items.append((info.id, info.name, f"{model} · {endpoint} · {profile}"))
+        self.open_choice_modal(
+            self.tr("presets_load_title"),
+            items,
+            self.apply_instance_preset,
+            subtitle=self.tr("presets_load_subtitle"),
+        )
+
+    def open_import_preset_modal(self) -> None:
+        def validator(value: str) -> tuple[bool, Any]:
+            text = value.strip()
+            if not text:
+                return False, self.tr("presets_import_hint")
+            path = Path(text).expanduser()
+            if not path.is_file():
+                return False, self.tr("presets_import_missing", path=path)
+            return True, str(path)
+
+        self.open_input_modal(
+            self.tr("presets_import_title"),
+            self.tr("presets_import_label"),
+            "",
+            self._do_import_preset,
+            validator=validator,
+            placeholder=self.tr("presets_import_hint"),
+        )
+
+    def _do_import_preset(self, path: str) -> None:
+        try:
+            info, _existed = self.preset_store.import_file(path, overwrite=True)
+        except data.PresetError as exc:
+            self.toast(str(exc), "danger")
+            return
+        self.toast(self.tr("presets_imported", name=info.name), "ok", ttl=4.5)
+        self.apply_instance_preset(info.id)
+
+    def apply_instance_preset(self, name_or_path: str) -> None:
+        try:
+            payload = self.preset_store.load(name_or_path)
+        except data.PresetError as exc:
+            self.toast(str(exc), "danger")
+            return
+        display_name = str(payload.get("name") or name_or_path)
+        record = self.instances.active()
+        running = self.instances.is_running(record) or (
+            bool(self.launch_info.get("running"))
+            and getattr(self, "_launch_instance_id", "") == record.id
+        )
+        if running:
+            self.open_confirm_modal(
+                self.tr("presets_running_confirm_title"),
+                self.tr(
+                    "presets_running_confirm_body",
+                    name=self.instance_display_name(record),
+                    preset=display_name,
+                ),
+                lambda: self._do_apply_instance_preset(name_or_path),
+            )
+            return
+        self._do_apply_instance_preset(name_or_path)
+
+    def _do_apply_instance_preset(self, name_or_path: str) -> None:
+        try:
+            info = self.config.load_instance_preset(self.preset_store, name_or_path)
+        except data.PresetError as exc:
+            self.toast(str(exc), "danger")
+            return
+        self._apply_config_gpu_selection()
+        self.profile_selected_path = None
+        self._sync_profile_selection()
+        self.ensure_chat_slots()
+        self._instance_cache_at = 0.0
+        self.controller.request_refresh()
+        self.refresh_views_snapshot()
+        record = self.instances.active()
+        if self.instances.is_running(record):
+            self.toast(
+                self.tr("presets_loaded", name=info.name) + " — " + self.tr("presets_load_restart"),
+                "ok",
+                ttl=5.0,
+            )
+        else:
+            self.toast(self.tr("presets_loaded", name=info.name), "ok", ttl=4.5)
+
     # -- JIT cache actions ----------------------------------------------------
 
     def cache_entries(self) -> list[data.JitCacheEntry]:
@@ -6098,6 +6242,15 @@ class ConsoleApp(RenderMixin):
         if name == "instance_delete":
             self.open_delete_instance_confirm()
             return
+        if name == "preset_save":
+            self.open_save_preset_modal()
+            return
+        if name == "preset_load":
+            self.open_load_preset_modal()
+            return
+        if name == "preset_import":
+            self.open_import_preset_modal()
+            return
         if name == "instance_start":
             self.start_launch()
             return
@@ -6337,7 +6490,7 @@ class ConsoleApp(RenderMixin):
         if manager is None:
             return None
         try:
-            return manager.snapshot()
+            return manager.snapshot(lang=self.lang)
         except Exception:  # noqa: BLE001 - keep UI alive
             return None
 
@@ -6609,7 +6762,7 @@ class ConsoleApp(RenderMixin):
         if not snap:
             self.toast(self.tr("benchmark_progress_idle"), "warn")
             return None
-        report = data.build_benchmark_report(snap)
+        report = data.build_benchmark_report(snap, lang=self.lang)
         target = path or (
             self.log_dir
             / f"benchmark-report-{time.strftime('%Y%m%d-%H%M%S', time.localtime())}.md"
@@ -6652,11 +6805,17 @@ class ConsoleApp(RenderMixin):
         ):
             self.toast(self.tr("benchmark_progress_idle"), "warn")
             return
-        def save_callback(snapshot_value: dict[str, Any] = snap) -> None:
-            self.save_benchmark_report(snapshot_value)
+        def save_callback() -> None:
+            current = self.benchmark_snapshot()
+            self.save_benchmark_report(current or snap)
         self.modal = {
             "kind": "benchmark_results",
             "snapshot": snap,
+            "benchmark_live": self.benchmark_manager is not None,
+            "button_i18n": [
+                "benchmark_report_save",
+                "benchmark_report_close",
+            ],
             "selected": 0,
             "buttons": [
                 (self.tr("benchmark_report_save"), save_callback),

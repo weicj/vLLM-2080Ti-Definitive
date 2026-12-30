@@ -11,7 +11,9 @@ The leaf directories in this tree hold the route `.env` files linked in the sect
 ```text
 profiles/muse15-30b/
 ├── int4_w4a8/
-│   └── 2x16G/
+│   ├── 2x16G/
+│   │   └── tp2/
+│   └── 2x22G/
 │       └── tp2/
 ├── nvfp4_w4a16/
 │   ├── 2x16G/
@@ -51,6 +53,16 @@ With prefix caching enabled and the opt-in SWA next-turn retention (global launc
 DFlash routes also accept the opt-in `VLLM_DFLASH_PREP_SEQ_LENS` flag (`0` off by default, `1` reuse exact prefetched `seq_lens`, `2` verify every reuse). On the 2 × T10 INT4 route, mode 1 matched baseline token IDs in all 12 parity cases and raised decode by 20.5% at 4K/128 and 25.1% at 32K/512 in a fixed-token A/B without a prefill regression; enable it with `--set VLLM_DFLASH_PREP_SEQ_LENS=1`. Method, cached-prompt behavior and the rejected 3D-attention variant are documented in [DFlash exact seq_lens prefetch](../../docs/muse-glimmer-benchmarks.md#dflash-prep-seq-lens).
 
 A separate 2 × T10 check of DFlash2 `n=15` against the shipped `n=7` on Launcher real tasks, GSM8K and HumanEval is documented in [Muse-Glimmer DFlash2 speculative width](../../docs/muse-glimmer-dflash2-width.md); `n=7` remains the shipped default.
+
+### 2x22G
+
+tested on 2x2080Ti 22 GiB (reported 3 × 1M profile).
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,105,272 | 3,599.73 / 258.30 | 3,121.66 / 261.99 | 516.57 |
+
+The 2 × 2080 Ti 22 GiB three-stream profile uses `MAX_BATCHED_TOKENS=2048` and `GPU_UTIL=0.92`; the reported startup KV pool is 3,105,272 tokens (3.11× 1,000,000), which passes the 3 × 1,000,000 admission check. The reference numbers were measured with prefix caching enabled and unique benchmark prefixes: 4K/128 and 32K/512 are single-stream prefill / decode tok/s, and the final column is 3-way 128/8096 aggregate decode tok/s (shared decode interval). Image smoke passed. The profile is included from that 2 × 2080 Ti 22 GiB report; full-context 3 × 1M stress was not part of the report.
 
 ## nvfp4_w4a16
 

@@ -126,7 +126,7 @@ profiles/
 | [Qwen3.8-27B](qwen38-27b/README.zh-CN.md) | INT4 W4A16、NVFP4 W4A16、FP8 W8A16 | 2x22G TP2；2x16G TP2；4x16G TP4 |
 | [Qwen3.6-35B-A3B](qwen36-35b/README.zh-CN.md) | FP8 W8A16 | 2x22G TP2 |
 | [Inkling 2 Mini](inkling-2-mini/README.zh-CN.md) | Inkling 2 官方权重 | 2x22G TP2；2x16G TP2；4x16G TP4 |
-| [Muse-Glimmer 1.5 30B](muse15-30b/README.zh-CN.md) | INT4 W4A8、NVFP4 W4A16、INT8 W8A8、FP8 W8A16 | 2x16G TP2；4x16G TP4 / TP2 × PP2 |
+| [Muse-Glimmer 1.5 30B](muse15-30b/README.zh-CN.md) | INT4 W4A8、NVFP4 W4A16、INT8 W8A8、FP8 W8A16 | 2x22G TP2；2x16G TP2；4x16G TP4 / TP2 × PP2 |
 | [NemoChonk Nano 95B](nemochonk-nano/README.zh-CN.md) | MXFP8 / MXFP4 | 4x16G PP4 |
 | [Qwen3.8 Flash Next](qwen38-flash-next/README.zh-CN.md) | GGUF IQ1_M Coder、GGUF UD-Q2_0、NVFP4 W4A16 | 8x16G TP8；4x16G TP4 |
 | [DeepSeek V4.1 Flash 1017 Coder](deepseek-v41-flash-1017/README.zh-CN.md) | GGUF IQ2_XXS | 8x16G TP8 |
