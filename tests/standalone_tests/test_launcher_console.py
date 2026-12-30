@@ -870,7 +870,7 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(config.get("MODEL_FAMILY"), "qwen35")
             self.assertEqual(config.profile, "2x2080Ti/qwen/route.env")
             config.values.update({"GPU_DEVICES": "0,1", "DP_SIZE": "2", "TP_SIZE": "1", "PP_SIZE": "1", "PORT": "8080"})
-            config.set("DISABLE_LOG_STATS", "0")
+            config.set("LIVE_METRICS", "1")
             config.set("MAX_NUM_SEQS", "2")
             config.save_state()
             saved_state = data.parse_shell_state(state_file.read_text())
@@ -892,7 +892,8 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertIn("2", args)
             self.assertIn("--set", args)
             self.assertIn("MAX_NUM_SEQS=2", args)
-            self.assertIn("DISABLE_LOG_STATS=0", args)
+            self.assertIn("LIVE_METRICS=1", args)
+            self.assertNotIn("DISABLE_LOG_STATS=0", args)
             config2.set("KV_DISK_CACHE_DIR", "/tmp/kv-cache")
             args_disk, _ = config2.build_launch_command()
             self.assertIn("KV_DISK_CACHE_DIR=/tmp/kv-cache", args_disk)
@@ -915,6 +916,105 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertFalse(config3.supports_dp())
             args3, _ = config3.build_launch_command()
             self.assertNotIn("--dp-size", args3)
+
+    def test_runtime_policy_axes_and_legacy_mode_presets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "launcher.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (root / "model").mkdir()
+            write_model(root / "model", model_type="qwen3_5", quant="fp8")
+            pdir = root / "profiles"
+            pdir.mkdir()
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "state"
+            # Legacy saved MODE=normal with no explicit axes loads as a preset
+            # and does not resurrect MODE.
+            state_file.write_text("MODE=normal\nPORT=8000\n", encoding="utf-8")
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(data.legacy_mode_preset_values("normal")["GRAPH_POLICY"], "default")
+            self.assertEqual(data.legacy_mode_preset_values("stable")["SAFETY_DIAGNOSTICS"], "1")
+            self.assertEqual(data.legacy_mode_preset_values("bogus"), {})
+            self.assertEqual(config.legacy_mode, "normal")
+            self.assertEqual(config.get("GRAPH_POLICY"), "default")
+            self.assertEqual(config.get("QWEN4_SM75_TUNING"), "0")
+            self.assertEqual(config.get("QWEN4_HC_SP"), "0")
+            self.assertEqual(config.get("SAFETY_DIAGNOSTICS"), "0")
+            self.assertEqual(config.get("LIVE_METRICS"), "1")
+            self.assertNotIn("MODE", config.values)
+            args, _ = config.build_launch_command()
+            self.assertNotIn("--mode", args)
+            self.assertIn("GRAPH_POLICY=default", args)
+            self.assertIn("LIVE_METRICS=1", args)
+            self.assertNotIn("DISABLE_LOG_STATS=0", args)
+            # Explicit axes win over the legacy preset.
+            state_file.write_text("MODE=normal\nGRAPH_POLICY=piecewise\n", encoding="utf-8")
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(config.get("QWEN4_SM75_TUNING"), "0")
+            # Explicit axes survive a save/reload round trip.
+            config.set("SAFETY_DIAGNOSTICS", "1")
+            config.set("LIVE_METRICS", "0")
+            config.set("QWEN4_SM75_TUNING", "1")
+            config.set("QWEN4_HC_SP", "1")
+            config.save_state()
+            saved = data.parse_shell_state(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved.get("SAFETY_DIAGNOSTICS"), "1")
+            self.assertEqual(saved.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(saved.get("LIVE_METRICS"), "0")
+            self.assertEqual(saved.get("QWEN4_SM75_TUNING"), "1")
+            self.assertEqual(saved.get("QWEN4_HC_SP"), "1")
+            self.assertNotIn("MODE", saved)
+            self.assertNotIn("DISABLE_LOG_STATS", saved)
+            reloaded = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(reloaded.get("SAFETY_DIAGNOSTICS"), "1")
+            self.assertEqual(reloaded.get("GRAPH_POLICY"), "piecewise")
+            self.assertEqual(reloaded.get("LIVE_METRICS"), "0")
+            self.assertFalse(reloaded.ui_state.live_metrics)
+            self.assertEqual(reloaded.get("QWEN4_SM75_TUNING"), "1")
+            self.assertEqual(reloaded.get("QWEN4_HC_SP"), "1")
+            # Legacy DISABLE_LOG_STATS=1 maps to LIVE_METRICS=0.
+            state_file.write_text("DISABLE_LOG_STATS=1\n", encoding="utf-8")
+            legacy = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(legacy.get("LIVE_METRICS"), "0")
+            self.assertNotIn("DISABLE_LOG_STATS", legacy.values)
+            # Saved profiles use explicit axes, never MODE/DISABLE_LOG_STATS.
+            legacy.set("MODEL_DIR", str(root / "model"))
+            legacy.set("MODEL_FAMILY", "qwen35")
+            saved_profile = data.read_env_profile(legacy.save_as_profile("axes-profile"))
+            self.assertIn("GRAPH_POLICY", saved_profile)
+            self.assertIn("LIVE_METRICS", saved_profile)
+            self.assertNotIn("MODE", saved_profile)
+            self.assertNotIn("DISABLE_LOG_STATS", saved_profile)
+            self.assertTrue(set(saved_profile) <= set(data.PROFILE_KEYS))
 
     def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2694,6 +2794,45 @@ class ConsoleAppTests(unittest.TestCase):
         app.controller.stop()
         return app
 
+    def test_console_legacy_mode_presets_and_live_metrics_toggle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="settings")
+            app.config.set("MODEL_FAMILY", "qwen4_moe")
+            app.switch_page("settings")
+            categories = app.settings_categories()
+            app.select_setting_category(categories.index("runtime"))
+            keys = [spec.key for spec in app.settings_fields()]
+            self.assertIn("SAFETY_DIAGNOSTICS", keys)
+            self.assertIn("GRAPH_POLICY", keys)
+            self.assertIn("QWEN4_SM75_TUNING", keys)
+            self.assertIn("QWEN4_HC_SP", keys)
+            self.assertNotIn("MODE", keys)
+            app.select_setting_category(categories.index("service"))
+            self.assertIn("LIVE_METRICS", [spec.key for spec in app.settings_fields()])
+            self.assertNotIn("DISABLE_LOG_STATS", [spec.key for spec in app.settings_fields()])
+            # Toggle live metrics through the home shortcut (v) updates LIVE_METRICS.
+            app.switch_page("home")
+            app.handle_text("v")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "0")
+            self.assertFalse(app.ui_state.live_metrics)
+            app.handle_text("v")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "1")
+            self.assertTrue(app.ui_state.live_metrics)
+
+    def test_home_policy_summary_uses_explicit_axes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home")
+            app.config.set("GRAPH_POLICY", "piecewise")
+            self.assertEqual(app.policy_summary_text(), "graph=piecewise live=on")
+            app.config.set("SAFETY_DIAGNOSTICS", "1")
+            self.assertEqual(app.policy_summary_text(), "safety-diagnostics")
+            self.assertEqual(lc.instance_mode_summary({"MODE": "fast"}), "fast")
+            self.assertEqual(
+                lc.instance_mode_summary({"GRAPH_POLICY": "piecewise", "LIVE_METRICS": "0"}),
+                "graph=piecewise live=off",
+            )
+
     def test_snapshot_pages_bilingual_and_mouse_language_help(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -3119,22 +3258,24 @@ class ConsoleAppTests(unittest.TestCase):
             app.switch_page("settings")
             app.select_setting_category(app.settings_categories().index("runtime"))
             cv = app.build_canvas(112, 32)
-            field_hit = next(h for h in cv.hits if h.action == ("settings_field", 0))
-            app.handle_mouse(ui.MouseEvent("press", field_hit.x + 1, field_hit.y, 0))
+            graph_index = [f.key for f in app.settings_fields()].index("GRAPH_POLICY")
+            graph_hit = next(h for h in cv.hits if h.action == ("settings_field", graph_index))
+            app.handle_mouse(ui.MouseEvent("press", graph_hit.x + 1, graph_hit.y, 0))
             self.assertEqual(app.modal["kind"], "choice")
             values = [item[0] for item in app.modal["items"]]
             self.assertIn("__custom__", values)
-            app.handle_action(("modal_choice", values.index("normal")))
-            self.assertEqual(app.config.get("MODE"), "normal")
+            app.handle_action(("modal_choice", values.index("piecewise")))
+            self.assertEqual(app.config.get("GRAPH_POLICY"), "piecewise")
             self.assertNotIn("appearance", app.settings_categories())
             app.select_setting_category(app.settings_categories().index("service"))
             fields = app.settings_fields()
-            live_index = [f.key for f in fields].index("DISABLE_LOG_STATS")
+            live_index = [f.key for f in fields].index("LIVE_METRICS")
             app.activate_setting(live_index)
             self.assertFalse(app.ui_state.live_metrics)
-            self.assertEqual(app.config.get("DISABLE_LOG_STATS"), "1")
+            self.assertEqual(app.config.get("LIVE_METRICS"), "0")
             app.activate_setting(live_index)
             self.assertTrue(app.ui_state.live_metrics)
+            self.assertEqual(app.config.get("LIVE_METRICS"), "1")
             app.switch_page("system")
             app.select_system_category(app.system_categories().index("appearance"))
             fields = app.system_fields()
@@ -3196,6 +3337,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertNotIn("PORT", runtime_keys)
             self.assertNotIn("SERVICE_SCOPE", runtime_keys)
             self.assertNotIn("MAX_MODEL_LEN", runtime_keys)
+            self.assertTrue({"SAFETY_DIAGNOSTICS", "GRAPH_POLICY"} <= runtime_keys)
             app.select_setting_category(categories.index("steering"))
             steering_keys = {spec.key for spec in app.settings_fields()}
             self.assertEqual(
@@ -5861,8 +6003,11 @@ class ConsoleAppTests(unittest.TestCase):
             app.select_setting_category(app.settings_categories().index("service"))
             service_keys = [spec.key for spec in app.settings_fields()]
             self.assertNotIn("PROFILE_DIR", service_keys)
+            # Console exposes explicit runtime policy axes and hides the
+            # removed VLLM_AGGRESSIVE_ALLOWLIST from Settings and advanced.
             self.assertNotIn("TEMPLATE_DIR", service_keys)
-            self.assertIn("DISABLE_LOG_STATS", service_keys)
+            self.assertIn("LIVE_METRICS", service_keys)
+            self.assertNotIn("DISABLE_LOG_STATS", service_keys)
             self.assertNotIn("START_TIMEOUT", service_keys)
             self.assertNotIn("SKIP_STARTUP_SMOKE", service_keys)
             self.assertNotIn("CUDA_DEVICE_ORDER", service_keys)
@@ -6701,7 +6846,8 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],
                 [
-                    "MODE",
+                    "SAFETY_DIAGNOSTICS",
+                    "GRAPH_POLICY",
                     "OPTIMIZATION_LEVEL",
                     "ATTENTION_BACKEND",
                     "QUANTIZATION",
@@ -6714,7 +6860,11 @@ class ConsoleAppTests(unittest.TestCase):
             app.config.values["MODEL_FAMILY"] = "qwen4_moe"
             app.select_setting_category(categories.index("runtime"))
             runtime_keys = [spec.key for spec in app.settings_fields()]
-            self.assertEqual(runtime_keys[0], "VLLM_SM75_PREFER_HUMMING")
+            self.assertIn("QWEN4_SM75_TUNING", runtime_keys)
+            self.assertIn("QWEN4_HC_SP", runtime_keys)
+            self.assertEqual(runtime_keys[0], "QWEN4_SM75_TUNING")
+            self.assertEqual(runtime_keys[1], "QWEN4_HC_SP")
+            self.assertEqual(runtime_keys[2], "VLLM_SM75_PREFER_HUMMING")
             self.assertNotIn("DEEPSEEK_MARLIN", runtime_keys)
             self.assertNotIn("MAMBA_CACHE_MODE", runtime_keys)
             spec = data.FIELD_BY_KEY["VLLM_SM75_PREFER_HUMMING"]
@@ -6730,6 +6880,8 @@ class ConsoleAppTests(unittest.TestCase):
             runtime_keys = [spec.key for spec in app.settings_fields()]
             self.assertEqual(runtime_keys[0], "DEEPSEEK_MARLIN")
             self.assertNotIn("VLLM_SM75_PREFER_HUMMING", runtime_keys)
+            self.assertNotIn("QWEN4_SM75_TUNING", runtime_keys)
+            self.assertNotIn("QWEN4_HC_SP", runtime_keys)
             app.apply_config_value("DEEPSEEK_MARLIN", "0")
             args, _env = app.config.build_launch_command()
             self.assertIn("DEEPSEEK_MARLIN=0", args)
@@ -6768,7 +6920,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],
                 [
-                    "DISABLE_LOG_STATS",
+                    "LIVE_METRICS",
                     "ENFORCE_EAGER",
                     "NO_ASYNC_SCHEDULING",
                     "VLLM_ALLOW_LONG_MAX_MODEL_LEN",

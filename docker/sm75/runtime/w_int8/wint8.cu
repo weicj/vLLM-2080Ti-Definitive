@@ -10,6 +10,13 @@
 namespace sm75_wint8 {
 namespace {
 
+#ifndef WG_R
+#define WG_R 4
+#endif
+#ifndef WG_T
+#define WG_T 2
+#endif
+
 constexpr int kMaxQuantGroups = 8000;
 constexpr int kSmallThreads = 128;
 constexpr int kBigThreads = 512;
@@ -40,6 +47,28 @@ __device__ __forceinline__ void mma_s8(int& c0, int& c1, int& c2, int& c3,
     mma_s8_k16(c0, c1, a2, b1);
     mma_s8_k16(c2, c3, a1, b0);
     mma_s8_k16(c2, c3, a3, b1);
+}
+
+// Non-volatile variant used only by the W8 per-warp kernel. Its outputs
+// are register values only, so ptxas may interleave independent accumulator
+// chains across MSTEPS instead of serializing them behind a volatile-asm
+// ordering barrier. W4A8 keeps the original volatile mma_s8 unchanged.
+__device__ __forceinline__ void mma_s8_k16_nv(int& c0, int& c1, unsigned a,
+                                              unsigned b) {
+    asm("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 "
+        "{%0,%1}, {%2}, {%3}, {%0,%1};\n"
+        : "+r"(c0), "+r"(c1)
+        : "r"(a), "r"(b));
+}
+
+__device__ __forceinline__ void mma_s8_nv(int& c0, int& c1, int& c2, int& c3,
+                                          unsigned a0, unsigned a1, unsigned a2,
+                                          unsigned a3, unsigned b0,
+                                          unsigned b1) {
+    mma_s8_k16_nv(c0, c1, a0, b0);
+    mma_s8_k16_nv(c0, c1, a2, b1);
+    mma_s8_k16_nv(c2, c3, a1, b0);
+    mma_s8_k16_nv(c2, c3, a3, b1);
 }
 
 __device__ __forceinline__ int clamp_quant_code(float ratio) {
@@ -136,8 +165,14 @@ __global__ void repack_w8_kernel(const int8_t* __restrict__ weight,
         const int inner = static_cast<int>(idx & 1023);
         const int rt = static_cast<int>(frag % row_tiles);
         const int c = static_cast<int>(frag / row_tiles);
-        const int lane = inner >> 5;
-        const int bpos = inner & 31;
+        // Split each 1024B (chunk,row-tile) fragment into two contiguous 512B
+        // halves: bytes 0..511 hold every lane's low 16B (a0), bytes 512..1023
+        // hold every lane's high 16B (a1). Both W8 warp loads are then fully
+        // coalesced 512B transactions instead of 32B-strided half-line loads.
+        const int half_sel = inner >> 9;
+        const int rem = inner & 511;
+        const int lane = rem >> 4;
+        const int bpos = (half_sel << 4) | (rem & 15);
         const int word = bpos >> 2;
         const int b = bpos & 3;
         const int g = lane >> 2;
@@ -374,9 +409,9 @@ __device__ __forceinline__ WeightFrag load_weight_frag(
     if constexpr (W8) {
         const int64_t base =
             (static_cast<int64_t>(chunk) * row_tiles + rt) * 1024 +
-            static_cast<int64_t>(lane) * 32;
+            static_cast<int64_t>(lane) * 16;
         const uint4 lo = load_uint4(weight_codes + base);
-        const uint4 hi = load_uint4(weight_codes + base + 16);
+        const uint4 hi = load_uint4(weight_codes + base + 512);
         f.a0[0] = lo.x;
         f.a0[1] = lo.y;
         f.a0[2] = lo.z;
@@ -742,6 +777,294 @@ int launch_big(const uint8_t* weight_codes, const float2* params,
     return static_cast<int>(cudaGetLastError());
 }
 
+
+// ---------------------------------------------------------------------------
+// W8 per-channel per-warp-tile direct-load kernel.
+// Each warp owns NN row tiles (16 rows each) x NT token tiles (64 tokens,
+// MSTEP=8 per tile).  Every weight fragment and every activation fragment is
+// loaded exactly once per CTA for the whole tile (zero cross-warp load
+// duplication); larger tiles increase MMA instructions per loaded byte.
+// ---------------------------------------------------------------------------
+#ifndef W8_B
+#define W8_B 256
+#endif
+
+template <int NN_, int NT_, int B_, int ALU_>
+__device__ __forceinline__ void gemm_w8pc_perwarp_impl(
+    const uint8_t* __restrict__ weight_codes,
+    const float2* __restrict__ params,
+    const int8_t* __restrict__ act_codes,
+    const int32_t* __restrict__ group_sums,
+    const float* __restrict__ token_scales, const __half* __restrict__ bias,
+    __half* __restrict__ out, int m, int n, int kpad, int npad,
+    int swap_axes) {
+    constexpr int NN = NN_;
+    constexpr int NT = NT_;
+    constexpr int MSTEP = 8;
+    constexpr int BM = 64 * NT * WG_T;
+    constexpr int kBN = 16 * NN;
+    // Per-warp private epilogue: each warp writes its own kBN columns with a
+    // kBN+8 half row stride, __syncwarp, then copies its columns out; no CTA
+    // barrier and the dynamic shared allocation is computed in kSmem below.
+    constexpr int kRowWarpBlock = WG_R * NN;  // row tiles per CTA
+    constexpr int kRowBlockC = kRowWarpBlock * 16;
+    extern __shared__ __align__(16) __half epi[];
+    const int tid = threadIdx.x;
+    const int warp = tid >> 5;
+    const int warp_r = warp / WG_T;
+    const int warp_t = warp % WG_T;
+    const int lane = tid & 31;
+    const int row_tiles = npad >> 4;
+    const int row_block = swap_axes ? blockIdx.x : blockIdx.y;
+    const int tok_block = swap_axes ? blockIdx.y : blockIdx.x;
+    int row_tile_base = row_block * kRowWarpBlock + warp_r * NN;
+    if (row_tile_base >= row_tiles) row_tile_base = 0;  // tail CTA guard
+    const int row0 = row_block * kRowBlockC;
+    const int cta_token0 = tok_block * BM;
+    const int token0 = cta_token0 + warp_t * (NT * 64);
+    const int total_chunks = kpad >> 6;
+    const int code_mpad = (m + 63) & ~63;
+    const int64_t chunk_stride = static_cast<int64_t>(code_mpad) * 64;
+    const int g = lane >> 2;
+    const int t = lane & 3;
+    // Whole 64-token tiles only; the last partial 64-token tile is clamped to
+    // token 0 and its epilogue rows are dropped by tg >= m.
+    const int max_tile64 = (code_mpad >> 6) - 1;
+
+    int acc[NT][MSTEP][NN][4];
+#pragma unroll
+    for (int ti = 0; ti < NT; ++ti)
+#pragma unroll
+        for (int mi = 0; mi < MSTEP; ++mi)
+#pragma unroll
+            for (int ni = 0; ni < NN; ++ni)
+#pragma unroll
+                for (int j = 0; j < 4; ++j) acc[ti][mi][ni][j] = 0;
+
+    int act_off[NT];
+    bool act_valid[NT];
+#pragma unroll
+    for (int ti = 0; ti < NT; ++ti) {
+        int tile64 = (token0 >> 6) + ti;
+        if (tile64 > max_tile64) tile64 = max_tile64;
+        act_off[ti] = tile64 * 4096 + lane * 16;
+        act_valid[ti] = ((token0 >> 6) + ti) <= max_tile64;
+    }
+
+    for (int c = 0; c < total_chunks; ++c) {
+        const int rt_c0 = (row_tile_base < row_tiles) ? row_tile_base : 0;
+        const int rt_c1 = (row_tile_base + 1 < row_tiles) ? row_tile_base + 1 : 0;
+        const uint8_t* wp =
+            weight_codes +
+            (static_cast<int64_t>(c) * row_tiles + rt_c0) * 1024 +
+            static_cast<int64_t>(lane) * 16;
+        const uint8_t* wp1 =
+            weight_codes +
+            (static_cast<int64_t>(c) * row_tiles + rt_c1) * 1024 +
+            static_cast<int64_t>(lane) * 16;
+        const int8_t* act_base = act_codes + static_cast<int64_t>(c) * chunk_stride;
+        // Loads are staged per token tile (NT*MSTEP activation + NN*2 weight
+        // LDG.128) so the register footprint stays bounded.
+        uint4 wlo[NN], whi[NN];
+        uint4 bv[MSTEP];
+#pragma unroll
+        for (int ni = 0; ni < NN; ++ni) {
+            const uint8_t* wpi = (ni == 0) ? wp : wp1;
+            wlo[ni] = load_uint4(wpi);
+            whi[ni] = load_uint4(wpi + 512);
+        }
+#pragma unroll
+        for (int ti = 0; ti < NT; ++ti) {
+#pragma unroll
+            for (int mi = 0; mi < MSTEP; ++mi) {
+                // Tail token tiles of the last BM block have no quantized
+                // activation rows; those output rows are discarded by
+                // tg >= m, so keep their MMA operands finite instead of
+                // reading clamped token-0 bytes.
+                bv[mi] = act_valid[ti]
+                             ? load_uint4(act_base + act_off[ti] + mi * 512)
+                             : make_uint4(0, 0, 0, 0);
+            }
+#pragma unroll
+            for (int ni = 0; ni < NN; ++ni) {
+#pragma unroll
+                for (int mi = 0; mi < MSTEP; ++mi) {
+                    mma_s8_nv(acc[ti][mi][ni][0], acc[ti][mi][ni][1],
+                              acc[ti][mi][ni][2], acc[ti][mi][ni][3],
+                              wlo[ni].x, wlo[ni].y, wlo[ni].z, wlo[ni].w,
+                              bv[mi].x, bv[mi].y);
+                }
+            }
+#pragma unroll
+            for (int ni = 0; ni < NN; ++ni) {
+#pragma unroll
+                for (int mi = 0; mi < MSTEP; ++mi) {
+                    mma_s8_nv(acc[ti][mi][ni][0], acc[ti][mi][ni][1],
+                              acc[ti][mi][ni][2], acc[ti][mi][ni][3],
+                              whi[ni].x, whi[ni].y, whi[ni].z, whi[ni].w,
+                              bv[mi].z, bv[mi].w);
+                }
+            }
+        }
+    }
+
+
+    float2 p0[NN], p1[NN];
+    float bias0[NN], bias1[NN];
+    int local_l0[NN];
+#pragma unroll
+    for (int ni = 0; ni < NN; ++ni) {
+        int row_base = (row_tile_base + ni) * 16;
+        if (row_base >= npad) row_base = 0;  // tail-warp tile: output discarded
+        const int row_l0 = row_base + g;
+        const int row_l1 = row_l0 + 8;
+        p0[ni] = params[row_l0];
+        p1[ni] = params[row_l1];
+        bias0[ni] = load_bias_or_zero(bias, row_l0, n);
+        bias1[ni] = load_bias_or_zero(bias, row_l1, n);
+        local_l0[ni] = ni * 16 + g;  // relative to this warp's kBN column slice
+    }
+    float ts0[NT], ts1[NT];
+    int2 sp[NT];
+#pragma unroll
+    for (int ti = 0; ti < NT; ++ti) {
+        ts0[ti] = 0.0f;
+        ts1[ti] = 0.0f;
+        sp[ti] = make_int2(0, 0);
+        if (lane < MSTEP * 4) {
+            const int t0 = token0 + ti * 64 + 2 * lane;
+            if (t0 + 1 < m) {
+                const float2 v = *reinterpret_cast<const float2*>(token_scales + t0);
+                ts0[ti] = v.x;
+                ts1[ti] = v.y;
+                sp[ti] = *reinterpret_cast<const int2*>(group_sums + t0);
+            } else if (t0 < m) {
+                ts0[ti] = token_scales[t0];
+                sp[ti].x = group_sums[t0];
+            }
+        }
+    }
+    // Per-warp private epilogue with 16-token segments: each warp stages
+    // 16 token rows x (kBN+8) columns in its own shared slice (8 warps x 16 x
+    // 40 x 2B = 10,240 B/CTA), __syncwarp, then coalesced uint4 copy-out;
+    // __syncwarp before the next segment reuses the slice.  No CTA barrier.
+    constexpr int kSegTokens = 16;
+    constexpr int kSegs = (NT * 64) / kSegTokens;  // segments per warp
+    constexpr int kSegStride = kBN + 8;
+    constexpr int kSegChunks = kBN / 8;
+    constexpr int kSegVecs = kSegTokens * kSegChunks;
+    const bool aligned16 = ((n & 7) == 0);
+#pragma unroll
+    for (int seg = 0; seg < kSegs; ++seg) {
+#pragma unroll
+        for (int mi2 = 0; mi2 < 2; ++mi2) {
+            const int mi = seg * 2 + mi2;  // 2 m-steps = 16 tokens
+            const int ti = mi / 4;         // token tile (NT=1 -> 0)
+            const int step = mi % 4;       // 0..3 within tile (8 tokens each)
+            const int src = (ti * 4 + step) * 4 + t;  // NOTE: shfl src uses mi*4+t with MSTEP=8
+            (void)src;
+            const int src2 = mi * 4 + t;
+            const float f0 = __shfl_sync(0xffffffffu, static_cast<float>(sp[ti].x), src2);
+            const float f1 = __shfl_sync(0xffffffffu, static_cast<float>(sp[ti].y), src2);
+            const float sc0 = __shfl_sync(0xffffffffu, ts0[ti], src2);
+            const float sc1 = __shfl_sync(0xffffffffu, ts1[ti], src2);
+            const int tl0 = mi2 * 8 + 2 * t;  // row within segment (0..15)
+            const int64_t e0 = static_cast<int64_t>(tl0) * kSegStride;
+            const int64_t e1 = e0 + kSegStride;
+            const int64_t wbase = static_cast<int64_t>(warp) * kSegTokens * kSegStride;
+#pragma unroll
+            for (int ni = 0; ni < NN; ++ni) {
+                const float r00 = fmaf(p0[ni].x, fmaf(p0[ni].y, f0, static_cast<float>(acc[ti][mi][ni][0])), 0.0f);
+                const float r01 = fmaf(p0[ni].x, fmaf(p0[ni].y, f1, static_cast<float>(acc[ti][mi][ni][1])), 0.0f);
+                const float r10 = fmaf(p1[ni].x, fmaf(p1[ni].y, f0, static_cast<float>(acc[ti][mi][ni][2])), 0.0f);
+                const float r11 = fmaf(p1[ni].x, fmaf(p1[ni].y, f1, static_cast<float>(acc[ti][mi][ni][3])), 0.0f);
+                epi[wbase + e0 + local_l0[ni]] = __float2half_rn(r00 * sc0 + bias0[ni]);
+                epi[wbase + e1 + local_l0[ni]] = __float2half_rn(r01 * sc1 + bias0[ni]);
+                epi[wbase + e0 + local_l0[ni] + 8] = __float2half_rn(r10 * sc0 + bias1[ni]);
+                epi[wbase + e1 + local_l0[ni] + 8] = __float2half_rn(r11 * sc1 + bias1[ni]);
+            }
+        }
+        __syncwarp();
+        for (int v = lane; v < kSegVecs; v += 32) {
+            const int tl = v / kSegChunks;      // 0..15
+            const int rc = v % kSegChunks;      // column chunk 0..kBN/8-1
+            const int tg = token0 + seg * kSegTokens + tl;
+            if (tg >= m) continue;
+            const int rl = rc * 8;
+            const int rg = row0 + warp_r * kBN + rl;
+            if (rg >= n) continue;
+            const __half* sp_ = epi + static_cast<int64_t>(warp) * kSegTokens * kSegStride +
+                                static_cast<int64_t>(tl) * kSegStride + rl;
+            if (aligned16 && rg + 8 <= n) {
+                *reinterpret_cast<uint4*>(out + static_cast<int64_t>(tg) * n + rg) =
+                    *reinterpret_cast<const uint4*>(sp_);
+            } else {
+                const int lim = (rg + 8 <= n) ? 8 : (n - rg);
+                for (int j = 0; j < lim; ++j)
+                    out[static_cast<int64_t>(tg) * n + rg + j] = sp_[j];
+            }
+        }
+        __syncwarp();
+    }
+}
+
+template <int NN_, int NT_, int B_>
+__global__ __launch_bounds__(B_, 2) void gemm_big_w8pc_perwarp_kernel(
+    const uint8_t* __restrict__ weight_codes,
+    const float2* __restrict__ params,
+    const int8_t* __restrict__ act_codes,
+    const int32_t* __restrict__ group_sums,
+    const float* __restrict__ token_scales, const __half* __restrict__ bias,
+    __half* __restrict__ out, int m, int n, int kpad, int npad,
+    int swap_axes) {
+    gemm_w8pc_perwarp_impl<NN_, NT_, B_, 0>(weight_codes, params, act_codes,
+        group_sums, token_scales, bias, out, m, n, kpad, npad, swap_axes);
+}
+
+template <int NN_, int NT_, int B_>
+int launch_big_w8pc_perwarp(const uint8_t* weight_codes,
+                            const float2* params, const int8_t* act_codes,
+                            const int32_t* group_sums,
+                            const float* token_scales, const __half* bias,
+                            __half* out, int m, int n, int kpad, int npad,
+                            cudaStream_t stream) {
+    constexpr int BM = 64 * NT_ * WG_T;
+    constexpr int kBN = 16 * NN_;
+    constexpr int kWarps = B_ / 32;
+    constexpr int kSmem = kWarps * 16 * (16 * NN_ + 8) * sizeof(__half);
+    const int swap_axes = (m > 512) ? 1 : 0;
+    const int token_tiles = (m + BM - 1) / BM;
+    const int row_blocks = (npad + WG_R * kBN - 1) / (WG_R * kBN);
+    const dim3 grid(swap_axes ? row_blocks : token_tiles,
+                    swap_axes ? token_tiles : row_blocks);
+    constexpr int kMaxDynSmem = 65536 - 1024;
+    if constexpr (kSmem > kMaxDynSmem) {
+        return static_cast<int>(cudaErrorInvalidValue);  // tile needs >64KB shared
+    } else {
+        if constexpr (kSmem > 48 * 1024) {
+            cudaError_t err = cudaFuncSetAttribute(
+                gemm_big_w8pc_perwarp_kernel<NN_, NT_, B_>,
+                cudaFuncAttributeMaxDynamicSharedMemorySize, kSmem);
+            if (err != cudaSuccess) return static_cast<int>(err);
+        }
+        gemm_big_w8pc_perwarp_kernel<NN_, NT_, B_><<<grid, B_, kSmem, stream>>>(
+            weight_codes, params, act_codes, group_sums, token_scales, bias, out,
+            m, n, kpad, npad, swap_axes);
+        return static_cast<int>(cudaGetLastError());
+    }
+}
+
+int launch_big_w8pc_priv_dispatch(const uint8_t* weight_codes,
+                           const float2* params, const int8_t* act_codes,
+                           const int32_t* group_sums,
+                           const float* token_scales, const __half* bias,
+                           __half* out, int m, int n, int kpad, int npad,
+                           cudaStream_t stream) {
+    return launch_big_w8pc_perwarp<2, 1, 256>(
+        weight_codes, params, act_codes, group_sums, token_scales, bias, out,
+        m, n, kpad, npad, stream);
+}
+
 }  // namespace
 
 int padded_k(int k) { return (k + 63) & ~63; }
@@ -934,7 +1257,20 @@ int gemm(const uint8_t* weight_codes, const float* params,
                                         stream);
         }
     } else {
-        if (is_w8) {
+        const int row_tiles = npad / kRowBlock;
+        const int token_tiles = (m + 255) / 256;
+        // The per-warp 4x2 tile kernel (CTA 128x128) covers all eligible W8
+        // per-channel shapes: wide-N shapes always have >=56 row tiles, and
+        // narrow Muse shapes (qkv/gate) only win at M>=512 or on TP2 M=256
+        // once the grid has enough CTAs (>=32) to fill the 56-SM T10.
+        const bool perwarp_ok = is_w8 && group_size == 0 && m >= 256 &&
+                                row_tiles >= 16 &&
+                                token_tiles * row_tiles >= 32;
+        if (perwarp_ok) {
+            rc = launch_big_w8pc_priv_dispatch(
+                weight_codes, fparams, act_codes, group_sums, token_scales,
+                bias, out, m, n, kpad, npad, stream);
+        } else if (is_w8) {
             rc = launch_big<true>(weight_codes, fparams, act_codes, group_sums,
                                   token_scales, bias, out, m, n, kpad, npad,
                                   groups, group_size, stream);

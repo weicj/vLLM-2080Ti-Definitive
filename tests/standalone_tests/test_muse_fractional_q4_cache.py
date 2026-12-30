@@ -1,0 +1,301 @@
+# SPDX-License-Identifier: Apache-2.0
+"""CPU checks for the Muse fractional_q4 activation-quant cache guard.
+
+The guard lives in ``docker/sm75/runtime/muse/fractional_q4.py``.  Importing
+that module pulls in Triton, vLLM and the CUDA extension, so this test loads
+only the pure-Python cache helpers (``_tensor_version``,
+``_invalidate_quant_cache``, ``_try_reuse_quant``) from the real source file.
+The helpers are exercised with lightweight tensor doubles, so the test runs on
+a CPU-only host without torch installed.
+
+Usage::
+
+    python3 tests/standalone_tests/test_muse_fractional_q4_cache.py
+    pytest -q tests/standalone_tests/test_muse_fractional_q4_cache.py
+"""
+
+from __future__ import annotations
+
+import ast
+import weakref
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FRACTIONAL_Q4 = ROOT / "docker/sm75/runtime/muse/fractional_q4.py"
+CACHE_HELPERS = {
+    "_tensor_version",
+    "_invalidate_quant_cache",
+    "_try_reuse_quant",
+}
+
+
+def _load_cache_helpers():
+    source = FRACTIONAL_Q4.read_text(encoding="utf-8")
+    tree = ast.parse(source, str(FRACTIONAL_Q4))
+    selected = [
+        node
+        for node in tree.body
+        if (
+            isinstance(node, ast.FunctionDef)
+            and node.name in CACHE_HELPERS
+        )
+        or (
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id in {"_LAST_QUANT", "_QUANT_GEN"}
+                for target in node.targets
+            )
+        )
+    ]
+    missing = CACHE_HELPERS - {
+        node.name for node in selected if isinstance(node, ast.FunctionDef)
+    }
+    if missing:
+        raise AssertionError(f"fractional_q4 cache helpers missing: {sorted(missing)}")
+    module = ast.Module(body=selected, type_ignores=[])
+    namespace = {"weakref": weakref}
+    exec(compile(module, str(FRACTIONAL_Q4), "exec"), namespace)
+    return namespace
+
+
+class FakeTensor:
+    """Minimal tensor double with a torch-compatible ``_version`` counter."""
+
+    shape = (2, 32)
+    stride = (32, 1)
+    data_ptr_value = 10
+
+    def __init__(
+        self,
+        *,
+        shape=(2, 32),
+        stride=(32, 1),
+        dtype="f16",
+        device="cuda:0",
+        ptr=10,
+        version=1,
+        _shape_override=None,
+        _stride_override=None,
+        _dtype_override=None,
+        _device_override=None,
+    ):
+        self._shape = tuple(shape)
+        self._stride = tuple(stride)
+        self._dtype = dtype
+        self._device = device
+        self._ptr = ptr
+        self._version_value = version
+        # Default attributes match the constructor arguments; tests can pass a
+        # different override to emulate a tensor whose reported property
+        # changed after the cache entry was recorded.
+        self.shape = _shape_override if _shape_override is not None else self._shape
+        self._stride_attr = (
+            _stride_override if _stride_override is not None else self._stride
+        )
+        self.dtype = _dtype_override if _dtype_override is not None else self._dtype
+        self.device = (
+            _device_override if _device_override is not None else self._device
+        )
+
+    @property
+    def _version(self):
+        if self._version_value is float("nan"):
+            raise RuntimeError("no version counter (inference tensor)")
+        return self._version_value
+
+    def bump(self):
+        self._version_value += 1
+
+    def set_version(self, value):
+        self._version_value = value
+
+    def data_ptr(self):
+        return self._ptr
+
+    def stride(self):
+        return self._stride_attr
+
+    def numel(self):
+        total = 1
+        for dim in self._shape:
+            total *= dim
+        return total
+
+
+def _fresh():
+    ns = _load_cache_helpers()
+    return ns
+
+
+def _cache(ns, x, inputs=None, rows=2, width=32, codes=None, sums=None, scales=None):
+    """Populate the cache the same way ``_apply_custom`` does."""
+    inputs = inputs if inputs is not None else x
+    codes = (
+        codes
+        if codes is not None
+        else FakeTensor(shape=(rows * width,), dtype="u8", ptr=100)
+    )
+    sums = sums if sums is not None else FakeTensor(shape=(rows,), dtype="i32", ptr=200)
+    scales = (
+        scales if scales is not None else FakeTensor(shape=(rows,), dtype="f32", ptr=300)
+    )
+    ns["_QUANT_GEN"] += 1
+    ns["_LAST_QUANT"] = {
+        "x": weakref.ref(x),
+        "ptr": inputs.data_ptr(),
+        "device": x.device,
+        "x_shape": x.shape,
+        "x_stride": x.stride(),
+        "dtype": x.dtype,
+        "x_version": ns["_tensor_version"](x),
+        "inputs_version": ns["_tensor_version"](inputs),
+        "shape": (rows, width),
+        "codes_ptr": codes.data_ptr(),
+        "sums_ptr": sums.data_ptr(),
+        "scales_ptr": scales.data_ptr(),
+        "codes_shape": codes.shape,
+        "sums_shape": sums.shape,
+        "scales_shape": scales.shape,
+        "codes_dtype": codes.dtype,
+        "sums_dtype": sums.dtype,
+        "scales_dtype": scales.dtype,
+        "gen": ns["_QUANT_GEN"],
+    }
+    return codes, sums, scales
+
+
+def _hit(ns, x, inputs, rows, width, codes, sums, scales):
+    return ns["_try_reuse_quant"](x, inputs, rows, width, codes, sums, scales)
+
+
+def test_same_tensor_same_forward_hits():
+    ns = _fresh()
+    x = FakeTensor()
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+
+
+def test_inplace_mutation_misses():
+    ns = _fresh()
+    x = FakeTensor()
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    x.bump()  # unknown in-place write to the same storage
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_version_change_misses_even_with_same_ptr():
+    ns = _fresh()
+    x = FakeTensor()
+    codes, sums, scales = _cache(ns, x)
+    x.set_version(7)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_inputs_version_change_misses():
+    ns = _fresh()
+    x = FakeTensor(ptr=10)
+    inputs = x
+    codes, sums, scales = _cache(ns, x, inputs)
+    assert _hit(ns, x, inputs, 2, 32, codes, sums, scales) is True
+    # Simulate a view/alias whose version moved without touching x.
+    inputs = FakeTensor(ptr=10, version=2)
+    assert _hit(ns, x, inputs, 2, 32, codes, sums, scales) is False
+
+
+def test_missing_version_counter_is_never_a_hit():
+    ns = _fresh()
+    x = FakeTensor(version=float("nan"))
+    codes, sums, scales = _cache(ns, x)
+    # Inference tensors have no version counter; cache must not hit.
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_different_device_misses():
+    ns = _fresh()
+    x = FakeTensor(device="cuda:0")
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    # Same Python identity would be impossible cross-device; emulate a device
+    # report change to prove the key includes the device.
+    x.device = "cuda:1"
+    x._device = "cuda:1"
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_different_dtype_misses():
+    ns = _fresh()
+    x = FakeTensor(dtype="f16")
+    codes, sums, scales = _cache(ns, x)
+    x.dtype = "f32"
+    x._dtype = "f32"
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_same_shape_different_content_misses():
+    ns = _fresh()
+    x = FakeTensor(version=1)
+    codes, sums, scales = _cache(ns, x)
+    # Same shape/stride/ptr but a new (or re-versioned) tensor with different
+    # content must miss: version and weakref identity both fail.
+    other = FakeTensor(version=2)
+    assert _hit(ns, other, other, 2, 32, codes, sums, scales) is False
+
+
+def test_workspace_shape_dtype_change_misses():
+    ns = _fresh()
+    x = FakeTensor()
+    codes, sums, scales = _cache(ns, x)
+    bad_codes = FakeTensor(
+        shape=codes.shape, ptr=codes.data_ptr(), _shape_override=(999,)
+    )
+    assert _hit(ns, x, x, 2, 32, bad_codes, sums, scales) is False
+    bad_scales = FakeTensor(
+        shape=scales.shape,
+        dtype="f32",
+        ptr=scales.data_ptr(),
+        _dtype_override="f16",
+    )
+    assert _hit(ns, x, x, 2, 32, codes, sums, bad_scales) is False
+
+
+def test_invalidate_helper_forces_rebuild():
+    ns = _fresh()
+    x = FakeTensor()
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    gen = ns["_QUANT_GEN"]
+    ns["_invalidate_quant_cache"]()
+    assert ns["_LAST_QUANT"] is None
+    assert ns["_QUANT_GEN"] == gen + 1
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_stale_generation_misses():
+    ns = _fresh()
+    x = FakeTensor()
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    ns["_QUANT_GEN"] += 1
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_cache_metadata_field_set_is_guarded():
+    source = FRACTIONAL_Q4.read_text(encoding="utf-8")
+    for field in (
+        '"x_version"',
+        '"inputs_version"',
+        '"device"',
+        '"codes_shape"',
+        '"scales_dtype"',
+    ):
+        assert field in source, f"cache metadata field {field} missing from source"
+
+
+if __name__ == "__main__":
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    for test in tests:
+        test()
+        print(f"ok {test.__name__}")
+    print(f"Muse fractional_q4 cache CPU checks passed ({len(tests)} tests)")

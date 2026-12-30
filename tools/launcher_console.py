@@ -69,6 +69,19 @@ SYSTEM_PATH_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
 SYSTEM_PATH_SPEC_BY_KEY = {spec.key: spec for spec in SYSTEM_PATH_FIELD_SPECS}
 
 
+def instance_mode_summary(state: dict[str, str]) -> str:
+    """Human-readable runtime policy summary for a saved launcher state."""
+    mode = data.legacy_mode_label(state.get("MODE", ""))
+    safety = str(state.get("SAFETY_DIAGNOSTICS", "0") or "0")
+    graph = str(state.get("GRAPH_POLICY", "auto") or "auto")
+    live = "on" if str(state.get("LIVE_METRICS", "1") or "1") != "0" else "off"
+    if safety == "1":
+        return "safety-diagnostics"
+    if mode and not any(key in state for key in data.RUNTIME_POLICY_KEYS):
+        return mode
+    return f"graph={graph} live={live}"
+
+
 @dataclass
 class BrowserState:
     cwd: Path
@@ -840,7 +853,7 @@ class ConsoleApp(RenderMixin):
                     "profile": state.get("PROFILE", ""),
                     "family": state.get("MODEL_FAMILY", ""),
                     "quant": state.get("QUANTIZATION", ""),
-                    "mode": state.get("MODE", "fast"),
+                    "mode": instance_mode_summary(state),
                     "api_local": api_local,
                     "api_lan": api_lan,
                     "log_file": state.get("LAST_LOG_FILE", ""),
@@ -2245,6 +2258,16 @@ class ConsoleApp(RenderMixin):
         self.profile_preview_scroll = 0
         self.toast(self.tr("profile_saved", name=target.name), "ok")
 
+    def policy_summary_text(self) -> str:
+        safety = str(self.config.get("SAFETY_DIAGNOSTICS", "0") or "0")
+        graph = str(self.config.get("GRAPH_POLICY", "auto") or "auto")
+        live = "on" if str(self.config.get("LIVE_METRICS", "1") or "1") != "0" else "off"
+        if self.config.legacy_mode and not any(key in self.config.state_raw for key in data.RUNTIME_POLICY_KEYS):
+            return self.config.legacy_mode
+        if safety == "1":
+            return "safety-diagnostics"
+        return f"graph={graph} live={live}"
+
     # -- settings fields ------------------------------------------------------
 
     def settings_categories(self) -> list[str]:
@@ -2497,8 +2520,11 @@ class ConsoleApp(RenderMixin):
             if text:
                 return text, "normal"
             return self.tr("custom_overrides_entry_hint"), "normal"
-        if key == "DISABLE_LOG_STATS":
-            on = self.ui_state.live_metrics
+        if key == "LIVE_METRICS":
+            on = str(self.config.get("LIVE_METRICS", "1") or "1") != "0"
+            return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
+        if key == "SAFETY_DIAGNOSTICS":
+            on = str(self.config.get("SAFETY_DIAGNOSTICS", "0") or "0") == "1"
             return (self.tr("field_on") if on else self.tr("field_off")), ("on" if on else "off")
         if key == data.MM_MAX_IMAGE_TOKENS_KEY:
             value = data.mm_max_image_tokens(self.config.get("MM_PROCESSOR_KWARGS", ""))
@@ -2741,13 +2767,19 @@ class ConsoleApp(RenderMixin):
             self.ui_state.auto_open_chat = not self.ui_state.auto_open_chat
             self.ui_state.save()
             return
-        if key == "DISABLE_LOG_STATS":
-            new_on = not self.ui_state.live_metrics
-            self.config.set("DISABLE_LOG_STATS", "0" if new_on else "1")
+        if key == "LIVE_METRICS":
+            new_on = str(self.config.get("LIVE_METRICS", "1") or "1") == "0"
+            self.config.set("LIVE_METRICS", "1" if new_on else "0")
             self.ui_state.live_metrics = new_on
             self.config.save_state()
             self.ui_state.save()
             self.toast(self.tr("toast_metrics_live" if new_on else "toast_metrics_off"), "ok")
+            return
+        if key == "SAFETY_DIAGNOSTICS":
+            new_on = str(self.config.get("SAFETY_DIAGNOSTICS", "0") or "0") != "1"
+            self.config.set("SAFETY_DIAGNOSTICS", "1" if new_on else "0")
+            self.config.save_state()
+            self.toast(data.translate(self.lang, "setting_edited").format(key=key), "ok")
             return
         current = self.config.is_on(key, key == "ENABLE_PREFIX_CACHING")
         self.apply_config_value(key, "0" if current else "1")
@@ -4902,7 +4934,7 @@ class ConsoleApp(RenderMixin):
             self.switch_page("update")
             return True
         if ch in {"v", "V"}:
-            spec = data.FIELD_BY_KEY["DISABLE_LOG_STATS"]
+            spec = data.FIELD_BY_KEY["LIVE_METRICS"]
             self.toggle_setting(spec)
             return True
         if ch == " ":
@@ -5839,7 +5871,7 @@ class ConsoleApp(RenderMixin):
             self.switch_page("monitor")
             return
         if name == "toggle_live_metrics":
-            self.toggle_setting(data.FIELD_BY_KEY["DISABLE_LOG_STATS"])
+            self.toggle_setting(data.FIELD_BY_KEY["LIVE_METRICS"])
             return
         if name == "home_resume_launch":
             self.open_launch_modal()
