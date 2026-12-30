@@ -99,6 +99,7 @@ expected_profiles=(
   muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env
   muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env
   muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-8x256K-text-image.env
+  muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env
   nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
   nemochonk-nano/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
@@ -176,6 +177,7 @@ expected_profiles=(
   qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-2x524K-text-image.env
   qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-4x262K-text-image.env
+  qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env
 )
 mapfile -t expected_profiles < <(printf '%s\n' "${expected_profiles[@]}" | sort)
 
@@ -194,15 +196,20 @@ while IFS= read -r -d '' file; do
     profile_error "$rel" "fast/normal must be selected by the launcher, not profile directories"
   fi
 
-  # Official profiles follow [<model>/experimental/]<quantization>/... layout.
+  # Official profiles follow [<model>/(experimental|quality)/]<quantization>/... layout.
   # Local and Console-saved user profiles are exempt from the official matrix.
   rel_experimental=0
+  rel_quality=0
   path_rel=$rel
   if [[ "$rel" != local/* && "/$rel/" != */user/* ]]; then
     IFS='/' read -r -a rel_parts <<< "$rel"
     layout_ok=0
-    if (( ${#rel_parts[@]} == 6 )) && [[ "${rel_parts[1]}" == experimental ]]; then
-      rel_experimental=1
+    if (( ${#rel_parts[@]} == 6 )) && [[ "${rel_parts[1]}" == experimental || "${rel_parts[1]}" == quality ]]; then
+      if [[ "${rel_parts[1]}" == experimental ]]; then
+        rel_experimental=1
+      else
+        rel_quality=1
+      fi
       rel_parts=("${rel_parts[0]}" "${rel_parts[2]}" "${rel_parts[3]}" "${rel_parts[4]}" "${rel_parts[5]}")
       path_rel="${rel_parts[0]}/${rel_parts[1]}/${rel_parts[2]}/${rel_parts[3]}/${rel_parts[4]}"
       layout_ok=1
@@ -210,7 +217,7 @@ while IFS= read -r -d '' file; do
       path_rel=$rel
       layout_ok=1
     else
-      profile_error "$rel" "profiles must use <model>/<quantization>/<hardware>/<topology>/<route>.env or <model>/experimental/<quantization>/<hardware>/<topology>/<route>.env"
+      profile_error "$rel" "profiles must use <model>/<quantization>/<hardware>/<topology>/<route>.env, <model>/experimental/<quantization>/<hardware>/<topology>/<route>.env, or <model>/quality/<quantization>/<hardware>/<topology>/<route>.env"
     fi
     if (( layout_ok )); then
       rel_model=${rel_parts[0]}
@@ -294,6 +301,19 @@ while IFS= read -r -d '' file; do
       profile_error "$rel" "unsupported KV_CACHE_DTYPE=$kv"
       ;;
   esac
+  if (( rel_quality )); then
+    case "$(read_profile_value "$file" MODEL_FAMILY)" in
+      qwen4_moe)
+        [[ "$kv" == float16 ]] || profile_error "$rel" "Qwen4 quality profiles require KV_CACHE_DTYPE=float16"
+        ;;
+      muse_glimmer)
+        [[ "$kv" == fp8 || "$kv" == float16 ]] || profile_error "$rel" "Muse quality profiles require KV_CACHE_DTYPE=fp8 or float16"
+        ;;
+      *)
+        profile_error "$rel" "quality profiles are not supported for this model family"
+        ;;
+    esac
+  fi
 
   layout=$(read_profile_value "$file" VLLM_KV_CACHE_LAYOUT)
   case "$layout" in
@@ -423,8 +443,14 @@ while IFS= read -r -d '' file; do
       [[ -z "$qwen4_parallel" && -z "$qwen4_partition" ]] ||
         profile_error "$rel" "the tp4 directory uses TP4 x PP1 without Qwen4 TP2 x PP2 fields"
       if [[ "$experimental" != 1 ]]; then
-        [[ "$(read_profile_value "$file" DECODE_CONTEXT_PARALLEL_SIZE)" == 2 ]] ||
-          profile_error "$rel" "Qwen4 TP4 4xT10 profiles require DECODE_CONTEXT_PARALLEL_SIZE=2"
+        if (( rel_quality )); then
+          quality_dcp=$(read_profile_value "$file" DECODE_CONTEXT_PARALLEL_SIZE)
+          [[ -z "$quality_dcp" || "$quality_dcp" == 1 ]] ||
+            profile_error "$rel" "Qwen4 quality TP4 profiles use DCP1 (omit DECODE_CONTEXT_PARALLEL_SIZE)"
+        else
+          [[ "$(read_profile_value "$file" DECODE_CONTEXT_PARALLEL_SIZE)" == 2 ]] ||
+            profile_error "$rel" "Qwen4 TP4 4xT10 profiles require DECODE_CONTEXT_PARALLEL_SIZE=2"
+        fi
         [[ "$(read_profile_value "$file" SPECULATIVE_METHOD)" == dflash &&
            "$(read_profile_value "$file" SPECULATIVE_TOKENS)" == 7 ]] ||
           profile_error "$rel" "Qwen4 TP4 4xT10 profiles require DFlash2 with seven draft tokens"

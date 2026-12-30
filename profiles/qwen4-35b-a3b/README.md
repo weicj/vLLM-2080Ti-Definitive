@@ -294,3 +294,19 @@ Dual-2080Ti NVFP4-KV reference:
   --speculative-model /path/to/Qwen4-35B-A3B-DFlash2 \
   --gpu-devices 0,1 --tp-size 2 --mode fast
 ```
+
+## quality
+
+The `quality/` tree holds fidelity-first routes that trade throughput and
+context capacity for lower numerical drift. Regular routes above remain the
+default for maximum context and throughput.
+
+### 4x16G
+
+| Profile | Target KV | Speculative | Concurrency × context per request | Parallelism |
+| --- | --- | --- | ---: | --- |
+| [dflash2-fp16kv-2x262K-text-image.env](quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env) | FP16 | DFlash2/7 | 2 × 262,144 | TP4 |
+
+This route uses NVFP4 weights with FP16 main KV and DFlash2 FP16 draft KV.
+Use it for quality-first or tool-calling workloads; lower the request context
+if you need more than two concurrent long sequences.

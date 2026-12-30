@@ -218,3 +218,18 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
   --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
   --prefill-schedule-interval 1
 ```
+
+## quality
+
+The `quality/` tree holds fidelity-first routes. They are not the default
+maximum-context routes; use them when output fidelity matters more than
+context length or throughput.
+
+### 2x16G
+
+| Profile | Target KV | Draft KV | Speculative | Concurrency × context per request |
+| --- | --- | --- | --- | ---: |
+| [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 |
+
+INT4 weights with FP8 target KV and FP16 draft KV. INT4 KV and hybrid KV
+routes are intentionally excluded from the quality tree.

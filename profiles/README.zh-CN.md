@@ -2,7 +2,7 @@
 
 语言：[English](README.md) | 简体中文
 
-Profile 文件按模型、量化、硬件容量和拓扑组织；实验性路线在各自模型目录下增加 `experimental/` 层级：
+Profile 文件按模型、量化、硬件容量和拓扑组织；实验性路线在各自模型目录下增加 `experimental/` 层级，质量优先路线增加 `quality/` 层级：
 
 ```text
 profiles/
@@ -26,13 +26,17 @@ profiles/
 │   │   │   └── tp4/
 │   │   └── 4x22G/
 │   │       └── tp4/
-│   └── experimental/
+│   ├── experimental/
 │       ├── nvfp4_w4a16/
 │       │   ├── 2x16G/
 │       │   │   └── tp2/
 │       │   └── 4x16G/
 │       │       └── tp4/
 │       └── fp8_w8a16/
+│           └── 4x16G/
+│               └── tp4/
+│   └── quality/
+│       └── nvfp4_w4a16/
 │           └── 4x16G/
 │               └── tp4/
 ├── qwen38-27b/
@@ -128,6 +132,8 @@ profiles/
 | [DeepSeek V4.1 Flash 1017 Coder](deepseek-v41-flash-1017/README.zh-CN.md) | GGUF IQ2_XXS | 8x16G TP8 |
 
 实验档放在 `profiles/<模型>/experimental/` 下。其 Profile 文件同时设置 `EXPERIMENTAL=1`，对应模型指南将相关章节和路线标为实验性。经典 Launcher 在 **Profile preset → Experimental profiles** 中选择；Launcher Console 在模型层级中显示它们。
+
+质量优先路由放在 `profiles/<模型>/quality/` 下。它们沿用相同 Profile 格式，但用更低的吞吐和上下文容量换取更小的数值漂移（例如 Qwen4 使用 FP16 主 KV，Muse 使用 FP8 主 KV 加 FP16 草稿 KV）。上面的常规路由仍作为最大上下文与吞吐的默认选择。校验脚本会检查每个 quality 子树允许的 KV 精度。
 
 Launcher 也会把旧版按硬件优先的路径和历史 Profile 文件名（保存在状态文件或脚本中）解析到新目录结构（含各模型下的 `experimental/` 目录）。新脚本和状态应使用新路径。
 
