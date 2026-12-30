@@ -1551,6 +1551,115 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertIn("update.sh was not found", missing_check["error"])
             self.assertFalse(missing.start_update())
 
+    def test_runtime_image_manager_resolve_build_and_cancel(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "PROJECT_RELEASE.env").write_text(
+                'FORK_RELEASE="0.3.8"\n'
+                'DOCKER_VLLM_VERSION="0.34.0"\n'
+                'NEMO_DOCKER_IMAGE="vllm-2080ti:${FORK_RELEASE}-nemo-vllm0.36.0rc1.dev217"\n',
+                encoding="utf-8",
+            )
+            build_script = root / "build.sh"
+            build_script.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo \"args=$*\"\n"
+                "echo \"default_image=${VLLM_DOCKER_IMAGE:-}\"\n"
+                "echo \"nemo_image=${VLLM_NEMO_DOCKER_IMAGE:-}\"\n"
+                "echo 'build complete'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_docker = root / "fake-docker.sh"
+            fake_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \"$3\" == missing:* ]]; then\n"
+                "  echo \"Error response from daemon: No such image: $3\" >&2\n"
+                "  exit 1\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_docker.chmod(0o755)
+            env = {
+                "VLLM_DOCKER_COMMAND": str(fake_docker),
+                "VLLM_DOCKER_IMAGE": "custom:default",
+                "PATH": os.environ.get("PATH", ""),
+            }
+            manager = data.RuntimeImageManager(root, env=env)
+            self.assertEqual(manager.image_name("qwen4_moe"), "custom:default")
+            self.assertEqual(
+                manager.image_name("nemochonk"),
+                "custom:default",
+            )
+            base_env = {"VLLM_DOCKER_COMMAND": str(fake_docker), "PATH": os.environ.get("PATH", "")}
+            self.assertEqual(
+                data.RuntimeImageManager(root, env=base_env).image_name("nemochonk"),
+                "vllm-2080ti:0.3.8-nemo-vllm0.36.0rc1.dev217",
+            )
+            env["VLLM_NEMO_DOCKER_IMAGE"] = "custom:nemo"
+            self.assertEqual(manager.image_name("nemochonk"), "custom:nemo")
+            self.assertEqual(manager.image_state("qwen4_moe"), "present")
+
+            missing_env = {
+                "VLLM_DOCKER_COMMAND": str(fake_docker),
+                "VLLM_DOCKER_IMAGE": "missing:tag",
+                "PATH": os.environ.get("PATH", ""),
+            }
+            missing = data.RuntimeImageManager(root, env=missing_env)
+            self.assertEqual(missing.image_state("qwen4_moe"), "missing")
+            self.assertEqual(missing.image_state("qwen4_moe"), "missing")
+
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            done = manager.snapshot()
+            self.assertTrue(done["done"])
+            self.assertEqual(done["rc"], 0)
+            self.assertTrue(any("args=" in line for line in done["lines"]))
+            self.assertTrue(any("default_image=custom:default" in line for line in done["lines"]))
+            self.assertFalse(any("--with-nemochonk" in line for line in done["lines"]))
+
+            self.assertTrue(manager.start_build("nemochonk"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            nemo_done = manager.snapshot()
+            self.assertEqual(nemo_done["rc"], 0)
+            self.assertTrue(any("--with-nemochonk" in line for line in nemo_done["lines"]))
+            self.assertTrue(any("nemo_image=custom:nemo" in line for line in nemo_done["lines"]))
+
+            build_script.write_text("echo 'boom' >&2\nexit 7\n", encoding="utf-8")
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            failed = manager.snapshot()
+            self.assertEqual(failed["rc"], 7)
+            self.assertIn("boom", failed["lines"][-1])
+
+            build_script.write_text(
+                "#!/usr/bin/env bash\necho 'building'\nsleep 30\necho 'never'\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(manager.start_build("qwen4_moe"))
+            deadline = time.time() + 5
+            while time.time() < deadline and "building" not in manager.snapshot()["lines"]:
+                time.sleep(0.02)
+            manager.cancel_build()
+            deadline = time.time() + 8
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            cancelled = manager.snapshot()
+            self.assertFalse(cancelled["running"])
+            self.assertTrue(cancelled["cancelled"])
+            self.assertEqual(cancelled["rc"], 130)
+
+            build_script.unlink()
+            self.assertFalse(manager.start_build())
+            self.assertEqual(manager.image_state(), "unknown")
+
     def test_jit_cache_manager_bind_reuse_delete_clear(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -2554,19 +2663,23 @@ class ConsoleAppTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._env_patch = mock.patch.dict(os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": GPU_SPEC})
         cls._env_patch.start()
+        cls._image_patch = mock.patch.object(data.RuntimeImageManager, "image_state", return_value="present")
+        cls._image_patch.start()
 
     @classmethod
     def tearDownClass(cls) -> None:
+        cls._image_patch.stop()
         cls._env_patch.stop()
 
     def make_app(self, tmp: Path, **kwargs) -> lc.ConsoleApp:
+        root = kwargs.pop("root", ROOT)
         log_dir = tmp / "logs"
         log_dir.mkdir(exist_ok=True)
         profile_dir = tmp / "profiles"
         template_dir = profile_dir / "templates"
         template_dir.mkdir(parents=True, exist_ok=True)
         app = lc.ConsoleApp(
-            root=ROOT,
+            root=root,
             log_dir=log_dir,
             state_file=log_dir / "start-manager.state",
             profile_dir=profile_dir,
@@ -4130,6 +4243,113 @@ class ConsoleAppTests(unittest.TestCase):
             app3.close()
             app.close()
             app2.close()
+
+    def test_missing_runtime_image_prompts_and_builds_inside_console(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            root.mkdir()
+            (root / "VERSION").write_text("9.9.9\n", encoding="utf-8")
+            (root / "PROJECT_RELEASE.env").write_text(
+                'FORK_RELEASE="9.9.9"\nDOCKER_VLLM_VERSION="1.2.3"\n',
+                encoding="utf-8",
+            )
+            marker = tmp_path / "image-built"
+            build_script = root / "build.sh"
+            build_script.write_text(
+                "#!/usr/bin/env bash\n"
+                "echo \"args=$*\"\n"
+                "echo \"image=${VLLM_DOCKER_IMAGE:-}\"\n"
+                "echo 'build complete'\n"
+                f"touch '{marker}'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            build_script.chmod(0o755)
+            log_dir = tmp_path / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            profile_dir = tmp_path / "profiles"
+            (profile_dir / "templates").mkdir(parents=True)
+            model = tmp_path / "model"
+            write_model(model, model_type="qwen3_5")
+            state_file.write_text(
+                f"MODEL_DIR={model}\nMODE=fast\nPORT=8000\nMAX_NUM_SEQS=2\n",
+                encoding="utf-8",
+            )
+            app = lc.ConsoleApp(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=profile_dir,
+                template_dir=profile_dir / "templates",
+                ui_state_path=tmp_path / "ui.json",
+                lang="en",
+                snapshot=True,
+                page="home",
+            )
+            app.controller.stop()
+            app.snapshot = False
+            app.config.save_state()
+
+            def image_state(*_args, **_kwargs):
+                return "present" if marker.exists() else "missing"
+
+            app.image_manager.image_state = mock.Mock(side_effect=image_state)
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                app.tick(0.02)
+                if app.modal and app.modal.get("kind") == "confirm":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertIn("Build runtime image", app.modal["title"])
+            self.assertIn("vllm-2080ti:9.9.9-vllm1.2.3", app.modal["body"])
+
+            app.handle_key(ui.KeyEvent("esc"))
+            home_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Build image", home_text)
+            self.assertIn("Runtime image", home_text)
+            self.assertIn("missing", home_text)
+            self.assertNotIn("Start service", home_text)
+            self.assertIn("build", app.home_action_ids())
+
+            app._launch_background = mock.Mock()
+            app.start_launch()
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertIn("Build runtime image", app.modal["title"])
+            app._launch_background.assert_not_called()
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["kind"], "build")
+            app.snapshot = True
+            for _ in range(300):
+                app.tick(0.02)
+                snapshot = app.build_snapshot()
+                if not snapshot["running"] and snapshot["done"]:
+                    break
+                time.sleep(0.01)
+            snapshot = app.build_snapshot()
+            self.assertFalse(snapshot["running"])
+            self.assertTrue(snapshot["done"])
+            self.assertEqual(snapshot["rc"], 0)
+            self.assertTrue(any("args=" in line for line in snapshot["lines"]))
+            self.assertTrue(any("image=vllm-2080ti:9.9.9-vllm1.2.3" in line for line in snapshot["lines"]))
+            self.assertTrue(any("build complete" in line for line in snapshot["lines"]))
+            self.assertTrue(marker.exists())
+            self.assertEqual(app.cached_runtime_image_state(), "present")
+            self.assertTrue(any("built successfully" in item["text"] for item in app.toasts))
+            build_modal = "\n".join(app.snapshot_lines(112, 32, "none"))
+            self.assertIn("Build finished", build_modal)
+            self.assertIn("Start service", build_modal)
+            app.start_launch = mock.Mock()
+            app.handle_action(("modal_build_start",))
+            self.assertIsNone(app.modal)
+            app.start_launch.assert_called_once()
+            app.modal = None
+            final_text = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Start service", final_text)
+            self.assertNotIn("Build image", final_text)
+            app.close()
 
     def test_fake_launch_cancel_stops_process_and_cleans_new_pid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -5909,6 +6129,7 @@ class ConsoleAppTests(unittest.TestCase):
                         "COLORTERM": "truecolor",
                         "LAUNCHER_CONSOLE_GPU_SPEC": GPU_SPEC,
                         "LAUNCHER_UI_STATE": str(tmp_path / "ui.json"),
+                        "VLLM_DOCKER_COMMAND": str(tmp_path / "no-such-docker"),
                     }
                 )
                 args = [

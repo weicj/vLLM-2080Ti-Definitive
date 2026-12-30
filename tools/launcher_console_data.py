@@ -21,6 +21,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import socket
 import statistics
 import subprocess
@@ -167,6 +168,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "home_profile": "Route profile",
         "home_topology": "GPU / DP / TP / PP",
         "home_runtime": "Runtime",
+        "home_runtime_image": "Runtime image",
         "home_summary": "Launch configuration",
         "home_actions": "Actions",
         "home_recent": "Service",
@@ -189,6 +191,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "restart": "Restart",
         "open_chat": "Open chat",
         "open_monitor": "Open monitor",
+        "build_image": "Build image",
+        "build_image_running": "Building image…",
+        "runtime_image_ready": "ready",
+        "runtime_image_missing": "runtime image missing",
+        "runtime_image_missing_short": "missing",
+        "runtime_image_checking": "checking…",
+        "runtime_image_unknown": "not checked",
+        "build_prompt_title": "Build runtime image",
+        "build_prompt_body": "The Docker runtime image {image} is not built yet. Build it now with ./build.sh? This can take several minutes.",
+        "build_prompt_nemo": "NemoChonk support is included (--with-nemochonk).",
+        "build_now": "Build image",
+        "build_later": "Later",
+        "build_modal_title": "Building runtime image",
+        "build_modal_running": "Running ./build.sh …",
+        "build_modal_done": "Build finished",
+        "build_modal_failed": "Build failed",
+        "build_cancelled": "Build cancelled",
+        "build_cancelling": "Cancelling build…",
+        "build_cancelling_status": "Stopping the build process…",
+        "build_cancelled_hint": "The image was not built. Adjust the environment and try again.",
+        "build_done_hint": "The runtime image is ready.",
+        "build_failed_hint": "Check the build log below, then retry or adjust the environment.",
+        "build_started": "Building runtime image in the background",
+        "build_done_toast": "Runtime image built successfully",
+        "build_failed_toast": "Runtime image build failed",
+        "build_cancelled_toast": "Runtime image build cancelled",
+        "build_no_script": "build.sh was not found in the repository root",
+        "build_cancel": "Cancel build",
+        "build_hint_cancel": "X cancels build · Esc hides this dialog",
+        "build_retry": "Retry",
+        "build_start_service": "Start service",
         "starting_service": "Starting service…",
         "starting_hint": "Esc hides this dialog; launch continues in the background",
         "starting_hint_cancel": "X cancels startup · Esc hides this dialog",
@@ -604,6 +637,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "home_profile": "路线配置",
         "home_topology": "GPU / DP / TP / PP",
         "home_runtime": "运行参数",
+        "home_runtime_image": "运行时镜像",
         "home_summary": "启动配置摘要",
         "home_actions": "操作",
         "home_recent": "服务状态",
@@ -626,6 +660,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "restart": "重启",
         "open_chat": "打开对话",
         "open_monitor": "打开监控",
+        "build_image": "构建镜像",
+        "build_image_running": "正在构建镜像…",
+        "runtime_image_ready": "已就绪",
+        "runtime_image_missing": "运行时镜像未构建",
+        "runtime_image_missing_short": "未构建",
+        "runtime_image_checking": "检查中…",
+        "runtime_image_unknown": "未检查",
+        "build_prompt_title": "构建运行时镜像",
+        "build_prompt_body": "Docker 运行时镜像 {image} 尚未构建。现在运行 ./build.sh 构建吗？这可能需要几分钟。",
+        "build_prompt_nemo": "包含 NemoChonk 支持（--with-nemochonk）。",
+        "build_now": "构建镜像",
+        "build_later": "稍后",
+        "build_modal_title": "正在构建运行时镜像",
+        "build_modal_running": "正在运行 ./build.sh …",
+        "build_modal_done": "构建完成",
+        "build_modal_failed": "构建失败",
+        "build_cancelled": "已取消构建",
+        "build_cancelling": "正在取消构建…",
+        "build_cancelling_status": "正在停止构建进程…",
+        "build_cancelled_hint": "镜像尚未构建，请检查环境后重试。",
+        "build_done_hint": "运行时镜像已就绪。",
+        "build_failed_hint": "请查看下方构建日志，然后重试或调整环境。",
+        "build_started": "正在后台构建运行时镜像",
+        "build_done_toast": "运行时镜像构建成功",
+        "build_failed_toast": "运行时镜像构建失败",
+        "build_cancelled_toast": "已取消运行时镜像构建",
+        "build_no_script": "仓库根目录缺少 build.sh",
+        "build_cancel": "取消构建",
+        "build_hint_cancel": "按 X 取消构建 · 按 Esc 收起此窗口",
+        "build_retry": "重试",
+        "build_start_service": "启动服务",
         "starting_service": "正在启动服务…",
         "starting_hint": "按 Esc 收起此窗口，启动会在后台继续",
         "starting_hint_cancel": "按 X 取消启动 · 按 Esc 收起此窗口",
@@ -5067,6 +5132,322 @@ class UpdateManager:
                     }
                 else:
                     self.status["error"] = f"update.sh exited {rc}"
+
+
+# ---------------------------------------------------------------------------
+# Runtime image inspection and build manager
+# ---------------------------------------------------------------------------
+
+
+class RuntimeImageManager:
+    """Inspect and build the Docker runtime image without blocking the UI."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        env: dict[str, str] | None = None,
+        docker_command: str | None = None,
+    ):
+        self.root = Path(root).resolve()
+        self.script = self.root / "build.sh"
+        self.metadata = read_project_metadata(self.root)
+        self._env_override = env
+        self._docker_override = docker_command
+        self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._cached_states: dict[tuple[str, str], tuple[str, float]] = {}
+        self._cached_checking: set[tuple[str, str]] = set()
+        self.lines: deque[str] = deque(maxlen=900)
+        self.running = False
+        self.done = False
+        self.rc: int | None = None
+        self.cancelled = False
+        self.cancelling = False
+        self.started = 0.0
+        self._thread: threading.Thread | None = None
+        self._proc: subprocess.Popen[str] | None = None
+        self._cancel_event = threading.Event()
+
+    def _env(self) -> dict[str, str]:
+        return dict(os.environ if self._env_override is None else self._env_override)
+
+    def _docker_command(self, env: dict[str, str]) -> str:
+        return self._docker_override or env.get("VLLM_DOCKER_COMMAND", "") or "docker"
+
+    def _expand(self, value: str, env: dict[str, str]) -> str:
+        def replace(match: re.Match[str]) -> str:
+            key = match.group(1)
+            if key in self.metadata:
+                return self.metadata[key]
+            return env.get(key, match.group(0))
+
+        expanded = value
+        for _ in range(4):
+            updated = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", replace, expanded)
+            if updated == expanded:
+                break
+            expanded = updated
+        return expanded
+
+    def image_name(self, family: str = "") -> str:
+        env = self._env()
+        fork_release = self._expand(self.metadata.get("FORK_RELEASE", ""), env).strip()
+        vllm_version = self._expand(self.metadata.get("DOCKER_VLLM_VERSION", ""), env).strip()
+        fallback = ""
+        if fork_release and vllm_version:
+            fallback = f"vllm-2080ti:{fork_release}-vllm{vllm_version}"
+        requested = env.get("VLLM_DOCKER_IMAGE", "").strip()
+        default_image = requested or fallback
+        if family.strip().lower() == "nemochonk":
+            nemo = self._expand(self.metadata.get("NEMO_DOCKER_IMAGE", ""), env).strip()
+            if nemo:
+                return (
+                    env.get("VLLM_NEMO_DOCKER_IMAGE", "").strip()
+                    or requested
+                    or nemo
+                )
+        return default_image
+
+    def image_key(self, family: str = "") -> tuple[str, str]:
+        env = self._env()
+        return self._docker_command(env), self.image_name(family)
+
+    def image_state(self, family: str = "", *, force: bool = False, timeout: float = 5.0) -> str:
+        """Return present, missing, or unknown for the active runtime image."""
+        if not self.script.is_file():
+            return "unknown"
+        env = self._env()
+        if env.get("VLLM_RUNTIME_BACKEND", "docker") != "docker":
+            return "unknown"
+        docker = self._docker_command(env)
+        image = self.image_name(family)
+        if not image:
+            return "unknown"
+        key = (docker, image)
+        now = time.monotonic()
+        with self._state_lock:
+            cached = self._cached_states.get(key)
+            if not force and cached is not None:
+                ttl = 30.0 if cached[0] == "present" else 3.0
+                if now - cached[1] < ttl:
+                    return cached[0]
+        state = "unknown"
+        try:
+            result = subprocess.run(
+                [docker, "image", "inspect", image],
+                cwd=str(self.root),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            if result.returncode == 0:
+                state = "present"
+            else:
+                detail = f"{result.stderr or ''}\n{result.stdout or ''}".lower()
+                if any(
+                    marker in detail
+                    for marker in (
+                        "no such image",
+                        "no such object",
+                        "image not known",
+                        "not found",
+                        "does not exist",
+                    )
+                ):
+                    state = "missing"
+        except (OSError, subprocess.SubprocessError):
+            state = "unknown"
+        with self._state_lock:
+            self._cached_states[key] = (state, time.monotonic())
+        return state
+
+    def cached_state(self, family: str = "", *, max_age: float | None = None) -> str:
+        key = self.image_key(family)
+        with self._state_lock:
+            cached = self._cached_states.get(key)
+            if cached is None:
+                return "unknown"
+            if max_age is not None and time.monotonic() - cached[1] > max_age:
+                return "unknown"
+            return cached[0]
+
+    def mark_present(self, family: str = "") -> None:
+        key = self.image_key(family)
+        with self._state_lock:
+            self._cached_states[key] = ("present", time.monotonic())
+
+    def invalidate(self, family: str = "") -> None:
+        key = self.image_key(family)
+        with self._state_lock:
+            self._cached_states.pop(key, None)
+
+    def check_async(self, family: str = "") -> bool:
+        if not self.script.is_file():
+            return False
+        key = self.image_key(family)
+        with self._state_lock:
+            if key in self._cached_checking:
+                return False
+            self._cached_checking.add(key)
+
+        def worker() -> None:
+            try:
+                self.image_state(family, force=True)
+            finally:
+                with self._state_lock:
+                    self._cached_checking.discard(key)
+
+        threading.Thread(target=worker, name="launcher-image-check", daemon=True).start()
+        return True
+
+    def checking(self, family: str = "") -> bool:
+        key = self.image_key(family)
+        with self._state_lock:
+            return key in self._cached_checking
+
+    def build_command(self, family: str = "") -> list[str]:
+        args = ["bash", str(self.script)]
+        if family.strip().lower() == "nemochonk":
+            args.append("--with-nemochonk")
+        return args
+
+    def build_env(self, family: str = "") -> dict[str, str]:
+        env = self._env()
+        env.setdefault("VLLM_DOCKER_COMMAND", self._docker_command(env))
+        image = self.image_name(family)
+        if image:
+            if family.strip().lower() == "nemochonk":
+                env["VLLM_NEMO_DOCKER_IMAGE"] = image
+            else:
+                env["VLLM_DOCKER_IMAGE"] = image
+        return env
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "running": self.running,
+                "done": self.done,
+                "rc": self.rc,
+                "lines": list(self.lines),
+                "started": self.started,
+                "cancelling": self.cancelling,
+                "cancelled": self.cancelled,
+            }
+
+    def _log(self, line: str) -> None:
+        line = line.rstrip("\r\n")
+        if not line:
+            return
+        with self._lock:
+            self.lines.append(line[-1600:])
+
+    def start_build(self, family: str = "") -> bool:
+        if not self.script.is_file():
+            return False
+        with self._lock:
+            if self.running:
+                return False
+            self.running = True
+            self.done = False
+            self.rc = None
+            self.cancelled = False
+            self.cancelling = False
+            self.started = time.time()
+            self.lines.clear()
+        self._cancel_event.clear()
+        command = self.build_command(family)
+        self._log("$ " + " ".join(shlex.quote(part) for part in command))
+        thread = threading.Thread(
+            target=self._build_worker,
+            args=(family,),
+            name="launcher-image-build",
+            daemon=True,
+        )
+        self._thread = thread
+        thread.start()
+        return True
+
+    @staticmethod
+    def _signal_group(proc: subprocess.Popen[str], sig: int) -> None:
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.send_signal(sig)
+            except OSError:
+                pass
+
+    def cancel_build(self) -> None:
+        with self._lock:
+            if not self.running or self.cancelling:
+                return
+            self.cancelling = True
+            proc = self._proc
+        self._cancel_event.set()
+        self._log("$ cancelling build...")
+
+        def terminate() -> None:
+            if proc is not None and proc.poll() is None:
+                self._signal_group(proc, signal.SIGTERM)
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        return
+                    time.sleep(0.05)
+                if proc.poll() is None:
+                    self._signal_group(proc, signal.SIGKILL)
+
+        if proc is not None:
+            threading.Thread(target=terminate, name="launcher-image-build-cancel", daemon=True).start()
+
+    def _build_worker(self, family: str) -> None:
+        rc = 1
+        proc: subprocess.Popen[str] | None = None
+        command = self.build_command(family)
+        env = self.build_env(family)
+        try:
+            proc = subprocess.Popen(
+                command,
+                cwd=str(self.root),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
+            with self._lock:
+                self._proc = proc
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    self._log(line)
+                proc.stdout.close()
+            rc = proc.wait()
+        except Exception as exc:  # noqa: BLE001 - surface in the log
+            self._log(f"ERROR: {exc}")
+            rc = 1
+        finally:
+            cancelled = self._cancel_event.is_set()
+            if cancelled:
+                rc = 130
+                self._log("$ build cancelled")
+            if proc is not None and proc.poll() is None:
+                self._signal_group(proc, signal.SIGKILL)
+            if not cancelled and rc == 0:
+                self.mark_present(family)
+            else:
+                self.invalidate(family)
+            with self._lock:
+                self.running = False
+                self.done = True
+                self.rc = rc
+                self.cancelling = False
+                self.cancelled = cancelled
+                self._proc = None
 
 
 # ---------------------------------------------------------------------------

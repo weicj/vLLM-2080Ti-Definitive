@@ -179,6 +179,19 @@ class ConsoleApp(RenderMixin):
             cache_dir=Path(stored_jit).expanduser() if stored_jit else None,
         )
         self.update_manager = data.UpdateManager(self.root)
+        self.image_manager = data.RuntimeImageManager(self.root)
+        self._image_lock = threading.Lock()
+        self._image_state = "unknown"
+        self._image_state_image = ""
+        self._image_checked_at = 0.0
+        self._image_checking = False
+        self._image_check_key: tuple[str, str] | None = None
+        self._image_prompt_pending = False
+        self._image_prompted = False
+        self._build_family = ""
+        self._build_image = ""
+        self._build_handled = True
+        self.build_log_top: int | None = None
         self._update_handled = True
         self._update_was_checking = False
         self._update_check_auto = False
@@ -3787,6 +3800,145 @@ class ConsoleApp(RenderMixin):
             return False, self.tr("instances_gpu_conflict", name=name, gpus=gpus)
         return True, ""
 
+    # -- runtime image / build ------------------------------------------------
+
+    def current_runtime_family(self) -> str:
+        return self.config.effective_family()
+
+    def current_runtime_image(self) -> str:
+        return self.image_manager.image_name(self.current_runtime_family())
+
+    def cached_runtime_image_state(self) -> str:
+        image = self.current_runtime_image()
+        with self._image_lock:
+            if self._image_state_image != image:
+                return "unknown"
+            return self._image_state
+
+    def _set_runtime_image_state(self, image: str, state: str) -> None:
+        with self._image_lock:
+            if self.current_runtime_image() != image:
+                return
+            self._image_state = state
+            self._image_state_image = image
+            self._image_checked_at = time.monotonic()
+            if state == "missing" and not self._image_prompted:
+                self._image_prompt_pending = True
+
+    def runtime_image_state(self, *, force: bool = False) -> str:
+        family = self.current_runtime_family()
+        image = self.image_manager.image_name(family)
+        cached = self.cached_runtime_image_state()
+        if not force and cached in {"present", "missing"}:
+            return cached
+        state = self.image_manager.image_state(family, force=force)
+        self._set_runtime_image_state(image, state)
+        return state
+
+    def check_runtime_image_async(self, *, force: bool = False) -> bool:
+        if not self.image_manager.script.is_file():
+            return False
+        family = self.current_runtime_family()
+        image = self.image_manager.image_name(family)
+        key = (family, image)
+        now = time.monotonic()
+        with self._image_lock:
+            if self._image_checking and self._image_check_key == key:
+                return False
+            if not force and self._image_state_image == image and self._image_checked_at > 0:
+                ttl = 30.0 if self._image_state == "present" else (5.0 if self._image_state == "missing" else 10.0)
+                if now - self._image_checked_at < ttl:
+                    return False
+            self._image_checking = True
+            self._image_check_key = key
+
+        def worker() -> None:
+            try:
+                state = self.image_manager.image_state(family, force=True)
+            except Exception:  # noqa: BLE001
+                state = "unknown"
+            try:
+                self._set_runtime_image_state(image, state)
+            finally:
+                with self._image_lock:
+                    self._image_checking = False
+                    self._image_check_key = None
+
+        threading.Thread(target=worker, name="launcher-console-image", daemon=True).start()
+        return True
+
+    def check_runtime_image_once(self) -> str:
+        state = self.runtime_image_state()
+        if state == "unknown" and self.image_manager.script.is_file():
+            state = self.runtime_image_state(force=True)
+        return state
+
+    def open_build_prompt_modal(self) -> None:
+        with self._image_lock:
+            self._image_prompted = True
+            self._image_prompt_pending = False
+        family = self.current_runtime_family()
+        image = self.image_manager.image_name(family) or "runtime image"
+        body = self.tr("build_prompt_body", image=image)
+        if family == "nemochonk":
+            body += "\n" + self.tr("build_prompt_nemo")
+        self.open_confirm_modal(
+            self.tr("build_prompt_title"),
+            body,
+            self.start_runtime_image_build,
+            confirm_key="build_now",
+            cancel_key="build_later",
+        )
+
+    def build_snapshot(self) -> dict[str, Any]:
+        return self.image_manager.snapshot()
+
+    def open_build_modal(self) -> None:
+        self.build_log_top = None
+        self.modal = {"kind": "build"}
+
+    def start_runtime_image_build(self) -> None:
+        if not self.image_manager.script.is_file():
+            self.toast(self.tr("build_no_script"), "danger")
+            return
+        family = self.current_runtime_family()
+        if self.image_manager.snapshot().get("running"):
+            self.open_build_modal()
+            return
+        if not self.image_manager.start_build(family):
+            self.toast(self.tr("build_failed_toast"), "danger")
+            return
+        self._build_family = family
+        self._build_image = self.image_manager.image_name(family)
+        self._build_handled = False
+        with self._image_lock:
+            self._image_prompted = True
+            self._image_prompt_pending = False
+        self.open_build_modal()
+        self.toast(self.tr("build_started"), "info")
+
+    def cancel_build(self) -> None:
+        self.image_manager.cancel_build()
+
+    def _handle_build_done(self, snapshot: dict[str, Any]) -> None:
+        self._build_handled = True
+        rc = snapshot.get("rc")
+        if snapshot.get("cancelled"):
+            self.check_runtime_image_async(force=True)
+            self.toast(self.tr("build_cancelled_toast"), "info", ttl=4.0)
+        elif rc == 0:
+            self.image_manager.mark_present(self._build_family)
+            if self.current_runtime_image() == self._build_image:
+                self._set_runtime_image_state(self._build_image, "present")
+            else:
+                self.check_runtime_image_async(force=True)
+            self.toast(self.tr("build_done_toast"), "ok", ttl=4.5)
+        else:
+            self.check_runtime_image_async(force=True)
+            self.toast(self.tr("build_failed_toast"), "danger", ttl=5.0)
+        if self.modal is None or self.modal.get("kind") == "build":
+            self.modal = {"kind": "build"}
+
     def open_launch_modal(self) -> None:
         if self.launch_info.get("running") or self.launch_info.get("done"):
             self.launch_info["hidden"] = False
@@ -3808,6 +3960,9 @@ class ConsoleApp(RenderMixin):
                 (self.tr("close"), None),
             ]
             self.open_message_modal(self.tr("model_missing") if not self.config.get("MODEL_DIR") else self.tr("home_not_ready"), lines, buttons)
+            return
+        if self.check_runtime_image_once() == "missing":
+            self.open_build_prompt_modal()
             return
         running = self.active_route()
         if running is not None and getattr(running, "pid", 0):
@@ -4390,6 +4545,11 @@ class ConsoleApp(RenderMixin):
             if snapshot.get("done"):
                 self.close_modal()
             return
+        if kind == "build":
+            snapshot = self.build_snapshot()
+            if snapshot.get("done"):
+                self.close_modal()
+            return
 
     def _modal_button(self, index: int) -> None:
         modal = self.modal
@@ -4421,6 +4581,9 @@ class ConsoleApp(RenderMixin):
             elif text.lower() in {"n", "no"}:
                 self.close_modal()
         elif kind == "launch":
+            if text == " ":
+                self.close_modal()
+        elif kind == "build":
             if text == " ":
                 self.close_modal()
         elif kind == "message":
@@ -4590,6 +4753,31 @@ class ConsoleApp(RenderMixin):
                     self._scroll_launch_log(0, absolute=0)
                 elif key == "end":
                     self._scroll_launch_log(0, absolute=10**9)
+            return
+        if kind == "build":
+            if key == "esc":
+                self.close_modal()
+            elif key in {"x", "X"}:
+                self.cancel_build()
+            elif key == "enter":
+                snapshot = self.build_snapshot()
+                if snapshot.get("done"):
+                    self.close_modal()
+            elif key in {"up", "down", "pgup", "pgdn", "home", "end"}:
+                total, visible = self._build_log_metrics()
+                page = max(1, visible - 1)
+                if key == "up":
+                    self._scroll_build_log(-1)
+                elif key == "down":
+                    self._scroll_build_log(1)
+                elif key == "pgup":
+                    self._scroll_build_log(-page)
+                elif key == "pgdn":
+                    self._scroll_build_log(page)
+                elif key == "home":
+                    self._scroll_build_log(0, absolute=0)
+                elif key == "end":
+                    self._scroll_build_log(0, absolute=10**9)
             return
 
     # -- event handling -------------------------------------------------------
@@ -5247,10 +5435,14 @@ class ConsoleApp(RenderMixin):
     def home_action_ids(self) -> list[str]:
         route = self.active_route()
         launch_running = self.launch_snapshot().get("running")
+        build_running = self.build_snapshot().get("running")
+        image_missing = self.cached_runtime_image_state() == "missing"
         if launch_running:
             return ["start", "chat", "monitor"]
         if route is not None:
             return ["stop", "restart", "chat", "monitor"]
+        if build_running or image_missing:
+            return ["build", "chat", "monitor"]
         return ["start", "chat", "monitor"]
 
     def run_home_action(self, action: str) -> None:
@@ -5259,6 +5451,12 @@ class ConsoleApp(RenderMixin):
                 self.open_launch_modal()
                 return
             self.start_launch()
+        elif action == "build":
+            snapshot = self.build_snapshot()
+            if snapshot.get("running") or snapshot.get("done"):
+                self.open_build_modal()
+                return
+            self.open_build_prompt_modal()
         elif action == "stop":
             self.open_stop_confirm()
         elif action == "restart":
@@ -5340,6 +5538,8 @@ class ConsoleApp(RenderMixin):
                 modal["scroll"] = max(0, int(modal.get("scroll", 0)) + direction * 3)
             elif modal.get("kind") == "launch":
                 self._scroll_launch_log(direction * 3)
+            elif modal.get("kind") == "build":
+                self._scroll_build_log(direction * 3)
             return
         if self.last_canvas is None:
             return
@@ -5406,6 +5606,8 @@ class ConsoleApp(RenderMixin):
         if target == "launch_log":
             # Staying at the bottom resumes live tail-follow automatically.
             self.launch_log_top = None if top >= max_top else top
+        elif target == "build_log":
+            self.build_log_top = None if top >= max_top else top
         elif target == "notes":
             if self.modal and self.modal.get("kind") == "notes":
                 self.modal["scroll"] = top
@@ -5514,6 +5716,26 @@ class ConsoleApp(RenderMixin):
             top = absolute
         self._apply_scrollbar_target("launch_log", top, total, visible)
 
+    def _build_log_metrics(self) -> tuple[int, int]:
+        modal = self.modal if self.modal and self.modal.get("kind") == "build" else {}
+        total = int(modal.get("log_total", 0) or 0)
+        visible = int(modal.get("log_visible", 0) or 0)
+        if total <= 0:
+            total = len(self.build_snapshot().get("lines", []))
+        return total, max(1, visible or (total or 1))
+
+    def _scroll_build_log(self, delta: int, *, absolute: int | None = None) -> None:
+        total, visible = self._build_log_metrics()
+        if total <= visible:
+            return
+        max_top = total - visible
+        if absolute is None:
+            current = max_top if self.build_log_top is None else max(0, min(max_top, self.build_log_top))
+            top = current + delta
+        else:
+            top = absolute
+        self._apply_scrollbar_target("build_log", top, total, visible)
+
     # -- actions --------------------------------------------------------------
 
     def handle_action(self, action: object, args: Sequence[Any] = (), *, double: bool = False) -> None:
@@ -5564,6 +5786,19 @@ class ConsoleApp(RenderMixin):
             return
         if name == "launch_cancel":
             self.cancel_launch()
+            return
+        if name == "build_cancel":
+            self.cancel_build()
+            return
+        if name == "build_retry":
+            self.modal = None
+            self.start_runtime_image_build()
+            return
+        if name == "modal_build_start":
+            snapshot = self.build_snapshot()
+            if snapshot.get("rc") == 0:
+                self.modal = None
+                self.start_launch()
             return
         if name == "nav":
             if arguments:
@@ -6485,6 +6720,22 @@ class ConsoleApp(RenderMixin):
                 pass
         if not snapshot.get("running") and snapshot.get("done") and not self._launch_handled:
             self._handle_launch_done()
+        # Runtime image availability and background build
+        build_snapshot = self.image_manager.snapshot()
+        if not build_snapshot.get("running") and build_snapshot.get("done") and not self._build_handled:
+            self._handle_build_done(build_snapshot)
+        if not self.snapshot:
+            self.check_runtime_image_async()
+            with self._image_lock:
+                image_prompt = self._image_prompt_pending and not self._image_prompted
+            if (
+                image_prompt
+                and self.modal is None
+                and self.page == "home"
+                and not snapshot.get("running")
+                and not build_snapshot.get("running")
+            ):
+                self.open_build_prompt_modal()
         # Stop completion
         stop_snapshot = self.stop_snapshot()
         if not stop_snapshot.get("running") and stop_snapshot.get("done") and not self._stop_handled:
