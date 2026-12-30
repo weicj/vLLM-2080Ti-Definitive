@@ -254,6 +254,8 @@ Profile、拓扑、运行参数）。
 可用 `[`/`]` 或“思考” `-`/`+` 按钮循环允许的模式。请先在首页启动服务；没有可用服务时
 页面会给出启动提示。测试在后台线程运行，切换页面不会中断，进度与结果卡片会实时显示
 步骤和日志。
+进度日志、测试项名称、备注、结果弹窗与保存的报告都按当前界面语言实时渲染，因此测试
+运行中或结果弹窗打开时切换语言，性能测试数据会立即同步切换。
 
 1. **标准单会话连续复读**（`/v1/completions`，使用唯一前缀复读 `1 2 3 4`）：
    4K/128 预热后测三轮取中位数；32K/512 预热后测一轮，与仓库 Profile 测速口径一致；
@@ -476,6 +478,7 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
   `F3`/`F4` 切换实例。
 - 新建时自动克隆当前模型/Profile/设置；启动前会检查与运行中/启动中实例的端口和 GPU
   冲突；启动成功后自动绑定 JIT 缓存。
+- 实例卡片还提供 **保存预设 / 载入预设 / 导入预设** 按钮。预设是用户自有的完整配置快照，默认保存在仓库之外的 `${XDG_CONFIG_HOME:-~/.config}/vllm-2080ti/instance-presets`（自定义 `LAUNCHER_UI_STATE` 时位于其同目录的 `instance-presets`；可用 `LAUNCHER_INSTANCE_PRESET_DIR` 覆盖）。快照包含模型与草稿路径、对外模型名、端口/范围/CORS 端点、GPU 拓扑、路线/Profile 字段，以及全局对话/工具/思考/前缀缓存默认设置。载入预设会应用到当前实例配置；如果实例正在运行，控制台会先确认，重启服务后才会使用新设置。导入 JSON 预设文件会按文件中的名称保存并立即载入。保存/载入与 `launcher.sh --instance-preset` / `--save-instance-preset` 使用同一套 JSON 格式和文件。
 
 ## 状态、启动与安全
 
@@ -496,11 +499,14 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
   添加任何生成文件。
 - 控制台专用元数据（`launcher-instances.json`、`jit-caches.json` 与实例状态/日志
   目录）位于 UI 状态/日志目录下，不纳入 git。
+- 实例预设独立于仓库 Profile 和控制台实例元数据保存，不随仓库发布。预设目录通过
+  `LAUNCHER_INSTANCE_PRESET_DIR` 与非交互 launcher 共享，默认位于用户配置目录。
 
 ## 验证
 
 ```bash
 bash tests/standalone_tests/launcher_console.sh
+bash tests/standalone_tests/launcher_instance_presets.sh
 python3 tests/standalone_tests/test_launcher_console.py
 bash tests/standalone_tests/launcher_cli_monitor.sh
 python3 tests/standalone_tests/test_launcher_monitor.py
@@ -513,7 +519,7 @@ bash tools/validate_profiles.sh
 拓扑辅助函数、对话 SSE 解析与取消/错误处理、
 思考链/代码/HTML 折叠渲染、中英文页面快照、模型/Profile/设置/拓扑的鼠标与弹窗流程、
 模型底座识别（NemoChonk、Muse/Qwen DFlash 草稿）、模型专属设置过滤与着色、多实例创建/
-端口/切换/生命周期、JIT 缓存绑定/复用/删除/清空、
+端口/切换/生命周期、用户实例预设保存/载入/导入与 CLI 往返、JIT 缓存绑定/复用/删除/清空、
 update.sh 检查 JSON/Release 说明与 UpdateManager 流式日志、启动自动检查与更新说明弹窗、
 单焦点键盘层级导航、路径/文件设置共用的目录与文件浏览器、Profiles 目录层级与
 “显示全部”切换、切换模型家族时清理残留模型专属参数、启动日志键盘/滚轮滚动与拖动滚动条、

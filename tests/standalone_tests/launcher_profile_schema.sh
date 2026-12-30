@@ -1574,4 +1574,50 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   validate_nccl_p2p_level
 )
 
+(
+  cache_dir=$(mktemp -d)
+  profile_file=$(mktemp)
+  trap 'rm -rf "$cache_dir"; rm -f "$profile_file"' EXIT
+  HF_HOME=$cache_dir/hf
+  HF_HUB_CACHE=$cache_dir/hf/hub
+  LOG_DIR=$cache_dir/logs
+  STATE_FILE=$LOG_DIR/start-manager.state
+  unset VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+
+  assert_eq 1 "$(normalize_cudagraph_memory_profile_value true)" "graph memory estimate true"
+  assert_eq 0 "$(normalize_cudagraph_memory_profile_value off)" "graph memory estimate off"
+  if normalize_cudagraph_memory_profile_value sometimes 2>/dev/null; then
+    echo "invalid graph memory estimate unexpectedly accepted" >&2
+    exit 1
+  fi
+  assert_eq "on (vLLM default)" "$(current_cudagraph_memory_profile_label)" "graph memory estimate default"
+  profile_key_is_allowed VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+
+  printf '%s\n' \
+    'MODEL_FAMILY=qwen4_moe' \
+    'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0' > "$profile_file"
+  apply_profile_overrides "$profile_file"
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "profile graph memory estimate"
+  summary=$(profile_summary "$profile_file")
+  grep -Eq 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS[[:space:]]+0' <<<"$summary" || {
+    echo "profile summary did not include graph memory estimate" >&2
+    exit 1
+  }
+
+  docker_runtime_options
+  printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}" | grep -Fxq VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS || {
+    echo "docker runtime did not forward VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" >&2
+    exit 1
+  }
+
+  save_manager_state
+  grep -Fxq 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0' "$STATE_FILE"
+  unset VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+  load_manager_state
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "graph memory estimate restored from manager state"
+
+  parse_launcher_args --vllm-memory-profiler-estimate-cudagraphs 0
+  assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "graph memory estimate CLI flag"
+)
+
 echo "launcher_profile_schema_ok"

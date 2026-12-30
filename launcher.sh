@@ -25,6 +25,15 @@ PROFILE_DIR=${PROFILE_DIR:-"$MANAGER_ROOT/profiles"}
 TEMPLATE_DIR=${TEMPLATE_DIR:-"$PROFILE_DIR/templates"}
 LOG_DIR=${LOG_DIR:-"$MANAGER_ROOT/run-logs"}
 STATE_FILE=${STATE_FILE:-"$LOG_DIR/start-manager.state"}
+INSTANCE_PRESET_HELPER="$MANAGER_ROOT/tools/launcher_presets.py"
+INSTANCE_PRESET_LOAD=${INSTANCE_PRESET_LOAD:-}
+INSTANCE_PRESET_SAVE=${INSTANCE_PRESET_SAVE:-}
+INSTANCE_PRESET_LIST=${INSTANCE_PRESET_LIST:-0}
+INSTANCE_PRESET_DELETE=${INSTANCE_PRESET_DELETE:-}
+INSTANCE_PRESET_EXPORT_NAME=${INSTANCE_PRESET_EXPORT_NAME:-}
+INSTANCE_PRESET_EXPORT_PATH=${INSTANCE_PRESET_EXPORT_PATH:-}
+INSTANCE_PRESET_IMPORT=${INSTANCE_PRESET_IMPORT:-}
+INSTANCE_PRESET_NAME=${INSTANCE_PRESET_NAME:-}
 MODEL_HISTORY_LIMIT=10
 STAMP=$(date +%Y%m%d-%H%M%S)
 VERSION=${VERSION:-$FORK_RELEASE}
@@ -568,6 +577,26 @@ normalize_bool() {
   case "${1,,}" in
     1|yes|y|true|on) echo 1 ;;
     *) echo 0 ;;
+  esac
+}
+
+normalize_cudagraph_memory_profile_value() {
+  case "${1,,}" in
+    1|yes|y|true|on) printf '1\n' ;;
+    0|no|n|false|off) printf '0\n' ;;
+    *)
+      echo "ERROR: VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS must be 0 or 1 (or true/false)." >&2
+      return 1
+      ;;
+  esac
+}
+
+current_cudagraph_memory_profile_label() {
+  case "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" in
+    "") printf 'on (vLLM default)\n' ;;
+    1) printf 'on\n' ;;
+    0) printf 'off\n' ;;
+    *) printf 'invalid (%s)\n' "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" ;;
   esac
 }
 
@@ -1304,6 +1333,7 @@ ROUTE_PROFILE_KEYS=(
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   DECODE_CONTEXT_PARALLEL_SIZE
   NCCL_P2P_LEVEL
   ENABLE_YARN
@@ -1349,6 +1379,7 @@ PROFILE_RESET_KEYS=(
   NEMO_PARALLEL
   NEMO_PP_LAYER_PARTITION
   VLLM_KV_CACHE_LAYOUT
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   DECODE_CONTEXT_PARALLEL_SIZE
   NCCL_P2P_LEVEL
   ENABLE_YARN
@@ -1428,6 +1459,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
   VLLM_ENFORCE_STRICT_TOOL_CALLING
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   MAMBA_CACHE_MODE
   ENFORCE_EAGER
   ACTIVATION_STEERING
@@ -1455,6 +1487,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
   VLLM_ENFORCE_STRICT_TOOL_CALLING
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   ENFORCE_EAGER
   ACTIVATION_STEERING
   NO_ASYNC_SCHEDULING
@@ -1468,6 +1501,93 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   VLLM_INT8KV_FA_PREFILL
   SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH
   SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION
+)
+
+# User-facing settings that are not route-profile keys.  Instance presets
+# capture these in addition to anything explicitly passed through --set so a
+# saved service keeps its model paths, endpoint, topology and chat defaults.
+INSTANCE_PRESET_EXTRA_KEYS=(
+  MODEL_DIR
+  SERVED_NAME
+  SPECULATIVE_MODEL
+  PER_REQUEST_SPEC_DECODE_METRICS
+  PREFILL_SCHEDULE_INTERVAL
+  PLE_PLACEMENT
+  QWEN4_LOOP_ADAPTER
+  GGUF_QSA_CPU_GIB
+  GGUF_QSA_GPU_MIB
+  GGUF_EXPERT_CPU_GIB
+  GGUF_EXPERT_CACHE_SLOTS
+  GGUF_FILE
+  GGUF_MM_PROJ
+  OPTIMIZATION_LEVEL
+  PORT
+  SERVICE_SCOPE
+  API_ALLOWED_ORIGINS
+  GPU_DEVICES
+  TP_SIZE
+  PP_SIZE
+  DP_SIZE
+  CHAT_TEMPLATE_FILE
+  CHAT_TEMPLATE_PRESET
+  REASONING_PARSER
+  DEFAULT_CHAT_TEMPLATE_KWARGS
+  REASONING_MODE
+  REASONING_BUDGET
+  ENABLE_AUTO_TOOL_CHOICE
+  TOOL_CALL_PARSER
+  TOOL_PARSER_PLUGIN
+  ENABLE_PREFIX_CACHING
+  PREFIX_CACHE_RETENTION_INTERVAL
+  PREFIX_CACHE_NEXT_TURN_RETENTION
+  KV_DISK_CACHE_DIR
+  KV_DISK_CPU_BYTES
+  ENABLE_PROMPT_TOKENS_DETAILS
+  DISABLE_PREFIX_CACHING
+  VLLM_ENFORCE_STRICT_TOOL_CALLING
+  MAMBA_CACHE_MODE
+  ENFORCE_EAGER
+  ACTIVATION_STEERING
+  ACTIVATION_STEERING_VECTORS
+  ACTIVATION_STEERING_CAPTURE
+  CUSTOM_ALL_REDUCE_MODE
+  DISABLE_LOG_STATS
+  START_TIMEOUT
+  MM_IMAGE_LIMIT
+  MM_LIMIT_JSON
+  CUDA_VISIBLE_DEVICES
+  CUDA_DEVICE_ORDER
+  LANGUAGE_MODEL_ONLY
+  DISABLE_HYBRID_KV_CACHE_MANAGER
+  DISABLE_CUSTOM_ALL_REDUCE
+  VLLM_ALLOW_LONG_MAX_MODEL_LEN
+  VLLM_TURBOQUANT_SPEC_DECODE_CHUNK_SIZE
+  VLLM_INT8KV_FA_CASCADE_DEQUANT
+  VLLM_INT8KV_FA_CONTINUATION_DEQUANT
+  VLLM_INT8KV_FA_PREFILL
+  SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH
+  SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION
+  SPECULATIVE_DRAFT_TP_SIZE
+  SPECULATIVE_MAX_MODEL_LEN
+  SPECULATIVE_ATTENTION_BACKEND
+  SPECULATIVE_KV_CACHE_DTYPE
+  MTP_K
+  HF_OVERRIDES_JSON
+  ADDITIONAL_CONFIG_JSON
+  SPECULATIVE_CONFIG
+  COMPILATION_CONFIG_JSON
+  ATTENTION_BACKEND
+  HF_ROUTE_MODE
+  HF_DOWNLOAD_ROUTE_MODE
+  HF_ENDPOINT
+  HF_ACTIVE_ENDPOINT
+  HF_OFFICIAL_ENDPOINT
+  HF_MIRROR_ENDPOINT
+  SKIP_STARTUP_SMOKE
+  VLLM_SM75_PREFER_HUMMING
+  DEEPSEEK_MARLIN
+  PROFILE
+  PROFILE_FILE
 )
 
 declare -A CONFIG_FLAG_TO_KEY=()
@@ -1736,6 +1856,15 @@ parse_launcher_args() {
         PRINT_CONFIG=1
         NON_INTERACTIVE=1
         ;;
+      --preflight)
+        PREFLIGHT=1
+        NON_INTERACTIVE=1
+        ;;
+      --preflight-json)
+        PREFLIGHT=1
+        PREFLIGHT_JSON=1
+        NON_INTERACTIVE=1
+        ;;
       --monitor)
         MONITOR_MODE=1
         ;;
@@ -1751,6 +1880,69 @@ parse_launcher_args() {
       --classic)
         CONSOLE_MODE=0
         LAUNCHER_CLASSIC=1
+        ;;
+      --instance-preset)
+        (($#)) || die "--instance-preset expects NAME or PATH."
+        INSTANCE_PRESET_LOAD=$1
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --instance-preset=*)
+        INSTANCE_PRESET_LOAD=${arg#--instance-preset=}
+        [[ -n "$INSTANCE_PRESET_LOAD" ]] || die "--instance-preset expects NAME or PATH."
+        NON_INTERACTIVE=1
+        ;;
+      --save-instance-preset)
+        (($#)) || die "--save-instance-preset expects NAME."
+        INSTANCE_PRESET_SAVE=$1
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --save-instance-preset=*)
+        INSTANCE_PRESET_SAVE=${arg#--save-instance-preset=}
+        [[ -n "$INSTANCE_PRESET_SAVE" ]] || die "--save-instance-preset expects NAME."
+        NON_INTERACTIVE=1
+        ;;
+      --list-instance-presets)
+        INSTANCE_PRESET_LIST=1
+        NON_INTERACTIVE=1
+        ;;
+      --delete-instance-preset)
+        (($#)) || die "--delete-instance-preset expects NAME."
+        INSTANCE_PRESET_DELETE=$1
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --delete-instance-preset=*)
+        INSTANCE_PRESET_DELETE=${arg#--delete-instance-preset=}
+        [[ -n "$INSTANCE_PRESET_DELETE" ]] || die "--delete-instance-preset expects NAME."
+        NON_INTERACTIVE=1
+        ;;
+      --export-instance-preset)
+        (($# >= 2)) || die "--export-instance-preset expects NAME and DESTINATION."
+        INSTANCE_PRESET_EXPORT_NAME=$1
+        INSTANCE_PRESET_EXPORT_PATH=$2
+        shift 2
+        NON_INTERACTIVE=1
+        ;;
+      --import-instance-preset)
+        (($#)) || die "--import-instance-preset expects FILE."
+        INSTANCE_PRESET_IMPORT=$1
+        shift
+        NON_INTERACTIVE=1
+        ;;
+      --import-instance-preset=*)
+        INSTANCE_PRESET_IMPORT=${arg#--import-instance-preset=}
+        [[ -n "$INSTANCE_PRESET_IMPORT" ]] || die "--import-instance-preset expects FILE."
+        NON_INTERACTIVE=1
+        ;;
+      --instance-preset-name)
+        (($#)) || die "--instance-preset-name expects NAME."
+        INSTANCE_PRESET_NAME=$1
+        shift
+        ;;
+      --instance-preset-name=*)
+        INSTANCE_PRESET_NAME=${arg#--instance-preset-name=}
         ;;
       --mode)
         (($#)) || die "--mode expects safe, normal, fast, or aggressive."
@@ -1843,6 +2035,128 @@ parse_launcher_args() {
   done
 }
 
+instance_preset_helper() {
+  python3 "$INSTANCE_PRESET_HELPER" "$@"
+}
+
+validate_instance_preset_options() {
+  local actions=0
+  [[ "$INSTANCE_PRESET_LIST" == "1" ]] && actions=$((actions + 1))
+  [[ -n "$INSTANCE_PRESET_DELETE" ]] && actions=$((actions + 1))
+  [[ -n "$INSTANCE_PRESET_EXPORT_NAME" ]] && actions=$((actions + 1))
+  [[ -n "$INSTANCE_PRESET_IMPORT" ]] && actions=$((actions + 1))
+  [[ -n "$INSTANCE_PRESET_SAVE" ]] && actions=$((actions + 1))
+  (( actions <= 1 )) || die "Choose only one instance preset save/import/export/list/delete action."
+  if [[ -n "$INSTANCE_PRESET_NAME" && -z "$INSTANCE_PRESET_IMPORT" ]]; then
+    die "--instance-preset-name is only supported with --import-instance-preset."
+  fi
+}
+
+load_instance_preset() {
+  local request=$1 path key value explicit_key route_key hard_override
+  local -A preset_explicit=()
+
+  if ! path=$(instance_preset_helper path "$request"); then
+    echo "ERROR: Could not load instance preset: $request" >&2
+    return 1
+  fi
+
+  while IFS= read -r explicit_key; do
+    [[ -n "$explicit_key" ]] || continue
+    preset_explicit["$explicit_key"]=1
+  done < <(instance_preset_helper emit-explicit "$path")
+
+  # Preset values are emitted as NUL-separated key/value pairs by the trusted
+  # helper, so arbitrary paths and JSON values never need shell evaluation.
+  while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    if config_key_has_override "$key"; then
+      continue
+    fi
+    hard_override=0
+    if [[ "$key" == PROFILE || "$key" == PROFILE_FILE || -n "${preset_explicit[$key]+x}" ]]; then
+      hard_override=1
+    else
+      for route_key in "${ROUTE_PROFILE_KEYS[@]}"; do
+        if [[ "$key" == "$route_key" ]]; then
+          hard_override=1
+          break
+        fi
+      done
+    fi
+    # Presence-sensitive neutral defaults must not become explicit overrides;
+    # otherwise MTP/DFlash validation would reject a valid saved route.
+    case "$key:$value" in
+      SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:0|SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:|SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:0|SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:|MTP_K:0|MTP_K:)
+        hard_override=0
+        ;;
+    esac
+    if (( hard_override )); then
+      set_config_override "$key" "$value" preset
+    else
+      printf -v "$key" '%s' "$value"
+      export "$key"
+    fi
+  done < <(instance_preset_helper emit-nul "$path")
+
+  if [[ -n "${PROFILE:-}${PROFILE_FILE:-}" ]] && ! resolve_profile_file >/dev/null 2>&1; then
+    echo "WARNING: Instance preset '$request' references unavailable profile '${PROFILE_FILE:-$PROFILE}'; using its saved self-contained settings." >&2
+    unset PROFILE PROFILE_FILE
+    unset "CONFIG_OVERRIDE_SOURCE[PROFILE]" "CONFIG_OVERRIDE_SOURCE[PROFILE_FILE]" 2>/dev/null || true
+  fi
+}
+
+resolve_instance_preset_defaults() {
+  MODE=${MODE:-fast}
+  PORT=${PORT:-8000}
+  SERVICE_SCOPE=${SERVICE_SCOPE:-local}
+  START_TIMEOUT=${START_TIMEOUT:-900}
+  PP_SIZE=${PP_SIZE:-1}
+}
+
+emit_instance_preset_pairs() {
+  local key
+  local -A seen=()
+  local -a override_keys=()
+
+  for key in \
+    "${ROUTE_PROFILE_KEYS[@]}" \
+    "${NON_INTERACTIVE_CONFIG_KEYS[@]}" \
+    "${NON_INTERACTIVE_BOOLEAN_KEYS[@]}" \
+    "${INSTANCE_PRESET_EXTRA_KEYS[@]}"; do
+    [[ -n "$key" && -z "${seen[$key]:-}" ]] || continue
+    seen[$key]=1
+    [[ ${!key+x} ]] || continue
+    if [[ -z "${!key:-}" && -z "${CONFIG_OVERRIDE_SOURCE[$key]+x}" ]]; then
+      continue
+    fi
+    printf '%s\0%s\0' "$key" "${!key}"
+  done
+
+  if ((${#CONFIG_OVERRIDE_SOURCE[@]})); then
+    mapfile -t override_keys < <(printf '%s\n' "${!CONFIG_OVERRIDE_SOURCE[@]}" | sort -u)
+    for key in "${override_keys[@]}"; do
+      [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || continue
+      [[ -z "${seen[$key]:-}" && ${!key+x} ]] || continue
+      seen[$key]=1
+      printf '%s\0%s\0' "$key" "${!key}"
+    done
+  fi
+}
+
+save_instance_preset() {
+  local name=$1 explicit=""
+  local -a override_keys=()
+  resolve_instance_preset_defaults
+  if ((${#CONFIG_OVERRIDE_SOURCE[@]})); then
+    mapfile -t override_keys < <(printf '%s\n' "${!CONFIG_OVERRIDE_SOURCE[@]}" | sort -u)
+    explicit=$(printf '%s\n' "${override_keys[@]}" | paste -sd ' ' -)
+  fi
+  emit_instance_preset_pairs | instance_preset_helper save \
+    --name "$name" \
+    --launcher-version "${VERSION:-}" \
+    --explicit "$explicit"
+}
+
 reset_route_profile_fields() {
   local key
   for key in "${PROFILE_RESET_KEYS[@]}"; do
@@ -1853,7 +2167,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
       return 0
@@ -2599,6 +2913,7 @@ save_manager_state() {
     printf 'TOOL_CALL_PARSER=%q\n' "${TOOL_CALL_PARSER:-}"
     printf 'TOOL_PARSER_PLUGIN=%q\n' "${TOOL_PARSER_PLUGIN:-}"
     printf 'VLLM_ENFORCE_STRICT_TOOL_CALLING=%q\n' "${VLLM_ENFORCE_STRICT_TOOL_CALLING:-}"
+    printf 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=%q\n' "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}"
     # Mode-derived values (ENFORCE_EAGER / DISABLE_LOG_STATS) are not saved:
     # they are recomputed by apply_mode from MODE on every run.
     printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-}"
@@ -3190,9 +3505,14 @@ prepare_disk_kv_checkpoint_fingerprint() {
   if [[ "$method" != none && "$method" != mtp && -n "$method" ]]; then
     draft_checkpoint=$(effective_speculative_model)
   fi
+  local -a fingerprint_args=("$MODEL_DIR" "$draft_checkpoint")
+  if [[ "${CHECKPOINT_FINGERPRINT_CACHE:-1}" != 0 ]]; then
+    local cache_dir=${CHECKPOINT_FINGERPRINT_CACHE_DIR:-"${RUNTIME_ROOT:-$MANAGER_ROOT}/.cache/checkpoint-fingerprints"}
+    fingerprint_args+=(--cache-dir "$cache_dir")
+  fi
   DISK_KV_CHECKPOINT_FINGERPRINT=$(
     python3 "$PROJECT_ROOT/tools/checkpoint_fingerprint.py" \
-      "$MODEL_DIR" "$draft_checkpoint"
+      "${fingerprint_args[@]}"
   ) || return 1
 }
 
@@ -3673,6 +3993,7 @@ profile_summary() {
     INKLING_PREFIX_TILE
     NEMO_PP_LAYER_PARTITION
     VLLM_KV_CACHE_LAYOUT
+    VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
     DECODE_CONTEXT_PARALLEL_SIZE
     NCCL_P2P_LEVEL
     MAX_MODEL_LEN
@@ -4357,6 +4678,17 @@ Notes:
   - DFlash repo IDs auto-probe Hugging Face official vs mirror at launch.
     Use HF_ENDPOINT or HF_DOWNLOAD_ROUTE_MODE=official|mirror to pin a route.
   - Non-interactive precedence is CLI > ENV > PROFILE > default.
+  - Instance presets are user-owned snapshots of the full Launcher
+    configuration (model/draft paths, endpoint, GPUs, route profile and global
+    chat/tool/reasoning settings); they live outside the repository in
+    ${XDG_CONFIG_HOME:-~/.config}/vllm-2080ti/instance-presets (override with
+    LAUNCHER_INSTANCE_PRESET_DIR). --instance-preset NAME_OR_PATH loads a
+    preset and then launches; CLI options still override preset values.
+    --save-instance-preset NAME saves the resolved config and exits.
+    --list-instance-presets, --delete-instance-preset NAME,
+    --export-instance-preset NAME FILE, and --import-instance-preset FILE
+    manage and move preset files; combine import with
+    --instance-preset-name NAME to store it under a new name.
   - Use --long-prefill-token-threshold to cap per-request prefill under load
     (default 128, 0 disables the cap). --prefill-schedule-interval controls
     how often prefill runs alongside decode (default 4, 1 allows every step).
@@ -4367,6 +4699,9 @@ Notes:
     fitting. Vector files must be visible inside the container (for example
     under the model directory or HF_HOME).
   - --print-config prints the final launch summary and exits without starting.
+  - --preflight runs read-only host and configuration checks after resolving
+    the launch configuration and exits with status 1 on any failed check.
+    --preflight-json prints the same report as a single JSON object.
   - --monitor opens the read-only CLI monitor; --monitor-once prints one
     snapshot. LIVE_METRICS=1 (default) exposes /metrics; LIVE_METRICS=0 disables
     engine stats (equivalent to DISABLE_LOG_STATS=1).
@@ -4832,6 +5167,9 @@ save_current_profile_menu() {
   fi
   write_profile_entry "$target_file.tmp" KV_CACHE_DTYPE "${KV_CACHE_DTYPE:-}"
   write_profile_entry "$target_file.tmp" VLLM_KV_CACHE_LAYOUT "${VLLM_KV_CACHE_LAYOUT:-}"
+  if [[ -n "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" ]]; then
+    write_profile_entry "$target_file.tmp" VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS"
+  fi
   write_profile_entry "$target_file.tmp" DECODE_CONTEXT_PARALLEL_SIZE "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
   write_profile_entry "$target_file.tmp" NCCL_P2P_LEVEL "${NCCL_P2P_LEVEL:-}"
   write_profile_entry "$target_file.tmp" MAX_MODEL_LEN "${MAX_MODEL_LEN:-}"
@@ -5179,6 +5517,7 @@ edit_advanced_parameters() {
   fi
   LANGUAGE_MODEL_ONLY=$(prompt_toggle01 "Language-model only" "${LANGUAGE_MODEL_ONLY:-1}") || return 0
   SKIP_MM_PROFILING=$(prompt_toggle01 "Skip multimodal profiling" "${SKIP_MM_PROFILING:-1}") || return 0
+  VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=$(prompt_toggle01 "Estimate CUDA graph memory before KV allocation" "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-1}") || return 0
   ENFORCE_EAGER=$(prompt_toggle01 "Enforce eager" "${ENFORCE_EAGER:-0}") || return 0
   NO_ASYNC_SCHEDULING=$(prompt_toggle01 "No async scheduling" "${NO_ASYNC_SCHEDULING:-0}") || return 0
   DISABLE_HYBRID_KV_CACHE_MANAGER=$(prompt_toggle01 "Disable hybrid KV cache manager" "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}") || return 0
@@ -8117,6 +8456,9 @@ server_command_summary() {
   if [[ -n "${NCCL_P2P_LEVEL:-}" ]]; then
     printf '%q ' --env "NCCL_P2P_LEVEL=$NCCL_P2P_LEVEL"
   fi
+  if [[ -n "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" ]]; then
+    printf '%q ' --env "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS"
+  fi
   if [[ "$(current_prefix_cache_next_turn_label)" == on ]]; then
     printf '%q ' --env VLLM_SWA_NEXT_TURN_RETENTION=1
   fi
@@ -9362,6 +9704,10 @@ prepare_runtime_defaults() {
     echo "ERROR: Model directory does not exist: $MODEL_DIR" >&2
     return 1
   fi
+  if [[ -n "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" ]]; then
+    VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=$(normalize_cudagraph_memory_profile_value "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS") || return 1
+    export VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+  fi
   local detected_model_family
   detected_model_family=$(guess_model_family "$MODEL_DIR")
   if [[ -z "${MODEL_FAMILY:-}" ]] || {
@@ -9793,6 +10139,7 @@ Launch summary:
   Prefill interval:     ${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL} scheduler steps
   No async scheduling:  ${NO_ASYNC_SCHEDULING:-0}
   CUDA graph captures:  $(current_cudagraph_capture_label)
+  CUDA graph memory estimate: $(current_cudagraph_memory_profile_label)
   Spec decode:          $(current_speculative_label)
   Spec metrics:         ${PER_REQUEST_SPEC_DECODE_METRICS:-none}
   DFlash draft fetch:   $(current_dflash_download_route_label)
@@ -10224,12 +10571,80 @@ has_arg() {
   return 1
 }
 
+run_preflight_checks() {
+  local report_format=${1:-text}
+  local python_bin=${LAUNCHER_PYTHON:-}
+  if [[ -z "$python_bin" ]]; then
+    if [[ -x "$RUNTIME_ROOT/.venv/bin/python" ]]; then
+      python_bin="$RUNTIME_ROOT/.venv/bin/python"
+    else
+      python_bin=$(command -v python3 || true)
+    fi
+  fi
+  if [[ -z "$python_bin" ]]; then
+    echo "ERROR: python3 is required for launcher preflight." >&2
+    return 1
+  fi
+
+  local gpu_devices=${GPU_DEVICES:-}
+  if [[ -z "$gpu_devices" ]]; then
+    gpu_devices=$(detect_default_gpu_devices 2>/dev/null || true)
+  fi
+  local draft_model=""
+  local speculative_method
+  speculative_method=$(effective_speculative_method)
+  if [[ "$speculative_method" != none && "$speculative_method" != mtp && -n "$speculative_method" ]]; then
+    draft_model=$(effective_speculative_model)
+  fi
+  local profile_file=""
+  profile_file=$(resolve_profile_file 2>/dev/null || true)
+
+  local -a args=(
+    --format "$report_format"
+    --model-dir "${MODEL_DIR:-}"
+    --draft-model "${draft_model:-}"
+    --profile "${PROFILE:-}"
+    --profile-file "${profile_file:-${PROFILE_FILE:-}}"
+    --model-family "${MODEL_FAMILY:-}"
+    --mode "${MODE:-}"
+    --gpu-devices "${gpu_devices:-}"
+    --port "${PORT:-8000}"
+    --service-scope "${SERVICE_SCOPE:-localhost}"
+    --log-dir "${LOG_DIR:-}"
+    --state-file "${STATE_FILE:-}"
+    --runtime-root "${RUNTIME_ROOT:-}"
+    --docker-command "${VLLM_DOCKER_COMMAND:-docker}"
+    --docker-image "${VLLM_DOCKER_IMAGE:-}"
+    --kv-disk-cache-dir "${KV_DISK_CACHE_DIR:-}"
+    --kv-disk-cpu-bytes "${KV_DISK_CPU_BYTES:-}"
+    --checkpoint-fingerprint "${DISK_KV_CHECKPOINT_FINGERPRINT:-}"
+    --tp-size "${TP_SIZE:-1}"
+    --pp-size "${PP_SIZE:-1}"
+    --dp-size "${DP_SIZE:-1}"
+    --kv-cache-dtype "${KV_CACHE_DTYPE:-fp16}"
+  )
+  "$python_bin" "$PROJECT_ROOT/tools/launcher_preflight.py" "${args[@]}"
+}
+
 run_start_flow() {
   collect_config_env || return 1
   apply_runtime_policy || return 1
   set_sm75_runtime_env
+  if [[ -n "${INSTANCE_PRESET_SAVE:-}" ]]; then
+    save_instance_preset "$INSTANCE_PRESET_SAVE" || return 1
+    return 0
+  fi
   START_TIMEOUT=${START_TIMEOUT:-900}
+  if [[ "${PREFLIGHT:-0}" == "1" && "${PREFLIGHT_JSON:-0}" == "1" ]]; then
+    select_model_runtime_image
+    run_preflight_checks json
+    return $?
+  fi
   print_review
+  if [[ "${PREFLIGHT:-0}" == "1" ]]; then
+    run_preflight_checks text
+    return $?
+  fi
   if [[ "${PRINT_CONFIG:-0}" == "1" ]] || has_arg "--print-config" "$@"; then
     if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${QWEN_FLASH_HAS_PLE:-0}" == 1 ||
           "$MODEL_FAMILY" == deepseek_v41 || "$MODEL_FAMILY" == qwen4_moe ||
@@ -10261,6 +10676,31 @@ main() {
   apply_launcher_path_defaults
   NON_INTERACTIVE=$(normalize_bool "${NON_INTERACTIVE:-0}")
   PRINT_CONFIG=$(normalize_bool "${PRINT_CONFIG:-0}")
+  validate_instance_preset_options
+
+  if [[ "$INSTANCE_PRESET_LIST" == "1" ]]; then
+    instance_preset_helper list
+    exit 0
+  fi
+  if [[ -n "$INSTANCE_PRESET_DELETE" ]]; then
+    instance_preset_helper delete "$INSTANCE_PRESET_DELETE"
+    exit 0
+  fi
+  if [[ -n "$INSTANCE_PRESET_EXPORT_NAME" ]]; then
+    instance_preset_helper export "$INSTANCE_PRESET_EXPORT_NAME" "$INSTANCE_PRESET_EXPORT_PATH"
+    exit 0
+  fi
+  if [[ -n "$INSTANCE_PRESET_IMPORT" ]]; then
+    if [[ -n "$INSTANCE_PRESET_NAME" ]]; then
+      instance_preset_helper import "$INSTANCE_PRESET_IMPORT" --name "$INSTANCE_PRESET_NAME"
+    else
+      instance_preset_helper import "$INSTANCE_PRESET_IMPORT"
+    fi
+    exit 0
+  fi
+  if [[ -n "$INSTANCE_PRESET_LOAD" ]]; then
+    load_instance_preset "$INSTANCE_PRESET_LOAD" || exit 1
+  fi
 
   if [[ "${MONITOR_MODE:-0}" == "1" ]]; then
     run_cli_monitor

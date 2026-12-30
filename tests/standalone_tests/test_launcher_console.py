@@ -673,6 +673,82 @@ class ConsoleDataTests(unittest.TestCase):
         self.assertEqual(parsed, values)
         self.assertEqual(data.shell_quote("a b"), "'a b'")
 
+    def test_instance_preset_store_roundtrip_and_portability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = data.PresetStore(root / "instance-presets")
+            info = store.save(
+                "Muse 2xT10 / 650K",
+                {
+                    "MODEL_DIR": "/models/Muse-Glimmer",
+                    "SERVED_NAME": "muse",
+                    "PORT": "8012",
+                    "SERVICE_SCOPE": "lan",
+                    "GPU_DEVICES": "0,1",
+                    "REASONING_MODE": "on",
+                    "LOG_DIR": "/repo/run-logs",
+                    "STATE_FILE": "/repo/run-logs/start-manager.state",
+                    "LAUNCHER_INSTANCE_PRESET_DIR": "/tmp/presets",
+                    "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH": "0",
+                },
+                explicit=["PORT"],
+            )
+            self.assertEqual(info.name, "Muse 2xT10 / 650K")
+            self.assertEqual(info.port, "8012")
+            self.assertTrue(info.path.is_file())
+            payload = json.loads(info.path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema"], data.presets.SCHEMA)
+            self.assertNotIn("LOG_DIR", payload["values"])
+            self.assertNotIn("STATE_FILE", payload["values"])
+            self.assertNotIn("LAUNCHER_INSTANCE_PRESET_DIR", payload["values"])
+            self.assertEqual(payload["values"]["MODEL_DIR"], "/models/Muse-Glimmer")
+            loaded = store.load("muse 2xt10 / 650k")
+            self.assertEqual(loaded["values"]["SERVICE_SCOPE"], "lan")
+            self.assertEqual(loaded["explicit"], ["PORT"])
+
+            exported = root / "backup" / "muse.json"
+            store.export(info.id, str(exported))
+            imported, existed = store.import_file(str(exported), name="Imported Muse")
+            self.assertFalse(existed)
+            self.assertEqual(imported.name, "Imported Muse")
+            self.assertEqual(imported.port, "8012")
+            with self.assertRaises(data.PresetError):
+                store.import_file(str(exported), name="imported muse", overwrite=False)
+            with self.assertRaises(data.PresetError):
+                store.load("missing")
+
+            # Legacy shell state files can be imported without executing them.
+            state = root / "start-manager.state"
+            state.write_text(
+                "launcher_state_version=2\n"
+                "MODEL_DIR='/models/Qwen with spaces'\n"
+                "PORT=8000\n"
+                "SERVICE_SCOPE=local\n"
+                "LOG_DIR=/repo/run-logs\n",
+                encoding="utf-8",
+            )
+            state_info, _ = store.import_file(str(state), name="From State")
+            self.assertEqual(state_info.model_dir, "/models/Qwen with spaces")
+
+            # Dangerous shell-control settings are rejected on import.
+            bad = root / "bad.json"
+            bad.write_text(
+                json.dumps(
+                    {
+                        "schema": data.presets.SCHEMA,
+                        "version": 1,
+                        "name": "bad",
+                        "values": {"MODEL_DIR": "/models/x", "LD_PRELOAD": "/tmp/evil.so"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(data.PresetError):
+                store.import_file(str(bad))
+
+            store.delete("Imported Muse")
+            self.assertFalse(store.exists("Imported Muse"))
+
     def test_model_detection_and_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2097,6 +2173,28 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertLess(
                     report.index("Code"), report.index("Scientific computing")
                 )
+                zh_snapshot = runner.snapshot(lang="zh")
+                zh_rows = {row["key"]: row for row in zh_snapshot["rows"]}
+                self.assertEqual(zh_snapshot["lang"], "zh")
+                self.assertEqual(zh_rows["std_4k"]["label"], "4K/128 连续复读")
+                self.assertIn("三轮中位数", zh_rows["std_4k"]["note"])
+                self.assertIn("提前结束于 96/16384 tokens", zh_rows["real_code"]["note"])
+                self.assertTrue(
+                    any("4K/128 预热" in line for line in zh_snapshot["logs"])
+                )
+                zh_long = zh_snapshot["long"]
+                self.assertIn("满上下文输入 32512 tokens", zh_long[1]["note"])
+                zh_report = data.build_benchmark_report(zh_snapshot)
+                self.assertIn("总体性能测试报告", zh_report)
+                self.assertIn("4K/128 连续复读", zh_report)
+                self.assertIn("三轮中位数", zh_report)
+                # The original language snapshot remains independent.
+                en_again = runner.snapshot()
+                self.assertEqual(en_again["lang"], "en")
+                self.assertEqual(
+                    en_again["rows"][0]["label"], "4K/128 repeat"
+                )
+                self.assertIn("3-run median", en_again["rows"][0]["note"])
         finally:
             server.stop()
 
@@ -2906,6 +3004,95 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertEqual(app.home_focus, len(app.home_action_ids()) - 1)
                 app.handle_key(ui.KeyEvent("right"))
                 self.assertEqual(app.home_focus, 0)
+
+    def test_instance_preset_save_apply_import_and_missing_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            model_dir = tmp_path / "Muse-Glimmer-1.5-30B"
+            write_model(model_dir, model_type="qwen3_5", quant="fp8")
+            logs = tmp_path / "logs"
+            logs.mkdir()
+            state_file = logs / "start-manager.state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model_dir}\n"
+                "SERVED_NAME=muse-650k\n"
+                "MODE=fast\n"
+                "PORT=8012\n"
+                "SERVICE_SCOPE=lan\n"
+                "GPU_DEVICES=0,1\n"
+                "DP_SIZE=1\n"
+                "TP_SIZE=2\n"
+                "PP_SIZE=1\n"
+                "REASONING_MODE=on\n"
+                "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=0\n",
+                encoding="utf-8",
+            )
+            preset_root = tmp_path / "instance-presets"
+            with mock.patch.dict(os.environ, {"LAUNCHER_INSTANCE_PRESET_DIR": str(preset_root)}):
+                app = self.make_app(tmp_path, page="instances")
+                self.assertTrue(str(app.preset_store.root).startswith(str(preset_root)))
+                app.open_save_preset_modal()
+                self.assertEqual(app.modal["kind"], "input")
+                app.modal["buffer"].set_text("Console Muse")
+                app.modal_confirm()
+                self.assertTrue(any(info.name == "Console Muse" for info in app.preset_store.list()))
+                payload = app.preset_store.load("Console Muse")
+                self.assertEqual(payload["values"]["MODEL_DIR"], str(model_dir))
+                self.assertEqual(payload["values"]["PORT"], "8012")
+                self.assertEqual(payload["values"]["SERVICE_SCOPE"], "lan")
+                self.assertEqual(payload["values"]["REASONING_MODE"], "on")
+
+                app.config.set("PORT", "9999")
+                app.config.set("SERVED_NAME", "changed")
+                app.config.save_state()
+                app.apply_instance_preset("Console Muse")
+                self.assertEqual(app.config.get("PORT"), "8012")
+                self.assertEqual(app.config.get("SERVED_NAME"), "muse-650k")
+                self.assertEqual(app.config.get("SERVICE_SCOPE"), "lan")
+                self.assertEqual(app.config.get("REASONING_MODE"), "on")
+
+                # Importing through the console loads the imported preset.
+                source = tmp_path / "imported.json"
+                app.preset_store.export("Console Muse", str(source))
+                data_obj = json.loads(source.read_text(encoding="utf-8"))
+                data_obj["name"] = "Imported Muse"
+                data_obj["values"]["PORT"] = "8123"
+                source.write_text(json.dumps(data_obj), encoding="utf-8")
+                app.open_import_preset_modal()
+                self.assertEqual(app.modal["kind"], "input")
+                app.modal["buffer"].set_text(str(source))
+                app.modal_confirm()
+                self.assertEqual(app.config.get("PORT"), "8123")
+                self.assertEqual(app.config.get("SERVED_NAME"), "muse-650k")
+                self.assertTrue(any(info.name == "Imported Muse" for info in app.preset_store.list()))
+
+                # A preset whose route profile is not installed must still load
+                # with its self-contained saved values.
+                app.preset_store.save(
+                    "Missing Profile",
+                    {
+                        "MODEL_DIR": str(model_dir),
+                        "SERVED_NAME": "missing-profile-model",
+                        "PROFILE": "does/not/exist.env",
+                        "PORT": "8124",
+                        "SERVICE_SCOPE": "local",
+                    },
+                )
+                app.apply_instance_preset("Missing Profile")
+                self.assertEqual(app.config.get("PORT"), "8124")
+                self.assertEqual(app.config.get("SERVED_NAME"), "missing-profile-model")
+                self.assertEqual(app.config.profile, "")
+                self.assertEqual(app.config.profile_file, "")
+
+                # A running instance asks before replacing its configuration.
+                with mock.patch.object(app.instances, "is_running", return_value=True):
+                    app.apply_instance_preset("Console Muse")
+                self.assertEqual(app.modal["kind"], "confirm")
+                self.assertIn("Console Muse", app.modal["body"])
+                app.modal_confirm()
+                self.assertEqual(app.config.get("PORT"), "8012")
+                app.close()
 
     def test_quit_requires_confirmation_and_service_shortcuts_are_removed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -6621,7 +6808,14 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("长文稳定性柱状图", zh_chart_text)
                 self.assertIn("prefill 峰值", zh_chart_text)
                 self.assertIn("decode 峰值", zh_chart_text)
+                self.assertIn("4K/128 连续复读", zh_chart_text)
+                self.assertIn("生成文本报告", zh_chart_text)
+                self.assertNotIn("4K/128 repeat", zh_chart_text)
                 app.lang = "en"
+                en_chart_again = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("4K/128 repeat", en_chart_again)
+                self.assertIn("Save text report", en_chart_again)
+                self.assertNotIn("4K/128 连续复读", en_chart_again)
                 self.assertLess(
                     chart_text.index("Code"),
                     chart_text.index("Scientific computing"),

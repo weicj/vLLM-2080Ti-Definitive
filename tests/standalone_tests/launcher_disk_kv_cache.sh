@@ -17,11 +17,13 @@ KV_DISK_CACHE_RATIO=75
 KV_DISK_CACHE_MIN_TOKENS=512
 ENABLE_PREFIX_CACHING=1
 DISABLE_PREFIX_CACHING=0
+CHECKPOINT_FINGERPRINT_CACHE_DIR="$fixture_dir/fingerprint-cache"
 mkdir -p "$MODEL_DIR" "$fixture_dir/draft"
 printf 'original weights\n' > "$MODEL_DIR/model.safetensors"
 printf 'draft weights\n' > "$fixture_dir/draft/model.safetensors"
 prepare_disk_kv_checkpoint_fingerprint
 original_fingerprint=$DISK_KV_CHECKPOINT_FINGERPRINT
+[[ -n "$(find "$CHECKPOINT_FINGERPRINT_CACHE_DIR" -name '*.json' -print -quit)" ]]
 prepare_disk_kv_checkpoint_fingerprint
 [[ "$DISK_KV_CHECKPOINT_FINGERPRINT" == "$original_fingerprint" ]]
 printf 'replacement weights\n' > "$MODEL_DIR/model.safetensors"
