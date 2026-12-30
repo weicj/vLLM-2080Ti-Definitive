@@ -13,6 +13,7 @@ preserves the checkpoint's fractional offsets.
 from __future__ import annotations
 
 import json
+import os
 import weakref
 from dataclasses import replace
 from typing import Any
@@ -75,6 +76,11 @@ def _invalidate_quant_cache() -> None:
     global _LAST_QUANT, _QUANT_GEN
     _LAST_QUANT = None
     _QUANT_GEN += 1
+
+
+def _w4a8_fused_peer_allowed() -> bool:
+    value = os.getenv("VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED", "")
+    return value.strip().lower() in {"1", "true", "yes"}
 
 
 def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales) -> bool:
@@ -311,7 +317,13 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
     ) -> bool:
         if _muse_w4a8 is None:
             return False
-        min_rows = 128 if getattr(layer, "_muse_fuse_reduce", False) else 512
+        fuse_reduce = bool(getattr(layer, "_muse_fuse_reduce", False))
+        if fuse_reduce and not _w4a8_fused_peer_allowed():
+            # The fused consumer waits on peer flags without a paired
+            # non-fused wait and there is no GPU-validated watchdog yet; only
+            # use it when explicitly trusted.
+            fuse_reduce = False
+        min_rows = 128 if fuse_reduce else 512
         if rows < min_rows or rows > 2048 or n > 8192:
             return False
         if torch.cuda.is_current_stream_capturing():
@@ -339,7 +351,7 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         comm = self._peer_comm
         if comm is None or not comm.fits(rows, n):
             return False
-        if getattr(layer, "_muse_fuse_reduce", False):
+        if fuse_reduce and getattr(comm, "fused_supported", False):
             layer._w4a8_pending = comm.run_fused(
                 layer,
                 codes,

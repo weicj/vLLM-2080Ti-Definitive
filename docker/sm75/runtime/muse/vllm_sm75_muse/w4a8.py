@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ctypes as ct
+import os
 from pathlib import Path
 
 import torch
@@ -414,6 +415,38 @@ _FLAG_REGION_BYTES = 4096
 _PEER_SLOTS = 8
 _PEER_COMMS: dict[tuple[int, int], "PeerAllReduce"] = {}
 _PEER_DISABLED: dict[tuple[int, int], str] = {}
+_PEER_TRUST_ENV = "VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED"
+
+
+def _peer_pipeline_allowed() -> bool:
+    """Conservative entry gate for the private CUDA-IPC peer pipeline.
+
+    Launcher-side P2P / custom-all-reduce disable switches make the private
+    peer path unsafe: the exchange buffer is allocated with raw ``cudaMalloc``
+    and never counted in the KV budget.  When such switches are present the
+    caller falls back to NCCL.  ``VLLM_MUSE_W4A8_PEER=0`` is an unconditional
+    opt-out.
+    """
+    for name in (
+        "VLLM_DISABLE_CUSTOM_ALL_REDUCE",
+        "VLLM_DISABLE_P2P",
+        "NCCL_P2P_DISABLE",
+    ):
+        if os.getenv(name, "").strip().lower() in {"1", "true", "yes"}:
+            return False
+    peer_env = os.getenv("VLLM_MUSE_W4A8_PEER")
+    if peer_env is not None:
+        return peer_env.strip() not in {"0", "false", "False", "off", "OFF"}
+    return True
+
+
+def _fused_peer_reduce_trusted() -> bool:
+    """Fused peer reduce is opt-in until the flag watchdog is GPU-validated."""
+    return os.getenv(_PEER_TRUST_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 def _exchange_handles(handle: bytes, device: torch.device | int) -> bytes:
@@ -436,6 +469,13 @@ def _exchange_handles(handle: bytes, device: torch.device | int) -> bytes:
 
 class PeerAllReduce:
     """Two-rank peer exchange buffer and pipelined GEMM/all-reduce entry."""
+
+    def __new__(cls, *args, **kwargs):
+        obj = super().__new__(cls)
+        # ``__new__`` bypasses ``__init__``; default the fused guard closed so
+        # a partially built instance never silently enables fused reduce.
+        obj.fused_supported = False
+        return obj
 
     def __init__(
         self,
@@ -493,6 +533,10 @@ class PeerAllReduce:
         self.remote_flags = self.peer_base + self.flags_off
         self.seq = 1
         self.bslot = 0
+        # `fused_supported` defaults to False in __new__; it stays closed
+        # unless the runtime is explicitly trusted to use the peer flag
+        # watchdog (not yet GPU-validated).
+        self.fused_supported = _fused_peer_reduce_trusted()
 
     def fits(self, rows: int, n: int) -> bool:
         return rows <= self.max_rows and n <= self.max_cols
@@ -557,6 +601,11 @@ class PeerAllReduce:
         npad: int,
         compute_stream: int,
     ) -> dict:
+        if not self.fused_supported:
+            raise RuntimeError(
+                "fused peer reduce disabled until the peer flag watchdog is "
+                "GPU-validated"
+            )
         chunk_rows = self.chunk_rows
         nchunks = (rows + chunk_rows - 1) // chunk_rows
         if nchunks > 16:
@@ -610,6 +659,8 @@ def get_peer_comm(
     max_cols: int = 8192,
     chunk_rows: int = 128,
 ) -> PeerAllReduce | None:
+    if not _peer_pipeline_allowed():
+        return None
     key = (int(device), int(local_dev))
     if key in _PEER_COMMS:
         return _PEER_COMMS[key]
