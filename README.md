@@ -12,7 +12,7 @@ Current: v0.3.9-dev153 ([VERSION](VERSION))
 Latest: v0.3.8
 [CHANGELOG](CHANGELOG.md)
 
-0.3.x deployments use Docker. Default image: official vLLM 0.34.0 base, CUDA 13.0 ([release metadata and digests](PROJECT_RELEASE.env), [VERSION](VERSION)).
+0.3.x deployments use Docker. Default image: official vLLM 0.34.0 base, CUDA 13.0 ([release metadata and digests](PROJECT_RELEASE.env)).
 
 It is based on upstream vLLM; retain the upstream license and attribution to `github.com/weicj` in derivatives.
 [Join Discord community](https://discord.gg/VFqVVySdMS).

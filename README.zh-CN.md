@@ -12,7 +12,7 @@
 最新版本：v0.3.8
 [版本记录](CHANGELOG.md)
 
-0.3.x 使用 Docker 部署。默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0（[发布元数据与 digest](PROJECT_RELEASE.env)、[VERSION](VERSION)）。
+0.3.x 使用 Docker 部署。默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0（[发布元数据与 digest](PROJECT_RELEASE.env)）。
 
 本项目基于上游 vLLM；再发布派生版本时保留上游许可证与 `github.com/weicj` 项目署名。
 [加入 Discord 交流群](https://discord.gg/VFqVVySdMS)。
