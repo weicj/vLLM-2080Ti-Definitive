@@ -24,12 +24,23 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "launcher_monitor.py"
 
 
-def metric_text(prompt: float, generation: float, requests: float) -> str:
+def metric_text(
+    prompt: float,
+    generation: float,
+    requests: float,
+    prefill_computed: float | None = None,
+) -> str:
+    computed_lines = ""
+    if prefill_computed is not None:
+        computed_lines = f"""# HELP vllm:prefill_computed_tokens_total Live prefill tokens.
+# TYPE vllm:prefill_computed_tokens_total counter
+vllm:prefill_computed_tokens_total{{engine="0",model_name="Fake"}} {prefill_computed}
+"""
     return f"""# HELP vllm:prompt_tokens_total Prompt tokens.
 # TYPE vllm:prompt_tokens_total counter
 vllm:prompt_tokens_total{{engine="0",model_name="Fake"}} {prompt}
 vllm:prompt_tokens_total{{engine="1",model_name="Fake"}} 0
-# TYPE vllm:generation_tokens_total counter
+{computed_lines}# TYPE vllm:generation_tokens_total counter
 vllm:generation_tokens_total{{engine="0",model_name="Fake"}} {generation}
 # TYPE vllm:request_success_total counter
 vllm:request_success_total{{engine="0",model_name="Fake",finished_reason="stop"}} {requests}
@@ -321,6 +332,36 @@ class RouteStateTests(unittest.TestCase):
         self.assertAlmostEqual(view.prefill, 100.0)
         self.assertAlmostEqual(view.decode, 20.0)
         self.assertEqual(view.recent[0].prefill, 100.0)
+
+    def test_live_prefill_uses_computed_token_counter_before_prompt_total_jumps(self):
+        route = self.make_route()
+        first = lm.parse_prometheus(
+            metric_text(1000, 200, 10, prefill_computed=0)
+        )
+        second = lm.parse_prometheus(
+            metric_text(2000, 200, 10, prefill_computed=300)
+        )
+        self.assertEqual(first.counter("vllm:prefill_computed_tokens"), 0.0)
+        self.assertEqual(second.counter("vllm:prefill_computed_tokens"), 300.0)
+        route.apply_metrics(first, 100.0, 1000.0)
+        route.apply_metrics(second, 101.0, 1001.0)
+        self.assertAlmostEqual(route.targets["prefill"], 300.0)
+        route.snap_display()
+        self.assertAlmostEqual(route.view().prefill, 300.0)
+
+    def test_live_prefill_zero_metric_does_not_fall_back_to_prompt_tokens(self):
+        route = self.make_route()
+        first = lm.parse_prometheus(
+            metric_text(1000, 200, 10, prefill_computed=0)
+        )
+        second = lm.parse_prometheus(
+            metric_text(2000, 200, 10, prefill_computed=0)
+        )
+        route.apply_metrics(first, 100.0, 1000.0)
+        route.apply_metrics(second, 101.0, 1001.0)
+        self.assertEqual(route.targets["prefill"], 0.0)
+        route.snap_display()
+        self.assertEqual(route.view().prefill, 0.0)
 
     def test_cache_metadata_and_per_slot_context_are_exposed(self):
         route = lm.RouteState(

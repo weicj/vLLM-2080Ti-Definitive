@@ -83,6 +83,14 @@ color depth falls back from truecolor to 256 colors using the nearest xterm-256
 cube/grayscale-ramp color (so dark custom themes stay dark); non-UTF-8 terminals
 get an ASCII glyph set.
 
+Live prefill throughput prefers the runtime's `vllm:prefill_computed_tokens`
+counter, which advances on every engine step by the prompt tokens scheduled for
+prefill compute (cached prompt tokens and decode tokens are excluded, and
+recomputed prompt tokens after preemption are counted again), so long prompts
+show prefill speed while they are still prefilling. On runtimes without that
+metric the monitor falls back to `vllm:prompt_tokens` (which updates when the
+request emits its first token).
+
 ## Enabling live metrics
 
 The monitor reads vLLM Prometheus counters from

@@ -543,6 +543,11 @@ fallback used by the standalone monitor) and adds mouse interaction:
   inner width of the card, so the chart adapts when the terminal is resized
   instead of staying right-aligned in a fixed-width block; narrow layouts fall
   back to a compact sparkline when space is insufficient.
+  Live prefill speed prefers `vllm:prefill_computed_tokens`, incremented each
+  engine step by prompt tokens scheduled for prefill compute (cached prompt and
+  decode tokens excluded; recomputed tokens counted again), so long prompts
+  show speed before the first token; older runtimes fall back to
+  `vllm:prompt_tokens`.
 - **Slots & cache**: expanded per-slot rows (`S1`, `S2`, …) with context tokens
   and a progress bar (`context / MAX_MODEL_LEN`), prefixed prefill/decode
   speeds, each slot's share of the engine KV-cache pool, and prefix reuse from
