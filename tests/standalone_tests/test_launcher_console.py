@@ -7479,6 +7479,7 @@ class ConsoleAppTests(unittest.TestCase):
                     "LIVE_METRICS",
                     "ENFORCE_EAGER",
                     "NO_ASYNC_SCHEDULING",
+                    "ALLOW_KV_OVERSUBSCRIPTION",
                     "VLLM_ALLOW_LONG_MAX_MODEL_LEN",
                     "COMPILATION_CONFIG_JSON",
                     "ADDITIONAL_CONFIG_JSON",

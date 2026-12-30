@@ -115,6 +115,31 @@ of `1` allows prefill every step. A longer interval gives active decode more
 steps while new prompts wait longer for their first token. The scheduler
 can relax the interval when requests back up.
 
+## KV cache oversubscription
+
+By default the launcher requires the startup KV pool to admit the configured
+worst case, `MAX_NUM_SEQS × MAX_MODEL_LEN` tokens, and vLLM reserves the full
+input sequence length before admitting a request (`--scheduler-reserve-full-isl`,
+on by default in vLLM 0.34.0). This prevents long prompts from queuing behind a
+KV pool that can never hold them at full context.
+
+Enable `--allow-kv-oversubscription` (or `ALLOW_KV_OVERSUBSCRIPTION=1`, or
+`--set ALLOW_KV_OVERSUBSCRIPTION=1`; the classic Advanced options and Launcher
+console Service settings expose the same toggle) to bypass only the launcher
+worst-case multi-stream admission failure and pass `--no-scheduler-reserve-full-isl`
+to vLLM. The startup KV pool must still hold at least one full `MAX_MODEL_LEN`
+context; oversubscription never permits a pool smaller than a single request's
+configured context. vLLM then admits requests against current KV availability
+instead of charging every request's full context up front. For example, a
+2M-token KV pool can serve `MAX_NUM_SEQS=8` with `MAX_MODEL_LEN=1048576` while
+the active requests' combined live KV stays within capacity; streams whose
+combined context exceeds the pool wait and may be preempted and recomputed,
+so admission does not guarantee completion.
+
+This is not a capacity increase: it changes admission only. Leave headroom for
+prefill activations and verify the live KV sum under the target workload. The
+default remains off.
+
 ## SWA next-turn prefix retention
 
 Prefix caching normally reuses only the full-attention KV blocks of a completed
@@ -266,14 +291,24 @@ file's device/inode/size/mtime/ctime identity match; any change or corrupt
 entry triggers a full re-hash. Set `CHECKPOINT_FINGERPRINT_CACHE_DIR` to move
 the cache or `CHECKPOINT_FINGERPRINT_CACHE=0` to disable it.
 
-Disk KV caching is unavailable for Muse-Glimmer text and image routes on
-vLLM 0.34.0. The OffloadingConnector `kv_role: kv_both` role makes vLLM treat
-the disabled (`limit=0`) video modality as an embedding-only modality and
-inflates the encoder budget from 4,096 to 76,800 tokens, causing startup encoder
-profiling to run out of memory. The launcher rejects this combination; disable
-disk KV or use a text-only route until upstream vLLM fixes it.
-See [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324)
-and [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
+Disk KV caching supports Muse-Glimmer text and image routes. vLLM 0.34.0
+treated the in-engine OffloadingConnector `kv_role: kv_both` role as a
+disaggregated KV consumer, which made the disabled (`limit=0`) video modality
+look like an embedding-only modality and inflated the encoder budget from 4,096
+to 76,800 tokens, causing startup encoder profiling to run out of memory. The
+shared runtime patch excludes `OffloadingConnector` from that consumer check,
+so the encoder budget stays at 4,096 tokens. See
+[issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) and
+[vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843).
+On the Superserver 2 × T10 host, a Muse-Glimmer-1.5-30B-INT4 probe after
+restart reused 2,944 and 2,368 prompt tokens (677/677 filesystem chunk hits,
+180,244,480 bytes read back) with the encoder budget at 4,096 tokens and no
+startup OOM. A separate image-prompt probe of the same route with an image
+plus short text (342 prompt tokens, 164 image tokens) created 320 cache tokens
+and 29 MiB across 113 files on its first run. After restarting with the same
+disk-cache directory, the same image prompt completed with HTTP 200,
+`cached_tokens=320`, and `created_cache_tokens=0`, again with the encoder
+budget at 4,096 tokens and no startup OOM.
 
 ### Prefix scope policy
 

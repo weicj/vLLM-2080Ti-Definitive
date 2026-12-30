@@ -79,6 +79,26 @@ Launcher 默认在有其他请求竞争时限制每条请求单步 prefill 最�
 上限设为 `0` 关闭限制，间隔设为 `1` 允许每步 prefill。调大间隔会给正在解码的
 请求留出更多调度步，新请求的首字延迟也会增加。请求积压时，调度器可以放宽间隔。
 
+## KV 缓存超售
+
+默认情况下，launcher 要求启动时的 KV 池能容纳配置的最坏情况――
+`MAX_NUM_SEQS × MAX_MODEL_LEN` 个 token；vLLM 也会在准入请求前预留完整输入
+序列长度（`--scheduler-reserve-full-isl`，在 vLLM 0.34.0 中默认开启）。这样可以
+避免长 prompt 排在一个永远无法容纳其满上下文的 KV 池后面。
+
+开启 `--allow-kv-oversubscription`（或 `ALLOW_KV_OVERSUBSCRIPTION=1`，或
+`--set ALLOW_KV_OVERSUBSCRIPTION=1`；经典菜单的 Advanced options 和 Launcher
+console 的 Service 设置也提供同一开关）后，只会跳过 launcher 的最坏情况多路
+并发准入失败，并向 vLLM 传入 `--no-scheduler-reserve-full-isl`。启动 KV 池仍
+必须至少容纳一次完整的 `MAX_MODEL_LEN` 上下文；超售不会允许 KV 池小于单请求
+配置的上下文。vLLM 随后按当前 KV 余量准入请求，而不是预扣每条请求的完整
+上下文。例如，2M token 的 KV 池可以在 `MAX_NUM_SEQS=8`、`MAX_MODEL_LEN=1048576`
+下运行，只要并发请求当前的 KV 总和不超过容量；超出容量的请求会排队，并可能被
+抢占后重新计算，因此准入不保证请求一定完成。
+
+这不是容量提升，只改变准入策略。仍需为 prefill 激活留出余量，并在目标负载下
+检查实时 KV 总和。该开关默认关闭。
+
 ## SWA 下一轮前缀保留
 
 前缀缓存通常只复用已完成请求的全注意力 KV 块；滑动窗口 KV 块在请求结束时释放，
@@ -179,7 +199,9 @@ Launcher 可以启用 vLLM 内置的 `OffloadingConnector`，通过 CPU 暂存�
 
 启用 host IPC（例如 Docker Compose 中的 `ipc: host`）时，CPU 暂存层会映射 `/dev/shm/vllm_offload_<engine_id>.mmap`（适用时还有每个 rank 的分片后缀），大小由暂存分配决定。正常关闭引擎会 unlink 该文件，但容器被直接重启或强杀时，旧 `engine_id` 的文件可能残留；每次重启都会创建新文件，因此 `/dev/shm` 可能按每次重启数 GiB 增长。停止服务后请检查 `/dev/shm`，确认没有运行中的引擎使用对应文件后再手动删除残留的 `vllm_offload_*.mmap`；正在运行的引擎的 mmap 文件不能删除。
 
-在 vLLM 0.34.0 上，Muse-Glimmer 图文路线不能使用磁盘 KV 缓存。Launcher 使用 `kv_role: kv_both` 的 `OffloadingConnector` 会让 vLLM 把已禁用（`limit=0`）的 `video` 模态当作只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。Launcher 会拒绝该组合；在上游 vLLM 修复前请关闭磁盘 KV，或改用纯文本路线。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
+Muse-Glimmer 图文路线支持磁盘 KV 缓存。vLLM 0.34.0 曾把引擎内 `kv_role: kv_both` 的 `OffloadingConnector` 当作分离式 KV consumer，使已禁用（`limit=0`）的 `video` 模态看起来像只接收 embedding 的模态，将编码器预算从 4,096 提高到 76,800 tokens，导致启动时的编码器 profiling OOM。共享运行时补丁将 `OffloadingConnector` 排除在该 consumer 判定之外，编码器预算保持 4,096 token。参见 [issue #324](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/324) 与 [vllm-project/vllm#76843](https://github.com/vllm-project/vllm/issues/76843)。
+在超服 2 × T10 主机上，Muse-Glimmer-1.5-30B-INT4 服务重启后的探测请求复用 2,944 与 2,368 个 prompt token（677/677 文件系统块命中，读回 180,244,480 字节），编码器预算保持 4,096 token，未发生启动 OOM。
+同一路线的图文探测（图像加短文本，共 342 个 prompt token，其中 164 个图像 token）冷启动创建了 320 个缓存 token，写入 113 个文件共 29 MiB；使用同一磁盘缓存目录重启后，同一图文请求返回 HTTP 200，`cached_tokens=320`、`created_cache_tokens=0`，编码器预算仍为 4,096 token，启动过程未发生 OOM。
 
 ### 前缀范围策略
 

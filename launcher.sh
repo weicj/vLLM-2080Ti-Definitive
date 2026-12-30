@@ -448,9 +448,13 @@ validate_configured_kv_concurrency() {
   local log_file=$1
   local max_num_seqs=${MAX_NUM_SEQS:-1}
   local max_model_len=${MAX_MODEL_LEN:-0}
-  local total required
+  local total required allow_oversubscription
 
-  if [[ ! "$max_num_seqs" =~ ^[1-9][0-9]*$ ]] || (( max_num_seqs <= 1 )); then
+  if [[ ! "$max_num_seqs" =~ ^[1-9][0-9]*$ ]]; then
+    return 0
+  fi
+  allow_oversubscription=$(normalize_bool "${ALLOW_KV_OVERSUBSCRIPTION:-0}")
+  if (( max_num_seqs <= 1 )) && [[ "$allow_oversubscription" != "1" ]]; then
     return 0
   fi
   if [[ ! "$max_model_len" =~ ^[1-9][0-9]*$ ]]; then
@@ -465,6 +469,17 @@ validate_configured_kv_concurrency() {
 
   required=$((max_num_seqs * max_model_len))
   if (( total < required )); then
+    if [[ "$allow_oversubscription" == "1" ]]; then
+      if (( total < max_model_len )); then
+        echo "ERROR: configured MAX_MODEL_LEN cannot be admitted by the allocated GPU KV cache." >&2
+        echo "  GPU KV tokens: $total" >&2
+        echo "  Required:      $max_model_len (one full context)" >&2
+        echo "  Oversubscription relaxes only the MAX_NUM_SEQS x MAX_MODEL_LEN concurrency check." >&2
+        return 1
+      fi
+      echo "KV concurrency check: oversubscription enabled ($total tokens < $max_num_seqs x $max_model_len = $required); requests may queue or preempt when the KV pool is full."
+      return 0
+    fi
     echo "ERROR: configured concurrency cannot be admitted by the allocated GPU KV cache." >&2
     echo "  GPU KV tokens: $total" >&2
     echo "  Required:      $max_num_seqs x $max_model_len = $required" >&2
@@ -1467,6 +1482,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   ACTIVATION_STEERING_VECTORS
   ACTIVATION_STEERING_CAPTURE
   CUSTOM_ALL_REDUCE_MODE
+  ALLOW_KV_OVERSUBSCRIPTION
   DISABLE_LOG_STATS
   RUNTIME_ROOT
   LOG_DIR
@@ -1494,6 +1510,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   NO_ASYNC_SCHEDULING
   DISABLE_HYBRID_KV_CACHE_MANAGER
   DISABLE_CUSTOM_ALL_REDUCE
+  ALLOW_KV_OVERSUBSCRIPTION
   DISABLE_LOG_STATS
   VLLM_ALLOW_LONG_MAX_MODEL_LEN
   VLLM_TURBOQUANT_SPEC_DECODE_CHUNK_SIZE
@@ -2788,7 +2805,7 @@ load_manager_state() {
   for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL \
     MUSE_INT4_FLASHINFER_STAGING_MIB NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS \
     INKLING_PREFIX_TILE "${MODE_DERIVED_KEYS[@]}" \
-    "${RUNTIME_POLICY_FIELDS[@]}"; do
+    "${RUNTIME_POLICY_FIELDS[@]}" ALLOW_KV_OVERSUBSCRIPTION; do
     config_key_has_override "$key" || continue
     prefill_overrides["$key"]=${!key-}
   done
@@ -2932,6 +2949,7 @@ save_manager_state() {
     printf 'DISABLE_PREFIX_CACHING=%q\n' "${DISABLE_PREFIX_CACHING:-}"
     printf 'CUSTOM_ALL_REDUCE_MODE=%q\n' "${CUSTOM_ALL_REDUCE_MODE:-}"
     printf 'DISABLE_CUSTOM_ALL_REDUCE=%q\n' "${DISABLE_CUSTOM_ALL_REDUCE:-}"
+    printf 'ALLOW_KV_OVERSUBSCRIPTION=%q\n' "${ALLOW_KV_OVERSUBSCRIPTION:-0}"
     printf 'SAFETY_DIAGNOSTICS=%q\n' "${SAFETY_DIAGNOSTICS:-0}"
     printf 'GRAPH_POLICY=%q\n' "${GRAPH_POLICY:-auto}"
     printf 'QWEN4_HC_SP=%q\n' "${QWEN4_HC_SP:-auto}"
@@ -3384,20 +3402,6 @@ validate_disk_kv_cache_config() {
   if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
     echo "ERROR: Disk KV cache is unavailable with Qwen4 NVFP4 KV." >&2
     return 1
-  fi
-  if [[ "${MODEL_FAMILY:-}" == muse_glimmer ]]; then
-    local muse_language_only
-    if [[ -n "${LANGUAGE_MODEL_ONLY:-}" ]]; then
-      muse_language_only=$(normalize_bool "$LANGUAGE_MODEL_ONLY")
-    elif [[ "${MESSAGE_TYPE:-}" == "text-only" ]]; then
-      muse_language_only=1
-    else
-      muse_language_only=0
-    fi
-    if [[ "$muse_language_only" != "1" ]]; then
-      echo "ERROR: Disk KV cache is unavailable for Muse-Glimmer text and image routes on vLLM 0.34.0: OffloadingConnector kv_role=kv_both enables enable_mm_embeds, so the limit-0 video modality inflates the encoder budget and startup profile_run OOMs. Disable disk KV or use a text-only route (vllm-project/vllm#76843)." >&2
-      return 1
-    fi
   fi
   if [[ "$KV_DISK_CACHE_DIR" != /* ]]; then
     echo "ERROR: KV_DISK_CACHE_DIR must be an absolute path." >&2
@@ -4686,6 +4690,11 @@ Notes:
   - DFlash repo IDs auto-probe Hugging Face official vs mirror at launch.
     Use HF_ENDPOINT or HF_DOWNLOAD_ROUTE_MODE=official|mirror to pin a route.
   - Non-interactive precedence is CLI > ENV > PROFILE > default.
+  - KV cache oversubscription is off by default. Enabling
+    --allow-kv-oversubscription (ALLOW_KV_OVERSUBSCRIPTION=1) skips the
+    MAX_NUM_SEQS * MAX_MODEL_LEN startup admission check and passes
+    --no-scheduler-reserve-full-isl, allowing long-context streams to queue
+    and share the KV pool; requests beyond the pool can be preempted.
   - Instance presets are user-owned snapshots of the full Launcher
     configuration (model/draft paths, endpoint, GPUs, route profile and global
     chat/tool/reasoning settings); they live outside the repository in
@@ -5529,6 +5538,7 @@ edit_advanced_parameters() {
   ENFORCE_EAGER=$(prompt_toggle01 "Enforce eager" "${ENFORCE_EAGER:-0}") || return 0
   NO_ASYNC_SCHEDULING=$(prompt_toggle01 "No async scheduling" "${NO_ASYNC_SCHEDULING:-0}") || return 0
   DISABLE_HYBRID_KV_CACHE_MANAGER=$(prompt_toggle01 "Disable hybrid KV cache manager" "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}") || return 0
+  ALLOW_KV_OVERSUBSCRIPTION=$(prompt_toggle01 "Allow KV cache oversubscription" "${ALLOW_KV_OVERSUBSCRIPTION:-0}") || return 0
   DISABLE_PREFIX_CACHING=$(prompt_toggle01 "Disable prefix caching" "${DISABLE_PREFIX_CACHING:-0}") || return 0
   if [[ "${DISABLE_PREFIX_CACHING:-0}" == "1" ]]; then
     ENABLE_PREFIX_CACHING=0
@@ -8209,6 +8219,7 @@ build_args() {
   [[ "${ENFORCE_EAGER:-0}" == "1" ]] && VLLM_ARGS+=(--enforce-eager)
   [[ "${NO_ASYNC_SCHEDULING:-0}" == "1" ]] && VLLM_ARGS+=(--no-async-scheduling)
   [[ "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}" == "1" ]] && VLLM_ARGS+=(--disable-hybrid-kv-cache-manager)
+  [[ "$(normalize_bool "${ALLOW_KV_OVERSUBSCRIPTION:-0}")" == "1" ]] && VLLM_ARGS+=(--no-scheduler-reserve-full-isl)
   case "$(current_prefix_cache_label)" in
     disabled) VLLM_ARGS+=(--no-enable-prefix-caching) ;;
     enabled)
@@ -9316,6 +9327,7 @@ launch_server() {
     echo "DFlash draft fetch: $(current_dflash_download_route_label)"
     echo "TQ diagnostics: $(current_tq_diagnostics_label)"
     echo "Strict tool calling: VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}"
+    echo "KV oversubscription: ${ALLOW_KV_OVERSUBSCRIPTION:-0}"
     echo "Activation steering: $(current_activation_steering_label)"
     echo "Command: $(server_command_summary)"
     echo "============================================================"
@@ -9895,6 +9907,7 @@ prepare_runtime_defaults() {
   MAX_NUM_SEQS=${MAX_NUM_SEQS:-1}
   validate_prefill_settings "${LONG_PREFILL_TOKEN_THRESHOLD:-$DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD}" \
     "${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL}" || return 1
+  ALLOW_KV_OVERSUBSCRIPTION=$(normalize_bool "${ALLOW_KV_OVERSUBSCRIPTION:-0}")
   MTP_K=${MTP_K:-0}
   SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=${SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH:-0}
   SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION=${SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION:-0}
@@ -10200,6 +10213,7 @@ Launch summary:
   GPU util:             $GPU_UTIL
   Max batched tokens:   $MAX_BATCHED_TOKENS
   Max sequences:        $MAX_NUM_SEQS
+  KV oversubscription:  ${ALLOW_KV_OVERSUBSCRIPTION:-0}
   Concurrent prefill:   ${LONG_PREFILL_TOKEN_THRESHOLD:-$DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD} tokens (0 disables)
   Prefill interval:     ${PREFILL_SCHEDULE_INTERVAL:-$DEFAULT_PREFILL_SCHEDULE_INTERVAL} scheduler steps
   No async scheduling:  ${NO_ASYNC_SCHEDULING:-0}
