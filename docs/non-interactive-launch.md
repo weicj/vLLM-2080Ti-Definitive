@@ -23,6 +23,22 @@ Useful options include `--model-dir`, `--speculative-model`, `--profile`,
 launcher/runtime settings. Do not add Prefix Cache, Mamba cache, GPU, DP size, port, or
 model-path fields to a profile; the validator rejects them.
 
+Use `--preflight` after resolving a configuration to run read-only host checks
+before starting Docker or loading a model: checkpoint and draft visibility,
+profile readability, writable log/state/runtime paths, TCP port availability,
+runtime image presence, selected GPU visibility/SM75/memory state, and disk KV
+storage/fingerprint checks. It exits with status `1` if any check fails.
+`--preflight-json` emits the same report as one JSON object for scripts and CI;
+warnings are reported but do not fail the command.
+
+```bash
+./launcher.sh \
+  --model-dir /path/to/Qwen3.8-27B-INT4 \
+  --profile qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env \
+  --gpu-devices 0,1 --tp-size 2 --pp-size 1 \
+  --port 8000 --preflight
+```
+
 Prefix Cache is a global launcher setting and defaults to enabled. Use
 `--set DISABLE_PREFIX_CACHING=1` to turn it off. Routes that require Prefix
 Cache to be disabled are listed under **Experimental profiles**.
@@ -41,6 +57,48 @@ correctness evidence.
 
 Select `--service-scope lan` (local + LAN) to serve browser clients on the local network. Cross-origin requests and Private Network Access preflights are allowed by default in LAN mode. Under **Advanced options**, API allowed origins can be left empty to use the scope default, set to a JSON array of allowed origins, or set to `[]` to disable cross-origin access. For LLM Speed Chat, a restricted example is `--api-allowed-origins '["https://weicj.github.io"]'`. Each origin uses the scheme, host and optional port, without a URL path. Local-only mode defaults to `[]`. If the browser prompts for Local Network Access, grant it to the client site.
 
+## Instance presets
+
+Route profiles under `profiles/` ship with the repository and only carry route
+fields. An **instance preset** is a user-owned snapshot of the complete service
+configuration: model and draft paths, served name, port/scope/CORS endpoint,
+GPU topology, route/profile fields and global chat/tool/reasoning/prefix-cache
+defaults. Presets are saved outside the repository in
+`${XDG_CONFIG_HOME:-~/.config}/vllm-2080ti/instance-presets` by default, so they
+stay private to the user and are never shipped or committed. Set
+`LAUNCHER_INSTANCE_PRESET_DIR` to place them elsewhere.
+
+```bash
+# Save the resolved configuration (model path, endpoint, GPUs, profile, chat defaults)
+./launcher.sh \
+  --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
+  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env \
+  --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
+  --served-name muse-650k --port 8000 --service-scope lan \
+  --gpu-devices 0,1 --mode fast \
+  --save-instance-preset muse-2x650k
+
+# One-command switch/launch from the saved preset (CLI/env still override preset values)
+./launcher.sh --instance-preset muse-2x650k
+./launcher.sh --instance-preset muse-2x650k --port 8010 --print-config
+
+# Inspect, export, import under a new name, and delete presets
+./launcher.sh --list-instance-presets
+./launcher.sh --export-instance-preset muse-2x650k /path/to/muse-2x650k.json
+./launcher.sh --import-instance-preset /path/to/muse-2x650k.json \
+  --instance-preset-name muse-copy
+./launcher.sh --delete-instance-preset muse-copy
+```
+
+Precedence is CLI > environment > instance preset > profile/default. A preset
+is self-contained: if a route profile it references is not present in the
+current `PROFILE_DIR`, the launcher warns and keeps the saved field values.
+Files are JSON (`vllm-2080ti.instance-preset/v1`) and are parsed without
+executing shell code; legacy shell `start-manager.state` snapshots can also be
+imported with `--import-instance-preset`. Machine-local launcher paths
+(`LOG_DIR`, `STATE_FILE`, `RUNTIME_ROOT`, `PROFILE_DIR`, `TEMPLATE_DIR`) and
+shell-control variables are not stored in presets. `--save-instance-preset`
+saves and exits without starting a service.
 
 ## Prefill scheduling
 
@@ -182,6 +240,13 @@ dedicated volume with sufficient free space, monitor its usage, and clear stale
 cache data while the service is stopped. `KV_DISK_CPU_BYTES` limits only host
 RAM staging. The launcher fixes `PYTHONHASHSEED=0` when disk caching is enabled
 and rejects another value, so block hashes stay stable across restarts.
+
+The checkpoint content fingerprint is cached under
+`.cache/checkpoint-fingerprints` by default. A cached digest is reused only
+after the resolved target/draft roots, the full checkpoint file set, and every
+file's device/inode/size/mtime/ctime identity match; any change or corrupt
+entry triggers a full re-hash. Set `CHECKPOINT_FINGERPRINT_CACHE_DIR` to move
+the cache or `CHECKPOINT_FINGERPRINT_CACHE=0` to disable it.
 
 Disk KV caching is unavailable for Muse-Glimmer text and image routes on
 vLLM 0.34.0. The OffloadingConnector `kv_role: kv_both` role makes vLLM treat

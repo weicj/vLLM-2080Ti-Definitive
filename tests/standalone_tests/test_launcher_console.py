@@ -673,6 +673,82 @@ class ConsoleDataTests(unittest.TestCase):
         self.assertEqual(parsed, values)
         self.assertEqual(data.shell_quote("a b"), "'a b'")
 
+    def test_instance_preset_store_roundtrip_and_portability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = data.PresetStore(root / "instance-presets")
+            info = store.save(
+                "Muse 2xT10 / 650K",
+                {
+                    "MODEL_DIR": "/models/Muse-Glimmer",
+                    "SERVED_NAME": "muse",
+                    "PORT": "8012",
+                    "SERVICE_SCOPE": "lan",
+                    "GPU_DEVICES": "0,1",
+                    "REASONING_MODE": "on",
+                    "LOG_DIR": "/repo/run-logs",
+                    "STATE_FILE": "/repo/run-logs/start-manager.state",
+                    "LAUNCHER_INSTANCE_PRESET_DIR": "/tmp/presets",
+                    "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH": "0",
+                },
+                explicit=["PORT"],
+            )
+            self.assertEqual(info.name, "Muse 2xT10 / 650K")
+            self.assertEqual(info.port, "8012")
+            self.assertTrue(info.path.is_file())
+            payload = json.loads(info.path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema"], data.presets.SCHEMA)
+            self.assertNotIn("LOG_DIR", payload["values"])
+            self.assertNotIn("STATE_FILE", payload["values"])
+            self.assertNotIn("LAUNCHER_INSTANCE_PRESET_DIR", payload["values"])
+            self.assertEqual(payload["values"]["MODEL_DIR"], "/models/Muse-Glimmer")
+            loaded = store.load("muse 2xt10 / 650k")
+            self.assertEqual(loaded["values"]["SERVICE_SCOPE"], "lan")
+            self.assertEqual(loaded["explicit"], ["PORT"])
+
+            exported = root / "backup" / "muse.json"
+            store.export(info.id, str(exported))
+            imported, existed = store.import_file(str(exported), name="Imported Muse")
+            self.assertFalse(existed)
+            self.assertEqual(imported.name, "Imported Muse")
+            self.assertEqual(imported.port, "8012")
+            with self.assertRaises(data.PresetError):
+                store.import_file(str(exported), name="imported muse", overwrite=False)
+            with self.assertRaises(data.PresetError):
+                store.load("missing")
+
+            # Legacy shell state files can be imported without executing them.
+            state = root / "start-manager.state"
+            state.write_text(
+                "launcher_state_version=2\n"
+                "MODEL_DIR='/models/Qwen with spaces'\n"
+                "PORT=8000\n"
+                "SERVICE_SCOPE=local\n"
+                "LOG_DIR=/repo/run-logs\n",
+                encoding="utf-8",
+            )
+            state_info, _ = store.import_file(str(state), name="From State")
+            self.assertEqual(state_info.model_dir, "/models/Qwen with spaces")
+
+            # Dangerous shell-control settings are rejected on import.
+            bad = root / "bad.json"
+            bad.write_text(
+                json.dumps(
+                    {
+                        "schema": data.presets.SCHEMA,
+                        "version": 1,
+                        "name": "bad",
+                        "values": {"MODEL_DIR": "/models/x", "LD_PRELOAD": "/tmp/evil.so"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(data.PresetError):
+                store.import_file(str(bad))
+
+            store.delete("Imported Muse")
+            self.assertFalse(store.exists("Imported Muse"))
+
     def test_model_detection_and_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -727,6 +803,304 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertTrue(gsum.looks_like_model)
             self.assertFalse(gsum.has_config)
             self.assertEqual(gsum.gguf_files, ["model-Q4_K_M.gguf"])
+
+    def test_compressed_tensors_nvfp4_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = {
+                "ct-nvfp4-model": {
+                    "model_type": "qwen3_5",
+                    "architectures": ["Qwen3_5ForCausalLM"],
+                    "quantization_config": {
+                        "quant_method": "compressed-tensors",
+                        "format": "nvfp4-pack-quantized",
+                        "config_groups": {
+                            "group_0": {
+                                "format": "nvfp4-pack-quantized",
+                                "targets": ["FusedMoE"],
+                                "weights": {
+                                    "num_bits": 4,
+                                    "type": "float",
+                                    "strategy": "tensor_group",
+                                    "group_size": 16,
+                                    "symmetric": True,
+                                },
+                            }
+                        },
+                        "ignore": ["re:^(?!.*experts).*$", "lm_head"],
+                    },
+                },
+                "ct-pack-nested": {
+                    "model_type": "gemma4",
+                    "quantization_config": {
+                        "quant_method": "compressed-tensors",
+                        "config_groups": {
+                            "group_0": {
+                                "format": "pack-quantized",
+                                "targets": ["FusedMoE"],
+                            }
+                        },
+                    },
+                },
+            }
+            for name, config in models.items():
+                model = Path(tmp) / name
+                model.mkdir()
+                (model / "config.json").write_text(
+                    json.dumps(config), encoding="utf-8"
+                )
+                with self.subTest(model=name):
+                    self.assertEqual(
+                        data.detect_quantization(model), "compressed-tensors"
+                    )
+                    summary = data.read_model_summary(model)
+                    self.assertEqual(summary.quant, "compressed-tensors")
+
+    def test_quantization_detection_matrix_and_explicit_humming(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = {
+                "qwen38-pack": (
+                    {
+                        "model_type": "qwen3_8",
+                        "architectures": ["Qwen3_8ForCausalLM"],
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "pack-quantized",
+                        },
+                    },
+                    "compressed-tensors",
+                ),
+                "qwen4-wrapper": (
+                    {
+                        "model_type": "qwen4_moe",
+                        "text_config": {
+                            "quantization_config": {
+                                "quant_method": "modelopt",
+                                "quant_algo": "MIXED_PRECISION",
+                            }
+                        },
+                    },
+                    "modelopt_mixed",
+                ),
+                "muse-fp8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {"quant_method": "fp8"},
+                    },
+                    "fp8",
+                ),
+                "unknown-int": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "int-quantized",
+                        },
+                    },
+                    "",
+                ),
+                "ct-conflict-FP8": (
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "nvfp4-pack-quantized",
+                        },
+                    },
+                    "compressed-tensors",
+                ),
+                "modelopt-nvfp4": (
+                    {
+                        "model_type": "inkling2",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "NVFP4",
+                        },
+                    },
+                    "",
+                ),
+                "modelopt-w4a16-nvfp4": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "W4A16_NVFP4",
+                        },
+                    },
+                    "",
+                ),
+                "modelopt-mixed": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MIXED_PRECISION",
+                        },
+                    },
+                    "modelopt_mixed",
+                ),
+                "modelopt-fp8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "FP8",
+                        },
+                    },
+                    "modelopt",
+                ),
+                "modelopt-mxfp8-FP8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MXFP8",
+                        },
+                    },
+                    "",
+                ),
+                "ct-mxfp8-FP8": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "mxfp8-quantized",
+                        },
+                    },
+                    "",
+                ),
+                "muse-ct-float": (
+                    {
+                        "model_type": "muse_glimmer",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "float-quantized",
+                        },
+                    },
+                    "",
+                ),
+            }
+            for name, (config, expected) in cases.items():
+                model = Path(tmp) / name
+                model.mkdir()
+                (model / "config.json").write_text(
+                    json.dumps(config), encoding="utf-8"
+                )
+                with self.subTest(model=name):
+                    self.assertEqual(
+                        data.detect_quantization(model), expected
+                    )
+
+            invalid = Path(tmp) / "fallback-invalid-FP8"
+            invalid.mkdir()
+            (invalid / "config.json").write_text("not json", encoding="utf-8")
+            self.assertEqual(data.detect_quantization(invalid), "fp8")
+
+            no_quant = Path(tmp) / "plain-FP8"
+            no_quant.mkdir()
+            (no_quant / "config.json").write_text(
+                json.dumps({"model_type": "qwen3_5"}), encoding="utf-8"
+            )
+            self.assertEqual(data.detect_quantization(no_quant), "fp8")
+
+            ct_model = Path(tmp) / "ct-nvfp4-model"
+            ct_model.mkdir()
+            (ct_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "compressed-tensors",
+                            "format": "nvfp4-pack-quantized",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            log_dir = Path(tmp) / "logs"
+            log_dir.mkdir()
+            pdir = Path(tmp) / "profiles"
+            pdir.mkdir()
+            config = data.LauncherConfig(
+                root=Path(tmp),
+                log_dir=log_dir,
+                state_file=log_dir / "state",
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(ct_model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
+            self.assertEqual(config.get("MODEL_FAMILY"), "qwen35")
+
+            # Non-explicit/profile-provided detection still follows the model.
+            config.explicit.discard("QUANTIZATION")
+            config.set_model(str(ct_model))
+            self.assertEqual(config.get("QUANTIZATION"), "compressed-tensors")
+
+    def test_model_switch_clears_stale_quantization_when_detection_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            pdir = root / "profiles"
+            pdir.mkdir()
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=log_dir / "state",
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            mxfp8_model = root / "modelopt-mxfp8-FP8"
+            mxfp8_model.mkdir()
+            (mxfp8_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {
+                            "quant_method": "modelopt",
+                            "quant_algo": "MXFP8",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(data.detect_quantization(mxfp8_model), "")
+
+            # Explicit prior quantization is reset to auto-detect.
+            config.set("QUANTIZATION", "modelopt_mixed")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "")
+            args, _env = config.build_launch_command()
+            self.assertFalse(
+                [arg for arg in args if arg.startswith("QUANTIZATION=")], args
+            )
+
+            # Quantization detected from the previous model is also cleared.
+            previous_model = root / "previous-FP8"
+            previous_model.mkdir()
+            (previous_model / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5",
+                        "quantization_config": {"quant_method": "fp8"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config.set_model(str(previous_model))
+            self.assertEqual(config.get("QUANTIZATION"), "fp8")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "")
+            saved = data.parse_shell_state((log_dir / "state").read_text())
+            self.assertEqual(saved.get("QUANTIZATION", ""), "")
+
+            # An explicit humming override is still preserved.
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(mxfp8_model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
 
     def test_custom_all_reduce_mode_migrates_legacy_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2088,6 +2462,28 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 self.assertLess(
                     report.index("Code"), report.index("Scientific computing")
                 )
+                zh_snapshot = runner.snapshot(lang="zh")
+                zh_rows = {row["key"]: row for row in zh_snapshot["rows"]}
+                self.assertEqual(zh_snapshot["lang"], "zh")
+                self.assertEqual(zh_rows["std_4k"]["label"], "4K/128 连续复读")
+                self.assertIn("三轮中位数", zh_rows["std_4k"]["note"])
+                self.assertIn("提前结束于 96/16384 tokens", zh_rows["real_code"]["note"])
+                self.assertTrue(
+                    any("4K/128 预热" in line for line in zh_snapshot["logs"])
+                )
+                zh_long = zh_snapshot["long"]
+                self.assertIn("满上下文输入 32512 tokens", zh_long[1]["note"])
+                zh_report = data.build_benchmark_report(zh_snapshot)
+                self.assertIn("总体性能测试报告", zh_report)
+                self.assertIn("4K/128 连续复读", zh_report)
+                self.assertIn("三轮中位数", zh_report)
+                # The original language snapshot remains independent.
+                en_again = runner.snapshot()
+                self.assertEqual(en_again["lang"], "en")
+                self.assertEqual(
+                    en_again["rows"][0]["label"], "4K/128 repeat"
+                )
+                self.assertIn("3-run median", en_again["rows"][0]["note"])
         finally:
             server.stop()
 
@@ -2897,6 +3293,95 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertEqual(app.home_focus, len(app.home_action_ids()) - 1)
                 app.handle_key(ui.KeyEvent("right"))
                 self.assertEqual(app.home_focus, 0)
+
+    def test_instance_preset_save_apply_import_and_missing_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            model_dir = tmp_path / "Muse-Glimmer-1.5-30B"
+            write_model(model_dir, model_type="qwen3_5", quant="fp8")
+            logs = tmp_path / "logs"
+            logs.mkdir()
+            state_file = logs / "start-manager.state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model_dir}\n"
+                "SERVED_NAME=muse-650k\n"
+                "MODE=fast\n"
+                "PORT=8012\n"
+                "SERVICE_SCOPE=lan\n"
+                "GPU_DEVICES=0,1\n"
+                "DP_SIZE=1\n"
+                "TP_SIZE=2\n"
+                "PP_SIZE=1\n"
+                "REASONING_MODE=on\n"
+                "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=0\n",
+                encoding="utf-8",
+            )
+            preset_root = tmp_path / "instance-presets"
+            with mock.patch.dict(os.environ, {"LAUNCHER_INSTANCE_PRESET_DIR": str(preset_root)}):
+                app = self.make_app(tmp_path, page="instances")
+                self.assertTrue(str(app.preset_store.root).startswith(str(preset_root)))
+                app.open_save_preset_modal()
+                self.assertEqual(app.modal["kind"], "input")
+                app.modal["buffer"].set_text("Console Muse")
+                app.modal_confirm()
+                self.assertTrue(any(info.name == "Console Muse" for info in app.preset_store.list()))
+                payload = app.preset_store.load("Console Muse")
+                self.assertEqual(payload["values"]["MODEL_DIR"], str(model_dir))
+                self.assertEqual(payload["values"]["PORT"], "8012")
+                self.assertEqual(payload["values"]["SERVICE_SCOPE"], "lan")
+                self.assertEqual(payload["values"]["REASONING_MODE"], "on")
+
+                app.config.set("PORT", "9999")
+                app.config.set("SERVED_NAME", "changed")
+                app.config.save_state()
+                app.apply_instance_preset("Console Muse")
+                self.assertEqual(app.config.get("PORT"), "8012")
+                self.assertEqual(app.config.get("SERVED_NAME"), "muse-650k")
+                self.assertEqual(app.config.get("SERVICE_SCOPE"), "lan")
+                self.assertEqual(app.config.get("REASONING_MODE"), "on")
+
+                # Importing through the console loads the imported preset.
+                source = tmp_path / "imported.json"
+                app.preset_store.export("Console Muse", str(source))
+                data_obj = json.loads(source.read_text(encoding="utf-8"))
+                data_obj["name"] = "Imported Muse"
+                data_obj["values"]["PORT"] = "8123"
+                source.write_text(json.dumps(data_obj), encoding="utf-8")
+                app.open_import_preset_modal()
+                self.assertEqual(app.modal["kind"], "input")
+                app.modal["buffer"].set_text(str(source))
+                app.modal_confirm()
+                self.assertEqual(app.config.get("PORT"), "8123")
+                self.assertEqual(app.config.get("SERVED_NAME"), "muse-650k")
+                self.assertTrue(any(info.name == "Imported Muse" for info in app.preset_store.list()))
+
+                # A preset whose route profile is not installed must still load
+                # with its self-contained saved values.
+                app.preset_store.save(
+                    "Missing Profile",
+                    {
+                        "MODEL_DIR": str(model_dir),
+                        "SERVED_NAME": "missing-profile-model",
+                        "PROFILE": "does/not/exist.env",
+                        "PORT": "8124",
+                        "SERVICE_SCOPE": "local",
+                    },
+                )
+                app.apply_instance_preset("Missing Profile")
+                self.assertEqual(app.config.get("PORT"), "8124")
+                self.assertEqual(app.config.get("SERVED_NAME"), "missing-profile-model")
+                self.assertEqual(app.config.profile, "")
+                self.assertEqual(app.config.profile_file, "")
+
+                # A running instance asks before replacing its configuration.
+                with mock.patch.object(app.instances, "is_running", return_value=True):
+                    app.apply_instance_preset("Console Muse")
+                self.assertEqual(app.modal["kind"], "confirm")
+                self.assertIn("Console Muse", app.modal["body"])
+                app.modal_confirm()
+                self.assertEqual(app.config.get("PORT"), "8012")
+                app.close()
 
     def test_quit_requires_confirmation_and_service_shortcuts_are_removed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -6570,7 +7055,14 @@ class ConsoleAppTests(unittest.TestCase):
                 self.assertIn("长文稳定性柱状图", zh_chart_text)
                 self.assertIn("prefill 峰值", zh_chart_text)
                 self.assertIn("decode 峰值", zh_chart_text)
+                self.assertIn("4K/128 连续复读", zh_chart_text)
+                self.assertIn("生成文本报告", zh_chart_text)
+                self.assertNotIn("4K/128 repeat", zh_chart_text)
                 app.lang = "en"
+                en_chart_again = "\n".join(app.snapshot_lines(118, 34, "none"))
+                self.assertIn("4K/128 repeat", en_chart_again)
+                self.assertIn("Save text report", en_chart_again)
+                self.assertNotIn("4K/128 连续复读", en_chart_again)
                 self.assertLess(
                     chart_text.index("Code"),
                     chart_text.index("Scientific computing"),

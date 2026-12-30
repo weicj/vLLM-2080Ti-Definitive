@@ -33,6 +33,7 @@ FP8 KV 路线以更低的总 KV 容量和单路上下文（908,714 token / 2 × 
 | 2 × T10 · TP2 | [dflash2-int4kv-1x1M-text-image.env](../profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 1 × 1,048,576 | 1,561,356 | 512 / 1 | 2,290.12 / 181.97 | 2,472.57 / 182.78 | — |
 | 2 × T10 · TP2 | [dflash2-int4kv-2x650K-text-image.env](../profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 2 × 650,000 | 1,381,687 | 512 / 1 | 2,337.94 / 177.87 | 2,474.87 / 180.01 | 314.56 |
 | 2 × T10 · TP2 | [dflash2-fp8kv-2x400K-text-image.env](../profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | INT4 (W4A8) / FP8 | text+image | 2 × 400,000 | 908,714 | 512 / 1 | 2,301.11 / 198.61 | 2,439.45 / 197.23 | 348.23 |
+| 2 × 2080Ti 22G · TP2 | [dflash2-int4kv-3x1M-text-image.env](../profiles/muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 (W4A8) / INT4 group32 | text+image | 3 × 1,000,000 | 3,105,272 | 2048 / — | 3,599.73 / 258.30 | 3,121.66 / 261.99 | 516.57 |
 | 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-1x1M-text-image.env](../profiles/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 (W8A16) / FP8 | text+image | 1 × 1,048,576 | 1,351,229 | 512 / 1 | 1,279.98 / 108.77 | 1,700.39 / 110.16 | — |
 | 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x560K-text-image.env](../profiles/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 (W8A16) / FP8 | text+image | 2 × 560,000 | 1,283,030 | 512 / 1 | 1,337.19 / 109.86 | 1,672.24 / 110.07 | 201.17 |
 | 4 × T10 · TP4 | [dflash2-fp8kv-1x1M-text-image.env](../profiles/muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 (W8A16) / FP8 | text+image | 1 × 1,048,576 | 1,067,528 | 512 / 1 | 1,153.82 / 150.18 | 1,244.45 / 154.59 | — |
@@ -45,6 +46,8 @@ FP8 KV 路线以更低的总 KV 容量和单路上下文（908,714 token / 2 × 
 | 4 × T10 · TP2 × PP2 | [dflash2-fp8kv-2x750K-text-image.env](../profiles/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env) | INT8 (W8A8) / FP8 | text+image | 2 × 750,000 | 1,512,735 | 512 / 1 | 1,576.15 / 110.42 | 2,187.74 / 110.49 | 187.56 |
 
 最终镜像复测（独立复跑；上表仍保留匹配对照 / 建立各档时的原始数据；`vllm-2080ti:0.3.8-vllm0.34.0`，fast 模式，DFlash2/7，关闭前缀缓存，` 1 2 3 4` 合成续写）：INT4 1 × 1M 4K/128 **2,400.6 / 180.0**、32K/512 **2,484.5 / 178.6**、131072/16 1,736.0 tok/s（1,561,356 KV token，零预抢占，token 一致）；INT4 FP8 KV 2 × 400K 4K/128 **2,301.11 / 198.61**、32K/512 **2,439.45 / 197.23**、2 路并发聚合解码 **348.23** tok/s（908,714 KV token，2.27× 400,000，零预抢占，token 一致；两路 399,900-token + 16 输出全上下文压力均返回 HTTP 200，无 OOM、无预抢占）；NVFP4 FP8 KV 1 × 900K 4K/128 1,311.2 / 191.6、32K/512 1,310.8 / 195.5（1,011,828 KV token，token 一致），小图与 1280×960 图像卡片均通过（1,532 图像 token）；INT8 TP4 4K/128 1,287.1 / 152.0、32K/512 1,427.6 / 154.4（948,782 KV token，65,158-token 检索匹配，零预抢占）。
+
+2 × 2080Ti 22G 3 × 1M 行来自外部 2 × RTX 2080 Ti 22 GiB 测试报告：使用 `MAX_BATCHED_TOKENS=2048` 和 `GPU_UTIL=0.92`，开启前缀缓存且 benchmark 使用唯一前缀，启动 KV 池为 3,105,272 token（3.11× 1,000,000）。4K/128 与 32K/512 为单路 prefill / decode，最后一列为 3 路 128/8096 共享区间合计 decode。图像冒烟通过；该报告未写明 prefill interval，且未在 Superserver 的 T10 双卡上复跑；profile 已通过仓库 schema、launcher 配置及 3 × 1,000,000 准入容量检查。
 
 ### SM75 通用 W8A8/W4A8 后端对比
 
