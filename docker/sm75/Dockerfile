@@ -149,6 +149,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-runtime/sm75_fused_fragments.py "$site/vllm/model_executor/layers/"; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/qsa-sm75-cublas-paged-wmma.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/nvfp4-kv.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/fp16-kv.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/compact-prefix-cache.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/moe-topk.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dflash2-pp2.patch; \
