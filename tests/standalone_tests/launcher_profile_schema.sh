@@ -1818,4 +1818,18 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   assert_eq 0 "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS" "graph memory estimate CLI flag"
 )
 
+(
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  cp "$ROOT/PROJECT_RELEASE.env" "$tmp/PROJECT_RELEASE.env"
+  printf '9.9.9-test\n' > "$tmp/VERSION"
+  # shellcheck source=/dev/null
+  source "$tmp/PROJECT_RELEASE.env"
+  assert_eq "9.9.9-test" "$FORK_RELEASE" "release metadata derives version from VERSION"
+  assert_eq \
+    "vllm-2080ti:9.9.9-test-nemo-vllm0.36.0rc1.dev217" \
+    "$NEMO_DOCKER_IMAGE" \
+    "Nemo image tag derives from VERSION"
+)
+
 echo "launcher_profile_schema_ok"

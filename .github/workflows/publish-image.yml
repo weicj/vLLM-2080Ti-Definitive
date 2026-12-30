@@ -43,7 +43,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Git tag to build (must match PROJECT_RELEASE.env)"
+        description: "Git tag to build (must match VERSION)"
         required: true
         type: string
 
@@ -87,7 +87,7 @@ jobs:
           grep -Fxq "ARG BASE_IMAGE=$DOCKER_BASE_IMAGE" docker/sm75/Dockerfile
           grep -Fxq "ARG BASE_IMAGE=$NEMO_DOCKER_BASE_IMAGE" docker/sm75/Dockerfile.nemo
           [[ "${REF#v}" == "$FORK_RELEASE" ]] || {
-            echo "Tag $REF does not match PROJECT_RELEASE.env (v$FORK_RELEASE)." >&2
+            echo "Tag $REF does not match VERSION (v$FORK_RELEASE)." >&2
             exit 1
           }
           [[ "$(tr -d '[:space:]' < VERSION)" == "$FORK_RELEASE" ]] || {
@@ -95,15 +95,9 @@ jobs:
             exit 1
           }
 
-          # AGENTS.md: keep README.md, README.zh-CN.md, CHANGELOG.md, VERSION
-          # and PROJECT_RELEASE.env aligned for releases.
-          escaped=${FORK_RELEASE//./\\.}
-          for doc in README.md README.zh-CN.md; do
-            grep -qE "v${escaped}([^0-9]|$)" "$doc" || {
-              echo "$doc does not mention v$FORK_RELEASE." >&2
-              exit 1
-            }
-          done
+          # VERSION is the single source of truth; README links to it and
+          # PROJECT_RELEASE.env derives FORK_RELEASE from it. Only CHANGELOG's
+          # top release entry is expected to match at publish time.
           [[ "$(grep -m1 '^## v' CHANGELOG.md)" == "## v$FORK_RELEASE" ]] || {
             echo "CHANGELOG.md top release entry is not v$FORK_RELEASE." >&2
             exit 1

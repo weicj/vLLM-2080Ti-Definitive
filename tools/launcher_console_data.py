@@ -7615,10 +7615,18 @@ def read_project_metadata(root: Path) -> dict[str, str]:
             value = value[1:-1]
         if key:
             meta[key] = value
+    version = ""
     try:
-        meta.setdefault("VERSION", (Path(root) / "VERSION").read_text(encoding="utf-8").strip().splitlines()[0])
+        lines = (Path(root) / "VERSION").read_text(encoding="utf-8").strip().splitlines()
+        if lines:
+            version = lines[0].strip()
     except (OSError, IndexError):
         pass
+    if version:
+        meta["VERSION"] = version
+        meta["FORK_RELEASE"] = version
+    elif "VERSION" not in meta and "FORK_RELEASE" in meta:
+        meta["VERSION"] = meta["FORK_RELEASE"]
     return meta
 
 
