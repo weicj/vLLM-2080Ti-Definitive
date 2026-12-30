@@ -83,26 +83,37 @@ color depth falls back from truecolor to 256 colors using the nearest xterm-256
 cube/grayscale-ramp color (so dark custom themes stay dark); non-UTF-8 terminals
 get an ASCII glyph set.
 
+Live prefill throughput prefers the runtime's `vllm:prefill_computed_tokens`
+counter, which advances on every engine step by the prompt tokens scheduled for
+prefill compute (cached prompt tokens and decode tokens are excluded, and
+recomputed prompt tokens after preemption are counted again), so long prompts
+show prefill speed while they are still prefilling. On runtimes without that
+metric the monitor falls back to `vllm:prompt_tokens` (which updates when the
+request emits its first token).
+
 ## Enabling live metrics
 
 The monitor reads vLLM Prometheus counters from
 `http://127.0.0.1:<port>/metrics`. vLLM exposes those counters only when engine
-statistics logging is enabled. Launcher's `fast`, `normal` and `aggressive`
-modes default to `DISABLE_LOG_STATS=1` to match the published performance
-routes, so an already-running service started that way shows **METRICS OFF**
-with a reminder.
+statistics logging is enabled. Launcher enables live metrics by default
+(`LIVE_METRICS=1`), so newly started routes expose `/metrics`; a service started
+with `LIVE_METRICS=0` (or the deprecated `DISABLE_LOG_STATS=1`) shows
+**METRICS OFF** with a reminder. Legacy `MODE` values are compatibility presets
+mapped onto the explicit fields; explicit fields win.
 
 Start the service with statistics enabled when you want the live dashboard:
 
 ```bash
 # Non-interactive: pass the launcher key explicitly
-./launcher.sh --profile ... --set DISABLE_LOG_STATS=0 ...
+./launcher.sh --profile ... --set LIVE_METRICS=1 ...
 ```
 
-or set `DISABLE_LOG_STATS=0` in the environment, or toggle **Disable log stats**
-off in the interactive runtime parameters before starting. The monitor also
-falls back to vLLM's throughput lines in the service log when `/metrics` is not
-readable; if statistics logging is disabled, neither source exists.
+`LIVE_METRICS=1` is the default; set `LIVE_METRICS=0` or
+`--no-live-metrics` to pass `--disable-log-stats`. The deprecated
+`DISABLE_LOG_STATS=0|1` alias is still read but conflicts with `LIVE_METRICS`
+fail fast. The monitor also falls back to vLLM's throughput lines in the
+service log when `/metrics` is not readable; if statistics logging is disabled,
+neither source exists.
 
 The monitor does not change Launcher's default runtime parameters or benchmark
 routes.

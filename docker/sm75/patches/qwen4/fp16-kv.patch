@@ -1,0 +1,41 @@
+--- a/vllm/models/qwen4_exp/nvidia/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa.py
+@@ -150,6 +150,8 @@
+     supported_kv_cache_dtypes: ClassVar[list[CacheDType]] = [
+         "auto",
+         "bfloat16",
++        "float16",
++        "fp16",
+         "fp8",
+         "fp8_e4m3",
+         "nvfp4",
+@@ -211,9 +213,11 @@
+                     "Qwen4Exp QSA DCP requires a block size divisible by "
+                     "cp_kv_cache_interleave_size"
+                 )
+-        if kv_cache_dtype not in ("auto", "bfloat16", "fp8", "fp8_e4m3", "nvfp4"):
++        if kv_cache_dtype not in (
++            "auto", "bfloat16", "float16", "fp16", "fp8", "fp8_e4m3", "nvfp4",
++        ):
+             raise NotImplementedError(
+-                "Qwen4Exp QSA requires BF16, FP8 E4M3 or NVFP4 main KV"
++                "Qwen4Exp QSA requires BF16, FP16, FP8 E4M3 or NVFP4 main KV"
+             )
+         self.num_heads = num_heads
+         self.head_size = head_size
+@@ -553,11 +557,14 @@
+         if cache_config.cache_dtype not in (
+             "auto",
+             "bfloat16",
++            "float16",
++            "fp16",
+             "fp8",
+             "fp8_e4m3",
++            "nvfp4",
+         ):
+             raise NotImplementedError(
+-                "Qwen4Exp QSA requires BF16, FP8 E4M3 or NVFP4 main KV"
++                "Qwen4Exp QSA requires BF16, FP16, FP8 E4M3 or NVFP4 main KV"
+             )
+         if getattr(quant_config, "kv_cache_scheme", None) is not None:
+             raise NotImplementedError("Qwen4Exp QSA does not support KV quantization")

@@ -50,6 +50,8 @@ W4A8 语言投影配合按 token 动态量化的 INT8 激活，全局层使用 I
 
 DFlash 路线还支持可选的 `VLLM_DFLASH_PREP_SEQ_LENS` 开关（默认 `0` 关闭；`1` 复用精确预取的 `seq_lens`，`2` 每次复用都校验）。在 2 × T10 INT4 路线的固定 token A/B 中，模式 1 在 12 个一致性用例里与 baseline token ID 完全一致，4K/128 与 32K/512 decode 分别提升 20.5% 和 25.1%，prefill 无回退；可通过 `--set VLLM_DFLASH_PREP_SEQ_LENS=1` 启用。测试方法、缓存 prompt 行为及被拒绝的 3D attention 变体见 [DFlash 精确 seq_lens 预取](../../docs/muse-glimmer-benchmarks.zh-CN.md#dflash-prep-seq-lens)。
 
+在 2 × T10 上对 DFlash2 `n=15` 与已交付 `n=7` 的 Launcher 真实任务、GSM8K 和 HumanEval 补充对比见 [Muse-Glimmer DFlash2 投机宽度](../../docs/muse-glimmer-dflash2-width.zh-CN.md)；发布的默认值仍为 `n=7`。
+
 ## nvfp4_w4a16
 
 权重 [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 草稿 [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
@@ -219,3 +221,15 @@ model_dir="$PWD/models/Muse-Coder393/INT8"
   --set DISABLE_PREFIX_CACHING=1 --long-prefill-token-threshold 512 \
   --prefill-schedule-interval 1
 ```
+
+## quality
+
+`quality/` 目录保存质量优先的路由，不是最大上下文路由；当匹配时，Launcher Console 的自动匹配会优先选用 quality 路由作为质量优先默认，常规路由仍可选择以获得最大上下文与吞吐。
+
+### 2x16G
+
+| Profile | 目标 KV | 草稿 KV | 投机解码 | 并发 × 每请求上下文 |
+| --- | --- | --- | --- | ---: |
+| [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 |
+
+INT4 权重、FP8 目标 KV、FP16 草稿 KV。INT4 KV 与 hybrid KV 路由不纳入 quality 目录。

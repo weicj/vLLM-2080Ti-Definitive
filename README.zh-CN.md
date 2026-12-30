@@ -359,8 +359,7 @@ GPU/布局选择、实时监控、多并发对话、性能测试、更新/JIT �
 
 ![Launcher 控制台监控工作区四路并发预览](docs/assets/launcher-console-monitor.zh-CN.png)
 
-命令行监控运行 `./launcher.sh --monitor`；启动服务时使用 `DISABLE_LOG_STATS=0`
-暴露实时指标。[CLI 监控台指南](docs/launcher-monitor.zh-CN.md)
+命令行监控运行 `./launcher.sh --monitor`；Launcher 默认开启实时指标（`LIVE_METRICS=1`）。[CLI 监控台指南](docs/launcher-monitor.zh-CN.md)
 
 非交互启动双卡 Muse NVFP4：
 
@@ -368,7 +367,7 @@ GPU/布局选择、实时监控、多并发对话、性能测试、更新/JIT �
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
 PROFILE=muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
-GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 MODE=fast \
+GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 GRAPH_POLICY=auto \
 NON_INTERACTIVE=1 ./launcher.sh
 ```
 
@@ -384,9 +383,7 @@ NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时重�
 目录结构和路线字段见 [Profile 指南](profiles/README.zh-CN.md)。多权重 Qwen 和
 Muse 模型使用 `profiles/<硬件>/<模型>/<权重>/`。
 
-模式：`normal`（稳定日常）、`fast`（默认，已调优）、`aggressive`（最快，质量风险
-更高）、`safe`（保守回退）。Profile 只选择路线参数；GPU、端口、模型路径、
-chat template 和 reasoning 默认值由 launcher 管理。
+运行策略使用显式轴：`SAFETY_DIAGNOSTICS`（默认关闭）、`GRAPH_POLICY`（默认 `auto`）、`LIVE_METRICS`（默认开启），以及 Qwen4 专用的 `QWEN4_SM75_TUNING`、`QWEN4_HC_SP`（TP2×PP2 上开启 HC-SP 是显式实验项并给出警告）。旧 `MODE`（`normal`、`fast`、`aggressive`、`safe`）是已弃用的兼容预设，显式字段优先；`--mode` 仍作为兼容预设可用。`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。Profile 只选择路线参数；GPU、端口、模型路径、chat template 和 reasoning 默认值由 launcher 管理。
 
 ## ❓ Q&A
 
