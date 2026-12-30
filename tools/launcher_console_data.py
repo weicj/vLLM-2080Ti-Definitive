@@ -2593,6 +2593,39 @@ def read_env_profile(path: Path) -> dict[str, str]:
     return values
 
 
+# Renamed shipped routes whose old relative names can remain in saved console
+# state. Keep this in sync with launcher.sh's legacy profile translation.
+LEGACY_PROFILE_ALIASES: dict[str, str] = {
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env":
+        "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+}
+
+
+def resolve_legacy_profile(profile: str, profile_dir: Path) -> str:
+    """Map a saved legacy profile name to its shipped replacement if present."""
+    cleaned = profile.strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    mapped = LEGACY_PROFILE_ALIASES.get(cleaned)
+    if mapped and (profile_dir / mapped).is_file():
+        return mapped
+    return profile
+
+
+def resolve_legacy_profile_file(profile_file: str) -> str:
+    """Map a saved absolute legacy profile path to its replacement if present."""
+    cleaned = profile_file.strip()
+    for old, new in LEGACY_PROFILE_ALIASES.items():
+        for separator in ("/", "\\"):
+            suffix = separator + old
+            if cleaned.endswith(suffix):
+                candidate = cleaned[: -len(old)] + new
+                if Path(candidate).is_file():
+                    return candidate
+                break
+    return profile_file
+
+
 @dataclass
 class ModelSummary:
     path: Path
@@ -4254,11 +4287,16 @@ class LauncherConfig:
         self.profile_file = self.state_raw.get("PROFILE_FILE", "")
         self.base = {}
         if self.profile:
-            candidate = self.profile_dir / self.profile
+            resolved_profile = resolve_legacy_profile(self.profile, self.profile_dir)
+            candidate = self.profile_dir / resolved_profile
             if candidate.is_file():
+                self.profile = resolved_profile
                 self.base = read_env_profile(candidate)
-            elif self.profile_file and Path(self.profile_file).is_file():
-                self.base = read_env_profile(Path(self.profile_file))
+            elif self.profile_file:
+                resolved_file = resolve_legacy_profile_file(self.profile_file)
+                if Path(resolved_file).is_file():
+                    self.profile_file = resolved_file
+                    self.base = read_env_profile(Path(resolved_file))
         self.explicit = set()
         for key, value in self.values.items():
             if key in PROFILE_KEYS:
@@ -4936,11 +4974,16 @@ class LauncherConfig:
         self.profile_file = str(snapshot.get("profile_file") or "")
         self.base = {}
         if self.profile:
-            candidate = self.profile_dir / self.profile
+            resolved_profile = resolve_legacy_profile(self.profile, self.profile_dir)
+            candidate = self.profile_dir / resolved_profile
             if candidate.is_file():
+                self.profile = resolved_profile
                 self.base = read_env_profile(candidate)
-            elif self.profile_file and Path(self.profile_file).is_file():
-                self.base = read_env_profile(Path(self.profile_file))
+            elif self.profile_file:
+                resolved_file = resolve_legacy_profile_file(self.profile_file)
+                if Path(resolved_file).is_file():
+                    self.profile_file = resolved_file
+                    self.base = read_env_profile(Path(resolved_file))
         explicit = snapshot.get("explicit")
         if isinstance(explicit, (list, tuple, set)):
             self.explicit = {str(key) for key in explicit}

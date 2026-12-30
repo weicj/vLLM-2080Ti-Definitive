@@ -18,6 +18,11 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
   deterministic repeats against the shipped library; 2×T10 E2E throughput is
   within ±1% while kernel-only M 16/64 latency drops 15–30%.
   [Benchmarks](docs/muse-glimmer-benchmarks.md).
+- **Muse-Glimmer 1.5 30B:** extend the INT4 FP8-KV profile from 2 × 262K to
+  2 × 400K (908,714 startup KV tokens) and rename it to
+  `dflash2-fp8kv-2x400K-text-image.env`. Saved launcher state and
+  `--profile-file` references to the old name resolve to the new profile.
+  See the [benchmark reference](docs/muse-glimmer-benchmarks.md).
 
 ## v0.3.8
 
