@@ -7,7 +7,10 @@ Covers unified FP8 KV scale source/validation/warning:
   * bad scale files fail fast with clear errors (missing/JSON/schema/dtype/
     expected_layers/size/non-finite/non-positive/missing-layer)
   * default scale=1.0 emits a single startup warning
-  * VLLM_SM75_KV_CALIBRATE_OUT / EXPECT_LAYERS without a file fail fast
+  * calibration collector mode (VLLM_SM75_KV_CALIBRATE_OUT) is opt-in,
+    FP8-only, mutually exclusive with VLLM_SM75_KV_SCALE_FILE, and writes the
+    validated qwen4_kv_amax_v1 raw file
+  * EXPECT_LAYERS without a file fails fast
   * decode and SM75 short-prefill helpers resolve identical scales/factors
   * the calibration patch applies cleanly on the real 0.3.x qsa.py shape
     (post nvfp4-kv/sm75-performance) and the Dockerfile installs the module +
@@ -76,9 +79,11 @@ def mod(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     module.reset_warning_state()
     module.reset_cache()
+    module.reset_calibration_state()
     yield module
     module.reset_warning_state()
     module.reset_cache()
+    module.reset_calibration_state()
 
 
 def test_default_uncalibrated_scale_warns_once(mod, monkeypatch, caplog) -> None:
@@ -185,10 +190,121 @@ def test_expect_layers_without_file_fails_fast(mod, monkeypatch) -> None:
         mod.resolve_fp8_kv_scales("fp8", LAYER, 1.0, 1.0)
 
 
-def test_unsupported_calibration_hook_fails_fast(mod, monkeypatch) -> None:
-    monkeypatch.setenv("VLLM_SM75_KV_CALIBRATE_OUT", "/tmp/out.json")
-    with pytest.raises(mod.KVScaleError, match="calibration hook"):
+def test_calibration_mode_is_opt_in_fp8_only(mod, monkeypatch, tmp_path, caplog) -> None:
+    out = tmp_path / "raw.json"
+    monkeypatch.setenv("VLLM_SM75_KV_CALIBRATE_OUT", str(out))
+    caplog.set_level(logging.WARNING)
+    k, v, src = mod.resolve_fp8_kv_scales("fp8", LAYER, 1.0, 1.0)
+    assert (k, v) == (1.0, 1.0)
+    assert src.startswith("calibration")
+    assert mod.get_scale_source() == f"calibration:{out}"
+    warnings = [r.message for r in caplog.records if "calibration is active" in r.message]
+    assert len(warnings) == 1
+    mod.resolve_fp8_kv_scales("fp8_e4m3", "other.layer.attn", 1.0, 1.0)
+    warnings = [r.message for r in caplog.records if "calibration is active" in r.message]
+    assert len(warnings) == 1
+    with pytest.raises(mod.KVScaleError, match="only applies to fp8/fp8_e4m3"):
+        mod.resolve_fp8_kv_scales("float16", LAYER, 1.0, 1.0)
+    monkeypatch.setenv("VLLM_SM75_KV_SCALE_EXPECT_LAYERS", "10")
+    with pytest.raises(mod.KVScaleError, match="only valid with VLLM_SM75_KV_SCALE_FILE"):
         mod.resolve_fp8_kv_scales("fp8", LAYER, 1.0, 1.0)
+
+
+def test_calibration_mode_and_scale_file_are_mutually_exclusive(
+    mod, monkeypatch, tmp_path
+) -> None:
+    scale = _write(tmp_path, _valid_payload())
+    monkeypatch.setenv("VLLM_SM75_KV_SCALE_FILE", str(scale))
+    monkeypatch.setenv("VLLM_SM75_KV_CALIBRATE_OUT", str(tmp_path / "raw.json"))
+    with pytest.raises(mod.KVScaleError, match="mutually exclusive"):
+        mod.resolve_fp8_kv_scales("fp8", LAYER, 1.0, 1.0)
+    with pytest.raises(mod.KVScaleError, match="mutually exclusive"):
+        mod.get_scale_source()
+
+
+def test_record_kv_calibration_amax_merges_and_writes(mod, tmp_path) -> None:
+    out = tmp_path / "nested" / "raw.json"
+    other_layer = "language_model.model.layers.7.self_attn.attn"
+    mod.record_kv_calibration_amax(
+        LAYER, 1.5, 2.5, 10, 4, rank=0, out_path=str(out)
+    )
+    first = json.loads(out.read_text())
+    assert first["schema"] == "qwen4_kv_amax_v1"
+    assert first["kv_cache_dtype"] == "fp8_e4m3"
+    assert first["tp_world_size"] == 4
+    assert first["layers"][LAYER] == {
+        "k_amax": 1.5,
+        "v_amax": 2.5,
+        "tokens_seen": 10,
+        "tp_world_size": 4,
+    }
+    mod.record_kv_calibration_amax(
+        LAYER, 1.0, 4.0, 5, 4, rank=0, out_path=str(out)
+    )
+    mod.record_kv_calibration_amax(
+        other_layer, 0.5, 0.75, 7, 4, rank=1, out_path=str(out)
+    )
+    second = json.loads(out.read_text())
+    assert second["layers"][LAYER] == {
+        "k_amax": 1.5,
+        "v_amax": 4.0,
+        "tokens_seen": 15,
+        "tp_world_size": 4,
+    }
+    # Non-zero ranks merge local state without rewriting rank-0's file.
+    assert other_layer not in second["layers"]
+    assert not list(out.parent.glob("*.tmp.*"))
+
+
+@pytest.mark.parametrize(
+    "kwargs,needle",
+    [
+        ({"layer_name": "", "k_amax": 1.0, "v_amax": 1.0}, "layer name"),
+        ({"layer_name": LAYER, "k_amax": float("nan"), "v_amax": 1.0}, "k_amax"),
+        ({"layer_name": LAYER, "k_amax": 1.0, "v_amax": -1.0}, "v_amax"),
+        ({"layer_name": LAYER, "k_amax": 1.0, "v_amax": 1.0, "tokens_seen": -1}, "tokens_seen"),
+        ({"layer_name": LAYER, "k_amax": 1.0, "v_amax": 1.0, "tp_world_size": 0}, "tp_world_size"),
+        ({"layer_name": LAYER, "k_amax": 1.0, "v_amax": 1.0, "rank": 4}, "rank"),
+    ],
+)
+def test_record_kv_calibration_amax_rejects_invalid_samples(mod, tmp_path, kwargs, needle) -> None:
+    base = {
+        "layer_name": LAYER,
+        "k_amax": 1.0,
+        "v_amax": 1.0,
+        "tokens_seen": 1,
+        "tp_world_size": 4,
+        "rank": 0,
+        "out_path": str(tmp_path / "raw.json"),
+    }
+    base.update(kwargs)
+    with pytest.raises(mod.KVScaleError, match=needle):
+        mod.record_kv_calibration_amax(**base)
+
+
+def test_record_kv_calibration_amax_rejects_tp_world_change(mod, tmp_path) -> None:
+    out = tmp_path / "raw.json"
+    mod.record_kv_calibration_amax(LAYER, 1.0, 1.0, 1, 4, out_path=str(out))
+    with pytest.raises(mod.KVScaleError, match="TP world changed"):
+        mod.record_kv_calibration_amax(LAYER, 2.0, 2.0, 1, 2, out_path=str(out))
+
+
+def test_calibration_rejects_fused_prepare_path(mod, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("VLLM_SM75_KV_CALIBRATE_OUT", str(tmp_path / "raw.json"))
+    with pytest.raises(mod.KVScaleError, match="fused QSA prepare"):
+        mod.validate_calibration_prepare_path(LAYER, "fp8", True)
+    # Non-fused SM75 FP8 path and non-FP8 caches are unaffected.
+    mod.validate_calibration_prepare_path(LAYER, "fp8", False)
+    mod.validate_calibration_prepare_path(LAYER, "float16", True)
+    monkeypatch.delenv("VLLM_SM75_KV_CALIBRATE_OUT", raising=False)
+    mod.validate_calibration_prepare_path(LAYER, "fp8", True)
+
+
+def test_record_kv_calibration_is_noop_without_env(mod, monkeypatch) -> None:
+    # No torch is imported when calibration is disabled.
+    monkeypatch.delenv("VLLM_SM75_KV_CALIBRATE_OUT", raising=False)
+    mod.record_kv_calibration(LAYER, object(), object(), "fp8")
+    mod.record_kv_calibration(LAYER, object(), object(), "float16")
 
 
 def test_layer_scales_used_when_no_file_and_validated(mod) -> None:
@@ -228,6 +344,13 @@ def test_decode_and_prefill_share_single_scale_source() -> None:
     scale = SCALE_MODULE.read_text()
     assert "E4M3_HALF_EXPONENT = -8" in scale
     assert "E4M3_HALF_RESCALE = float(2 ** -E4M3_HALF_EXPONENT)" in scale
+    # The collector is wired into the KV write path and never imports torch
+    # at module import time.
+    assert "record_kv_calibration(" in patch
+    assert "from .qsa_kv_scale import record_kv_calibration" in patch
+    assert "validate_calibration_prepare_path(" in patch
+    assert "import torch" in scale
+    assert scale.count("import torch") == 1
 
 
 def test_calibration_patch_is_parseable_and_targets_qsa() -> None:
@@ -272,6 +395,26 @@ def test_calibration_patch_applies_on_chained_qsa_fixture(tmp_path) -> None:
     assert "kv_cache_dtype=self.kv_cache_dtype," in patched
     assert "validate_scale_for_prefill(" in patched
     assert "resolve_fp8_kv_scales(" in patched
+    assert "record_kv_calibration(" in patched
+
+
+def test_fp16_then_calibration_patch_apply_in_dockerfile_order(tmp_path) -> None:
+    qsa = tmp_path / "vllm" / "models" / "qwen4_exp" / "nvidia"
+    qsa.mkdir(parents=True)
+    (qsa / "qsa.py").write_text(_chain_fixture())
+    for name in ("fp16-kv.patch", "kv-scale-calibration.patch"):
+        proc = subprocess.run(
+            ["patch", "-p1", "--batch", "--forward", "--fuzz=0", "-i",
+             str(PATCHES / name)],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, name + ": " + proc.stdout + proc.stderr
+    patched = (qsa / "qsa.py").read_text()
+    assert '"float16"' in patched and '"fp16"' in patched
+    assert "record_kv_calibration(" in patched
+    assert "self._apply_fp8_kv_scales()" in patched
 
 
 def test_dockerfile_installs_scale_module_and_patch() -> None:

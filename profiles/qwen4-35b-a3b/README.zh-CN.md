@@ -202,6 +202,7 @@ profiles/qwen4-35b-a3b/
 - T10 16G Profile（含 quality 与 experimental；循环 Profile 除外）于 2026-12-31 使用 `vllm-2080ti:0.3.9-vllm0.34.0`、Launcher fast 模式、关闭 Prefix Cache 与标准 Launcher 基准口径测试：每次 helper 调用前先发一次不计时的 4K/16 `--pre-warmup`；4K/128 取三次中位数，32K/512 测一次，最后一列为按 Profile 并发数的 N 路 128/8096 合计 decode。启动 KV token 来自引擎分配。
 - quality 路线使用 DCP2 + Qwen4 SM75 tuning；QSA prefill 加速默认关闭（`QWEN4_QSA_PREFILL=0`），显式 `QWEN4_QSA_PREFILL=1` 启用实验性 WMMA 路径。
 - 除特别说明外，Profile 按表列使用 DFlash2/7 或 MTP/3、FP16 草稿 KV、RAM Engram 与 FULL decode CUDA Graph。
+- `kv_cache_quant_algo: null` 的 checkpoint（含 RadixArk NVFP4）在未提供 scale 文件时以未校准 `scale=1.0` 运行 FP8 KV，QSA 会输出一次清晰的启动告警。校准流程：以 eager（`GRAPH_POLICY=eager`）+ `KV_CACHE_DTYPE=fp8` 和 `VLLM_SM75_KV_CALIBRATE_OUT=<宿主机绝对路径>.json` 启动采集，运行 `python3 tools/build_qwen4_kv_scales.py --raw <raw.json> --out <scales.json>` 生成 scale 文件，再用 `VLLM_SM75_KV_SCALE_FILE=<宿主机绝对路径>.json` 启动（可选 `VLLM_SM75_KV_SCALE_EXPECT_LAYERS=10`）。两个 env 互斥；launcher 会只读挂载 scale 文件、读写挂载校准输出目录。校准后的 FP8 仍为实验性/未晋升，FP16 KV 是质量优先路线。
 
 ## 启动
 

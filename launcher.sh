@@ -8265,7 +8265,7 @@ apply_runtime_policy_safe() {
     export "${sm75_env}=0"
   done
   for sm75_env in VLLM_QWEN4_SM75_GDN_WARPS VLLM_SM75_KV_SCALE_FILE \
-      VLLM_SM75_KV_SCALE_EXPECT_LAYERS; do
+      VLLM_SM75_KV_SCALE_EXPECT_LAYERS VLLM_SM75_KV_CALIBRATE_OUT; do
     if [[ -n "${!sm75_env:-}" ]]; then
       conflicts+=("${sm75_env}=${!sm75_env}->unset")
       unset "$sm75_env" || true
@@ -9017,6 +9017,52 @@ _validate_mode_kv_policy_probe() {
       echo "ERROR: ENFORCE_EAGER=1 conflicts with GRAPH_POLICY=${GRAPH_POLICY:-auto} (use GRAPH_POLICY=eager)." >&2
       errors=1
     fi
+  fi
+  # Qwen4 FP8 KV scale injection / calibration collector paths. The launcher
+  # forwards these env vars verbatim, so require absolute host paths that it
+  # can bind-mount at the same path inside the container.
+  local kv_scale_file=${VLLM_SM75_KV_SCALE_FILE:-}
+  local kv_calibrate_out=${VLLM_SM75_KV_CALIBRATE_OUT:-}
+  local kv_scale_expect=${VLLM_SM75_KV_SCALE_EXPECT_LAYERS:-}
+  if [[ -n "$kv_scale_file" && -n "$kv_calibrate_out" ]]; then
+    echo "ERROR: VLLM_SM75_KV_SCALE_FILE and VLLM_SM75_KV_CALIBRATE_OUT are mutually exclusive; run calibration first, then serve with the generated scale file." >&2
+    errors=1
+  fi
+  if [[ -n "$kv_scale_file" ]]; then
+    if [[ "$kv_scale_file" != /* ]]; then
+      echo "ERROR: VLLM_SM75_KV_SCALE_FILE must be an absolute host path, got '$kv_scale_file'." >&2
+      errors=1
+    elif [[ ! -f "$kv_scale_file" ]]; then
+      echo "ERROR: VLLM_SM75_KV_SCALE_FILE='$kv_scale_file' does not exist or is not a regular file." >&2
+      errors=1
+    fi
+    if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$kv" != fp8 && "$kv" != fp8_e4m3 ]]; then
+      echo "ERROR: VLLM_SM75_KV_SCALE_FILE requires FP8 KV_CACHE_DTYPE (fp8/fp8_e4m3); got '${kv:-unset}'." >&2
+      errors=1
+    fi
+  fi
+  if [[ -n "$kv_calibrate_out" ]]; then
+    if [[ "$kv_calibrate_out" != /* ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT must be an absolute host path, got '$kv_calibrate_out'." >&2
+      errors=1
+    elif [[ "$(dirname -- "$kv_calibrate_out")" == "/" ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT must be inside a dedicated directory (not '/')." >&2
+      errors=1
+    elif [[ -e "$kv_calibrate_out" && ! -f "$kv_calibrate_out" ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT='$kv_calibrate_out' exists and is not a regular file." >&2
+      errors=1
+    fi
+    if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$kv" != fp8 && "$kv" != fp8_e4m3 ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT requires FP8 KV_CACHE_DTYPE (fp8/fp8_e4m3); got '${kv:-unset}'." >&2
+      errors=1
+    fi
+  fi
+  if [[ -n "$kv_scale_expect" && ! "$kv_scale_expect" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: VLLM_SM75_KV_SCALE_EXPECT_LAYERS must be a positive integer, got '$kv_scale_expect'." >&2
+    errors=1
+  elif [[ -n "$kv_scale_expect" && -z "$kv_scale_file" ]]; then
+    echo "ERROR: VLLM_SM75_KV_SCALE_EXPECT_LAYERS is set without VLLM_SM75_KV_SCALE_FILE." >&2
+    errors=1
   fi
   validate_aggressive_allowlist || errors=1
   return "$errors"

@@ -73,6 +73,49 @@ docker_runtime_mount() {
   DOCKER_RUNTIME_OPTIONS+=(--mount "${option}${mode:+,$mode}")
 }
 
+docker_runtime_configure_qwen4_kv_calibration() {
+  local scale_file=${VLLM_SM75_KV_SCALE_FILE:-}
+  local calibrate_out=${VLLM_SM75_KV_CALIBRATE_OUT:-}
+  if [[ -n "$scale_file" && -n "$calibrate_out" ]]; then
+    echo "ERROR: VLLM_SM75_KV_SCALE_FILE and VLLM_SM75_KV_CALIBRATE_OUT are mutually exclusive; run calibration first, then serve with the generated scale file." >&2
+    return 1
+  fi
+  if [[ -n "$scale_file" ]]; then
+    if [[ "$scale_file" != /* ]]; then
+      echo "ERROR: VLLM_SM75_KV_SCALE_FILE must be an absolute host path, got '$scale_file'." >&2
+      return 1
+    fi
+    if [[ ! -f "$scale_file" ]]; then
+      echo "ERROR: VLLM_SM75_KV_SCALE_FILE='$scale_file' does not exist or is not a regular file." >&2
+      return 1
+    fi
+    # The launcher forwards the env var verbatim, so mount the exact host file
+    # read-only at the same path inside the container.
+    docker_runtime_mount "$scale_file" readonly || return 1
+  fi
+  if [[ -n "$calibrate_out" ]]; then
+    if [[ "$calibrate_out" != /* ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT must be an absolute host path, got '$calibrate_out'." >&2
+      return 1
+    fi
+    local calibrate_dir
+    calibrate_dir=$(dirname -- "$calibrate_out")
+    if [[ -z "$calibrate_dir" || "$calibrate_dir" == "/" ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT must be inside a dedicated directory (not '/')." >&2
+      return 1
+    fi
+    if [[ -e "$calibrate_out" && ! -f "$calibrate_out" ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT='$calibrate_out' exists and is not a regular file." >&2
+      return 1
+    fi
+    mkdir -p -- "$calibrate_dir" || return 1
+    # The collector writes atomically via tmp+rename, so mount the parent
+    # directory read-write rather than a single bind-mounted file.
+    docker_runtime_mount "$calibrate_dir" || return 1
+  fi
+  return 0
+}
+
 docker_resolved_kv_cache_layout() {
   local spec_method
   if [[ -n "${VLLM_KV_CACHE_LAYOUT:-}" ]]; then
@@ -406,6 +449,7 @@ docker_server_options() {
       docker_runtime_mount "$file" readonly || return 1
     fi
   done
+  docker_runtime_configure_qwen4_kv_calibration || return 1
   if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
     docker_runtime_mount "$KV_DISK_CACHE_DIR" || return 1
   fi
