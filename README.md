@@ -368,7 +368,7 @@ image when using GHCR.
 See the [Profile guide](profiles/README.md) for layout and route fields.
 Multi-weight Qwen and Muse models use `profiles/<model>/<weight>/<hardware>/<topology>/`.
 
-Runtime policy uses explicit axes: `SAFETY_DIAGNOSTICS` (default off), `GRAPH_POLICY` (default `auto`), `LIVE_METRICS` (default on), plus Qwen4-only `QWEN4_SM75_TUNING` and `QWEN4_HC_SP` (TP2×PP2 HC-SP is an explicit experimental opt-in with a warning). Legacy `MODE` (`normal`, `fast`, `aggressive`, `safe`) is a deprecated compatibility preset; explicit fields win. `--mode` still works as a compatibility preset. `VLLM_AGGRESSIVE_ALLOWLIST` was removed and is an error if present. Profiles select route parameters only; the launcher owns GPU selection, port, model paths, chat template and reasoning defaults.
+Runtime policy uses explicit axes: `SAFETY_DIAGNOSTICS` (default off), `GRAPH_POLICY` (default `auto`), `LIVE_METRICS` (default on), plus Qwen4-only `QWEN4_SM75_TUNING` and `QWEN4_HC_SP` (HC-SP is validated only on PP1 Qwen4 routes; `QWEN4_HC_SP=1` on TP2×PP2/PP>1 fails fast because the runtime rejects `--enable-hc-sp` when PP!=1). Legacy `MODE` (`normal`, `fast`, `aggressive`, `safe`) is a deprecated compatibility preset; explicit fields win. `--mode` still works as a compatibility preset. `VLLM_AGGRESSIVE_ALLOWLIST` was removed and is an error if present. Profiles select route parameters only; the launcher owns GPU selection, port, model paths, chat template and reasoning defaults.
 
 ## ❓ Q&A
 

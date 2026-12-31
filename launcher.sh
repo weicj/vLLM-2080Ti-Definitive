@@ -73,8 +73,9 @@ CONSOLE_ARGS=()
 #                            supported Qwen4 SM75 route).
 #   QWEN4_HC_SP=auto|0|1    (default auto: Qwen4 HyperConnection sequence
 #                            parallelism (--enable-hc-sp) on the validated
-#                            PP1 condition only; 1 also enables the
-#                            experimental TP2xPP2 condition; 0 disables).
+#                            PP1 condition only; 1 requires that PP1 route and
+#                            fails fast on PP>1 because the runtime rejects
+#                            --enable-hc-sp when PP!=1; 0 disables).
 #   LIVE_METRICS=0|1         (default 1: engine stats enabled, exposes
 #                            Prometheus /metrics; 0 passes --disable-log-stats).
 # Legacy MODE (safe|normal|fast|aggressive, plus stable/speed aliases) is a
@@ -5666,8 +5667,9 @@ Notes:
         topology/quantization/KV conditions match; 1 requires a supported
         route and fails fast otherwise; 0 disables).
       QWEN4_HC_SP=auto|0|1 (default auto: --enable-hc-sp on the validated Qwen4
-        PP1 route only; TP2xPP2 is off by default; 1 also enables the
-        experimental TP2xPP2 path with a warning; 0 disables).
+        PP1 route only; TP2xPP2 and other PP>1 routes stay off; 1 requires a
+        validated PP1 route and fails fast on PP>1 because the runtime rejects
+        --enable-hc-sp when PP!=1; 0 disables).
   - Legacy MODE presets (deprecated, warned about; explicit fields win):
       safe -> SAFETY_DIAGNOSTICS=1; normal -> GRAPH_POLICY=default,
       QWEN4_SM75_TUNING=0, QWEN4_HC_SP=0; fast -> GRAPH_POLICY=auto,
@@ -7271,12 +7273,12 @@ select_qwen4_runtime_menu() {
         ;;
       "Qwen4 HC-SP:"*)
         local answer
-        answer=$(prompt_segmented "Qwen4 HC-SP (PP1 only; TP2xPP2 on is experimental)" "$(ui_policy_qwen4_hcsp_value)" auto 0 1) || continue
+        answer=$(prompt_segmented "Qwen4 HC-SP (PP1 only; PP>1 is rejected)" "$(ui_policy_qwen4_hcsp_value)" auto 0 1) || continue
         case "$answer" in
           1)
             QWEN4_HC_SP=1
             if [[ "${PP_SIZE:-1}" != 1 || "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
-              echo "WARNING: Qwen4 HC-SP is PP1-only; enabling it on TP2xPP2 keeps the old experimental path and is not validated." >&2
+              echo "WARNING: Qwen4 HC-SP is PP1-only; PP>1 routes fail fast at launch." >&2
               pause_enter
             fi
             ;;
@@ -9231,25 +9233,20 @@ build_args() {
     fi
   fi
   resolve_qwen4_sm75_tuning || return 1
+  if [[ "$MODEL_FAMILY" != qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
+    echo "ERROR: QWEN4_HC_SP=1 is only supported for Qwen4 (qwen4_moe) models." >&2
+    return 1
+  fi
+  if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 &&
+        "${QWEN4_SM75_HC_SP_ELIGIBLE}" != 1 ]]; then
+    echo "ERROR: QWEN4_HC_SP=1 requires a validated PP1 Qwen4 route; the runtime rejects --enable-hc-sp when PP!=1. Got PP=${PP_SIZE:-1}, TP=${TP_SIZE:-1}, QWEN4_PARALLEL=${QWEN4_PARALLEL:-}. Use QWEN4_HC_SP=0 or auto for TP2xPP2/PP>1." >&2
+    return 1
+  fi
   if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_SM75_HC_SP_ELIGIBLE}" == 1 ]]; then
     case "${QWEN4_HC_SP:-auto}" in
       0) ;;
       1|auto) VLLM_ARGS+=(--enable-hc-sp) ;;
     esac
-  elif [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_SM75_TUNING_ELIGIBLE}" == 1 && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
-    # TP2xPP2 explicit opt-in: keep the old experimental hc_sp_tp2pp2 capability.
-    VLLM_ARGS+=(--enable-hc-sp)
-    echo "WARNING: QWEN4_HC_SP=1 on Qwen4 TP2xPP2 enables the experimental, unvalidated HC-SP path (HC-SP is normally PP1-only)." >&2
-  fi
-  if [[ "$MODEL_FAMILY" != qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
-    echo "ERROR: QWEN4_HC_SP=1 is only supported for Qwen4 (qwen4_moe) models." >&2
-    return 1
-  fi
-  if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
-    if [[ "${QWEN4_SM75_HC_SP_ELIGIBLE}" != 1 && "${QWEN4_SM75_TUNING_ELIGIBLE}" != 1 ]]; then
-      echo "ERROR: QWEN4_HC_SP=1 requires a supported Qwen4 route (SM75, PP1 validated route, or TP2xPP2 experimental); got PP=${PP_SIZE:-1}, TP=${TP_SIZE:-1}, QWEN4_PARALLEL=${QWEN4_PARALLEL:-}." >&2
-      return 1
-    fi
   fi
   if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
     case "$RESOLVED_PLE_PLACEMENT" in

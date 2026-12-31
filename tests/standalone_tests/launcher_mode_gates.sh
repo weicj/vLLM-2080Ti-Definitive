@@ -345,12 +345,19 @@ grep -q '^  Qwen4 HC-SP:          auto$' "$TEST_ROOT/tp2pp2-default.out" || fail
 ! has_arg tp2pp2-default --enable-hc-sp || fail "TP2PP2 auto must keep HC-SP off"
 grep -q '^  Graph policy:         auto (source: default) -> FULL_DECODE_ONLY' "$TEST_ROOT/tp2pp2-default.out" || fail "TP2PP2 graph policy"
 
-run_launcher tp2pp2-hcsp-on \
+# The runtime rejects --enable-hc-sp when PP!=1; the old experimental opt-in
+# produced an invalid launch command. It must fail fast instead.
+if run_launcher tp2pp2-hcsp-on \
   MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1,2,3 \
   PROFILE="$Q4_FP8_TP2PP2_PROFILE" QWEN4_HC_SP=1 -- --print-config \
-  || fail "TP2PP2 QWEN4_HC_SP=1 failed: $(cat "$TEST_ROOT/tp2pp2-hcsp-on.err")"
-has_arg tp2pp2-hcsp-on --enable-hc-sp || fail "TP2PP2 QWEN4_HC_SP=1 did not enable --enable-hc-sp"
-grep -q 'WARNING: QWEN4_HC_SP=1 on Qwen4 TP2xPP2 enables the experimental' "$TEST_ROOT/tp2pp2-hcsp-on.err" || fail "TP2PP2 HC-SP experimental warning missing"
+  >/dev/null 2>&1; then
+  fail "TP2PP2 QWEN4_HC_SP=1 must fail fast"
+fi
+grep -q 'QWEN4_HC_SP=1 requires a validated PP1 Qwen4 route' "$TEST_ROOT/tp2pp2-hcsp-on.err" \
+  || fail "TP2PP2 HC-SP PP1-only error missing: $(cat "$TEST_ROOT/tp2pp2-hcsp-on.err")"
+if grep -Fq -- '--enable-hc-sp' "$TEST_ROOT/tp2pp2-hcsp-on.out"; then
+  fail "TP2PP2 QWEN4_HC_SP=1 still emitted --enable-hc-sp"
+fi
 
 # Qwen4-specific axes on a non-Qwen4 model fail fast instead of silently no-oping.
 run_launcher muse-tuning \
