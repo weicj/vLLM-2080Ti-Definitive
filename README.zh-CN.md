@@ -294,17 +294,7 @@
 
 ## 🚀 构建与启动
 
-克隆最新正式版 tag。默认 `0.3.x` 是滚动开发分支，正式发布版本会单独打 tag。
-
-```bash
-git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
-cd vLLM-2080Ti-Definitive
-git checkout "$(git tag --list 'v0.3.*' --sort=-v:refname | head -n 1)"
-```
-
-这会检出最新的 `0.3.x` 正式版 tag（detached HEAD），不会新建分支。开发时跳过
-`git checkout` 留在 `0.3.x`。开发版本可能带 `-dev` 版本号且没有对应 GHCR 镜像，
-请用 `./build.sh` 本地构建。
+从 [GitHub Releases](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/latest) 下载最新正式版，使用其源码归档或 release tag。
 
 ### 构建
 
@@ -360,8 +350,7 @@ NON_INTERACTIVE=1 ./launcher.sh
 ### 更新
 
 `./update.sh` 更新源码并保留缓存、日志和 `profiles/local`；`--check [--json]`
-只检查状态。Tag 检出用 `git fetch --tags && git checkout v<new-tag>` 更新；
-NemoChonk 更新后执行 `./build.sh --with-nemochonk`，GHCR 用户重新拉取镜像。
+只检查状态。NemoChonk 更新后执行 `./build.sh --with-nemochonk`，GHCR 用户重新拉取镜像。
 
 ## 🧭 Profile 与推荐路线
 
