@@ -8442,6 +8442,7 @@ apply_runtime_policy() {
   if [[ "${EFFECTIVE_ARCH_MODE:-sm75_native}" == "mainline_compat" ]]; then
     QWEN4_SM75_TUNING=0
     QWEN4_HC_SP=0
+    QWEN4_SM75_DEFAULT_KV_SCALES=0
   fi
   export SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP QWEN4_SM75_DEFAULT_KV_SCALES LIVE_METRICS
 
@@ -9096,6 +9097,10 @@ _validate_mode_kv_policy_probe() {
     fi
     if [[ ( "${MODEL_FAMILY:-}" == qwen4_moe || "${MODEL_FAMILY:-}" == qwen4 ) && "$kv" != fp8 && "$kv" != fp8_e4m3 ]]; then
       echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT requires FP8 KV_CACHE_DTYPE (fp8/fp8_e4m3); got '${kv:-unset}'." >&2
+      errors=1
+    fi
+    if [[ "${PP_SIZE:-1}" != 1 || "${DP_SIZE:-1}" != 1 ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT requires PP_SIZE=1 and DP_SIZE=1; TP-only calibration keeps one rank-0 writer. Got DP=${DP_SIZE:-1}, PP=${PP_SIZE:-1}." >&2
       errors=1
     fi
   fi

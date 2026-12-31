@@ -12,7 +12,14 @@ mkdir -p "$FAKE_BIN"
 cat > "$FAKE_BIN/nvidia-smi" <<'JSON'
 #!/usr/bin/env bash
 case "$*" in
-  *compute_cap*) printf '7.5\n7.5\n' ;;
+  *compute_cap*)
+    devices=0,1
+    for arg in "$@"; do
+      [[ "$arg" == --id=* ]] && devices=${arg#--id=}
+    done
+    IFS=',' read -r -a devarr <<< "$devices"
+    for _ in "${devarr[@]}"; do printf '7.5\n'; done
+    ;;
   *uuid*) printf 'GPU-00000000-0000-0000-0000-000000000000\n' ;;
   *) printf 'GPU-test\n' ;;
 esac
@@ -93,6 +100,31 @@ grep -q "requires FP8 KV_CACHE_DTYPE" "$TEST_ROOT/calib-fp16.err" \
 run_q4 calib-ok fast GRAPH_POLICY=eager \
     "VLLM_SM75_KV_CALIBRATE_OUT=$TEST_ROOT/calib/raw.json" \
   || fail "valid calibration output rejected: $(cat "$TEST_ROOT/calib-ok.err")"
+# Calibration is TP-global with one rank-0 writer; PP>1/DP>1 would let
+# multiple stages/replicas overwrite the same file with partial layers.
+TP2PP2_PROFILE="qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
+if env -i PATH="$FAKE_BIN:$PATH" HOME="$HOME" \
+    LOG_DIR="$TEST_ROOT/logs-calib-pp2" \
+    MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1,2,3 \
+    PROFILE="$TP2PP2_PROFILE" QWEN4_SM75_TUNING=0 \
+    VLLM_SM75_KV_CALIBRATE_OUT="$TEST_ROOT/calib-pp2/raw.json" \
+    bash "$ROOT/launcher.sh" --print-config --mode fast \
+    >"$TEST_ROOT/calib-pp2.out" 2>"$TEST_ROOT/calib-pp2.err"; then
+  fail "PP2 calibration output accepted"
+fi
+grep -q "VLLM_SM75_KV_CALIBRATE_OUT requires PP_SIZE=1 and DP_SIZE=1" "$TEST_ROOT/calib-pp2.err" \
+  || fail "PP2 calibration error missing: $(cat "$TEST_ROOT/calib-pp2.err")"
+if env -i PATH="$FAKE_BIN:$PATH" HOME="$HOME" \
+    LOG_DIR="$TEST_ROOT/logs-calib-dp2" \
+    MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1,2,3 \
+    PROFILE="$Q4_FP8_PROFILE" DP_SIZE=2 \
+    VLLM_SM75_KV_CALIBRATE_OUT="$TEST_ROOT/calib-dp2/raw.json" \
+    bash "$ROOT/launcher.sh" --print-config --mode fast \
+    >"$TEST_ROOT/calib-dp2.out" 2>"$TEST_ROOT/calib-dp2.err"; then
+  fail "DP2 calibration output accepted"
+fi
+grep -q "VLLM_SM75_KV_CALIBRATE_OUT requires PP_SIZE=1 and DP_SIZE=1" "$TEST_ROOT/calib-dp2.err" \
+  || fail "DP2 calibration error missing: $(cat "$TEST_ROOT/calib-dp2.err")"
 if run_q4 calib-relative fast "VLLM_SM75_KV_CALIBRATE_OUT=raw.json"; then
   fail "relative calibration output accepted"
 fi
@@ -221,6 +253,16 @@ check_no_default_scale "explicit opt-out" QWEN4_SM75_DEFAULT_KV_SCALES=0
 check_no_default_scale "unknown checkpoint" MODEL_DIR="$OTHER_DIR"
 check_no_default_scale "explicit scale file" "VLLM_SM75_KV_SCALE_FILE=$SCALE_FILE"
 check_no_default_scale "calibration mode" "VLLM_SM75_KV_CALIBRATE_OUT=$TEST_ROOT/calib/raw.json"
+# Mainline compatibility mode (SM75 features disabled) must not inject the
+# SM75-specific scale file even when the checkpoint matches the manifest.
+out=$(env -i PATH="$PATH" HOME="$HOME" \
+  FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
+  SM75_GATE_APPLIED=1 EFFECTIVE_SM75_FEATURES_ENABLED=0 \
+  MODEL_FAMILY=qwen4_moe MODEL_VARIANT=nvfp4 QUANTIZATION=modelopt_mixed \
+  MODEL_DIR="$NVFP4_DIR" KV_CACHE_DTYPE=fp8 QWEN4_LOOP=0 \
+  bash -c 'set -euo pipefail; sm75_features_enabled() { return 1; }; source "$1"; qwen4_sm75_default_kv_scale_file' \
+  _ "$ROOT/tools/docker_runtime.sh" || true)
+[[ -z "$out" ]] || fail "mainline compatibility leaked default scale: $out"
 
 # Qwen3.8-Flash-Next (MODEL_FAMILY=qwen4) shares the same bundled manifest
 # selection path.  GGUF uses the shared base config hash, so it must only be

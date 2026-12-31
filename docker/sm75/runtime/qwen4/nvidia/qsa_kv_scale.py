@@ -63,6 +63,7 @@ _WARNED_UNCALIBRATED = False
 _WARNED_CALIBRATION = False
 _WARNED_CAPTURE = False
 _WARNED_NONFINITE = False
+_WARNED_AUXILIARY_SCALE = False
 _FILE_CACHE: dict[str, Any] = {"key": None, "data": None}
 _CALIB_LOCK = threading.Lock()
 _CALIB_STATE: dict[str, Any] = {"path": None, "layers": {}, "tp_world_size": None}
@@ -83,12 +84,13 @@ def _logger() -> logging.Logger:
 
 def reset_warning_state() -> None:
     """Test helper: clear the process-wide warning latches."""
-    global _WARNED_UNCALIBRATED, _WARNED_CALIBRATION, _WARNED_CAPTURE, _WARNED_NONFINITE
+    global _WARNED_UNCALIBRATED, _WARNED_CALIBRATION, _WARNED_CAPTURE, _WARNED_NONFINITE, _WARNED_AUXILIARY_SCALE
     with _LOCK:
         _WARNED_UNCALIBRATED = False
         _WARNED_CALIBRATION = False
         _WARNED_CAPTURE = False
         _WARNED_NONFINITE = False
+        _WARNED_AUXILIARY_SCALE = False
 
 
 def reset_cache() -> None:
@@ -280,6 +282,22 @@ def _warn_nonfinite_skip(layer_name: str, k_amax: float, v_amax: float) -> None:
     )
 
 
+def _warn_auxiliary_scale(layer_name: str, path: str) -> None:
+    global _WARNED_AUXILIARY_SCALE
+    log = _logger()
+    with _LOCK:
+        if _WARNED_AUXILIARY_SCALE:
+            return
+        _WARNED_AUXILIARY_SCALE = True
+    emit = getattr(log, "warning_once", None) or log.warning
+    emit(
+        "Qwen4 QSA FP8 KV scale file %r has no entry for auxiliary MTP "
+        "layer %s; using its layer/default scale instead (bundled scale "
+        "files cover main-model QSA layers only).",
+        path, layer_name,
+    )
+
+
 def _env_paths() -> tuple[str | None, str | None]:
     path = os.environ.get(SCALE_FILE_ENV) or None
     calibrate_out = os.environ.get(CALIBRATE_OUT_ENV) or None
@@ -359,6 +377,18 @@ def resolve_fp8_kv_scales(
         expect = resolve_expect_layers()
         tables = load_scale_file(path, expect)
         if layer_name not in tables:
+            if layer_name.startswith("mtp."):
+                # MTP draft layers are auxiliary to the main checkpoint and
+                # are not part of the bundled main-model calibration files.
+                # Preserve their pre-existing layer/default scale instead of
+                # failing every Qwen4 MTP FP8 KV route.
+                k = _validate_scale(layer_k_scale, f"layer {layer_name} k_scale")
+                v = _validate_scale(layer_v_scale, f"layer {layer_name} v_scale")
+                if emit_warning:
+                    _warn_auxiliary_scale(layer_name, path)
+                if k == DEFAULT_SCALE and v == DEFAULT_SCALE:
+                    return k, v, "default(uncalibrated scale=1.0)"
+                return k, v, "layer"
             raise KVScaleError(
                 f"KV scale file {path!r} has no entry for layer {layer_name!r} "
                 f"(contains {sorted(tables)})"
@@ -496,6 +526,34 @@ def validate_calibration_prepare_path(
             f"{CALIBRATE_OUT_ENV} is not supported with the fused QSA prepare "
             f"path on layer {layer_name!r}; calibration collects on the "
             "non-fused KV write path used by the SM75 FP8 route"
+        )
+
+
+def validate_calibration_topology(
+    pp_world_size: int, dp_world_size: int = 1
+) -> None:
+    """Reject PP>1/DP>1 calibration runs.
+
+    The collector merges TP ranks and lets TP rank 0 write the output file.
+    Every PP stage and DP replica has its own TP rank 0, so those topologies
+    would atomically overwrite each other's layer subsets with only a
+    partial calibration.
+    """
+    if not os.environ.get(CALIBRATE_OUT_ENV):
+        return
+    if isinstance(pp_world_size, bool) or not isinstance(pp_world_size, int) or pp_world_size < 1:
+        raise KVScaleError(
+            f"pp_world_size must be a positive integer, got {pp_world_size!r}"
+        )
+    if isinstance(dp_world_size, bool) or not isinstance(dp_world_size, int) or dp_world_size < 1:
+        raise KVScaleError(
+            f"dp_world_size must be a positive integer, got {dp_world_size!r}"
+        )
+    if pp_world_size != 1 or dp_world_size != 1:
+        raise KVScaleError(
+            f"{CALIBRATE_OUT_ENV} requires PP=1 and DP=1 (TP-only parallelism); "
+            f"got PP={pp_world_size}, DP={dp_world_size}. Each PP stage/DP "
+            "replica would overwrite the shared rank-0 calibration file."
         )
 
 

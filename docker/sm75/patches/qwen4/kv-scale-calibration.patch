@@ -56,7 +56,7 @@
  
          self.attn_backend = Qwen4ExpQSABackend
          self.impl: Qwen4ExpQSAImpl = Qwen4ExpQSAImpl(  # type: ignore[assignment]
-@@ -744,9 +761,44 @@
+@@ -744,9 +761,59 @@
              raise ValueError(f"Duplicate layer name: {self.layer_name}")
          static_context[self.layer_name] = self
  
@@ -65,6 +65,21 @@
 +        # source of truth (decode + SM75 prefill both use these values):
 +        # VLLM_SM75_KV_SCALE_FILE -> layer scales -> default 1.0.
 +        from .qsa_kv_scale import resolve_fp8_kv_scales
++        from .qsa_kv_scale import validate_calibration_topology
++
++        if os.environ.get("VLLM_SM75_KV_CALIBRATE_OUT"):
++            from vllm.distributed.parallel_state import get_pp_group
++
++            dp_world = 1
++            try:
++                from vllm.distributed.parallel_state import get_dp_group
++
++                dp_world = int(get_dp_group().world_size)
++            except Exception:
++                dp_world = 1
++            validate_calibration_topology(
++                int(get_pp_group().world_size), dp_world,
++            )
 +
 +        k_scale, v_scale, source = resolve_fp8_kv_scales(
 +            self.kv_cache_dtype,
@@ -103,7 +118,7 @@
  
      def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
          mapper = None
-@@ -819,6 +871,12 @@
+@@ -819,6 +886,12 @@
              )
              output.zero_()
              return

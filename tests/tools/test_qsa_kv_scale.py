@@ -180,6 +180,19 @@ def test_missing_layer_fails_fast(mod, monkeypatch, tmp_path) -> None:
         mod.resolve_fp8_kv_scales("fp8", "some.other.layer", 1.0, 1.0)
 
 
+def test_missing_mtp_layer_uses_layer_fallback(mod, monkeypatch, tmp_path, caplog) -> None:
+    path = _write(tmp_path, _valid_payload(layers=2))
+    monkeypatch.setenv("VLLM_SM75_KV_SCALE_FILE", str(path))
+    caplog.set_level(logging.WARNING)
+    k, v, src = mod.resolve_fp8_kv_scales("fp8", "mtp.layers.40.self_attn.attn", 1.0, 1.0)
+    assert (k, v, src) == (1.0, 1.0, "default(uncalibrated scale=1.0)")
+    warnings = [r.message for r in caplog.records if "auxiliary MTP layer" in r.message]
+    assert len(warnings) == 1
+    # A missing main-model layer must still fail fast.
+    with pytest.raises(mod.KVScaleError, match="no entry for layer"):
+        mod.resolve_fp8_kv_scales("fp8", "language_model.model.layers.99.self_attn.attn", 1.0, 1.0)
+
+
 def test_scale_file_with_non_fp8_dtype_fails_fast(mod, monkeypatch, tmp_path) -> None:
     path = _write(tmp_path, _valid_payload())
     monkeypatch.setenv("VLLM_SM75_KV_SCALE_FILE", str(path))
@@ -301,6 +314,21 @@ def test_calibration_rejects_fused_prepare_path(mod, monkeypatch, tmp_path) -> N
     mod.validate_calibration_prepare_path(LAYER, "float16", True)
     monkeypatch.delenv("VLLM_SM75_KV_CALIBRATE_OUT", raising=False)
     mod.validate_calibration_prepare_path(LAYER, "fp8", True)
+
+
+def test_calibration_rejects_pp_or_dp_topology(mod, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("VLLM_SM75_KV_CALIBRATE_OUT", str(tmp_path / "raw.json"))
+    mod.validate_calibration_topology(1, 1)
+    with pytest.raises(mod.KVScaleError, match=r"requires PP=1 and DP=1"):
+        mod.validate_calibration_topology(2, 1)
+    with pytest.raises(mod.KVScaleError, match=r"requires PP=1 and DP=1"):
+        mod.validate_calibration_topology(1, 2)
+    with pytest.raises(mod.KVScaleError, match="pp_world_size"):
+        mod.validate_calibration_topology(0, 1)
+    with pytest.raises(mod.KVScaleError, match="dp_world_size"):
+        mod.validate_calibration_topology(1, 0)
+    monkeypatch.delenv("VLLM_SM75_KV_CALIBRATE_OUT")
+    mod.validate_calibration_topology(4, 2)
 
 
 def test_record_kv_calibration_is_noop_without_env(mod, monkeypatch) -> None:

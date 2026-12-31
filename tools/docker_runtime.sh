@@ -100,6 +100,11 @@ docker_runtime_configure_qwen4_kv_calibration() {
       echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT must be an absolute host path, got '$calibrate_out'." >&2
       return 1
     fi
+    local calibrate_pp=${PP_SIZE:-1} calibrate_dp=${DP_SIZE:-1}
+    if [[ "$calibrate_pp" != 1 || "$calibrate_dp" != 1 ]]; then
+      echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT requires PP_SIZE=1 and DP_SIZE=1 (TP-global collection writes one rank-0 file); got DP=$calibrate_dp, PP=$calibrate_pp." >&2
+      return 1
+    fi
     local calibrate_dir
     calibrate_dir=$(dirname -- "$calibrate_out")
     if [[ -z "$calibrate_dir" || "$calibrate_dir" == "/" ]]; then
@@ -125,6 +130,8 @@ docker_runtime_configure_qwen4_kv_calibration() {
 # bundled manifest; an explicit scale file or calibration run still wins, and
 # QWEN4_SM75_DEFAULT_KV_SCALES=0 opts out in the launcher.
 qwen4_sm75_default_kv_scale_file() {
+  # SM75 kernels/scales are suppressed in mainline compatibility mode.
+  docker_sm75_features_enabled || return 1
   case "${MODEL_FAMILY:-}" in
     qwen4_moe|qwen4) ;;
     *) return 1 ;;
