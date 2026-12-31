@@ -36,6 +36,8 @@ RUN --mount=type=bind,source=docker/sm75/patches/shared,target=/vllm-sm75-patche
         # 0019 patches vLLM 0.34's strip_covered_mm_data path; the pinned
         # 0.36 Nemo base does not contain that scheduler API. \
         [ "$name" = 0019-scheduler-stripped-mm-encoder-guard.patch ] && continue; \
+        [ "$name" = 0021-prefill-computed-tokens-metric.patch ] && continue; \
+        [ "$name" = 0023-disk-prefix-cache-scope.patch ] && continue; \
         if [ -f "/overrides/$name" ]; then file="/overrides/$name"; fi; \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done
