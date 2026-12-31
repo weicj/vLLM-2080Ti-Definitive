@@ -2,7 +2,7 @@
 # Shared by build.sh and the host-side launcher.
 VLLM_DOCKER_COMMAND=${VLLM_DOCKER_COMMAND:-docker}
 if [[ "${VLLM_RUNTIME_BACKEND:-docker}" != docker ]]; then
-  printf 'This branch uses Docker. Use the 0.2.x release line for native builds.\n' >&2
+  printf 'This branch uses Docker. Use a tagged 0.2.x release for native builds.\n' >&2
   exit 1
 fi
 VLLM_DOCKER_IMAGE=${VLLM_DOCKER_IMAGE:-vllm-2080ti:${FORK_RELEASE}-vllm${DOCKER_VLLM_VERSION}}

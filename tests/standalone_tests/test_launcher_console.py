@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import termios
 import threading
@@ -1996,6 +1997,340 @@ class ConsoleDataTests(unittest.TestCase):
             for flag in ("--check", "--json", "--yes", "--build", "--no-build"):
                 self.assertIn(flag, help_result.stdout)
 
+    def test_update_sh_channels_and_archive_updates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "root"
+            (root / "docker" / "sm75").mkdir(parents=True)
+            (root / "profiles" / "local").mkdir(parents=True)
+            (root / "profiles" / "local" / "keep.env").write_text("KEEP=1\n", encoding="utf-8")
+            shutil.copy2(ROOT / "update.sh", root / "update.sh")
+            shutil.copy2(ROOT / "PROJECT_RELEASE.env", root / "PROJECT_RELEASE.env")
+            (root / "VERSION").write_text("0.3.9-dev148\n", encoding="utf-8")
+
+            releases = tmp_path / "releases.json"
+            releases.write_text(
+                json.dumps(
+                    [
+                        {
+                            "tag_name": "v0.3.8",
+                            "draft": False,
+                            "prerelease": False,
+                            "name": "v0.3.8 Stable",
+                            "body": "Stable notes",
+                            "html_url": "https://example.com/v0.3.8",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            dev_version = tmp_path / "dev.VERSION"
+            dev_version.write_text("0.3.9-dev153\n", encoding="utf-8")
+            dev_commits = tmp_path / "dev-commits.json"
+            dev_commits.write_text(
+                json.dumps(
+                    [
+                        {
+                            "sha": "abcdef1234567890",
+                            "commit": {
+                                "author": {"date": "2026-12-30T16:00:00Z"},
+                                "message": "feat: dev channel support\n\nbody",
+                            },
+                        },
+                        {
+                            "sha": "1234567abcdef",
+                            "commit": {"message": "fix: dev follow up"},
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            repo = tmp_path / "repo"
+            heads = repo / "archive" / "refs" / "heads"
+            tags = repo / "archive" / "refs" / "tags"
+            heads.mkdir(parents=True)
+            tags.mkdir(parents=True)
+
+            def make_archive(target: Path, version: str, marker: str) -> None:
+                src = tmp_path / f"archive-{marker}"
+                top = src / "repo-source"
+                (top / "docker" / "sm75").mkdir(parents=True)
+                (top / "profiles" / "local").mkdir(parents=True)
+                (top / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+                (top / "build.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                (top / marker).write_text("from archive\n", encoding="utf-8")
+                (top / "profiles" / "local" / "overwrite.env").write_text("NO=1\n", encoding="utf-8")
+                with tarfile.open(target, "w:gz") as archive:
+                    archive.add(top, arcname="repo-source")
+
+            make_archive(heads / "0.3.x.tar.gz", "0.3.9-dev153", "dev-marker.txt")
+            make_archive(tags / "v0.3.8.tar.gz", "0.3.8", "stable-marker.txt")
+
+            env = dict(os.environ)
+            env.update(
+                {
+                    "REMOTE_RELEASE_API": releases.as_uri(),
+                    "REMOTE_DEV_VERSION_URL": dev_version.as_uri(),
+                    "REMOTE_DEV_COMMIT_API": dev_commits.as_uri(),
+                    "REMOTE_REPO": repo.as_uri(),
+                    "UPDATE_DEV_REF": "0.3.x",
+                }
+            )
+
+            def run_json(
+                *args: str,
+                env_override: dict[str, str] | None = None,
+                root_dir: Path = root,
+            ) -> tuple[int, dict]:
+                result = subprocess.run(
+                    ["bash", str(root_dir / "update.sh"), "--check", "--json", *args],
+                    cwd=root_dir,
+                    env=dict(env if env_override is None else env_override),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                payload: dict = {}
+                for line in reversed(result.stdout.splitlines()):
+                    line = line.strip()
+                    if line.startswith("{"):
+                        payload = json.loads(line)
+                        break
+                return result.returncode, payload
+
+            rc, stable = run_json()
+            self.assertEqual(rc, 0)
+            self.assertEqual(stable["channel"], "stable")
+            self.assertEqual(stable["remote_version"], "0.3.8")
+            self.assertFalse(stable["available"])
+
+            rc, dev = run_json("--dev")
+            self.assertEqual(rc, 0)
+            self.assertEqual(dev["channel"], "dev")
+            self.assertEqual(dev["dev_ref"], "0.3.x")
+            self.assertEqual(dev["remote_version"], "0.3.9-dev153")
+            self.assertTrue(dev["available"])
+            self.assertEqual(dev["release_name"], "0.3.x development build")
+            self.assertIn("Branch: 0.3.x", dev["release_notes"])
+            self.assertIn("Latest commit: abcdef123456", dev["release_notes"])
+            self.assertIn("dev channel support", dev["release_notes"])
+            self.assertIn("dev follow up", dev["release_notes"])
+            self.assertTrue(dev["release_url"].endswith("/tree/0.3.x"))
+
+            rc, explicit = run_json("--channel", "dev")
+            self.assertEqual(rc, 0)
+            self.assertEqual(explicit["channel"], "dev")
+            rc, stable_explicit = run_json("--channel", "stable")
+            self.assertEqual(rc, 0)
+            self.assertEqual(stable_explicit["channel"], "stable")
+
+            bad = subprocess.run(
+                ["bash", str(root / "update.sh"), "--check", "--channel", "nightly"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("Unknown update channel", bad.stderr)
+
+            broken_env = dict(env)
+            broken_env["REMOTE_DEV_VERSION_URL"] = (tmp_path / "missing.VERSION").as_uri()
+            rc, broken = run_json("--dev", env_override=broken_env)
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(broken["channel"], "dev")
+            self.assertIn("Cannot check development branch", broken["error"])
+
+            update_dev = subprocess.run(
+                ["bash", str(root / "update.sh"), "--yes", "--no-build", "--dev"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(update_dev.returncode, 0, update_dev.stderr + update_dev.stdout)
+            self.assertEqual((root / "VERSION").read_text(encoding="utf-8").strip(), "0.3.9-dev153")
+            self.assertEqual((root / "dev-marker.txt").read_text(encoding="utf-8"), "from archive\n")
+            self.assertEqual((root / "profiles" / "local" / "keep.env").read_text(encoding="utf-8"), "KEEP=1\n")
+            self.assertFalse((root / "profiles" / "local" / "overwrite.env").exists())
+
+            stable_root = tmp_path / "stable-root"
+            (stable_root / "docker" / "sm75").mkdir(parents=True)
+            shutil.copy2(ROOT / "update.sh", stable_root / "update.sh")
+            shutil.copy2(ROOT / "PROJECT_RELEASE.env", stable_root / "PROJECT_RELEASE.env")
+            (stable_root / "VERSION").write_text("0.3.7-post3\n", encoding="utf-8")
+            stable_env = dict(env)
+            stable_env["REMOTE_REPO"] = repo.as_uri()
+            rc, stable_check = run_json(env_override=stable_env, root_dir=stable_root)
+            self.assertEqual(rc, 0)
+            self.assertEqual(stable_check["channel"], "stable")
+            self.assertTrue(stable_check["available"])
+            self.assertEqual(stable_check["release_name"], "v0.3.8 Stable")
+            self.assertIn("Stable notes", stable_check["release_notes"])
+            update_stable = subprocess.run(
+                ["bash", str(stable_root / "update.sh"), "--yes", "--no-build"],
+                cwd=stable_root,
+                env=stable_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(update_stable.returncode, 0, update_stable.stderr + update_stable.stdout)
+            self.assertEqual((stable_root / "VERSION").read_text(encoding="utf-8").strip(), "0.3.8")
+            self.assertEqual((stable_root / "stable-marker.txt").read_text(encoding="utf-8"), "from archive\n")
+
+    def test_update_sh_git_mode_channels_and_switching(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            def git(cwd: Path, *args: str) -> str:
+                result = subprocess.run(
+                    ["git", "-C", str(cwd), *args],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=True,
+                )
+                return result.stdout.strip()
+
+            remote = tmp_path / "remote.git"
+            seed = tmp_path / "seed"
+            git(tmp_path, "init", "-q", "--bare", str(remote))
+            git(tmp_path, "init", "-q", "-b", "0.3.x", str(seed))
+            git(seed, "config", "user.name", "Test")
+            git(seed, "config", "user.email", "test@example.com")
+            (seed / "docker" / "sm75").mkdir(parents=True)
+            shutil.copy2(ROOT / "update.sh", seed / "update.sh")
+            shutil.copy2(ROOT / "PROJECT_RELEASE.env", seed / "PROJECT_RELEASE.env")
+            (seed / "VERSION").write_text("0.3.7-post3\n", encoding="utf-8")
+            git(seed, "add", ".")
+            git(seed, "commit", "-qm", "c1")
+            (seed / "VERSION").write_text("0.3.8\n", encoding="utf-8")
+            git(seed, "add", "VERSION")
+            git(seed, "commit", "-qm", "c2")
+            git(seed, "tag", "v0.3.8")
+            (seed / "VERSION").write_text("0.3.9-dev153\n", encoding="utf-8")
+            git(seed, "add", "VERSION")
+            git(seed, "commit", "-qm", "c3")
+            git(seed, "remote", "add", "origin", str(remote))
+            git(seed, "push", "-q", "origin", "0.3.x", "v0.3.8")
+            git(remote, "symbolic-ref", "HEAD", "refs/heads/0.3.x")
+
+            local = tmp_path / "local"
+            git(tmp_path, "clone", "-q", str(remote), str(local))
+            git(local, "reset", "-q", "--hard", "HEAD~2")
+            self.assertEqual((local / "VERSION").read_text(encoding="utf-8").strip(), "0.3.7-post3")
+
+            releases = tmp_path / "releases.json"
+            releases.write_text(
+                json.dumps(
+                    [
+                        {
+                            "tag_name": "v0.3.8",
+                            "draft": False,
+                            "prerelease": False,
+                            "name": "v0.3.8 Stable",
+                            "body": "Stable notes",
+                            "html_url": "https://example.com/v0.3.8",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            dev_version = tmp_path / "dev.VERSION"
+            dev_version.write_text("0.3.9-dev153\n", encoding="utf-8")
+            dev_commits = tmp_path / "dev-commits.json"
+            dev_commits.write_text(
+                json.dumps(
+                    [
+                        {
+                            "sha": "abcdef1234567890",
+                            "commit": {
+                                "author": {"date": "2026-12-30T16:00:00Z"},
+                                "message": "dev branch commit",
+                            },
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env.update(
+                {
+                    "REMOTE_RELEASE_API": releases.as_uri(),
+                    "REMOTE_DEV_VERSION_URL": dev_version.as_uri(),
+                    "REMOTE_DEV_COMMIT_API": dev_commits.as_uri(),
+                    "UPDATE_DEV_REF": "0.3.x",
+                }
+            )
+
+            def run_json(*args: str) -> dict:
+                result = subprocess.run(
+                    ["bash", str(local / "update.sh"), "--check", "--json", *args],
+                    cwd=local,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                for line in reversed(result.stdout.splitlines()):
+                    line = line.strip()
+                    if line.startswith("{"):
+                        return json.loads(line)
+                self.fail(f"no JSON payload: {result.stdout}")
+
+            stable = run_json()
+            self.assertEqual(stable["mode"], "git")
+            self.assertEqual(stable["channel"], "stable")
+            self.assertEqual(stable["remote_version"], "0.3.8")
+            self.assertTrue(stable["available"])
+            self.assertEqual(stable["remote"], "origin")
+            self.assertEqual(stable["upstream"], "origin/0.3.x")
+
+            dev = run_json("--dev")
+            self.assertEqual(dev["channel"], "dev")
+            self.assertEqual(dev["remote_version"], "0.3.9-dev153")
+            self.assertTrue(dev["available"])
+            self.assertIn("dev branch commit", dev["release_notes"])
+
+            update_stable = subprocess.run(
+                ["bash", str(local / "update.sh"), "--yes", "--no-build", "--stable"],
+                cwd=local,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(update_stable.returncode, 0, update_stable.stderr + update_stable.stdout)
+            self.assertEqual((local / "VERSION").read_text(encoding="utf-8").strip(), "0.3.8")
+            self.assertEqual(git(local, "describe", "--tags", "--exact-match"), "v0.3.8")
+
+            update_dev = subprocess.run(
+                ["bash", str(local / "update.sh"), "--yes", "--no-build", "--dev"],
+                cwd=local,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(update_dev.returncode, 0, update_dev.stderr + update_dev.stdout)
+            self.assertEqual((local / "VERSION").read_text(encoding="utf-8").strip(), "0.3.9-dev153")
+            self.assertEqual(git(local, "rev-parse", "--abbrev-ref", "HEAD"), "0.3.x")
+            self.assertEqual(
+                git(local, "rev-parse", "--short", "HEAD"),
+                git(seed, "rev-parse", "--short", "HEAD"),
+            )
+
     def test_update_manager_check_and_stream_update_log(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2054,6 +2389,64 @@ class ConsoleDataTests(unittest.TestCase):
             missing_check = missing.check_sync()
             self.assertIn("update.sh was not found", missing_check["error"])
             self.assertFalse(missing.start_update())
+
+    def test_update_manager_dev_channel_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "VERSION").write_text("0.3.9-dev148\n", encoding="utf-8")
+            script = root / "update.sh"
+            script.write_text(
+                "#!/usr/bin/env bash\n"
+                "original=\"$*\"\n"
+                "channel=stable\n"
+                "prev=\"\"\n"
+                "for arg in \"$@\"; do\n"
+                "  if [[ \"$prev\" == \"--channel\" ]]; then channel=\"$arg\"; fi\n"
+                "  prev=\"$arg\"\n"
+                "done\n"
+                "printf '%s\\n' \"$original\" >> calls.log\n"
+                "if [[ \" $original \" == *\" --check \"* ]]; then\n"
+                "  if [[ \"$channel\" == \"dev\" ]]; then\n"
+                "    printf '%s\\n' '{\"mode\":\"archive\",\"channel\":\"dev\",\"dev_ref\":\"0.3.x\","
+                "\"local_version\":\"0.3.9-dev148\",\"remote_version\":\"0.3.9-dev153\","
+                "\"available\":true,\"can_update\":true,\"error\":\"\","
+                "\"release_name\":\"0.3.x development build\",\"release_notes\":\"Branch: 0.3.x\","
+                "\"release_url\":\"https://example.com/tree/0.3.x\"}'\n"
+                "  else\n"
+                "    printf '%s\\n' '{\"mode\":\"archive\",\"channel\":\"stable\","
+                "\"local_version\":\"0.3.9-dev148\",\"remote_version\":\"0.3.8\","
+                "\"available\":false,\"can_update\":true,\"error\":\"\","
+                "\"release_name\":\"v0.3.8\",\"release_notes\":\"\",\"release_url\":\"\"}'\n"
+                "  fi\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            manager = data.UpdateManager(root)
+            self.assertEqual(manager.channel, "stable")
+            stable = manager.check_sync()
+            self.assertEqual(stable["channel"], "stable")
+            self.assertFalse(stable["available"])
+            self.assertTrue(manager.set_channel("dev"))
+            dev = manager.check_sync()
+            self.assertEqual(dev["channel"], "dev")
+            self.assertEqual(dev["dev_ref"], "0.3.x")
+            self.assertEqual(dev["remote_version"], "0.3.9-dev153")
+            self.assertTrue(dev["available"])
+            calls = (root / "calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertIn("--check --json --channel stable", calls[0])
+            self.assertIn("--check --json --channel dev", calls[1])
+            self.assertTrue(manager.start_update(build=False))
+            deadline = time.time() + 5
+            while time.time() < deadline and manager.snapshot()["running"]:
+                time.sleep(0.02)
+            done = manager.snapshot()
+            self.assertEqual(done["rc"], 0)
+            self.assertEqual(done["channel"], "dev")
+            self.assertIn("--channel dev", done["lines"][0])
+            calls = (root / "calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertIn("--yes --no-build --channel dev", calls[-1])
 
     def test_runtime_image_manager_resolve_build_and_cancel(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -6248,6 +6641,97 @@ class ConsoleAppTests(unittest.TestCase):
                 app.lang = lang
                 lines = app.snapshot_lines(118, 34, "none")
                 self.assertEqual(len(lines), 34)
+            app.close()
+
+    def test_update_channel_selector_persistence_notes_and_confirm(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            update_root = tmp_path / "update-root"
+            update_root.mkdir()
+            (update_root / "VERSION").write_text("0.3.9-dev148\n", encoding="utf-8")
+            script = update_root / "update.sh"
+            script.write_text(
+                "#!/usr/bin/env bash\n"
+                "original=\"$*\"\n"
+                "channel=stable\n"
+                "prev=\"\"\n"
+                "for arg in \"$@\"; do\n"
+                "  if [[ \"$prev\" == \"--channel\" ]]; then channel=\"$arg\"; fi\n"
+                "  prev=\"$arg\"\n"
+                "done\n"
+                "printf '%s\\n' \"$original\" >> calls.log\n"
+                "if [[ \" $original \" == *\" --check \"* ]]; then\n"
+                "  if [[ \"$channel\" == \"dev\" ]]; then\n"
+                "    printf '%s\\n' '{\"mode\":\"archive\",\"channel\":\"dev\",\"dev_ref\":\"0.3.x\","
+                "\"local_version\":\"0.3.9-dev148\",\"remote_version\":\"0.3.9-dev153\","
+                "\"available\":true,\"can_update\":true,\"error\":\"\","
+                "\"release_name\":\"0.3.x development build\","
+                "\"release_notes\":\"Branch: 0.3.x\\nRecent commits:\\n- abc1234 dev commit\","
+                "\"release_url\":\"https://example.com/tree/0.3.x\"}'\n"
+                "  else\n"
+                "    printf '%s\\n' '{\"mode\":\"archive\",\"channel\":\"stable\","
+                "\"local_version\":\"0.3.9-dev148\",\"remote_version\":\"0.3.8\","
+                "\"available\":false,\"can_update\":true,\"error\":\"\","
+                "\"release_name\":\"v0.3.8\",\"release_notes\":\"\",\"release_url\":\"\"}'\n"
+                "  fi\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            app = self.make_app(tmp_path, page="update")
+            app.update_manager = data.UpdateManager(update_root)
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("[ Stable ]", lines)
+            self.assertIn("[ Dev ]", lines)
+            cv = app.build_canvas(118, 34)
+            actions = [h.action for h in cv.hits if isinstance(h.action, tuple)]
+            self.assertIn(("update_channel_stable",), actions)
+            self.assertIn(("update_channel_dev",), actions)
+            self.assertEqual(app.update_manager.channel, "stable")
+
+            app.handle_text("d")
+            deadline = time.time() + 5
+            while time.time() < deadline and app.update_manager.checking:
+                time.sleep(0.02)
+            app.tick(0.1)
+            self.assertEqual(app.update_manager.channel, "dev")
+            self.assertEqual(app.ui_state.update_channel, "dev")
+            self.assertEqual(data.UiState.load(tmp_path / "ui.json").update_channel, "dev")
+            self.assertEqual(app.modal["kind"], "notes")
+            self.assertIn("0.3.9-dev153", app.modal["title"])
+            notes = "\n".join(app.modal["lines"])
+            self.assertIn("0.3.x development build", notes)
+            self.assertIn("dev commit", notes)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertIsNone(app.modal)
+
+            calls = (update_root / "calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("--check --json --channel dev" in line for line in calls))
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Dev (0.3.x)", lines)
+            self.assertEqual(app.update_manager.snapshot()["remote_version"], "0.3.9-dev153")
+
+            app.open_update_confirm(build=False)
+            self.assertIn("Dev (0.3.x)", app.modal["body"])
+            app.handle_key(ui.KeyEvent("enter"))
+            deadline = time.time() + 5
+            while time.time() < deadline and app.update_manager.snapshot()["running"]:
+                time.sleep(0.02)
+            app.tick(0.1)
+            calls = (update_root / "calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("--yes --no-build --channel dev" in line for line in calls))
+
+            app.handle_text("s")
+            deadline = time.time() + 5
+            while time.time() < deadline and app.update_manager.checking:
+                time.sleep(0.02)
+            app.tick(0.1)
+            self.assertEqual(app.update_manager.channel, "stable")
+            self.assertEqual(app.ui_state.update_channel, "stable")
+            self.assertEqual(data.UiState.load(tmp_path / "ui.json").update_channel, "stable")
+            calls = (update_root / "calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("--check --json --channel stable" in line for line in calls))
             app.close()
 
     def test_keyboard_models_profiles_topology_monitor_and_chat(self) -> None:

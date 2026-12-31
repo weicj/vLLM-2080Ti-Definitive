@@ -359,7 +359,11 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
 - **更新（运行时更新）**：在 TUI 内运行 `./update.sh`。
   - 启动时默认自动检查一次更新（保存在 UI 状态的 `update_auto_check`；在更新面板按 `A`
     或点击 `自动检查：开/关` 可切换并持久化）。
-  - 异步调用 `./update.sh --check --json`，显示分支/提交/脏状态/upstream/落后提交数
+  - 默认 **正式版（Stable）** 渠道检查并更新 GitHub 最新正式 Release；
+    **开发版（Dev）** 渠道跟踪仓库开发分支（默认 `dev`），可检查尚未发布正式版的提交。
+    用更新面板中的 `正式版` / `开发版` 按钮或 `S` / `D` 切换；选择保存在 UI 状态的
+    `update_channel`，切换后自动检查，摘要与确认框中也会显示当前渠道。
+  - 异步调用 `./update.sh --check --json --channel <渠道>`，显示分支/提交/脏状态/upstream/落后提交数
     以及 Release 元数据（`release_name`、`release_notes`、`release_url`；文本模式同时输出
     `Release notes:`）。
   - 发现新版本时先弹出**更新说明**窗口，展示 Release 名称、链接和正文。可用
@@ -367,12 +371,16 @@ prefill 右侧并写入报告摘要、结果备注与 4K/128 各轮明细。
     `[ 稍后 ]` / `[ 更新… ]`（默认选中“更新…”）。选择“更新…”会再弹出确认框，
     `Enter` 开始更新，`Esc` 关闭。
   - `C` 检查，`U` 确认后更新，`B` 确认后更新并构建（`--build`），`R` 触发构建，
-    `N` 重新打开更新说明，`A` 切换启动自动检查，`PgUp`/`PgDn` 或滚轮滚动实时日志。
+    `N` 重新打开更新说明，`A` 切换启动自动检查，`S` 选择正式版，`D` 选择开发版，
+    `PgUp`/`PgDn` 或滚轮滚动实时日志。
     日志卡片按错误/警告着色并在运行中显示 spinner，完成后 toast 报告成功/失败。
-  - `./update.sh` 支持 `--check`、`--json`、`--yes`/`-y`、`--build`、`--no-build`、
-    `--help`，保留本地缓存/日志/虚拟环境/`profiles/local`；归档安装通过
-    `REMOTE_RELEASE_API`（支持 `file://`，便于离线测试）探测 Release；无更新时
-    `--build` 直接重建当前目录；非交互提示默认接受，除非指定 `--yes`/`--no-build`。
+  - `./update.sh` 支持 `--channel stable|dev`（简写 `--stable`、`--dev`）、
+    `--check`、`--json`、`--yes`/`-y`、`--build`、`--no-build`、`--help`，
+    保留本地缓存/日志/虚拟环境/`profiles/local`；正式版归档通过
+    `REMOTE_RELEASE_API`（支持 `file://`，便于离线测试）探测 Release，开发版通过
+    `REMOTE_DEV_VERSION_URL` / `REMOTE_DEV_COMMIT_API` / `UPDATE_DEV_REF` 探测，
+    归档由 `REMOTE_REPO` 获取（Git 工作树会切换到正式版 tag 或快进开发分支）。
+    无更新时 `--build` 直接重建当前目录；非交互提示默认接受，除非指定 `--yes`/`--no-build`。
 - **JIT 缓存**：按 SHA 管理 JIT 缓存。扫描 `.cache/vllm-docker-*`、`torchinductor-cache`
   与 `triton-cache`（或 `LAUNCHER_JIT_CACHE_DIR`），记录 SHA、大小、文件数、各组件大小、
   路径、模型/Profile 与时间戳；元数据存于 UI 状态同目录的 `jit-caches.json`（可按
@@ -536,7 +544,7 @@ bash tools/validate_profiles.sh
 思考链/代码/HTML 折叠渲染、中英文页面快照、模型/Profile/设置/拓扑的鼠标与弹窗流程、
 模型底座识别（NemoChonk、Muse/Qwen DFlash 草稿）、模型专属设置过滤与着色、多实例创建/
 端口/切换/生命周期、用户实例预设保存/载入/导入与 CLI 往返、JIT 缓存绑定/复用/删除/清空、
-update.sh 检查 JSON/Release 说明与 UpdateManager 流式日志、启动自动检查与更新说明弹窗、
+update.sh 正式版/开发版渠道检查与归档/Git 更新/Release 说明与 UpdateManager 流式日志、启动自动检查与更新说明弹窗、
 单焦点键盘层级导航、路径/文件设置共用的目录与文件浏览器、Profiles 目录层级与
 “显示全部”切换、切换模型家族时清理残留模型专属参数、启动日志键盘/滚轮滚动与拖动滚动条、
 启动中取消与进程组清理、可编辑且重启后保持的系统路径、系统 → 外观与界面偏好、
@@ -545,7 +553,7 @@ update.sh 检查 JSON/Release 说明与 UpdateManager 流式日志、启动自�
 测试集勾选与警告、下方从左到右的 prefill/decode 柱状图）与性能测试工作区结果弹窗、
 运行时镜像检测与控制台内构建确认/日志/取消流程、前缀缓存单一开关迁移、监控波形/槽位缓存、服务会话整体峰值与实时进行中请求行及 256 色主题映射、纯键盘流程
 （含折叠块、消息弹窗导航与实例切换）、假 vLLM 服务下的实时监控与并发对话、
-后台启动成功/失败/取消，以及 PTY 下的
+后台启动成功/失败/取消、正式版/开发版更新渠道选择与持久化及归档/Git 渠道更新，以及 PTY 下的
 鼠标导航、语言切换、帮助、Ctrl+C 确认后干净退出，以及多终端尺寸下的监控布局检查。
 
 ## 相关文档

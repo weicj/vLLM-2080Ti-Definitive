@@ -507,7 +507,13 @@ It has seven panels with the same category-focus navigation as Settings:
   - On startup the console automatically checks once for updates by default
     (`update_auto_check` in the UI state; toggle with `A` or the
     `Auto-check: ON/OFF` button, persisted across launches).
-  - Checks use `./update.sh --check --json` asynchronously and show
+  - The default **Stable** channel checks and updates the latest official
+    GitHub release. The **Dev** channel tracks the repository development branch
+    (`dev` by default) even before it is released. Switch channels with the
+    `Stable` / `Dev` buttons in the Update panel or `S` / `D`; the choice is
+    persisted as `update_channel` in the UI state, switching triggers a check,
+    and the active channel is shown in the summary and confirmation dialog.
+  - Checks use `./update.sh --check --json --channel <channel>` asynchronously and show
     branch/commit/dirty/upstream/behind info plus release metadata
     (`release_name`, `release_notes`, `release_url`; text mode also prints
     `Release notes:`).
@@ -518,13 +524,18 @@ It has seven panels with the same category-focus navigation as Settings:
     confirmation dialog; `Enter` starts, `Esc` closes.
   - `C` checks, `U` updates (confirm), `B` updates and rebuilds (`--build`),
     `R` rebuilds, `N` reopens release notes, `A` toggles startup auto-check,
+    `S` selects Stable, `D` selects Dev,
     and `PgUp`/`PgDn` or the mouse wheel scroll the streamed log. The log card
     streams stdout/stderr lines with error/warn coloring and a spinner while
     running; toasts report success/failure.
-  - `./update.sh` supports `--check`, `--json`, `--yes`/`-y`, `--build`,
-    `--no-build` and `--help`, preserves local caches/logs/venvs/profiles/local,
-    and uses `REMOTE_RELEASE_API` (supports `file://` for offline tests) for
-    archive installs. `--build` with no update rebuilds the current tree;
+  - `./update.sh` supports `--channel stable|dev` (shorthands `--stable`,
+    `--dev`), `--check`, `--json`, `--yes`/`-y`, `--build`, `--no-build` and
+    `--help`, preserves local caches/logs/venvs/profiles/local, and uses
+    `REMOTE_RELEASE_API` (supports `file://` for offline tests) for stable
+    archive installs, `REMOTE_DEV_VERSION_URL` / `REMOTE_DEV_COMMIT_API` /
+    `UPDATE_DEV_REF` for the development channel, and `REMOTE_REPO` for
+    archives (Git checkouts switch to the stable tag or fast-forward the
+    development branch). `--build` with no update rebuilds the current tree;
     non-interactive prompts accept defaults unless `--yes`/`--no-build` is given.
 - **JIT Cache**: JIT cache manager keyed by SHA. Scans
   `.cache/vllm-docker-*`, `torchinductor-cache` and `triton-cache` (or
@@ -762,8 +773,9 @@ page snapshots, model/profile/settings/topology mouse and modal flows,
 model-family detection (NemoChonk, Muse/Qwen DFlash assistants),
 model-specific settings filtering/coloring, multi-instance creation/ports/
 switching/lifecycle, user instance-preset save/load/import and CLI round-trips,
-JIT cache bind/reuse/delete/clear, update.sh check JSON /
-release notes / UpdateManager streaming, startup auto-check and release-notes
+JIT cache bind/reuse/delete/clear, update.sh stable/dev channel checks and
+archive/Git updates / release notes / UpdateManager streaming, startup
+auto-check and release-notes
 dialogs, runtime image detection and in-console build prompt/log/cancel flow,
 single-focus nav/category/content keyboard navigation, the shared
 directory and file browser for path/file settings, hierarchical Profiles view
@@ -782,7 +794,8 @@ keyboard-only flows (including block folding, message dialog navigation and
 instance switching), live monitor + concurrent chat
 against a fake vLLM endpoint, monitor waveforms/slots/cache, whole-service
 session peaks and live in-flight request rows, and 256-color theme
-mapping, background launch success/failure/cancel, and a PTY test
+mapping, background launch success/failure/cancel, stable/dev update channel
+selection/persistence and archive/Git channel updates, and a PTY test
 for mouse navigation, language switching, help and clean Ctrl+C confirmation
 exit, plus responsive monitor layout checks across terminal sizes.
 
