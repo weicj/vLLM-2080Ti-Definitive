@@ -9239,7 +9239,7 @@ build_args() {
   fi
   if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 &&
         "${QWEN4_SM75_HC_SP_ELIGIBLE}" != 1 ]]; then
-    echo "ERROR: QWEN4_HC_SP=1 requires a validated PP1 Qwen4 route; the runtime rejects --enable-hc-sp when PP!=1. Got PP=${PP_SIZE:-1}, TP=${TP_SIZE:-1}, QWEN4_PARALLEL=${QWEN4_PARALLEL:-}. Use QWEN4_HC_SP=0 or auto for TP2xPP2/PP>1." >&2
+    echo "ERROR: QWEN4_HC_SP=1 requires a validated PP1 Qwen4 route (Qwen4 DFlash2 on SM75 with a supported TP/quantization/KV combination; the runtime also rejects --enable-hc-sp when PP!=1). Got PP=${PP_SIZE:-1}, TP=${TP_SIZE:-1}, QUANTIZATION=${QUANTIZATION:-}, KV_CACHE_DTYPE=${KV_CACHE_DTYPE:-}, QWEN4_PARALLEL=${QWEN4_PARALLEL:-}. Use QWEN4_HC_SP=0 or auto for TP2xPP2/PP>1 or other ineligible routes." >&2
     return 1
   fi
   if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_SM75_HC_SP_ELIGIBLE}" == 1 ]]; then
