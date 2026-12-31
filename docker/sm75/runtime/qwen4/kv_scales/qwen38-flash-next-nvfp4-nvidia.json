@@ -1,0 +1,110 @@
+{
+  "calibration_manifest_sha256": "d1be37d4a11254b7e720752c276993e3b14db64838b0601629d3a50bc6659396",
+  "expected_layers": 12,
+  "fp8_max": 448.0,
+  "headroom": 1.02,
+  "kv_cache_dtype": "fp8",
+  "layers": {
+    "language_model.model.layers.11.self_attn.attn": {
+      "k_amax": 8.9609375,
+      "k_scale": 0.020402134486607142,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 17.46875,
+      "v_scale": 0.03977260044642857
+    },
+    "language_model.model.layers.15.self_attn.attn": {
+      "k_amax": 9.6953125,
+      "k_scale": 0.022074148995535715,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 11.7890625,
+      "v_scale": 0.02684116908482143
+    },
+    "language_model.model.layers.19.self_attn.attn": {
+      "k_amax": 11.15625,
+      "k_scale": 0.025400390624999998,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 31.515625,
+      "v_scale": 0.07175432477678571
+    },
+    "language_model.model.layers.23.self_attn.attn": {
+      "k_amax": 10.3515625,
+      "k_scale": 0.023568289620535716,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 9.828125,
+      "v_scale": 0.022376534598214287
+    },
+    "language_model.model.layers.27.self_attn.attn": {
+      "k_amax": 10.15625,
+      "k_scale": 0.023123604910714284,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 36.4375,
+      "v_scale": 0.08296037946428571
+    },
+    "language_model.model.layers.3.self_attn.attn": {
+      "k_amax": 6.72265625,
+      "k_scale": 0.015306047712053572,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 6.40625,
+      "v_scale": 0.014585658482142856
+    },
+    "language_model.model.layers.31.self_attn.attn": {
+      "k_amax": 9.796875,
+      "k_scale": 0.022305385044642856,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 17.484375,
+      "v_scale": 0.03980817522321429
+    },
+    "language_model.model.layers.35.self_attn.attn": {
+      "k_amax": 11.9140625,
+      "k_scale": 0.027125767299107144,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 34.875,
+      "v_scale": 0.07940290178571428
+    },
+    "language_model.model.layers.39.self_attn.attn": {
+      "k_amax": 12.625,
+      "k_scale": 0.028744419642857143,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 15.3984375,
+      "v_scale": 0.03505894252232143
+    },
+    "language_model.model.layers.43.self_attn.attn": {
+      "k_amax": 9.421875,
+      "k_scale": 0.021451590401785715,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 7.265625,
+      "v_scale": 0.016542271205357142
+    },
+    "language_model.model.layers.47.self_attn.attn": {
+      "k_amax": 15.8203125,
+      "k_scale": 0.03601946149553571,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 9.75,
+      "v_scale": 0.022198660714285716
+    },
+    "language_model.model.layers.7.self_attn.attn": {
+      "k_amax": 7.9140625,
+      "k_scale": 0.018018624441964285,
+      "tokens_seen": 87207,
+      "tp_world_size": 8,
+      "v_amax": 10.984375,
+      "v_scale": 0.025009068080357143
+    }
+  },
+  "model": "Qwen3.8-Flash-Next-NVFP4-NVIDIA",
+  "raw_amax_sha256": "b8bef3f7aaa709dc336da2e03ffe0a60502a5e11b6b999e99c10597b98802754",
+  "scale_semantics": "dequant_scale=amax*headroom/448; cache stores x/scale",
+  "schema": "qwen4_fp8_kv_scales_v1",
+  "tp_world_size": 8
+}

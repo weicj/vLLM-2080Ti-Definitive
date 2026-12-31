@@ -14,7 +14,11 @@ known quality regression for uncalibrated FP8 KV, so this module:
   ``expected_layers``/dimension, a duplicate layer, or a non-finite /
   non-positive scale;
 * emits one clear startup warning per process when a layer runs with the
-  uncalibrated default scale=1.0.
+  uncalibrated default scale=1.0;
+* implements the opt-in ``VLLM_SM75_KV_CALIBRATE_OUT`` amax collector so a
+  calibrated scale file can be produced by the same shipped image.  The
+  collector is mutually exclusive with ``VLLM_SM75_KV_SCALE_FILE`` and only
+  records FP8 E4M3 caches on the non-fused KV write path (the SM75 FP8 route).
 
 The decode path (``qsa.py`` ``forward``/``_forward_qsa_dcp``) and the SM75
 short-prefill path (``qsa_sm75_prefill.py``) both obtain their scales through
@@ -39,6 +43,8 @@ SCALE_FILE_ENV = "VLLM_SM75_KV_SCALE_FILE"
 EXPECT_LAYERS_ENV = "VLLM_SM75_KV_SCALE_EXPECT_LAYERS"
 CALIBRATE_OUT_ENV = "VLLM_SM75_KV_CALIBRATE_OUT"
 SCALE_FILE_SCHEMA = "qwen4_fp8_kv_scales_v1"
+CALIBRATION_AMAX_SCHEMA = "qwen4_kv_amax_v1"
+CALIBRATION_KV_DTYPE = "fp8_e4m3"
 FP8_KV_DTYPES = ("fp8", "fp8_e4m3")
 DEFAULT_SCALE = 1.0
 
@@ -54,7 +60,13 @@ E4M3_HALF_RESCALE = float(2 ** -E4M3_HALF_EXPONENT)  # 256.0
 
 _LOCK = threading.Lock()
 _WARNED_UNCALIBRATED = False
+_WARNED_CALIBRATION = False
+_WARNED_CAPTURE = False
+_WARNED_NONFINITE = False
+_WARNED_AUXILIARY_SCALE = False
 _FILE_CACHE: dict[str, Any] = {"key": None, "data": None}
+_CALIB_LOCK = threading.Lock()
+_CALIB_STATE: dict[str, Any] = {"path": None, "layers": {}, "tp_world_size": None}
 
 
 class KVScaleError(RuntimeError):
@@ -71,10 +83,14 @@ def _logger() -> logging.Logger:
 
 
 def reset_warning_state() -> None:
-    """Test helper: clear the process-wide uncalibrated warning latch."""
-    global _WARNED_UNCALIBRATED
+    """Test helper: clear the process-wide warning latches."""
+    global _WARNED_UNCALIBRATED, _WARNED_CALIBRATION, _WARNED_CAPTURE, _WARNED_NONFINITE, _WARNED_AUXILIARY_SCALE
     with _LOCK:
         _WARNED_UNCALIBRATED = False
+        _WARNED_CALIBRATION = False
+        _WARNED_CAPTURE = False
+        _WARNED_NONFINITE = False
+        _WARNED_AUXILIARY_SCALE = False
 
 
 def reset_cache() -> None:
@@ -82,6 +98,14 @@ def reset_cache() -> None:
     with _LOCK:
         _FILE_CACHE["key"] = None
         _FILE_CACHE["data"] = None
+
+
+def reset_calibration_state() -> None:
+    """Test helper: clear accumulated amax state and its output file."""
+    with _CALIB_LOCK:
+        _CALIB_STATE["path"] = None
+        _CALIB_STATE["layers"] = {}
+        _CALIB_STATE["tp_world_size"] = None
 
 
 def _validate_scale(value: Any, where: str) -> float:
@@ -203,29 +227,103 @@ def _warn_uncalibrated(layer_name: str) -> None:
     emit(
         "Qwen4 QSA FP8 KV cache is using uncalibrated scale=1.0 "
         "(VLLM_SM75_KV_SCALE_FILE is not set; first layer=%s). "
-        "Uncalibrated FP8 KV is a known quality risk; calibrated FP8 "
-        "remains experimental/not promoted, FP16 KV is the quality-first route.",
+        "Uncalibrated FP8 KV is a known quality risk; the launcher injects "
+        "bundled calibrated scales for matching Qwen4 checkpoints by default "
+        "(set QWEN4_SM75_DEFAULT_KV_SCALES=0 only for diagnostics). "
+        "FP16 KV remains the quality-first route.",
         layer_name,
     )
 
 
-def _calibration_unsupported() -> KVScaleError:
-    return KVScaleError(
-        f"{CALIBRATE_OUT_ENV} is set, but this vLLM build does not install "
-        "the FP8 KV calibration hook (calibration is an offline "
-        "experiment; remove the variable, or calibrate in an experiment image "
-        "and serve with VLLM_SM75_KV_SCALE_FILE)"
+def _warn_calibration_mode(layer_name: str, out_path: str) -> None:
+    global _WARNED_CALIBRATION
+    log = _logger()
+    with _LOCK:
+        if _WARNED_CALIBRATION:
+            return
+        _WARNED_CALIBRATION = True
+    emit = getattr(log, "warning_once", None) or log.warning
+    emit(
+        "Qwen4 QSA FP8 KV calibration is active: collecting K/V amax to %s "
+        "with default scale=1.0 (first layer=%s). Serve the generated scale "
+        "file with VLLM_SM75_KV_SCALE_FILE; do not set both env vars at once.",
+        out_path, layer_name,
     )
+
+
+def _warn_capture_skip(layer_name: str) -> None:
+    global _WARNED_CAPTURE
+    log = _logger()
+    with _LOCK:
+        if _WARNED_CAPTURE:
+            return
+        _WARNED_CAPTURE = True
+    emit = getattr(log, "warning_once", None) or log.warning
+    emit(
+        "Qwen4 QSA FP8 KV calibration is active but layer %s ran under CUDA "
+        "graph capture; skipping capture-time collection (run calibration "
+        "eager so real prefill/decode samples are collected).",
+        layer_name,
+    )
+
+
+def _warn_nonfinite_skip(layer_name: str, k_amax: float, v_amax: float) -> None:
+    global _WARNED_NONFINITE
+    log = _logger()
+    with _LOCK:
+        if _WARNED_NONFINITE:
+            return
+        _WARNED_NONFINITE = True
+    emit = getattr(log, "warning_once", None) or log.warning
+    emit(
+        "Qwen4 QSA FP8 KV calibration skipping non-finite K/V sample for %s "
+        "(local k=%s v=%s); expected only during startup warmup.",
+        layer_name, k_amax, v_amax,
+    )
+
+
+def _warn_auxiliary_scale(layer_name: str, path: str) -> None:
+    global _WARNED_AUXILIARY_SCALE
+    log = _logger()
+    with _LOCK:
+        if _WARNED_AUXILIARY_SCALE:
+            return
+        _WARNED_AUXILIARY_SCALE = True
+    emit = getattr(log, "warning_once", None) or log.warning
+    emit(
+        "Qwen4 QSA FP8 KV scale file %r has no entry for auxiliary MTP "
+        "layer %s; using its layer/default scale instead (bundled scale "
+        "files cover main-model QSA layers only).",
+        path, layer_name,
+    )
+
+
+def _env_paths() -> tuple[str | None, str | None]:
+    path = os.environ.get(SCALE_FILE_ENV) or None
+    calibrate_out = os.environ.get(CALIBRATE_OUT_ENV) or None
+    if path and calibrate_out:
+        raise KVScaleError(
+            f"{SCALE_FILE_ENV} and {CALIBRATE_OUT_ENV} are mutually exclusive; "
+            "run calibration without injecting a scale file, then serve with "
+            f"{SCALE_FILE_ENV}"
+        )
+    return path, calibrate_out
 
 
 def get_scale_source() -> str:
     """Return the configured FP8 KV scale source without touching layers."""
-    path = os.environ.get(SCALE_FILE_ENV)
+    path, calibrate_out = _env_paths()
     if path:
         return f"file:{path}"
+    if calibrate_out:
+        if resolve_expect_layers() is not None:
+            raise KVScaleError(
+                f"{EXPECT_LAYERS_ENV} is only valid with {SCALE_FILE_ENV}, "
+                f"not {CALIBRATE_OUT_ENV}"
+            )
+        return f"calibration:{calibrate_out}"
     # Reading EXPECT_LAYERS/MANIFEST env vars without a scale file is a
-    # misconfiguration; fail fast instead of silently ignoring them.  (The
-    # calibration collector env is checked lazily on first resolve.)
+    # misconfiguration; fail fast instead of silently ignoring them.
     expect = os.environ.get(EXPECT_LAYERS_ENV)
     if expect:
         raise KVScaleError(
@@ -249,13 +347,24 @@ def resolve_fp8_kv_scales(
     Raises ``KVScaleError`` when an explicitly configured source is invalid and
     when a non-FP8 KV dtype is combined with explicit scale configuration.
     """
-    path = os.environ.get(SCALE_FILE_ENV)
-    if os.environ.get(CALIBRATE_OUT_ENV):
-        # The calibration collector is not installed in this build; never
-        # pretend to collect amax.  Only fail when an FP8 KV cache would use
-        # scale=1.0 (non-FP8 KV is unaffected by KV scales).
-        if kv_cache_dtype in FP8_KV_DTYPES:
-            raise _calibration_unsupported()
+    path, calibrate_out = _env_paths()
+    if calibrate_out:
+        if resolve_expect_layers() is not None:
+            raise KVScaleError(
+                f"{EXPECT_LAYERS_ENV} is only valid with {SCALE_FILE_ENV}, "
+                f"not {CALIBRATE_OUT_ENV}"
+            )
+        if kv_cache_dtype not in FP8_KV_DTYPES:
+            raise KVScaleError(
+                f"{CALIBRATE_OUT_ENV} is set, but layer {layer_name} uses "
+                f"kv_cache_dtype={kv_cache_dtype!r}; FP8 KV calibration only "
+                "applies to fp8/fp8_e4m3"
+            )
+        k = _validate_scale(layer_k_scale, f"layer {layer_name} k_scale")
+        v = _validate_scale(layer_v_scale, f"layer {layer_name} v_scale")
+        if emit_warning:
+            _warn_calibration_mode(layer_name, calibrate_out)
+        return k, v, "calibration(default scale=1.0)"
     if kv_cache_dtype not in FP8_KV_DTYPES:
         if path:
             raise KVScaleError(
@@ -268,6 +377,18 @@ def resolve_fp8_kv_scales(
         expect = resolve_expect_layers()
         tables = load_scale_file(path, expect)
         if layer_name not in tables:
+            if layer_name.startswith("mtp."):
+                # MTP draft layers are auxiliary to the main checkpoint and
+                # are not part of the bundled main-model calibration files.
+                # Preserve their pre-existing layer/default scale instead of
+                # failing every Qwen4 MTP FP8 KV route.
+                k = _validate_scale(layer_k_scale, f"layer {layer_name} k_scale")
+                v = _validate_scale(layer_v_scale, f"layer {layer_name} v_scale")
+                if emit_warning:
+                    _warn_auxiliary_scale(layer_name, path)
+                if k == DEFAULT_SCALE and v == DEFAULT_SCALE:
+                    return k, v, "default(uncalibrated scale=1.0)"
+                return k, v, "layer"
             raise KVScaleError(
                 f"KV scale file {path!r} has no entry for layer {layer_name!r} "
                 f"(contains {sorted(tables)})"
@@ -288,6 +409,236 @@ def resolve_fp8_kv_scales(
         if emit_warning:
             _warn_uncalibrated(layer_name)
     return k, v, source
+
+
+def _validate_amax(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise KVScaleError(f"{where} must be a number, got {value!r}")
+    out = float(value)
+    if not math.isfinite(out) or out < 0.0:
+        raise KVScaleError(f"{where} must be finite and >= 0, got {value!r}")
+    return out
+
+
+def record_kv_calibration_amax(
+    layer_name: str,
+    k_amax: float,
+    v_amax: float,
+    tokens_seen: int,
+    tp_world_size: int,
+    *,
+    rank: int = 0,
+    out_path: str | None = None,
+) -> None:
+    """Merge one TP-global amax sample and let rank 0 atomically persist it.
+
+    This is the torch-free half of the collector, exposed for CPU tests and
+    deterministic replay of raw calibration samples.
+    """
+    path = out_path or os.environ.get(CALIBRATE_OUT_ENV)
+    if not path:
+        raise KVScaleError(f"{CALIBRATE_OUT_ENV} is not set")
+    if not isinstance(layer_name, str) or not layer_name:
+        raise KVScaleError(f"invalid calibration layer name {layer_name!r}")
+    k = _validate_amax(k_amax, f"{layer_name}.k_amax")
+    v = _validate_amax(v_amax, f"{layer_name}.v_amax")
+    if isinstance(tokens_seen, bool) or not isinstance(tokens_seen, int) or tokens_seen < 0:
+        raise KVScaleError(
+            f"{layer_name}.tokens_seen must be a non-negative integer, "
+            f"got {tokens_seen!r}"
+        )
+    if isinstance(tp_world_size, bool) or not isinstance(tp_world_size, int) or tp_world_size <= 0:
+        raise KVScaleError(
+            f"tp_world_size must be a positive integer, got {tp_world_size!r}"
+        )
+    if isinstance(rank, bool) or not isinstance(rank, int) or not 0 <= rank < tp_world_size:
+        raise KVScaleError(
+            f"rank must be in [0, {tp_world_size}), got {rank!r}"
+        )
+    with _CALIB_LOCK:
+        if _CALIB_STATE["path"] != path:
+            _CALIB_STATE.update(path=path, layers={}, tp_world_size=tp_world_size)
+        recorded_world = _CALIB_STATE["tp_world_size"]
+        if recorded_world is None:
+            _CALIB_STATE["tp_world_size"] = tp_world_size
+        elif recorded_world != tp_world_size:
+            raise KVScaleError(
+                f"TP world changed during KV calibration: "
+                f"{recorded_world} -> {tp_world_size}"
+            )
+        layers = _CALIB_STATE["layers"]
+        previous = layers.get(layer_name)
+        if previous is None:
+            entry = {
+                "k_amax": k,
+                "v_amax": v,
+                "tokens_seen": tokens_seen,
+                "tp_world_size": tp_world_size,
+            }
+        else:
+            if previous["tp_world_size"] != tp_world_size:
+                raise KVScaleError(
+                    f"TP world changed for layer {layer_name}: "
+                    f"{previous['tp_world_size']} -> {tp_world_size}"
+                )
+            entry = {
+                "k_amax": max(previous["k_amax"], k),
+                "v_amax": max(previous["v_amax"], v),
+                "tokens_seen": previous["tokens_seen"] + tokens_seen,
+                "tp_world_size": tp_world_size,
+            }
+        layers[layer_name] = entry
+        if rank != 0:
+            return
+        payload = {
+            "schema": CALIBRATION_AMAX_SCHEMA,
+            "kv_cache_dtype": CALIBRATION_KV_DTYPE,
+            "tp_world_size": tp_world_size,
+            "layers": {name: dict(value) for name, value in sorted(layers.items())},
+        }
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        tmp_path = f"{path}.tmp.{os.getpid()}"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2, sort_keys=True)
+                handle.write("\n")
+            os.replace(tmp_path, path)
+        except OSError as exc:
+            raise KVScaleError(
+                f"failed to write KV calibration file {path!r}: {exc}"
+            ) from exc
+
+
+def validate_calibration_prepare_path(
+    layer_name: str,
+    kv_cache_dtype: str,
+    fused_prepare: bool,
+) -> None:
+    """Fail fast if calibration cannot observe the active QSA KV write path."""
+    if (
+        os.environ.get(CALIBRATE_OUT_ENV)
+        and fused_prepare
+        and kv_cache_dtype in FP8_KV_DTYPES
+    ):
+        raise KVScaleError(
+            f"{CALIBRATE_OUT_ENV} is not supported with the fused QSA prepare "
+            f"path on layer {layer_name!r}; calibration collects on the "
+            "non-fused KV write path used by the SM75 FP8 route"
+        )
+
+
+def validate_calibration_topology(
+    pp_world_size: int, dp_world_size: int = 1
+) -> None:
+    """Reject PP>1/DP>1 calibration runs.
+
+    The collector merges TP ranks and lets TP rank 0 write the output file.
+    Every PP stage and DP replica has its own TP rank 0, so those topologies
+    would atomically overwrite each other's layer subsets with only a
+    partial calibration.
+    """
+    if not os.environ.get(CALIBRATE_OUT_ENV):
+        return
+    if isinstance(pp_world_size, bool) or not isinstance(pp_world_size, int) or pp_world_size < 1:
+        raise KVScaleError(
+            f"pp_world_size must be a positive integer, got {pp_world_size!r}"
+        )
+    if isinstance(dp_world_size, bool) or not isinstance(dp_world_size, int) or dp_world_size < 1:
+        raise KVScaleError(
+            f"dp_world_size must be a positive integer, got {dp_world_size!r}"
+        )
+    if pp_world_size != 1 or dp_world_size != 1:
+        raise KVScaleError(
+            f"{CALIBRATE_OUT_ENV} requires PP=1 and DP=1 (TP-only parallelism); "
+            f"got PP={pp_world_size}, DP={dp_world_size}. Each PP stage/DP "
+            "replica would overwrite the shared rank-0 calibration file."
+        )
+
+
+def record_kv_calibration(
+    layer_name: str,
+    key: Any,
+    value: Any,
+    kv_cache_dtype: str,
+) -> None:
+    """Collect TP-global K/V amax when ``VLLM_SM75_KV_CALIBRATE_OUT`` is set.
+
+    Called from the QSA KV write path after K/V are prepared and before they
+    are quantized into the FP8 cache.  Default-off; skipped under CUDA graph
+    capture (calibration must run eager); non-finite startup-warmup samples
+    are skipped collectively so no rank enters a mismatched all-reduce.
+    """
+    out_path = os.environ.get(CALIBRATE_OUT_ENV)
+    if not out_path or kv_cache_dtype not in FP8_KV_DTYPES:
+        return
+    if key is None or value is None or key.numel() == 0 or value.numel() == 0:
+        return
+    try:
+        import torch
+    except Exception as exc:  # pragma: no cover - runtime image always has torch
+        raise KVScaleError(
+            f"{CALIBRATE_OUT_ENV} requires torch in the serving runtime"
+        ) from exc
+    try:
+        capturing = bool(torch.cuda.is_current_stream_capturing())
+    except Exception:
+        capturing = False
+    if capturing:
+        _warn_capture_skip(layer_name)
+        return
+    with torch.no_grad():
+        k_local_t = key.detach().float().abs().amax()
+        v_local_t = value.detach().float().abs().amax()
+        k_local = float(k_local_t.item())
+        v_local = float(v_local_t.item())
+    k_finite = math.isfinite(k_local)
+    v_finite = math.isfinite(v_local)
+    nonfinite = not (k_finite and v_finite)
+    safe_k = k_local if k_finite else 0.0
+    safe_v = v_local if v_finite else 0.0
+    if torch.distributed.is_available() and torch.distributed.is_initialized():
+        rank = int(torch.distributed.get_rank())
+        world = int(torch.distributed.get_world_size())
+        group = None
+        try:
+            from vllm.distributed.parallel_state import get_tp_group
+
+            group = get_tp_group().device_group
+            rank = int(torch.distributed.get_rank(group=group))
+            world = int(torch.distributed.get_world_size(group=group))
+        except Exception:
+            group = None
+        values = torch.tensor(
+            [safe_k, safe_v, 1.0 if nonfinite else 0.0],
+            dtype=torch.float32,
+            device=key.device,
+        )
+        torch.distributed.all_reduce(
+            values, op=torch.distributed.ReduceOp.MAX, group=group
+        )
+        k_amax = float(values[0].item())
+        v_amax = float(values[1].item())
+        any_nonfinite = float(values[2].item()) > 0.0
+    else:
+        rank = 0
+        world = 1
+        k_amax = safe_k
+        v_amax = safe_v
+        any_nonfinite = nonfinite
+    if any_nonfinite:
+        _warn_nonfinite_skip(layer_name, k_local, v_local)
+        return
+    record_kv_calibration_amax(
+        layer_name,
+        k_amax,
+        v_amax,
+        int(key.shape[0]),
+        world,
+        rank=rank,
+        out_path=out_path,
+    )
 
 
 def decode_scale_factors(

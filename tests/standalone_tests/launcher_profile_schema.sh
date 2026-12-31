@@ -1309,6 +1309,13 @@ ENV
   assert_eq 4 "$TP_SIZE" "Qwen4 DCP1 tensor parallelism"
   build_args 127.0.0.1
   assert_qsa_flags "Qwen4 FP8 DCP1"
+  docker_server_options
+  opts=$(printf '%s
+' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_KV_SCALE_FILE=/opt/qwen4-kv-scales/qwen4-35b-a3b-fp8.json' <<<"$opts" || {
+    echo "Qwen4 FP8-weight route did not inject the matching calibrated scales" >&2
+    exit 1
+  }
 
   MODEL_DIR=$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk
   apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/experimental/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-1x800K-text-image-dcp1.env"
@@ -1316,16 +1323,46 @@ ENV
   assert_eq modelopt_mixed "$QUANTIZATION" "Qwen4 NVFP4 DCP1 quantization"
   build_args 127.0.0.1
   assert_qsa_flags "Qwen4 NVFP4 DCP1"
+  docker_server_options
+  opts=$(printf '%s
+' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_KV_SCALE_FILE=/opt/qwen4-kv-scales/qwen4-35b-a3b-nvfp4-radixark.json' <<<"$opts" || {
+    echo "Qwen4 NVFP4 DCP1 did not inject the bundled calibrated scales" >&2
+    exit 1
+  }
 
   apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-4x262K-text-image.env"
   prepare_runtime_defaults
   assert_eq 2 "$DECODE_CONTEXT_PARALLEL_SIZE" "Qwen4 NVFP4 DCP2 context parallel size"
   build_args 127.0.0.1
   assert_qsa_flags "Qwen4 NVFP4 DCP2"
+  docker_server_options
+  opts=$(printf '%s
+' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_KV_SCALE_FILE=/opt/qwen4-kv-scales/qwen4-35b-a3b-nvfp4-radixark.json' <<<"$opts" || {
+    echo "Qwen4 NVFP4 DCP2 did not inject the bundled calibrated scales" >&2
+    exit 1
+  }
+  QWEN4_SM75_DEFAULT_KV_SCALES=0
+  docker_server_options
+  opts=$(printf '%s
+' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  if grep -Fq 'VLLM_SM75_KV_SCALE_FILE=' <<<"$opts"; then
+    echo "QWEN4_SM75_DEFAULT_KV_SCALES=0 did not disable bundled calibrated scales" >&2
+    exit 1
+  fi
+  QWEN4_SM75_DEFAULT_KV_SCALES=1
 
   MODEL_DIR=$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk
   apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"
   prepare_runtime_defaults
+  docker_server_options
+  opts=$(printf '%s
+' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  if grep -Fq 'VLLM_SM75_KV_SCALE_FILE=' <<<"$opts"; then
+    echo "Qwen4 Quality FP16 KV must not inject calibrated FP8 scales" >&2
+    exit 1
+  fi
   assert_eq 2 "$DECODE_CONTEXT_PARALLEL_SIZE" "Qwen4 Quality DCP2 context parallel size"
   assert_eq 262144 "$MAX_MODEL_LEN" "Qwen4 Quality 2x262K context"
   assert_eq auto "$KV_CACHE_DTYPE" "Qwen4 Quality FP16 KV normalized to auto"

@@ -8416,9 +8416,11 @@ class ConsoleAppTests(unittest.TestCase):
             runtime_keys = [spec.key for spec in app.settings_fields()]
             self.assertIn("QWEN4_SM75_TUNING", runtime_keys)
             self.assertIn("QWEN4_HC_SP", runtime_keys)
+            self.assertIn("QWEN4_SM75_DEFAULT_KV_SCALES", runtime_keys)
             self.assertEqual(runtime_keys[0], "QWEN4_SM75_TUNING")
             self.assertEqual(runtime_keys[1], "QWEN4_HC_SP")
-            self.assertEqual(runtime_keys[2], "VLLM_SM75_PREFER_HUMMING")
+            self.assertEqual(runtime_keys[2], "QWEN4_SM75_DEFAULT_KV_SCALES")
+            self.assertEqual(runtime_keys[3], "VLLM_SM75_PREFER_HUMMING")
             self.assertNotIn("DEEPSEEK_MARLIN", runtime_keys)
             self.assertNotIn("MAMBA_CACHE_MODE", runtime_keys)
             spec = data.FIELD_BY_KEY["VLLM_SM75_PREFER_HUMMING"]

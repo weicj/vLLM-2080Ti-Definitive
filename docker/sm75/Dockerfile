@@ -170,6 +170,8 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
     install -m 0644 /qwen4-runtime/qsa_sm75_prefill.py /qwen4-runtime/qsa_sm75_wmma.py \
         /qwen4-runtime/qsa_direct_dcp_fp32.py /qwen4-runtime/nvidia/qsa_kv_scale.py \
         "$site/vllm/models/qwen4_exp/nvidia/"; \
+    install -d /opt/qwen4-kv-scales; \
+    install -m 0644 /qwen4-runtime/kv_scales/*.json /opt/qwen4-kv-scales/; \
     install -m 0644 /qwen4-runtime/qsa_sm75_paged.py /qwen4-runtime/qsa_nvfp4.py \
         "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
     if ! cmp -s "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py" \
@@ -181,6 +183,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
         "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py"; \
     TORCH_CUDA_ARCH_LIST=7.5 MAX_JOBS="$MAX_JOBS" python3 /qwen4-runtime/build-sm75.py "$site"; \
     python3 -c 'import vllm.models.qwen4_exp.nvidia.qsa_kv_scale as k; assert k.SCALE_FILE_SCHEMA == "qwen4_fp8_kv_scales_v1"; print("qsa_kv_scale import OK", k.SCALE_FILE_SCHEMA)'; \
+    python3 -c 'import json, pathlib; from vllm.models.qwen4_exp.nvidia import qsa_kv_scale as k; d = pathlib.Path("/opt/qwen4-kv-scales"); m = json.loads((d / "manifest.json").read_text()); assert m["schema"] == "qwen4_kv_scale_manifest_v1" and len(m["models"]) >= 4; entries = [(e, e.get("expected_layers")) for e in m["models"]]; assert all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for _, n in entries); [k.load_scale_file(str(d / e["file"]), n) for e, n in entries]; print("default Qwen4 KV scales OK", len(m["models"]))'; \
     python3 -c 'import vllm.models.qwen4_exp.nvidia.qsa_sm75_prefill; print("qsa_sm75_prefill import OK")'; \
     test -f "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_det_topk.so"; \
     python3 -c 'import vllm.models.qwen4_exp.nvidia.ops.qsa_indexer as m; assert "_qsa_det_topk" not in m.__dict__; op = m._get_qsa_det_topk(); assert callable(op.canonicalize_topk); assert op.API_VERSION == 2; assert op.API_CONTRACT == "qsa_det_topk.v2"; assert op.FAILURE_SENTINEL == -1; assert op.SUPPORTS_FAILURE_SENTINEL is True; print("qsa_indexer import + qsa_det_topk ABI smoke OK:", op.API_VERSION, op.API_CONTRACT)'; \
