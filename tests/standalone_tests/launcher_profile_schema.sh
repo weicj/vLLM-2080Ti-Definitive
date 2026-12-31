@@ -1993,22 +1993,43 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
     "$NEMO_DOCKER_IMAGE" \
     "Nemo image tag derives from VERSION"
   repo_version=$(tr -d '[:space:]' < "$ROOT/VERSION")
-  grep -Fq "Stable: [v$repo_version]" "$ROOT/README.md" || {
-    echo "README.md does not display the stable version v$repo_version" >&2
-    exit 1
-  }
-  grep -Fq "Dev: [v" "$ROOT/README.md" && grep -Fq "/tree/dev)" "$ROOT/README.md" || {
-    echo "README.md does not link the development version to the dev branch" >&2
-    exit 1
-  }
-  grep -Fq "稳定版本：[v$repo_version]" "$ROOT/README.zh-CN.md" || {
-    echo "README.zh-CN.md does not display the stable version v$repo_version" >&2
-    exit 1
-  }
-  grep -Fq "开发版：[v" "$ROOT/README.zh-CN.md" && grep -Fq "/tree/dev)" "$ROOT/README.zh-CN.md" || {
-    echo "README.zh-CN.md does not link the development version to the dev branch" >&2
-    exit 1
-  }
+  if [[ "$repo_version" == *-dev* ]]; then
+    # On the development branch VERSION is the dev version; README keeps the
+    # latest stable release in Stable and links the matching dev version.
+    grep -Fq "Stable: [v" "$ROOT/README.md" || {
+      echo "README.md does not display a stable version" >&2
+      exit 1
+    }
+    grep -Fq "Dev: [v$repo_version]" "$ROOT/README.md" && grep -Fq "/tree/dev)" "$ROOT/README.md" || {
+      echo "README.md does not link the development version v$repo_version to the dev branch" >&2
+      exit 1
+    }
+    grep -Fq "稳定版本：[v" "$ROOT/README.zh-CN.md" || {
+      echo "README.zh-CN.md does not display a stable version" >&2
+      exit 1
+    }
+    grep -Fq "开发版：[v$repo_version]" "$ROOT/README.zh-CN.md" && grep -Fq "/tree/dev)" "$ROOT/README.zh-CN.md" || {
+      echo "README.zh-CN.md does not link the development version v$repo_version to the dev branch" >&2
+      exit 1
+    }
+  else
+    grep -Fq "Stable: [v$repo_version]" "$ROOT/README.md" || {
+      echo "README.md does not display the stable version v$repo_version" >&2
+      exit 1
+    }
+    grep -Fq "Dev: [v" "$ROOT/README.md" && grep -Fq "/tree/dev)" "$ROOT/README.md" || {
+      echo "README.md does not link the development version to the dev branch" >&2
+      exit 1
+    }
+    grep -Fq "稳定版本：[v$repo_version]" "$ROOT/README.zh-CN.md" || {
+      echo "README.zh-CN.md does not display the stable version v$repo_version" >&2
+      exit 1
+    }
+    grep -Fq "开发版：[v" "$ROOT/README.zh-CN.md" && grep -Fq "/tree/dev)" "$ROOT/README.zh-CN.md" || {
+      echo "README.zh-CN.md does not link the development version to the dev branch" >&2
+      exit 1
+    }
+  fi
 )
 
 (
