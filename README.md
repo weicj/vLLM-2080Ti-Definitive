@@ -296,19 +296,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 
 ## 🚀 Build And Launch
 
-Clone the latest release tag. The default `0.3.x` branch is the rolling
-development branch; official releases are checkpointed as tags.
-
-```bash
-git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
-cd vLLM-2080Ti-Definitive
-git checkout "$(git tag --list 'v0.3.*' --sort=-v:refname | head -n 1)"
-```
-
-This checks out the newest `0.3.x` release tag in detached HEAD; it does not
-create a branch. For development, skip the `git checkout` step and stay on
-`0.3.x`. Development checkouts may carry a `-dev` version without a matching
-GHCR image; build those locally with `./build.sh`.
+Download the latest release from [GitHub Releases](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/latest) and use its source archive or release tag.
 
 ### Build
 
@@ -365,8 +353,7 @@ NON_INTERACTIVE=1 ./launcher.sh
 ### Update
 
 `./update.sh` updates source files while keeping caches, logs and
-`profiles/local`; `--check [--json]` only reports status. Tag checkouts update
-with `git fetch --tags && git checkout v<new-tag>`. For NemoChonk, run
+`profiles/local`; `--check [--json]` only reports status. For NemoChonk, run
 `./build.sh --with-nemochonk`; GHCR users pull the matching image.
 
 ## 🧭 Profiles
