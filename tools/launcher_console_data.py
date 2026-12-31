@@ -6666,7 +6666,7 @@ class JitCacheManager:
 
 
 UPDATE_CHANNELS: tuple[str, ...] = ("stable", "dev")
-UPDATE_DEV_REF_DEFAULT = "0.3.x"
+UPDATE_DEV_REF_DEFAULT = "dev"
 
 
 def normalize_update_channel(value: str) -> str:

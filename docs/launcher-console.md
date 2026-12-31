@@ -508,8 +508,8 @@ It has seven panels with the same category-focus navigation as Settings:
     (`update_auto_check` in the UI state; toggle with `A` or the
     `Auto-check: ON/OFF` button, persisted across launches).
   - The default **Stable** channel checks and updates the latest official
-    GitHub release. The **Dev** channel tracks the repository mainline branch
-    (`0.3.x` by default) even before it is released. Switch channels with the
+    GitHub release. The **Dev** channel tracks the repository development branch
+    (`dev` by default) even before it is released. Switch channels with the
     `Stable` / `Dev` buttons in the Update panel or `S` / `D`; the choice is
     persisted as `update_channel` in the UI state, switching triggers a check,
     and the active channel is shown in the summary and confirmation dialog.

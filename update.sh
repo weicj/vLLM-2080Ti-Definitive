@@ -9,7 +9,7 @@ source "$PROJECT_RELEASE_FILE"
 REMOTE_REPO=${REMOTE_REPO:-https://github.com/weicj/vLLM-2080Ti-Definitive.git}
 REMOTE_RELEASE_API=${REMOTE_RELEASE_API:-https://api.github.com/repos/weicj/vLLM-2080Ti-Definitive/releases?per_page=100}
 UPDATE_CHANNEL=${UPDATE_CHANNEL:-stable}
-UPDATE_DEV_REF=${UPDATE_DEV_REF:-0.3.x}
+UPDATE_DEV_REF=${UPDATE_DEV_REF:-dev}
 REMOTE_DEV_VERSION_URL=${REMOTE_DEV_VERSION_URL:-https://raw.githubusercontent.com/weicj/vLLM-2080Ti-Definitive/${UPDATE_DEV_REF}/VERSION}
 REMOTE_DEV_COMMIT_API=${REMOTE_DEV_COMMIT_API:-https://api.github.com/repos/weicj/vLLM-2080Ti-Definitive/commits?sha=${UPDATE_DEV_REF}&per_page=8}
 REMOTE_DEV_BRANCH_URL=${REMOTE_DEV_BRANCH_URL:-${REMOTE_REPO%.git}/tree/${UPDATE_DEV_REF}}
@@ -283,7 +283,7 @@ main() {
 Usage: ./update.sh [--channel stable|dev] [--check] [--json] [--yes] [--build|--no-build]
 
   --channel CH  Update channel: stable (default, latest official release) or
-                dev (repository mainline branch, default 0.3.x; override with
+                dev (development branch, default dev; override with
                 UPDATE_DEV_REF).
   --stable      Shorthand for --channel stable.
   --dev         Shorthand for --channel dev.
@@ -470,7 +470,7 @@ PY
       if [[ "$channel" == "dev" ]]; then
         echo "No development version is available on branch $UPDATE_DEV_REF."
       else
-        echo "No stable 0.3.x release is available."
+        echo "No stable release is available."
       fi
       return 0
     fi
@@ -538,7 +538,7 @@ PY
     if [[ "$channel" == "dev" ]]; then
       echo "No development version is available on branch $UPDATE_DEV_REF."
     else
-      echo "No stable 0.3.x release is available."
+      echo "No stable release is available."
     fi
     return 0
   fi

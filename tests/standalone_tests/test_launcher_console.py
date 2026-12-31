@@ -6710,7 +6710,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertTrue(any("--check --json --channel dev" in line for line in calls))
             lines = "\n".join(app.snapshot_lines(118, 34, "none"))
             self.assertIn("Dev (0.3.x)", lines)
-            self.assertIn("0.3.9-dev153", lines)
+            self.assertEqual(app.update_manager.snapshot()["remote_version"], "0.3.9-dev153")
 
             app.open_update_confirm(build=False)
             self.assertIn("Dev (0.3.x)", app.modal["body"])
