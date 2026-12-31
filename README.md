@@ -364,14 +364,10 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### Update
 
-`./update.sh` updates release source archives and Git checkouts with a tracking
-branch while keeping caches, virtual environments, logs and `profiles/local`.
-`--check [--json]` reports status without updating; `--yes`, `--build`,
-`--no-build` and `--help` support scripts. The console auto-checks at startup.
-Release-tag checkouts are detached: update them with
-`git fetch --tags && git checkout v<new-tag>`; for automatic updates, use a
-release source archive. Rebuild with `./build.sh --with-nemochonk` when using
-NemoChonk, or pull the matching GHCR image when using GHCR.
+`./update.sh` updates source files while keeping caches, logs and
+`profiles/local`; `--check [--json]` only reports status. Tag checkouts update
+with `git fetch --tags && git checkout v<new-tag>`. For NemoChonk, run
+`./build.sh --with-nemochonk`; GHCR users pull the matching image.
 
 ## 🧭 Profiles
 
