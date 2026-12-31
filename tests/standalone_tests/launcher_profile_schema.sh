@@ -956,7 +956,7 @@ ENV
   assert_eq 1000000 "$MAX_MODEL_LEN" "Muse INT4 3x1M context"
   assert_eq 3 "$MAX_NUM_SEQS" "Muse INT4 3x1M concurrency"
   assert_eq 2048 "$MAX_BATCHED_TOKENS" "Muse INT4 3x1M prefill batch"
-  assert_eq 0.92 "$GPU_UTIL" "Muse INT4 3x1M GPU utilization"
+  assert_eq 0.90 "$GPU_UTIL" "Muse INT4 3x1M GPU utilization"
   assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 3x1M staging budget"
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
