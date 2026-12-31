@@ -359,13 +359,9 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### 更新
 
-`./update.sh` 更新正式版源码归档和带 tracking branch 的 Git 工作树，同时保留
-缓存、虚拟环境、日志和 `profiles/local`。`--check [--json]` 只检查并输出状态；
-`--yes`、`--build`、`--no-build` 和 `--help` 支持脚本调用。控制台启动时自动检查
-更新。Release tag 检出处于 detached HEAD：用
-`git fetch --tags && git checkout v<new-tag>` 更新；需要自动更新请使用正式版源码
-归档。使用 NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时
-重新拉取对应镜像。
+`./update.sh` 更新源码并保留缓存、日志和 `profiles/local`；`--check [--json]`
+只检查状态。Tag 检出用 `git fetch --tags && git checkout v<new-tag>` 更新；
+NemoChonk 更新后执行 `./build.sh --with-nemochonk`，GHCR 用户重新拉取镜像。
 
 ## 🧭 Profile 与推荐路线
 
