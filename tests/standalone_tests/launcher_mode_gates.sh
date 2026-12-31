@@ -583,22 +583,42 @@ bash -c '
   printf "%s\n" "$opportunities" | grep -qx ui_policy_safety_label
 ' _ "$ROOT/launcher.sh" || fail "interactive policy helper functions missing"
 
-# Host memory gate (VLLM_MIN_MEM_AVAILABLE_GIB, default 60, 0 disables).
+# Host memory warning (VLLM_MIN_MEM_AVAILABLE_GIB legacy threshold override,
+# default 16 GiB, 0 disables; never blocks startup).
 mkdir -p "$TEST_ROOT/memgate"
 printf 'MemTotal:       131072000 kB\nMemAvailable:   31457280 kB\n' > "$TEST_ROOT/memgate/low"
+printf 'MemTotal:       131072000 kB\nMemAvailable:    8388608 kB\n' > "$TEST_ROOT/memgate/verylow"
 printf 'MemTotal:       131072000 kB\nMemAvailable:   83886080 kB\n' > "$TEST_ROOT/memgate/ok"
 bash -c '
   set -euo pipefail
   source "$1"
-  VLLM_MEMINFO_FILE="$3/low" VLLM_MIN_MEM_AVAILABLE_GIB=60 host_memory_gate 2>"$3/low.err" && exit 1
-  grep -q "MemAvailable is 30 GiB" "$3/low.err"
-  VLLM_MEMINFO_FILE="$3/low" VLLM_MIN_MEM_AVAILABLE_GIB=0 host_memory_gate
-  VLLM_MEMINFO_FILE="$3/low" VLLM_MIN_MEM_AVAILABLE_GIB=30 host_memory_gate
-  VLLM_MEMINFO_FILE="$3/ok" VLLM_MIN_MEM_AVAILABLE_GIB=60 host_memory_gate
+  # Below 16 GiB with no override: warn and succeed.
+  VLLM_MEMINFO_FILE="$3/verylow" host_memory_gate 2>"$3/verylow.err"
+  grep -q "MemAvailable is 8 GiB, below the 16 GiB warning threshold" "$3/verylow.err"
+  # 30 GiB is above the 16 GiB default: no warning.
+  VLLM_MEMINFO_FILE="$3/low" host_memory_gate 2>"$3/low.err"
+  [[ ! -s "$3/low.err" ]]
+  # Legacy positive override raises the warning threshold and notes deprecation,
+  # but still succeeds.
+  VLLM_MEMINFO_FILE="$3/low" VLLM_MIN_MEM_AVAILABLE_GIB=60 host_memory_gate 2>"$3/legacy60.err"
+  grep -q "deprecated as a hard gate" "$3/legacy60.err"
+  grep -q "MemAvailable is 30 GiB, below the 60 GiB warning threshold" "$3/legacy60.err"
+  # 0 disables the warning entirely.
+  VLLM_MEMINFO_FILE="$3/verylow" VLLM_MIN_MEM_AVAILABLE_GIB=0 host_memory_gate 2>"$3/disabled.err"
+  [[ ! -s "$3/disabled.err" ]]
+  # Equal-to-threshold does not warn.
+  VLLM_MEMINFO_FILE="$3/low" VLLM_MIN_MEM_AVAILABLE_GIB=30 host_memory_gate 2>"$3/legacy30.err"
+  grep -q "deprecated as a hard gate" "$3/legacy30.err"
+  ! grep -q "below the 30 GiB" "$3/legacy30.err"
+  # Above the override threshold: no threshold warning.
+  VLLM_MEMINFO_FILE="$3/ok" VLLM_MIN_MEM_AVAILABLE_GIB=60 host_memory_gate 2>"$3/ok.err"
+  ! grep -q "below the 60 GiB" "$3/ok.err"
+  # Unreadable meminfo and malformed overrides warn and never fail.
   VLLM_MEMINFO_FILE="$3/missing" VLLM_MIN_MEM_AVAILABLE_GIB=60 host_memory_gate 2>"$3/missing.err"
-  grep -q "skipping host memory gate" "$3/missing.err"
-  VLLM_MEMINFO_FILE="$3/low" VLLM_MIN_MEM_AVAILABLE_GIB=abc host_memory_gate 2>"$3/bad.err" && exit 1
-  grep -q "must be a nonnegative integer" "$3/bad.err"
+  grep -q "skipping host memory warning" "$3/missing.err"
+  VLLM_MEMINFO_FILE="$3/verylow" VLLM_MIN_MEM_AVAILABLE_GIB=abc host_memory_gate 2>"$3/bad.err"
+  grep -q "ignoring invalid VLLM_MIN_MEM_AVAILABLE_GIB" "$3/bad.err"
+  grep -q "MemAvailable is 8 GiB, below the 16 GiB warning threshold" "$3/bad.err"
 ' _ "$ROOT/launcher.sh" "$TEST_ROOT" "$TEST_ROOT/memgate" || fail "host_memory_gate helper behavior"
 
 # Validator accepts all four tiers and rejects invalid/legacy values.

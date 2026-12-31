@@ -5674,8 +5674,9 @@ Notes:
       QWEN4_SM75_TUNING=auto, QWEN4_HC_SP=auto; aggressive -> GRAPH_POLICY=auto,
       QWEN4_SM75_TUNING=auto, QWEN4_HC_SP=1. VLLM_AGGRESSIVE_ALLOWLIST was
       removed (error if present).
-  - Host memory gate: startup requires MemAvailable >= VLLM_MIN_MEM_AVAILABLE_GIB
-    (default 60 GiB for concurrent 2xT10 services; set 0 to disable).
+  - Host memory warning: startup warns but never blocks when MemAvailable is
+    below 16 GiB. VLLM_MIN_MEM_AVAILABLE_GIB overrides the warning threshold
+    (deprecated as a gate; set 0 to silence the warning).
   - Local + LAN enables browser CORS and Private Network Access by default.
     In Advanced options, set API allowed origins to [] to disable cross-origin
     access or a JSON list to restrict allowed sites. Empty uses the scope default.
@@ -10352,24 +10353,29 @@ host_mem_available_gib() {
 }
 
 host_memory_gate() {
-  # Refuse to launch when the host has too little free memory for concurrent
-  # services. VLLM_MIN_MEM_AVAILABLE_GIB=0 disables the gate.
-  local min_gib=${VLLM_MIN_MEM_AVAILABLE_GIB:-60}
-  local available
-  if [[ ! "$min_gib" =~ ^[0-9]+$ ]]; then
-    echo "ERROR: VLLM_MIN_MEM_AVAILABLE_GIB must be a nonnegative integer (got ${min_gib})." >&2
-    return 1
+  # Host memory is advisory: never block a launch on it. Warn below 16 GiB by
+  # default; the legacy VLLM_MIN_MEM_AVAILABLE_GIB override changes only the
+  # warning threshold (0 disables the warning). This function keeps its old
+  # name for compatibility with existing callers and tests.
+  local warn_gib=16 raw="${VLLM_MIN_MEM_AVAILABLE_GIB:-}" available
+  if [[ -n "$raw" ]]; then
+    if [[ "$raw" =~ ^[0-9]+$ ]]; then
+      warn_gib=$raw
+      if (( warn_gib > 0 )); then
+        echo "WARNING: VLLM_MIN_MEM_AVAILABLE_GIB is deprecated as a hard gate; host memory is now warning-only (default 16 GiB). Using ${warn_gib} GiB as the warning threshold." >&2
+      fi
+    else
+      echo "WARNING: ignoring invalid VLLM_MIN_MEM_AVAILABLE_GIB (got ${raw}); using the default 16 GiB warning threshold." >&2
+    fi
   fi
-  (( min_gib > 0 )) || return 0
+  (( warn_gib > 0 )) || return 0
   available=$(host_mem_available_gib || true)
   if [[ -z "$available" ]]; then
-    echo "WARNING: cannot read MemAvailable from ${VLLM_MEMINFO_FILE:-/proc/meminfo}; skipping host memory gate (required ${min_gib} GiB)." >&2
+    echo "WARNING: cannot read MemAvailable from ${VLLM_MEMINFO_FILE:-/proc/meminfo}; skipping host memory warning." >&2
     return 0
   fi
-  if (( available < min_gib )); then
-    echo "ERROR: host MemAvailable is ${available} GiB, below VLLM_MIN_MEM_AVAILABLE_GIB=${min_gib} GiB." >&2
-    echo "ERROR: free host memory, stop other services, or lower/disable the gate (VLLM_MIN_MEM_AVAILABLE_GIB=0)." >&2
-    return 1
+  if (( available < warn_gib )); then
+    echo "WARNING: host MemAvailable is ${available} GiB, below the ${warn_gib} GiB warning threshold; startup will continue (this check no longer blocks launches)." >&2
   fi
   return 0
 }
@@ -10480,13 +10486,15 @@ launch_server() {
   echo "  TQ diagnostics: $(current_tq_diagnostics_label)"
   echo "  Strict tool calling: VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}"
   echo "  Activation steering: $(current_activation_steering_label)"
-  echo "  Host memory gate: MemAvailable $(host_mem_available_gib || true) GiB, requires >= ${VLLM_MIN_MEM_AVAILABLE_GIB:-60} GiB (0 disables)"
+  local host_mem_warn_gib=${VLLM_MIN_MEM_AVAILABLE_GIB:-16}
+  [[ "$host_mem_warn_gib" =~ ^[0-9]+$ ]] || host_mem_warn_gib=16
+  echo "  Host memory warning: MemAvailable $(host_mem_available_gib || true) GiB, warns below ${host_mem_warn_gib} GiB (0 disables; never blocks)"
   echo "  Served name: $SERVED_NAME"
   echo "  Model: $MODEL_DIR"
   echo "  Bind: $host_arg:$PORT"
   echo "  Arch mode: ${EFFECTIVE_ARCH_MODE:-sm75_native} (caps=${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown})"
 
-  host_memory_gate || return 1
+  host_memory_gate
 
   start_server_process "$pid_file" "$log_file" || return 1
 
