@@ -36,6 +36,7 @@ RUNTIME = ROOT / "docker" / "sm75" / "runtime" / "qwen4"
 PATCHES = ROOT / "docker" / "sm75" / "patches" / "qwen4"
 SCALE_MODULE = RUNTIME / "nvidia" / "qsa_kv_scale.py"
 PREFILL_MODULE = RUNTIME / "qsa_sm75_prefill.py"
+DEFAULT_SCALE_ASSET = RUNTIME / "kv_scales" / "qwen4-35b-a3b-nvfp4-radixark.json"
 LAYER = "language_model.model.layers.3.self_attn.attn"
 
 
@@ -424,3 +425,13 @@ def test_dockerfile_installs_scale_module_and_patch() -> None:
     assert "qsa_kv_scale import OK" in dockerfile
     assert (RUNTIME / "nvidia" / "qsa_kv_scale.py").is_file()
     assert (PATCHES / "kv-scale-calibration.patch").is_file()
+
+def test_bundled_default_scale_file_is_valid_and_installed(mod) -> None:
+    assert DEFAULT_SCALE_ASSET.is_file()
+    tables = mod.load_scale_file(str(DEFAULT_SCALE_ASSET), expect_layers=10)
+    assert len(tables) == 10
+    assert all(k > 0 and v > 0 for k, v in tables.values())
+    dockerfile = (ROOT / "docker" / "sm75" / "Dockerfile").read_text()
+    assert "/opt/qwen4-kv-scales" in dockerfile
+    assert "qwen4-35b-a3b-nvfp4-radixark.json" in dockerfile
+    assert "default Qwen4 KV scales OK" in dockerfile

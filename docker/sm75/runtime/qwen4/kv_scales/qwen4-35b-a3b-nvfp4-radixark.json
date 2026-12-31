@@ -1,0 +1,86 @@
+{
+  "calibration_manifest_sha256": "d1be37d4a11254b7e720752c276993e3b14db64838b0601629d3a50bc6659396",
+  "checkpoint_kv_cache_quant_algo": null,
+  "expected_layers": 10,
+  "fp8_max": 448.0,
+  "headroom": 1.02,
+  "kv_cache_dtype": "fp8",
+  "layers": {
+    "language_model.model.layers.11.self_attn.attn": {
+      "k_amax": 8.109375,
+      "k_scale": 0.018463309151785713,
+      "tokens_seen": 81396,
+      "v_amax": 87.75,
+      "v_scale": 0.19978794642857142
+    },
+    "language_model.model.layers.15.self_attn.attn": {
+      "k_amax": 10.515625,
+      "k_scale": 0.023941824776785716,
+      "tokens_seen": 77300,
+      "v_amax": 39.09375,
+      "v_scale": 0.08900809151785714
+    },
+    "language_model.model.layers.19.self_attn.attn": {
+      "k_amax": 17.59375,
+      "k_scale": 0.040057198660714284,
+      "tokens_seen": 77300,
+      "v_amax": 36.28125,
+      "v_scale": 0.08260463169642858
+    },
+    "language_model.model.layers.23.self_attn.attn": {
+      "k_amax": 10.3828125,
+      "k_scale": 0.02363943917410714,
+      "tokens_seen": 77300,
+      "v_amax": 62.9375,
+      "v_scale": 0.14329520089285716
+    },
+    "language_model.model.layers.27.self_attn.attn": {
+      "k_amax": 12.8125,
+      "k_scale": 0.029171316964285713,
+      "tokens_seen": 77300,
+      "v_amax": 54.78125,
+      "v_scale": 0.12472516741071428
+    },
+    "language_model.model.layers.3.self_attn.attn": {
+      "k_amax": 7.8671875,
+      "k_scale": 0.017911900111607145,
+      "tokens_seen": 81396,
+      "v_amax": 6.16796875,
+      "v_scale": 0.014043143136160714
+    },
+    "language_model.model.layers.31.self_attn.attn": {
+      "k_amax": 11.453125,
+      "k_scale": 0.02607631138392857,
+      "tokens_seen": 77300,
+      "v_amax": 31.4375,
+      "v_scale": 0.07157645089285715
+    },
+    "language_model.model.layers.35.self_attn.attn": {
+      "k_amax": 10.765625,
+      "k_scale": 0.024511021205357142,
+      "tokens_seen": 77300,
+      "v_amax": 24.640625,
+      "v_scale": 0.056101422991071424
+    },
+    "language_model.model.layers.39.self_attn.attn": {
+      "k_amax": 12.0234375,
+      "k_scale": 0.027374790736607143,
+      "tokens_seen": 77299,
+      "v_amax": 15.65625,
+      "v_scale": 0.03564592633928571
+    },
+    "language_model.model.layers.7.self_attn.attn": {
+      "k_amax": 7.5234375,
+      "k_scale": 0.01712925502232143,
+      "tokens_seen": 81396,
+      "v_amax": 8.0390625,
+      "v_scale": 0.01830322265625
+    }
+  },
+  "model": "/mnt/fxllm/safetensor/qwen/Qwen4-35B-A3B-NVFP4-RadixArk",
+  "quant_algo": "MIXED_PRECISION",
+  "raw_amax_sha256": "58f9a4f88de4f0d12c0e6b1b2a86f3e3ac595c3d7b58b14675ae01c0bf88022a",
+  "scale_semantics": "dequant_scale=amax*headroom/448; cache stores x/scale",
+  "schema": "qwen4_fp8_kv_scales_v1",
+  "tp_world_size": 4
+}

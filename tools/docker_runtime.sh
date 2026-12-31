@@ -116,6 +116,25 @@ docker_runtime_configure_qwen4_kv_calibration() {
   return 0
 }
 
+# Qwen4-35B-A3B-NVFP4-RadixArk FP8 KV routes bundle the validated per-layer
+# calibrated dequant scales in the image.  They are the default whenever the
+# user did not explicitly choose a scale file or calibration run; other Qwen4
+# checkpoints/quantizations need their own calibration.
+qwen4_sm75_default_kv_scale_file() {
+  [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] || return 1
+  [[ "${MODEL_VARIANT:-}" == nvfp4 ]] || return 1
+  [[ "${QUANTIZATION:-}" == modelopt_mixed ]] || return 1
+  [[ "${QWEN4_LOOP:-0}" == 0 ]] || return 1
+  case "${KV_CACHE_DTYPE:-}" in
+    fp8|fp8_e4m3) ;;
+    *) return 1 ;;
+  esac
+  if [[ -n "${VLLM_SM75_KV_SCALE_FILE:-}" || -n "${VLLM_SM75_KV_CALIBRATE_OUT:-}" ]]; then
+    return 1
+  fi
+  printf '%s\n' "/opt/qwen4-kv-scales/qwen4-35b-a3b-nvfp4-radixark.json"
+}
+
 docker_resolved_kv_cache_layout() {
   local spec_method
   if [[ -n "${VLLM_KV_CACHE_LAYOUT:-}" ]]; then
@@ -450,6 +469,10 @@ docker_server_options() {
     fi
   done
   docker_runtime_configure_qwen4_kv_calibration || return 1
+  local qwen4_default_kv_scale=""
+  if qwen4_default_kv_scale=$(qwen4_sm75_default_kv_scale_file); then
+    DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_KV_SCALE_FILE=$qwen4_default_kv_scale")
+  fi
   if [[ -n "${KV_DISK_CACHE_DIR:-}" ]]; then
     docker_runtime_mount "$KV_DISK_CACHE_DIR" || return 1
   fi

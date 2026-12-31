@@ -145,4 +145,33 @@ if grep -q "readonly" <<<"$mount_out"; then
 fi
 [[ -d "$CALIB_DIR/sub" ]] || fail "calibration output directory was not created"
 
+# RadixArk NVFP4 FP8 KV routes get the bundled calibrated scale file by default.
+DEFAULT_SCALE_PATH="/opt/qwen4-kv-scales/qwen4-35b-a3b-nvfp4-radixark.json"
+default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
+  FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
+  MODEL_FAMILY=qwen4_moe MODEL_VARIANT=nvfp4 QUANTIZATION=modelopt_mixed \
+  KV_CACHE_DTYPE=fp8 QWEN4_LOOP=0 \
+  bash -c 'set -euo pipefail; source "$1"; qwen4_sm75_default_kv_scale_file' \
+  _ "$ROOT/tools/docker_runtime.sh")
+[[ "$default_scale" == "$DEFAULT_SCALE_PATH" ]] \
+  || fail "default scale path wrong: $default_scale"
+
+check_no_default_scale() {
+  local label=$1
+  shift
+  local out
+  out=$(env -i PATH="$PATH" HOME="$HOME" \
+    FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
+    MODEL_FAMILY=qwen4_moe MODEL_VARIANT=nvfp4 QUANTIZATION=modelopt_mixed \
+    KV_CACHE_DTYPE=fp8 "$@" \
+    bash -c 'source "$1" >/dev/null 2>&1; qwen4_sm75_default_kv_scale_file 2>/dev/null || true' \
+    _ "$ROOT/tools/docker_runtime.sh")
+  [[ -z "$out" ]] || fail "$label unexpectedly got default scale: $out"
+}
+check_no_default_scale "FP16 KV" KV_CACHE_DTYPE=auto
+check_no_default_scale "non-NVFP4 checkpoint" MODEL_VARIANT=fp8
+check_no_default_scale "looped route" QWEN4_LOOP=1
+check_no_default_scale "explicit scale file" "VLLM_SM75_KV_SCALE_FILE=$SCALE_FILE"
+check_no_default_scale "calibration mode" "VLLM_SM75_KV_CALIBRATE_OUT=$TEST_ROOT/calib/raw.json"
+
 echo "launcher_qwen4_kv_calibration_ok"
