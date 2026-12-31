@@ -143,3 +143,48 @@ def test_build_scales_rejects_bad_headroom_and_json(tmp_path) -> None:
     assert proc.returncode != 0 and "not valid JSON" in proc.stderr
     proc = _run(tmp_path, _raw(), "--calibration-manifest", str(tmp_path / "missing.jsonl"))
     assert proc.returncode != 0 and "calibration manifest" in proc.stderr
+
+
+def test_build_flash_next_12_layer_tp8_scales(tmp_path) -> None:
+    layers = [
+        f"language_model.model.layers.{3 + 4 * i}.self_attn.attn"
+        for i in range(12)
+    ]
+    raw = {
+        "schema": "qwen4_kv_amax_v1",
+        "kv_cache_dtype": "fp8_e4m3",
+        "tp_world_size": 8,
+        "layers": {
+            name: {
+                "k_amax": 6.0 + i,
+                "v_amax": 9.0 + i,
+                "tokens_seen": 87207,
+                "tp_world_size": 8,
+            }
+            for i, name in enumerate(layers)
+        },
+    }
+    raw_path = tmp_path / "raw.json"
+    raw_path.write_text(json.dumps(raw))
+    out_path = tmp_path / "scales.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--raw", str(raw_path),
+            "--out", str(out_path),
+            "--expected-layers", "12",
+            "--expected-tp-world", "8",
+            "--model", "Qwen3.8-Flash-Next-NVFP4-NVIDIA",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(out_path.read_text())
+    assert payload["expected_layers"] == 12
+    assert payload["tp_world_size"] == 8
+    assert set(payload["layers"]) == set(layers)
+    mod = _load_scale_module()
+    tables = mod.load_scale_file(str(out_path), expect_layers=12)
+    assert set(tables) == set(layers)

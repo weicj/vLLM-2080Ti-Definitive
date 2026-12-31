@@ -7074,6 +7074,9 @@ runtime_parameter_menu() {
     if [[ "${MODEL_FAMILY:-}" == qwen4 || "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
       choices=("PLE placement: $(requested_ple_placement)" "${choices[@]}")
     fi
+    if [[ "${MODEL_FAMILY:-}" == qwen4 ]]; then
+      choices+=("Qwen4 calibrated FP8 KV scales: $(ui_policy_qwen4_kvscale_label)")
+    fi
     if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
       choices=("Qwen4 routed experts: $(current_qwen4_moe_label)"
         "Looped Qwen4: ${QWEN4_LOOP:-0}"
@@ -7201,6 +7204,12 @@ runtime_parameter_menu() {
         ;;
       "Qwen4 SM75 tuned kernels:"*|"Qwen4 HC-SP:"*)
         select_qwen4_runtime_menu || true
+        ;;
+      "Qwen4 calibrated FP8 KV scales:"*)
+        local answer
+        answer=$(prompt_segmented "Qwen4 calibrated FP8 KV scales (bundled defaults for matching checkpoints)" "$(ui_policy_qwen4_kvscale_value)" 1 0) || continue
+        QWEN4_SM75_DEFAULT_KV_SCALES=$answer
+        save_manager_state
         ;;
       "Advanced options")
         advanced_parameter_menu || continue
