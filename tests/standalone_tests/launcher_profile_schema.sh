@@ -1002,6 +1002,30 @@ ENV
   ! grep -Fxq -- '--kv-cache-memory-bytes' <<<"$args"
 )
 
+for muse_quant in int4_w4a8 nvfp4_w4a16; do
+(
+  gpu_util=0.94
+  [[ $muse_quant != int4_w4a8 ]] || gpu_util=0.90
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_DIR=$model_dir
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/$muse_quant/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 1048576 "$MAX_MODEL_LEN" "Muse $muse_quant 2x22G FP8-KV context"
+  assert_eq 1 "$MAX_NUM_SEQS" "Muse $muse_quant 2x22G FP8-KV concurrency"
+  assert_eq 2048 "$MAX_BATCHED_TOKENS" "Muse $muse_quant 2x22G FP8-KV prefill batch"
+  assert_eq "$gpu_util" "$GPU_UTIL" "Muse $muse_quant 2x22G FP8-KV GPU utilization"
+  assert_eq enabled "$(current_prefix_cache_label)" "Muse $muse_quant 2x22G FP8-KV prefix cache default"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'fp8'
+  ! grep -Fxq -- '--kv-cache-memory-bytes' <<<"$args"
+)
+done
+
 (
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   CONFIG_OVERRIDE_SOURCE=()

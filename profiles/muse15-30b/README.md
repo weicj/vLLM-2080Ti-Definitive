@@ -18,6 +18,8 @@ profiles/muse15-30b/
 ├── nvfp4_w4a16/
 │   ├── 2x16G/
 │   │   └── tp2/
+│   ├── 2x22G/
+│   │   └── tp2/
 │   └── 4x16G/
 │       ├── tp2pp2/
 │       └── tp4/
@@ -52,11 +54,14 @@ tested on 2xT10.
 
 ### 2x22G
 
-2x2080Ti 22 GiB profile; benchmark results are not shown yet.
+2x2080Ti 22 GiB profiles; benchmark results of the 3 × 1M profile are not shown yet.
 
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | — | — | — |
+| [dflash2-fp8kv-1x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,317,194 | 3,758.28 / 273.23 | 3,241.66 / 275.51 | — |
+
+The 1 × 1M FP8-KV profile was measured on the v0.3.10 image at 260 W per card with an NVLink bridge, in `fast` with prefix caching on: medians of four server starts. A single request with 1,047,239 prompt tokens and 64 output tokens completed, and so did one with 16 images of 1,792 × 1,792 pixels.
 
 ## nvfp4_w4a16
 
@@ -73,6 +78,16 @@ tested on 2xT10.
 | [dflash2-nvfp4kv-4x375K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 375,000 | 1,619,061 | 1,328.19 / 199.40 | 1,176.79 / 199.92 | 592.04 |
 | [dflash2-nvfp4kv-8x170K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,392,617 | 1,331.11 / 198.51 | 1,185.07 / 194.73 | 796.79 |
 | [dflash2-fp8kv-1x900K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 900,000 | 1,011,828 | 1,394.86 / 196.48 | 1,305.04 / 197.85 | — |
+
+### 2x22G
+
+tested on 2x2080Ti 22 GiB.
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,514,138 | 1,605.94 / 258.80 | 1,490.32 / 266.74 | — |
+
+The 1 × 1M FP8-KV profile was measured on the v0.3.10 image at 260 W per card with an NVLink bridge, in `fast` with prefix caching on: medians of four server starts. A single request with 1,047,239 prompt tokens and 64 output tokens completed, and so did one with 16 images of 1,792 × 1,792 pixels. These numbers are from the checkpoint [Muse-Glimmer-1.5-30B-NVFP4-Uncensored](https://huggingface.co/Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored), which has the same format as the official one.
 
 ### 4x16G
 

@@ -18,6 +18,8 @@ profiles/muse15-30b/
 ├── nvfp4_w4a16/
 │   ├── 2x16G/
 │   │   └── tp2/
+│   ├── 2x22G/
+│   │   └── tp2/
 │   └── 4x16G/
 │       ├── tp2pp2/
 │       └── tp4/
@@ -52,11 +54,14 @@ profiles/muse15-30b/
 
 ### 2x22G
 
-2x2080Ti 22 GiB Profile；测速结果暂不展示。
+2x2080Ti 22 GiB Profile；3 × 1M Profile 的测速结果暂不展示。
 
 | Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | — | — | — |
+| [dflash2-fp8kv-1x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,317,194 | 3,758.28 / 273.23 | 3,241.66 / 275.51 | — |
+
+1 × 1M FP8-KV 档在 v0.3.10 镜像上测得：每卡 260 W、NVLink 桥、`fast` 模式、开启前缀缓存，为 4 次启动的中位数。单个请求（1,047,239 个 prompt tokens、64 个输出 tokens）可完整运行，含 16 张 1,792 × 1,792 图片的请求也可完整运行。
 
 ## nvfp4_w4a16
 
@@ -73,6 +78,16 @@ profiles/muse15-30b/
 | [dflash2-nvfp4kv-4x375K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 375,000 | 1,619,061 | 1,328.19 / 199.40 | 1,176.79 / 199.92 | 592.04 |
 | [dflash2-nvfp4kv-8x170K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,392,617 | 1,331.11 / 198.51 | 1,185.07 / 194.73 | 796.79 |
 | [dflash2-fp8kv-1x900K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 900,000 | 1,011,828 | 1,394.86 / 196.48 | 1,305.04 / 197.85 | — |
+
+### 2x22G
+
+在 2x2080Ti 22 GiB 上测试。
+
+| Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,514,138 | 1,605.94 / 258.80 | 1,490.32 / 266.74 | — |
+
+1 × 1M FP8-KV 档在 v0.3.10 镜像上测得：每卡 260 W、NVLink 桥、`fast` 模式、开启前缀缓存，为 4 次启动的中位数。单个请求（1,047,239 个 prompt tokens、64 个输出 tokens）可完整运行，含 16 张 1,792 × 1,792 图片的请求也可完整运行。数据使用 [Muse-Glimmer-1.5-30B-NVFP4-Uncensored](https://huggingface.co/Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored) 权重，格式与官方权重相同。
 
 ### 4x16G
 

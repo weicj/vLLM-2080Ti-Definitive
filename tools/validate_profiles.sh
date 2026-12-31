@@ -147,6 +147,7 @@ expected_profiles=(
   muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env
   muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env
   muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env
+  muse15-30b/int4_w4a8/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env
   muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env
   muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env
   muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env
@@ -157,6 +158,7 @@ expected_profiles=(
   muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env
   muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env
   muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env
+  muse15-30b/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env
   muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env
   muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env
   muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env
