@@ -225,8 +225,10 @@ def _warn_uncalibrated(layer_name: str) -> None:
     emit(
         "Qwen4 QSA FP8 KV cache is using uncalibrated scale=1.0 "
         "(VLLM_SM75_KV_SCALE_FILE is not set; first layer=%s). "
-        "Uncalibrated FP8 KV is a known quality risk; calibrated FP8 "
-        "remains experimental/not promoted, FP16 KV is the quality-first route.",
+        "Uncalibrated FP8 KV is a known quality risk; the launcher injects "
+        "bundled calibrated scales for matching Qwen4 checkpoints by default "
+        "(set QWEN4_SM75_DEFAULT_KV_SCALES=0 only for diagnostics). "
+        "FP16 KV remains the quality-first route.",
         layer_name,
     )
 

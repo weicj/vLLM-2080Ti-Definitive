@@ -145,16 +145,64 @@ if grep -q "readonly" <<<"$mount_out"; then
 fi
 [[ -d "$CALIB_DIR/sub" ]] || fail "calibration output directory was not created"
 
-# RadixArk NVFP4 FP8 KV routes get the bundled calibrated scale file by default.
-DEFAULT_SCALE_PATH="/opt/qwen4-kv-scales/qwen4-35b-a3b-nvfp4-radixark.json"
+# All bundled Qwen4 checkpoints get their matching calibrated scale file by
+# default on any FP8 KV route; selection is checkpoint-based, not route-based.
+NVFP4_DIR="$TEST_ROOT/Qwen4-35B-A3B-NVFP4-RadixArk"
+FP8_DIR="$TEST_ROOT/Qwen4-35B-A3B-FP8"
+W4A16_DIR="$TEST_ROOT/Qwen4-35B-A3B-W4A16-AutoRound"
+OTHER_DIR="$TEST_ROOT/Qwen4-Other"
+mkdir -p "$NVFP4_DIR" "$FP8_DIR" "$W4A16_DIR" "$OTHER_DIR"
+printf '%s\n' '{"model_type":"qwen4_moe","quantization_config":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}' > "$NVFP4_DIR/config.json"
+printf '%s\n' '{"model_type":"qwen4_moe","quantization_config":{"quant_method":"fp8"}}' > "$FP8_DIR/config.json"
+printf '%s\n' '{"model_type":"qwen4_moe","quantization_config":{"quant_method":"compressed-tensors","format":"pack-quantized"}}' > "$W4A16_DIR/config.json"
+printf '%s\n' '{"model_type":"qwen4_moe","quantization_config":{"quant_method":"fp8"}}' > "$OTHER_DIR/config.json"
+
 default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
   FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
   MODEL_FAMILY=qwen4_moe MODEL_VARIANT=nvfp4 QUANTIZATION=modelopt_mixed \
-  KV_CACHE_DTYPE=fp8 QWEN4_LOOP=0 \
+  MODEL_DIR="$NVFP4_DIR" KV_CACHE_DTYPE=fp8 QWEN4_LOOP=0 \
   bash -c 'set -euo pipefail; source "$1"; qwen4_sm75_default_kv_scale_file' \
   _ "$ROOT/tools/docker_runtime.sh")
-[[ "$default_scale" == "$DEFAULT_SCALE_PATH" ]] \
-  || fail "default scale path wrong: $default_scale"
+[[ "$default_scale" == "/opt/qwen4-kv-scales/qwen4-35b-a3b-nvfp4-radixark.json" ]] \
+  || fail "NVFP4 default scale path wrong: $default_scale"
+default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
+  FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
+  MODEL_FAMILY=qwen4_moe MODEL_VARIANT=fp8 QUANTIZATION=fp8 \
+  MODEL_DIR="$FP8_DIR" KV_CACHE_DTYPE=fp8 QWEN4_LOOP=0 \
+  bash -c 'set -euo pipefail; source "$1"; qwen4_sm75_default_kv_scale_file' \
+  _ "$ROOT/tools/docker_runtime.sh")
+[[ "$default_scale" == "/opt/qwen4-kv-scales/qwen4-35b-a3b-fp8.json" ]] \
+  || fail "FP8 default scale path wrong: $default_scale"
+default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
+  FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
+  MODEL_FAMILY=qwen4_moe MODEL_VARIANT=w4a16 QUANTIZATION=compressed-tensors \
+  MODEL_DIR="$W4A16_DIR" KV_CACHE_DTYPE=fp8 QWEN4_LOOP=0 \
+  bash -c 'set -euo pipefail; source "$1"; qwen4_sm75_default_kv_scale_file' \
+  _ "$ROOT/tools/docker_runtime.sh")
+[[ "$default_scale" == "/opt/qwen4-kv-scales/qwen4-35b-a3b-w4a16-autoround.json" ]] \
+  || fail "W4A16 default scale path wrong: $default_scale"
+
+# A renamed checkpoint with a matching config.json hash also selects its scale
+# from the manifest (selection is by checkpoint identity, not route/path).
+RENAMED_DIR="$TEST_ROOT/renamed-qwen4"
+mkdir -p "$RENAMED_DIR"
+printf '%s\n' '{"model_type":"qwen4_moe","quantization_config":{"quant_method":"fp8"}}' > "$RENAMED_DIR/config.json"
+RENAMED_SHA=$(sha256sum "$RENAMED_DIR/config.json" | awk '{print $1}')
+cat > "$TEST_ROOT/custom-manifest.json" <<JSON
+{"schema":"qwen4_kv_scale_manifest_v1","models":[
+  {"file":"custom-qwen4-scales.json","config_sha256":"$RENAMED_SHA",
+   "model_basename":"Different-Name","quant_method":"fp8","formats":[]}
+]}
+JSON
+default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
+  FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
+  MODEL_FAMILY=qwen4_moe MODEL_VARIANT=fp8 QUANTIZATION=fp8 \
+  MODEL_DIR="$RENAMED_DIR" KV_CACHE_DTYPE=fp8 QWEN4_LOOP=0 \
+  DOCKER_RUNTIME_QWEN4_KV_SCALE_MANIFEST="$TEST_ROOT/custom-manifest.json" \
+  bash -c 'set -euo pipefail; source "$1"; qwen4_sm75_default_kv_scale_file' \
+  _ "$ROOT/tools/docker_runtime.sh")
+[[ "$default_scale" == "/opt/qwen4-kv-scales/custom-qwen4-scales.json" ]] \
+  || fail "renamed checkpoint hash match failed: $default_scale"
 
 check_no_default_scale() {
   local label=$1
@@ -163,14 +211,14 @@ check_no_default_scale() {
   out=$(env -i PATH="$PATH" HOME="$HOME" \
     FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
     MODEL_FAMILY=qwen4_moe MODEL_VARIANT=nvfp4 QUANTIZATION=modelopt_mixed \
-    KV_CACHE_DTYPE=fp8 "$@" \
+    MODEL_DIR="$NVFP4_DIR" KV_CACHE_DTYPE=fp8 "$@" \
     bash -c 'source "$1" >/dev/null 2>&1; qwen4_sm75_default_kv_scale_file 2>/dev/null || true' \
     _ "$ROOT/tools/docker_runtime.sh")
   [[ -z "$out" ]] || fail "$label unexpectedly got default scale: $out"
 }
 check_no_default_scale "FP16 KV" KV_CACHE_DTYPE=auto
-check_no_default_scale "non-NVFP4 checkpoint" MODEL_VARIANT=fp8
-check_no_default_scale "looped route" QWEN4_LOOP=1
+check_no_default_scale "explicit opt-out" QWEN4_SM75_DEFAULT_KV_SCALES=0
+check_no_default_scale "unknown checkpoint" MODEL_DIR="$OTHER_DIR"
 check_no_default_scale "explicit scale file" "VLLM_SM75_KV_SCALE_FILE=$SCALE_FILE"
 check_no_default_scale "calibration mode" "VLLM_SM75_KV_CALIBRATE_OUT=$TEST_ROOT/calib/raw.json"
 

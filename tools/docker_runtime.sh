@@ -6,6 +6,8 @@ if [[ "${VLLM_RUNTIME_BACKEND:-docker}" != docker ]]; then
   exit 1
 fi
 VLLM_DOCKER_IMAGE=${VLLM_DOCKER_IMAGE:-vllm-2080ti:${FORK_RELEASE}-vllm${DOCKER_VLLM_VERSION}}
+_DOCKER_RUNTIME_SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+DOCKER_RUNTIME_QWEN4_KV_SCALE_MANIFEST=${DOCKER_RUNTIME_QWEN4_KV_SCALE_MANIFEST:-"$_DOCKER_RUNTIME_SCRIPT_DIR/../docker/sm75/runtime/qwen4/kv_scales/manifest.json"}
 
 docker_sm75_features_enabled() {
   if declare -F sm75_features_enabled >/dev/null 2>&1; then
@@ -116,23 +118,86 @@ docker_runtime_configure_qwen4_kv_calibration() {
   return 0
 }
 
-# Qwen4-35B-A3B-NVFP4-RadixArk FP8 KV routes bundle the validated per-layer
-# calibrated dequant scales in the image.  They are the default whenever the
-# user did not explicitly choose a scale file or calibration run; other Qwen4
-# checkpoints/quantizations need their own calibration.
+# Qwen4 FP8 KV routes default to the bundled per-layer calibrated dequant
+# scales for the selected checkpoint.  Scales depend on the checkpoint weights
+# (not on the serving route/topology/looped mode), so selection is by model
+# config identity in the bundled manifest; an explicit scale file or
+# calibration run still wins, and QWEN4_SM75_DEFAULT_KV_SCALES=0 opts out in
+# the launcher.
 qwen4_sm75_default_kv_scale_file() {
   [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] || return 1
-  [[ "${MODEL_VARIANT:-}" == nvfp4 ]] || return 1
-  [[ "${QUANTIZATION:-}" == modelopt_mixed ]] || return 1
-  [[ "${QWEN4_LOOP:-0}" == 0 ]] || return 1
   case "${KV_CACHE_DTYPE:-}" in
     fp8|fp8_e4m3) ;;
     *) return 1 ;;
   esac
+  [[ "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}" != 0 ]] || return 1
   if [[ -n "${VLLM_SM75_KV_SCALE_FILE:-}" || -n "${VLLM_SM75_KV_CALIBRATE_OUT:-}" ]]; then
     return 1
   fi
-  printf '%s\n' "/opt/qwen4-kv-scales/qwen4-35b-a3b-nvfp4-radixark.json"
+  local model_dir=${MODEL_DIR:-}
+  [[ -n "$model_dir" && -r "$model_dir/config.json" ]] || return 1
+  [[ -r "${DOCKER_RUNTIME_QWEN4_KV_SCALE_MANIFEST:-}" ]] || return 1
+  python3 - "$DOCKER_RUNTIME_QWEN4_KV_SCALE_MANIFEST" "$model_dir/config.json" <<'PY_QWEN4_KV_SCALE'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+manifest_path, config_path = sys.argv[1], sys.argv[2]
+try:
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    config_bytes = Path(config_path).read_bytes()
+    config = json.loads(config_bytes)
+except (OSError, ValueError):
+    raise SystemExit(1)
+if not isinstance(manifest, dict) or manifest.get("schema") != "qwen4_kv_scale_manifest_v1":
+    raise SystemExit(1)
+models = manifest.get("models")
+if not isinstance(models, list):
+    raise SystemExit(1)
+config_sha = hashlib.sha256(config_bytes).hexdigest()
+text_config = config.get("text_config") if isinstance(config, dict) else None
+if not isinstance(text_config, dict):
+    text_config = {}
+quant = config.get("quantization_config") if isinstance(config, dict) else None
+if not isinstance(quant, dict):
+    quant = text_config.get("quantization_config")
+if not isinstance(quant, dict):
+    quant = {}
+quant_method = quant.get("quant_method")
+quant_algo = quant.get("quant_algo")
+formats = set()
+if isinstance(quant.get("format"), str):
+    formats.add(quant["format"])
+groups = quant.get("config_groups")
+if isinstance(groups, dict):
+    for group in groups.values():
+        if isinstance(group, dict) and isinstance(group.get("format"), str):
+            formats.add(group["format"])
+model_basename = Path(config_path).parent.name
+for entry in models:
+    if not isinstance(entry, dict):
+        continue
+    name = entry.get("file")
+    if not isinstance(name, str) or not name or "/" in name or name.startswith("."):
+        continue
+    if entry.get("config_sha256") == config_sha:
+        print(f"/opt/qwen4-kv-scales/{name}")
+        raise SystemExit(0)
+    if entry.get("model_basename") != model_basename:
+        continue
+    if entry.get("quant_method") != quant_method:
+        continue
+    expected_algo = entry.get("quant_algo")
+    if expected_algo is not None and expected_algo != quant_algo:
+        continue
+    expected_formats = entry.get("formats") or []
+    if expected_formats and not set(expected_formats) & formats:
+        continue
+    print(f"/opt/qwen4-kv-scales/{name}")
+    raise SystemExit(0)
+raise SystemExit(1)
+PY_QWEN4_KV_SCALE
 }
 
 docker_resolved_kv_cache_layout() {

@@ -76,6 +76,11 @@ CONSOLE_ARGS=()
 #                            PP1 condition only; 1 requires that PP1 route and
 #                            fails fast on PP>1 because the runtime rejects
 #                            --enable-hc-sp when PP!=1; 0 disables).
+#   QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled per-layer
+#                            calibrated FP8 KV scale file matching the Qwen4
+#                            checkpoint selected in MODEL_DIR; 0 disables the
+#                            default injection and serves uncalibrated FP8 KV
+#                            unless an explicit scale file is supplied).
 #   LIVE_METRICS=0|1         (default 1: engine stats enabled, exposes
 #                            Prometheus /metrics; 0 passes --disable-log-stats).
 # Legacy MODE (safe|normal|fast|aggressive, plus stable/speed aliases) is a
@@ -86,7 +91,7 @@ CONSOLE_ARGS=()
 CANONICAL_LAUNCH_MODES=(safe normal fast aggressive)
 GRAPH_POLICY_VALUES=(eager default auto piecewise full_decode_only full_and_piecewise)
 TRISTATE_VALUES=(auto 0 1)
-RUNTIME_POLICY_FIELDS=(SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP LIVE_METRICS)
+RUNTIME_POLICY_FIELDS=(SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP QWEN4_SM75_DEFAULT_KV_SCALES LIVE_METRICS)
 # Keys derived from explicit policy fields (never persisted, never read from
 # inherited env as user intent; only CLI/--set overrides win).
 MODE_DERIVED_KEYS=(
@@ -1332,6 +1337,7 @@ ROUTE_PROFILE_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  QWEN4_SM75_DEFAULT_KV_SCALES
   QWEN4_QSA_PREFILL
   EXPERIMENTAL
   MODEL_FAMILY
@@ -1379,6 +1385,7 @@ PROFILE_RESET_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  QWEN4_SM75_DEFAULT_KV_SCALES
   QWEN4_QSA_PREFILL
   EXPERIMENTAL
   MODEL_FAMILY
@@ -1448,6 +1455,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  QWEN4_SM75_DEFAULT_KV_SCALES
   FORCE_SM75_FEATURES
   OPTIMIZATION_LEVEL
   PORT
@@ -1509,6 +1517,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   ENABLE_YARN
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
+  QWEN4_SM75_DEFAULT_KV_SCALES
   VLLM_ENFORCE_STRICT_TOOL_CALLING
   VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   ENFORCE_EAGER
@@ -2243,7 +2252,7 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|QWEN4_QSA_PREFILL|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|QWEN4_SM75_DEFAULT_KV_SCALES|QWEN4_QSA_PREFILL|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|VLLM_SM75_WINT8_LINEAR)
       return 0
@@ -3086,6 +3095,7 @@ save_manager_state() {
     printf 'QWEN4_HC_SP=%q\n' "${QWEN4_HC_SP:-auto}"
     printf 'LIVE_METRICS=%q\n' "${LIVE_METRICS:-1}"
     printf 'QWEN4_SM75_TUNING=%q\n' "${QWEN4_SM75_TUNING:-auto}"
+    printf 'QWEN4_SM75_DEFAULT_KV_SCALES=%q\n' "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}"
     printf 'FORCE_SM75_FEATURES=%q\n' "${FORCE_SM75_FEATURES:-0}"
     printf 'PORT=%q\n' "${PORT:-8000}"
     printf 'SERVICE_SCOPE=%q\n' "${SERVICE_SCOPE:-local}"
@@ -5670,6 +5680,10 @@ Notes:
         PP1 route only; TP2xPP2 and other PP>1 routes stay off; 1 requires a
         validated PP1 route and fails fast on PP>1 because the runtime rejects
         --enable-hc-sp when PP!=1; 0 disables).
+      QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled
+        calibrated FP8 KV scale file matching the selected Qwen4 checkpoint;
+        0 disables the bundled default and serves uncalibrated FP8 KV unless
+        VLLM_SM75_KV_SCALE_FILE is set explicitly).
   - Legacy MODE presets (deprecated, warned about; explicit fields win):
       safe -> SAFETY_DIAGNOSTICS=1; normal -> GRAPH_POLICY=default,
       QWEN4_SM75_TUNING=0, QWEN4_HC_SP=0; fast -> GRAPH_POLICY=auto,
@@ -6186,6 +6200,7 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" QWEN4_HC_SP "${QWEN4_HC_SP:-auto}"
   write_profile_entry "$target_file.tmp" LIVE_METRICS "${LIVE_METRICS:-1}"
   write_profile_entry "$target_file.tmp" QWEN4_SM75_TUNING "${QWEN4_SM75_TUNING:-auto}"
+  write_profile_entry "$target_file.tmp" QWEN4_SM75_DEFAULT_KV_SCALES "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}"
   write_profile_entry "$target_file.tmp" MODEL_FAMILY "${MODEL_FAMILY:-}"
   write_profile_entry "$target_file.tmp" MODEL_VARIANT "${MODEL_VARIANT:-}"
   write_profile_entry "$target_file.tmp" QUANTIZATION "${QUANTIZATION:-}"
@@ -7213,6 +7228,8 @@ ui_policy_qwen4_tuning_value() { case "${QWEN4_SM75_TUNING:-auto}" in 1) printf 
 ui_policy_qwen4_hcsp_value() { case "${QWEN4_HC_SP:-auto}" in 1) printf '1\n' ;; 0) printf '0\n' ;; *) printf 'auto\n' ;; esac; }
 ui_policy_qwen4_tuning_label() { ui_policy_tri_label "${QWEN4_SM75_TUNING:-auto}"; }
 ui_policy_qwen4_hcsp_label() { ui_policy_tri_label "${QWEN4_HC_SP:-auto}"; }
+ui_policy_qwen4_kvscale_value() { case "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}" in 0) printf '0\n' ;; *) printf '1\n' ;; esac; }
+ui_policy_qwen4_kvscale_label() { ui_policy_bool_label "$(ui_policy_qwen4_kvscale_value)"; }
 
 # Legacy state/profile value normalize (also keeps state readable).
 ui_policy_graph_value() { case "${1:-auto}" in auto|eager|default|piecewise|full_decode_only|full_and_piecewise) printf '%s\n' "$1" ;; *) return 1 ;; esac; }
@@ -7259,6 +7276,7 @@ select_qwen4_runtime_menu() {
     choice=$(menu_select "Qwen4 runtime options" "Return" \
       "Qwen4 SM75 tuned kernels: $(ui_policy_qwen4_tuning_label)" \
       "Qwen4 HC-SP: $(ui_policy_qwen4_hcsp_label)" \
+      "Qwen4 calibrated FP8 KV scales: $(ui_policy_qwen4_kvscale_label)" \
       "Return") || return 0
     case "$choice" in
       "Qwen4 SM75 tuned kernels:"*)
@@ -7285,6 +7303,12 @@ select_qwen4_runtime_menu() {
           0) QWEN4_HC_SP=0 ;;
           *) QWEN4_HC_SP=auto ;;
         esac
+        save_manager_state
+        ;;
+      "Qwen4 calibrated FP8 KV scales:"*)
+        local answer
+        answer=$(prompt_segmented "Qwen4 calibrated FP8 KV scales (bundled defaults for matching checkpoints)" "$(ui_policy_qwen4_kvscale_value)" 1 0) || continue
+        QWEN4_SM75_DEFAULT_KV_SCALES=$answer
         save_manager_state
         ;;
       Return) return 0 ;;
@@ -8403,12 +8427,13 @@ apply_runtime_policy() {
   GRAPH_POLICY=${GRAPH_POLICY:-auto}
   QWEN4_SM75_TUNING=${QWEN4_SM75_TUNING:-auto}
   QWEN4_HC_SP=${QWEN4_HC_SP:-auto}
+  QWEN4_SM75_DEFAULT_KV_SCALES=${QWEN4_SM75_DEFAULT_KV_SCALES:-1}
   LIVE_METRICS=${LIVE_METRICS:-1}
   if [[ "${EFFECTIVE_ARCH_MODE:-sm75_native}" == "mainline_compat" ]]; then
     QWEN4_SM75_TUNING=0
     QWEN4_HC_SP=0
   fi
-  export SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP LIVE_METRICS
+  export SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP QWEN4_SM75_DEFAULT_KV_SCALES LIVE_METRICS
 
   validate_runtime_policy_fields || return 1
 
@@ -8878,6 +8903,13 @@ validate_runtime_policy_fields() {
     auto|0|1) ;;
     *)
       echo "ERROR: QWEN4_HC_SP must be auto, 0, or 1 (got ${QWEN4_HC_SP:-})." >&2
+      errors=1
+      ;;
+  esac
+  case "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}" in
+    0|1) ;;
+    *)
+      echo "ERROR: QWEN4_SM75_DEFAULT_KV_SCALES must be 0 or 1 (got ${QWEN4_SM75_DEFAULT_KV_SCALES:-})." >&2
       errors=1
       ;;
   esac
@@ -11453,6 +11485,7 @@ Launch summary:
   Graph policy:         ${GRAPH_POLICY:-auto} (source: ${GRAPH_POLICY_SOURCE:-default}) -> $(resolved_graph_mode 2>/dev/null || printf 'invalid')
   Qwen4 SM75 tuning:    ${QWEN4_SM75_TUNING:-auto} (resolved: ${QWEN4_SM75_TUNING_RESOLVED:-0})
   Qwen4 HC-SP:          ${QWEN4_HC_SP:-auto}
+  Qwen4 calibrated FP8 KV scales: ${QWEN4_SM75_DEFAULT_KV_SCALES:-1}
   Live metrics:         ${LIVE_METRICS:-1} (DISABLE_LOG_STATS=${DISABLE_LOG_STATS:-0})
   Legacy mode preset:   ${LEGACY_MODE_VALUE:-none}${LEGACY_MODE_SOURCE:+ (source: $LEGACY_MODE_SOURCE)}
   Effective launch env: ENFORCE_EAGER=${ENFORCE_EAGER:-<unset>} KV_CACHE_DTYPE=${KV_CACHE_DTYPE:-<unset>} SPECULATIVE_METHOD=${SPECULATIVE_METHOD:-<unset>} SPECULATIVE_TOKENS=${SPECULATIVE_TOKENS:-<unset>}

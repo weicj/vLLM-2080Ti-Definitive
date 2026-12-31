@@ -1312,10 +1312,10 @@ ENV
   docker_server_options
   opts=$(printf '%s
 ' "${DOCKER_RUNTIME_OPTIONS[@]}")
-  if grep -Fq 'VLLM_SM75_KV_SCALE_FILE=' <<<"$opts"; then
-    echo "Qwen4 FP8-weight route must not use the RadixArk calibrated scales" >&2
+  grep -Fxq 'VLLM_SM75_KV_SCALE_FILE=/opt/qwen4-kv-scales/qwen4-35b-a3b-fp8.json' <<<"$opts" || {
+    echo "Qwen4 FP8-weight route did not inject the matching calibrated scales" >&2
     exit 1
-  fi
+  }
 
   MODEL_DIR=$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk
   apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/experimental/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-1x800K-text-image-dcp1.env"
@@ -1343,6 +1343,15 @@ ENV
     echo "Qwen4 NVFP4 DCP2 did not inject the bundled calibrated scales" >&2
     exit 1
   }
+  QWEN4_SM75_DEFAULT_KV_SCALES=0
+  docker_server_options
+  opts=$(printf '%s
+' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  if grep -Fq 'VLLM_SM75_KV_SCALE_FILE=' <<<"$opts"; then
+    echo "QWEN4_SM75_DEFAULT_KV_SCALES=0 did not disable bundled calibrated scales" >&2
+    exit 1
+  fi
+  QWEN4_SM75_DEFAULT_KV_SCALES=1
 
   MODEL_DIR=$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk
   apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"

@@ -361,7 +361,7 @@ NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时重�
 目录结构和路线字段见 [Profile 指南](profiles/README.zh-CN.md)。多权重 Qwen 和
 Muse 模型使用 `profiles/<模型>/<权重>/<硬件>/<拓扑>/`。
 
-运行策略使用显式轴：`SAFETY_DIAGNOSTICS`（默认关闭）、`GRAPH_POLICY`（默认 `auto`）、`LIVE_METRICS`（默认开启），以及 Qwen4 专用的 `QWEN4_SM75_TUNING`、`QWEN4_HC_SP`（HC-SP 仅在 PP1 Qwen4 路线验证；TP2×PP2/PP>1 上强制 `QWEN4_HC_SP=1` 会快速失败，因为运行时拒绝 PP!=1 的 `--enable-hc-sp`）。旧 `MODE`（`normal`、`fast`、`aggressive`、`safe`）是已弃用的兼容预设，显式字段优先；`--mode` 仍作为兼容预设可用。`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。Profile 只选择路线参数；GPU、端口、模型路径、chat template 和 reasoning 默认值由 launcher 管理。
+运行策略使用显式轴：`SAFETY_DIAGNOSTICS`（默认关闭）、`GRAPH_POLICY`（默认 `auto`）、`LIVE_METRICS`（默认开启），以及 Qwen4 专用的 `QWEN4_SM75_TUNING`、`QWEN4_HC_SP`（HC-SP 仅在 PP1 Qwen4 路线验证；TP2×PP2/PP>1 上强制 `QWEN4_HC_SP=1` 会快速失败，因为运行时拒绝 PP!=1 的 `--enable-hc-sp`）、`QWEN4_SM75_DEFAULT_KV_SCALES`（默认开启：按所选 Qwen4 checkpoint 自动注入镜像内置的校准 FP8 KV scale 文件；设为 `0` 或 `--set QWEN4_SM75_DEFAULT_KV_SCALES=0` 可关闭）。旧 `MODE`（`normal`、`fast`、`aggressive`、`safe`）是已弃用的兼容预设，显式字段优先；`--mode` 仍作为兼容预设可用。`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。Profile 只选择路线参数；GPU、端口、模型路径、chat template 和 reasoning 默认值由 launcher 管理。
 
 ## ❓ Q&A
 

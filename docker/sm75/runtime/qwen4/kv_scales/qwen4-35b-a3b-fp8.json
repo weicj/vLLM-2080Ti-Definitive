@@ -1,0 +1,97 @@
+{
+  "calibration_manifest_sha256": "d1be37d4a11254b7e720752c276993e3b14db64838b0601629d3a50bc6659396",
+  "checkpoint_kv_cache_quant_algo": null,
+  "expected_layers": 10,
+  "fp8_max": 448.0,
+  "headroom": 1.02,
+  "kv_cache_dtype": "fp8",
+  "layers": {
+    "language_model.model.layers.11.self_attn.attn": {
+      "k_amax": 8.1875,
+      "k_scale": 0.018641183035714288,
+      "tokens_seen": 91352,
+      "tp_world_size": 4,
+      "v_amax": 87.6875,
+      "v_scale": 0.19964564732142856
+    },
+    "language_model.model.layers.15.self_attn.attn": {
+      "k_amax": 10.5078125,
+      "k_scale": 0.023924037388392858,
+      "tokens_seen": 91351,
+      "tp_world_size": 4,
+      "v_amax": 39.15625,
+      "v_scale": 0.08915039062499999
+    },
+    "language_model.model.layers.19.self_attn.attn": {
+      "k_amax": 17.609375,
+      "k_scale": 0.0400927734375,
+      "tokens_seen": 91351,
+      "tp_world_size": 4,
+      "v_amax": 35.40625,
+      "v_scale": 0.08061244419642857
+    },
+    "language_model.model.layers.23.self_attn.attn": {
+      "k_amax": 10.28125,
+      "k_scale": 0.023408203125,
+      "tokens_seen": 91351,
+      "tp_world_size": 4,
+      "v_amax": 61.34375,
+      "v_scale": 0.13966657366071428
+    },
+    "language_model.model.layers.27.self_attn.attn": {
+      "k_amax": 12.828125,
+      "k_scale": 0.02920689174107143,
+      "tokens_seen": 91351,
+      "tp_world_size": 4,
+      "v_amax": 51.1875,
+      "v_scale": 0.11654296875
+    },
+    "language_model.model.layers.3.self_attn.attn": {
+      "k_amax": 7.89453125,
+      "k_scale": 0.017974155970982144,
+      "tokens_seen": 91352,
+      "tp_world_size": 4,
+      "v_amax": 6.17578125,
+      "v_scale": 0.014060930524553572
+    },
+    "language_model.model.layers.31.self_attn.attn": {
+      "k_amax": 11.5859375,
+      "k_scale": 0.026378696986607143,
+      "tokens_seen": 91351,
+      "tp_world_size": 4,
+      "v_amax": 31.5625,
+      "v_scale": 0.07186104910714286
+    },
+    "language_model.model.layers.35.self_attn.attn": {
+      "k_amax": 10.6640625,
+      "k_scale": 0.02427978515625,
+      "tokens_seen": 91351,
+      "tp_world_size": 4,
+      "v_amax": 24.65625,
+      "v_scale": 0.05613699776785714
+    },
+    "language_model.model.layers.39.self_attn.attn": {
+      "k_amax": 12.0234375,
+      "k_scale": 0.027374790736607143,
+      "tokens_seen": 91351,
+      "tp_world_size": 4,
+      "v_amax": 15.0234375,
+      "v_scale": 0.034205147879464284
+    },
+    "language_model.model.layers.7.self_attn.attn": {
+      "k_amax": 7.546875,
+      "k_scale": 0.017182617187500002,
+      "tokens_seen": 91352,
+      "tp_world_size": 4,
+      "v_amax": 8.015625,
+      "v_scale": 0.01824986049107143
+    }
+  },
+  "model": "/mnt/fxllm/safetensor/qwen/Qwen4-35B-A3B-FP8",
+  "quant_algo": "FP8",
+  "quantization": "fp8",
+  "raw_amax_sha256": "0d07f49455e9db7826c6301210d9bad9b6dc9e38064179bd47ac0ecfadb6c123",
+  "scale_semantics": "dequant_scale=amax*headroom/448; cache stores x/scale",
+  "schema": "qwen4_fp8_kv_scales_v1",
+  "tp_world_size": 4
+}
