@@ -48,7 +48,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
 | 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | Pending test | Pending test | Pending test |
 
-#### NVFP4
+#### NVFP4 (W4A16)
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -80,7 +80,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 4 × T10 | TP4 | Humming (default) | FP8 | **1 × 262K** | 1 | 1,569 / 167 | 1,502 / 173 | — |
 | 4 × T10 | TP4 | SM75 W8A8 per-warp | FP8 | **1 × 262K** | 1 | 1,668 / 162 | 1,593 / 166 | — |
 
-#### Quality
+#### Quality (INT4 W4A8)
 
 | Hardware | Topology | Target KV | Draft KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -102,6 +102,8 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 
 <details>
 <summary>Preset configurations</summary>
+
+#### MXFP8 / MXFP4 (W8A16 / W4A16)
 
 | KV precision | KV placement | Decoding | Context | Conc. | 4K/128 | 32K/512 | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -130,13 +132,13 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 <details>
 <summary>Preset configurations</summary>
 
-#### INT4
+#### INT4 (W4A16)
 
 | Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 x T10 16G | TP2 | FP8 | DFlash2 (n=7) | **1 x 420K** | 1 | 5,154 / 363 | 4,369 / 353 | — |
 
-#### NVFP4
+#### NVFP4 (W4A16)
 
 | Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -156,7 +158,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3 (FP8 draft) | **4 x 800K** | 4 | 4,781 / 143 | 7,119 / 140 | 439 |
 | 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3 (FP8 draft) | **8 x 400K** | 8 | 4,759 / 145 | 7,119 / 142 | 247 |
 
-#### FP8
+#### FP8 (W8A16)
 
 | Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -174,7 +176,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) incremental | **1 x 1M** | 1 | 5,898 / 290 | 7,087 / 281 | — |
 | 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) incremental | **2 x 560K** | 2 | 5,881 / 292 | 7,098 / 283 | 482 |
 
-#### Quality
+#### Quality (NVFP4 W4A16)
 
 | Hardware | Topology | Target KV | Speculative | Context | Conc. | 4K/128 Throughput | 32K/512 Throughput | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -195,7 +197,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 <details>
 <summary>Preset configurations</summary>
 
-#### NVFP4
+#### NVFP4 (W4A16)
 
 | Hardware | Topology | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -203,7 +205,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 4 x T10 16G | TP4 | **4 x 220K**\* | 1 | 1517 / 304 | 1424 / 275 |
 | 4 x T10 16G | TP4 | **4 x 220K**\* | 4 | 1585 / 797 | 1540 / 711 |
 
-#### FP8
+#### FP8 (W8A16)
 
 | Hardware | Topology | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -229,7 +231,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 <details>
 <summary>Preset configurations</summary>
 
-#### NVFP4
+#### NVFP4 (W4A16)
 
 | Hardware | Topology | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -250,6 +252,8 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 
 <details>
 <summary>Preset configurations</summary>
+
+#### NVFP4 (W4A16)
 
 | Hardware | Topology | Context | Benchmark concurrency | 4K/128 Throughput | 32K/512 Throughput |
 | --- | --- | ---: | ---: | ---: | ---: |
