@@ -300,13 +300,15 @@ Clone the latest release tag. The default `0.3.x` branch is the rolling
 development branch; official releases are checkpointed as tags.
 
 ```bash
-git clone --branch v0.3.9 https://github.com/weicj/vLLM-2080Ti-Definitive.git
+git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
+git checkout "$(git tag --list 'v0.3.*' --sort=-v:refname | head -n 1)"
 ```
 
-For development, omit `--branch v0.3.9`. Development checkouts may carry a
-`-dev` version without a matching GHCR image; build those locally with
-`./build.sh`.
+This checks out the newest `0.3.x` release tag in detached HEAD; it does not
+create a branch. For development, skip the `git checkout` step and stay on
+`0.3.x`. Development checkouts may carry a `-dev` version without a matching
+GHCR image; build those locally with `./build.sh`.
 
 ### Build
 
@@ -559,8 +561,6 @@ reserve enough SSD space for model weights and compile caches.
 - [vLLM-2080Ti-Rust](https://github.com/cebeh0/vLLM-2080Ti-Rust) — Rust adaptation.
 - [VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet) — 2 × T10
   Muse decode performance optimizations.
-- [vLLM-2080Ti-Definitive-FlashNext](https://github.com/shrisha108/vLLM-2080Ti-Definitive-FlashNext) — Qwen FlashNext adaptation.
-- [vllm-inkling-sm75](https://github.com/lvb-s/vllm-inkling-sm75) — Inkling-2-Mini adaptation.
 
 ## 🙏 Credits And Upstream Projects
 

@@ -9,7 +9,7 @@ This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately fro
 Release image `vllm-2080ti:0.3.9-vllm0.34.0`, integrating PRs #349, #350, #351,
 #352, #353, #354, #356, #357, #358, #359, #360, #361, #362, #363, #364, #366,
 #367, #368, #369, #370, #371, #373, #374, #375, #376, #377, #378, #379, #380,
-#381, #382, #383, #386, #387, #388, #389, #390 and #392.
+#381, #382, #383, #386, #387, #388, #389, #390, #392 and #394.
 Optional NemoChonk image `vllm-2080ti:0.3.9-nemo-vllm0.36.0rc1.dev217`.
 
 ### Muse-Glimmer 1.5 30B
