@@ -27,20 +27,6 @@
   需要 BAR1 P2P 内核模块与 `NCCL_P2P_LEVEL=SYS`）。
 - 路线选择见 [Profile 指南](profiles/README.zh-CN.md)。
 
-| 指标 | 2 x 2080Ti 22G | 2 x T10 16G | 4 x T10 16G |
-| --- | ---: | ---: | ---: |
-| 张量并行 | TP2 | TP2 | TP4 |
-| CUDA 核心总数 | 8,704 | 7,168 | 14,336 |
-| Tensor Core 总数 | 1,088 | 896 | 1,792 |
-| 理论稠密 FP16 Tensor 算力 | 227.7 TFLOPS | 182.4 TFLOPS | 364.7 TFLOPS |
-| 总显存 | 44 GiB | 32 GiB | 64 GiB |
-| 总显存带宽（理论） | 1,232 GB/s | 806.5 GB/s | 1,613.1 GB/s |
-| Ring All-Reduce 理论累计带宽 | 100 GB/s（NVLink NV2） | 31.5 GB/s（PCIe 3.0 x16 P2P） | 63.0 GB/s（PCIe 3.0 x16 P2P） |
-| Qwen3.8-27B 每解码 token 的总归约流量 | 2.50 MiB | 2.50 MiB | 7.50 MiB |
-| 每 token 的链路传输时间下限 | 26.2 µs | 83.2 µs | 124.8 µs |
-| 每 token 的 FP16 归约加法时间下限 | 23 ns | 29 ns | 43 ns |
-| 推荐配置 | [Profile 指南](profiles/README.zh-CN.md) | [Profile 指南](profiles/README.zh-CN.md) | [Profile 指南](profiles/README.zh-CN.md) |
-
 ## 🧠 支持模型
 
 详细测试模型卡与测试方法见 [Profile 指南](profiles/README.zh-CN.md)。

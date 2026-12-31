@@ -29,20 +29,6 @@ and 8.
   `NCCL_P2P_LEVEL=SYS`).
 - Pick a tested route in the [Profile guide](profiles/README.md).
 
-| Metric | 2 x 2080Ti 22G | 2 x T10 16G | 4 x T10 16G |
-| --- | ---: | ---: | ---: |
-| Tensor parallelism | TP2 | TP2 | TP4 |
-| Total CUDA cores | 8,704 | 7,168 | 14,336 |
-| Total Tensor Cores | 1,088 | 896 | 1,792 |
-| Theoretical dense FP16 Tensor throughput | 227.7 TFLOPS | 182.4 TFLOPS | 364.7 TFLOPS |
-| Total VRAM | 44 GiB | 32 GiB | 64 GiB |
-| Theoretical total VRAM bandwidth | 1,232 GB/s | 806.5 GB/s | 1,613.1 GB/s |
-| Theoretical aggregate Ring All-Reduce bandwidth | 100 GB/s (NVLink NV2) | 31.5 GB/s (PCIe 3.0 x16 P2P) | 63.0 GB/s (PCIe 3.0 x16 P2P) |
-| Qwen3.8-27B total All-Reduce traffic per decoded token | 2.50 MiB | 2.50 MiB | 7.50 MiB |
-| Link transfer time lower bound per token | 26.2 µs | 83.2 µs | 124.8 µs |
-| FP16 reduction arithmetic lower bound per token | 23 ns | 29 ns | 43 ns |
-| Recommended configurations | [Profile guide](profiles/README.md) | [Profile guide](profiles/README.md) | [Profile guide](profiles/README.md) |
-
 ## 🧠 Supported Models
 
 Detailed model cards and test methods are in the [Profile guide](profiles/README.md).
