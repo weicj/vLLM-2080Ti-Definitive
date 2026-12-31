@@ -77,10 +77,11 @@ CONSOLE_ARGS=()
 #                            fails fast on PP>1 because the runtime rejects
 #                            --enable-hc-sp when PP!=1; 0 disables).
 #   QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled per-layer
-#                            calibrated FP8 KV scale file matching the Qwen4
-#                            checkpoint selected in MODEL_DIR; 0 disables the
-#                            default injection and serves uncalibrated FP8 KV
-#                            unless an explicit scale file is supplied).
+#                            calibrated FP8 KV scale file matching the Qwen4-
+#                            family checkpoint selected in MODEL_DIR; 0
+#                            disables the default injection and serves
+#                            uncalibrated FP8 KV unless an explicit scale file
+#                            is supplied).
 #   LIVE_METRICS=0|1         (default 1: engine stats enabled, exposes
 #                            Prometheus /metrics; 0 passes --disable-log-stats).
 # Legacy MODE (safe|normal|fast|aggressive, plus stable/speed aliases) is a
@@ -5681,9 +5682,9 @@ Notes:
         validated PP1 route and fails fast on PP>1 because the runtime rejects
         --enable-hc-sp when PP!=1; 0 disables).
       QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled
-        calibrated FP8 KV scale file matching the selected Qwen4 checkpoint;
-        0 disables the bundled default and serves uncalibrated FP8 KV unless
-        VLLM_SM75_KV_SCALE_FILE is set explicitly).
+        calibrated FP8 KV scale file matching the selected Qwen4-family
+        checkpoint; 0 disables the bundled default and serves uncalibrated
+        FP8 KV unless VLLM_SM75_KV_SCALE_FILE is set explicitly).
   - Legacy MODE presets (deprecated, warned about; explicit fields win):
       safe -> SAFETY_DIAGNOSTICS=1; normal -> GRAPH_POLICY=default,
       QWEN4_SM75_TUNING=0, QWEN4_HC_SP=0; fast -> GRAPH_POLICY=auto,
@@ -9068,7 +9069,7 @@ _validate_mode_kv_policy_probe() {
       echo "ERROR: VLLM_SM75_KV_SCALE_FILE='$kv_scale_file' does not exist or is not a regular file." >&2
       errors=1
     fi
-    if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$kv" != fp8 && "$kv" != fp8_e4m3 ]]; then
+    if [[ ( "${MODEL_FAMILY:-}" == qwen4_moe || "${MODEL_FAMILY:-}" == qwen4 ) && "$kv" != fp8 && "$kv" != fp8_e4m3 ]]; then
       echo "ERROR: VLLM_SM75_KV_SCALE_FILE requires FP8 KV_CACHE_DTYPE (fp8/fp8_e4m3); got '${kv:-unset}'." >&2
       errors=1
     fi
@@ -9084,7 +9085,7 @@ _validate_mode_kv_policy_probe() {
       echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT='$kv_calibrate_out' exists and is not a regular file." >&2
       errors=1
     fi
-    if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$kv" != fp8 && "$kv" != fp8_e4m3 ]]; then
+    if [[ ( "${MODEL_FAMILY:-}" == qwen4_moe || "${MODEL_FAMILY:-}" == qwen4 ) && "$kv" != fp8 && "$kv" != fp8_e4m3 ]]; then
       echo "ERROR: VLLM_SM75_KV_CALIBRATE_OUT requires FP8 KV_CACHE_DTYPE (fp8/fp8_e4m3); got '${kv:-unset}'." >&2
       errors=1
     fi

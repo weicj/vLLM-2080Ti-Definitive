@@ -222,4 +222,46 @@ check_no_default_scale "unknown checkpoint" MODEL_DIR="$OTHER_DIR"
 check_no_default_scale "explicit scale file" "VLLM_SM75_KV_SCALE_FILE=$SCALE_FILE"
 check_no_default_scale "calibration mode" "VLLM_SM75_KV_CALIBRATE_OUT=$TEST_ROOT/calib/raw.json"
 
+# Qwen3.8-Flash-Next (MODEL_FAMILY=qwen4) shares the same bundled manifest
+# selection path.  GGUF uses the shared base config hash, so it must only be
+# matched by an explicit calibrated entry, never by the NVFP4 sibling entry.
+QFLASH_DIR="$TEST_ROOT/Qwen3.8-Flash-Next-NVFP4-NVIDIA"
+QGGUF_DIR="$TEST_ROOT/Qwen3.8-Flash-Next-Hybrid"
+mkdir -p "$QFLASH_DIR" "$QGGUF_DIR"
+printf '%s\n' '{"model_type":"qwen4_exp","quantization_config":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}' > "$QFLASH_DIR/config.json"
+printf '%s\n' '{"model_type":"qwen4_exp","quantization_config":{"quant_method":"fp8"}}' > "$QGGUF_DIR/config.json"
+QFLASH_SHA=$(sha256sum "$QFLASH_DIR/config.json" | awk '{print $1}')
+cat > "$TEST_ROOT/qwenflash-manifest.json" <<JSON
+{"schema":"qwen4_kv_scale_manifest_v1","models":[
+  {"file":"qwen38-flash-next-nvfp4-nvidia.json","config_sha256":"$QFLASH_SHA",
+   "model_basename":"Qwen3.8-Flash-Next-NVFP4-NVIDIA","quant_method":"modelopt",
+   "quant_algo":"MIXED_PRECISION","formats":[],"expected_layers":12}
+]}
+JSON
+default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
+  FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
+  MODEL_FAMILY=qwen4 MODEL_VARIANT=flash-next-nvfp4 QUANTIZATION=modelopt_mixed \
+  MODEL_DIR="$QFLASH_DIR" KV_CACHE_DTYPE=fp8 \
+  DOCKER_RUNTIME_QWEN4_KV_SCALE_MANIFEST="$TEST_ROOT/qwenflash-manifest.json" \
+  bash -c 'set -euo pipefail; source "$1"; qwen4_sm75_default_kv_scale_file' \
+  _ "$ROOT/tools/docker_runtime.sh")
+[[ "$default_scale" == "/opt/qwen4-kv-scales/qwen38-flash-next-nvfp4-nvidia.json" ]] \
+  || fail "Qwen3.8-Flash-Next NVFP4 default scale path wrong: $default_scale"
+for env_args in \
+    "KV_CACHE_DTYPE=auto" \
+    "QWEN4_SM75_DEFAULT_KV_SCALES=0" \
+    "MODEL_DIR=$QGGUF_DIR" \
+    "VLLM_SM75_KV_SCALE_FILE=$SCALE_FILE" \
+    "VLLM_SM75_KV_CALIBRATE_OUT=$TEST_ROOT/calib/raw.json"; do
+  out=$(env -i PATH="$PATH" HOME="$HOME" \
+    FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
+    MODEL_FAMILY=qwen4 MODEL_VARIANT=flash-next-nvfp4 QUANTIZATION=modelopt_mixed \
+    MODEL_DIR="$QFLASH_DIR" KV_CACHE_DTYPE=fp8 \
+    DOCKER_RUNTIME_QWEN4_KV_SCALE_MANIFEST="$TEST_ROOT/qwenflash-manifest.json" \
+    "$env_args" \
+    bash -c 'source "$1" >/dev/null 2>&1; qwen4_sm75_default_kv_scale_file 2>/dev/null || true' \
+    _ "$ROOT/tools/docker_runtime.sh")
+  [[ -z "$out" ]] || fail "Qwen3.8-Flash-Next $env_args unexpectedly got default scale: $out"
+done
+
 echo "launcher_qwen4_kv_calibration_ok"

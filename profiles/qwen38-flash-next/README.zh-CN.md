@@ -93,3 +93,10 @@ export VLLM_SM75_QSA_ATTN_CUDA=1
 
 - 当前 Launcher 默认值与架构限制：对于 `qwen4`（`Qwen4ExpForConditionalGeneration` / `qwen4_exp`）家族，Launcher 现在即使从未为该家族设置 `QWEN4_SM75_TUNING`，也默认注入 `VLLM_SM75_QSA_ATTN_CUDA=1` 和 `VLLM_SM75_QSA_INDEXER_CUBLAS=1`；对任一 flag 显式设为 `=0`（`--set` 或导出环境变量）可回退 Triton。Qwen3.8-Flash-Next 实际生效的是 QSA attention WMMA 内核；indexer cuBLAS flag 目前是 no-op，因为运行时 `tune_sm75` gate 只接受 `Qwen4MoeForConditionalGeneration`。若要把 indexer cuBLAS 推广到 `Qwen4Exp`，需要单独的运行时/vLLM 源码改动与新实测。本次默认注入改动没有新跑 Qwen3.8-Flash-Next 运行时 A/B。
 - 启动时 GPU KV 池报告 720,000 token，CPU 和 SSD KV 回落关闭。吞吐测试使用 Launcher 重复序列 `1 2 3 4`，输出均通过逐 token 校验。吞吐单位为 tok/s。三路同时发起时，预填充计至最后一路首 token，解码统计共同解码窗口。每个并发档的 4K/128 取三轮中位数，32K/512 测一轮。
+
+### FP8 KV 校准
+
+- Qwen3.8-Flash-Next 属于 `qwen4` 模型家族，与 Qwen4 共用 SM75 校准 FP8 KV scale 路径。默认 `QWEN4_SM75_DEFAULT_KV_SCALES=1` 时，只要 checkpoint 匹配镜像内置 manifest，Launcher 就会注入对应的逐层 scale 文件。
+- 内置 NVFP4 checkpoint 条目为 `qwen38-flash-next-nvfp4-nvidia.json`，对应 `Qwen3.8-Flash-Next-NVFP4-NVIDIA`（config sha256 `deef67a61f3311faf051b23dc4192f442c7fee4f9cd2f38cbcbe4da55c763a80`），在 8xT10 / TP8 / FP8 KV 上使用仓库校准提示集标定了 12 个 QSA 层。
+- GGUF Profile 使用共享的 Qwen3.8-Flash-Next GGUF 基础配置（sha256 `c22eb0a053eed62e18f0184d3ca62d3798f208c3e00b9feee939fc3dbacdc8ca`），涵盖多种权重量化；这些精确 GGUF 权重没有在此标定，因此未内置 GGUF 条目，Launcher 会让其保持未校准 `scale=1.0` 并在启动时给出一条警告。请显式校准对应的 GGUF 权重：以 eager（`GRAPH_POLICY=eager`）与 `KV_CACHE_DTYPE=fp8`、`VLLM_SM75_KV_CALIBRATE_OUT=<绝对主机路径>.json` 运行，然后用 `python3 tools/build_qwen4_kv_scales.py --raw <raw.json> --out <scales.json> --expected-layers 12 --expected-tp-world <校准 TP world>` 转换，再以 `VLLM_SM75_KV_SCALE_FILE=<绝对主机路径>.json` 启动。不要把 NVFP4 的 scale 复用于 GGUF 权重。
+- 显式 `VLLM_SM75_KV_SCALE_FILE` 会覆盖内置默认值；`QWEN4_SM75_DEFAULT_KV_SCALES=0` 可关闭默认注入。scale 注入仅适用于 FP8 KV（`fp8`/`fp8_e4m3`），FP16 KV 不会注入；校准与 scale 注入互斥。校准后的 FP8 KV 与 FP16 仍有残余差异，FP16 KV 仍是质量优先路线。

@@ -433,18 +433,27 @@ def test_bundled_default_scale_files_are_valid_and_installed(mod) -> None:
     manifest = json.loads(SCALE_MANIFEST.read_text(encoding="utf-8"))
     assert manifest["schema"] == "qwen4_kv_scale_manifest_v1"
     models = manifest["models"]
-    assert len(models) == 3
-    assert {entry["file"] for entry in models} == {
+    assert len(models) == 4
+    expected_files = {
         "qwen4-35b-a3b-nvfp4-radixark.json",
         "qwen4-35b-a3b-fp8.json",
         "qwen4-35b-a3b-w4a16-autoround.json",
+        "qwen38-flash-next-nvfp4-nvidia.json",
     }
+    assert {entry["file"] for entry in models} == expected_files
+    qwenflash = next(e for e in models if e["file"] == "qwen38-flash-next-nvfp4-nvidia.json")
+    assert qwenflash["config_sha256"] == "deef67a61f3311faf051b23dc4192f442c7fee4f9cd2f38cbcbe4da55c763a80"
+    # GGUF Qwen3.8-Flash-Next checkpoints share one base config; they must not
+    # be auto-matched by a shared-hash manifest entry.
+    assert all(e["config_sha256"] != "c22eb0a053eed62e18f0184d3ca62d3798f208c3e00b9feee939fc3dbacdc8ca" for e in models)
     for entry in models:
         assert entry.get("config_sha256")
+        expected_layers = entry.get("expected_layers")
+        assert expected_layers in (10, 12), entry["file"]
         path = SCALE_DIR / entry["file"]
         assert path.is_file(), entry["file"]
-        tables = mod.load_scale_file(str(path), expect_layers=10)
-        assert len(tables) == 10
+        tables = mod.load_scale_file(str(path), expect_layers=expected_layers)
+        assert len(tables) == expected_layers
         assert all(k > 0 and v > 0 for k, v in tables.values())
     dockerfile = (ROOT / "docker" / "sm75" / "Dockerfile").read_text()
     assert "/opt/qwen4-kv-scales" in dockerfile

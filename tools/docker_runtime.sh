@@ -118,14 +118,17 @@ docker_runtime_configure_qwen4_kv_calibration() {
   return 0
 }
 
-# Qwen4 FP8 KV routes default to the bundled per-layer calibrated dequant
-# scales for the selected checkpoint.  Scales depend on the checkpoint weights
-# (not on the serving route/topology/looped mode), so selection is by model
-# config identity in the bundled manifest; an explicit scale file or
-# calibration run still wins, and QWEN4_SM75_DEFAULT_KV_SCALES=0 opts out in
-# the launcher.
+# Qwen4-family (Qwen4 and Qwen3.8-Flash-Next) FP8 KV routes default to the
+# bundled per-layer calibrated dequant scales for the selected checkpoint.
+# Scales depend on the checkpoint weights (not on the serving
+# route/topology/looped mode), so selection is by model config identity in the
+# bundled manifest; an explicit scale file or calibration run still wins, and
+# QWEN4_SM75_DEFAULT_KV_SCALES=0 opts out in the launcher.
 qwen4_sm75_default_kv_scale_file() {
-  [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] || return 1
+  case "${MODEL_FAMILY:-}" in
+    qwen4_moe|qwen4) ;;
+    *) return 1 ;;
+  esac
   case "${KV_CACHE_DTYPE:-}" in
     fp8|fp8_e4m3) ;;
     *) return 1 ;;
