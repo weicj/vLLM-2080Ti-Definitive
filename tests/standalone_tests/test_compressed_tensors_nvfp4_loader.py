@@ -74,6 +74,7 @@ def _make_layer(rank: int, num_experts: int = 4, hidden: int = 32, inter: int = 
     )
     layer.moe_config = types.SimpleNamespace(
         num_experts=num_experts,
+        num_logical_experts=num_experts,
         tp_size=tp_size,
         tp_rank=rank,
         is_act_and_mul=True,
