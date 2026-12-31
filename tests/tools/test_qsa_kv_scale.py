@@ -461,19 +461,31 @@ def test_bundled_default_scale_files_are_valid_and_installed(mod) -> None:
     manifest = json.loads(SCALE_MANIFEST.read_text(encoding="utf-8"))
     assert manifest["schema"] == "qwen4_kv_scale_manifest_v1"
     models = manifest["models"]
-    assert len(models) == 4
+    assert len(models) == 5
     expected_files = {
         "qwen4-35b-a3b-nvfp4-radixark.json",
         "qwen4-35b-a3b-fp8.json",
         "qwen4-35b-a3b-w4a16-autoround.json",
         "qwen38-flash-next-nvfp4-nvidia.json",
+        "qwen38-flash-next-gguf.json",
     }
     assert {entry["file"] for entry in models} == expected_files
     qwenflash = next(e for e in models if e["file"] == "qwen38-flash-next-nvfp4-nvidia.json")
     assert qwenflash["config_sha256"] == "deef67a61f3311faf051b23dc4192f442c7fee4f9cd2f38cbcbe4da55c763a80"
-    # GGUF Qwen3.8-Flash-Next checkpoints share one base config; they must not
-    # be auto-matched by a shared-hash manifest entry.
-    assert all(e["config_sha256"] != "c22eb0a053eed62e18f0184d3ca62d3798f208c3e00b9feee939fc3dbacdc8ca" for e in models)
+    # Qwen3.8-Flash-Next GGUF profiles share one base config and default to the
+    # base-model NVFP4 proxy asset (explicit GGUF calibration can override it).
+    qgguf = next(e for e in models if e["file"] == "qwen38-flash-next-gguf.json")
+    assert qgguf["config_sha256"] == "c22eb0a053eed62e18f0184d3ca62d3798f208c3e00b9feee939fc3dbacdc8ca"
+    qflash_tables = mod.load_scale_file(
+        str(SCALE_DIR / qwenflash["file"]), qwenflash["expected_layers"]
+    )
+    qgguf_tables = mod.load_scale_file(
+        str(SCALE_DIR / qgguf["file"]), qgguf["expected_layers"]
+    )
+    assert qgguf_tables == qflash_tables
+    qgguf_json = json.loads((SCALE_DIR / "qwen38-flash-next-gguf.json").read_text())
+    assert qgguf_json["calibration_inherited"] is True
+    assert qgguf_json["calibration_source_model"] == "Qwen3.8-Flash-Next-NVFP4-NVIDIA"
     for entry in models:
         assert entry.get("config_sha256")
         expected_layers = entry.get("expected_layers")

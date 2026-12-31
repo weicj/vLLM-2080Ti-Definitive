@@ -307,13 +307,13 @@ for env_args in \
 done
 
 # Exercise the real bundled manifest (not a fixture): the Qwen3.8-Flash-Next
-# entry must select by its actual model_basename/quantization metadata, while a
-# GGUF sibling with the shared base config hash must not match.
+# NVFP4 and GGUF entries select by their actual model_basename/quantization
+# metadata.
 QFLASH_REAL_DIR="$TEST_ROOT/Qwen3.8-Flash-Next-NVFP4-NVIDIA"
 QGGUF_REAL_DIR="$TEST_ROOT/Qwen3.8-Flash-Next-Hybrid"
 mkdir -p "$QFLASH_REAL_DIR" "$QGGUF_REAL_DIR"
 printf '%s\n' '{"model_type":"qwen4_exp","quantization_config":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}' > "$QFLASH_REAL_DIR/config.json"
-printf '%s\n' '{"model_type":"qwen4_exp","quantization_config":{"quant_method":"fp8"}}' > "$QGGUF_REAL_DIR/config.json"
+printf '%s\n' '{"model_type":"qwen4_exp","quantization_config":{"quant_method":"gguf"}}' > "$QGGUF_REAL_DIR/config.json"
 default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
   FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
   MODEL_FAMILY=qwen4 MODEL_VARIANT=flash-next-nvfp4 QUANTIZATION=modelopt_mixed \
@@ -322,12 +322,13 @@ default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
   _ "$ROOT/tools/docker_runtime.sh")
 [[ "$default_scale" == "/opt/qwen4-kv-scales/qwen38-flash-next-nvfp4-nvidia.json" ]] \
   || fail "real manifest Qwen3.8-Flash-Next default scale path wrong: $default_scale"
-out=$(env -i PATH="$PATH" HOME="$HOME" \
+default_scale=$(env -i PATH="$PATH" HOME="$HOME" \
   FORK_RELEASE=test DOCKER_VLLM_VERSION=test \
-  MODEL_FAMILY=qwen4 MODEL_VARIANT=flash-next-nvfp4 QUANTIZATION=modelopt_mixed \
+  MODEL_FAMILY=qwen4 MODEL_VARIANT=flash-next-gguf QUANTIZATION=gguf \
   MODEL_DIR="$QGGUF_REAL_DIR" KV_CACHE_DTYPE=fp8 \
-  bash -c 'source "$1" >/dev/null 2>&1; qwen4_sm75_default_kv_scale_file 2>/dev/null || true' \
+  bash -c 'set -euo pipefail; source "$1"; qwen4_sm75_default_kv_scale_file' \
   _ "$ROOT/tools/docker_runtime.sh")
-[[ -z "$out" ]] || fail "real manifest matched GGUF Qwen3.8-Flash-Next: $out"
+[[ "$default_scale" == "/opt/qwen4-kv-scales/qwen38-flash-next-gguf.json" ]] \
+  || fail "real manifest Qwen3.8-Flash-Next GGUF default scale path wrong: $default_scale"
 
 echo "launcher_qwen4_kv_calibration_ok"

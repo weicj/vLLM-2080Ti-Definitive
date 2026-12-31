@@ -42,6 +42,16 @@
       "quant_algo": "MIXED_PRECISION",
       "formats": [],
       "expected_layers": 12
+    },
+    {
+      "file": "qwen38-flash-next-gguf.json",
+      "model": "Qwen3.8-Flash-Next (GGUF shared base config)",
+      "model_basename": "Qwen3.8-Flash-Next-Hybrid",
+      "config_sha256": "c22eb0a053eed62e18f0184d3ca62d3798f208c3e00b9feee939fc3dbacdc8ca",
+      "quant_method": "gguf",
+      "quant_algo": null,
+      "formats": [],
+      "expected_layers": 12
     }
   ]
 }
