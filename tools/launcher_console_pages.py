@@ -6000,6 +6000,9 @@ class RenderMixin:
         running = bool(snap.get("running"))
         checking = bool(snap.get("checking"))
         busy = running or checking
+        channel = data.normalize_update_channel(
+            snap.get("channel") or self.update_manager.channel
+        )
         hero_h = 10 if h >= 24 else 8
         self._card(
             cv,
@@ -6055,7 +6058,7 @@ class RenderMixin:
             git_line = f"{t('update_mode_git')}  ·  {t('update_git_branch')}: {snap.get('branch') or '-'}  ·  {t('update_git_commit')}: {snap.get('commit') or '-'}"
         else:
             git_line = f"{t('update_mode_archive')}  ·  {snap.get('root') or self.root}"
-        state_bits: list[str] = []
+        state_bits: list[str] = [f"{t('update_channel')}: {self.update_channel_label(snap)}"]
         if snap.get("dirty"):
             state_bits.append(f"{t('update_git_dirty')}: {t('update_yes')}")
         if snap.get("upstream"):
@@ -6096,6 +6099,16 @@ class RenderMixin:
             iw,
             [
                 (t("update_check"), ("update_check",), {"disabled": busy or not script_ok}),
+                (
+                    t("update_channel_stable"),
+                    ("update_channel_stable",),
+                    {"selected": channel == "stable", "disabled": busy or not script_ok},
+                ),
+                (
+                    t("update_channel_dev"),
+                    ("update_channel_dev",),
+                    {"selected": channel == "dev", "disabled": busy or not script_ok},
+                ),
                 (t("update_run"), ("update_run", 0), {"primary": True, "disabled": busy or not script_ok}),
                 (t("update_run_build"), ("update_run", 1), {"disabled": busy or not script_ok}),
             ],

@@ -1993,12 +1993,20 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
     "$NEMO_DOCKER_IMAGE" \
     "Nemo image tag derives from VERSION"
   repo_version=$(tr -d '[:space:]' < "$ROOT/VERSION")
-  grep -Fq "Current: v$repo_version" "$ROOT/README.md" || {
-    echo "README.md does not display the current version v$repo_version" >&2
+  grep -Fq "Stable: [v$repo_version]" "$ROOT/README.md" || {
+    echo "README.md does not display the stable version v$repo_version" >&2
     exit 1
   }
-  grep -Fq "当前版本：v$repo_version" "$ROOT/README.zh-CN.md" || {
-    echo "README.zh-CN.md does not display the current version v$repo_version" >&2
+  grep -Fq "Dev: [v" "$ROOT/README.md" && grep -Fq "/tree/dev)" "$ROOT/README.md" || {
+    echo "README.md does not link the development version to the dev branch" >&2
+    exit 1
+  }
+  grep -Fq "稳定版本：[v$repo_version]" "$ROOT/README.zh-CN.md" || {
+    echo "README.zh-CN.md does not display the stable version v$repo_version" >&2
+    exit 1
+  }
+  grep -Fq "开发版：[v" "$ROOT/README.zh-CN.md" && grep -Fq "/tree/dev)" "$ROOT/README.zh-CN.md" || {
+    echo "README.zh-CN.md does not link the development version to the dev branch" >&2
     exit 1
   }
 )

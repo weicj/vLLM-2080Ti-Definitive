@@ -8,11 +8,13 @@
 面向双 RTX 2080 Ti 及其他 SM75 GPU 的 vLLM 专用推理运行时，包括 Tesla T10/T40/T4、TITAN RTX 和 Quadro RTX 6000/8000。
 本硬件定向 fork 维护复现上述 Turing 推理栈所需的 SM75 补丁、launcher profile 和验证资料。
 
-稳定版本：[v0.3.9](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.9)  
-当前版本：v0.3.9  
+稳定版本：[v0.3.9](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.9)
+
+开发版：[v0.3.10-dev1](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+
 [版本记录](CHANGELOG.md)
 
-0.3.x 使用 Docker 部署。默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0（[发布元数据与 digest](PROJECT_RELEASE.env)）。
+当前版本使用 Docker 部署。默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0（[发布元数据与 digest](PROJECT_RELEASE.env)）。
 
 本项目基于上游 vLLM；再发布派生版本时保留上游许可证与 `github.com/weicj` 项目署名。
 [加入 Discord 交流群](https://discord.gg/VFqVVySdMS)。
@@ -284,7 +286,14 @@
 
 ## 🚀 构建与启动
 
-从 [GitHub Releases](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/latest) 下载最新正式版，使用其源码归档或 release tag。
+可克隆仓库，或从 [GitHub Releases](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/latest) 获取源码归档。
+
+```bash
+git clone --branch main https://github.com/weicj/vLLM-2080Ti-Definitive.git
+cd vLLM-2080Ti-Definitive
+```
+
+使用 `--branch dev` 跟踪开发版（`0.3.10-devN`）；需要固定版本时检出 release tag。
 
 ### 构建
 
@@ -339,8 +348,13 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### 更新
 
-`./update.sh` 更新源码并保留缓存、日志和 `profiles/local`；`--check [--json]`
-只检查状态。NemoChonk 更新后执行 `./build.sh --with-nemochonk`，GHCR 用户重新拉取镜像。
+`./update.sh` 更新 Git 工作树和源码归档，同时保留缓存、虚拟环境、日志和
+`profiles/local`。默认 `stable`（正式版）渠道检查并更新 GitHub 最新正式 Release；
+`--dev`（`--channel dev`）跟踪仓库开发分支（默认 `dev`，可用
+`UPDATE_DEV_REF` 覆盖），包含尚未发布正式版的提交。`--check [--json]` 只检查并输出状态；
+`--yes`、`--build`、`--no-build` 和 `--help` 支持脚本调用。控制台启动时自动检查更新，
+并可在更新面板选择正式版/开发版（或按 `S` / `D` 切换）。使用
+NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时重新拉取对应镜像。
 
 ## 🧭 Profile 与推荐路线
 

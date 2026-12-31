@@ -8,11 +8,13 @@ Language: English | [简体中文](README.zh-CN.md)
 The definitive vLLM inference runtime for dual RTX 2080 Ti and other SM75 GPUs, including Tesla T10/T40/T4, TITAN RTX, and Quadro RTX 6000/8000.
 This hardware-focused fork maintains the SM75 patches, launcher profiles, and validation evidence needed to reproduce these Turing inference stacks.
 
-Stable: [v0.3.9](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.9)  
-Current: v0.3.9  
+Stable: [v0.3.9](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.9)
+
+Dev: [v0.3.10-dev1](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+
 [CHANGELOG](CHANGELOG.md)
 
-0.3.x deployments use Docker. Default image: official vLLM 0.34.0 base, CUDA 13.0 ([release metadata and digests](PROJECT_RELEASE.env)).
+Current releases use Docker. Default image: official vLLM 0.34.0 base, CUDA 13.0 ([release metadata and digests](PROJECT_RELEASE.env)).
 
 It is based on upstream vLLM; retain the upstream license and attribution to `github.com/weicj` in derivatives.
 [Join Discord community](https://discord.gg/VFqVVySdMS).
@@ -286,7 +288,15 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 
 ## 🚀 Build And Launch
 
-Download the latest release from [GitHub Releases](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/latest) and use its source archive or release tag.
+Clone the repository or use a release archive from [GitHub Releases](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/latest).
+
+```bash
+git clone --branch main https://github.com/weicj/vLLM-2080Ti-Definitive.git
+cd vLLM-2080Ti-Definitive
+```
+
+Use `--branch dev` to track development builds (`0.3.10-devN`), or check out a
+release tag for a fixed release.
 
 ### Build
 
@@ -342,9 +352,16 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### Update
 
-`./update.sh` updates source files while keeping caches, logs and
-`profiles/local`; `--check [--json]` only reports status. For NemoChonk, run
-`./build.sh --with-nemochonk`; GHCR users pull the matching image.
+`./update.sh` updates Git checkouts and source archives while keeping caches,
+virtual environments, logs and `profiles/local`. The default `stable` channel
+checks and updates the latest official GitHub release; `--dev`
+(`--channel dev`) tracks the repository development branch (`dev`, override
+with `UPDATE_DEV_REF`) before it is released. `--check [--json]` reports status
+without updating; `--yes`, `--build`, `--no-build` and `--help` support
+scripts. The console auto-checks at startup and lets you switch between Stable
+and Dev in the Update panel (or with `S` / `D`). Rebuild with
+`./build.sh --with-nemochonk` when using NemoChonk, or pull the matching GHCR
+image when using GHCR.
 
 ## 🧭 Profiles
 

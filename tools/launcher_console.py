@@ -194,7 +194,7 @@ class ConsoleApp(RenderMixin):
             ui_state_path,
             cache_dir=Path(stored_jit).expanduser() if stored_jit else None,
         )
-        self.update_manager = data.UpdateManager(self.root)
+        self.update_manager = data.UpdateManager(self.root, channel=self.ui_state.update_channel)
         self.image_manager = data.RuntimeImageManager(self.root)
         self._image_lock = threading.Lock()
         self._image_state = "unknown"
@@ -4587,6 +4587,7 @@ class ConsoleApp(RenderMixin):
     # -- update actions -------------------------------------------------------
 
     def check_update(self, *, auto: bool = False) -> None:
+        self.ui_state.update_channel = data.normalize_update_channel(self.update_manager.channel)
         if self.update_manager.check_async():
             self._update_was_checking = True
             self._update_check_auto = auto
@@ -4604,6 +4605,42 @@ class ConsoleApp(RenderMixin):
         self.ui_state.save()
         key = "update_auto_enabled" if self.ui_state.update_auto_check else "update_auto_disabled"
         self.toast(self.tr(key), "ok")
+
+    def update_channel_label(self, snapshot: dict[str, Any] | None = None) -> str:
+        snap = snapshot or self.update_manager.snapshot()
+        channel = data.normalize_update_channel(
+            snap.get("channel") or self.update_manager.channel
+        )
+        if channel == "dev":
+            ref = str(snap.get("dev_ref") or data.UPDATE_DEV_REF_DEFAULT)
+            return self.tr("update_channel_dev_with_ref", ref=ref)
+        return self.tr("update_channel_stable")
+
+    def set_update_channel(self, channel: str, *, check: bool = True) -> bool:
+        normalized = data.normalize_update_channel(channel)
+        if self.update_manager.checking or self.update_manager.running:
+            self.toast(self.tr("update_channel_busy"), "info")
+            return False
+        previous = data.normalize_update_channel(self.update_manager.channel)
+        if normalized != previous:
+            if not self.update_manager.set_channel(normalized):
+                self.toast(self.tr("update_channel_busy"), "info")
+                return False
+            self._update_prompt_pending = None
+            label = (
+                self.tr(
+                    "update_channel_dev_with_ref",
+                    ref=str(self.update_manager.snapshot().get("dev_ref") or data.UPDATE_DEV_REF_DEFAULT),
+                )
+                if normalized == "dev"
+                else self.tr("update_channel_stable")
+            )
+            self.toast(self.tr("update_channel_set", channel=label), "ok")
+        self.ui_state.update_channel = normalized
+        self.ui_state.save()
+        if check:
+            self.check_update()
+        return True
 
     def open_update_notes(self, snapshot: dict[str, Any] | None = None) -> None:
         snap = dict(snapshot or self.update_manager.snapshot())
@@ -4649,9 +4686,10 @@ class ConsoleApp(RenderMixin):
             self.toast(self.tr("update_busy"), "info")
             return
         body_key = "update_confirm_build_body" if build else "update_confirm_body"
+        channel_label = self.update_channel_label(snapshot)
         self.open_confirm_modal(
             self.tr("update_confirm_title"),
-            self.tr(body_key),
+            self.tr(body_key, channel=channel_label),
             lambda: self.start_update(build=build),
             confirm_key="update_confirm_run",
         )
@@ -6585,6 +6623,12 @@ class ConsoleApp(RenderMixin):
         if ch in {"a", "A"}:
             self.toggle_update_auto_check()
             return True
+        if ch in {"s", "S"}:
+            self.set_update_channel("stable")
+            return True
+        if ch in {"d", "D"}:
+            self.set_update_channel("dev")
+            return True
         return False
 
     def handle_key(self, event: ui.KeyEvent) -> None:
@@ -7608,6 +7652,12 @@ class ConsoleApp(RenderMixin):
             return
         if name == "update_toggle_auto_check":
             self.toggle_update_auto_check()
+            return
+        if name == "update_channel_stable":
+            self.set_update_channel("stable")
+            return
+        if name == "update_channel_dev":
+            self.set_update_channel("dev")
             return
         if name == "update_run":
             build = bool(arguments and str(arguments[0]) in {"1", "build", "true"})
