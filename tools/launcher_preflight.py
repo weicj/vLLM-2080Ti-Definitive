@@ -358,13 +358,133 @@ def _match_gpu(token: str, gpus: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def _parse_compute_cap(value: str) -> tuple[int, int] | None:
+    text = str(value or "").strip().lower().replace("sm", "").strip(" _-")
+    if not text or text in {"n/a", "na", "none", "unknown", "-"}:
+        return None
+    if text.isdigit() and len(text) == 2:
+        return int(text[0]), int(text[1])
+    try:
+        major_text, minor_text = text.split(".", 1)
+        major = int(major_text)
+        minor = int(minor_text)
+    except (TypeError, ValueError):
+        return None
+    return major, minor
+
+
+def _classify_compute_caps(caps: list[str]) -> tuple[str, bool]:
+    classes: set[str] = set()
+    for cap in caps:
+        parsed = _parse_compute_cap(cap)
+        if parsed is None:
+            classes.add("unknown")
+        elif parsed == (7, 5):
+            classes.add("sm75")
+        elif parsed >= (8, 0):
+            classes.add("non_sm75")
+        else:
+            classes.add("unsupported_legacy")
+    if "unsupported_legacy" in classes:
+        arch_class = "unsupported_legacy"
+    elif "non_sm75" in classes:
+        arch_class = "non_sm75"
+    elif "unknown" in classes:
+        arch_class = "unknown"
+    elif "sm75" in classes:
+        arch_class = "sm75"
+    else:
+        arch_class = "unknown"
+    mixed = len(classes) > 1
+    return arch_class, mixed
+
+
+def _record_arch_mode(
+    checks: list[dict[str, Any]],
+    gpus: list[dict[str, Any]],
+    force_sm75: bool,
+) -> dict[str, Any]:
+    caps = [str(gpu.get("compute_cap", "")) for gpu in gpus]
+    arch_class, mixed = _classify_compute_caps(caps)
+    if arch_class == "sm75":
+        arch_mode = "sm75_native"
+    elif force_sm75:
+        arch_mode = "sm75_forced"
+    else:
+        arch_mode = "mainline_compat"
+    selected_caps = [
+        {"index": gpu.get("index"), "compute_cap": gpu.get("compute_cap", "")}
+        for gpu in gpus
+    ]
+    if arch_mode == "sm75_native":
+        _record(
+            checks,
+            "gpu.arch_mode",
+            "pass",
+            "arch mode: sm75_native (all selected GPUs are SM75; SM75 features enabled)",
+            arch_mode=arch_mode,
+            arch_class=arch_class,
+            mixed=mixed,
+            compute_caps=selected_caps,
+        )
+    elif arch_mode == "sm75_forced":
+        _record(
+            checks,
+            "gpu.arch_mode",
+            "warn",
+            "arch mode: sm75_forced (SM75 features forcibly enabled on non-SM75 GPU; compatibility and quality issues are your own risk)",
+            arch_mode=arch_mode,
+            arch_class=arch_class,
+            mixed=mixed,
+            compute_caps=selected_caps,
+        )
+    else:
+        reason = {
+            "non_sm75": "non-SM75 GPU selected; mainline compatibility parameters active; SM75-only settings saved but not applied",
+            "unsupported_legacy": "selected GPU is older than SM75; mainline compatibility mode may fail",
+            "unknown": "compute capability unknown; treating as mainline compatibility for safety",
+            "sm75": "mixed SM75/non-SM75 selection; whole instance uses mainline compatibility mode",
+        }.get(arch_class, "mainline compatibility mode")
+        if mixed:
+            reason = "mixed SM75 and non-SM75 GPUs; the whole instance uses mainline compatibility mode"
+        _record(
+            checks,
+            "gpu.arch_mode",
+            "warn",
+            f"arch mode: mainline_compat ({reason}; repository image still in use)",
+            arch_mode=arch_mode,
+            arch_class=arch_class,
+            mixed=mixed,
+            compute_caps=selected_caps,
+        )
+    return {
+        "arch_mode": arch_mode,
+        "arch_class": arch_class,
+        "mixed": mixed,
+        "compute_caps": selected_caps,
+    }
+
+
 def _check_gpus(
     checks: list[dict[str, Any]],
     gpu_devices: str,
     tp_size: str,
     pp_size: str,
     dp_size: str,
-) -> None:
+    force_sm75: bool = False,
+) -> dict[str, Any]:
+    def unknown_tokens(tokens: list[str]) -> list[dict[str, Any]]:
+        if tokens:
+            return [{"index": token, "compute_cap": ""} for token in tokens]
+        return [{"index": None, "compute_cap": ""}]
+
+    def fail_with_arch_mode(payload: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        return _record_arch_mode(
+            checks,
+            payload if payload is not None else unknown_tokens(_gpu_tokens(gpu_devices)),
+            force_sm75,
+        )
+
     executable = shutil.which("nvidia-smi")
     if executable is None:
         _record(
@@ -373,7 +493,7 @@ def _check_gpus(
             "warn",
             "nvidia-smi not available; skipped GPU visibility and memory checks",
         )
-        return
+        return fail_with_arch_mode()
     try:
         result = subprocess.run(
             [
@@ -389,7 +509,7 @@ def _check_gpus(
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         _record(checks, "gpu.devices", "fail", f"nvidia-smi query failed: {exc}")
-        return
+        return fail_with_arch_mode()
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip().splitlines()
         _record(
@@ -399,7 +519,7 @@ def _check_gpus(
             "nvidia-smi query returned a non-zero exit status",
             stderr=detail[-1] if detail else "",
         )
-        return
+        return fail_with_arch_mode()
 
     gpus: list[dict[str, Any]] = []
     for line in result.stdout.splitlines():
@@ -421,10 +541,10 @@ def _check_gpus(
             )
         except ValueError:
             _record(checks, "gpu.devices", "fail", f"cannot parse nvidia-smi output line: {line}")
-            return
+            return fail_with_arch_mode()
     if not gpus:
         _record(checks, "gpu.devices", "fail", "nvidia-smi reported no GPUs")
-        return
+        return fail_with_arch_mode()
 
     tokens = _gpu_tokens(gpu_devices)
     if not tokens:
@@ -435,7 +555,8 @@ def _check_gpus(
             "no GPU devices were supplied; launcher default device detection will be used",
             available_gpus=len(gpus),
         )
-        return
+        mode_info = _record_arch_mode(checks, gpus, force_sm75)
+        return mode_info
 
     selected: list[dict[str, Any]] = []
     missing: list[str] = []
@@ -459,7 +580,9 @@ def _check_gpus(
             missing=missing,
             available=[gpu["index"] for gpu in gpus],
         )
-        return
+        return fail_with_arch_mode(
+            selected + [{"index": token, "compute_cap": ""} for token in missing]
+        )
     _record(
         checks,
         "gpu.devices",
@@ -493,6 +616,7 @@ def _check_gpus(
                 for gpu in selected
             ],
         )
+    mode_info = _record_arch_mode(checks, selected, force_sm75)
 
     idle = [gpu for gpu in selected if gpu["memory_used_mib"] == 0]
     exhausted = [gpu for gpu in selected if gpu["memory_free_mib"] <= 0]
@@ -555,6 +679,7 @@ def _check_gpus(
             "pass",
             f"selected GPU count matches TP×PP×DP ({expected})",
         )
+    return mode_info
 
 
 def _host_mem_available_bytes() -> int | None:
@@ -732,7 +857,18 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         _check_directory(checks, "paths.runtime_root", args.runtime_root, label="runtime root")
     _check_port(checks, args.port)
     _check_docker(checks, args.docker_command, args.docker_image)
-    _check_gpus(checks, args.gpu_devices, args.tp_size, args.pp_size, args.dp_size)
+    gpu_info = _check_gpus(
+        checks,
+        args.gpu_devices,
+        args.tp_size,
+        args.pp_size,
+        args.dp_size,
+        force_sm75=bool(getattr(args, "force_sm75_features", False)),
+    )
+    arch_mode = str(
+        (gpu_info or {}).get("arch_mode")
+        or ("sm75_forced" if bool(getattr(args, "force_sm75_features", False)) else "mainline_compat")
+    )
     _check_disk_kv(checks, args)
 
     summary = {
@@ -743,6 +879,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "tool": "launcher_preflight",
         "schema_version": _SCHEMA_VERSION,
+        "arch_mode": arch_mode,
         "ok": summary["fail"] == 0,
         "summary": summary,
         "context": {
@@ -754,6 +891,8 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             "gpu_devices": args.gpu_devices,
             "port": args.port,
             "service_scope": args.service_scope,
+            "arch_mode": arch_mode,
+            "force_sm75_features": bool(getattr(args, "force_sm75_features", False)),
         },
         "checks": checks,
     }
@@ -800,6 +939,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pp-size", default="")
     parser.add_argument("--dp-size", default="")
     parser.add_argument("--kv-cache-dtype", default="")
+    parser.add_argument("--force-sm75-features", action="store_true")
     return parser
 
 

@@ -76,8 +76,7 @@ SM75 compressed-tensors 检查点加载时、Phase 1 权重转换之后且 Hummi
 `--quantization sm75_wint8` 时才启用通用路径。`VLLM_SM75_WINT8_LINEAR=off`
 会让 Humming 配置强制走上游 Humming 路径；显式 `--quantization sm75_wint8`
 对符合条件的层强制启用通用路径。通用激活量化内核使用逐通道快路径、分块
-预取和直接写码；Muse INT8 TP4 的匹配复测结果记录在
-`docs/muse-glimmer-benchmarks.zh-CN.md`。Muse fractional-Q4 检查点保留原有
+预取和直接写码。Muse fractional-Q4 检查点保留原有
 `libw4a8.so` 融合 W4A8 快速路径；通用算子也通过 Python API 暴露 W4A8。
 `Dockerfile.nemo` 不包含默认镜像的 Muse/通用运行时阶段，也不包含第 14 步的
 FlashInfer tile-Q 层。

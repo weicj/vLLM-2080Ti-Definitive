@@ -1,6 +1,6 @@
 # Muse-Glimmer DFlash2 speculative width: n=7 vs n=15
 
-[简体中文](muse-glimmer-dflash2-width.zh-CN.md) · [Muse-Glimmer benchmark reference](muse-glimmer-benchmarks.md) · [Speculative decoding settings](speculative-decoding.md)
+[简体中文](muse-glimmer-dflash2-width.zh-CN.md) · [Speculative decoding settings](speculative-decoding.md)
 
 This supplementary note records an exploratory check of DFlash2 candidate widths above the shipped `n=7` (`b=8`) setting on the 2 × T10 Muse-Glimmer INT4 route. The `Muse-Glimmer-1.5-30B-INT4-assistant` draft declares `block_size: 16`, and the runtime sizes the draft block as `1 + num_speculative_tokens`; `SPECULATIVE_TOKENS=15` started, captured decode CUDA graphs and served requests without a width-7 cap. No profile or runtime default changes are proposed: shipped profiles keep DFlash2/7.
 

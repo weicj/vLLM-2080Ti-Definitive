@@ -484,6 +484,7 @@ prompt = int(value("--prompt-tokens", "0"))
 output = int(value("--gen-tokens", "0"))
 with open("bench-calls", "a", encoding="utf-8") as calls:
     print(prompt, output, count, file=calls)
+assert "--pre-warmup" in args
 print(json.dumps(dict(
     concurrency=count, prompt_tokens=prompt, completion_tokens=output,
     http_status=200, stream_done=True, repeat_text_matches=True,

@@ -132,6 +132,9 @@ notes under `profiles/<model>/README.md` (and `README.zh-CN.md`).
   neither.
 - **Topology**: tensor/pipeline layout, such as `tp2`, `tp4`, `tp8`, `tp2pp2`,
   or `pp4`.
+- **Kernel variant suffix**: a `-wint8` suffix on a Muse INT8 route selects the
+  self-developed SM75 W8A8 per-warp kernel (`VLLM_SM75_WINT8_LINEAR=force`);
+  the same route without the suffix uses the default Humming kernel.
 
 Select a model guide for model weights, Profile files, and benchmarks:
 

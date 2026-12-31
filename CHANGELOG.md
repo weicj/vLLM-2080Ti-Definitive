@@ -2,27 +2,146 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
-## Unreleased
+## v0.3.9
 
-- **SM75 generic W8A8 per-warp kernel:** a 4 × 2 warp-tiled CTA path for
-  `group_size=0` W8 (`m >= 256`) with per-tile/tail guards raises the forced
-  generic path above shipped generic (4K/128 prefill +10–14%, 32K/512 prefill
-  +8–12%) and slightly above Humming default (+7–8% prefill, about −2% decode)
-  while producing bit-identical token IDs and logprobs to shipped generic and
-  passing the strict quality gate. `VLLM_SM75_WINT8_LINEAR=auto` keeps W8 on
-  Humming; use `force` or `--quantization sm75_wint8` to opt in.
-- **Muse SM75 W4A8 decode kernel:** lower decode latency for M 1–64
-  (non-volatile MMA and per-range MSTEPS 1/2/8; M 17–32 keeps the shipped
-  MSTEPS 4 path and M ≥ 65 is unchanged) and guard the token-scale tail load
-  for exact-size/large-M workspaces. Bit-identical outputs, logprobs, and
-  deterministic repeats against the shipped library; 2×T10 E2E throughput is
-  within ±1% while kernel-only M 16/64 latency drops 15–30%.
-  [Benchmarks](docs/muse-glimmer-benchmarks.md).
-- **Muse-Glimmer 1.5 30B:** extend the INT4 FP8-KV profile from 2 × 262K to
-  2 × 400K (908,714 startup KV tokens) and rename it to
-  `dflash2-fp8kv-2x400K-text-image.env`. Saved launcher state and
-  `--profile-file` references to the old name resolve to the new profile.
-  See the [benchmark reference](docs/muse-glimmer-benchmarks.md).
+2026-12-31
+
+Release image `vllm-2080ti:0.3.9-vllm0.34.0`, integrating PRs #349, #350, #351,
+#352, #353, #354, #356, #357, #358, #359, #360, #361, #362, #363, #364, #366,
+#367, #368, #369, #370, #371, #373, #374, #375, #376, #377, #378, #379, #380,
+#381, #382, #383, #386, #387, #388, #389, #390 and #392.
+Optional NemoChonk image `vllm-2080ti:0.3.9-nemo-vllm0.36.0rc1.dev217`.
+
+### Muse-Glimmer 1.5 30B
+
+- **Concurrent staged INT4 prefill:** removes the two-request cap on staged
+  FlashInfer FA2 prefill so any concurrent prefill batch admitted by the
+  scheduler can use the staged path, with per-batch wrapper and workspace
+  sizing and OOM fallback. On the four-stream INT4 route, 4K/128 prefill rises
+  1,584.94 → 2,438.13 tok/s (+53.8%) and 32K/512 prefill 468.91 → 2,441.45
+  tok/s, with matching decode throughput. The validated four-stream
+  full-context stress run completes without OOM or queued requests.
+- **SM75 W4A8 decode kernel:** small-batch MMA tuning for M 1–64 lowers
+  kernel latency 15–30% at M 16/64 with bit-identical outputs and logprobs.
+  Standard 2 × T10 end-to-end throughput stays within ±1%. Activation scratch
+  buffers are isolated per CUDA stream, and workspace, tail-scale and TP peer
+  checks are hardened.
+- **INT4 FP8-KV long context:** the route extends from 2 × 262K to 2 × 400K
+  with 877,872 startup KV tokens.
+
+### Qwen4
+
+- **Deterministic QSA indexer top-k (quality fix):** the image now bundles a
+  graph-safe, host-sync-free canonicalizer that fixes `persistent_topk` tie-order
+  non-determinism. Repeated 2,069/473/pad198 probes are bit-exact, and
+  decode argmax flips fall from 105/256 to 0/256 in the 2,069-token,
+  64-step test.
+- **SM75 QSA prefill kernels:** enabled by default on tuned TP4 routes, with
+  explicit user overrides preserved. On FP8 DCP2 3 × 200K, prefill rises
+  4,210.5 → 4,776.0 tok/s (+13.4%) at 130,560 tokens and 4,027.4 → 4,533.3
+  tok/s (+12.6%) at 199,872 tokens. Wall time for three concurrent ~200K
+  requests falls 159.67 → 132.66 s (−16.9%). All eight needle requests pass,
+  and warm 4K prefill is at parity.
+- **FP16-KV DCP2 quality route:** FP16 main KV is eligible for the Qwen4 SM75
+  tuning preset on the validated NVFP4-weight TP4/PP1/DCP2 route, with
+  `float16`/`fp16`/`auto` KV and the `BLNHC` layout accepted. Capacity rises
+  from 403,000 to 732,130 startup KV tokens (1.82×), supporting 2 × 262,144
+  context. Against the DCP1/200K baseline, 4K/128 prefill/decode changes from
+  3,209/358 to 3,825/330 tok/s and 32K/512 from 2,889/351 to 3,414/351 tok/s.
+  QSA prefill switches default to 0/0 on this route; enabling both gives
+  5,394/351 and 5,219/352 tok/s.
+- **KV precision and quantization:** adds unified FP8 KV scale validation and
+  a warning for uncalibrated scales, FP16 main-KV dtype checks for QSA, and
+  opt-in Humming W4A8 support for AutoRound checkpoints.
+
+### SM75 runtime and kernels
+
+- **DFlash rejection sampling:** computes the residual distribution in FP32,
+  fixing cases where concentrated draft probabilities could sample a token
+  outside target support.
+- **Automatic FlashInfer PCIe IPC all-reduce:** selects the IPC path on
+  multi-GPU SM75 TP routes that pass P2P, custom all-reduce and rank-order
+  checks, falling back to NCCL on failure. This covers Muse W8A8/NVFP4,
+  Qwen4, Qwen3.5/3.8 and other SM75 multi-GPU TP routes. Explicit
+  `VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0/1` settings take precedence. The
+  Qwen3.8 2 × 220K prefix-cache route keeps NCCL.
+- **Generic W8A8 per-warp kernel:** a 4 × 2 warp-tiled CTA path for M ≥ 256
+  raises forced generic W8A8 prefill by 8.8% at 4K/128 and 8.4% at 32K/512
+  versus the shipped generic kernel, with decode up 0.9% / 0.2% and
+  bit-identical token IDs and logprobs. It is opt-in via
+  `VLLM_SM75_WINT8_LINEAR=force` or `--quantization sm75_wint8`; `auto`
+  keeps W8 on Humming. The two Muse INT8 routes now ship `-wint8` profile
+  variants selecting this kernel; against the Humming defaults in the
+  same-session retest, TP2 × PP2 gains about 4% prefill and 1% decode, while
+  TP4 gains about 6% prefill and gives back about 3–4% decode.
+- **Humming Stream-K FP16 reduction:** deterministic accumulation ordering
+  now applies across SM75 Humming routes (Muse, Qwen4, NemoChonk and others),
+  so greedy logprobs no longer depend on CTA completion order.
+- **Checkpoint loading:** adds generic compressed-tensors fused NVFP4A16 MoE
+  support, improves ModelOpt/compressed-tensors detection (including Qwen4
+  Swift NVFP4 checkpoints), and fixes plain FP16/BF16 layer initialization in
+  Humming's unquantized fallback.
+
+### Prefix cache
+
+- **Experimental SSD prefix cache:** `KV_DISK_CACHE_SCOPE` adds `full`,
+  `auto[window]`, `fixed:N` and `ratio:R` policies to bound persisted and
+  looked-up prefix lengths, with aligned SWA and Mamba boundaries. Checkpoint
+  content fingerprints are cached across restarts. Restart probes reuse 2,304
+  prompt tokens on Qwen4-35B-A3B-W4A16 (6/6 filesystem chunk hits) and
+  2,944/2,368 tokens on Muse INT4.
+- **Multimodal disk KV:** keeps the Muse image encoder budget at 4,096 tokens
+  instead of 76,800 under the local CPU offload connector, fixing the startup
+  OOM; the restart image probe reuses all 320 cached prompt tokens.
+
+### Launcher
+
+Runtime policy settings are handled consistently across the CLI, environment,
+console and saved state, with legacy presets retained.
+
+- **SM75/mainline GPU compatibility mode:** Launcher probes selected GPU
+  compute capabilities. Pure SM75 GPUs keep the native SM75 runtime; non-SM75,
+  mixed SM75/non-SM75, pre-SM75 or unknown selections automatically fall back
+  to vLLM mainline compatibility settings using the same repository image.
+  SM75-only settings remain saved but are not applied, KV precision resolves
+  to `auto`, and startup warnings list the ignored keys. SM75-only routes
+  (DeepSeek V4.1 GGUF, NemoChonk, Qwen Flash-Next, Looped Qwen4) fail early
+  with a clear message. The console disables SM75-only fields and hides
+  SM75-only routes in Profile Guide; `--force-sm75-features` /
+  `FORCE_SM75_FEATURES=1` or the confirmed console switch forces SM75 features
+  on non-SM75 GPUs with an explicit risk warning.
+- **Profile Guide (`W`):** builds a serving configuration from a target model,
+  concurrency, speculative decoding, KV precision, image budget, prefill chunk
+  and context; starts the service, retries conservatively on KV allocation
+  failure, reduces `GPU_UTIL` in 0.02 steps on CUDA OOM, and offers to save the
+  result as a user profile.
+- **Preflight:** read-only `--preflight` and `--preflight-json` checks cover
+  checkpoints and drafts, profiles, writable paths, ports, runtime images, GPU
+  compatibility and memory, and disk KV fingerprints. Failed checks exit 1.
+- **Instance presets:** save, list, export, import and delete complete service
+  configurations as JSON, with legacy state import. Precedence is CLI >
+  environment > instance preset > profile/default.
+- **KV oversubscription:** `--allow-kv-oversubscription` changes admission
+  only, remains off by default, and still requires enough KV capacity for one
+  full-context request.
+- **Console and runtime controls:** expose disk prefix-cache scope, CUDA graph
+  memory profiling, SWA next-turn prefix retention and FlashInfer speculative
+  `seq_lens` prefetch; the console can build a missing runtime image through
+  `build.sh`.
+- **Monitor:** prefers `vllm:prefill_computed_tokens` for live prefill
+  throughput, excluding cached, decode and recomputed tokens.
+
+### Other changes
+
+- Adds paired quality and timing checks, prefill throughput and needle
+  verification, an SM75 kernel architecture and resource audit, and a DCP2
+  stability comparison harness.
+
+### Credits
+
+- Thanks to the upstream vLLM contributors for the FP32 rejection-sampling
+  fix in vllm-project/vllm#65176 and to the SM75 community for the reference
+  work this runtime builds on.
 
 ## v0.3.8
 
@@ -58,7 +177,7 @@ Release image `vllm-2080ti:0.3.8-vllm0.34.0`, integrating PRs #302, #331, #332,
   route adapted from @lepoulet1 (873,434 KV tokens, +7–12% decode vs group32
   2 × 650K); all routes use checkpoint-default image tokenization (512-token
   cap raised from 512 to 4,096 tokens). INT8 Coder393 keeps Humming W8A8 with the SM75 epilogue-scale
-  fix. [Benchmarks](docs/muse-glimmer-benchmarks.md) ·
+  fix.
   [Profiles](profiles/muse15-30b/README.md).
 
 ### NemoChonk
@@ -167,7 +286,7 @@ share one state, schema and startup path.
 ### Muse-Glimmer 1.5 30B
 
 - Adds text and image support with DFlash2/7 and automatic reasoning parsing for NVFP4 and fractional INT4 weights.
-- On 2 × T10, NVFP4 weights support 320K with FP8 KV, or 600K single-stream and 2 × 260K with NVFP4 KV. [NVFP4 profiles and measurements](docs/muse-glimmer-benchmarks.md#2xt10--nvfp4)
+- On 2 × T10, NVFP4 weights support 320K with FP8 KV, or 600K single-stream and 2 × 260K with NVFP4 KV. NVFP4 profiles are available in the profile docs.
 - INT4 weights support FP8 KV or group-32 INT4 KV for global attention with FP16 KV for sliding windows. [2 × T10 INT4 profiles](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7/profiles/2xT10/muse15-30b/int4/README.md) · [4 × T10 INT4 profiles](https://github.com/weicj/vLLM-2080Ti-Definitive/blob/v0.3.7/profiles/4xT10/muse15-30b/int4/README.md)
 
 ### Build and launcher
@@ -229,14 +348,14 @@ Mistral AI's official preview checkpoint.
 - Adds opt-in GPU prefix caching for the Qwen4-35B-A3B NVFP4 KV profile.
   The Launcher defaults to four images per request and lets users adjust the limit.
   Legacy Launcher state with the forced one-image limit migrates to the new default.
-  [#305](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/305) · [Profile and validation](docs/qwen4-35b-a3b-2xt10-benchmarks.md#nvfp4-kv-capacity-and-throughput)
+  [#305](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/305) · [Profile](profiles/qwen4-35b-a3b/README.md)
 
 ## v0.3.5-post6
 
 - Adds experimental Qwen4-35B-A3B MoE Top-K controls in the Launcher and optional
   Token Alpha calibration on SM75. Includes Top-4 and Top-16 presets for 2 × T10
   with NVFP4 weights and NVFP4 KV. The checkpoint defaults to Top-8.
-  [#304](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304) · [Profiles and benchmarks](docs/qwen4-35b-a3b-2xt10-benchmarks.md#experimental-routed-expert-count)
+  [#304](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/304) · [Profiles](profiles/qwen4-35b-a3b/README.md)
 
 ## v0.3.5-post5
 
@@ -259,7 +378,7 @@ Mistral AI's official preview checkpoint.
 
 - Adds Qwen4-35B-A3B NVFP4 KV support and a profile for 2 × T10.
   The validated 208,896-token window supports text and images with DFlash2 n=7.
-  [Profile and benchmarks](docs/qwen4-35b-a3b-2xt10-benchmarks.md#nvfp4-kv-capacity-and-throughput)
+  [Profile](profiles/qwen4-35b-a3b/README.md)
 ## v0.3.5-post2
 
 - Speeds up Qwen4-35B-A3B DFlash2 decode beyond its sliding window. At

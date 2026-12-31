@@ -1,6 +1,6 @@
 # Muse-Glimmer DFlash2 投机宽度：n=7 对 n=15
 
-[English](muse-glimmer-dflash2-width.md) · [Muse-Glimmer 测速参考](muse-glimmer-benchmarks.zh-CN.md) · [投机解码设置参考](speculative-decoding.zh-CN.md)
+[English](muse-glimmer-dflash2-width.md) · [投机解码设置参考](speculative-decoding.zh-CN.md)
 
 本文是一份补充说明，记录在 2 × T10 的 Muse-Glimmer INT4 路线上，把 DFlash2 候选宽度调高到已交付的 `n=7`（`b=8`）之上的探索性测试。`Muse-Glimmer-1.5-30B-INT4-assistant` 草稿声明 `block_size: 16`，运行时草稿块长度为 `1 + num_speculative_tokens`；`SPECULATIVE_TOKENS=15` 能正常启动、捕获解码 CUDA Graph 并完成请求，不存在宽度 7 的限制。本说明不修改任何 profile 或运行时默认值：发布的 profile 仍使用 DFlash2/7。
 

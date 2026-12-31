@@ -1331,6 +1331,7 @@ ROUTE_PROFILE_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  QWEN4_QSA_PREFILL
   EXPERIMENTAL
   MODEL_FAMILY
   MODEL_VARIANT
@@ -1341,7 +1342,6 @@ ROUTE_PROFILE_KEYS=(
   MUSE_PP_LAYER_PARTITION
   QWEN4_PARALLEL
   QWEN4_PP_LAYER_PARTITION
-  MUSE_INT4_FLASHINFER_STAGING_MIB
   NEMO_KV_GPU_MIB
   NEMO_FLASHINFER_STAGING_MIB
   NEMO_INDEXER_PREFILL_MAX_TOKENS
@@ -1369,6 +1369,7 @@ ROUTE_PROFILE_KEYS=(
   MESSAGE_TYPE
   MM_PROCESSOR_KWARGS
   SKIP_MM_PROFILING
+  VLLM_SM75_WINT8_LINEAR
 )
 
 PROFILE_RESET_KEYS=(
@@ -1377,6 +1378,7 @@ PROFILE_RESET_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  QWEN4_QSA_PREFILL
   EXPERIMENTAL
   MODEL_FAMILY
   MODEL_VARIANT
@@ -1387,7 +1389,6 @@ PROFILE_RESET_KEYS=(
   MUSE_PP_LAYER_PARTITION
   QWEN4_PARALLEL
   QWEN4_PP_LAYER_PARTITION
-  MUSE_INT4_FLASHINFER_STAGING_MIB
   NEMO_KV_GPU_MIB
   NEMO_FLASHINFER_STAGING_MIB
   NEMO_INDEXER_PREFILL_MAX_TOKENS
@@ -1414,6 +1415,7 @@ PROFILE_RESET_KEYS=(
   MESSAGE_TYPE
   MM_PROCESSOR_KWARGS
   SKIP_MM_PROFILING
+  VLLM_SM75_WINT8_LINEAR
 )
 
 # Tracks the optional MODE value installed by the last profile. This lets a
@@ -1445,6 +1447,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  FORCE_SM75_FEATURES
   OPTIMIZATION_LEVEL
   PORT
   SERVICE_SCOPE
@@ -1493,6 +1496,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   MM_LIMIT_JSON
   CUDA_VISIBLE_DEVICES
   CUDA_DEVICE_ORDER
+  MUSE_INT4_FLASHINFER_STAGING_MIB
 )
 
 NON_INTERACTIVE_BOOLEAN_KEYS=(
@@ -1520,6 +1524,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   VLLM_INT8KV_FA_PREFILL
   SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH
   SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION
+  FORCE_SM75_FEATURES
 )
 
 # User-facing settings that are not route-profile keys.  Instance presets
@@ -1572,6 +1577,7 @@ INSTANCE_PRESET_EXTRA_KEYS=(
   CUSTOM_ALL_REDUCE_MODE
   DISABLE_LOG_STATS
   START_TIMEOUT
+  MUSE_INT4_FLASHINFER_STAGING_MIB
   MM_IMAGE_LIMIT
   MM_LIMIT_JSON
   CUDA_VISIBLE_DEVICES
@@ -1768,6 +1774,9 @@ mode_clear_derived_values() {
 }
 config_key_has_explicit_value() {
   local key=$1
+  if [[ -n "${SM75_GATE_SUPPRESSED_SET[$key]+x}" ]]; then
+    return 1
+  fi
   [[ -n "${CONFIG_OVERRIDE_SOURCE[$key]+x}" && -z "${CONFIG_OVERRIDE_UNSET[$key]+x}" ]]
 }
 
@@ -1808,6 +1817,16 @@ config_key_from_flag() {
   printf '%s\n' "$key"
 }
 
+config_key_is_engine_internal() {
+  case "$1" in
+    GPU_CAPS_CACHE_*|SELECTED_GPU_CAPS_VALUE|EFFECTIVE_ARCH_MODE|\
+    EFFECTIVE_GPU_ARCH_*|EFFECTIVE_GPU_CAPS_DISPLAY|\
+    EFFECTIVE_SM75_FEATURES_ENABLED|SM75_GATE_*)
+      return 0 ;;
+  esac
+  return 1
+}
+
 parse_set_assignment() {
   local assignment=$1
   local source=${2:-cli}
@@ -1815,6 +1834,9 @@ parse_set_assignment() {
 
   [[ "$assignment" == *=* ]] || die "--set expects KEY=VALUE."
   key=$(normalize_config_key "${assignment%%=*}")
+  if config_key_is_engine_internal "$key"; then
+    die "--set cannot override internal launcher key: ${key}."
+  fi
   value=${assignment#*=}
   set_config_override "$key" "$value" "$source"
 }
@@ -2019,6 +2041,14 @@ parse_launcher_args() {
         set_config_override LIVE_METRICS 0 cli
         NON_INTERACTIVE=1
         ;;
+      --force-sm75-features)
+        set_config_override FORCE_SM75_FEATURES 1 cli
+        NON_INTERACTIVE=1
+        ;;
+      --no-force-sm75-features)
+        set_config_override FORCE_SM75_FEATURES 0 cli
+        NON_INTERACTIVE=1
+        ;;
       --set)
         (($#)) || die "--set expects KEY=VALUE."
         parse_set_assignment "$1" cli
@@ -2100,6 +2130,13 @@ load_instance_preset() {
   # Preset values are emitted as NUL-separated key/value pairs by the trusted
   # helper, so arbitrary paths and JSON values never need shell evaluation.
   while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    if [[ "$key" == "FORCE_SM75_FEATURES" ]]; then
+      # Risk acknowledgement is per-instance, never part of a portable preset.
+      continue
+    fi
+    if config_key_is_engine_internal "$key"; then
+      continue
+    fi
     if config_key_has_override "$key"; then
       continue
     fi
@@ -2128,6 +2165,9 @@ load_instance_preset() {
       export "$key"
     fi
   done < <(instance_preset_helper emit-nul "$path")
+  if ! config_key_has_override FORCE_SM75_FEATURES; then
+    FORCE_SM75_FEATURES=0
+  fi
 
   if [[ -n "${PROFILE:-}${PROFILE_FILE:-}" ]] && ! resolve_profile_file >/dev/null 2>&1; then
     echo "WARNING: Instance preset '$request' references unavailable profile '${PROFILE_FILE:-$PROFILE}'; using its saved self-contained settings." >&2
@@ -2155,6 +2195,8 @@ emit_instance_preset_pairs() {
     "${NON_INTERACTIVE_BOOLEAN_KEYS[@]}" \
     "${INSTANCE_PRESET_EXTRA_KEYS[@]}"; do
     [[ -n "$key" && -z "${seen[$key]:-}" ]] || continue
+    [[ "$key" == "FORCE_SM75_FEATURES" ]] && continue
+    config_key_is_engine_internal "$key" && continue
     seen[$key]=1
     [[ ${!key+x} ]] || continue
     if [[ -z "${!key:-}" && -z "${CONFIG_OVERRIDE_SOURCE[$key]+x}" ]]; then
@@ -2167,6 +2209,8 @@ emit_instance_preset_pairs() {
     mapfile -t override_keys < <(printf '%s\n' "${!CONFIG_OVERRIDE_SOURCE[@]}" | sort -u)
     for key in "${override_keys[@]}"; do
       [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || continue
+      [[ "$key" == "FORCE_SM75_FEATURES" ]] && continue
+      config_key_is_engine_internal "$key" && continue
       [[ -z "${seen[$key]:-}" && ${!key+x} ]] || continue
       seen[$key]=1
       printf '%s\0%s\0' "$key" "${!key}"
@@ -2180,7 +2224,7 @@ save_instance_preset() {
   resolve_instance_preset_defaults
   if ((${#CONFIG_OVERRIDE_SOURCE[@]})); then
     mapfile -t override_keys < <(printf '%s\n' "${!CONFIG_OVERRIDE_SOURCE[@]}" | sort -u)
-    explicit=$(printf '%s\n' "${override_keys[@]}" | paste -sd ' ' -)
+    explicit=$(printf '%s\n' "${override_keys[@]}" | grep -v '^FORCE_SM75_FEATURES$' | paste -sd ' ' - || true)
   fi
   emit_instance_preset_pairs | instance_preset_helper save \
     --name "$name" \
@@ -2198,9 +2242,9 @@ reset_route_profile_fields() {
 
 profile_key_is_allowed() {
   case "$1" in
-    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|MUSE_INT4_FLASHINFER_STAGING_MIB|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|QWEN4_QSA_PREFILL|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
+SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|VLLM_SM75_WINT8_LINEAR)
       return 0
       ;;
     *)
@@ -2585,13 +2629,13 @@ resolve_profile_file() {
       renamed="${file%/*}/dflash2-int4kv-1x1M-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image)
-      renamed="${file%/*}/dflash2-int4kv-2x650K-text-image.env"
+      renamed="${file%/*}/dflash2-int4kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image)
       renamed="${file%/*}/dflash2-int4kv-1x1M-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image)
-      renamed="${file%/*}/dflash2-int4kv-2x650K-text-image.env"
+      renamed="${file%/*}/dflash2-int4kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-2x400K-text-image.env"
@@ -2672,7 +2716,19 @@ resolve_profile_file() {
       renamed="${file%/*}/tp4/${file##*/}"
       ;;
     */4xT10/muse15-30b/int8/dflash2-fp8kv-2x425K-text-image|"$PROFILE_DIR"/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x425K-text-image)
-      renamed="$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image)
+      renamed="${file%/*}/dflash2-int4kv-2x500K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x250K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x240K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x230K-text-image)
+      renamed="${file%/*}/dflash2-int4kv-4x220K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image)
+      renamed="${file%/*}/dflash2-fp8kv-2x500K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x200K-text-image)
+      renamed="${file%/*}/dflash2-fp16kv-2x262K-text-image.env"
       ;;
     "$PROFILE_DIR"/2x2080Ti/qwen27b/*|"$PROFILE_DIR"/2xT10/qwen27b/*|"$PROFILE_DIR"/4xT10/qwen27b/*)
       renamed=${file#"$PROFILE_DIR"/}
@@ -2818,12 +2874,38 @@ load_manager_state() {
   for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL \
     MUSE_INT4_FLASHINFER_STAGING_MIB NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS \
     INKLING_PREFIX_TILE "${MODE_DERIVED_KEYS[@]}" \
-    "${RUNTIME_POLICY_FIELDS[@]}" ALLOW_KV_OVERSUBSCRIPTION; do
+    "${RUNTIME_POLICY_FIELDS[@]}" ALLOW_KV_OVERSUBSCRIPTION FORCE_SM75_FEATURES; do
     config_key_has_override "$key" || continue
     prefill_overrides["$key"]=${!key-}
   done
-  # shellcheck disable=SC1090
-  source "$STATE_FILE" || return
+  # Decode the state file without executing it.  State is user-writable data,
+  # not a shell script; only keys the launcher itself persists may be loaded.
+  local -A saved=()
+  local value
+  while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    saved["$key"]=$value
+  done < <(sm75_read_state_pairs "$STATE_FILE")
+  init_config_registry
+  local extra_key allowed
+  for key in "${!saved[@]}"; do
+    if [[ "$key" == "launcher_state_version" ||
+          "$key" == "QUANTIZATION_USER_SELECTED" ||
+          "$key" == LAST_* ]]; then
+      allowed=1
+    elif [[ -n "${CONFIG_KNOWN_KEYS[$key]+x}" ]]; then
+      allowed=1
+    else
+      allowed=0
+      for extra_key in "${INSTANCE_PRESET_EXTRA_KEYS[@]}"; do
+        if [[ "$extra_key" == "$key" ]]; then
+          allowed=1
+          break
+        fi
+      done
+    fi
+    (( allowed )) || continue
+    printf -v "$key" '%s' "${saved[$key]}"
+  done
   for key in "${!prefill_overrides[@]}"; do
     if config_key_has_explicit_value "$key"; then
       printf -v "$key" '%s' "${prefill_overrides[$key]}"
@@ -2855,7 +2937,40 @@ load_manager_state() {
 
 save_manager_state() {
   local saved_dp_size=${DP_SIZE:-} saved_tp_size=${TP_SIZE:-} saved_pp_size=${PP_SIZE:-}
+  local _sm75_inactive_tp2pp2=0
   if [[ "${MUSE_PARALLEL:-}" == tp2pp2 || "${QWEN4_PARALLEL:-}" == tp2pp2 ]]; then
+    _sm75_inactive_tp2pp2=1
+  fi
+  local -a _sm75_state_keys=()
+  local -A _sm75_state_values=()
+  local -A _sm75_state_present=()
+  local -A _sm75_state_exported=()
+  local _sm75_state_key
+  if [[ "${SM75_GATE_APPLIED:-0}" == "1" && ${#SM75_GATE_CHANGED_KEYS[@]} -gt 0 ]]; then
+    for _sm75_state_key in "${SM75_GATE_CHANGED_KEYS[@]}"; do
+      _sm75_state_keys+=("$_sm75_state_key")
+      if declare -p "$_sm75_state_key" >/dev/null 2>&1; then
+        local _sm75_decl
+        _sm75_decl=$(declare -p "$_sm75_state_key" 2>/dev/null || true)
+        _sm75_state_present["$_sm75_state_key"]=1
+        _sm75_state_values["$_sm75_state_key"]=${!_sm75_state_key}
+        if [[ "$_sm75_decl" == "declare -x"* ]]; then
+          _sm75_state_exported["$_sm75_state_key"]=1
+        else
+          _sm75_state_exported["$_sm75_state_key"]=0
+        fi
+      else
+        _sm75_state_present["$_sm75_state_key"]=0
+        _sm75_state_exported["$_sm75_state_key"]=0
+      fi
+      if [[ "${SM75_GATE_SAVED_PRESENT[$_sm75_state_key]:-0}" == "1" ]]; then
+        printf -v "$_sm75_state_key" '%s' "${SM75_GATE_SAVED_VALUES[$_sm75_state_key]}"
+      else
+        unset "$_sm75_state_key" || true
+      fi
+    done
+  fi
+  if (( _sm75_inactive_tp2pp2 )); then
     # Other profiles should fall back to the selected GPU count after a restart.
     saved_dp_size=""
     saved_tp_size=""
@@ -2891,6 +3006,7 @@ save_manager_state() {
     printf 'NEMO_PP_LAYER_PARTITION=%q\n' "${NEMO_PP_LAYER_PARTITION:-}"
     printf 'KV_CACHE_DTYPE=%q\n' "${KV_CACHE_DTYPE:-}"
     printf 'VLLM_KV_CACHE_LAYOUT=%q\n' "${VLLM_KV_CACHE_LAYOUT:-}"
+    printf 'VLLM_SM75_WINT8_LINEAR=%q\n' "${VLLM_SM75_WINT8_LINEAR:-}"
     printf 'DECODE_CONTEXT_PARALLEL_SIZE=%q\n' "${DECODE_CONTEXT_PARALLEL_SIZE:-}"
     printf 'NCCL_P2P_LEVEL=%q\n' "${NCCL_P2P_LEVEL:-}"
     printf 'MAMBA_CACHE_MODE=%q\n' "${MAMBA_CACHE_MODE:-}"
@@ -2969,6 +3085,7 @@ save_manager_state() {
     printf 'QWEN4_HC_SP=%q\n' "${QWEN4_HC_SP:-auto}"
     printf 'LIVE_METRICS=%q\n' "${LIVE_METRICS:-1}"
     printf 'QWEN4_SM75_TUNING=%q\n' "${QWEN4_SM75_TUNING:-auto}"
+    printf 'FORCE_SM75_FEATURES=%q\n' "${FORCE_SM75_FEATURES:-0}"
     printf 'PORT=%q\n' "${PORT:-8000}"
     printf 'SERVICE_SCOPE=%q\n' "${SERVICE_SCOPE:-local}"
     printf 'API_ALLOWED_ORIGINS=%q\n' "${API_ALLOWED_ORIGINS:-}"
@@ -2993,7 +3110,32 @@ save_manager_state() {
     printf 'LAST_PERF_CONCURRENCY_WINDOW=%q\n' "${LAST_PERF_CONCURRENCY_WINDOW:-}"
     printf 'LAST_PERF_CONCURRENCY_NOTE=%q\n' "${LAST_PERF_CONCURRENCY_NOTE:-}"
   } > "$STATE_FILE.tmp"
+  # save_manager_state() does not have a printf line for every advanced
+  # SM75/fork key. Keep the saved originals for keys the fixed template did
+  # not emit so a compatibility launch never discards them. Append before the
+  # atomic rename so a failure cannot leave a partial or non-atomic state file.
+  if [[ "${SM75_GATE_APPLIED:-0}" == "1" ]] && ((${#SM75_GATE_CHANGED_KEYS[@]} > 0)); then
+    for _sm75_state_key in "${SM75_GATE_CHANGED_KEYS[@]}"; do
+      [[ "${SM75_GATE_SAVED_PRESENT[$_sm75_state_key]:-0}" == "1" ]] || continue
+      if grep -q "^${_sm75_state_key}=" "$STATE_FILE.tmp"; then
+        continue
+      fi
+      printf '%s=%q\n' "$_sm75_state_key" "${SM75_GATE_SAVED_VALUES[$_sm75_state_key]}" >> "$STATE_FILE.tmp"
+    done
+  fi
   mv -f -- "$STATE_FILE.tmp" "$STATE_FILE"
+  for _sm75_state_key in "${_sm75_state_keys[@]}"; do
+    if [[ "${_sm75_state_present[$_sm75_state_key]:-0}" == "1" ]]; then
+      printf -v "$_sm75_state_key" '%s' "${_sm75_state_values[$_sm75_state_key]}"
+      if [[ "${_sm75_state_exported[$_sm75_state_key]:-0}" == "1" ]]; then
+        export "$_sm75_state_key" || true
+      else
+        export -n "$_sm75_state_key" 2>/dev/null || true
+      fi
+    else
+      unset "$_sm75_state_key" || true
+    fi
+  done
 }
 
 list_profiles() {
@@ -3237,7 +3379,7 @@ apply_prefix_cache_defaults() {
       return 1
     fi
   fi
-  if [[ -n "${PREFIX_CACHE_NEXT_TURN_RETENTION:-}" ]]; then
+  if [[ -n "${PREFIX_CACHE_NEXT_TURN_RETENTION:-}" ]] && sm75_features_enabled; then
     PREFIX_CACHE_NEXT_TURN_RETENTION=$(normalize_bool "$PREFIX_CACHE_NEXT_TURN_RETENTION")
     if [[ "$PREFIX_CACHE_NEXT_TURN_RETENTION" == "1" ]]; then
       if [[ "$(current_prefix_cache_label)" != enabled ]]; then
@@ -3358,6 +3500,10 @@ current_prefix_cache_label() {
 }
 
 current_prefix_cache_next_turn_label() {
+  if ! sm75_features_enabled 2>/dev/null; then
+    printf 'off\n'
+    return 0
+  fi
   local value=${PREFIX_CACHE_NEXT_TURN_RETENTION:-${VLLM_SWA_NEXT_TURN_RETENTION:-0}}
   if [[ "$(normalize_bool "$value")" == 1 ]]; then
     printf 'on'
@@ -3369,6 +3515,10 @@ current_prefix_cache_next_turn_label() {
 current_activation_steering_label() {
   local vectors capture
 
+  if ! sm75_features_enabled 2>/dev/null; then
+    printf 'off\n'
+    return 0
+  fi
   if [[ -z "${ACTIVATION_STEERING:-}" ]]; then
     if [[ -z "${ACTIVATION_STEERING_VECTORS:-}${ACTIVATION_STEERING_CAPTURE:-}${VLLM_ACTIVATION_STEERING_VECTORS:-}${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
       printf 'off\n'
@@ -3700,8 +3850,864 @@ list_tp_pp_layout_options() {
 }
 
 is_on_sm75_gpu_set() {
-  nvidia-smi --id="$GPU_DEVICES" --query-gpu=compute_cap --format=csv,noheader |
-    awk '$1 != "7.5" { unsupported = 1 } END { exit (!NR || unsupported) }'
+  selected_gpu_compute_caps || return 1
+  local cap
+  [[ -n "${SELECTED_GPU_CAPS_VALUE:-}" ]] || return 1
+  while IFS= read -r cap || [[ -n "$cap" ]]; do
+    [[ -n "$cap" ]] || continue
+    [[ "$cap" == "7.5" ]] || return 1
+  done <<< "$SELECTED_GPU_CAPS_VALUE"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# SM75 / mainline-compatibility architecture policy (Phase 1)
+# ---------------------------------------------------------------------------
+# Only user intent is persisted (FORCE_SM75_FEATURES=0|1).  The effective arch
+# mode is derived from the selected GPUs and never written back over saved
+# per-instance SM75 values; apply_non_sm75_compat_gate() only changes in-memory
+# launcher variables, and save_manager_state() swaps the saved originals back
+# while writing state.
+declare -gA SM75_GATE_SAVED_VALUES=()
+declare -gA SM75_GATE_SAVED_PRESENT=()
+declare -gA SM75_GATE_SAVED_EXPORTED=()
+declare -gA SM75_GATE_SUPPRESSED_SET=()
+SM75_GATE_CHANGED_KEYS=()
+SM75_GATE_SUPPRESSED_KEYS=()
+SM75_GATE_APPLIED=0
+GPU_CAPS_CACHE_KEY="__unset__"
+GPU_CAPS_CACHE_VALUE=""
+GPU_CAPS_CACHE_OK=1
+SELECTED_GPU_CAPS_VALUE=""
+EFFECTIVE_GPU_ARCH_CLASS=""
+EFFECTIVE_GPU_ARCH_MIXED=0
+EFFECTIVE_GPU_CAPS_DISPLAY=""
+EFFECTIVE_ARCH_MODE=""
+EFFECTIVE_SM75_FEATURES_ENABLED=1
+
+selected_gpu_compute_caps() {
+  local devices raw cap out="" expected=0 count=0
+  devices=${GPU_DEVICES:-}
+  if [[ -z "$devices" ]]; then
+    devices=$(detect_default_gpu_devices 2>/dev/null || true)
+  fi
+  if [[ "${GPU_CAPS_CACHE_KEY:-__unset__}" == "$devices" && "$devices" != "__unset__" ]]; then
+    if [[ "${GPU_CAPS_CACHE_OK:-1}" == "0" && -n "${GPU_CAPS_CACHE_VALUE:-}" ]]; then
+      SELECTED_GPU_CAPS_VALUE=${GPU_CAPS_CACHE_VALUE:-}
+      return 0
+    fi
+    GPU_CAPS_CACHE_KEY="__unset__"
+    GPU_CAPS_CACHE_VALUE=""
+    GPU_CAPS_CACHE_OK=1
+    SELECTED_GPU_CAPS_VALUE=""
+    return 1
+  fi
+  expected=$(gpu_device_count "$devices" 2>/dev/null || printf '0')
+  if [[ -z "$devices" || "$expected" -le 0 ]]; then
+    GPU_CAPS_CACHE_KEY="__unset__"
+    SELECTED_GPU_CAPS_VALUE=""
+    GPU_CAPS_CACHE_OK=1
+    return 1
+  fi
+  if ! raw=$(nvidia-smi --id="$devices" --query-gpu=compute_cap --format=csv,noheader 2>/dev/null); then
+    # Never cache a failed probe; a transient nvidia-smi error must not pin
+    # this process to compatibility mode forever.
+    GPU_CAPS_CACHE_KEY="__unset__"
+    SELECTED_GPU_CAPS_VALUE=""
+    GPU_CAPS_CACHE_OK=1
+    return 1
+  fi
+  if [[ -n "$raw" ]]; then
+    local -a caps=()
+    local _bad_probe=0
+    while IFS= read -r cap || [[ -n "$cap" ]]; do
+      cap=${cap%$'\r'}
+      cap=${cap#"${cap%%[![:space:]]*}"}
+      cap=${cap%"${cap##*[![:space:]]}"}
+      [[ -n "$cap" ]] || continue
+      if [[ "$cap" =~ ^[0-9]+\.[0-9]+$ ]]; then
+        caps+=("$cap")
+        continue
+      fi
+      if [[ "$cap" == *","* || "$cap" == *$'\t'* ]]; then
+        # --query-gpu=compute_cap --format=csv,noheader emits one value per
+        # line.  Never guess a capability out of a malformed/multi-column row.
+        _bad_probe=1
+        break
+      fi
+      # Non-numeric single tokens such as N/A flow through as unknown class;
+      # the whole selection then fails closed to compatibility mode.
+      caps+=("$cap")
+    done <<< "$raw"
+    if (( _bad_probe )); then
+      GPU_CAPS_CACHE_KEY="__unset__"
+      SELECTED_GPU_CAPS_VALUE=""
+      GPU_CAPS_CACHE_OK=1
+      return 1
+    fi
+    count=${#caps[@]}
+    if (( count != expected )); then
+      # Partial/ambiguous query output is unsafe to interpret as all-native
+      # SM75; treat the whole selection as unknown compatibility mode.
+      GPU_CAPS_CACHE_KEY="__unset__"
+      SELECTED_GPU_CAPS_VALUE=""
+      GPU_CAPS_CACHE_OK=1
+      return 1
+    fi
+    for cap in "${caps[@]}"; do
+      out+="${cap}"$'\n'
+    done
+  fi
+  if [[ -z "$out" ]]; then
+    GPU_CAPS_CACHE_KEY="__unset__"
+    SELECTED_GPU_CAPS_VALUE=""
+    GPU_CAPS_CACHE_OK=1
+    return 1
+  fi
+  GPU_CAPS_CACHE_KEY=$devices
+  GPU_CAPS_CACHE_VALUE=$out
+  SELECTED_GPU_CAPS_VALUE=$out
+  GPU_CAPS_CACHE_OK=0
+  return 0
+}
+
+classify_selected_gpu_arch() {
+  local caps=${SELECTED_GPU_CAPS_VALUE:-} cap major minor
+  local seen_sm75=0 seen_non=0 seen_legacy=0 seen_unknown=0
+  while IFS= read -r cap || [[ -n "$cap" ]]; do
+    [[ -n "$cap" ]] || continue
+    if [[ "$cap" == "7.5" ]]; then
+      seen_sm75=1
+    elif [[ "$cap" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+      major=$((10#${BASH_REMATCH[1]}))
+      minor=$((10#${BASH_REMATCH[2]}))
+      if (( major > 7 || (major == 7 && minor > 5) )); then
+        seen_non=1
+      elif (( major < 7 || (major == 7 && minor < 5) )); then
+        seen_legacy=1
+      else
+        # Numerically 7.5 but not the exact canonical string (e.g. 7.05/7.50):
+        # fail closed instead of claiming native SM75.
+        seen_unknown=1
+      fi
+    else
+      seen_unknown=1
+    fi
+  done <<< "$caps"
+  if (( seen_legacy )); then
+    EFFECTIVE_GPU_ARCH_CLASS=unsupported_legacy
+  elif (( seen_non )); then
+    EFFECTIVE_GPU_ARCH_CLASS=non_sm75
+  elif (( seen_unknown )); then
+    EFFECTIVE_GPU_ARCH_CLASS=unknown
+  elif (( seen_sm75 )); then
+    EFFECTIVE_GPU_ARCH_CLASS=sm75
+  else
+    EFFECTIVE_GPU_ARCH_CLASS=unknown
+  fi
+  local kinds=0
+  (( seen_sm75 )) && kinds=$((kinds + 1))
+  (( seen_non )) && kinds=$((kinds + 1))
+  (( seen_legacy )) && kinds=$((kinds + 1))
+  (( seen_unknown )) && kinds=$((kinds + 1))
+  if (( kinds > 1 )); then
+    EFFECTIVE_GPU_ARCH_MIXED=1
+  else
+    EFFECTIVE_GPU_ARCH_MIXED=0
+  fi
+  EFFECTIVE_GPU_CAPS_DISPLAY=$(printf '%s' "$caps" | awk 'NF { printf "%s%s", sep, $0; sep="," }')
+}
+
+resolve_effective_arch_mode() {
+  # Never trust cache variables supplied by --set/presets/env or a previous
+  # probe; run the authoritative probe and check its success status.
+  GPU_CAPS_CACHE_KEY="__unset__"
+  GPU_CAPS_CACHE_VALUE=""
+  GPU_CAPS_CACHE_OK=1
+  SELECTED_GPU_CAPS_VALUE=""
+  if ! selected_gpu_compute_caps; then
+    SELECTED_GPU_CAPS_VALUE=""
+  fi
+  classify_selected_gpu_arch
+  FORCE_SM75_FEATURES=${FORCE_SM75_FEATURES:-0}
+  case "${FORCE_SM75_FEATURES}" in
+    1|true|yes|on) FORCE_SM75_FEATURES=1 ;;
+    *) FORCE_SM75_FEATURES=0 ;;
+  esac
+  case "${EFFECTIVE_GPU_ARCH_CLASS}" in
+    sm75)
+      # Pure SM75 is native mode; never keep a stale forced flag.
+      FORCE_SM75_FEATURES=0
+      EFFECTIVE_ARCH_MODE=sm75_native
+      EFFECTIVE_SM75_FEATURES_ENABLED=1
+      ;;
+    non_sm75|unsupported_legacy|unknown)
+      if [[ "$FORCE_SM75_FEATURES" == 1 ]]; then
+        EFFECTIVE_ARCH_MODE=sm75_forced
+        EFFECTIVE_SM75_FEATURES_ENABLED=1
+      else
+        EFFECTIVE_ARCH_MODE=mainline_compat
+        EFFECTIVE_SM75_FEATURES_ENABLED=0
+      fi
+      ;;
+    *)
+      EFFECTIVE_GPU_ARCH_CLASS=unknown
+      if [[ "$FORCE_SM75_FEATURES" == 1 ]]; then
+        EFFECTIVE_ARCH_MODE=sm75_forced
+        EFFECTIVE_SM75_FEATURES_ENABLED=1
+      else
+        EFFECTIVE_ARCH_MODE=mainline_compat
+        EFFECTIVE_SM75_FEATURES_ENABLED=0
+      fi
+      ;;
+  esac
+  export EFFECTIVE_ARCH_MODE EFFECTIVE_GPU_ARCH_CLASS EFFECTIVE_GPU_ARCH_MIXED
+}
+
+sm75_features_enabled() {
+  # Direct callers / unit tests that never run the launch gate keep the legacy
+  # SM75 behavior; the authoritative gate below is always applied in the main
+  # launch flows.
+  if [[ "${SM75_GATE_APPLIED:-0}" != "1" ]]; then
+    return 0
+  fi
+  [[ "${EFFECTIVE_SM75_FEATURES_ENABLED:-0}" == "1" ]]
+}
+
+detect_gpu_arch_class() {
+  resolve_effective_arch_mode
+  printf '%s\n' "$EFFECTIVE_GPU_ARCH_CLASS"
+}
+
+_sm75_key_is_sm75_only() {
+  case "$1" in
+    QWEN4_SM75_TUNING|QWEN4_HC_SP|VLLM_SM75_PREFER_HUMMING|DEEPSEEK_MARLIN|\
+    PLE_PLACEMENT|VLLM_KV_CACHE_LAYOUT|PREFIX_CACHE_RETENTION_INTERVAL|\
+    PREFIX_CACHE_NEXT_TURN_RETENTION|ACTIVATION_STEERING|\
+    ACTIVATION_STEERING_VECTORS|ACTIVATION_STEERING_CAPTURE|\
+    DECODE_CONTEXT_PARALLEL_SIZE|VLLM_DFLASH_PREP_SEQ_LENS|\
+    VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC|VLLM_SPARSE_INDEXER_MAX_LOGITS_MB|\
+    VLLM_USE_BREAKABLE_CUDAGRAPH|SPECULATIVE_DRAFT_SAMPLE_METHOD|\
+    SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH|SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION)
+      return 0 ;;
+    QWEN4_*|MUSE_*|NEMO_*|INKLING_*|GGUF_*|VLLM_SM75_*|VLLM_QWEN4_*|\
+    VLLM_MUSE_*|VLLM_NEMO_*|VLLM_INKLING_*|VLLM_TURBOQUANT_*|VLLM_DFLASH_*|\
+    VLLM_SWA_*|VLLM_ACTIVATION_*|VLLM_QWEN_AUDIT_*|VLLM_INT8KV_*|PREFIX_CACHE_*)
+      return 0 ;;
+  esac
+  return 1
+}
+
+restore_sm75_gate_memory() {
+  local key
+  if [[ "${SM75_GATE_APPLIED:-0}" != "1" && ${#SM75_GATE_CHANGED_KEYS[@]} -eq 0 ]]; then
+    return 0
+  fi
+  for key in "${SM75_GATE_CHANGED_KEYS[@]}"; do
+    if [[ "${SM75_GATE_SAVED_PRESENT[$key]:-0}" == "1" ]]; then
+      printf -v "$key" '%s' "${SM75_GATE_SAVED_VALUES[$key]}"
+      if [[ "${SM75_GATE_SAVED_EXPORTED[$key]:-0}" == "1" ]]; then
+        export "$key"
+      else
+        export -n "$key" 2>/dev/null || true
+      fi
+    else
+      unset "$key" || true
+    fi
+  done
+  SM75_GATE_CHANGED_KEYS=()
+  SM75_GATE_SUPPRESSED_KEYS=()
+  SM75_GATE_SAVED_VALUES=()
+  SM75_GATE_SAVED_PRESENT=()
+  SM75_GATE_SAVED_EXPORTED=()
+  SM75_GATE_SUPPRESSED_SET=()
+  SM75_GATE_APPLIED=0
+}
+
+_sm75_gate_apply() {
+  local key=$1 new_value=$2 orig="" was_defined=0 decl=""
+  if declare -p "$key" >/dev/null 2>&1; then
+    was_defined=1
+    orig=${!key}
+    decl=$(declare -p "$key" 2>/dev/null || true)
+  fi
+  if [[ "$new_value" == "__UNSET__" ]]; then
+    (( was_defined )) || return 0
+    if [[ -z "${SM75_GATE_SAVED_PRESENT[$key]+x}" ]]; then
+      SM75_GATE_SAVED_PRESENT[$key]=1
+      SM75_GATE_SAVED_VALUES[$key]=$orig
+      if [[ "$decl" == "declare -x"* ]]; then
+        SM75_GATE_SAVED_EXPORTED[$key]=1
+      else
+        SM75_GATE_SAVED_EXPORTED[$key]=0
+      fi
+      SM75_GATE_CHANGED_KEYS+=("$key")
+    fi
+    [[ -n "$orig" ]] && SM75_GATE_SUPPRESSED_KEYS+=("$key")
+    SM75_GATE_SUPPRESSED_SET["$key"]=1
+    unset "$key" || true
+    return 0
+  fi
+  if (( was_defined )) && [[ "$orig" == "$new_value" ]]; then
+    return 0
+  fi
+  if [[ -z "${SM75_GATE_SAVED_PRESENT[$key]+x}" ]]; then
+    if (( was_defined )); then
+      SM75_GATE_SAVED_PRESENT[$key]=1
+      SM75_GATE_SAVED_VALUES[$key]=$orig
+      if [[ "$decl" == "declare -x"* ]]; then
+        SM75_GATE_SAVED_EXPORTED[$key]=1
+      else
+        SM75_GATE_SAVED_EXPORTED[$key]=0
+      fi
+    else
+      SM75_GATE_SAVED_PRESENT[$key]=0
+      SM75_GATE_SAVED_VALUES[$key]=""
+      SM75_GATE_SAVED_EXPORTED[$key]=0
+    fi
+    SM75_GATE_CHANGED_KEYS+=("$key")
+  fi
+  [[ -n "$orig" && "$orig" != "$new_value" ]] && SM75_GATE_SUPPRESSED_KEYS+=("$key")
+  printf -v "$key" '%s' "$new_value"
+  export "$key" || true
+}
+
+_sm75_gate_normalize_generic_fields() {
+  local key value lower
+  key=KV_CACHE_DTYPE
+  if declare -p "$key" >/dev/null 2>&1; then
+    value=${!key}
+    case "$value" in
+      ""|auto|fp16|float16|bfloat16|fp8|fp8_e4m3|fp8_e5m2) ;;
+      *) _sm75_gate_apply "$key" auto ;;
+    esac
+  fi
+  key=SPECULATIVE_METHOD
+  if declare -p "$key" >/dev/null 2>&1; then
+    value=${!key}
+    case "$value" in
+      ""|none|mtp) ;;
+      *)
+        _sm75_gate_apply "$key" none
+        _sm75_gate_apply SPECULATIVE_TOKENS 0
+        _sm75_gate_apply SPECULATIVE_MODEL ""
+        ;;
+    esac
+  else
+    local dflash_key
+    for dflash_key in \
+      SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH \
+      SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION \
+      SPECULATIVE_DRAFT_SAMPLE_METHOD \
+      SPECULATIVE_ATTENTION_BACKEND \
+      SPECULATIVE_DRAFT_TP_SIZE \
+      SPECULATIVE_MAX_MODEL_LEN \
+      SPECULATIVE_KV_CACHE_DTYPE; do
+      if declare -p "$dflash_key" >/dev/null 2>&1; then
+        _sm75_gate_apply "$dflash_key" "__UNSET__"
+      fi
+    done
+  fi
+  key=SPECULATIVE_KV_CACHE_DTYPE
+  if declare -p "$key" >/dev/null 2>&1; then
+    value=${!key}
+    case "$value" in
+      ""|auto|float16|fp8) ;;
+      *) _sm75_gate_apply "$key" auto ;;
+    esac
+  fi
+  key=QUANTIZATION
+  if declare -p "$key" >/dev/null 2>&1; then
+    value=${!key}
+    lower=${value,,}
+    case "$lower" in
+      humming|fractional_q4|sm75_wint8|inkling2)
+        _sm75_gate_apply "$key" ""
+        ;;
+      esac
+  fi
+  key=ATTENTION_BACKEND
+  if declare -p "$key" >/dev/null 2>&1; then
+    value=${!key}
+    lower=${value,,}
+    case "$lower" in
+      *flashqla*|*sm75*) _sm75_gate_apply "$key" "__UNSET__" ;;
+    esac
+  fi
+  key=SPECULATIVE_METHOD
+  if declare -p "$key" >/dev/null 2>&1; then
+    value=${!key}
+    case "$value" in
+      ""|none|mtp)
+        local dflash_key
+        for dflash_key in \
+          SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH \
+          SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION \
+          SPECULATIVE_DRAFT_SAMPLE_METHOD \
+          SPECULATIVE_ATTENTION_BACKEND \
+          SPECULATIVE_DRAFT_TP_SIZE \
+          SPECULATIVE_MAX_MODEL_LEN \
+          SPECULATIVE_KV_CACHE_DTYPE; do
+          if declare -p "$dflash_key" >/dev/null 2>&1; then
+            _sm75_gate_apply "$dflash_key" "__UNSET__"
+          fi
+        done
+        if [[ "$value" == "" || "$value" == none ]] &&
+           declare -p SPECULATIVE_MODEL >/dev/null 2>&1; then
+          _sm75_gate_apply SPECULATIVE_MODEL "__UNSET__"
+        fi
+        ;;
+    esac
+  fi
+  if declare -p SPECULATIVE_CONFIG >/dev/null 2>&1; then
+    if [[ -n "${SPECULATIVE_CONFIG:-}" ]]; then
+      _sm75_gate_apply SPECULATIVE_CONFIG "__UNSET__"
+    fi
+  fi
+  local json_key json_value json_cleaned
+  for json_key in ADDITIONAL_CONFIG_JSON COMPILATION_CONFIG_JSON HF_OVERRIDES_JSON; do
+    declare -p "$json_key" >/dev/null 2>&1 || continue
+    json_value=${!json_key}
+    [[ -n "$json_value" ]] || continue
+    json_cleaned=$(python3 - "$json_value" <<'PY'
+import json
+import sys
+
+raw = sys.argv[1]
+try:
+    parsed = json.loads(raw)
+except Exception:
+    print(raw)
+    raise SystemExit(0)
+if not isinstance(parsed, (dict, list)):
+    print(raw)
+    raise SystemExit(0)
+
+drop = object()
+
+
+def clean(item):
+    if isinstance(item, dict):
+        result = {}
+        for key, value in item.items():
+            lowered = str(key).lower()
+            if lowered in {"qwen4_loop_adapter", "qwen4_moe", "use_breakable_cudagraph"} or "sm75" in lowered:
+                continue
+            if lowered == "gdn_prefill_backend" and str(value).lower() == "flashqla_legacy":
+                continue
+            cleaned = clean(value)
+            if cleaned is not drop:
+                result[key] = cleaned
+        return result
+    if isinstance(item, list):
+        return [value for value in (clean(child) for child in item) if value is not drop]
+    if isinstance(item, str):
+        lowered = item.lower()
+        if lowered == "flashqla_legacy" or lowered.startswith("vllm_sm75"):
+            return drop
+    return item
+
+
+sanitized = clean(parsed)
+if sanitized == parsed:
+    print(raw)
+else:
+    print(json.dumps(sanitized) if sanitized else "")
+PY
+) || {
+      _sm75_gate_apply "$json_key" "__UNSET__"
+      continue
+    }
+    if [[ "$json_cleaned" != "$json_value" ]]; then
+      _sm75_gate_apply "$json_key" "$json_cleaned"
+    fi
+  done
+}
+
+_sm75_state_preserve_key() {
+  local key=$1 value=$2
+  if [[ -z "${SM75_GATE_SAVED_PRESENT[$key]+x}" ]]; then
+    SM75_GATE_CHANGED_KEYS+=("$key")
+    SM75_GATE_SAVED_EXPORTED[$key]=0
+  fi
+  SM75_GATE_SAVED_PRESENT[$key]=1
+  SM75_GATE_SAVED_VALUES[$key]=$value
+  if [[ -n "$value" ]]; then
+    SM75_GATE_SUPPRESSED_KEYS+=("$key")
+  fi
+}
+
+sm75_read_state_pairs() {
+  # Non-executing decoder for the shell-quoted state file (%q and shlex
+  # quoting).  Never source untrusted state from print/preflight paths.
+  python3 - "$1" <<'PY'
+import re
+import shlex
+import sys
+
+path = sys.argv[1]
+
+
+def decode_ansi_c(body: str) -> str:
+    simple = {
+        "a": "\a",
+        "b": "\b",
+        "e": "\x1b",
+        "E": "\x1b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+    }
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\":
+            out += ch.encode("utf-8", "surrogateescape")
+            i += 1
+            continue
+        i += 1
+        if i >= len(body):
+            out += b"\\"
+            break
+        code = body[i]
+        i += 1
+        if code in simple:
+            out += simple[code].encode("utf-8")
+        elif code in "01234567":
+            digits = code
+            while i < len(body) and len(digits) < 3 and body[i] in "01234567":
+                digits += body[i]
+                i += 1
+            out.append(int(digits, 8) & 0xFF)
+        elif code == "x":
+            digits = ""
+            while i < len(body) and len(digits) < 2 and body[i] in "0123456789abcdefABCDEF":
+                digits += body[i]
+                i += 1
+            if not digits:
+                out += b"\\x"
+                continue
+            out.append(int(digits, 16))
+        elif code == "u" and i + 4 <= len(body):
+            try:
+                out += chr(int(body[i : i + 4], 16)).encode("utf-8", "surrogatepass")
+            except ValueError:
+                out += b"\\u"
+                continue
+            i += 4
+        elif code == "U" and i + 8 <= len(body):
+            try:
+                out += chr(int(body[i : i + 8], 16)).encode("utf-8", "surrogatepass")
+            except ValueError:
+                out += b"\\U"
+                continue
+            i += 8
+        elif code == "c" and i < len(body):
+            out.append(ord(body[i]) & 0x1F)
+            i += 1
+        else:
+            out += ("\\" + code).encode("utf-8", "surrogateescape")
+    return bytes(out).decode("utf-8", "surrogateescape")
+
+
+def decode(raw: str) -> str:
+    text = raw.strip()
+    if not text:
+        return ""
+    if text.startswith("$'") and text.endswith("'") and len(text) >= 3:
+        return decode_ansi_c(text[2:-1])
+    try:
+        parts = shlex.split(text, posix=True)
+        return parts[0] if parts else ""
+    except ValueError:
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+            return text[1:-1]
+        return text
+
+
+try:
+    with open(path, "r", encoding="utf-8", errors="surrogateescape", newline="\n") as stream:
+        for line in stream:
+            match = re.match(
+                r"^(launcher_state_version|[A-Z][A-Z0-9_]*)=(.*)$",
+                line.rstrip("\n"),
+            )
+            if not match:
+                continue
+            key, raw = match.groups()
+            sys.stdout.buffer.write(key.encode("ascii"))
+            sys.stdout.buffer.write(b"\0")
+            sys.stdout.buffer.write(decode(raw).encode("utf-8", "surrogateescape"))
+            sys.stdout.buffer.write(b"\0")
+except OSError:
+    pass
+PY
+}
+
+_sm75_load_state_originals() {
+  local state_file=${STATE_FILE:-}
+  [[ -f "$state_file" ]] || return 0
+  local -A old=()
+  local key value
+  while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    old["$key"]=$value
+  done < <(sm75_read_state_pairs "$state_file")
+  for key in "${!old[@]}"; do
+    if _sm75_key_is_sm75_only "$key"; then
+      _sm75_state_preserve_key "$key" "${old[$key]}"
+    fi
+  done
+  local old_kv=${old[KV_CACHE_DTYPE]-}
+  case "$old_kv" in
+    ""|auto|fp16|float16|bfloat16|fp8|fp8_e4m3|fp8_e5m2) ;;
+    *) _sm75_state_preserve_key KV_CACHE_DTYPE "$old_kv" ;;
+  esac
+  local old_quant=${old[QUANTIZATION]-}
+  case "${old_quant,,}" in
+    humming|fractional_q4|sm75_wint8|inkling2)
+      _sm75_state_preserve_key QUANTIZATION "$old_quant"
+      ;;
+  esac
+  local old_method=${old[SPECULATIVE_METHOD]-}
+  case "$old_method" in
+    ""|none|mtp) ;;
+    *)
+      _sm75_state_preserve_key SPECULATIVE_METHOD "$old_method"
+      [[ -n "${old[SPECULATIVE_TOKENS]+x}" ]] && _sm75_state_preserve_key SPECULATIVE_TOKENS "${old[SPECULATIVE_TOKENS]}"
+      [[ -n "${old[SPECULATIVE_MODEL]+x}" ]] && _sm75_state_preserve_key SPECULATIVE_MODEL "${old[SPECULATIVE_MODEL]}"
+      [[ -n "${old[SPECULATIVE_KV_CACHE_DTYPE]+x}" ]] && _sm75_state_preserve_key SPECULATIVE_KV_CACHE_DTYPE "${old[SPECULATIVE_KV_CACHE_DTYPE]}"
+      ;;
+  esac
+  local old_spec_kv=${old[SPECULATIVE_KV_CACHE_DTYPE]-}
+  case "$old_spec_kv" in
+    ""|auto|float16|fp8) ;;
+    *) _sm75_state_preserve_key SPECULATIVE_KV_CACHE_DTYPE "$old_spec_kv" ;;
+  esac
+  if [[ -n "${old[SPECULATIVE_CONFIG]+x}" && -n "${old[SPECULATIVE_CONFIG]}" ]]; then
+    _sm75_state_preserve_key SPECULATIVE_CONFIG "${old[SPECULATIVE_CONFIG]}"
+  fi
+  # Console/non-interactive compatibility launches pass fallback values for
+  # fields they cannot forward.  Preserve every old DFlash/draft field from the
+  # state file, including the three generic ones not classified SM75-only.
+  for key in \
+    SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH \
+    SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION \
+    SPECULATIVE_DRAFT_SAMPLE_METHOD \
+    SPECULATIVE_ATTENTION_BACKEND \
+    SPECULATIVE_DRAFT_TP_SIZE \
+    SPECULATIVE_MAX_MODEL_LEN; do
+    if [[ -n "${old[$key]+x}" && -n "${old[$key]}" ]]; then
+      _sm75_state_preserve_key "$key" "${old[$key]}"
+    fi
+  done
+  local old_attention=${old[ATTENTION_BACKEND]-}
+  case "${old_attention,,}" in
+    *flashqla*|*sm75*)
+      _sm75_state_preserve_key ATTENTION_BACKEND "$old_attention"
+      ;;
+  esac
+  local old_config_key old_config_value
+  for old_config_key in ADDITIONAL_CONFIG_JSON HF_OVERRIDES_JSON COMPILATION_CONFIG_JSON; do
+    old_config_value=${old[$old_config_key]-}
+    [[ -n "$old_config_value" ]] || continue
+    if python3 - "$old_config_value" <<'PY'
+import json
+import sys
+
+raw = sys.argv[1]
+tokens = (
+    "flashqla_legacy",
+    "qwen4_loop_adapter",
+    "qwen4_moe",
+    "vllm_sm75",
+    "sm75_",
+    "use_breakable_cudagraph",
+)
+try:
+    parsed = json.loads(raw)
+except Exception:
+    lowered = raw.lower()
+    raise SystemExit(0 if any(token in lowered for token in tokens) else 1)
+
+forbidden_keys = {"qwen4_loop_adapter", "qwen4_moe", "use_breakable_cudagraph"}
+
+
+def has_forbidden(item):
+    if isinstance(item, dict):
+        for key, value in item.items():
+            lowered = str(key).lower()
+            if lowered in forbidden_keys or "sm75" in lowered:
+                return True
+            if lowered == "gdn_prefill_backend" and str(value).lower() == "flashqla_legacy":
+                return True
+            if has_forbidden(value):
+                return True
+        return False
+    if isinstance(item, list):
+        return any(has_forbidden(value) for value in item)
+    if isinstance(item, str):
+        lowered = item.lower()
+        return lowered == "flashqla_legacy" or lowered.startswith("vllm_sm75")
+    return False
+
+
+raise SystemExit(0 if has_forbidden(parsed) else 1)
+PY
+    then
+      _sm75_state_preserve_key "$old_config_key" "$old_config_value"
+    fi
+  done
+}
+
+_sm75_gate_fail_unsupported_route() {
+  local route=$1
+  if [[ "${EFFECTIVE_ARCH_MODE:-}" == "sm75_forced" ]]; then
+    echo "ERROR: $route cannot run on the selected GPU: it relies on SM75-only kernels/loaders/formats that are unavailable even with forced SM75 feature settings." >&2
+  else
+    echo "ERROR: Non-SM75 mainline compatibility mode cannot run $route: it relies on SM75-only kernels/loaders/formats." >&2
+    echo "       Use an SM75 GPU; forced SM75 features are also blocked for this route." >&2
+  fi
+  return 1
+}
+
+sm75_ignored_settings_label() {
+  if ((${#SM75_GATE_SUPPRESSED_KEYS[@]})); then
+    printf '%s\n' "${SM75_GATE_SUPPRESSED_KEYS[@]}" | sort -u | paste -sd' ' -
+  else
+    printf 'none'
+  fi
+}
+
+sm75_compat_route_guard() {
+  [[ "${SM75_GATE_APPLIED:-0}" == "1" ]] || return 0
+  local family_lower=${MODEL_FAMILY:-}
+  local variant_lower=${MODEL_VARIANT:-}
+  family_lower=${family_lower,,}
+  variant_lower=${variant_lower,,}
+  case "${EFFECTIVE_ARCH_MODE:-}" in
+    mainline_compat|sm75_forced) ;;
+    *) return 0 ;;
+  esac
+  case "${MODEL_FAMILY:-}" in
+    deepseek_v41)
+      _sm75_gate_fail_unsupported_route "DeepSeek V4.1 GGUF (deepseek_v41_gguf loader)" || return 1
+      ;;
+    nemochonk)
+      _sm75_gate_fail_unsupported_route "NemoChonk (Humming/Mistral fork runtime)" || return 1
+      ;;
+  esac
+  if [[ -n "${FLASH_NEXT_ROUTE:-}" ||
+        "$family_lower" == *flash*next* ||
+        "$variant_lower" == *flash*next* ]]; then
+    _sm75_gate_fail_unsupported_route "Qwen3.8 Flash-Next (vllm_sm75_flash_next)" || return 1
+  fi
+  if [[ "${QWEN4_LOOP:-0}" == "1" ]]; then
+    _sm75_gate_fail_unsupported_route "Looped Qwen4 adapter" || return 1
+  fi
+  if [[ "${EFFECTIVE_ARCH_MODE:-}" == "sm75_forced" &&
+        -n "${ADDITIONAL_CONFIG_JSON:-}" ]]; then
+    if python3 - "$ADDITIONAL_CONFIG_JSON" <<'PY'
+import json
+import sys
+
+try:
+    config = json.loads(sys.argv[1])
+except ValueError:
+    raise SystemExit(1)
+
+
+def has_loop_adapter(item):
+    if isinstance(item, dict):
+        if "qwen4_loop_adapter" in item:
+            return True
+        return any(has_loop_adapter(value) for value in item.values())
+    if isinstance(item, list):
+        return any(has_loop_adapter(value) for value in item)
+    return False
+
+
+raise SystemExit(0 if has_loop_adapter(config) else 1)
+PY
+    then
+      _sm75_gate_fail_unsupported_route "Looped Qwen4 adapter (raw additional config)" || return 1
+    fi
+  fi
+  return 0
+}
+
+apply_non_sm75_compat_gate() {
+  local key
+  local -A seen=()
+  local -a candidates=()
+  restore_sm75_gate_memory
+  resolve_effective_arch_mode
+  SM75_GATE_APPLIED=1
+  if [[ "$EFFECTIVE_ARCH_MODE" == "sm75_native" ]]; then
+    return 0
+  fi
+  if [[ "$EFFECTIVE_ARCH_MODE" == "sm75_forced" ]]; then
+    echo "WARNING: FORCE_SM75_FEATURES=1 on non-SM75 GPUs (class=${EFFECTIVE_GPU_ARCH_CLASS}, caps=${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown}). SM75 features are forced; compatibility and quality risks are yours." >&2
+    if [[ "${EFFECTIVE_GPU_ARCH_CLASS}" == "unsupported_legacy" ]]; then
+      echo "WARNING: selected GPU is older than SM75; SM75 kernels are likely to fail." >&2
+    fi
+    sm75_compat_route_guard || return 1
+    return 0
+  fi
+  if [[ "${EFFECTIVE_GPU_ARCH_CLASS}" == "unsupported_legacy" ]]; then
+    echo "WARNING: selected GPU is older than SM75 (caps=${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown}); mainline compatibility mode is active and the route may fail." >&2
+  elif [[ "${EFFECTIVE_GPU_ARCH_MIXED}" == "1" ]]; then
+    echo "WARNING: mixed SM75 and non-SM75 GPUs (caps=${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown}); the whole instance uses mainline compatibility mode." >&2
+  elif [[ "${EFFECTIVE_GPU_ARCH_CLASS}" == "non_sm75" ]]; then
+    echo "WARNING: non-SM75 GPUs selected (caps=${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown}); applying vLLM mainline compatibility settings (repository image is still used)." >&2
+  else
+    echo "WARNING: GPU compute capability unknown (caps=${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown}); treating as non-SM75 mainline compatibility for safety." >&2
+  fi
+  # Strong SM75-only loaders/formats fail early with a clear message.
+  sm75_compat_route_guard || return 1
+  # Neutralize explicit SM75 only axes that otherwise fail validation.
+  for key in QWEN4_SM75_TUNING QWEN4_HC_SP VLLM_SM75_PREFER_HUMMING DEEPSEEK_MARLIN; do
+    if declare -p "$key" >/dev/null 2>&1; then
+      _sm75_gate_apply "$key" 0
+    fi
+  done
+  # Suppress every other SM75-only route/env setting in memory.
+  candidates=(
+    "${ROUTE_PROFILE_KEYS[@]}" "${NON_INTERACTIVE_CONFIG_KEYS[@]}"
+    "${INSTANCE_PRESET_EXTRA_KEYS[@]}"
+    VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_SM75_QSA_ATTN_CUDA
+    VLLM_SM75_QSA_GDN_WARPS VLLM_QWEN4_SM75_GDN_WARPS
+    VLLM_SM75_SPEC_SYNC_MODE
+  )
+  while IFS= read -r key; do
+    [[ -n "$key" ]] && candidates+=("$key")
+  done < <(compgen -e || true)
+  for key in "${candidates[@]}"; do
+    [[ -n "$key" ]] || continue
+    [[ -n "${seen[$key]+x}" ]] && continue
+    seen[$key]=1
+    case "$key" in
+      FORCE_SM75_FEATURES|QWEN4_SM75_TUNING|QWEN4_HC_SP|VLLM_SM75_PREFER_HUMMING|DEEPSEEK_MARLIN)
+        continue ;;
+      NEMO_DOCKER_BASE_IMAGE|*_DOCKER_BASE_IMAGE|*_DOCKER_IMAGE)
+        continue ;;
+    esac
+    _sm75_key_is_sm75_only "$key" || continue
+    _sm75_gate_apply "$key" "__UNSET__"
+  done
+  _sm75_gate_normalize_generic_fields
+  _sm75_load_state_originals
+  if ((${#SM75_GATE_SUPPRESSED_KEYS[@]})); then
+    local joined
+    joined=$(printf '%s\n' "${SM75_GATE_SUPPRESSED_KEYS[@]}" | sort -u | paste -sd, -)
+    echo "SM75 compatibility: saved-but-ignored settings: ${joined%,}" >&2
+  fi
+  return 0
 }
 
 recommend_gpu_rank_order() {
@@ -4013,7 +5019,6 @@ profile_summary() {
     MUSE_PP_LAYER_PARTITION
     QWEN4_PARALLEL
     QWEN4_PP_LAYER_PARTITION
-    MUSE_INT4_FLASHINFER_STAGING_MIB
     NEMO_FLASHINFER_STAGING_MIB
     NEMO_INDEXER_PREFILL_MAX_TOKENS
     INKLING_PREFIX_TILE
@@ -5186,9 +6191,6 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" MUSE_PP_LAYER_PARTITION "${MUSE_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" QWEN4_PARALLEL "${QWEN4_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" QWEN4_PP_LAYER_PARTITION "${QWEN4_PP_LAYER_PARTITION:-}"
-  if muse_int4_kv_selected; then
-    write_profile_entry "$target_file.tmp" MUSE_INT4_FLASHINFER_STAGING_MIB "${MUSE_INT4_FLASHINFER_STAGING_MIB:-}"
-  fi
   write_profile_entry "$target_file.tmp" NEMO_PARALLEL "${NEMO_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" NEMO_PP_LAYER_PARTITION "${NEMO_PP_LAYER_PARTITION:-}"
   write_profile_entry "$target_file.tmp" NEMO_FLASHINFER_STAGING_MIB "${NEMO_FLASHINFER_STAGING_MIB:-}"
@@ -7020,7 +8022,7 @@ refresh_quantization_after_model_select() {
 guess_precision_scheme() {
   local dir=${1:-${MODEL_DIR:-}}
   local quantization=${2:-${QUANTIZATION:-$(guess_quantization "$dir")}}
-  if [[ ( "$quantization" == compressed-tensors || "$quantization" == humming ) && -r "$dir/config.json" ]] &&
+  if [[ ( "$quantization" == compressed-tensors || "$quantization" == humming || "$quantization" == sm75_wint8 ) && -r "$dir/config.json" ]] &&
      python3 - "$dir/config.json" <<'PY_PRECISION'
 import json
 import sys
@@ -7124,7 +8126,7 @@ safe_mode_banner_lines() {
  Forced: ENFORCE_EAGER=1, KV_CACHE_DTYPE=float16, SPECULATIVE_METHOD=none,
          SPECULATIVE_TOKENS=0, no compilation config, no quantized KV,
          no prefix cache / disk KV, no steering, no tuned/custom kernels,
-         no DFlash2 / DSpine2. Local binding only.
+         no DFlash2 / DSpine2, non-looped DCP2 -> DCP1 oracle. Local binding only.
 ===============================================================
 EOF
 }
@@ -7186,14 +8188,31 @@ apply_runtime_policy_safe() {
   mode_set_forced KV_CACHE_DTYPE float16 "safety diagnostics (FP16 KV oracle)"
   export KV_CACHE_DTYPE
   unset VLLM_KV_CACHE_LAYOUT || true
+  if [[ "${DECODE_CONTEXT_PARALLEL_SIZE:-}" == 2 && "${QWEN4_LOOP:-0}" != 1 ]]; then
+    # Safety diagnostics force SPECULATIVE_METHOD=none; non-looped Qwen4 DCP2
+    # requires DFlash2. Fall back to the DCP1 oracle and keep the warning
+    # explicit rather than advertising DCP2 capacity for the oracle run.
+    conflicts+=("DECODE_CONTEXT_PARALLEL_SIZE=2->unset (safety diagnostics use DCP1 oracle)")
+    unset DECODE_CONTEXT_PARALLEL_SIZE || true
+  fi
 
   local method
   method=$(effective_speculative_method)
+  local explicit_spec_tokens=0
+  if config_key_has_explicit_value SPECULATIVE_TOKENS &&
+     [[ "${SPECULATIVE_TOKENS:-0}" != 0 ]]; then
+    explicit_spec_tokens=1
+  fi
   if [[ -n "$method" && "$method" != none ]]; then
     conflicts+=("SPECULATIVE_METHOD=$method->none")
-    if [[ "$strict" == 1 && "$legacy_preset" != 1 && ( -n "${CONFIG_OVERRIDE_SOURCE[SPECULATIVE_METHOD]:-}" || "${SPECULATIVE_METHOD_SOURCE:-}" == env || -n "${SPECULATIVE_TOKENS:-}" ) ]]; then
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 &&
+          ( -n "${CONFIG_OVERRIDE_SOURCE[SPECULATIVE_METHOD]:-}" ||
+            "${SPECULATIVE_METHOD_SOURCE:-}" == env ) ]]; then
       hard+=("SPECULATIVE_METHOD=$method conflicts with SAFETY_DIAGNOSTICS=1 (no speculative decoding)")
     fi
+  fi
+  if [[ "$strict" == 1 && "$legacy_preset" != 1 && "$explicit_spec_tokens" == 1 ]]; then
+    hard+=("SPECULATIVE_TOKENS=${SPECULATIVE_TOKENS:-} conflicts with SAFETY_DIAGNOSTICS=1 (no speculative decoding)")
   fi
   if [[ -n "${SPECULATIVE_CONFIG:-}" ]]; then
     conflicts+=("SPECULATIVE_CONFIG->disabled")
@@ -7230,7 +8249,25 @@ apply_runtime_policy_safe() {
   fi
   mode_set_forced QWEN4_HC_SP 0 "safety diagnostics (no tuned kernels)"
   QWEN4_SM75_TUNING_RESOLVED=0
-  if declare -F QWEN4_SM75_TUNING_EFFECTIVE >/dev/null 2>&1; then :; fi
+  # Runtime env flags are forwarded verbatim by tools/docker_runtime.sh. Force
+  # the Qwen4 SM75 tuning switches off even when a parent shell still exports
+  # them, so the safety oracle cannot inherit a tuned kernel path.
+  local sm75_env
+  for sm75_env in VLLM_QWEN4_SM75_TUNING VLLM_SM75_QSA_ATTN_CUDA \
+      VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_QWEN4_SM75_FUSED_FRAGMENTS \
+      VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY; do
+    if [[ -n "${!sm75_env:-}" && "${!sm75_env}" != 0 ]]; then
+      conflicts+=("${sm75_env}=${!sm75_env}->0")
+    fi
+    export "${sm75_env}=0"
+  done
+  for sm75_env in VLLM_QWEN4_SM75_GDN_WARPS VLLM_SM75_KV_SCALE_FILE \
+      VLLM_SM75_KV_SCALE_EXPECT_LAYERS; do
+    if [[ -n "${!sm75_env:-}" ]]; then
+      conflicts+=("${sm75_env}=${!sm75_env}->unset")
+      unset "$sm75_env" || true
+    fi
+  done
 
   if [[ -n "${COMPILATION_CONFIG_JSON:-}" ]]; then
     conflicts+=("COMPILATION_CONFIG_JSON->disabled")
@@ -7364,6 +8401,10 @@ apply_runtime_policy() {
   QWEN4_SM75_TUNING=${QWEN4_SM75_TUNING:-auto}
   QWEN4_HC_SP=${QWEN4_HC_SP:-auto}
   LIVE_METRICS=${LIVE_METRICS:-1}
+  if [[ "${EFFECTIVE_ARCH_MODE:-sm75_native}" == "mainline_compat" ]]; then
+    QWEN4_SM75_TUNING=0
+    QWEN4_HC_SP=0
+  fi
   export SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP LIVE_METRICS
 
   validate_runtime_policy_fields || return 1
@@ -7823,6 +8864,13 @@ validate_runtime_policy_fields() {
       errors=1
       ;;
   esac
+  case "${QWEN4_QSA_PREFILL:-auto}" in
+    auto|0|1) ;;
+    *)
+      echo "ERROR: QWEN4_QSA_PREFILL must be auto, 0, or 1 (got ${QWEN4_QSA_PREFILL:-})." >&2
+      errors=1
+      ;;
+  esac
   case "${QWEN4_HC_SP:-auto}" in
     auto|0|1) ;;
     *)
@@ -8002,6 +9050,7 @@ set_sm75_runtime_env() {
 }
 
 qwen_sm75_prefers_humming() {
+  sm75_features_enabled || return 1
   case "$MODEL_FAMILY" in
     qwen4_moe|qwen35|qwen35moe)
       [[ "${VLLM_SM75_PREFER_HUMMING:-1}" != 0 ]] && is_on_sm75_gpu_set 2>/dev/null
@@ -8015,14 +9064,30 @@ qwen_sm75_prefers_humming() {
 #   QWEN4_SM75_TUNING_ELIGIBLE (route/topology/quantization/KV match)
 #   QWEN4_SM75_HC_SP_ELIGIBLE   (PP1 validated HC-SP route)
 # This is the single source of truth used by both build_args and print_review.
+qwen4_sm75_kv_cache_dtype_eligible() {
+  case "${KV_CACHE_DTYPE:-}" in
+    fp8|fp8_e4m3|nvfp4) return 0 ;;
+    # FP16 main KV is validated on the TP4/PP1 DCP2 Quality route. Keep the
+    # existing TP2/TP2xPP2 eligibility unchanged until those combinations are
+    # covered by the capability-based gate cleanup.
+    auto|float16|fp16)
+      [[ "${TP_SIZE:-}" == 4 && "${PP_SIZE:-1}" == 1 &&
+         "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 2 &&
+         "${QUANTIZATION:-}" == modelopt_mixed ]] && return 0
+      ;;
+  esac
+  return 1
+}
+
 qwen4_sm75_route_eligibility() {
   QWEN4_SM75_TUNING_ELIGIBLE=0
   QWEN4_SM75_HC_SP_ELIGIBLE=0
   [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] || return 0
+  qwen4_sm75_kv_cache_dtype_eligible || return 0
   local qwen4_profile
   qwen4_profile=$(resolve_profile_file 2>/dev/null) || qwen4_profile=""
   if [[ "${PP_SIZE:-1}" == 1 &&
-        "${QWEN4_LOOP:-0}" == 0 && ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
+        "${QWEN4_LOOP:-0}" == 0 &&
         ( ( "${TP_SIZE:-}" == 4 &&
             ( "${QUANTIZATION:-}" == modelopt_mixed || "${QUANTIZATION:-}" == fp8 ) ) ||
           ( "${TP_SIZE:-}" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
@@ -8041,7 +9106,7 @@ qwen4_sm75_route_eligibility() {
   fi
   if [[ "${PP_SIZE:-1}" == 2 &&
         "${QWEN4_PARALLEL:-}" == tp2pp2 &&
-        "${QWEN4_LOOP:-0}" == 0 && ( "${KV_CACHE_DTYPE:-}" == fp8 || "${KV_CACHE_DTYPE:-}" == nvfp4 ) &&
+        "${QWEN4_LOOP:-0}" == 0 &&
         ( "${TP_SIZE:-}" == 2 &&
           ( "${QUANTIZATION:-}" == modelopt_mixed || "${QUANTIZATION:-}" == fp8 ) ) &&
         "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
@@ -8071,7 +9136,7 @@ resolve_qwen4_sm75_tuning() {
   case "${QWEN4_SM75_TUNING:-auto}" in
     1)
       if [[ "${QWEN4_SM75_TUNING_ELIGIBLE}" != 1 ]]; then
-        echo "ERROR: QWEN4_SM75_TUNING=1 requires Qwen4 on SM75 with a supported route/topology/quantization/KV (Qwen4 DFlash TP2/PP1, TP4/PP1, or TP2xPP2 fp8/nvfp4)." >&2
+        echo "ERROR: QWEN4_SM75_TUNING=1 requires Qwen4 DFlash on SM75 with a supported route/topology/quantization/KV (TP2/PP1, TP4/PP1, TP2xPP2; FP8/NVFP4/FP16 KV where the route supports it)." >&2
         return 1
       fi
       QWEN4_SM75_TUNING_RESOLVED=1
@@ -8090,7 +9155,11 @@ build_args() {
   local host_arg=$1
   local custom_all_reduce_mode dtype=half
   local mm_processor_kwargs=${MM_PROCESSOR_KWARGS:-}
-  if [[ "$MODEL_FAMILY" == inkling2 ]]; then
+  sm75_compat_route_guard || return 1
+  if ! sm75_features_enabled; then
+    # Non-SM75 mainline compatibility: do not force the fork's FP16 dtype.
+    dtype=auto
+  elif [[ "$MODEL_FAMILY" == inkling2 ]]; then
     dtype=bfloat16
   fi
 
@@ -8145,7 +9214,7 @@ build_args() {
   if [[ "$MODEL_FAMILY" == muse_glimmer && -n "${KV_CACHE_MIB:-}" ]]; then
     VLLM_ARGS+=(--kv-cache-memory-bytes "$((KV_CACHE_MIB * 1024 * 1024))")
   fi
-  if muse_nvfp4_humming_selected; then
+  if sm75_features_enabled && muse_nvfp4_humming_selected; then
     VLLM_ARGS+=(--kernel-config '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}')
   fi
   QWEN_SM75_PREFER_HUMMING=0
@@ -8156,7 +9225,7 @@ build_args() {
   # the explicit QWEN4_SM75_TUNING knob every time build_args runs.
   if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     VLLM_ARGS+=(--trust-remote-code --kernel-config.enable_jit_warmup=false)
-    if [[ "$QWEN_SM75_PREFER_HUMMING" == 0 ]]; then
+    if sm75_features_enabled && [[ "$QWEN_SM75_PREFER_HUMMING" == 0 ]]; then
       VLLM_ARGS+=(--moe-backend marlin)
     fi
   fi
@@ -8211,11 +9280,11 @@ build_args() {
         --gguf-expert-cache-slots "${GGUF_EXPERT_CACHE_SLOTS:-0}")
     fi
   fi
-  if [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == inkling2 ||
+  if sm75_features_enabled && { [[ -n "${FLASH_NEXT_ROUTE:-}" || "${MODEL_FAMILY:-}" == inkling2 ||
         "${MODEL_FAMILY:-}" == muse_glimmer ||
         ( "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 ) ]] ||
      is_qwen4_t10_dcp2_static_kv_profile ||
-     { [[ -z "${KV_DISK_CACHE_DIR:-}" ]] && is_docker_tp4_t10_qwen_profile; }; then
+     { [[ -z "${KV_DISK_CACHE_DIR:-}" ]] && is_docker_tp4_t10_qwen_profile; }; }; then
     VLLM_ARGS+=(--no-enable-extensible-kv-cache)
   fi
 
@@ -8280,34 +9349,75 @@ build_args() {
   [[ -n "${TOOL_CALL_PARSER:-}" ]] && VLLM_ARGS+=(--tool-call-parser "$TOOL_CALL_PARSER")
   [[ "${ENABLE_AUTO_TOOL_CHOICE:-0}" == "1" ]] && VLLM_ARGS+=(--enable-auto-tool-choice)
   local additional_config=${ADDITIONAL_CONFIG_JSON:-}
-  if [[ "${QWEN4_LOOP:-0}" == 1 ]]; then
-    additional_config=${additional_config:-'{"gdn_prefill_backend":"flashqla_legacy"}'}
-    additional_config=$(python3 -c '
-import json, sys
-config = json.loads(sys.argv[1])
-config["qwen4_loop_adapter"] = sys.argv[2]
-print(json.dumps(config))
-' "$additional_config" "$QWEN4_LOOP_ADAPTER") || return 1
-  fi
-  if [[ ( "$MODEL_FAMILY" == qwen4_moe && -n "${QWEN4_MOE_TOP_K:-}" ) ||
-        ( -n "$additional_config" && ( "$MODEL_FAMILY" == qwen4_moe || "$additional_config" == *\"qwen4_moe\"* ) ) ]]; then
-    additional_config=$(python3 -c '
-import json, sys
-raw, family, top_k, calibration = sys.argv[1:]
-config = json.loads(raw or "{}")
-if top_k and family == "qwen4_moe":
+  if [[ -n "$additional_config" || "$MODEL_FAMILY" == qwen4_moe || "${QWEN4_LOOP:-0}" == 1 ]]; then
+    additional_config=$(python3 - "$additional_config" "$MODEL_FAMILY" "${QWEN4_MOE_TOP_K:-}" "${QWEN4_MOE_NORM_CALIBRATION:-none}" "$(sm75_features_enabled && printf 1 || printf 0)" "${QWEN4_LOOP:-0}" "${QWEN4_LOOP_ADAPTER:-}" <<'PY'
+import json
+import sys
+
+raw, family, top_k, calibration, sm75_enabled, loop_enabled, adapter = sys.argv[1:]
+if raw.strip():
+    try:
+        config = json.loads(raw)
+    except ValueError as exc:
+        print(f"ERROR: ADDITIONAL_CONFIG_JSON is not valid JSON: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+else:
+    config = {}
+
+if sm75_enabled == "1":
     if not isinstance(config, dict):
-        raise SystemExit("Additional config JSON must contain an object.")
-    config["qwen4_moe"] = {"top_k": int(top_k), "norm_calibration": calibration}
-if isinstance(config, dict):
+        if (loop_enabled == "1") or (family == "qwen4_moe" and top_k):
+            raise SystemExit("ERROR: Additional config JSON must contain an object.")
+        print(raw)
+        raise SystemExit(0)
+    if loop_enabled == "1":
+        config.setdefault("gdn_prefill_backend", "flashqla_legacy")
+        config["qwen4_loop_adapter"] = adapter
+    if top_k and family == "qwen4_moe":
+        config["qwen4_moe"] = {"top_k": int(top_k), "norm_calibration": calibration}
     if family == "qwen4_moe":
         config.setdefault("gdn_prefill_backend", "flashqla_legacy")
     elif "qwen4_moe" in config:
         del config["qwen4_moe"]
     print(json.dumps(config) if config else "")
+    raise SystemExit(0)
+
+if not raw.strip():
+    raise SystemExit(0)
+
+
+drop = object()
+
+
+def clean(item):
+    if isinstance(item, dict):
+        result = {}
+        for key, value in item.items():
+            lowered = str(key).lower()
+            if lowered in {"qwen4_loop_adapter", "qwen4_moe", "use_breakable_cudagraph"} or "sm75" in lowered:
+                continue
+            if lowered == "gdn_prefill_backend" and str(value).lower() == "flashqla_legacy":
+                continue
+            cleaned = clean(value)
+            if cleaned is not drop:
+                result[key] = cleaned
+        return result
+    if isinstance(item, list):
+        return [value for value in (clean(child) for child in item) if value is not drop]
+    if isinstance(item, str):
+        lowered = item.lower()
+        if lowered == "flashqla_legacy" or lowered.startswith("vllm_sm75"):
+            return drop
+    return item
+
+
+sanitized = clean(config)
+if sanitized != config:
+    print(json.dumps(sanitized) if sanitized else "")
 else:
     print(raw)
-' "$additional_config" "$MODEL_FAMILY" "${QWEN4_MOE_TOP_K:-}" "${QWEN4_MOE_NORM_CALIBRATION:-none}") || return 1
+PY
+) || return 1
   fi
   [[ -n "$additional_config" ]] && VLLM_ARGS+=(--additional-config "$additional_config")
   [[ -n "${HF_OVERRIDES_JSON:-}" ]] && VLLM_ARGS+=(--hf-overrides "$HF_OVERRIDES_JSON")
@@ -8321,7 +9431,7 @@ else:
     VLLM_ARGS+=(--mm-processor-kwargs "$mm_processor_kwargs")
   fi
 
-  if [[ "$MODEL_FAMILY" == qwen* && -z "$additional_config" ]]; then
+  if sm75_features_enabled && [[ "$MODEL_FAMILY" == qwen* && -z "$additional_config" ]]; then
     VLLM_ARGS+=(--additional-config '{"gdn_prefill_backend":"flashqla_legacy"}')
   fi
 
@@ -8542,7 +9652,7 @@ server_command_summary() {
   if ((${#MUSE_RUNTIME_OPTIONS[@]})); then
     printf '%q ' "${MUSE_RUNTIME_OPTIONS[@]}"
   fi
-  if [[ "$MODEL_FAMILY" == nemochonk ]]; then
+  if sm75_features_enabled && [[ "$MODEL_FAMILY" == nemochonk ]]; then
     printf '%q ' \
       --env "VLLM_NEMO_FLASHINFER_STAGING_MIB=$RESOLVED_NEMO_FLASHINFER_STAGING_MIB" \
       --env "VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS=$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS"
@@ -8550,7 +9660,7 @@ server_command_summary() {
       printf '%q ' --env "VLLM_PP_LAYER_PARTITION=$NEMO_PP_LAYER_PARTITION"
     fi
   fi
-  if [[ "$MODEL_FAMILY" == inkling2 ]]; then
+  if sm75_features_enabled && [[ "$MODEL_FAMILY" == inkling2 ]]; then
     printf '%q ' --env "VLLM_INKLING_PREFIX_TILE=$RESOLVED_INKLING_PREFIX_TILE"
   fi
   if [[ -n "${NCCL_P2P_LEVEL:-}" ]]; then
@@ -8559,7 +9669,7 @@ server_command_summary() {
   if [[ -n "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}" ]]; then
     printf '%q ' --env "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS"
   fi
-  if [[ "$(current_prefix_cache_next_turn_label)" == on ]]; then
+  if sm75_features_enabled && [[ "$(current_prefix_cache_next_turn_label)" == on ]]; then
     printf '%q ' --env VLLM_SWA_NEXT_TURN_RETENTION=1
   fi
   printf '%q ' "${SERVER_ENTRYPOINT[@]}" "$VLLM_DOCKER_IMAGE"
@@ -8812,6 +9922,9 @@ run_compile_prewarm() {
     echo "Model: $MODEL_DIR"
     echo "Runtime policy: safety=${SAFETY_DIAGNOSTICS:-0} graph=${GRAPH_POLICY:-auto} tuning=${QWEN4_SM75_TUNING:-auto} hc-sp=${QWEN4_HC_SP:-auto} live-metrics=${LIVE_METRICS:-1}"
     echo "GPU devices: ${GPU_DEVICES:-}"
+    echo "Arch mode: ${EFFECTIVE_ARCH_MODE:-sm75_native}"
+    echo "Selected GPU caps: ${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown} (${EFFECTIVE_GPU_ARCH_CLASS:-unknown})"
+    echo "Ignored SM75 settings: $(sm75_ignored_settings_label)"
     echo "Parallel layout: DP${DP_SIZE:-1} x TP${TP_SIZE:-1} x PP${PP_SIZE:-1}"
     echo "DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-}" "${TP_SIZE:-1}" "${DP_SIZE:-1}" || true)"
     echo "Command: $(server_command_summary)"
@@ -8991,7 +10104,7 @@ run_startup_performance_sample() {
     --base-url "http://${url_host}:${PORT}/v1" --endpoint completions \
     --prompt-tokens "$prompt_tokens" --gen-tokens "$generation_tokens" \
     --label "$label" --prompt-variant "$variant" --out /dev/null \
-    --ignore-eos --repeat-text " 1 2 3 4" "${extra_args[@]}"
+    --ignore-eos --repeat-text " 1 2 3 4" --pre-warmup "${extra_args[@]}"
 }
 
 startup_performance_sample_values() {
@@ -9371,6 +10484,7 @@ launch_server() {
   echo "  Served name: $SERVED_NAME"
   echo "  Model: $MODEL_DIR"
   echo "  Bind: $host_arg:$PORT"
+  echo "  Arch mode: ${EFFECTIVE_ARCH_MODE:-sm75_native} (caps=${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown})"
 
   host_memory_gate || return 1
 
@@ -9645,6 +10759,10 @@ prepare_deepseek_v41_profile() {
 prepare_activation_steering_runtime() {
   local enabled vectors capture
 
+  if ! sm75_features_enabled 2>/dev/null; then
+    unset VLLM_ACTIVATION_STEERING_VECTORS VLLM_ACTIVATION_STEERING_CAPTURE
+    return 0
+  fi
   enabled=${ACTIVATION_STEERING:-}
   if [[ -z "$enabled" ]]; then
     if [[ -n "${ACTIVATION_STEERING_VECTORS:-}${ACTIVATION_STEERING_CAPTURE:-}${VLLM_ACTIVATION_STEERING_VECTORS:-}${VLLM_ACTIVATION_STEERING_CAPTURE:-}" ]]; then
@@ -9816,6 +10934,7 @@ prepare_runtime_defaults() {
   }; then
     MODEL_FAMILY=$detected_model_family
   fi
+  sm75_compat_route_guard || return 1
   if [[ -n "${QWEN4_MOE_TOP_K:-}" || -n "${QWEN4_MOE_NORM_CALIBRATION:-}" ]]; then
     if [[ "$MODEL_FAMILY" != qwen4_moe || ! "${QWEN4_MOE_TOP_K:-}" =~ ^[1-9][0-9]*$ ||
           ! "${QWEN4_MOE_NORM_CALIBRATION:-none}" =~ ^(none|token_alpha)$ ]]; then
@@ -9904,7 +11023,16 @@ prepare_runtime_defaults() {
   fi
   validate_parallel_layout "$GPU_DEVICES" "$effective_dp_size" "$TP_SIZE" "$effective_pp_size" || return 1
   if [[ "$MODEL_FAMILY" != deepseek_v41 ]]; then
-    QUANTIZATION=${QUANTIZATION:-$(guess_quantization "$MODEL_DIR")}
+    if [[ -z "${QUANTIZATION:-}" ]]; then
+      local _sm75_guessed_quant
+      _sm75_guessed_quant=$(guess_quantization "$MODEL_DIR")
+      if [[ "${EFFECTIVE_ARCH_MODE:-sm75_native}" == "mainline_compat" ]]; then
+        case "${_sm75_guessed_quant,,}" in
+          humming|fractional_q4|sm75_wint8|inkling2) _sm75_guessed_quant="" ;;
+        esac
+      fi
+      QUANTIZATION=$_sm75_guessed_quant
+    fi
   fi
   if [[ "$MODEL_FAMILY" == muse_glimmer && -n "${KV_CACHE_MIB:-}" &&
         ! "$KV_CACHE_MIB" =~ ^[1-9][0-9]{0,6}$ ]]; then
@@ -9951,7 +11079,7 @@ prepare_runtime_defaults() {
   fi
   QWEN_FLASH_HAS_PLE=0
   RESOLVED_PLE_PLACEMENT=""
-  if [[ "$MODEL_FAMILY" == qwen4 || "$MODEL_FAMILY" == qwen4_moe ]]; then
+  if [[ "$MODEL_FAMILY" == qwen4 || "$MODEL_FAMILY" == qwen4_moe ]] && sm75_features_enabled; then
     RESOLVED_PLE_PLACEMENT=$(requested_ple_placement)
     case "$RESOLVED_PLE_PLACEMENT" in
       auto|ssd|ram) ;;
@@ -9965,6 +11093,7 @@ prepare_runtime_defaults() {
     fi
   fi
   prepare_flash_next_profile || return 1
+  sm75_compat_route_guard || return 1
   PORT=${PORT:-8000}
   if config_key_has_override REASONING_BUDGET && [[ -n "${REASONING_BUDGET:-}" ]]; then
     echo "ERROR: Set thinking_token_budget per request in the Docker API." >&2
@@ -10145,11 +11274,15 @@ prepare_runtime_defaults() {
   esac
   validate_nccl_p2p_level || return 1
   if [[ -n "${DECODE_CONTEXT_PARALLEL_SIZE:-}" ]]; then
+    local dcp2_kv_dtype_ok=0
+    case "${KV_CACHE_DTYPE:-}" in
+      fp8|fp8_e4m3|auto|float16|fp16) dcp2_kv_dtype_ok=1 ;;
+    esac
     if [[ "$DECODE_CONTEXT_PARALLEL_SIZE" != 2 || "$MODEL_FAMILY" != qwen4_moe ||
           "$TP_SIZE" != 4 || "${PP_SIZE:-1}" != 1 || "$(docker_resolved_kv_cache_layout)" != BLNHC ||
-          "${KV_CACHE_DTYPE:-}" != fp8 ||
+          "$dcp2_kv_dtype_ok" != 1 ||
           ( "$speculative_method" != dflash && ( "${QWEN4_LOOP:-0}" != 1 || "$speculative_method" != none ) ) ]]; then
-      echo "ERROR: This context-parallel route requires Qwen4, FP8 KV, TP4 × PP1, DCP2, BLNHC, and DFlash2 or Looped Qwen4 AR." >&2
+      echo "ERROR: This context-parallel route requires Qwen4, FP8 or FP16 KV, TP4 × PP1, DCP2, BLNHC, and DFlash2 or Looped Qwen4 AR." >&2
       return 1
     fi
   fi
@@ -10163,11 +11296,13 @@ collect_config_env() {
   elif [[ -n "${PROFILE_FILE:-}${PROFILE:-}" ]]; then
     die "Profile not found: ${PROFILE_FILE:-$PROFILE}"
   fi
+  apply_non_sm75_compat_gate || die "SM75/mainline compatibility gate failed."
   prepare_runtime_defaults || rc=$?
   if (( rc != 0 )); then
     echo "ERROR: invalid runtime configuration." >&2
     exit "$rc"
   fi
+  sm75_compat_route_guard || exit 1
 }
 
 print_review() {
@@ -10176,6 +11311,13 @@ print_review() {
     clear >/dev/tty 2>/dev/null || true
   fi
   banner
+  local arch_mode_label=${EFFECTIVE_ARCH_MODE:-sm75_native}
+  local gpu_caps_label=${EFFECTIVE_GPU_CAPS_DISPLAY:-unknown}
+  local gpu_arch_class_label=${EFFECTIVE_GPU_ARCH_CLASS:-unknown}
+  local gpu_arch_mixed_label=""
+  [[ "${EFFECTIVE_GPU_ARCH_MIXED:-0}" == "1" ]] && gpu_arch_mixed_label=", mixed"
+  local ignored_sm75_label
+  ignored_sm75_label=$(sm75_ignored_settings_label)
   if [[ "${SAFETY_DIAGNOSTICS:-0}" == 1 ]]; then
     safe_mode_banner_lines
   fi
@@ -10215,6 +11357,9 @@ Launch summary:
   SM75 prefer Humming: $({ qwen_sm75_prefers_humming || muse_nvfp4_humming_selected; } && printf enabled || printf disabled)
   W/A type:             $(guess_precision_scheme "$MODEL_DIR" "${QUANTIZATION:-}")
   GPU devices:          ${GPU_DEVICES:-$(detect_default_gpu_devices)}
+  Arch mode:            $arch_mode_label
+  Selected GPU caps:    $gpu_caps_label (${gpu_arch_class_label}${gpu_arch_mixed_label})
+  Ignored SM75 settings: $ignored_sm75_label
   Parallel layout:      DP${DP_SIZE:-1} x TP${TP_SIZE} x PP${PP_SIZE:-1}
   DP/TP/PP rank layout: $(format_tp_rank_groups "${GPU_DEVICES:-$(detect_default_gpu_devices)}" "$TP_SIZE" "${DP_SIZE:-1}")
   KV precision:         ${KV_CACHE_DTYPE:-fp16}
@@ -10278,7 +11423,7 @@ EOF
     printf '  FlashInfer prefill staging budget: %s MiB/GPU\n' "$RESOLVED_NEMO_FLASHINFER_STAGING_MIB"
     printf '  SM75 indexer fast prefill limit:   %s tokens\n\n' "$RESOLVED_NEMO_INDEXER_PREFILL_MAX_TOKENS"
   fi
-  if [[ "$MODEL_FAMILY" == inkling2 ]]; then
+  if sm75_features_enabled && [[ "$MODEL_FAMILY" == inkling2 ]]; then
     printf '  Prefix prefill tile:   %s tokens\n\n' "$RESOLVED_INKLING_PREFIX_TILE"
   fi
 }
@@ -10293,10 +11438,13 @@ start_configured_service() {
     local DP_SIZE=${DP_SIZE:-} TP_SIZE=${TP_SIZE:-} PP_SIZE=${PP_SIZE:-}
   fi
 
+  apply_non_sm75_compat_gate || { restore_sm75_gate_memory; pause_enter; return 0; }
   if ! prepare_runtime_defaults; then
+    restore_sm75_gate_memory
     pause_enter
     return 0
   fi
+  sm75_compat_route_guard || { restore_sm75_gate_memory; pause_enter; return 0; }
 
   apply_mode
   set_sm75_runtime_env
@@ -10304,18 +11452,21 @@ start_configured_service() {
   print_review
   if current_service_info >/dev/null; then
     confirm_restart_existing || {
+      restore_sm75_gate_memory
       pause_enter
       return 0
     }
   else
-    confirm_start || return 0
+    confirm_start || { restore_sm75_gate_memory; return 0; }
   fi
 
   if launch_server; then
+    restore_sm75_gate_memory
     echo
     echo "Press Enter to return to the main menu. The service will keep running."
     pause_enter
   else
+    restore_sm75_gate_memory
     echo
     echo "Returned to main menu."
     pause_enter
@@ -10728,6 +11879,9 @@ run_preflight_checks() {
     --dp-size "${DP_SIZE:-1}"
     --kv-cache-dtype "${KV_CACHE_DTYPE:-fp16}"
   )
+  if [[ "${FORCE_SM75_FEATURES:-0}" == "1" ]]; then
+    args+=(--force-sm75-features)
+  fi
   "$python_bin" "$PROJECT_ROOT/tools/launcher_preflight.py" "${args[@]}"
 }
 

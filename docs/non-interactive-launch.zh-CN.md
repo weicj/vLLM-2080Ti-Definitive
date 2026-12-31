@@ -47,15 +47,15 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 # 保存已解析的完整配置（模型路径、端点、GPU、Profile、对话默认设置）
 ./launcher.sh \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
-  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env \
+  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
-  --served-name muse-650k --port 8000 --service-scope lan \
+  --served-name muse-500k --port 8000 --service-scope lan \
   --gpu-devices 0,1 --mode fast \
-  --save-instance-preset muse-2x650k
+  --save-instance-preset muse-2x500k
 
 # 一条命令切换/启动已保存的预设（CLI/环境变量仍优先于预设值）
-./launcher.sh --instance-preset muse-2x650k
-./launcher.sh --instance-preset muse-2x650k --port 8010 --print-config
+./launcher.sh --instance-preset muse-2x500k
+./launcher.sh --instance-preset muse-2x500k --port 8010 --print-config
 
 # 列出、导出、以新名称导入、删除预设
 ./launcher.sh --list-instance-presets
@@ -99,6 +99,24 @@ console 的 Service 设置也提供同一开关）后，只会跳过 launcher �
 这不是容量提升，只改变准入策略。仍需为 prefill 激活留出余量，并在目标负载下
 检查实时 KV 总和。该开关默认关闭。
 
+## SM75 与主线 GPU 兼容模式
+
+所选显卡全部为 SM75 时，launcher 保持原生 SM75 运行时和设置。非 SM75、SM75 与
+非 SM75 混用、低于 SM75 或计算能力未知的选择会自动回退到 vLLM 主线兼容模式，
+仍使用同一仓库镜像：SM75 专用设置保留但不会生效，KV 精度解析为 `auto`，启动
+警告会列出被忽略的字段。DeepSeek V4.1 GGUF、NemoChonk、Qwen Flash-Next、
+Looped Qwen4 等依赖 SM75 的路线会提前报错。`--force-sm75-features` 或
+`FORCE_SM75_FEATURES=1`（也可通过控制台确认开关开启）可在非 SM75 显卡上强制
+使用 SM75 特性，风险自担；launcher 的底层硬校验仍然生效。
+
+## SM75 通用 W8A8 线性层路径
+
+`VLLM_SM75_WINT8_LINEAR=auto`（默认）让随仓库发布的 W8 路线继续使用 Humming；
+`force` 选择通用 SM75 W8A8 内核，`off` 关闭该路径。`--quantization sm75_wint8`
+覆写会显式选择同一路径。仓库内 Muse INT8 `-wint8` Profile 设置
+`VLLM_SM75_WINT8_LINEAR=force`。W8A8 相对 Humming 默认路径是有损的，因此这些
+Profile 变体为显式 opt-in。
+
 ## SM75 FlashInfer PCIe 归约
 
 在 SM75 多卡路线上，自定义 all-reduce 默认启用；当满足以下全部条件时，launcher
@@ -129,8 +147,7 @@ SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
 
 使用 `--vllm-dflash-prep-seq-lens 1` 开启（或 `--set VLLM_DFLASH_PREP_SEQ_LENS=2`
 启用逐次校验）。launcher 会拒绝 `0`/`1`/`2` 以外的值，并把导出的变量传入容器。
-`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。已有 2×T10 Muse INT4
-对照测量与一致性细节见 [Muse 基准](muse-glimmer-benchmarks.zh-CN.md#dflash-prep-seq-lens)。
+`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。
 
 ## SWA 下一轮前缀保留
 

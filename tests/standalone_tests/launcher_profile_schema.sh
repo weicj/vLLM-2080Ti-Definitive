@@ -776,14 +776,35 @@ done
 (
   unset PROFILE_FILE
   PROFILE=2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse INT4 profile name'
   PROFILE=2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env
   assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse INT4 profile name'
   PROFILE=2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse INT4 dual profile name'
+  PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
+    "$(resolve_profile_file)" 'Superseded Muse INT4 dual profile name'
+  PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+    "$(resolve_profile_file)" 'Superseded Muse INT4 four-stream profile name'
+  PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x250K-text-image.env
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+    "$(resolve_profile_file)" 'Transitional Muse INT4 4x250K profile name'
+  PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x240K-text-image.env
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+    "$(resolve_profile_file)" 'Transitional Muse INT4 4x240K profile name'
+  PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x230K-text-image.env
+  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+    "$(resolve_profile_file)" 'Transitional Muse INT4 4x230K profile name'
+  PROFILE=muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env
+  assert_eq "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env" \
+    "$(resolve_profile_file)" 'Superseded Muse INT8 pipeline profile name'
+  PROFILE=qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x200K-text-image.env
+  assert_eq "$PROFILE_DIR/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env" \
+    "$(resolve_profile_file)" 'Transitional Qwen4 quality profile name'
   PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env
   assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env" \
     "$(resolve_profile_file)" 'Renamed Muse INT4 FP8-KV profile name'
@@ -820,10 +841,35 @@ done
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
-  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env"
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
   assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 profile staging budget"
+  if profile_key_is_allowed MUSE_INT4_FLASHINFER_STAGING_MIB; then
+    echo "MUSE_INT4_FLASHINFER_STAGING_MIB must not be allowed in route profiles" >&2
+    exit 1
+  fi
+  staging_profile=$(mktemp)
+  trap 'rm -f -- "$staging_profile"' EXIT
+  cat > "$staging_profile" <<'ENV'
+MODEL_FAMILY=muse_glimmer
+MODEL_VARIANT=int4
+QUANTIZATION=fractional_q4
+KV_CACHE_DTYPE=int4_group32_swa_fp16
+MUSE_INT4_FLASHINFER_STAGING_MIB=16
+MAX_MODEL_LEN=262144
+GPU_UTIL=0.89
+MAX_NUM_SEQS=4
+MESSAGE_TYPE=text+image
+SPECULATIVE_METHOD=dflash
+SPECULATIVE_TOKENS=7
+ENV
+  if validate_profile_keys_for_launcher "$staging_profile" 2>/dev/null; then
+    echo "profile staging budget unexpectedly accepted" >&2
+    exit 1
+  fi
+  rm -f -- "$staging_profile"
+  trap - EXIT
 
   parse_launcher_args --set MUSE_INT4_FLASHINFER_STAGING_MIB=64
   apply_profile_overrides "$muse_profile"
@@ -855,13 +901,18 @@ done
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
-  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env"
+  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
-  assert_eq 262144 "$MAX_MODEL_LEN" "Muse INT4 four-stream context"
+  assert_eq 220000 "$MAX_MODEL_LEN" "Muse INT4 four-stream context"
   assert_eq 4 "$MAX_NUM_SEQS" "Muse INT4 four-stream concurrency"
-  assert_eq 0.89 "$GPU_UTIL" "Muse INT4 four-stream GPU utilization"
-  assert_eq 16 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 four-stream staging budget"
+  assert_eq 0.875 "$GPU_UTIL" "Muse INT4 four-stream GPU utilization"
+  assert_eq 1024 "$MAX_BATCHED_TOKENS" "Muse INT4 four-stream batch tokens"
+  assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 four-stream staging budget"
+  MUSE_INT4_FLASHINFER_STAGING_MIB=16
+  apply_profile_overrides "$muse_profile"
+  prepare_runtime_defaults
+  assert_eq 16 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 Launcher staging override"
   build_args 127.0.0.1
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq 'int4_group32'
@@ -1043,7 +1094,7 @@ done
   ! grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"int8_w8a8":"humming"}}'
 
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env"
   TP_SIZE=2
   PP_SIZE=2
   build_args 127.0.0.1
@@ -1052,10 +1103,28 @@ done
   ! grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"int8_w8a8":"humming"}}'
   assert_eq 31,21 "$MUSE_PP_LAYER_PARTITION" "Muse INT8 pipeline partition"
-  assert_eq 750000 "$MAX_MODEL_LEN" "Muse INT8 pipeline context"
+  assert_eq 500000 "$MAX_MODEL_LEN" "Muse INT8 pipeline context"
   assert_eq 2 "$MAX_NUM_SEQS" "Muse INT8 pipeline concurrency"
   assert_eq "" "${KV_CACHE_MIB:-}" "Muse INT8 pipeline uses automatic KV memory"
   assert_eq 0.91 "$GPU_UTIL" "Muse INT8 pipeline GPU utilization"
+
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env"
+  TP_SIZE=4
+  PP_SIZE=1
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--quantization' <<<"$args" | grep -Fxq humming
+  assert_eq force "$VLLM_SM75_WINT8_LINEAR" "Muse INT8 per-warp kernel route"
+
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env"
+  TP_SIZE=2
+  PP_SIZE=2
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--quantization' <<<"$args" | grep -Fxq humming
+  assert_eq force "$VLLM_SM75_WINT8_LINEAR" "Muse INT8 per-warp pipeline route"
+  assert_eq 31,21 "$MUSE_PP_LAYER_PARTITION" "Muse INT8 per-warp pipeline partition"
+  assert_eq 500000 "$MAX_MODEL_LEN" "Muse INT8 per-warp pipeline context"
 
 )
 
@@ -1169,7 +1238,7 @@ done
   unset SPECULATIVE_ATTENTION_BACKEND SPECULATIVE_KV_CACHE_DTYPE SPECULATIVE_MAX_MODEL_LEN
   unset SPECULATIVE_DRAFT_TP_SIZE SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH MTP_K
   unset QWEN4_PARALLEL DECODE_CONTEXT_PARALLEL_SIZE KV_DISK_CACHE_DIR
-  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_QWEN4_SM75_TUNING
+  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_QWEN4_SM75_TUNING QWEN4_QSA_PREFILL
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
   qsa_root=$(mktemp -d)
@@ -1209,9 +1278,20 @@ done
   recommend_gpu_rank_order() { return 0; }
 
   assert_qsa_flags() {
-    local label=$1 opts
+    local label=$1 want=${2:-1} opts
     docker_server_options
     opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+    if [[ "$want" == 0 ]]; then
+      grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=0' <<<"$opts" || {
+        echo "QSA attention not disabled by default for $label" >&2
+        return 1
+      }
+      grep -Fxq 'VLLM_SM75_QSA_INDEXER_CUBLAS=0' <<<"$opts" || {
+        echo "QSA indexer not disabled by default for $label" >&2
+        return 1
+      }
+      return 0
+    fi
     grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts" || {
       echo "QSA attention not enabled for $label" >&2
       return 1
@@ -1242,6 +1322,88 @@ done
   assert_eq 2 "$DECODE_CONTEXT_PARALLEL_SIZE" "Qwen4 NVFP4 DCP2 context parallel size"
   build_args 127.0.0.1
   assert_qsa_flags "Qwen4 NVFP4 DCP2"
+
+  MODEL_DIR=$qsa_root/Qwen4-35B-A3B-NVFP4-RadixArk
+  apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"
+  prepare_runtime_defaults
+  assert_eq 2 "$DECODE_CONTEXT_PARALLEL_SIZE" "Qwen4 Quality DCP2 context parallel size"
+  assert_eq 262144 "$MAX_MODEL_LEN" "Qwen4 Quality 2x262K context"
+  assert_eq auto "$KV_CACHE_DTYPE" "Qwen4 Quality FP16 KV normalized to auto"
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -Fxq -- '--enable-hc-sp' <<<"$args" || {
+    echo "Qwen4 Quality did not enable HC sequence parallelism" >&2
+    exit 1
+  }
+  grep -A1 -Fx -- '--decode-context-parallel-size' <<<"$args" | grep -Fxq 2 || {
+    echo "Qwen4 Quality did not pass DCP2" >&2
+    exit 1
+  }
+  grep -A1 -Fx -- '--kv-cache-dtype' <<<"$args" | grep -Fxq auto || {
+    echo "Qwen4 Quality did not pass normalized FP16 KV dtype" >&2
+    exit 1
+  }
+  assert_qsa_flags "Qwen4 Quality FP16 DCP2" 0
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_QWEN4_SM75_TUNING=1' <<<"$opts" || {
+    echo "Qwen4 Quality did not enable the SM75 tuned preset" >&2
+    exit 1
+  }
+  # QSA prefill flags are opt-in for Quality (default 0/0), via the route axis
+  # or explicit env variables.
+  QWEN4_QSA_PREFILL=1
+  assert_qsa_flags "Qwen4 Quality QSA opt-in" 1
+  QWEN4_QSA_PREFILL=0
+  export VLLM_SM75_QSA_ATTN_CUDA=1 VLLM_SM75_QSA_INDEXER_CUBLAS=1
+  assert_qsa_flags "Qwen4 Quality explicit QSA env" 1
+  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
+  # A non-eligible KV dtype must not inherit tuning/HC-SP/QSA flags, and
+  # forced QWEN4_SM75_TUNING=1 must fail instead of silently enabling them.
+  quality_bfloat16=$(mktemp)
+  sed -e 's/^KV_CACHE_DTYPE=.*/KV_CACHE_DTYPE=bfloat16/' \
+      -e '/^DECODE_CONTEXT_PARALLEL_SIZE=/d' \
+      "$PROFILE_DIR/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env" \
+      > "$quality_bfloat16"
+  apply_profile_overrides "$quality_bfloat16"
+  prepare_runtime_defaults
+  build_args 127.0.0.1
+  assert_eq 0 "${QWEN4_SM75_TUNING_RESOLVED:-}" "Qwen4 bfloat16 KV resolves SM75 tuning off"
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  if grep -Fxq -- '--enable-hc-sp' <<<"$args"; then
+    echo "Qwen4 bfloat16 KV must not enable HC sequence parallelism" >&2
+    exit 1
+  fi
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  if grep -Fxq 'VLLM_QWEN4_SM75_TUNING=1' <<<"$opts" ||
+     grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts"; then
+    echo "Qwen4 bfloat16 KV must not receive tuned/QSA flags" >&2
+    exit 1
+  fi
+  if ( export QWEN4_SM75_TUNING=1; build_args 127.0.0.1 >/dev/null 2>&1 ); then
+    echo "Qwen4 bfloat16 KV accepted forced QWEN4_SM75_TUNING=1" >&2
+    exit 1
+  fi
+  # Both PP1 TP4 and TP2xPP2 eligibility helpers reject non-FP8/FP16 KV.
+  for kv_bad in bfloat16 bogus; do
+    ( MODEL_FAMILY=qwen4_moe; TP_SIZE=4; PP_SIZE=1; QWEN4_PARALLEL="";
+      KV_CACHE_DTYPE=$kv_bad; qwen4_sm75_route_eligibility
+      assert_eq 0 "$QWEN4_SM75_TUNING_ELIGIBLE" "Qwen4 TP4 $kv_bad KV not eligible" )
+    ( MODEL_FAMILY=qwen4_moe; TP_SIZE=2; PP_SIZE=2; QWEN4_PARALLEL=tp2pp2;
+      QWEN4_LOOP=0; KV_CACHE_DTYPE=$kv_bad; qwen4_sm75_route_eligibility
+      assert_eq 0 "$QWEN4_SM75_TUNING_ELIGIBLE" "Qwen4 TP2xPP2 $kv_bad KV not eligible" )
+  done
+  # FP16/auto KV tuning is scoped to the validated NVFP4-weight Quality route.
+  ( MODEL_FAMILY=qwen4_moe; TP_SIZE=4; PP_SIZE=1; QWEN4_PARALLEL="";
+    QUANTIZATION=fp8; KV_CACHE_DTYPE=auto; DECODE_CONTEXT_PARALLEL_SIZE=2;
+    qwen4_sm75_route_eligibility
+    assert_eq 0 "$QWEN4_SM75_TUNING_ELIGIBLE" "Qwen4 FP8-weight auto-KV custom DCP2 not eligible" )
+  # fp8_e4m3 is accepted by the DCP2 validator and must resolve BLNHC too.
+  ( MODEL_FAMILY=qwen4_moe; TP_SIZE=4; PP_SIZE=1; QWEN4_PARALLEL="";
+    KV_CACHE_DTYPE=fp8_e4m3; DECODE_CONTEXT_PARALLEL_SIZE=2; VLLM_KV_CACHE_LAYOUT="";
+    assert_eq BLNHC "$(docker_resolved_kv_cache_layout)" "Qwen4 fp8_e4m3 DCP2 KV layout" )
+  rm -f "$quality_bfloat16"
 
   MODEL_DIR=$qsa_root/Qwen4-35B-A3B-FP8
   apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x850K-text-image.env"

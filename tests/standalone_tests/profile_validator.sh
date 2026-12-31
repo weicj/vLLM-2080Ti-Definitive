@@ -159,4 +159,18 @@ sed -i 's/^KV_CACHE_DTYPE=.*/KV_CACHE_DTYPE=fp8/' \
   "$case_dir/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"
 expect_invalid "$case_dir" 'Qwen4 quality profiles require KV_CACHE_DTYPE=float16'
 
+case_dir="$TEST_ROOT/user-profile-ok"
+profile=$(write_valid_profile "$case_dir")
+mkdir -p "$case_dir/qwen38-27b/user"
+cp "$profile" "$case_dir/qwen38-27b/user/nomtp-fp16kv-1x131K-text-only.env"
+expect_valid "$case_dir"
+
+case_dir="$TEST_ROOT/muse-staging-in-profile"
+mkdir -p "$case_dir/muse15-30b/user"
+cp "$ROOT/profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+  "$case_dir/muse15-30b/user/"
+printf 'MUSE_INT4_FLASHINFER_STAGING_MIB=16\n' >> \
+  "$case_dir/muse15-30b/user/dflash2-int4kv-4x220K-text-image.env"
+expect_invalid "$case_dir" 'MUSE_INT4_FLASHINFER_STAGING_MIB is not part of the route-profile schema'
+
 echo "profile_validator_ok"

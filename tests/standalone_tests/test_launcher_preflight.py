@@ -107,7 +107,10 @@ class LauncherPreflightTests(unittest.TestCase):
         self.assertTrue(report["ok"], report)
         self.assertEqual(0, report["summary"]["fail"])
         self.assertEqual(0, report["summary"]["warn"])
+        self.assertEqual("sm75_native", report["arch_mode"])
         checks = self._by_id(report)
+        self.assertEqual("pass", checks["gpu.arch_mode"]["status"])
+        self.assertEqual("sm75_native", checks["gpu.arch_mode"]["details"]["arch_mode"])
         for check_id in (
             "model.directory",
             "config.profile",
@@ -179,6 +182,60 @@ class LauncherPreflightTests(unittest.TestCase):
         self.assertFalse(missing["ok"])
         self.assertEqual("fail", self._by_id(missing)["gpu.devices"]["status"])
 
+    def test_gpu_architecture_modes(self):
+        cases = (
+            (
+                "8.6",
+                "8.6",
+                [],
+                "mainline_compat",
+                "non_sm75",
+                False,
+            ),
+            (
+                "7.5",
+                "8.6",
+                [],
+                "mainline_compat",
+                "non_sm75",
+                True,
+            ),
+            (
+                "8.6",
+                "8.6",
+                ["--force-sm75-features"],
+                "sm75_forced",
+                "non_sm75",
+                False,
+            ),
+            (
+                "6.1",
+                "6.1",
+                [],
+                "mainline_compat",
+                "unsupported_legacy",
+                False,
+            ),
+        )
+        for cap0, cap1, extra, expected_mode, expected_class, expected_mixed in cases:
+            with self.subTest(cap0=cap0, cap1=cap1, extra=extra):
+                _write_executable(
+                    self.bin / "nvidia-smi",
+                    "#!/bin/sh\n"
+                    f"printf '0, GPU-aaaa, Test GPU, {cap0}, 16384, 16000, 0, 0\\n'\n"
+                    f"printf '1, GPU-bbbb, Test GPU, {cap1}, 16384, 15000, 0, 0\\n'\n",
+                )
+                with patch.dict(os.environ, {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"]}):
+                    report = launcher_preflight.evaluate(self._parse(*extra))
+                checks = self._by_id(report)
+                self.assertEqual(expected_mode, report["arch_mode"])
+                self.assertEqual(expected_mode, report["context"]["arch_mode"])
+                self.assertEqual("warn", checks["gpu.arch_mode"]["status"])
+                self.assertEqual(expected_mode, checks["gpu.arch_mode"]["details"]["arch_mode"])
+                self.assertEqual(expected_class, checks["gpu.arch_mode"]["details"]["arch_class"])
+                self.assertEqual(expected_mixed, checks["gpu.arch_mode"]["details"]["mixed"])
+                self.assertTrue(report["ok"], report)
+
         _write_executable(
             self.bin / "nvidia-smi",
             "#!/bin/sh\n"
@@ -199,6 +256,50 @@ class LauncherPreflightTests(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual("warn", checks["gpu.devices"]["status"])
         self.assertIn("skipped GPU", checks["gpu.devices"]["message"])
+
+    def test_gpu_probe_failures_are_fail_closed_and_forced_mode_consistent(self):
+        cases = (
+            ("exit 1\n", "fail", "mainline_compat", "unknown"),
+            ("exit 0\n", "fail", "mainline_compat", "unknown"),
+            (
+                "printf '0, GPU-aaaa, Test GPU, 7.5, 16384, 16000, 0, 0\\n'\n",
+                "fail",
+                "mainline_compat",
+                "unknown",
+            ),
+        )
+        for body, devices_status, mode, arch_class in cases:
+            with self.subTest(body=body):
+                _write_executable(self.bin / "nvidia-smi", "#!/bin/sh\n" + body)
+                with patch.dict(os.environ, {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"]}):
+                    report = launcher_preflight.evaluate(self._parse())
+                    forced = launcher_preflight.evaluate(self._parse("--force-sm75-features"))
+                checks = self._by_id(report)
+                self.assertEqual(devices_status, checks["gpu.devices"]["status"])
+                self.assertEqual(mode, report["arch_mode"])
+                self.assertEqual(mode, report["context"]["arch_mode"])
+                self.assertEqual(mode, checks["gpu.arch_mode"]["details"]["arch_mode"])
+                self.assertEqual(arch_class, checks["gpu.arch_mode"]["details"]["arch_class"])
+                forced_checks = self._by_id(forced)
+                self.assertEqual("sm75_forced", forced["arch_mode"])
+                self.assertEqual(
+                    "sm75_forced",
+                    forced_checks["gpu.arch_mode"]["details"]["arch_mode"],
+                )
+
+        no_gpu_bin = self.base / "no-gpu-fail-closed"
+        no_gpu_bin.mkdir()
+        with patch.dict(os.environ, {"PATH": str(no_gpu_bin)}):
+            missing = launcher_preflight.evaluate(self._parse())
+            missing_forced = launcher_preflight.evaluate(self._parse("--force-sm75-features"))
+        self.assertEqual("mainline_compat", missing["arch_mode"])
+        self.assertEqual(
+            "unknown",
+            self._by_id(missing)["gpu.arch_mode"]["details"]["arch_class"],
+        )
+        self.assertEqual("sm75_forced", missing_forced["arch_mode"])
+        self.assertFalse(missing["context"]["force_sm75_features"])
+        self.assertTrue(missing_forced["context"]["force_sm75_features"])
 
     def test_remote_draft_warns_and_local_draft_missing_fails(self):
         with patch.dict(os.environ, {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"]}):

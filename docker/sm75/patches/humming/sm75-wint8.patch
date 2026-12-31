@@ -24,6 +24,16 @@
          "online": OnlineQuantizationConfig,
          # MiniMax-style checkpoints tag `quant_method: "mxfp8"`; load with the
          # ModelOpt MXFP8 config (same format). The "mxfp8" online shorthand
+--- a/vllm/config/model.py
++++ b/vllm/config/model.py
+@@ -1422,6 +1422,7 @@
+             # of preference (this is particularly important for GPTQ).
+             overrides = [
+                 "inkling2",
++                "sm75_wint8",
+                 "auto_gptq",
+                 "gptq",
+                 "gptq_marlin",
 --- a/vllm/model_executor/layers/quantization/humming.py
 +++ b/vllm/model_executor/layers/quantization/humming.py
 @@ -335,6 +335,14 @@

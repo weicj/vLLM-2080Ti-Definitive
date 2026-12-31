@@ -8,8 +8,8 @@
 面向双 RTX 2080 Ti 及其他 SM75 GPU 的 vLLM 专用推理运行时，包括 Tesla T10/T40/T4、TITAN RTX 和 Quadro RTX 6000/8000。
 本硬件定向 fork 维护复现上述 Turing 推理栈所需的 SM75 补丁、launcher profile 和验证资料。
 
-当前版本：v0.3.9-dev153（[VERSION](VERSION)）
-最新版本：v0.3.8
+当前版本：v0.3.9（[VERSION](VERSION)）
+最新版本：v0.3.9
 [版本记录](CHANGELOG.md)
 
 0.3.x 使用 Docker 部署。默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0（[发布元数据与 digest](PROJECT_RELEASE.env)）。
@@ -43,17 +43,9 @@
 
 ## 🧠 支持模型
 
+详细测试模型卡与测试方法见 [Profile 指南](profiles/README.zh-CN.md)。
+
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
-
-**v0.3.8 重点提升：**
-
-1. **Prefill 性能大幅提升：** 自研 SM75 W4A8 kernel 将 2 × T10 Muse INT4 的 32K/512 Prefill 从 1,267 提升到 2,473 tok/s，提升 95%。
-2. **长文 Prefill 稳定性大幅提升：** 2 × T10 INT4 1 × 1M 的 128K/16 冷启动 Prefill 从 175.3 提升到 1,712.1 tok/s，提升到 9.77 倍。
-3. **可用上下文空间大幅提升：** 取消固定 KV 预算后，2 × T10 双路 NVFP4 KV 上下文从 2 × 260K 提升到 2 × 750K tokens，约为原来的 2.88 倍。
-4. **解码性能加快：** 2 × T10 Muse INT4 的 32K/512 decode 从 98 提升到 183 tok/s，提升 87%。
-5. **图像识别准确度提升：** 单图 token 上限从 512 提升到 4,096，可容纳分辨率从约 633×633 提升到约 1,792×1,792（像素面积约 8 倍）。
-6. **固定显存开销下降：** TP2 下每卡模型加载显存从 12.09 GiB 降到 10.68 GiB，减少 1.41 GiB（−11.7%）。
-7. **实验性激活引导（控制向量）：** 在 24 条 AdvBench 有害 prompt 测试中，开启 refusal 控制向量后拒答率从 100%（24/24）降到 0%（0/24）。
 
 <details>
 <summary>预设配置</summary>
@@ -62,159 +54,151 @@
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,401 / 180 | 2,484 / 179 | — |
-| 2 × T10 | TP2 | INT4 group32 | **2 × 650K** | 2 | 2,338 / 178 | 2,475 / 180 | 315 |
-| 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,301 / 199 | 2,439 / 197 | 348 |
-| 2 × T10 | TP2 | INT4 group32 | **4 × 262K** | 4 | 2,438 / 180 | 2,441 / 182 | 469 |
-| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | 3,600 / 258 | 3,122 / 262 | 517 |
+| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,549 / 176 | 2,293 / 186 | — |
+| 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 178 | 2,297 / 183 | 343 |
+| 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,584 / 201 | 2,293 / 205 | 377 |
+| 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
+| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | 待测试 | 待测试 | 待测试 |
 
 #### NVFP4
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | TP2 | NVFP4 | **1M** | 1 | 1,109 / 191 | 1,080 / 192 | — |
-| 2 × T10 | TP2 | NVFP4 | **2 × 750K** | 2 | 1,037 / 193 | 1,002 / 192 | 363 |
-| 2 × T10 | TP2 | NVFP4 | **4 × 375K** | 4 | 1,024 / 192 | 1,013 / 194 | 582 |
-| 2 × T10 | TP2 | NVFP4 | **8 × 170K** | 8 | 1,058 / 191 | 1,011 / 191 | 793 |
-| 2 × T10 | TP2 | FP8 | **1 × 900K** | 1 | 1,311 / 192 | 1,311 / 196 | — |
-| 4 × T10 | TP4 | NVFP4 | **2 × 1M** | 2 | 1,229 / 197 | 1,366 / 197 | 347 |
-| 4 × T10 | TP4 | NVFP4 | **4 × 512K** | 4 | 1,282 / 198 | 1,354 / 201 | 572 |
-| 4 × T10 | TP4 | NVFP4 | **8 × 256K** | 8 | 1,271 / 194 | 1,353 / 202 | 826 |
-| 4 × T10 | TP2 × PP2 | NVFP4 | **4 × 1M** | 4 | 1,439 / 163 | 1,716 / 166 | 503 |
-| 4 × T10 | TP2 × PP2 | NVFP4 | **8 × 512K** | 8 | 1,530 / 164 | 1,766 / 166 | 721 |
+| 2 × T10 | TP2 | NVFP4 | **1M** | 1 | 1,396 / 198 | 1,262 / 200 | — |
+| 2 × T10 | TP2 | NVFP4 | **2 × 750K** | 2 | 1,330 / 198 | 1,186 / 199 | 374 |
+| 2 × T10 | TP2 | NVFP4 | **4 × 375K** | 4 | 1,328 / 199 | 1,177 / 200 | 592 |
+| 2 × T10 | TP2 | NVFP4 | **8 × 170K** | 8 | 1,331 / 199 | 1,185 / 195 | 797 |
+| 2 × T10 | TP2 | FP8 | **1 × 900K** | 1 | 1,395 / 196 | 1,305 / 198 | — |
+| 4 × T10 | TP4 | NVFP4 | **2 × 1M** | 2 | 1,457 / 222 | 1,384 / 231 | 411 |
+| 4 × T10 | TP4 | NVFP4 | **4 × 512K** | 4 | 1,458 / 221 | 1,386 / 231 | 679 |
+| 4 × T10 | TP4 | NVFP4 | **8 × 256K** | 8 | 1,454 / 221 | 1,387 / 231 | 915 |
+| 4 × T10 | TP2 × PP2 | NVFP4 | **4 × 1M** | 4 | 1,637 / 169 | 1,720 / 172 | 516 |
+| 4 × T10 | TP2 × PP2 | NVFP4 | **8 × 512K** | 8 | 1,661 / 169 | 1,782 / 170 | 713 |
 
 #### FP8 (W8A16)
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 4 × T10 | TP2 × PP2 | FP8 | **1M** | 1 | 1,280 / 109 | 1,700 / 110 | — |
-| 4 × T10 | TP2 × PP2 | FP8 | **2 × 560K** | 2 | 1,337 / 110 | 1,672 / 110 | 201 |
-| 4 × T10 | TP4 | FP8 | **1M** | 1 | 1,154 / 150 | 1,244 / 155 | — |
+| 4 × T10 | TP2 × PP2 | FP8 | **1M** | 1 | 1,512 / 111 | 1,697 / 112 | — |
+| 4 × T10 | TP2 × PP2 | FP8 | **2 × 560K** | 2 | 1,513 / 113 | 1,708 / 114 | 206 |
+| 4 × T10 | TP4 | FP8 | **1M** | 1 | 1,318 / 167 | 1,267 / 171 | — |
 
 #### INT8 (W8A8)
 
-| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 4 × T10 | TP2 × PP2 | FP8 | **2 × 750K** | 2 | 1,576 / 110 | 2,188 / 110 | 188 |
-| 4 × T10 | TP4 | FP8 | **1 × 262K** | 1 | 1,287 / 152 | 1,428 / 154 | — |
+| Hardware | Topology | 线性 kernel | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × T10 | TP2 × PP2 | Humming（默认） | FP8 | **2 × 500K** | 2 | 2,058 / 111 | 2,252 / 112 | 205 |
+| 4 × T10 | TP2 × PP2 | SM75 W8A8 per-warp | FP8 | **2 × 500K** | 2 | 2,138 / 113 | 2,341 / 114 | 207 |
+| 4 × T10 | TP4 | Humming（默认） | FP8 | **1 × 262K** | 1 | 1,569 / 167 | 1,502 / 173 | — |
+| 4 × T10 | TP4 | SM75 W8A8 per-warp | FP8 | **1 × 262K** | 1 | 1,668 / 162 | 1,593 / 166 | — |
 
-· **运行时** · `vllm-2080ti:0.3.8-vllm0.34.0`，Launcher fast 模式与解码 CUDA Graph。
+#### Quality
+
+| Hardware | Topology | Target KV | Draft KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | TP2 | FP8 | FP16 | **2 × 400K** | 2 | 2,579 / 201 | 2,292 / 206 | 381 |
+
+· **运行时** · 2026-12-31 T10 16G 全量复测使用 `vllm-2080ti:0.3.9-vllm0.34.0`，Launcher fast 模式与解码 CUDA Graph。
 
 · **KV 与输入** · KV 精度见各行；所有档支持图文输入，使用检查点默认图像 token 处理。
 
+· **INT8 kernel** · 默认 INT8 Profile 使用 Humming；`-wint8` Profile 变体显式使用自研 SM75 W8A8 per-warp kernel（`VLLM_SM75_WINT8_LINEAR=force`）。两者均为 W8A8 路线。
+
 · **投机解码** · 所有行使用 DFlash2 (n=7)，草稿 KV 为 FP16。真实任务的解码速度取决于草稿接受率。
 
-· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景。4K/128 取三次顺序测试的中位数，32K/512 为单次测试，两者均为单路。测试关闭前缀缓存。最后一列为按 Profile 并发数发送 128 输入 / 8,096 输出请求时的 N 路并发解码。
-
-2 × 2080Ti 22G 3 × 1M 行由外部测试报告：2,048-token batch、`GPU_UTIL=0.92`、前缀缓存开启且 benchmark 使用唯一前缀（启动 KV 3,105,272 tokens）。
-
-详细测试模型卡以及各 Profile 具体情况，请查看 [Profile 与测试方法](profiles/muse15-30b/README.zh-CN.md)。
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
 </details>
 
 ### <img src="docs/assets/mistralai-mark.svg" width="20" height="20" alt="" /> NemoChonk-Nano-95B-A7B-Preview
 
-**v0.3.8 重点提升：**
-
-1. **Prefill 性能大幅提升：** 4 × T10 NVFP4 的 116,972-token Prefill 从 2,105 提升到 3,392 tok/s，提升 61.1%。
-2. **FP8 长文 Prefill 性能大幅提升：** 46,803-token FP8 Prefill 从 2,272 提升到 4,738 tok/s，提升 108.5%。
-3. **可用上下文空间提升：** 开启 Prefix Cache 时，2 × 180K 档在每卡 608 MiB 下可容纳 366,625 个 KV tokens。
-4. **实验性超长上下文扩展：** 1 × 368K 档在每卡 640 MiB 下可容纳 406,309 个 KV tokens。
-5. **运行稳定性提升：** 修复 host-KV 的 CUDA Graph 捕获与输出波动问题（#341、#342）。
-6. **实验性激活引导（控制向量）：** 支持按请求启用 refusal 控制向量，无需重启引擎。
-
 <details>
 <summary>预设配置</summary>
 
-| KV 精度 | KV 放置 | 解码方式 | 上下文 | 测速并发 | 4K/128 | 32K/512 |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| NVFP4 | 显存 | 自回归 | **1 x 368K**\* | 1 | 3281 / 34.6 | 4971 / 33.5 |
-| NVFP4 | 显存 | 自回归 | **2 x 180K**\* | 1 | 3343 / 35.1 | 4997 / 33.9 |
-| NVFP4 | 显存 | 自回归 | **2 x 180K**\* | 2 | 3808 / 69.9 | 3454 / 67.5 |
-| NVFP4 | 显存 | MTP/3 | **1 x 210K**\* | 1 | 3315 / 76.0 | 5034 / 50.0 |
-| NVFP4 | 显存 | MTP/3 | **1 x 72K** | 1 | 2514 / 72.7 | 5400 / 44.0 |
-| FP8 | 显存 | MTP/3 | **1 x 56K** | 1 | 3199 / 73.9 | 5393 / 41.2 |
-| FP8 | 主存 | MTP/3 | **2 x 500K** | 1 | 2076 / 47.0 | 4664 / 34.1 |
-| FP8 | 主存 | MTP/3 | **2 x 500K** | 2 | 2991 / 83.8 | 4609 / 62.6 |
+| KV 精度 | KV 放置 | 解码方式 | 上下文 | 并发 | 4K/128 | 32K/512 | N 路并发解码 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| NVFP4 | 显存 | 自回归 | **1 x 368K**\*† | 1 | 4,295 / 32 | 5,257 / 29 | — |
+| NVFP4 | 显存 | 自回归 | **2 x 180K**\* | 2 | 4,258 / 33 | 5,238 / 30 | 69 |
+| NVFP4 | 显存 | MTP/3 | **1 x 210K**\* | 1 | 4,244 / 54 | 5,243 / 46 | — |
+| NVFP4 | 显存 | MTP/3 | **1 x 72K** | 1 | 4,492 / 57 | 5,731 / 46 | — |
+| FP8 | 显存 | MTP/3 | **1 x 56K** | 1 | 4,506 / 51 | 5,730 / 45 | — |
+| FP8 | 主存 | MTP/3 | **2 x 500K**† | 2 | 4,034 / 44 | 5,559 / 27 | 48 |
 
 \* 纯文本档；其余档支持图文输入。
+† 实验性档。
 
-· **运行时** · v0.3.6 运行时，集成 Humming、FlashQLA、FlashInfer 与 FULL_AND_PIECEWISE CUDA Graph。
+· **运行时** · `vllm-2080ti:0.3.9-nemo-vllm0.36.0rc1.dev217`（vLLM 0.36.0rc1.dev217 底座），集成 Humming、FlashQLA、FlashInfer 与 FULL_AND_PIECEWISE CUDA Graph。
 
 · **KV 与输入** · 六个 Profile 包含五个显存 KV 档和一个锁页主存 KV 档；测速请求为纯文本。
 
 · **投机解码** · MTP/3 使用三个投机 token，草稿 attention KV 为 FP16；AR 档为自回归解码。真实任务的解码速度取决于草稿接受率。
 
-· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景。每路请求按表头的 4K/128 或 32K/512 输入/输出 token 数测试。并发 prefill 统计到所有请求收到首 token 时的总输入吞吐；并发 decode 统计共同解码窗口内的总吞吐。
-
-详细测试模型卡以及各 Profile 具体情况，请查看 [Profile 与测试方法](profiles/nemochonk-nano/README.zh-CN.md)。
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
 </details>
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen4-35B-A3B
-
-**v0.3.8 重点提升：**
-
-1. **更多硬件选择：** 新增 10 个社区 4 × 2080 Ti TP4 预设和 2 个 2 × 2080 Ti NVFP4-KV 预设。
-2. **实验性 DSpine2：** 新增 131,072-token 单路草稿档。
-3. **实验性激活引导（控制向量）：** 在 24 条 AdvBench 有害 prompt 测试中，开启 refusal 控制向量后拒答率从 95.8%（23/24）降到 0%（0/24）。
 
 <details>
 <summary>预设配置</summary>
 
 #### INT4
 
-| 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x T10 16G | TP2 | FP8 | DFlash2 (n=7) | **1 x 420K** | 1 | 5396 / 363 | 4237 / 356 |
+| 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 x T10 16G | TP2 | FP8 | DFlash2 (n=7) | **1 x 420K** | 1 | 5,154 / 363 | 4,369 / 353 | — |
 
 #### NVFP4
 
-| 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 2 x 2080Ti 22G | TP2 | FP8 | DFlash2 (n=7) | **2 x 512K** | 1 | [6261 / 434](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | [5710 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) |
-| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 1M** | 1 | [6199 / 374.0](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-ea51ba333d486f4927bbef3446a85614844e49c9a77760e0086bd86e933ee8d6R28) | [6350 / 360.0](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-ea51ba333d486f4927bbef3446a85614844e49c9a77760e0086bd86e933ee8d6R28) |
-| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **2 x 524K** | 2 | [6509 / 626.5](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-ea51ba333d486f4927bbef3446a85614844e49c9a77760e0086bd86e933ee8d6R29) | [6148 / 614.5](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-ea51ba333d486f4927bbef3446a85614844e49c9a77760e0086bd86e933ee8d6R30) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | [9502 / 462](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR95) | [7978 / 452](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR95) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | [6923 / 441](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR96) | [6168 / 430](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR96) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 950K** | 2 | [3907 / 827](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR97) | [4676 / 727](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR97) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 650K** | 3 | [5438 / 992](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR98) | [5433 / 850](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR98) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 490K** | 4 | [5937 / 983](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR99) | [5825 / 813](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR99) |
-| 2 x T10 16G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 208K** | 1 | 5334 / 312 | 4683 / 307 |
-| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6739 / 364 | 5758 / 357 |
-| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 524K** | 2 | 5377 / 630 | 4842 / 623 |
-| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **4 x 262K** | 4 | 4591 / 790 | 4091 / 676 |
-| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3（FP8 草稿） | **3 x 1M** | 3 | 4597 / 303 | 5708 / 298 |
-| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3（FP8 草稿） | **4 x 800K** | 4 | 5137 / 375 | 6010 / 367 |
-| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3（FP8 草稿） | **8 x 400K** | 8 | 6212 / 613 | 6535 / 217 |
+| 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 x 2080Ti 22G | TP2 | FP8 | DFlash2 (n=7) | **2 x 512K** | 1 | [6261 / 434](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | [5710 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/issues/275#issuecomment-7575046249) | — |
+| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 1M** | 1 | [6199 / 374.0](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-ea51ba333d486f4927bbef3446a85614844e49c9a77760e0086bd86e933ee8d6R28) | [6350 / 360.0](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-ea51ba333d486f4927bbef3446a85614844e49c9a77760e0086bd86e933ee8d6R28) | — |
+| 2 x 2080Ti 22G | TP2 | NVFP4 | DFlash2 (n=7) | **2 x 524K** | 2 | [6509 / 626.5](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-ea51ba333d486f4927bbef3446a85614844e49c9a77760e0086bd86e933ee8d6R29) | [6148 / 614.5](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-ea51ba333d486f4927bbef3446a85614844e49c9a77760e0086bd86e933ee8d6R30) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | [9502 / 462](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR95) | [7978 / 452](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR95) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | [6923 / 441](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR96) | [6168 / 430](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR96) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 950K** | 2 | [3907 / 827](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR97) | [4676 / 727](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR97) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 650K** | 3 | [5438 / 992](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR98) | [5433 / 850](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR98) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 490K** | 4 | [5937 / 983](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR99) | [5825 / 813](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR99) | — |
+| 2 x T10 16G | TP2 | NVFP4 | DFlash2 (n=7) | **1 x 208K** | 1 | 4,989 / 293 | 4,449 / 306 | — |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | 6,201 / 326 | 5,386 / 319 | — |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 524K** | 2 | 6,296 / 350 | 5,391 / 342 | 629 |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **4 x 262K** | 4 | 6,300 / 352 | 5,407 / 348 | 750 |
+| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3（FP8 草稿） | **3 x 1M** | 3 | 4,794 / 143 | 7,124 / 141 | 362 |
+| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3（FP8 草稿） | **4 x 800K** | 4 | 4,781 / 143 | 7,119 / 140 | 439 |
+| 4 x T10 16G | TP2 × PP2 | NVFP4 | MTP/3（FP8 草稿） | **8 x 400K** | 8 | 4,759 / 145 | 7,119 / 142 | 247 |
 
 #### FP8
 
-| 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | [6886 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR100) | [6148 / 420](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR100) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | [6865 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR101) | [6144 / 422](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR101) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 700K** | 2 | [4100 / 810](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR102) | [4604 / 714](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR102) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 470K** | 3 | [6185 / 1021](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR103) | [6602 / 870](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR103) |
-| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 350K** | 4 | [6063 / 982](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR104) | [5811 / 809](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR104) |
-| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 850K** | 1 | 7080 / 366 | 5995 / 356 |
-| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 360K** | 2 | 6123 / 587 | 6019 / 595 |
-| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **3 x 200K** | 3 | 6030 / 723 | 6065 / 738 |
-| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **1 x 1M** | 1 | 4762 / 138 | 6682 / 135 |
-| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **2 x 560K** | 2 | 6174 / 210 | 4871 / 206 |
-| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **4 x 280K** | 4 | 4962 / 380 | 4782 / 368 |
-| 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) 增量档 | **1 x 1M** | 1 | 5964 / 300 | 7233 / 292 |
-| 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) 增量档 | **2 x 560K** | 2 | 5856 / 518 | 4927 / 508 |
+| 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 524K** | 1 | [6886 / 431](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR100) | [6148 / 420](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR100) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **1 x 1M** | 1 | [6865 / 435](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR101) | [6144 / 422](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR101) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **2 x 700K** | 2 | [4100 / 810](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR102) | [4604 / 714](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR102) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **3 x 470K** | 3 | [6185 / 1021](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR103) | [6602 / 870](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR103) | — |
+| 4 x 2080Ti 22G | TP4 | FP8 | DFlash2 (n=7) | **4 x 350K** | 4 | [6063 / 982](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR104) | [5811 / 809](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302/files#diff-b52a43184c82d694b357c76cc708e7d6b7635311aca998c389cf88bc7456a27eR104) | — |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **1 x 850K** | 1 | 6,241 / 355 | 5,394 / 348 | — |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **2 x 360K** | 2 | 6,264 / 358 | 5,374 / 354 | 629 |
+| 4 x T10 16G | TP4 | FP8 | DFlash2 (n=7) | **3 x 200K** | 3 | 6,286 / 355 | 5,402 / 349 | 797 |
+| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **1 x 1M** | 1 | 4,741 / 139 | 6,578 / 136 | — |
+| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **2 x 560K** | 2 | 4,715 / 141 | 6,523 / 138 | 262 |
+| 4 x T10 16G | TP2 × PP2 | FP8 | MTP/3 | **4 x 280K** | 4 | 5,315 / 147 | 6,091 / 143 | 445 |
+| 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) 增量档 | **1 x 1M** | 1 | 5,898 / 290 | 7,087 / 281 | — |
+| 4 x T10 16G | TP2 × PP2 | FP8 | DFlash2 (n=7) 增量档 | **2 x 560K** | 2 | 5,881 / 292 | 7,098 / 283 | 482 |
 
-· **测试版本** · 双 2080 Ti 与 T10 DCP2 使用 v0.3.5-post4；TP2 × PP2 使用 v0.3.7-post3；4 × 2080 Ti 与 2 × 2080 Ti NVFP4-KV 行为 [@JohnieBraaf](https://github.com/JohnieBraaf) 在 [PR #302](https://github.com/weicj/vLLM-2080Ti-Definitive/pull/302) 中提供的 v0.3.5-post8 参考数据，未经本仓库独立复测。FP8 DFlash2 档还叠加 `docker/sm75/patches/qwen4/dflash2-pp2.patch`。
+#### Quality
+
+| 硬件 | 拓扑 | 目标 KV | 投机解码 | 上下文 | 测速并发 | 4K/128 吞吐 | 32K/512 吞吐 | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 x T10 16G | TP4 | FP16 | DFlash2 (n=7) | **2 x 262K** | 2 | 3,825 / 330 | 3,414 / 351 | 636 |
+
+· **测试版本** · T10 16G 行使用 2026-12-31 0.3.9 全量复测（`vllm-2080ti:0.3.9-vllm0.34.0`）。
 
 · **KV 与输入** · 所有档支持图文输入（TP2 × PP2 限制图像为 50,176 像素；NVFP4-KV 档保留 Launcher 的四图提示限制），测速使用纯文本。4 × 2080 Ti 档需要 BAR1 P2P 内核模块与 `NCCL_P2P_LEVEL=SYS`。
 
-· **投机解码** · MTP/3 使用三个草稿 token，DFlash2 使用 n=7（增量档需叠加上述 PP2 补丁）。真实任务的解码速度取决于草稿接受率。
+· **投机解码** · MTP/3 使用三个草稿 token，DFlash2 使用 n=7。真实任务的解码速度取决于草稿接受率。
 
-· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景。T10 每路按表头的输入/输出 token 数测试，单路结果采用引擎延迟。并发 prefill 统计首个请求发出到所有请求收到首 token 期间的总吞吐；并发 decode 统计共同解码窗口内的总吞吐。
-
-详细测试模型卡以及各 Profile 具体情况，请查看 [Profile 与测试方法](profiles/qwen4-35b-a3b/README.zh-CN.md)。
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
 </details>
 
@@ -250,8 +234,6 @@
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
-详细测试模型卡以及各 Profile 具体情况，请查看 [Profile 与测试方法](profiles/qwen38-27b/README.zh-CN.md)。
-
 </details>
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
@@ -273,8 +255,6 @@
 · **投机解码** · 测试使用 DFlash2 (n=7)。真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
-
-详细测试模型卡以及各 Profile 具体情况，请查看 [Profile 与测试方法](profiles/qwen38-flash-next/README.zh-CN.md)。
 
 </details>
 
@@ -303,25 +283,26 @@
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
-详细测试模型卡以及各 Profile 具体情况，请查看 [Profile 与测试方法](profiles/inkling-2-mini/README.zh-CN.md)。
-
 </details>
 
 ## 🧪 实验性功能
 
-- **激活引导（控制向量，v0.3.8 新增）** — 通过 `vllm_xargs` 为 Muse-Glimmer、Qwen4Exp 和 NemoChonk 按请求选择控制向量：[指南](docs/activation-steering.zh-CN.md)。
-- **SWA 下一轮前缀保留（v0.3.8 新增）** — 可选地在对话轮次间复用滑动窗口 KV 尾部，移植自 lepoulet1 的 SM75 fork：[指南](docs/non-interactive-launch.zh-CN.md#swa-下一轮前缀保留)。
-- **Qwen4-35B-A3B** — MoE Top-K / Token Alpha（[实测](docs/qwen4-35b-a3b-2xt10-benchmarks.zh-CN.md#实验性路由专家数量)）、循环模式、DCP1 与 DSpine2 草稿：[Profile](profiles/qwen4-35b-a3b/README.zh-CN.md) · [实验](docs/qwen4-35b-a3b-4xt10-experiments.zh-CN.md)。
+- **激活引导（控制向量）** — 通过 `vllm_xargs` 为 Muse-Glimmer、Qwen4Exp 和 NemoChonk 按请求选择控制向量：[指南](docs/activation-steering.zh-CN.md)。
+- **SWA 下一轮前缀保留** — 可选地在对话轮次间复用滑动窗口 KV 尾部，移植自 lepoulet1 的 SM75 fork：[指南](docs/non-interactive-launch.zh-CN.md#swa-下一轮前缀保留)。
+- **Qwen4-35B-A3B** — MoE Top-K / Token Alpha、循环模式、DCP1 与 DSpine2 草稿：[Profile](profiles/qwen4-35b-a3b/README.zh-CN.md)。
 - **GGUF** — Qwen3.8 Flash Next 与 DeepSeek V4.1 Flash 1017 Coder 低比特路线：[Qwen 指南](profiles/qwen38-flash-next/README.zh-CN.md) · [DeepSeek 指南](profiles/deepseek-v41-flash-1017/README.zh-CN.md)。
 
 ## 🚀 构建与启动
 
-克隆仓库。
+克隆最新正式版 tag。默认 `0.3.x` 是滚动开发分支，正式发布版本会单独打 tag。
 
 ```bash
-git clone https://github.com/weicj/vLLM-2080Ti-Definitive.git
+git clone --branch v0.3.9 https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
+
+开发分支省略 `--branch v0.3.9`。开发版本可能带 `-dev` 版本号且没有对应 GHCR
+镜像，请用 `./build.sh` 本地构建。
 
 ### 构建
 
@@ -358,7 +339,7 @@ GPU/布局选择、实时监控、多并发对话、性能测试、更新/JIT �
 
 ![Launcher 控制台首页工作区](docs/assets/launcher-console-home.zh-CN.png)
 
-**监控**工作区预览：4 路并发 Muse NVFP4 流（模拟速度）：
+**监控**工作区预览：4 路并发 Muse NVFP4 流：
 
 ![Launcher 控制台监控工作区四路并发预览](docs/assets/launcher-console-monitor.zh-CN.png)
 
@@ -376,15 +357,18 @@ NON_INTERACTIVE=1 ./launcher.sh
 
 ### 更新
 
-`./update.sh` 更新 Git 工作树和 0.3.x 归档，同时保留缓存、虚拟环境、日志和
-`profiles/local`。`--check [--json]` 只检查并输出状态；`--yes`、`--build`、
-`--no-build` 和 `--help` 支持脚本调用。控制台启动时自动检查更新。使用
-NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时重新拉取对应镜像。
+`./update.sh` 更新正式版源码归档和带 tracking branch 的 Git 工作树，同时保留
+缓存、虚拟环境、日志和 `profiles/local`。`--check [--json]` 只检查并输出状态；
+`--yes`、`--build`、`--no-build` 和 `--help` 支持脚本调用。控制台启动时自动检查
+更新。Release tag 检出处于 detached HEAD：用
+`git fetch --tags && git checkout v<new-tag>` 更新；需要自动更新请使用正式版源码
+归档。使用 NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时
+重新拉取对应镜像。
 
 ## 🧭 Profile 与推荐路线
 
 目录结构和路线字段见 [Profile 指南](profiles/README.zh-CN.md)。多权重 Qwen 和
-Muse 模型使用 `profiles/<硬件>/<模型>/<权重>/`。
+Muse 模型使用 `profiles/<模型>/<权重>/<硬件>/<拓扑>/`。
 
 运行策略使用显式轴：`SAFETY_DIAGNOSTICS`（默认关闭）、`GRAPH_POLICY`（默认 `auto`）、`LIVE_METRICS`（默认开启），以及 Qwen4 专用的 `QWEN4_SM75_TUNING`、`QWEN4_HC_SP`（TP2×PP2 上开启 HC-SP 是显式实验项并给出警告）。旧 `MODE`（`normal`、`fast`、`aggressive`、`safe`）是已弃用的兼容预设，显式字段优先；`--mode` 仍作为兼容预设可用。`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。Profile 只选择路线参数；GPU、端口、模型路径、chat template 和 reasoning 默认值由 launcher 管理。
 
@@ -545,6 +529,10 @@ PyTorch 与 CUDA 版本由容器镜像提供：
 
 - [2080Ti-LLM-Toolbox](https://github.com/weicj/2080Ti-LLM-Toolbox)：模型路线、
   benchmark 汇总与运行记录的配套工具箱。
+- [vLLM-2080Ti-Rust](https://github.com/cebeh0/vLLM-2080Ti-Rust)：Rust 适配。
+- [VLLM-SM75-lepoulet](https://github.com/lepoulet1/VLLM-SM75-lepoulet)：2 × T10 Muse 解码性能提升优化。
+- [vLLM-2080Ti-Definitive-FlashNext](https://github.com/shrisha108/vLLM-2080Ti-Definitive-FlashNext)：Qwen FlashNext 适配。
+- [vllm-inkling-sm75](https://github.com/lvb-s/vllm-inkling-sm75)：Inkling-2-Mini 适配。
 
 ## 🙏 致谢 / 上游项目
 
@@ -553,6 +541,3 @@ PyTorch 与 CUDA 版本由容器镜像提供：
 [QwenLM/FlashQLA](https://github.com/QwenLM/FlashQLA)、
 [weicj/FlashQLA-SM70-SM75](https://github.com/weicj/FlashQLA-SM70-SM75)、
 TurboQuant、Marlin、CUTLASS、Triton 及相关 vLLM kernel。
-
-Inkling 2 Mini 移植[上游实现](https://github.com/vllm-project/vllm/pull/69028)，
-并采用 [lvb-s 的 SM75 适配](https://github.com/lvb-s/vllm-inkling-sm75)。

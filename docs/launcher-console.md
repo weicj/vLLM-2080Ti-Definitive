@@ -54,7 +54,7 @@ terminals. It needs at least a `72 × 18` terminal cell area.
   request tables, help, update logs and chat message panes. Double-click a model folder
   to use it, a normal folder to enter it, or a route profile to apply it.
 - **Keyboard-only workflow**: every mouse interaction also has a keyboard route.
-  `1`–`9` open the workspace pages (`Home`, `Models`, `Profiles`, `GPU`,
+  `1`–`9` open the workspace pages (`Home`, `Models`, `GPU`, `Profiles`,
   `Settings`, `Monitor`, `Chat`, `Benchmark`, `System`), `8` opens Benchmark,
   `9` opens System, and `0` opens
   System → Update; `Tab` /
@@ -202,6 +202,29 @@ large profile sets stay browsable.
   incompatible model-specific settings (for example `QWEN4_*`, `MUSE_*`,
   `NEMO_*`, `GGUF_*` and `DECODE_CONTEXT_PARALLEL_SIZE`) from the state and
   from future `--set` arguments, even if they were previously edited.
+- `Guide` (`W`) opens a step-by-step profile wizard for the selected target
+  model: concurrency (`MAX_NUM_SEQS`), speculative decoding (AR, or DFlash2 /
+  DSpine2 / DSpark / MTP with their default prediction counts 7/7/7/3 and a
+  draft model when needed), KV precision, multimodal input and per-image token
+  budget (defaults to the model's maximum, for example 4096 on Muse), prefill
+  chunk size (`MAX_BATCHED_TOKENS`, default 2048), automatic KV allocation or a
+  fixed `KV_CACHE_MIB`, `GPU_UTIL` (default 0.9, must be strictly below 1.0;
+  values such as 0.9999999 are accepted), single-session context (default
+  262144), and automatic allocation fallback. Fallback either prefers
+  concurrency (keeps `MAX_NUM_SEQS`, lowers context) or prefers context (keeps
+  `MAX_MODEL_LEN`, lowers concurrency), rounding the available KV token
+  capacity down conservatively first. If startup fails with GPU out of memory
+  (for example during CUDA graph capture), the wizard lowers `GPU_UTIL` in
+  0.02 steps (floor 0.50, up to 5 retries) and retries before applying the
+  KV-capacity adjustment. The wizard starts the service
+  with the generated values; if startup fails it retries the conservative
+  configuration, and when the service passes it offers to save the profile
+  with an editable default name such as
+  `dflash2-fp8kv-2x262K-text-image.env` (context labels use decimal thousands,
+  so 262144 is written as 262K).
+- The **Profile guide** button sits on its own highlighted row below the
+  profile actions so the wizard entry stays prominent in both English and
+  Chinese.
 - Current profile and matching information is persistent in the shared state
   file.
 
@@ -257,7 +280,8 @@ right pane already names the selected model family):
   directory (opens the directory browser), CPU staging bytes, disk prefix scope
   (`auto`/`full`/`fixed:N`/`ratio:R`), auto fallback ratio and minimum shared
   tokens, and the FlashInfer full-context KV staging budget in MiB for
-  NemoChonk and Muse INT4 KV.
+  NemoChonk and Muse INT4 KV. The Muse INT4 staging budget is a Launcher-level
+  setting saved in Launcher state/instance presets, not in route profiles.
 - **Speculative**: speculative method (`none`/`mtp`/`dflash`/`dflash2`/`dspark`),
   tokens, draft path (opens the draft model browser), draft sampling method,
   attention backend/KV precision, draft TP size, local argmax reduction,
