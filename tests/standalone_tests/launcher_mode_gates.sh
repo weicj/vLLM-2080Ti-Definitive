@@ -56,7 +56,8 @@ JSON
 Q4_PROFILE="qwen4-35b-a3b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-text-image.env"
 Q4_INT4_PROFILE="qwen4-35b-a3b/int4_w4a16/2x16G/tp2/dflash2-fp8kv-1x420K-text-image.env"
 Q4_FP8_TP2PP2_PROFILE="qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
-MUSE_PROFILE="muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env"
+Q4_QUALITY_PROFILE="qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"
+MUSE_PROFILE="muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -263,6 +264,44 @@ grep -q 'KV_CACHE_DTYPE=nvfp4->float16' "$TEST_ROOT/safe-legacy.err" || fail "le
 ! grep -Fq -- '--compilation-config' "$TEST_ROOT/safe-legacy.out" || fail "legacy safe emitted compilation config"
 grep -Fq -- '--enforce-eager' "$TEST_ROOT/safe-legacy.out" || fail "legacy safe missing --enforce-eager"
 
+# Quality uses DCP2 + DFlash2; safe diagnostics must drop DCP2 instead of
+# failing route validation. Both legacy --mode safe and direct
+# SAFETY_DIAGNOSTICS=1 must behave the same for profile-supplied values.
+run_launcher safe-quality-legacy \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1,2,3 \
+  PROFILE="$Q4_QUALITY_PROFILE" \
+  -- --print-config --mode safe \
+  || fail "legacy --mode safe Quality failed: $(cat "$TEST_ROOT/safe-quality-legacy.err")"
+grep -q 'WARNING: SAFETY_DIAGNOSTICS=1 overrides conflicting settings' "$TEST_ROOT/safe-quality-legacy.err" || fail "safe Quality conflict warning missing"
+grep -q 'DECODE_CONTEXT_PARALLEL_SIZE=2->unset' "$TEST_ROOT/safe-quality-legacy.err" || fail "safe Quality DCP2 conflict notice missing"
+grep -q '^  Effective launch env: ENFORCE_EAGER=1 KV_CACHE_DTYPE=auto SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0' "$TEST_ROOT/safe-quality-legacy.out" || fail "safe Quality effective env"
+! grep -Fq -- '--decode-context-parallel-size' "$TEST_ROOT/safe-quality-legacy.out" || fail "safe Quality kept DCP2"
+! grep -Fq -- '--speculative-config' "$TEST_ROOT/safe-quality-legacy.out" || fail "safe Quality emitted speculative config"
+! grep -Fq -- '--enable-hc-sp' "$TEST_ROOT/safe-quality-legacy.out" || fail "safe Quality enabled HC-SP"
+grep -Fq -- '--enforce-eager' "$TEST_ROOT/safe-quality-legacy.out" || fail "safe Quality missing --enforce-eager"
+
+run_launcher safe-quality-direct \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1,2,3 \
+  PROFILE="$Q4_QUALITY_PROFILE" \
+  -- --print-config --safety-diagnostics \
+  || fail "direct SAFETY_DIAGNOSTICS=1 Quality failed: $(cat "$TEST_ROOT/safe-quality-direct.err")"
+grep -q 'DECODE_CONTEXT_PARALLEL_SIZE=2->unset' "$TEST_ROOT/safe-quality-direct.err" || fail "direct safe Quality DCP2 conflict notice missing"
+! grep -Fq -- '--decode-context-parallel-size' "$TEST_ROOT/safe-quality-direct.out" || fail "direct safe Quality kept DCP2"
+
+run_launcher safety-quality-spec-tokens \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1,2,3 \
+  PROFILE="$Q4_QUALITY_PROFILE" \
+  -- --print-config --safety-diagnostics --set SPECULATIVE_TOKENS=7 \
+  >/dev/null 2>&1 && fail "explicit SAFETY_DIAGNOSTICS=1 accepted SPECULATIVE_TOKENS=7" || true
+grep -q 'SAFETY_DIAGNOSTICS=1: SPECULATIVE_TOKENS=7 conflicts' "$TEST_ROOT/safety-quality-spec-tokens.err" || fail "explicit SPECULATIVE_TOKENS conflict message"
+
+run_launcher safety-quality-none-spec-tokens \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1,2,3 \
+  PROFILE="$Q4_QUALITY_PROFILE" \
+  -- --print-config --safety-diagnostics --set SPECULATIVE_METHOD=none --set SPECULATIVE_TOKENS=7 \
+  >/dev/null 2>&1 && fail "explicit SAFETY_DIAGNOSTICS=1 accepted tokens with method=none" || true
+grep -q 'SAFETY_DIAGNOSTICS=1: SPECULATIVE_TOKENS=7 conflicts' "$TEST_ROOT/safety-quality-none-spec-tokens.err" || fail "tokens conflict under method=none message"
+
 # ---------------------------------------------------------------------------
 # (c) Qwen4-specific axes: tuning and HC-SP on the validated TP2/PP1 route
 # ---------------------------------------------------------------------------
@@ -438,6 +477,7 @@ bash -c '
   expect_rc 1 "bogus safety" env SAFETY_DIAGNOSTICS=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus graph" env GRAPH_POLICY=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus tuning" env QWEN4_SM75_TUNING=bogus bash -c "source \"$1\"; validate_runtime_policy"
+  expect_rc 1 "bogus qsa prefill" env QWEN4_QSA_PREFILL=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus hcsp" env QWEN4_HC_SP=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus live" env LIVE_METRICS=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "safe quantized kv" env SAFETY_DIAGNOSTICS=1 ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=fp8 bash -c "source \"$1\"; validate_runtime_policy"
@@ -446,6 +486,9 @@ bash -c '
   expect_rc 1 "safe without eager" env SAFETY_DIAGNOSTICS=1 ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 0 "safe clean" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 0 "auto clean" env SAFETY_DIAGNOSTICS=0 GRAPH_POLICY=auto bash -c "source \"$1\"; validate_runtime_policy"
+  expect_rc 0 "safe clears non-looped DCP2" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 DECODE_CONTEXT_PARALLEL_SIZE=2 bash -c "source \"$1\"; apply_runtime_policy; [[ -z \"\${DECODE_CONTEXT_PARALLEL_SIZE:-}\" ]]"
+  expect_rc 0 "safe keeps looped DCP2" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 DECODE_CONTEXT_PARALLEL_SIZE=2 QWEN4_LOOP=1 bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${DECODE_CONTEXT_PARALLEL_SIZE:-}\" == 2 ]]"
+  expect_rc 0 "safe sanitizes SM75 tuning env" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 VLLM_QWEN4_SM75_TUNING=1 VLLM_SM75_QSA_ATTN_CUDA=1 VLLM_SM75_QSA_INDEXER_CUBLAS=1 VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1 VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY=1 VLLM_QWEN4_SM75_GDN_WARPS=2 VLLM_SM75_KV_SCALE_FILE=/tmp/stale.json bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${VLLM_QWEN4_SM75_TUNING:-}\" == 0 && \"\${VLLM_SM75_QSA_ATTN_CUDA:-}\" == 0 && \"\${VLLM_SM75_QSA_INDEXER_CUBLAS:-}\" == 0 && \"\${VLLM_QWEN4_SM75_FUSED_FRAGMENTS:-}\" == 0 && \"\${VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY:-}\" == 0 && -z \"\${VLLM_QWEN4_SM75_GDN_WARPS:-}\" && -z \"\${VLLM_SM75_KV_SCALE_FILE:-}\" ]]"
   expect_rc 1 "unsupported graph" env MODEL_FAMILY=gemma4 GRAPH_POLICY=full_and_piecewise bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "allowlist removed" env VLLM_AGGRESSIVE_ALLOWLIST=full_decode_only bash -c "source \"$1\"; validate_runtime_policy"
   exit "$fail"

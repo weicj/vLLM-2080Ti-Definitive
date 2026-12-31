@@ -31,7 +31,7 @@ import launcher_ui as ui  # noqa: E402
 import launcher_console_data as data  # noqa: E402
 import launcher_console as lc  # noqa: E402
 
-GPU_SPEC = "0:RTX 2080 Ti:11264:512,1:RTX 2080 Ti:11264:256"
+GPU_SPEC = "0:RTX 2080 Ti:11264:512:cap=7.5,1:RTX 2080 Ti:11264:256:cap=7.5"
 REQUIRED_PROFILE_KEYS = {
     "MODEL_FAMILY",
     "MODEL_VARIANT",
@@ -3958,6 +3958,8 @@ class ConsoleAppTests(unittest.TestCase):
             write_model(model, model_type="qwen3_5", quant="fp8")
             app = self.make_app(tmp_path, root=root, page="profiles")
             app.use_model_path(str(model))
+            app.config.set("GPU_UTIL", "0.83")
+            app.config.set("MAX_MODEL_LEN", "4096")
             app.open_profile_guide_modal()
             self._guide_text(app, "4")
             self._guide_choice(app, "no")
@@ -3977,7 +3979,10 @@ class ConsoleAppTests(unittest.TestCase):
                     break
                 time.sleep(0.01)
             self.assertEqual(app.modal.get("kind"), "launch")
-            self.assertEqual(app.config.get("GPU_UTIL"), "0.5")
+            # Exhausted retries roll back to the pre-guide configuration
+            # instead of leaving the failed attempt's settings behind.
+            self.assertEqual(app.config.get("GPU_UTIL"), "0.83")
+            self.assertEqual(app.config.get("MAX_MODEL_LEN"), "4096")
 
     def test_profile_guide_rendering_mouse_and_back(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -6014,8 +6019,8 @@ class ConsoleAppTests(unittest.TestCase):
 
     def test_keyboard_only_instances_creation_switching_and_lifecycle(self) -> None:
         spec = (
-            "0:RTX 2080 Ti:11264:512,1:RTX 2080 Ti:11264:512,"
-            "2:RTX 2080 Ti:11264:512,3:RTX 2080 Ti:11264:512"
+            "0:RTX 2080 Ti:11264:512:cap=7.5,1:RTX 2080 Ti:11264:512:cap=7.5,"
+            "2:RTX 2080 Ti:11264:512:cap=7.5,3:RTX 2080 Ti:11264:512:cap=7.5"
         )
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
             os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": spec}
@@ -6921,8 +6926,8 @@ class ConsoleAppTests(unittest.TestCase):
 
     def test_instance_resource_card_scoped_to_active_instance(self) -> None:
         spec = (
-            "0:RTX 2080 Ti:11264:1024:15,1:RTX 2080 Ti:11264:2048:25,"
-            "2:RTX 2080 Ti:11264:3072:35,3:RTX 2080 Ti:11264:4096:45"
+            "0:RTX 2080 Ti:11264:1024:15:cap=7.5,1:RTX 2080 Ti:11264:2048:25:cap=7.5,"
+            "2:RTX 2080 Ti:11264:3072:35:cap=7.5,3:RTX 2080 Ti:11264:4096:45:cap=7.5"
         )
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
             os.environ, {"LAUNCHER_CONSOLE_GPU_SPEC": spec}

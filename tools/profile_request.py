@@ -348,6 +348,14 @@ def main() -> None:
         action="store_true",
         help='Use only repeated " the" tokens. This is for synthetic throughput, not correctness.',
     )
+    parser.add_argument(
+        "--pre-warmup",
+        action="store_true",
+        help=(
+            "Send a short unmeasured 4K/16 completion request immediately before the "
+            "measured request to keep the GPU out of idle P-states."
+        ),
+    )
     parser.add_argument("--image-path", type=Path)
     parser.add_argument("--expect-image-card", action="store_true")
     parser.add_argument(
@@ -360,6 +368,8 @@ def main() -> None:
         parser.error("--concurrency must be positive")
     if args.concurrency > 1 and not args.repeat_text:
         parser.error("--concurrency greater than one requires --repeat-text")
+    if args.pre_warmup and (args.endpoint != "completions" or not args.repeat_text):
+        parser.error("--pre-warmup requires --endpoint completions with --repeat-text")
 
     prepare_start = time.perf_counter()
     if args.tokenizer_mode == "mistral":
@@ -467,6 +477,22 @@ def main() -> None:
 
     stop = threading.Event()
     monitor_thread = None
+    if args.pre_warmup:
+        warm_variant = f"{args.prompt_variant or args.label}-prewarm"
+        warm_prompt, _ = build_repeat_prompt(tokenizer, warm_variant, pattern, 4096, 16)
+        warm_payload = {**payload, "prompt": warm_prompt, "max_tokens": 16}
+        warm_result = stream_request(args.base_url, warm_payload, "completions", args.read_timeout)
+        if (
+            warm_result.get("http_status") != 200
+            or warm_result.get("error")
+            or not warm_result.get("stream_done")
+        ):
+            raise SystemExit(
+                "pre-warmup request failed: "
+                f"status={warm_result.get('http_status')} "
+                f"error={warm_result.get('error')} "
+                f"stream_done={warm_result.get('stream_done')}"
+            )
     if args.gpu_log is not None:
         monitor_thread = threading.Thread(
             target=monitor_gpu, args=(stop, args.gpu_log, args.gpu_interval), daemon=True

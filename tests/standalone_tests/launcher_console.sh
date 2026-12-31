@@ -37,7 +37,7 @@ bash -c '
 
 mkdir -p "$TMP/logs"
 snapshot=$(
-  LAUNCHER_CONSOLE_GPU_SPEC="0:RTX 2080 Ti:11264:512,1:RTX 2080 Ti:11264:256" \
+  LAUNCHER_CONSOLE_GPU_SPEC="0:RTX 2080 Ti:11264:512:cap=7.5,1:RTX 2080 Ti:11264:256:cap=7.5" \
   LAUNCHER_UI_STATE="$TMP/ui.json" \
   LOG_DIR="$TMP/logs" \
   STATE_FILE="$TMP/logs/start-manager.state" \
@@ -47,7 +47,7 @@ grep -q '启动总览' <<<"$snapshot"
 grep -q 'TOPOLOGY\|并行拓扑\|模型' <<<"$snapshot"
 
 profile_snapshot=$(
-  LAUNCHER_CONSOLE_GPU_SPEC="0:RTX 2080 Ti:11264:512,1:RTX 2080 Ti:11264:256" \
+  LAUNCHER_CONSOLE_GPU_SPEC="0:RTX 2080 Ti:11264:512:cap=7.5,1:RTX 2080 Ti:11264:256:cap=7.5" \
   LAUNCHER_UI_STATE="$TMP/ui.json" \
   LOG_DIR="$TMP/logs" \
   STATE_FILE="$TMP/logs/start-manager.state" \

@@ -72,15 +72,15 @@ stay private to the user and are never shipped or committed. Set
 # Save the resolved configuration (model path, endpoint, GPUs, profile, chat defaults)
 ./launcher.sh \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
-  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env \
+  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
-  --served-name muse-650k --port 8000 --service-scope lan \
+  --served-name muse-500k --port 8000 --service-scope lan \
   --gpu-devices 0,1 --mode fast \
-  --save-instance-preset muse-2x650k
+  --save-instance-preset muse-2x500k
 
 # One-command switch/launch from the saved preset (CLI/env still override preset values)
-./launcher.sh --instance-preset muse-2x650k
-./launcher.sh --instance-preset muse-2x650k --port 8010 --print-config
+./launcher.sh --instance-preset muse-2x500k
+./launcher.sh --instance-preset muse-2x500k --port 8010 --print-config
 
 # Inspect, export, import under a new name, and delete presets
 ./launcher.sh --list-instance-presets
@@ -140,6 +140,27 @@ This is not a capacity increase: it changes admission only. Leave headroom for
 prefill activations and verify the live KV sum under the target workload. The
 default remains off.
 
+## SM75/mainline GPU compatibility
+
+When every selected GPU reports SM75, the launcher keeps the native SM75
+runtime and settings. Non-SM75, mixed SM75/non-SM75, pre-SM75 and unknown
+selections automatically fall back to vLLM mainline compatibility mode using
+the same repository image: SM75-only settings stay saved but are not applied,
+KV precision resolves to `auto`, and startup warnings list the ignored keys.
+SM75-only routes such as DeepSeek V4.1 GGUF, NemoChonk, Qwen Flash-Next and
+Looped Qwen4 fail early with a clear error. `--force-sm75-features` or
+`FORCE_SM75_FEATURES=1` (also available as the confirmed console switch) forces
+SM75 features on non-SM75 GPUs at your own risk; launcher hard guards still
+apply.
+
+## Generic SM75 W8A8 linear path
+
+`VLLM_SM75_WINT8_LINEAR=auto` (default) keeps shipped W8 routes on Humming;
+`force` selects the generic SM75 W8A8 kernel and `off` disables it. The
+`--quantization sm75_wint8` override selects the same path explicitly. The
+shipped Muse INT8 `-wint8` profiles set `VLLM_SM75_WINT8_LINEAR=force`. W8A8 is
+lossy compared with the Humming default, so these profile variants are opt-in.
+
 ## SM75 FlashInfer PCIe all-reduce
 
 On SM75 multi-GPU routes, custom all-reduce is enabled by default and FlashInfer's
@@ -176,9 +197,7 @@ path.
 Enable it with `--vllm-dflash-prep-seq-lens 1` (or
 `--set VLLM_DFLASH_PREP_SEQ_LENS=2` for verification). The launcher rejects
 values other than `0`, `1`, or `2` and passes the exported variable to the
-container. `--print-config` reports it under `FlashInfer spec prefetch`. The
-existing controlled Muse 2xT10 INT4 measurements and parity detail are in the
-[Muse benchmarks](muse-glimmer-benchmarks.md#dflash-prep-seq-lens).
+container. `--print-config` reports it under `FlashInfer spec prefetch`.
 
 ## SWA next-turn prefix retention
 

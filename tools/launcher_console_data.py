@@ -1250,7 +1250,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "custom_overrides_summary": "{count} custom override(s)",
         "custom_overrides_saved": "Saved {count} custom override(s)",
         "custom_overrides_invalid": "Invalid override: {entry}",
-        "custom_overrides_invalid_key": "Invalid parameter name: {key}",
+        "custom_overrides_invalid_key": "Invalid parameter name: {name}",
         "custom_overrides_badge": "OVERRIDE",
         "field_stepped": "{label}: {value}",
         "help_key_numbers": "Settings numbers: -/+ or [ ] or < > on the focused numeric field steps to the next proportional/binary ladder value (e.g. 1M→512K, 4096→3072→2048); Enter still opens exact input",
@@ -1266,7 +1266,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_no": "no",
         "chat_no_blocks": "No foldable blocks in this chat slot",
         "chat_block_focus": "Block {index}/{total}: {block}",
-        "field_ctx_size_hint": "Qwen4 only supports DCP2 with TP4 × PP1, FP8 KV, BLNHC and DFlash2/looped AR.",
+        "field_ctx_size_hint": "Qwen4 only supports DCP2 with TP4 × PP1, FP8/FP16 KV, BLNHC and DFlash2/looped AR.",
         "help_key_tools": "Instances: F3/F4 switch globally, or click a row in the sidebar; click the header chip or INSTANCES header to open details. System holds runtime paths (Profile/Template dirs editable via directory browser; runtime root/tools/log/state/JIT/UI paths shown read-only), startup & runtime options (startup timeout, smoke-test skip, CUDA device order), appearance/language preferences, Help (full operations guide), About (project, author and runtime info), JIT cache and Update (JIT Cache: R/B/U/Enter/D/C; Update: C check, U update, B update+build, N notes, A startup auto-check).",
         "help_source_update": "System → Update calls ./update.sh, auto-checks once at startup (A toggles), shows release notes before asking to update, and streams the log.",
         "help_source_cache": "System → JIT Cache lists .cache/vllm-docker-* style bundles with SHA keys, deletion and saved-config reuse.",
@@ -1281,6 +1281,9 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "footer_profiles_tree": "↑↓ move · Enter open/apply · ←/B up · G root · A show all · / filter · M matching · W guide · S save · C clear · R refresh",
         "profiles_guide": "Profile guide",
         "profile_guide_title": "Profile guide",
+        "profile_guide_busy": "Finish or cancel the current profile guide before starting another.",
+        "profile_guide_launch_busy": "Another service launch is still running; wait for it to finish or cancel it before launching the profile guide result.",
+        "profile_guide_switch_blocked": "Finish or cancel the profile guide before switching instances.",
         "profile_guide_step_title": "Profile guide · {topic}",
         "profile_guide_progress": "Step {step}/{total}",
         "profile_guide_back": "Back",
@@ -1376,6 +1379,43 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "file_size": "Size",
         "footer_file_browser": "Enter open/choose · U select file · ↑↓ select · B parent · H home · G root · R recent · M manual · / filter · Esc cancel",
         "picker_items_count": "{count} items",
+        "arch_force_confirm_title": "Use SM75 feature settings?",
+        "arch_force_confirm_body": "Forcing SM75 features may cause compatibility and quality issues; use at your own risk. This only lifts the console gate and passes saved values; launcher hard checks still apply, and the repository image is still in use.",
+        "arch_force_confirm_ok": "I understand, enable",
+        "arch_force_on": "SM75 feature settings forced on (use at your own risk)",
+        "arch_force_off": "SM75 feature settings disabled; mainline compatibility mode restored",
+        "arch_force_auto_reset": "Pure SM75 GPUs selected: SM75 feature settings reset to native mode",
+        "arch_force_not_applicable": "Current GPU selection does not need SM75 feature override",
+        "arch_field_disabled_toast": "SM75-only setting is disabled on non-SM75 GPUs. Enable “Use SM75 feature settings” to edit it.",
+        "arch_option_disabled_toast": "This value is not supported in mainline compatibility mode",
+        "arch_custom_override_blocked": "Blocked SM75-only override keys in compatibility mode: {keys}",
+        "arch_force_key_reserved": "FORCE_SM75_FEATURES is controlled only by the settings-page SM75 feature switch (confirmation required).",
+        "settings_arch_disabled_empty": "SM75 only (disabled)",
+        "arch_value_inactive": "{value} (not active)",
+        "arch_value_inactive_fallback": "{value} (not active → {fallback})",
+        "profile_compat_warning": "Mainline compatibility mode: profile SM75-only values are saved but not applied: {keys}",
+        "profile_saved_compat": "Saved profile {name} in mainline compatibility mode (SM75-only fields omitted)",
+        "profile_guide_arch_compat_note": "Mainline compatibility mode: only mainline-safe spec/KV options are offered; SM75-only routes are hidden.",
+        "arch_mode_native": "SM75 native",
+        "arch_mode_compat": "Mainline compatibility (repository image)",
+        "arch_mode_forced": "SM75 features forced (at your own risk)",
+        "arch_banner_native": "All selected GPUs are SM75: SM75 feature settings are active.",
+        "arch_banner_compat": "Non-SM75 GPU selected: falling back to vLLM mainline compatibility settings. SM75-only fields stay in place but are disabled and not applied; the current repository image is still used.",
+        "arch_banner_forced": "SM75 features forcibly enabled on non-SM75 GPU. Compatibility and quality issues are possible; you bear the risk. Launcher hard checks still apply.",
+        "arch_banner_mixed": "Mixed SM75 and non-SM75 GPUs: the whole instance uses mainline compatibility mode (warning).",
+        "arch_banner_legacy": "Selected GPU is older than SM75 and is not supported by SM75 kernels; use mainline compatibility mode and expect failures.",
+        "arch_banner_unknown": "GPU compute capability unknown: treated as mainline compatibility mode for safety.",
+        "arch_switch_label": "Use SM75 feature settings",
+        "arch_switch_hint": "Console gate only; launcher hard checks still apply",
+        "arch_compat_short": "compat",
+        "arch_forced_short": "forced SM75",
+        "profile_guide_force_notice": "SM75 feature override is on; profile wizard will still keep the selected GPU architecture in mind.",
+        "arch_summary_sm75": "SM75 native",
+        "arch_summary_compat": "mainline compat",
+        "arch_summary_forced": "forced SM75",
+        "arch_summary_mixed": "mixed → mainline compat",
+        "arch_summary_legacy": "<SM75 warning",
+        "arch_summary_unknown": "unknown cap → compat",
     },
     "zh": {
         "nav_instances": "实例",
@@ -1637,7 +1677,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "custom_overrides_summary": "{count} 项自定义覆写",
         "custom_overrides_saved": "已保存 {count} 项自定义覆写",
         "custom_overrides_invalid": "覆写格式无效：{entry}",
-        "custom_overrides_invalid_key": "参数名无效：{key}",
+        "custom_overrides_invalid_key": "参数名无效：{name}",
         "custom_overrides_badge": "覆写",
         "field_stepped": "{label}：{value}",
         "help_key_numbers": "设置数字项：聚焦后按 -/+、[ ] 或 < >，按比例阶梯快速调整（如 1M→512K、4096→3072→2048）；Enter 仍可精确输入",
@@ -1653,7 +1693,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "update_no": "否",
         "chat_no_blocks": "当前对话窗口没有可折叠的块",
         "chat_block_focus": "块 {index}/{total}：{block}",
-        "field_ctx_size_hint": "Qwen4 仅在 TP4 × PP1、FP8 KV、BLNHC 与 DFlash2/循环 AR 下支持 DCP2。",
+        "field_ctx_size_hint": "Qwen4 仅在 TP4 × PP1、FP8/FP16 KV、BLNHC 与 DFlash2/循环 AR 下支持 DCP2。",
         "help_key_tools": "实例：任意页面按 F3/F4，或点击侧栏列表切换；点击顶部实例标签或 INSTANCES 标题打开详情。系统页包含运行时与目录（配置/模板目录可用目录浏览器修改；运行时根目录/工具目录/日志/状态/JIT/UI 路径只读展示）、启动与运行环境（启动超时、跳过 smoke 测试、CUDA 设备顺序）、外观与界面偏好、帮助（完整操作指南）、关于（项目、作者与运行时信息）、JIT 缓存与更新（JIT 缓存：R/B/U/Enter/D/C；更新：C 检查、U 更新、B 更新并构建、N 更新说明、A 启动自动检查）。",
         "help_source_update": "系统 → 更新调用仓库里的 ./update.sh；启动时自动检查一次（A 可关闭），发现新版本先展示更新说明再询问是否更新，日志实时滚动。",
         "help_source_cache": "系统 → JIT 缓存列出 .cache/vllm-docker-* 等缓存目录，可按 SHA 管理、删除并复用绑定的启动配置。",
@@ -1668,6 +1708,9 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "footer_profiles_tree": "↑↓ 移动 · Enter 进入/应用 · ←/B 上级 · G 根目录 · A 显示全部 · / 筛选 · M 仅匹配 · W 配置向导 · S 保存 · C 清除",
         "profiles_guide": "配置向导",
         "profile_guide_title": "配置向导",
+        "profile_guide_busy": "请先完成或取消当前配置向导，再启动新的向导。",
+        "profile_guide_launch_busy": "另一个服务启动仍在进行中，请等待它完成或取消后再启动配置向导结果。",
+        "profile_guide_switch_blocked": "请先完成或取消配置向导，再切换实例。",
         "profile_guide_step_title": "配置向导 · {topic}",
         "profile_guide_progress": "第 {step}/{total} 步",
         "profile_guide_back": "上一步",
@@ -1763,6 +1806,43 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "file_size": "大小",
         "footer_file_browser": "Enter 进入/选择 · U 选择文件 · ↑↓ 选择 · B 上级 · H 主目录 · G 根目录 · R 最近 · M 手动输入 · / 筛选 · Esc 取消",
         "picker_items_count": "{count} 项",
+        "arch_force_confirm_title": "使用 SM75 特性设置？",
+        "arch_force_confirm_body": "强行开启 SM75 特性可能导致兼容性与质量问题，请自行承担风险。此开关仅解除控制台门控并透传已保存值，Launcher 底层硬校验仍生效，且当前仍使用仓库镜像。",
+        "arch_force_confirm_ok": "我已知晓并启用",
+        "arch_force_on": "已强行开启 SM75 特性设置（风险自担）",
+        "arch_force_off": "已关闭 SM75 特性设置，恢复主线兼容模式",
+        "arch_force_auto_reset": "已切回纯 SM75 显卡，SM75 特性设置自动恢复为原生模式",
+        "arch_force_not_applicable": "当前显卡选择无需 SM75 特性覆盖开关",
+        "arch_field_disabled_toast": "当前为非 SM75 兼容模式，SM75 专用设置已禁用；如需编辑请打开【使用 SM75 特性设置】",
+        "arch_option_disabled_toast": "该选项在当前主线兼容模式下不受支持",
+        "arch_custom_override_blocked": "兼容模式下已阻止 SM75 专用覆写项：{keys}",
+        "arch_force_key_reserved": "FORCE_SM75_FEATURES 只能通过设置页的【使用 SM75 特性设置】开关修改（需确认风险）。",
+        "settings_arch_disabled_empty": "SM75 专用（已禁用）",
+        "arch_value_inactive": "{value}（未生效）",
+        "arch_value_inactive_fallback": "{value}（未生效 → {fallback}）",
+        "profile_compat_warning": "当前为主线兼容模式，Profile 中以下 SM75 专用或专属选项已保留但不生效：{keys}",
+        "profile_saved_compat": "已按主线兼容模式保存配置 {name}（已省略 SM75 专用字段）",
+        "profile_guide_arch_compat_note": "当前为主线兼容模式：仅提供主线安全的投机/KV 选项，SM75 专用路线已隐藏。",
+        "arch_mode_native": "SM75 原生模式",
+        "arch_mode_compat": "主线兼容模式（当前仍使用仓库镜像）",
+        "arch_mode_forced": "强制 SM75 特性（风险自担）",
+        "arch_banner_native": "所选显卡均为 SM75，SM75 特性设置已生效。",
+        "arch_banner_compat": "检测到非 SM75 显卡：已回退 vLLM 主线兼容设置。SM75 专用字段保留原位置并深灰禁用、不会生效；当前仍使用仓库镜像。",
+        "arch_banner_forced": "已在非 SM75 显卡上强行开启 SM75 特性设置，可能出现兼容性与质量问题，风险自担；Launcher 底层硬校验仍生效。",
+        "arch_banner_mixed": "所选显卡混用 SM75 与非 SM75：整机按主线兼容模式处理并给出警示。",
+        "arch_banner_legacy": "所选显卡低于 SM75，不支持 SM75 内核；请使用主线兼容模式并预期可能启动失败。",
+        "arch_banner_unknown": "无法确定显卡算力：为安全起见按主线兼容模式处理。",
+        "arch_switch_label": "使用 SM75 特性设置",
+        "arch_switch_hint": "仅解除控制台门控，Launcher 硬校验仍生效",
+        "arch_compat_short": "兼容",
+        "arch_forced_short": "强制 SM75",
+        "profile_guide_force_notice": "已开启 SM75 特性覆盖；Profile 向导仍会参考所选显卡架构。",
+        "arch_summary_sm75": "SM75 原生",
+        "arch_summary_compat": "主线兼容",
+        "arch_summary_forced": "强制 SM75",
+        "arch_summary_mixed": "混选→主线兼容",
+        "arch_summary_legacy": "<SM75 警告",
+        "arch_summary_unknown": "算力未知→兼容",
     },
 }
 for _lang in ("en", "zh"):
@@ -2562,6 +2642,21 @@ PATH_KEYS = {
     "RUNTIME_ROOT",
 }
 
+ENGINE_INTERNAL_KEYS = frozenset(
+    {
+        "GPU_CAPS_CACHE_KEY",
+        "GPU_CAPS_CACHE_VALUE",
+        "GPU_CAPS_CACHE_OK",
+        "SELECTED_GPU_CAPS_VALUE",
+        "EFFECTIVE_ARCH_MODE",
+        "EFFECTIVE_GPU_ARCH_CLASS",
+        "EFFECTIVE_GPU_ARCH_MIXED",
+        "EFFECTIVE_GPU_CAPS_DISPLAY",
+        "EFFECTIVE_SM75_FEATURES_ENABLED",
+        "SM75_GATE_APPLIED",
+    }
+)
+
 META_KEYS = {
     "PROFILE",
     "PROFILE_FILE",
@@ -2570,7 +2665,11 @@ META_KEYS = {
     "LAST_API_LOCAL",
     "LAST_API_LAN",
     "LAST_SMOKE_OUTPUT",
-}
+    # The forced-SM75 acknowledgement is managed by the dedicated warning
+    # switch only.  It is per-instance state, never a generic advanced field,
+    # profile value, instance preset value, or JIT cache value.
+    "FORCE_SM75_FEATURES",
+} | set(ENGINE_INTERNAL_KEYS)
 
 BASIC_FLAG_KEYS = {
     "MODEL_DIR",
@@ -2610,6 +2709,7 @@ EXTRA_CONFIG_KEYS = (
     "LIVE_METRICS",
     "QWEN4_SM75_TUNING",
     "QWEN4_HC_SP",
+    "FORCE_SM75_FEATURES",
     "MODE",
     "PORT",
     "SERVICE_SCOPE",
@@ -2693,13 +2793,17 @@ BOOLEAN_KEYS = {
     "DEEPSEEK_MARLIN",
     "SAFETY_DIAGNOSTICS",
     "LIVE_METRICS",
+    "FORCE_SM75_FEATURES",
 }
 
 
 def parse_shell_state(text: str) -> dict[str, str]:
     """Parse the shell-quoted KEY=VALUE state written by launcher.sh."""
     values: dict[str, str] = {}
-    for raw in text.splitlines():
+    # Only LF is a physical state-record separator.  str.splitlines() also
+    # splits Unicode line separators (U+0085/U+2028/U+2029) that can appear
+    # inside a quoted value and would turn one record into injected keys.
+    for raw in text.split("\n"):
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -2708,22 +2812,129 @@ def parse_shell_state(text: str) -> dict[str, str]:
         if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
             continue
         parsed = raw_value
-        try:
-            parts = shlex.split(raw_value, posix=True)
-            if not parts:
-                parsed = ""
-            elif len(parts) == 1:
-                parsed = parts[0]
-            else:
-                parsed = " ".join(parts)
-        except ValueError:
-            parsed = raw_value.strip("'\"")
+        if raw_value.startswith("$'") and raw_value.endswith("'") and len(raw_value) >= 3:
+            parsed = _decode_ansi_c(raw_value[2:-1])
+        else:
+            try:
+                parts = shlex.split(raw_value, posix=True)
+                if not parts:
+                    parsed = ""
+                elif len(parts) == 1:
+                    parsed = parts[0]
+                else:
+                    parsed = " ".join(parts)
+            except ValueError:
+                parsed = raw_value.strip("'\"")
         values[key] = parsed
     return values
 
 
+def _decode_ansi_c(body: str) -> str:
+    simple = {
+        "a": "\a",
+        "b": "\b",
+        "e": "\x1b",
+        "E": "\x1b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+    }
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\":
+            out += ch.encode("utf-8", "surrogateescape")
+            i += 1
+            continue
+        i += 1
+        if i >= len(body):
+            out += b"\\"
+            break
+        code = body[i]
+        i += 1
+        if code in simple:
+            out += simple[code].encode("utf-8")
+        elif code in "01234567":
+            digits = code
+            while i < len(body) and len(digits) < 3 and body[i] in "01234567":
+                digits += body[i]
+                i += 1
+            out.append(int(digits, 8) & 0xFF)
+        elif code == "x":
+            digits = ""
+            while i < len(body) and len(digits) < 2 and body[i] in "0123456789abcdefABCDEF":
+                digits += body[i]
+                i += 1
+            if not digits:
+                out += b"\\x"
+                continue
+            out.append(int(digits, 16))
+        elif code == "u" and i + 4 <= len(body):
+            try:
+                out += chr(int(body[i : i + 4], 16)).encode("utf-8", "surrogatepass")
+            except ValueError:
+                out += b"\\u"
+                continue
+            i += 4
+        elif code == "U" and i + 8 <= len(body):
+            try:
+                out += chr(int(body[i : i + 8], 16)).encode("utf-8", "surrogatepass")
+            except ValueError:
+                out += b"\\U"
+                continue
+            i += 8
+        elif code == "c" and i < len(body):
+            out.append(ord(body[i]) & 0x1F)
+            i += 1
+        else:
+            out += ("\\" + code).encode("utf-8", "surrogateescape")
+    return bytes(out).decode("utf-8", "surrogateescape")
+
+
 def shell_quote(value: str) -> str:
-    return shlex.quote(value)
+    text = str(value)
+    line_separators = "\x85\u2028\u2029"
+    if not any(
+        ord(ch) < 0x20 or ord(ch) == 0x7F or ch in line_separators
+        for ch in text
+    ):
+        return shlex.quote(text)
+    escaped: list[str] = []
+    simple = {
+        "\\": "\\\\",
+        "'": "\\'",
+        "\a": "\\a",
+        "\b": "\\b",
+        "\x1b": "\\E",
+        "\f": "\\f",
+        "\n": "\\n",
+        "\r": "\\r",
+        "\t": "\\t",
+        "\v": "\\v",
+        "\x85": "\\u0085",
+        "\u2028": "\\u2028",
+        "\u2029": "\\u2029",
+    }
+    for ch in text:
+        if ch in simple:
+            escaped.append(simple[ch])
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            escaped.append(f"\\x{ord(ch):02x}")
+        elif ch == "\x85":
+            escaped.append("\\u0085")
+        elif ch == "\u2028":
+            escaped.append("\\u2028")
+        elif ch == "\u2029":
+            escaped.append("\\u2029")
+        else:
+            escaped.append(ch)
+    return "$'" + "".join(escaped) + "'"
 
 
 def dump_shell_state(values: dict[str, str], order: Sequence[str] | None = None) -> str:
@@ -2748,7 +2959,7 @@ def read_env_profile(path: Path) -> dict[str, str]:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return values
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -3210,6 +3421,111 @@ class GpuInfo:
     fan: float | None = None
     pcie_gen: int | None = None
     pcie_width: int | None = None
+    # Legacy 2080 Ti / SM75 is the safe default for callers that construct a
+    # synthetic GpuInfo without hardware metadata. Production placeholders for
+    # unknown devices pass compute_cap="" explicitly.
+    compute_cap: str = "7.5"
+
+    def compute_cap_tuple(self) -> tuple[int, int] | None:
+        return parse_compute_cap(self.compute_cap)
+
+    def arch_class(self) -> str:
+        cap = self.compute_cap_tuple()
+        if cap is None:
+            return "unknown"
+        if cap == (7, 5):
+            return "sm75"
+        if cap >= (8, 0):
+            return "non_sm75"
+        return "unsupported_legacy"
+
+    def arch_badge(self, lang: str = "zh") -> str:
+        return "SM75" if self.arch_class() == "sm75" else ""
+
+
+def parse_compute_cap(value: str | None) -> tuple[int, int] | None:
+    text = str(value or "").strip().lower()
+    if not text or text in {"n/a", "unknown", "na", "none", "-"}:
+        return None
+    text = text.replace("sm", "").strip(" _-")
+    if text.isdigit() and len(text) == 2:
+        return int(text[0]), int(text[1])
+    match = re.match(r"^(\d+)(?:\.(\d+))?$", text)
+    if not match:
+        return None
+    major = int(match.group(1))
+    minor = int(match.group(2) or "0")
+    return major, minor
+
+
+@dataclass(frozen=True)
+class ArchPolicy:
+    arch_mode: str = "sm75_native"
+    gpu_arch_class: str = "unselected"
+    mixed_arch: bool = False
+    force_sm75: bool = False
+    non_sm75_gpus: tuple[tuple[int, str], ...] = ()
+    selected_caps: tuple[tuple[int, str], ...] = ()
+
+    @property
+    def sm75_features_enabled(self) -> bool:
+        return self.arch_mode in {"sm75_native", "sm75_forced"}
+
+    @property
+    def compatibility_mode(self) -> bool:
+        return self.arch_mode == "mainline_compat"
+
+
+def resolve_arch_policy(
+    gpus: Sequence[GpuInfo],
+    selected_indices: Sequence[int],
+    force_sm75: bool = False,
+) -> ArchPolicy:
+    by_index = {gpu.index: gpu for gpu in gpus}
+    selected: list[GpuInfo] = []
+    seen_indices: set[int] = set()
+    for idx in selected_indices:
+        if idx in seen_indices:
+            continue
+        seen_indices.add(idx)
+        selected.append(by_index.get(idx) or GpuInfo(idx, "GPU", compute_cap=""))
+    if not selected:
+        return ArchPolicy()
+    caps: list[tuple[int, str]] = []
+    non_sm75: list[tuple[int, str]] = []
+    classes: set[str] = set()
+    for gpu in selected:
+        cap = gpu.compute_cap_tuple()
+        cap_text = f"{cap[0]}.{cap[1]}" if cap else ""
+        caps.append((gpu.index, cap_text))
+        kind = gpu.arch_class()
+        classes.add(kind)
+        if kind == "non_sm75":
+            non_sm75.append((gpu.index, cap_text))
+    if "unsupported_legacy" in classes:
+        arch_class = "unsupported_legacy"
+    elif "non_sm75" in classes:
+        arch_class = "non_sm75"
+    elif "sm75" in classes and len(classes) == 1:
+        arch_class = "sm75"
+    elif "unknown" in classes:
+        arch_class = "unknown"
+    else:
+        arch_class = "sm75"
+    mixed = len(classes) > 1
+    compat_classes = {"non_sm75", "unsupported_legacy", "unknown"}
+    if arch_class in compat_classes:
+        mode = "sm75_forced" if force_sm75 else "mainline_compat"
+    else:
+        mode = "sm75_native"
+    return ArchPolicy(
+        arch_mode=mode,
+        gpu_arch_class=arch_class,
+        mixed_arch=mixed,
+        force_sm75=bool(force_sm75 and arch_class in compat_classes),
+        non_sm75_gpus=tuple(non_sm75),
+        selected_caps=tuple(caps),
+    )
 
 
 def query_gpus() -> list[GpuInfo]:
@@ -3217,7 +3533,14 @@ def query_gpus() -> list[GpuInfo]:
     if override:
         gpus: list[GpuInfo] = []
         for item in override.split(","):
-            parts = item.split(":")
+            raw_parts = item.split(":")
+            capability = ""
+            parts: list[str] = []
+            for piece in raw_parts:
+                if piece.startswith("cap="):
+                    capability = piece.split("=", 1)[1].strip()
+                else:
+                    parts.append(piece)
             try:
                 index = int(parts[0])
             except ValueError:
@@ -3264,6 +3587,7 @@ def query_gpus() -> list[GpuInfo]:
                     fan=extras[5],
                     pcie_gen=int(extras[6]) if extras[6] is not None else None,
                     pcie_width=int(extras[7]) if extras[7] is not None else None,
+                    compute_cap=capability,
                 )
             )
         return gpus
@@ -3274,7 +3598,7 @@ def query_gpus() -> list[GpuInfo]:
                 "--query-gpu=index,name,memory.total,memory.used,memory.free,"
                 "utilization.gpu,utilization.memory,power.draw,power.limit,"
                 "temperature.gpu,clocks.sm,clocks.max.sm,fan.speed,"
-                "pcie.link.gen.current,pcie.link.width.current",
+                "pcie.link.gen.current,pcie.link.width.current,compute_cap",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -3332,6 +3656,9 @@ def query_gpus() -> list[GpuInfo]:
         fan = optional_float(12)
         pcie_gen = optional_float(13)
         pcie_width = optional_float(14)
+        compute_cap = parts[15].strip() if len(parts) > 15 else ""
+        if parse_compute_cap(compute_cap) is None:
+            compute_cap = ""
         gpus.append(
             GpuInfo(
                 index,
@@ -3349,6 +3676,7 @@ def query_gpus() -> list[GpuInfo]:
                 fan=fan,
                 pcie_gen=int(pcie_gen) if pcie_gen is not None else None,
                 pcie_width=int(pcie_width) if pcie_width is not None else None,
+                compute_cap=compute_cap,
             )
         )
     return gpus
@@ -3917,21 +4245,22 @@ class FieldSpec:
     kind: str = "text"
     options: tuple[str, ...] = ()
     hint_key: str = ""
+    arch_scope: str = "generic"
 
 
 FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("SAFETY_DIAGNOSTICS", "field_safety_diagnostics", "runtime", "toggle"),
     FieldSpec("GRAPH_POLICY", "field_graph_policy", "runtime", "choice", GRAPH_POLICY_OPTIONS),
     FieldSpec("LIVE_METRICS", "field_live_metrics", "service", "toggle"),
-    FieldSpec("QWEN4_SM75_TUNING", "field_qwen4_sm75_tuning", "runtime", "choice", TRISTATE_OPTIONS),
-    FieldSpec("QWEN4_HC_SP", "field_qwen4_hc_sp", "runtime", "choice", TRISTATE_OPTIONS),
+    FieldSpec("QWEN4_SM75_TUNING", "field_qwen4_sm75_tuning", "runtime", "choice", TRISTATE_OPTIONS, arch_scope="sm75"),
+    FieldSpec("QWEN4_HC_SP", "field_qwen4_hc_sp", "runtime", "choice", TRISTATE_OPTIONS, arch_scope="sm75"),
     FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
     FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
-    FieldSpec("VLLM_SM75_PREFER_HUMMING", "field_sm75_prefer_humming", "runtime", "choice", ("", "1", "0")),
-    FieldSpec("DEEPSEEK_MARLIN", "field_deepseek_marlin", "runtime", "choice", ("", "1", "0")),
+    FieldSpec("VLLM_SM75_PREFER_HUMMING", "field_sm75_prefer_humming", "runtime", "choice", ("", "1", "0"), arch_scope="sm75"),
+    FieldSpec("DEEPSEEK_MARLIN", "field_deepseek_marlin", "runtime", "choice", ("", "1", "0"), arch_scope="sm75"),
     FieldSpec("QUANTIZATION", "field_quantization", "runtime", "text"),
     FieldSpec("MODEL_VARIANT", "field_model_variant", "runtime", "text"),
-    FieldSpec("PLE_PLACEMENT", "field_ple_placement", "runtime", "choice", ("", "auto", "ram", "ssd")),
+    FieldSpec("PLE_PLACEMENT", "field_ple_placement", "runtime", "choice", ("", "auto", "ram", "ssd"), arch_scope="sm75"),
     FieldSpec("PORT", "field_port", "endpoint", "int"),
     FieldSpec("SERVED_NAME", "field_served_name", "endpoint", "text"),
     FieldSpec("SERVICE_SCOPE", "field_scope", "endpoint", "choice", ("local", "lan")),
@@ -3943,18 +4272,18 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("MAX_BATCHED_TOKENS", "field_max_batched_tokens", "context", "int"),
     FieldSpec("LONG_PREFILL_TOKEN_THRESHOLD", "field_long_prefill", "context", "int"),
     FieldSpec("PREFILL_SCHEDULE_INTERVAL", "field_prefill_interval", "context", "int"),
-    FieldSpec("NEMO_INDEXER_PREFILL_MAX_TOKENS", "field_nemo_indexer_prefill_limit", "context", "int"),
-    FieldSpec("INKLING_PREFIX_TILE", "field_inkling_prefix_tile", "context", "int"),
+    FieldSpec("NEMO_INDEXER_PREFILL_MAX_TOKENS", "field_nemo_indexer_prefill_limit", "context", "int", arch_scope="sm75"),
+    FieldSpec("INKLING_PREFIX_TILE", "field_inkling_prefix_tile", "context", "int", arch_scope="sm75"),
     FieldSpec("KV_CACHE_DTYPE", "field_kv_dtype", "kv", "choice", (
         "auto", "fp16", "float16", "fp8", "nvfp4", "int4", "int8", "int8_per_token_head",
         "quark", "turboquant_4bit_nc", "turboquant_k8v4", "int4_group32_swa_fp16",
         "fp8_ds_mla", "nvfp4_ds_mla",
     )),
     FieldSpec("KV_CACHE_MIB", "field_kv_mib", "kv", "int"),
-    FieldSpec("VLLM_KV_CACHE_LAYOUT", "field_kv_layout", "kv", "text"),
+    FieldSpec("VLLM_KV_CACHE_LAYOUT", "field_kv_layout", "kv", "text", arch_scope="sm75"),
     FieldSpec("ENABLE_PREFIX_CACHING", "field_prefix_cache", "kv", "toggle"),
-    FieldSpec("PREFIX_CACHE_RETENTION_INTERVAL", "field_prefix_retention_interval", "kv", "int"),
-    FieldSpec("PREFIX_CACHE_NEXT_TURN_RETENTION", "field_prefix_next_turn", "kv", "toggle"),
+    FieldSpec("PREFIX_CACHE_RETENTION_INTERVAL", "field_prefix_retention_interval", "kv", "int", arch_scope="sm75"),
+    FieldSpec("PREFIX_CACHE_NEXT_TURN_RETENTION", "field_prefix_next_turn", "kv", "toggle", arch_scope="sm75"),
     FieldSpec("DISABLE_HYBRID_KV_CACHE_MANAGER", "field_disable_hybrid_kv", "kv", "toggle"),
     FieldSpec("MAMBA_CACHE_MODE", "field_mamba_cache_mode", "kv", "choice", ("", "align")),
     FieldSpec("KV_DISK_CACHE_DIR", "field_disk_kv_dir", "kv", "dir"),
@@ -3962,29 +4291,29 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("KV_DISK_CACHE_SCOPE", "field_disk_kv_scope", "kv", "text"),
     FieldSpec("KV_DISK_CACHE_RATIO", "field_disk_kv_ratio", "kv", "int"),
     FieldSpec("KV_DISK_CACHE_MIN_TOKENS", "field_disk_kv_min_tokens", "kv", "int"),
-    FieldSpec("NEMO_KV_GPU_MIB", "field_nemo_kv_gpu_mib", "kv", "int"),
-    FieldSpec("NEMO_FLASHINFER_STAGING_MIB", "field_nemo_flashinfer_staging", "kv", "int"),
-    FieldSpec("MUSE_INT4_FLASHINFER_STAGING_MIB", "field_muse_int4_flashinfer_staging", "kv", "int"),
+    FieldSpec("NEMO_KV_GPU_MIB", "field_nemo_kv_gpu_mib", "kv", "int", arch_scope="sm75"),
+    FieldSpec("NEMO_FLASHINFER_STAGING_MIB", "field_nemo_flashinfer_staging", "kv", "int", arch_scope="sm75"),
+    FieldSpec("MUSE_INT4_FLASHINFER_STAGING_MIB", "field_muse_int4_flashinfer_staging", "kv", "int", arch_scope="sm75"),
     FieldSpec("SPECULATIVE_METHOD", "field_spec_method", "speculative", "choice", ("none", "mtp", "dflash", "dflash2", "dspark")),
     FieldSpec("SPECULATIVE_TOKENS", "field_spec_tokens", "speculative", "int"),
     FieldSpec("SPECULATIVE_MODEL", "field_draft", "speculative", "draft"),
-    FieldSpec("SPECULATIVE_DRAFT_SAMPLE_METHOD", "field_spec_sample_method", "speculative", "choice", ("greedy", "probabilistic")),
+    FieldSpec("SPECULATIVE_DRAFT_SAMPLE_METHOD", "field_spec_sample_method", "speculative", "choice", ("greedy", "probabilistic"), arch_scope="sm75"),
     FieldSpec("SPECULATIVE_ATTENTION_BACKEND", "field_spec_attention_backend", "speculative", "choice", ("", "TRITON_ATTN", "FLASH_ATTN", "FLASHINFER")),
     FieldSpec("SPECULATIVE_KV_CACHE_DTYPE", "field_spec_kv_dtype", "speculative", "choice", ("", "auto", "float16", "fp8", "nvfp4")),
     FieldSpec("SPECULATIVE_DRAFT_TP_SIZE", "field_spec_draft_tp", "speculative", "int"),
-    FieldSpec("SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION", "field_spec_local_argmax", "speculative", "toggle"),
-    FieldSpec("VLLM_DFLASH_PREP_SEQ_LENS", "field_dflash_prep_seq_lens", "speculative", "choice", ("", "0", "1", "2")),
+    FieldSpec("SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION", "field_spec_local_argmax", "speculative", "toggle", arch_scope="sm75"),
+    FieldSpec("VLLM_DFLASH_PREP_SEQ_LENS", "field_dflash_prep_seq_lens", "speculative", "choice", ("", "0", "1", "2"), arch_scope="sm75"),
     FieldSpec("PER_REQUEST_SPEC_DECODE_METRICS", "field_spec_metrics", "speculative", "choice", ("none", "summary", "detailed")),
-    FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "choice", ("", "2")),
+    FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "choice", ("", "2"), arch_scope="sm75"),
     FieldSpec("NCCL_P2P_LEVEL", "field_nccl_p2p_level", "parallel", "choice", (
         "", "LOC", "NVL", "PIX", "PXB", "PHB", "NODE", "SYS",
     )),
-    FieldSpec("QWEN4_PARALLEL", "field_qwen4_parallel", "parallel", "choice", ("", "tp2pp2")),
-    FieldSpec("QWEN4_PP_LAYER_PARTITION", "field_qwen4_pp_layers", "parallel", "text"),
-    FieldSpec("MUSE_PARALLEL", "field_muse_parallel", "parallel", "choice", ("", "tp2pp2")),
-    FieldSpec("MUSE_PP_LAYER_PARTITION", "field_muse_pp_layers", "parallel", "text"),
-    FieldSpec("NEMO_PARALLEL", "field_nemo_parallel", "parallel", "choice", ("", "pp4")),
-    FieldSpec("NEMO_PP_LAYER_PARTITION", "field_nemo_pp_layers", "parallel", "text"),
+    FieldSpec("QWEN4_PARALLEL", "field_qwen4_parallel", "parallel", "choice", ("", "tp2pp2"), arch_scope="sm75"),
+    FieldSpec("QWEN4_PP_LAYER_PARTITION", "field_qwen4_pp_layers", "parallel", "text", arch_scope="sm75"),
+    FieldSpec("MUSE_PARALLEL", "field_muse_parallel", "parallel", "choice", ("", "tp2pp2"), arch_scope="sm75"),
+    FieldSpec("MUSE_PP_LAYER_PARTITION", "field_muse_pp_layers", "parallel", "text", arch_scope="sm75"),
+    FieldSpec("NEMO_PARALLEL", "field_nemo_parallel", "parallel", "choice", ("", "pp4"), arch_scope="sm75"),
+    FieldSpec("NEMO_PP_LAYER_PARTITION", "field_nemo_pp_layers", "parallel", "text", arch_scope="sm75"),
     FieldSpec("CUSTOM_ALL_REDUCE_MODE", "field_custom_all_reduce", "parallel", "choice", ("", "auto", "off")),
     FieldSpec("CHAT_TEMPLATE_PRESET", "field_chat_template", "chat", "text"),
     FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "file"),
@@ -4007,19 +4336,19 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("VLLM_ALLOW_LONG_MAX_MODEL_LEN", "field_allow_long", "service", "toggle"),
     FieldSpec("COMPILATION_CONFIG_JSON", "field_compilation_config", "service", "text"),
     FieldSpec("ADDITIONAL_CONFIG_JSON", "field_additional_config", "service", "text"),
-    FieldSpec("ACTIVATION_STEERING", "field_activation_steering", "steering", "toggle"),
-    FieldSpec("ACTIVATION_STEERING_VECTORS", "field_activation_vectors", "steering", "text"),
-    FieldSpec("ACTIVATION_STEERING_CAPTURE", "field_activation_capture", "steering", "text"),
-    FieldSpec("GGUF_QSA_CPU_GIB", "field_gguf_qsa_cpu", "model", "int"),
-    FieldSpec("GGUF_QSA_GPU_MIB", "field_gguf_qsa_gpu", "model", "int"),
-    FieldSpec("GGUF_EXPERT_CPU_GIB", "field_gguf_expert_cpu", "model", "int"),
-    FieldSpec("GGUF_EXPERT_CACHE_SLOTS", "field_gguf_expert_slots", "model", "int"),
-    FieldSpec("GGUF_FILE", "field_gguf_file", "model", "file"),
-    FieldSpec("GGUF_MM_PROJ", "field_gguf_mm_proj", "model", "file"),
-    FieldSpec("QWEN4_LOOP", "field_qwen4_loop", "model", "toggle"),
-    FieldSpec("QWEN4_LOOP_ADAPTER", "field_qwen4_loop_adapter", "model", "file"),
-    FieldSpec("QWEN4_MOE_TOP_K", "field_qwen4_moe_top_k", "model", "int"),
-    FieldSpec("QWEN4_MOE_NORM_CALIBRATION", "field_qwen4_moe_calibration", "model", "choice", ("none", "token_alpha")),
+    FieldSpec("ACTIVATION_STEERING", "field_activation_steering", "steering", "toggle", arch_scope="sm75"),
+    FieldSpec("ACTIVATION_STEERING_VECTORS", "field_activation_vectors", "steering", "text", arch_scope="sm75"),
+    FieldSpec("ACTIVATION_STEERING_CAPTURE", "field_activation_capture", "steering", "text", arch_scope="sm75"),
+    FieldSpec("GGUF_QSA_CPU_GIB", "field_gguf_qsa_cpu", "model", "int", arch_scope="sm75"),
+    FieldSpec("GGUF_QSA_GPU_MIB", "field_gguf_qsa_gpu", "model", "int", arch_scope="sm75"),
+    FieldSpec("GGUF_EXPERT_CPU_GIB", "field_gguf_expert_cpu", "model", "int", arch_scope="sm75"),
+    FieldSpec("GGUF_EXPERT_CACHE_SLOTS", "field_gguf_expert_slots", "model", "int", arch_scope="sm75"),
+    FieldSpec("GGUF_FILE", "field_gguf_file", "model", "file", arch_scope="sm75"),
+    FieldSpec("GGUF_MM_PROJ", "field_gguf_mm_proj", "model", "file", arch_scope="sm75"),
+    FieldSpec("QWEN4_LOOP", "field_qwen4_loop", "model", "toggle", arch_scope="sm75"),
+    FieldSpec("QWEN4_LOOP_ADAPTER", "field_qwen4_loop_adapter", "model", "file", arch_scope="sm75"),
+    FieldSpec("QWEN4_MOE_TOP_K", "field_qwen4_moe_top_k", "model", "int", arch_scope="sm75"),
+    FieldSpec("QWEN4_MOE_NORM_CALIBRATION", "field_qwen4_moe_calibration", "model", "choice", ("none", "token_alpha"), arch_scope="sm75"),
     FieldSpec("START_TIMEOUT", "field_start_timeout", "environment", "int"),
     FieldSpec("SKIP_STARTUP_SMOKE", "field_skip_smoke", "environment", "toggle"),
     FieldSpec("CUDA_DEVICE_ORDER", "field_cuda_order", "environment", "text"),
@@ -4027,6 +4356,185 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("TEMPLATE_DIR", "field_template_dir", "system", "dir"),
 )
 FIELD_BY_KEY = {spec.key: spec for spec in FIELD_SPECS}
+
+
+SM75_ONLY_PREFIXES: tuple[str, ...] = (
+    "QWEN4_",
+    "MUSE_",
+    "NEMO_",
+    "INKLING_",
+    "GGUF_",
+    "PREFIX_CACHE_",
+    "VLLM_SM75_",
+    "VLLM_QWEN4_",
+    "VLLM_MUSE_",
+    "VLLM_NEMO_",
+    "VLLM_INKLING_",
+    "VLLM_TURBOQUANT_",
+    "VLLM_DFLASH_",
+    "VLLM_SWA_",
+    "VLLM_ACTIVATION_",
+    "VLLM_QWEN_AUDIT_",
+    "VLLM_INT8KV_",
+)
+
+# Generic fields whose selected values may still be SM75/fork-only.
+MAINLINE_ALLOWED_OPTION_VALUES: dict[str, frozenset[str]] = {
+    "KV_CACHE_DTYPE": frozenset(
+        {"", "auto", "fp16", "float16", "bfloat16", "fp8", "fp8_e4m3", "fp8_e5m2"}
+    ),
+    "SPECULATIVE_METHOD": frozenset({"", "none", "mtp"}),
+    "SPECULATIVE_KV_CACHE_DTYPE": frozenset({"", "auto", "float16", "fp8"}),
+}
+SM75_ONLY_QUANTIZATIONS: frozenset[str] = frozenset(
+    {"humming", "fractional_q4", "sm75_wint8", "inkling2"}
+)
+MAINLINE_OPTION_FALLBACKS: dict[str, str] = {
+    "KV_CACHE_DTYPE": "auto",
+    "SPECULATIVE_METHOD": "none",
+    "SPECULATIVE_KV_CACHE_DTYPE": "auto",
+    "QUANTIZATION": "",
+}
+
+
+def is_sm75_only_key(key: str) -> bool:
+    spec = FIELD_BY_KEY.get(key)
+    if spec is not None:
+        return spec.arch_scope == "sm75"
+    if key in {
+        "VLLM_DFLASH_PREP_SEQ_LENS",
+        "DEEPSEEK_MARLIN",
+        "PLE_PLACEMENT",
+        "DECODE_CONTEXT_PARALLEL_SIZE",
+        "VLLM_KV_CACHE_LAYOUT",
+        "PREFIX_CACHE_RETENTION_INTERVAL",
+        "PREFIX_CACHE_NEXT_TURN_RETENTION",
+        "ACTIVATION_STEERING",
+        "ACTIVATION_STEERING_VECTORS",
+        "ACTIVATION_STEERING_CAPTURE",
+        "VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC",
+        "VLLM_SPARSE_INDEXER_MAX_LOGITS_MB",
+        "VLLM_USE_BREAKABLE_CUDAGRAPH",
+        "SPECULATIVE_DRAFT_SAMPLE_METHOD",
+        "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH",
+        "SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION",
+    }:
+        return True
+    return key.startswith(SM75_ONLY_PREFIXES)
+
+
+def field_disabled_for_arch(key: str, arch_mode: str) -> bool:
+    return arch_mode == "mainline_compat" and is_sm75_only_key(key)
+
+
+def option_disabled_for_arch(key: str, value: str, arch_mode: str) -> bool:
+    if arch_mode != "mainline_compat":
+        return False
+    value = str(value or "")
+    if not value:
+        return False
+    if key in SM75_CONFIG_JSON_KEYS:
+        if sanitize_compat_additional_config(value) != value:
+            return True
+        lowered = value.lower()
+        if any(token in lowered for token in SM75_CONFIG_JSON_TOKENS):
+            return True
+    if key == "ATTENTION_BACKEND":
+        lowered = value.strip().lower()
+        if "flashqla" in lowered or "sm75" in lowered:
+            return True
+    allowed = MAINLINE_ALLOWED_OPTION_VALUES.get(key)
+    if allowed is not None:
+        return value not in allowed
+    if key == "QUANTIZATION":
+        return value.strip().lower() in SM75_ONLY_QUANTIZATIONS
+    return False
+
+
+SM75_CONFIG_JSON_KEYS: frozenset[str] = frozenset(
+    {
+        "ADDITIONAL_CONFIG_JSON",
+        "SPECULATIVE_CONFIG",
+        "COMPILATION_CONFIG_JSON",
+        "HF_OVERRIDES_JSON",
+    }
+)
+SM75_CONFIG_JSON_TOKENS: tuple[str, ...] = (
+    "flashqla_legacy",
+    "qwen4_loop_adapter",
+    "qwen4_moe",
+    "vllm_sm75",
+    "sm75_",
+    "use_breakable_cudagraph",
+)
+
+
+def sanitize_compat_additional_config(value: str) -> str:
+    """Strip SM75/fork-only keys from a launcher JSON config payload."""
+    raw = str(value or "")
+    if not raw.strip():
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return raw
+    if not isinstance(parsed, (dict, list)):
+        return raw
+
+    drop = object()
+
+    def clean(item: Any) -> Any:
+        if isinstance(item, dict):
+            result: dict[str, Any] = {}
+            for key, child in item.items():
+                lowered_key = str(key).lower()
+                if (
+                    lowered_key
+                    in {
+                        "qwen4_loop_adapter",
+                        "qwen4_moe",
+                        "use_breakable_cudagraph",
+                    }
+                    or "sm75" in lowered_key
+                ):
+                    continue
+                if (
+                    lowered_key == "gdn_prefill_backend"
+                    and str(child).lower() == "flashqla_legacy"
+                ):
+                    continue
+                cleaned_child = clean(child)
+                if cleaned_child is not drop:
+                    result[key] = cleaned_child
+            return result
+        if isinstance(item, list):
+            return [child for child in (clean(child) for child in item) if child is not drop]
+        if isinstance(item, str):
+            lowered = item.lower()
+            if lowered == "flashqla_legacy" or lowered.startswith("vllm_sm75"):
+                return drop
+        return item
+
+    cleaned = clean(parsed)
+    if cleaned == parsed:
+        return raw
+    return json.dumps(cleaned, separators=(",", ":")) if cleaned else ""
+
+
+def effective_value_for_arch(key: str, value: str, arch_mode: str) -> tuple[str, bool]:
+    value = str(value or "")
+    if field_disabled_for_arch(key, arch_mode):
+        return "", True
+    if arch_mode == "mainline_compat":
+        if key == "SPECULATIVE_CONFIG" and value.strip():
+            return "", True
+        if key in SM75_CONFIG_JSON_KEYS and value.strip():
+            sanitized = sanitize_compat_additional_config(value)
+            if sanitized != value:
+                return sanitized, True
+    if option_disabled_for_arch(key, value, arch_mode):
+        return MAINLINE_OPTION_FALLBACKS.get(key, ""), True
+    return value, False
 
 
 MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
@@ -4395,6 +4903,7 @@ def detect_default_lang() -> str:
 # ---------------------------------------------------------------------------
 
 PROFILE_GUIDE_SPEC_ORDER: tuple[str, ...] = ("dflash2", "dspine", "dspark", "mtp")
+PROFILE_GUIDE_MAINLINE_SPEC_ORDER: tuple[str, ...] = ("mtp",)
 PROFILE_GUIDE_SPEC_DEFAULTS: dict[str, int] = {
     "dflash2": 7,
     "dspine": 7,
@@ -4471,15 +4980,49 @@ _PROFILE_GUIDE_MULTIMODAL_FAMILIES = frozenset(
 )
 
 
-def profile_guide_kv_options(family: str, current: str = "") -> list[tuple[str, str]]:
+def profile_guide_kv_options(
+    family: str,
+    current: str = "",
+    *,
+    arch_mode: str = "sm75_native",
+) -> list[tuple[str, str]]:
     family = (family or "").strip().lower()
     options = list(
         PROFILE_GUIDE_KV_OPTIONS.get(family, _PROFILE_GUIDE_DEFAULT_KV_OPTIONS)
     )
+    if arch_mode == "mainline_compat":
+        options = [
+            (value, label)
+            for value, label in options
+            if not option_disabled_for_arch("KV_CACHE_DTYPE", value, arch_mode)
+        ]
+        if not options:
+            options = [("fp8", "FP8"), ("float16", "FP16")]
     current = (current or "").strip()
     if current and all(value != current for value, _label in options):
-        options.insert(0, (current, current))
+        if not option_disabled_for_arch("KV_CACHE_DTYPE", current, arch_mode):
+            options.insert(0, (current, current))
     return options
+
+
+def profile_guide_spec_order(arch_mode: str) -> tuple[str, ...]:
+    if arch_mode == "mainline_compat":
+        return PROFILE_GUIDE_MAINLINE_SPEC_ORDER
+    return PROFILE_GUIDE_SPEC_ORDER
+
+
+def profile_compat_ignored_keys(values: Mapping[str, str]) -> list[str]:
+    """Keys a profile still carries that must not take effect in compat mode."""
+    ignored: list[str] = []
+    for key, raw_value in (values or {}).items():
+        value = str(raw_value or "")
+        if not value:
+            continue
+        if field_disabled_for_arch(key, "mainline_compat") or option_disabled_for_arch(
+            key, value, "mainline_compat"
+        ):
+            ignored.append(key)
+    return sorted(set(ignored))
 
 
 def profile_guide_spec_kind_from_values(
@@ -4876,9 +5419,13 @@ class LauncherConfig:
             self.state_raw = parse_shell_state(text)
             self.state_order = [
                 line.split("=", 1)[0].strip()
-                for line in text.splitlines()
-                if "=" in line and not line.lstrip().startswith("#")
+                for line in text.split("\n")
+                if "=" in line
+                and not line.lstrip().startswith("#")
+                and line.split("=", 1)[0].strip() not in ENGINE_INTERNAL_KEYS
             ]
+            for key in ENGINE_INTERNAL_KEYS:
+                self.state_raw.pop(key, None)
         self.values = dict(self.state_raw)
         # Profile pointers and launcher-owned paths live on dedicated attributes;
         # keeping stale copies in values made save_state overwrite the active
@@ -4899,6 +5446,9 @@ class LauncherConfig:
                 self.values[key] = default_value
         self.values.setdefault("PORT", "8000")
         self.values.setdefault("SERVICE_SCOPE", "local")
+        self.values["FORCE_SM75_FEATURES"] = (
+            "1" if str(self.values.get("FORCE_SM75_FEATURES", "")).strip() == "1" else "0"
+        )
         # LIVE_METRICS is the canonical live-metrics axis (default 1 == on).
         # The legacy DISABLE_LOG_STATS=0|1 is read only when LIVE_METRICS is
         # not present, and is migrated out of the state.
@@ -5135,6 +5685,8 @@ class LauncherConfig:
             if self.values.get(key) == value:
                 self.values.pop(key, None)
         for key, value in info.values.items():
+            if key in META_KEYS or key.startswith("LAST_"):
+                continue
             self.values[key] = value
             self.explicit.discard(key)
         # Legacy profile MODE is loaded as a compatibility preset: fill axes
@@ -5144,7 +5696,11 @@ class LauncherConfig:
             for key, preset_value in LEGACY_MODE_PRESETS[profile_mode].items():
                 if not str(info.values.get(key, "")).strip() and key not in self.explicit:
                     self.values[key] = preset_value
-        self.base = dict(info.values)
+        self.base = {
+            key: value
+            for key, value in info.values.items()
+            if key not in META_KEYS and not key.startswith("LAST_")
+        }
         for key in RUNTIME_POLICY_KEYS:
             if key in self.values and key not in self.base:
                 self.base[key] = self.values[key]
@@ -5225,7 +5781,13 @@ class LauncherConfig:
         target.insert(0, path)
         del target[12:]
 
-    def save_as_profile(self, name: str, *, include_runtime_policy: bool = True) -> Path:
+    def save_as_profile(
+        self,
+        name: str,
+        *,
+        include_runtime_policy: bool = True,
+        arch_mode: str = "sm75_native",
+    ) -> Path:
         raw_name = name.strip()
         if raw_name.lower().endswith(".env"):
             raw_name = raw_name[:-4]
@@ -5258,8 +5820,15 @@ class LauncherConfig:
         defaults = {
             "MODEL_FAMILY": family,
             "MODEL_VARIANT": self.get("MODEL_VARIANT", "") or "custom",
-            "QUANTIZATION": self.get("QUANTIZATION", "") or "auto",
-            "KV_CACHE_DTYPE": "fp16",
+            "QUANTIZATION": (
+                effective_value_for_arch(
+                    "QUANTIZATION",
+                    self.get("QUANTIZATION", "") or "auto",
+                    arch_mode,
+                )[0]
+                or "auto"
+            ),
+            "KV_CACHE_DTYPE": "auto" if arch_mode == "mainline_compat" else "fp16",
             "MAX_MODEL_LEN": str((model_summary.native_context if model_summary and model_summary.native_context else 0) or 131072),
             "GPU_UTIL": "0.92",
             "MAX_NUM_SEQS": "1",
@@ -5272,6 +5841,10 @@ class LauncherConfig:
             value = self.get(key, "")
             if key == "MODE":
                 continue
+            if arch_mode == "mainline_compat":
+                if is_sm75_only_key(key):
+                    continue
+                value, _changed = effective_value_for_arch(key, value, arch_mode)
             if key in RUNTIME_POLICY_KEYS and not include_runtime_policy:
                 continue
             if key == "GRAPH_POLICY" and value not in GRAPH_POLICY_OPTIONS:
@@ -5280,7 +5853,9 @@ class LauncherConfig:
                 continue
             if key in {"SAFETY_DIAGNOSTICS", "LIVE_METRICS"} and value not in BOOL01_OPTIONS:
                 continue
-            if key == "KV_CACHE_DTYPE" and value not in allowed_kv:
+            if key == "KV_CACHE_DTYPE" and value not in allowed_kv and not (
+                arch_mode == "mainline_compat" and value == "auto"
+            ):
                 continue
             if key == "INKLING_PREFIX_TILE" and family != "inkling2":
                 continue
@@ -5289,8 +5864,38 @@ class LauncherConfig:
         for key, value in defaults.items():
             if not values.get(key):
                 values[key] = value
+        method = values.get("SPECULATIVE_METHOD", "")
+        if method in {"none", ""}:
+            for key in (
+                "SPECULATIVE_MODEL",
+                "SPECULATIVE_DRAFT_SAMPLE_METHOD",
+                "SPECULATIVE_ATTENTION_BACKEND",
+                "SPECULATIVE_KV_CACHE_DTYPE",
+                "SPECULATIVE_DRAFT_TP_SIZE",
+                "SPECULATIVE_MAX_MODEL_LEN",
+                "SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION",
+                "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH",
+                "SPECULATIVE_CONFIG",
+            ):
+                values.pop(key, None)
+        elif method == "mtp":
+            # MTP launcher shortcuts reject DFlash-only fields as a unit.
+            for key in (
+                "SPECULATIVE_DRAFT_SAMPLE_METHOD",
+                "SPECULATIVE_ATTENTION_BACKEND",
+                "SPECULATIVE_KV_CACHE_DTYPE",
+                "SPECULATIVE_DRAFT_TP_SIZE",
+                "SPECULATIVE_MAX_MODEL_LEN",
+                "SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION",
+                "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH",
+                "SPECULATIVE_CONFIG",
+            ):
+                values.pop(key, None)
         if values.get("SPECULATIVE_METHOD") in {"none", ""}:
-            values["SPECULATIVE_TOKENS"] = values.get("SPECULATIVE_TOKENS") or "0"
+            if arch_mode == "mainline_compat":
+                values["SPECULATIVE_TOKENS"] = "0"
+            else:
+                values["SPECULATIVE_TOKENS"] = values.get("SPECULATIVE_TOKENS") or "0"
         lines = ["# Saved by VLLM 2080 Ti Launcher Console"]
         for key in PROFILE_KEYS:
             if key in values:
@@ -5300,6 +5905,28 @@ class LauncherConfig:
         self.profile_file = ""
         self.base = read_env_profile(target)
         for key, value in self.base.items():
+            if arch_mode == "mainline_compat" and (
+                is_sm75_only_key(key)
+                or option_disabled_for_arch(key, self.get(key, ""), arch_mode)
+                or (
+                    key
+                    in {
+                        "SPECULATIVE_TOKENS",
+                        "SPECULATIVE_MODEL",
+                        "SPECULATIVE_KV_CACHE_DTYPE",
+                    }
+                    and option_disabled_for_arch(
+                        "SPECULATIVE_METHOD",
+                        self.get("SPECULATIVE_METHOD", ""),
+                        arch_mode,
+                    )
+                )
+            ):
+                # Keep the saved old value in the instance state; it remains
+                # inactive until SM75 features are re-enabled or SM75 GPUs are
+                # selected again.
+                self.explicit.discard(key)
+                continue
             self.values[key] = value
             self.explicit.discard(key)
         self.scan_profiles()
@@ -5315,6 +5942,8 @@ class LauncherConfig:
             for key, value in (snapshot.get("values") or {}).items()
             if isinstance(value, (str, int, float, bool))
         }
+        # The risk acknowledgement is per instance; presets must not carry it.
+        values.pop("FORCE_SM75_FEATURES", None)
         if self.profile:
             values["PROFILE"] = self.profile
         if self.profile_file:
@@ -5339,19 +5968,28 @@ class LauncherConfig:
         return store.save(
             name,
             snapshot["values"],
-            explicit=list(snapshot.get("explicit") or []),
+            explicit=[
+                key
+                for key in (snapshot.get("explicit") or [])
+                if key != "FORCE_SM75_FEATURES"
+            ],
         )
 
     def load_instance_preset(self, store: "PresetStore", name_or_path: str) -> presets.PresetInfo:
         payload = store.load(name_or_path)
         values = dict(payload.get("values") or {})
+        values["FORCE_SM75_FEATURES"] = "0"
         profile = str(values.pop("PROFILE", "") or "")
         profile_file = str(values.pop("PROFILE_FILE", "") or "")
         snapshot = {
             "values": values,
             "profile": profile,
             "profile_file": profile_file,
-            "explicit": list(payload.get("explicit") or []),
+            "explicit": [
+                key
+                for key in (payload.get("explicit") or [])
+                if key != "FORCE_SM75_FEATURES"
+            ],
         }
         self.apply_snapshot(snapshot, save=True)
         # A preset is self-contained: if its route profile is unavailable on
@@ -5397,6 +6035,9 @@ class LauncherConfig:
             }:
                 continue
             state[key] = value
+        state["FORCE_SM75_FEATURES"] = (
+            "1" if str(self.values.get("FORCE_SM75_FEATURES", "0")).strip() == "1" else "0"
+        )
         # Remove managed profile keys that were cleared.
         managed = set(PROFILE_KEYS) | {"SERVED_NAME", "MODEL_DIR"}
         for key in list(state.keys()):
@@ -5426,9 +6067,14 @@ class LauncherConfig:
             return "0" if self.values.get("LIVE_METRICS", "1") == "0" else "1"
         return self.get(key, "")
 
-    def build_launch_command(self) -> tuple[list[str], dict[str, str]]:
+    def build_launch_command(
+        self,
+        *,
+        arch_policy: ArchPolicy | None = None,
+    ) -> tuple[list[str], dict[str, str]]:
         args = [str(self.root / "launcher.sh"), "--non-interactive"]
         values = dict(self.values)
+        compat = arch_policy is not None and arch_policy.arch_mode == "mainline_compat"
 
         def add_flag(flag: str, key: str) -> None:
             value = values.get(key, "")
@@ -5461,7 +6107,13 @@ class LauncherConfig:
         for key, value in values.items():
             if key in PROFILE_KEYS or key in BASIC_FLAG_KEYS or key in PATH_KEYS or key in META_KEYS:
                 continue
-            if key.startswith("LAST_") or key in {"launcher_state_version", "PROFILE_FILE", "MODE", "DISABLE_LOG_STATS"}:
+            if key.startswith("LAST_") or key in {
+                "launcher_state_version",
+                "PROFILE_FILE",
+                "MODE",
+                "DISABLE_LOG_STATS",
+                "FORCE_SM75_FEATURES",
+            }:
                 continue
             if not re.match(r"^[A-Z][A-Z0-9_]*$", key):
                 continue
@@ -5488,6 +6140,53 @@ class LauncherConfig:
             if not str(values.get(key, "")).strip():
                 values[key] = RUNTIME_POLICY_DEFAULTS.get(key, "")
         values["LIVE_METRICS"] = self.ui_effective("LIVE_METRICS")
+        if compat:
+            # Generic fields can still hold route values that are SM75/fork-only.
+            # Keep the original state untouched but launch with the safe fallback.
+            raw_spec_method = str(
+                values.get("SPECULATIVE_METHOD", "")
+                or self.base.get("SPECULATIVE_METHOD", "")
+            )
+            spec_method = raw_spec_method
+            if option_disabled_for_arch("SPECULATIVE_METHOD", raw_spec_method, "mainline_compat"):
+                spec_method = MAINLINE_OPTION_FALLBACKS["SPECULATIVE_METHOD"]
+            for key in ("KV_CACHE_DTYPE", "SPECULATIVE_METHOD", "SPECULATIVE_KV_CACHE_DTYPE", "QUANTIZATION"):
+                raw_value = values.get(key, "") or self.base.get(key, "")
+                if raw_value and option_disabled_for_arch(key, raw_value, "mainline_compat"):
+                    values[key] = MAINLINE_OPTION_FALLBACKS.get(key, "")
+                    pass_keys.add(key)
+            if spec_method in {"", "none"}:
+                values["SPECULATIVE_METHOD"] = "none"
+                values["SPECULATIVE_TOKENS"] = "0"
+                values["SPECULATIVE_MODEL"] = ""
+                pass_keys.update({"SPECULATIVE_METHOD", "SPECULATIVE_TOKENS"})
+                pass_keys.discard("SPECULATIVE_MODEL")
+                for key in (
+                    "SPECULATIVE_DRAFT_SAMPLE_METHOD",
+                    "SPECULATIVE_ATTENTION_BACKEND",
+                    "SPECULATIVE_KV_CACHE_DTYPE",
+                    "SPECULATIVE_DRAFT_TP_SIZE",
+                    "SPECULATIVE_MAX_MODEL_LEN",
+                    "SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION",
+                    "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH",
+                    "SPECULATIVE_CONFIG",
+                ):
+                    pass_keys.discard(key)
+            elif spec_method == "mtp":
+                for key in (
+                    "SPECULATIVE_DRAFT_SAMPLE_METHOD",
+                    "SPECULATIVE_ATTENTION_BACKEND",
+                    "SPECULATIVE_KV_CACHE_DTYPE",
+                    "SPECULATIVE_DRAFT_TP_SIZE",
+                    "SPECULATIVE_MAX_MODEL_LEN",
+                    "SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION",
+                    "SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH",
+                    "SPECULATIVE_CONFIG",
+                ):
+                    pass_keys.discard(key)
+            # Raw advanced speculative JSON is fork-specific and must not
+            # conflict with the normalized shortcut fields above.
+            pass_keys.discard("SPECULATIVE_CONFIG")
         # Always pass the model family/quant detected by the browser when no profile
         # is selected, so manual launches stay consistent with the UI summary.
         if not self.profile or self.profile not in {p.relative for p in self.profiles}:
@@ -5496,9 +6195,15 @@ class LauncherConfig:
                     pass_keys.add(key)
         family = self.effective_family()
         for key in sorted(pass_keys):
+            if key == "FORCE_SM75_FEATURES":
+                continue
+            if compat and is_sm75_only_key(key):
+                continue
             if family and is_model_specific_key(key) and not field_supported_for_family(key, family):
                 continue
             value = values.get(key, "")
+            if compat:
+                value, _changed = effective_value_for_arch(key, value, "mainline_compat")
             if (
                 key == "REASONING_PARSER"
                 and "REASONING_PARSER" not in self.base
@@ -5512,11 +6217,19 @@ class LauncherConfig:
                     args.extend(["--set", f"{key}="])
                 continue
             args.extend(["--set", f"{key}={value}"])
+        if arch_policy is not None and arch_policy.gpu_arch_class in {
+            "non_sm75",
+            "unsupported_legacy",
+            "unknown",
+        }:
+            args.extend(["--set", f"FORCE_SM75_FEATURES={'1' if arch_policy.force_sm75 else '0'}"])
 
         env = dict(os.environ)
         # Strip launcher config keys inherited from the shell so only our explicit
         # choices override the selected profile inside launcher.sh.
         for key in self.known_keys():
+            env.pop(key, None)
+        for key in ENGINE_INTERNAL_KEYS:
             env.pop(key, None)
         env.update(
             {
@@ -5595,6 +6308,9 @@ class LauncherConfig:
         self.values.setdefault("PORT", "8000")
         self.values.setdefault("SERVICE_SCOPE", "local")
         self.values.setdefault("START_TIMEOUT", "900")
+        # The risk acknowledgement is per instance and is never imported from
+        # presets, JIT cache snapshots, or profile files.
+        self.values["FORCE_SM75_FEATURES"] = "0"
         self.values["PROFILE_DIR"] = str(self.profile_dir)
         self.values["TEMPLATE_DIR"] = str(self.template_dir)
         self.profile = str(snapshot.get("profile") or "")
@@ -5620,6 +6336,7 @@ class LauncherConfig:
                 for key in self.values
                 if key not in PATH_KEYS and key not in META_KEYS and key not in PROFILE_KEYS
             }
+        self.explicit.discard("FORCE_SM75_FEATURES")
         if not self.state_raw:
             self.state_raw = {}
         family = self.effective_family()
@@ -6640,6 +7357,7 @@ class InstanceManager:
         log_dir.mkdir(parents=True, exist_ok=True)
         record = InstanceRecord(id=ident, name=name, log_dir=log_dir, state_file=state_file, is_main=False)
         values = dict(snapshot.get("values") or {})
+        values["FORCE_SM75_FEATURES"] = "0"
         values["PORT"] = str(port)
         values["GPU_DEVICES"] = str(gpu_devices)
         values["PROFILE_DIR"] = str(self.profile_dir)
@@ -6806,7 +7524,7 @@ def stop_service_sync(
         state_file_text = state_file.read_text(encoding="utf-8", errors="replace")
         order = [
             line.split("=", 1)[0].strip()
-            for line in state_file_text.splitlines()
+            for line in state_file_text.split("\n")
             if "=" in line and not line.lstrip().startswith("#")
         ]
         for key in ("LAST_PID_FILE", "LAST_LOG_FILE", "LAST_API_LOCAL", "LAST_API_LAN", "LAST_SMOKE_OUTPUT"):

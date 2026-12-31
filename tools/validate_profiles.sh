@@ -40,9 +40,9 @@ required_keys=(
 allowed_key() {
   case "$1" in
     MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|MAX_MODEL_LEN|GPU_UTIL|\
-NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|VLLM_SM75_WINT8_LINEAR|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION)
+MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|QWEN4_SM75_TUNING|QWEN4_QSA_PREFILL|QWEN4_HC_SP)
       return 0
       ;;
     *)
@@ -86,10 +86,12 @@ expected_profiles=(
   muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env
   muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env
   muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env
-  muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env
-  muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env
+  muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env
+  muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env
   muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env
-  muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env
+  muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env
+  muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env
+  muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env
   muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env
   muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env
   muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env
@@ -338,6 +340,12 @@ while IFS= read -r -d '' file; do
     *) profile_error "$rel" "unsupported SPECULATIVE_DRAFT_SAMPLE_METHOD=$draft_sampling" ;;
   esac
 
+  qsa_prefill=$(read_profile_value "$file" QWEN4_QSA_PREFILL)
+  case "$qsa_prefill" in
+    ""|auto|0|1) ;;
+    *) profile_error "$rel" "unsupported QWEN4_QSA_PREFILL=$qsa_prefill" ;;
+  esac
+
   top_k=$(read_profile_value "$file" QWEN4_MOE_TOP_K)
   calibration=$(read_profile_value "$file" QWEN4_MOE_NORM_CALIBRATION)
   if [[ -n "$top_k" || -n "$calibration" ]]; then
@@ -441,8 +449,8 @@ while IFS= read -r -d '' file; do
       if [[ "$experimental" != 1 ]]; then
         if (( rel_quality )); then
           quality_dcp=$(read_profile_value "$file" DECODE_CONTEXT_PARALLEL_SIZE)
-          [[ -z "$quality_dcp" || "$quality_dcp" == 1 ]] ||
-            profile_error "$rel" "Qwen4 quality TP4 profiles use DCP1 (omit DECODE_CONTEXT_PARALLEL_SIZE)"
+          [[ "$quality_dcp" == 2 ]] ||
+            profile_error "$rel" "Qwen4 quality TP4 profiles require DECODE_CONTEXT_PARALLEL_SIZE=2"
         else
           [[ "$(read_profile_value "$file" DECODE_CONTEXT_PARALLEL_SIZE)" == 2 ]] ||
             profile_error "$rel" "Qwen4 TP4 4xT10 profiles require DECODE_CONTEXT_PARALLEL_SIZE=2"
@@ -504,6 +512,12 @@ while IFS= read -r -d '' file; do
   if [[ -n "$no_async_scheduling" && "$no_async_scheduling" != 0 && "$no_async_scheduling" != 1 ]]; then
     profile_error "$rel" "NO_ASYNC_SCHEDULING must be 0 or 1 when present"
   fi
+
+  wint8_linear=$(read_profile_value "$file" VLLM_SM75_WINT8_LINEAR)
+  case "$wint8_linear" in
+    ""|auto|force|off) ;;
+    *) profile_error "$rel" "unsupported VLLM_SM75_WINT8_LINEAR=$wint8_linear" ;;
+  esac
 
   gpu_util=$(read_profile_value "$file" GPU_UTIL)
   if ! awk -v value="$gpu_util" 'BEGIN { exit !(value ~ /^0([.][0-9]+)?$/ && value > 0 && value < 1) }'; then
@@ -654,9 +668,9 @@ if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
     "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env"
     "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env"
     "2xT10/muse15-30b/int4/dflash7-int4kv-1x1048K-text-image.env|muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env"
-    "2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env|muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env"
+    "2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env|muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
     "2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env|muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env"
-    "2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env|muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env"
+    "2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env|muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
     "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env"
     "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env|muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
     "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env|muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"

@@ -167,10 +167,10 @@ expect_valid "$case_dir"
 
 case_dir="$TEST_ROOT/muse-staging-in-profile"
 mkdir -p "$case_dir/muse15-30b/user"
-cp "$ROOT/profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env" \
+cp "$ROOT/profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
   "$case_dir/muse15-30b/user/"
 printf 'MUSE_INT4_FLASHINFER_STAGING_MIB=16\n' >> \
-  "$case_dir/muse15-30b/user/dflash2-int4kv-4x262K-text-image.env"
+  "$case_dir/muse15-30b/user/dflash2-int4kv-4x220K-text-image.env"
 expect_invalid "$case_dir" 'MUSE_INT4_FLASHINFER_STAGING_MIB is not part of the route-profile schema'
 
 echo "profile_validator_ok"

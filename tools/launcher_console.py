@@ -916,6 +916,9 @@ class ConsoleApp(RenderMixin):
         record = self.instances.get(ident)
         if record is None:
             return False
+        if ident != self.active_instance_id and self._profile_guide_transaction_active():
+            self.toast(self.tr("profile_guide_switch_blocked"), "warn", ttl=4.5)
+            return False
         if ident != self.active_instance_id:
             self.config.save_state()
             self._save_chat_state()
@@ -956,9 +959,58 @@ class ConsoleApp(RenderMixin):
         known = {gpu.index for gpu in self.gpus}
         for index in devices:
             if index not in known:
-                self.gpus.append(data.GpuInfo(index, "GPU"))
+                self.gpus.append(data.GpuInfo(index, "GPU", compute_cap=""))
                 known.add(index)
         self.selected_gpus = devices
+        self._reset_force_on_pure_sm75(self.current_arch_policy(), notify=False)
+
+    def current_arch_policy(self) -> data.ArchPolicy:
+        return data.resolve_arch_policy(
+            self.gpus,
+            self.selected_gpus,
+            force_sm75=str(self.config.get("FORCE_SM75_FEATURES", "0") or "0").strip() == "1",
+        )
+
+    def current_arch_mode(self) -> str:
+        return self.current_arch_policy().arch_mode
+
+    def is_setting_disabled(self, spec: data.FieldSpec) -> bool:
+        return data.field_disabled_for_arch(spec.key, self.current_arch_mode())
+
+    def _reset_force_on_pure_sm75(self, policy: data.ArchPolicy, *, notify: bool = True) -> None:
+        if policy.gpu_arch_class != "sm75":
+            return
+        if str(self.config.get("FORCE_SM75_FEATURES", "0") or "0").strip() != "1":
+            return
+        self.config.values["FORCE_SM75_FEATURES"] = "0"
+        self.config.save_state()
+        if notify:
+            self.toast(self.tr("arch_force_auto_reset"), "info", ttl=4.5)
+
+    def toggle_force_sm75_features(self) -> None:
+        policy = self.current_arch_policy()
+        if policy.gpu_arch_class not in {"non_sm75", "unsupported_legacy", "unknown"}:
+            self.toast(self.tr("arch_force_not_applicable"), "warn")
+            return
+        if str(self.config.get("FORCE_SM75_FEATURES", "0") or "0").strip() == "1":
+            self.config.set("FORCE_SM75_FEATURES", "0", explicit=True)
+            self.config.save_state()
+            self.toast(self.tr("arch_force_off"), "info")
+            return
+        self.open_confirm_modal(
+            self.tr("arch_force_confirm_title"),
+            self.tr("arch_force_confirm_body"),
+            self._enable_force_sm75_features,
+            confirm_key="arch_force_confirm_ok",
+            cancel_key="cancel",
+            danger=True,
+            default_cancel=True,
+        )
+
+    def _enable_force_sm75_features(self) -> None:
+        self.config.set("FORCE_SM75_FEATURES", "1", explicit=True)
+        self.config.save_state()
+        self.toast(self.tr("arch_force_on"), "warn", ttl=4.5)
 
     def gpu_conflict(self) -> tuple[str, str] | None:
         selected = set(self.selected_gpus)
@@ -1039,11 +1091,11 @@ class ConsoleApp(RenderMixin):
             else:
                 self.selected_gpus = selected
                 if not self.gpus and selected:
-                    self.gpus = [data.GpuInfo(idx, "GPU") for idx in selected]
+                    self.gpus = [data.GpuInfo(idx, "GPU", compute_cap="") for idx in selected]
             self.reconcile_topology(save=False, initial=True)
         else:
             if not self.gpus and selected:
-                self.gpus = [data.GpuInfo(idx, "GPU") for idx in selected]
+                self.gpus = [data.GpuInfo(idx, "GPU", compute_cap="") for idx in selected]
             self.selected_gpus = selected
             self.reconcile_topology(save=save)
             self.toast(self.tr("toast_gpus", count=len(self.selected_gpus)), "info")
@@ -1081,6 +1133,7 @@ class ConsoleApp(RenderMixin):
                 self._gpu_stats_thread = None
         if result:
             self._apply_gpu_stats(result)
+            self._reset_force_on_pure_sm75(self.current_arch_policy(), notify=True)
         if self.snapshot or self.page not in {"topology", "instances"}:
             return
         if worker is not None and worker.is_alive():
@@ -1128,6 +1181,7 @@ class ConsoleApp(RenderMixin):
             self.config.values["DP_SIZE"] = str(dp)
         else:
             self.config.values.pop("DP_SIZE", None)
+        self._reset_force_on_pure_sm75(self.current_arch_policy(), notify=not initial)
         self.topo_message = ""
         if save:
             self._topology_changed()
@@ -1141,7 +1195,20 @@ class ConsoleApp(RenderMixin):
         pp = self.config.get_int("PP_SIZE", 0)
         if dp <= 0 or tp <= 0 or pp <= 0 or dp * tp * pp != count:
             return self.tr("topology_invalid")
-        return f"{count} GPU · {data.layout_label(dp, tp, pp)}"
+        policy = self.current_arch_policy()
+        if policy.gpu_arch_class == "sm75":
+            arch_key = "arch_summary_sm75"
+        elif policy.gpu_arch_class == "unsupported_legacy":
+            arch_key = "arch_summary_legacy"
+        elif policy.mixed_arch:
+            arch_key = "arch_summary_mixed"
+        elif policy.gpu_arch_class == "unknown":
+            arch_key = "arch_summary_unknown"
+        elif policy.force_sm75:
+            arch_key = "arch_summary_forced"
+        else:
+            arch_key = "arch_summary_compat"
+        return f"{count} GPU · {data.layout_label(dp, tp, pp)} · {self.tr(arch_key)}"
 
     def topology_valid(self) -> bool:
         count = len(self.selected_gpus)
@@ -1287,7 +1354,7 @@ class ConsoleApp(RenderMixin):
     def _apply_manual_gpu_modal(self, value: str) -> None:
         indices = data.normalize_device_list(value)
         known = {gpu.index: gpu for gpu in self.gpus}
-        added = [known.get(idx) or data.GpuInfo(idx, "GPU") for idx in indices]
+        added = [known.get(idx) or data.GpuInfo(idx, "GPU", compute_cap="") for idx in indices]
         extras = [gpu for gpu in self.gpus if gpu.index not in set(indices)]
         self.gpus = sorted(added + extras, key=lambda gpu: gpu.index)
         self.selected_gpus = indices
@@ -2218,6 +2285,18 @@ class ConsoleApp(RenderMixin):
         self._after_config_changed(profile=True)
         self.profile_preview_scroll = 0
         self.toast(self.tr("profile_applied", name=profile.relative), "ok")
+        self._warn_profile_compat(profile)
+
+    def _warn_profile_compat(self, profile: data.ProfileInfo) -> None:
+        if not self.current_arch_policy().compatibility_mode:
+            return
+        ignored = data.profile_compat_ignored_keys(profile.values)
+        if not ignored:
+            return
+        keys = ", ".join(ignored[:6])
+        if len(ignored) > 6:
+            keys += " …"
+        self.toast(self.tr("profile_compat_warning", keys=keys), "warn", ttl=6.0)
 
     def toggle_profile_match_only(self) -> None:
         self.profile_match_only = not self.profile_match_only
@@ -2266,8 +2345,13 @@ class ConsoleApp(RenderMixin):
         return target_dir / f"{safe}.env"
 
     def _do_save_profile(self, name: str, *, schema_only: bool = False) -> None:
+        arch_mode = self.current_arch_mode()
         try:
-            target = self.config.save_as_profile(name, include_runtime_policy=not schema_only)
+            target = self.config.save_as_profile(
+                name,
+                include_runtime_policy=not schema_only,
+                arch_mode=arch_mode,
+            )
         except OSError as exc:
             self.toast(str(exc), "danger")
             return
@@ -2283,11 +2367,26 @@ class ConsoleApp(RenderMixin):
             self.profile_tree_selected = f"file:{target}"
         self._sync_profile_selection()
         self.profile_preview_scroll = 0
-        self.toast(self.tr("profile_saved", name=target.name), "ok")
+        toast_key = "profile_saved_compat" if arch_mode == "mainline_compat" else "profile_saved"
+        self.toast(self.tr(toast_key, name=target.name), "ok")
 
     # -- profile guide --------------------------------------------------------
 
+    def _profile_guide_transaction_active(self) -> bool:
+        return bool(
+            self._profile_guide_session is not None
+            or getattr(self, "_profile_guide_launching", False)
+            or getattr(self, "_profile_guide_rollback", None) is not None
+        )
+
     def open_profile_guide_modal(self) -> None:
+        if self._profile_guide_transaction_active():
+            self.toast(self.tr("profile_guide_busy"), "warn", ttl=4.0)
+            return
+        launch = self.launch_snapshot()
+        if launch.get("running") or (launch.get("done") and not getattr(self, "_launch_handled", True)):
+            self.toast(self.tr("profile_guide_launch_busy"), "warn", ttl=4.0)
+            return
         model_dir = self.config.get("MODEL_DIR", "")
         if not model_dir or not Path(model_dir).is_dir():
             self.open_message_modal(
@@ -2303,9 +2402,12 @@ class ConsoleApp(RenderMixin):
             variant = data.profile_guide_infer_variant(model_dir, quant)
         mm_defaults = data.profile_guide_mm_defaults(model_dir, family)
         mm_supported = bool(mm_defaults.get("supported"))
+        arch_mode = self.current_arch_mode()
         current_kind = data.profile_guide_spec_kind_from_values(self.config.values, self.config.profile)
+        if arch_mode == "mainline_compat" and current_kind not in {"none", "mtp"}:
+            current_kind = "none"
         current_kv = self.config.get("KV_CACHE_DTYPE", "")
-        kv_options = data.profile_guide_kv_options(family, current_kv)
+        kv_options = data.profile_guide_kv_options(family, current_kv, arch_mode=arch_mode)
         try:
             concurrency = int(self.config.get("MAX_NUM_SEQS", "") or "1")
         except (TypeError, ValueError):
@@ -2339,6 +2441,7 @@ class ConsoleApp(RenderMixin):
         elif spec_tokens <= 0:
             spec_tokens = data.PROFILE_GUIDE_SPEC_DEFAULTS.get(current_kind, 7)
         self._profile_guide_session = {
+            "owner_id": self.active_instance_id,
             "model_dir": model_dir,
             "served_name": self.config.get("SERVED_NAME", ""),
             "family": family,
@@ -2349,11 +2452,19 @@ class ConsoleApp(RenderMixin):
             "mm_processor_base": self.config.get("MM_PROCESSOR_KWARGS", ""),
             "concurrency": concurrency,
             "spec_enabled": current_kind != "none",
-            "spec_kind": current_kind if current_kind != "none" else "dflash2",
-            "spec_tokens": spec_tokens if current_kind != "none" else data.PROFILE_GUIDE_SPEC_DEFAULTS["dflash2"],
+            "spec_kind": current_kind
+            if current_kind != "none"
+            else ("mtp" if arch_mode == "mainline_compat" else "dflash2"),
+            "spec_tokens": spec_tokens
+            if current_kind != "none"
+            else data.PROFILE_GUIDE_SPEC_DEFAULTS[
+                "mtp" if arch_mode == "mainline_compat" else "dflash2"
+            ],
             "draft_model": self.config.get("SPECULATIVE_MODEL", "") if current_kind != "none" else "",
             "kv": current_kv if any(value == current_kv for value, _label in kv_options) else kv_options[0][0],
             "kv_options": kv_options,
+            "kv_user_selected": False,
+            "spec_user_selected": False,
             "multimodal": mm_supported,
             "message_type": "text+image" if mm_supported else "text-only",
             "mm_tokens": str(mm_defaults.get("max_tokens") or 4096) if mm_supported else "",
@@ -2367,6 +2478,7 @@ class ConsoleApp(RenderMixin):
             "attempts": 0,
             "oom_attempts": 0,
             "history": [],
+            "arch_mode": arch_mode,
         }
         self._profile_guide_show("concurrency")
 
@@ -2412,7 +2524,7 @@ class ConsoleApp(RenderMixin):
             ]
         if step == "spec_type":
             items: list[tuple[str, str, str]] = []
-            for kind in data.PROFILE_GUIDE_SPEC_ORDER:
+            for kind in data.profile_guide_spec_order(str(session.get("arch_mode") or "sm75_native")):
                 items.append(
                     (
                         kind,
@@ -2447,7 +2559,10 @@ class ConsoleApp(RenderMixin):
 
     def _profile_guide_text_spec(self, step: str, session: dict[str, Any]) -> dict[str, Any]:
         tr = self.tr
-        spec_kind = str(session.get("spec_kind") or "dflash2")
+        spec_kind = str(
+            session.get("spec_kind")
+            or ("mtp" if session.get("arch_mode") == "mainline_compat" else "dflash2")
+        )
         default_tokens = data.PROFILE_GUIDE_SPEC_DEFAULTS.get(spec_kind, 7)
         if step == "concurrency":
             return {
@@ -2556,7 +2671,9 @@ class ConsoleApp(RenderMixin):
                 modal["selected"] = 1 if session.get("spec_enabled") else 0
             elif step == "spec_type":
                 order = [item[0] for item in items]
-                current = session.get("spec_kind") or "dflash2"
+                current = session.get("spec_kind") or (
+                    "mtp" if session.get("arch_mode") == "mainline_compat" else "dflash2"
+                )
                 modal["selected"] = order.index(current) if current in order else 0
             elif step == "kv":
                 order = [item[0] for item in items]
@@ -2574,6 +2691,12 @@ class ConsoleApp(RenderMixin):
                 modal["subtitle"] = tr("profile_guide_spec_type_subtitle")
             elif step == "kv":
                 modal["subtitle"] = tr("profile_guide_kv_subtitle")
+            if session.get("arch_mode") == "mainline_compat" and step in {
+                "spec_enable",
+                "spec_type",
+                "kv",
+            }:
+                modal["note"] = tr("profile_guide_arch_compat_note")
             if step == "spec_type" and session.get("spec_kind") == "dspine":
                 modal["note"] = tr("profile_guide_dspine_locked_note")
         else:
@@ -2686,6 +2809,7 @@ class ConsoleApp(RenderMixin):
             self._profile_guide_next("spec_enable")
             return
         if step == "spec_enable":
+            session["spec_user_selected"] = True
             enabled = value == "yes"
             session["spec_enabled"] = enabled
             if not enabled:
@@ -2695,12 +2819,24 @@ class ConsoleApp(RenderMixin):
                 self._profile_guide_next("kv")
             else:
                 if session.get("spec_kind") == "none":
-                    session["spec_kind"] = "dflash2"
-                    session["spec_tokens"] = data.PROFILE_GUIDE_SPEC_DEFAULTS["dflash2"]
+                    default_kind = (
+                        "mtp"
+                        if session.get("arch_mode") == "mainline_compat"
+                        else "dflash2"
+                    )
+                    session["spec_kind"] = default_kind
+                    session["spec_tokens"] = data.PROFILE_GUIDE_SPEC_DEFAULTS[default_kind]
                 self._profile_guide_next("spec_type")
             return
         if step == "spec_type":
+            session["spec_user_selected"] = True
             kind = str(value)
+            if (
+                session.get("arch_mode") == "mainline_compat"
+                and kind not in {"mtp"}
+            ):
+                modal["error"] = tr("profile_guide_arch_compat_note")
+                return
             if kind == "dspine":
                 family = session.get("family")
                 quant = session.get("quantization")
@@ -2725,6 +2861,7 @@ class ConsoleApp(RenderMixin):
             self._profile_guide_next("spec_tokens")
             return
         if step == "spec_tokens":
+            session["spec_user_selected"] = True
             session["spec_tokens"] = int(value)
             if session.get("spec_kind") == "mtp":
                 self._profile_guide_next("kv")
@@ -2732,7 +2869,10 @@ class ConsoleApp(RenderMixin):
                 if not session.get("draft_model"):
                     session["draft_model"] = data.find_profile_guide_draft_model(
                         session.get("model_dir", ""),
-                        str(session.get("spec_kind") or "dflash2"),
+                        str(
+                            session.get("spec_kind")
+                            or ("mtp" if session.get("arch_mode") == "mainline_compat" else "dflash2")
+                        ),
                         self.config.get("SPECULATIVE_MODEL", ""),
                     )
                 self._profile_guide_next("draft")
@@ -2742,6 +2882,7 @@ class ConsoleApp(RenderMixin):
             self._profile_guide_next("kv")
             return
         if step == "kv":
+            session["kv_user_selected"] = True
             session["kv"] = str(value)
             if session.get("spec_kind") == "dspine":
                 session["multimodal"] = False
@@ -2838,24 +2979,109 @@ class ConsoleApp(RenderMixin):
         session = self._profile_guide_session
         if session is None:
             return
+        if str(session.get("owner_id") or self.active_instance_id) != self.active_instance_id:
+            return
+        config = self.config
+        legacy_snapshot = {
+            key: str(value)
+            for key, value in config.values.items()
+            if data.is_sm75_only_key(key)
+            or key
+            in {
+                "QUANTIZATION",
+                "KV_CACHE_DTYPE",
+                "SPECULATIVE_METHOD",
+                "SPECULATIVE_TOKENS",
+                "SPECULATIVE_MODEL",
+                "SPECULATIVE_ATTENTION_BACKEND",
+                "SPECULATIVE_DRAFT_TP_SIZE",
+                "SPECULATIVE_MAX_MODEL_LEN",
+                "SPECULATIVE_KV_CACHE_DTYPE",
+            }
+        }
         if clear_profile:
             self.config.clear_profile()
-        config = self.config
         kind = str(session.get("spec_kind") or "none")
+        arch_mode = str(session.get("arch_mode") or self.current_arch_mode())
+        if arch_mode == "mainline_compat" and kind not in {"none", "mtp"}:
+            kind = "none"
+            session["spec_kind"] = "none"
+            session["spec_tokens"] = 0
+            session["draft_model"] = ""
         draft = ""
         if kind in {"dflash2", "dspine", "dspark"}:
             draft = str(session.get("draft_model") or "")
         method = data.PROFILE_GUIDE_SPEC_METHODS.get(kind, "none")
         tokens = 0 if kind == "none" else int(session.get("spec_tokens") or 0)
         message_type = str(session.get("message_type") or "text-only")
+        for key, value in legacy_snapshot.items():
+            if data.is_sm75_only_key(key):
+                # clear_profile() must not erase legacy SM75 settings; keep
+                # them stored/inactive for a later switch back to SM75.
+                config.values[key] = value
+        raw_quant = legacy_snapshot.get("QUANTIZATION", "")
+        raw_kv = legacy_snapshot.get("KV_CACHE_DTYPE", "")
+        raw_method = legacy_snapshot.get("SPECULATIVE_METHOD", "")
+        preserve_quant = bool(
+            arch_mode == "mainline_compat"
+            and raw_quant
+            and data.option_disabled_for_arch("QUANTIZATION", raw_quant, arch_mode)
+        )
+        preserve_kv = bool(
+            arch_mode == "mainline_compat"
+            and raw_kv
+            and data.option_disabled_for_arch("KV_CACHE_DTYPE", raw_kv, arch_mode)
+            and not session.get("kv_user_selected")
+        )
+        preserve_spec = bool(
+            arch_mode == "mainline_compat"
+            and raw_method
+            and data.option_disabled_for_arch("SPECULATIVE_METHOD", raw_method, arch_mode)
+            and not session.get("spec_user_selected")
+        )
         config.set("MODEL_FAMILY", str(session.get("family") or config.effective_family() or "qwen35"))
         config.set("MODEL_VARIANT", str(session.get("variant") or "custom"))
-        config.set("QUANTIZATION", str(session.get("quantization") or "auto"))
+        quantization, _changed = data.effective_value_for_arch(
+            "QUANTIZATION",
+            str(session.get("quantization") or "auto"),
+            arch_mode,
+        )
+        if preserve_quant:
+            config.set("QUANTIZATION", raw_quant)
+        else:
+            config.set("QUANTIZATION", quantization)
         config.set("MAX_NUM_SEQS", str(session.get("concurrency", 1)))
-        config.set("SPECULATIVE_METHOD", method)
-        config.set("SPECULATIVE_TOKENS", str(tokens))
-        config.set("SPECULATIVE_MODEL", draft)
-        config.set("KV_CACHE_DTYPE", str(session.get("kv") or "fp8"))
+        if preserve_spec:
+            config.set("SPECULATIVE_METHOD", raw_method)
+            config.set(
+                "SPECULATIVE_TOKENS",
+                legacy_snapshot.get("SPECULATIVE_TOKENS", "0"),
+            )
+            config.set(
+                "SPECULATIVE_MODEL",
+                legacy_snapshot.get("SPECULATIVE_MODEL", ""),
+            )
+            for key in (
+                "SPECULATIVE_ATTENTION_BACKEND",
+                "SPECULATIVE_DRAFT_TP_SIZE",
+                "SPECULATIVE_MAX_MODEL_LEN",
+                "SPECULATIVE_KV_CACHE_DTYPE",
+            ):
+                if key in legacy_snapshot:
+                    config.set(key, legacy_snapshot[key])
+        else:
+            config.set("SPECULATIVE_METHOD", method)
+            config.set("SPECULATIVE_TOKENS", str(tokens))
+            config.set("SPECULATIVE_MODEL", draft)
+        kv_dtype, _changed = data.effective_value_for_arch(
+            "KV_CACHE_DTYPE",
+            str(session.get("kv") or "fp8"),
+            arch_mode,
+        )
+        if preserve_kv:
+            config.set("KV_CACHE_DTYPE", raw_kv)
+        else:
+            config.set("KV_CACHE_DTYPE", kv_dtype or "fp8")
         config.set("KV_CACHE_MIB", "" if session.get("kv_auto", True) else str(session.get("kv_mib") or ""))
         config.set("MESSAGE_TYPE", message_type)
         mm_processor = ""
@@ -2873,7 +3099,7 @@ class ConsoleApp(RenderMixin):
         config.set("MAX_BATCHED_TOKENS", str(session.get("prefill", 2048)))
         config.set("GPU_UTIL", str(session.get("gpu_util") or "0.9"))
         config.set("MAX_MODEL_LEN", str(session.get("context", 262144)))
-        if kind == "dspine":
+        if kind == "dspine" and arch_mode != "mainline_compat":
             config.set("VLLM_KV_CACHE_LAYOUT", "BLNHC")
             config.set("DECODE_CONTEXT_PARALLEL_SIZE", "1")
             config.set("QWEN4_LOOP", "0")
@@ -2884,10 +3110,65 @@ class ConsoleApp(RenderMixin):
         config.save_state()
         self._after_config_changed(profile=True)
 
+    def _profile_guide_capture_rollback(self) -> None:
+        if getattr(self, "_profile_guide_rollback", None) is not None:
+            return
+        cfg = self.config
+        session = self._profile_guide_session or {}
+        self._profile_guide_rollback = {
+            "owner_id": str(session.get("owner_id") or self.active_instance_id),
+            "config": cfg,
+            "values": dict(cfg.values),
+            "base": dict(cfg.base),
+            "explicit": set(cfg.explicit),
+            "profile": cfg.profile,
+            "profile_file": cfg.profile_file,
+            "state_raw": dict(cfg.state_raw),
+            "state_order": list(cfg.state_order),
+            "force": cfg.get("FORCE_SM75_FEATURES", "0"),
+        }
+
+    def _profile_guide_restore_rollback(self) -> None:
+        rollback = getattr(self, "_profile_guide_rollback", None)
+        if not rollback:
+            return
+        self._profile_guide_rollback = None
+        owner_id = str(rollback.get("owner_id") or self.active_instance_id)
+        cfg = rollback.get("config")
+        if not isinstance(cfg, data.LauncherConfig):
+            cfg = self.config
+        cfg.values = dict(rollback["values"])
+        cfg.base = dict(rollback["base"])
+        cfg.explicit = set(rollback["explicit"])
+        cfg.profile = str(rollback["profile"])
+        cfg.profile_file = str(rollback["profile_file"])
+        cfg.state_raw = dict(rollback["state_raw"])
+        cfg.state_order = list(rollback["state_order"])
+        cfg.values["FORCE_SM75_FEATURES"] = (
+            "1" if str(rollback.get("force", "0")).strip() == "1" else "0"
+        )
+        if hasattr(cfg, "_known_keys"):
+            cfg._known_keys = None
+        cfg.save_state()
+        if owner_id == self.active_instance_id:
+            self._after_config_changed(profile=True)
+
     def _profile_guide_finish(self) -> None:
         session = self._profile_guide_session
         if session is None:
             return
+        if self.launch_snapshot().get("running"):
+            # A regular launch (possibly hidden and from another instance) is
+            # still active.  Do not apply the guide result or hijack that
+            # launch completion.
+            self._profile_guide_launching = False
+            self._profile_guide_session = None
+            self._profile_guide_rollback = None
+            self.launch_info["hidden"] = False
+            self.modal = {"kind": "launch"}
+            self.toast(self.tr("profile_guide_launch_busy"), "warn", ttl=4.5)
+            return
+        self._profile_guide_capture_rollback()
         self._profile_guide_apply_session(clear_profile=True)
         session["attempts"] = 0
         session["running"] = False
@@ -2895,17 +3176,40 @@ class ConsoleApp(RenderMixin):
         replace = bool(self.active_route())
         self._launch_background(replace=replace)
 
+    def _profile_guide_launch_matches(self) -> bool:
+        session = self._profile_guide_session
+        if not getattr(self, "_profile_guide_launching", False) or session is None:
+            return False
+        owner = str(session.get("owner_id") or "")
+        launch_id = str(getattr(self, "_launch_instance_id", self.active_instance_id))
+        return bool(owner) and owner == self.active_instance_id and launch_id == owner
+
     def _profile_guide_launch_done(self) -> None:
         snapshot = self.launch_snapshot()
         rc = snapshot.get("rc")
         session = self._profile_guide_session
+        launch_id = str(getattr(self, "_launch_instance_id", self.active_instance_id))
         self._launch_handled = True
         if session is None:
             self._profile_guide_launching = False
             return
+        session_owner = str(session.get("owner_id") or "")
+        if (
+            session_owner != self.active_instance_id
+            or launch_id != session_owner
+        ):
+            self._profile_guide_launching = False
+            self._profile_guide_session = None
+            if rc == 0:
+                self._profile_guide_rollback = None
+            else:
+                self._profile_guide_restore_rollback()
+            self.modal = None
+            return
         if snapshot.get("cancelled") or rc in {130, 131}:
             self._profile_guide_launching = False
             self._profile_guide_session = None
+            self._profile_guide_restore_rollback()
             if rc == 131:
                 self.toast(self.tr("launch_cancel_failed"), "danger", ttl=5.0)
             else:
@@ -2916,6 +3220,7 @@ class ConsoleApp(RenderMixin):
         self.controller.request_refresh()
         if rc == 0:
             self._profile_guide_launching = False
+            self._profile_guide_rollback = None
             session["running"] = True
             self.toast(self.tr("service_started"), "ok", ttl=4.5)
             summary = self._profile_guide_summary(session)
@@ -2931,6 +3236,8 @@ class ConsoleApp(RenderMixin):
         self.toast(self.tr("service_start_failed"), "danger", ttl=5.0)
         if not session.get("retry_enabled"):
             self._profile_guide_launching = False
+            self._profile_guide_restore_rollback()
+            self._profile_guide_session = None
             self.modal = {"kind": "launch"}
             return
         lines = snapshot.get("lines", [])
@@ -2944,6 +3251,8 @@ class ConsoleApp(RenderMixin):
                 )
             if retry_util is None:
                 self._profile_guide_launching = False
+                self._profile_guide_restore_rollback()
+                self._profile_guide_session = None
                 self.modal = {"kind": "launch"}
                 self.toast(self.tr("profile_guide_retry_exhausted"), "danger", ttl=5.0)
                 return
@@ -2969,6 +3278,8 @@ class ConsoleApp(RenderMixin):
             )
         if retry is None:
             self._profile_guide_launching = False
+            self._profile_guide_restore_rollback()
+            self._profile_guide_session = None
             self.modal = {"kind": "launch"}
             if total is not None:
                 self.toast(self.tr("profile_guide_retry_exhausted"), "danger", ttl=5.0)
@@ -3018,10 +3329,14 @@ class ConsoleApp(RenderMixin):
 
     def _profile_guide_save(self, name: str) -> None:
         self._do_save_profile(name, schema_only=True)
+        self._profile_guide_launching = False
         self._profile_guide_session = None
+        self._profile_guide_rollback = None
 
     def _profile_guide_not_now(self) -> None:
+        self._profile_guide_launching = False
         self._profile_guide_session = None
+        self._profile_guide_rollback = None
         self.modal = None
 
     def policy_summary_text(self) -> str:
@@ -3302,6 +3617,20 @@ class ConsoleApp(RenderMixin):
                 return self.tr("settings_empty_hint"), "empty"
             return value, "normal"
         value = self.config.get(key, "")
+        arch_mode = self.current_arch_mode()
+        if data.field_disabled_for_arch(key, arch_mode):
+            if value == "":
+                return self.tr("settings_arch_disabled_empty"), "empty"
+            return self.tr("arch_value_inactive", value=value), "disabled"
+        if data.option_disabled_for_arch(key, value, arch_mode):
+            fallback, _changed = data.effective_value_for_arch(key, value, arch_mode)
+            if not fallback:
+                return self.tr("arch_value_inactive", value=value), "disabled"
+            return self.tr(
+                "arch_value_inactive_fallback",
+                value=value,
+                fallback=fallback,
+            ), "disabled"
         if key in {"VLLM_SM75_PREFER_HUMMING", "DEEPSEEK_MARLIN"}:
             if value == "":
                 return self.tr("settings_empty_hint"), "empty"
@@ -3373,9 +3702,14 @@ class ConsoleApp(RenderMixin):
                 key = key[2:]
             key = key.upper().replace("-", "_")
             if not re.match(r"^[A-Z][A-Z0-9_]*$", key):
-                return None, self.tr("custom_overrides_invalid_key", key=raw_key.strip() or entry)
+                return None, self.tr(
+                    "custom_overrides_invalid_key",
+                    name=raw_key.strip() or entry,
+                )
+            if key == "FORCE_SM75_FEATURES":
+                return None, self.tr("arch_force_key_reserved")
             if key == "launcher_state_version" or key.startswith("LAST_") or key in data.META_KEYS:
-                return None, self.tr("custom_overrides_invalid_key", key=key)
+                return None, self.tr("custom_overrides_invalid_key", name=key)
             parsed[key] = value.strip()
         return parsed, ""
 
@@ -3390,12 +3724,29 @@ class ConsoleApp(RenderMixin):
         if parsed is None:
             self.toast(error, "danger")
             return
+        arch_mode = self.current_arch_mode()
+        blocked = sorted(
+            key
+            for key, value in parsed.items()
+            if data.field_disabled_for_arch(key, arch_mode)
+            or data.option_disabled_for_arch(key, value, arch_mode)
+        )
+        if blocked:
+            self.toast(
+                self.tr("arch_custom_override_blocked", keys=", ".join(blocked)),
+                "warn",
+                ttl=5.0,
+            )
+            return
         old_keys = set(self.custom_override_keys())
         for key in old_keys - set(parsed):
             self.config.values.pop(key, None)
             self.config.explicit.discard(key)
         for key, value in parsed.items():
             self.config.set(key, value, explicit=True)
+        if "GPU_DEVICES" in parsed:
+            self._apply_config_gpu_selection()
+            self.reconcile_topology(save=False)
         if hasattr(self.config, "_known_keys"):
             self.config._known_keys = None
         self.config.save_state()
@@ -3472,6 +3823,9 @@ class ConsoleApp(RenderMixin):
             return False
         self.settings_field = idx
         spec = fields[idx]
+        if self.is_setting_disabled(spec):
+            self.toast(self.tr("arch_field_disabled_toast"), "warn")
+            return True
         if not self.setting_is_numeric(spec):
             return False
         new_value = self.setting_step_value(spec, direction)
@@ -3500,6 +3854,9 @@ class ConsoleApp(RenderMixin):
         self._activate_field_spec(fields[idx])
 
     def _activate_field_spec(self, spec: data.FieldSpec) -> None:
+        if self.is_setting_disabled(spec):
+            self.toast(self.tr("arch_field_disabled_toast"), "warn")
+            return
         if spec.key == "__custom_override__":
             self.open_custom_override_modal()
             return
@@ -3565,6 +3922,17 @@ class ConsoleApp(RenderMixin):
             current = self.config.get(key, "")
         family = self.config.effective_family()
         options = list(data.field_options_for_family(key, family, spec.options))
+        arch_mode = self.current_arch_mode()
+        if data.field_disabled_for_arch(key, arch_mode):
+            self.toast(self.tr("arch_field_disabled_toast"), "warn")
+            return
+        if arch_mode == "mainline_compat":
+            options = [
+                option
+                for option in options
+                if not data.option_disabled_for_arch(key, option, arch_mode)
+            ]
+            current, _changed = data.effective_value_for_arch(key, current, arch_mode)
         if current and current not in options:
             options.insert(0, current)
         items: list[tuple[Any, str, str]] = []
@@ -3607,6 +3975,9 @@ class ConsoleApp(RenderMixin):
 
     def open_input_for_spec(self, spec: data.FieldSpec, initial: str | None = None) -> None:
         key = spec.key
+        if self.is_setting_disabled(spec):
+            self.toast(self.tr("arch_field_disabled_toast"), "warn")
+            return
         if initial is None:
             _, display_kind = self.field_display_value(spec)
             initial = self.config.get(key, "") if spec.category != "advanced" else self.config.get(key, "")
@@ -3737,6 +4108,16 @@ class ConsoleApp(RenderMixin):
         )
 
     def apply_config_value(self, key: str, value: str, *, explicit: bool = True) -> None:
+        if key == "FORCE_SM75_FEATURES":
+            self.toast(self.tr("arch_force_key_reserved"), "warn")
+            return
+        arch_mode = self.current_arch_mode()
+        if data.field_disabled_for_arch(key, arch_mode):
+            self.toast(self.tr("arch_field_disabled_toast"), "warn")
+            return
+        if data.option_disabled_for_arch(key, value, arch_mode):
+            self.toast(self.tr("arch_option_disabled_toast"), "warn")
+            return
         if key == data.MM_MAX_IMAGE_TOKENS_KEY:
             updated = data.set_mm_max_image_tokens(
                 self.config.get("MM_PROCESSOR_KWARGS", ""), value
@@ -3783,6 +4164,9 @@ class ConsoleApp(RenderMixin):
                 self.ui_state.path_overrides["TEMPLATE_DIR"] = str(resolved)
         else:
             self.config.set(key, value, explicit=explicit)
+        if key == "GPU_DEVICES":
+            self._apply_config_gpu_selection()
+            self.reconcile_topology(save=False)
         self.config.save_state()
         self.ui_state.save()
         self._after_config_changed()
@@ -4931,7 +5315,7 @@ class ConsoleApp(RenderMixin):
                 return
         self.config.save_state()
         self.ui_state.save()
-        args, env = self.config.build_launch_command()
+        args, env = self.config.build_launch_command(arch_policy=self.current_arch_policy())
         launch_instance_id = self.active_instance_id
         launch_log_dir = self.log_dir
         launch_state_file = self.state_file
@@ -5179,8 +5563,21 @@ class ConsoleApp(RenderMixin):
 
     def _handle_launch_done(self) -> None:
         if self._profile_guide_launching:
-            self._profile_guide_launch_done()
-            return
+            if self._profile_guide_launch_matches():
+                self._profile_guide_launch_done()
+                return
+            # Stale/mismatched guide transaction: never consume another
+            # instance's launch completion as the guide result.
+            self._profile_guide_launching = False
+            self._profile_guide_session = None
+            self._profile_guide_restore_rollback()
+        if self._profile_guide_session is not None:
+            # A regular launch finished and may replace the modal/page state
+            # (e.g. auto_open_chat); drop any idle guide transaction so it
+            # cannot lock instance switching or guide reopening.
+            self._profile_guide_launching = False
+            self._profile_guide_session = None
+            self._profile_guide_rollback = None
         snapshot = self.launch_snapshot()
         rc = snapshot.get("rc")
         self._launch_handled = True
@@ -5397,6 +5794,10 @@ class ConsoleApp(RenderMixin):
         confirm_key: str = "confirm",
         cancel_key: str = "cancel",
         danger: bool = False,
+        checkbox_label: str = "",
+        checkbox_checked: bool = False,
+        on_confirm_checked: Callable[[bool], None] | None = None,
+        default_cancel: bool = False,
     ) -> None:
         self.modal = {
             "kind": "confirm",
@@ -5407,7 +5808,17 @@ class ConsoleApp(RenderMixin):
             "confirm_label": self.tr(confirm_key),
             "cancel_label": self.tr(cancel_key),
             "danger": danger,
+            "default_cancel": bool(default_cancel),
+            "selected": 0 if default_cancel else 1,
         }
+        if checkbox_label:
+            self.modal.update(
+                {
+                    "checkbox_label": checkbox_label,
+                    "checkbox_checked": bool(checkbox_checked),
+                    "on_confirm_checked": on_confirm_checked,
+                }
+            )
 
     def open_message_modal(
         self,
@@ -5431,8 +5842,14 @@ class ConsoleApp(RenderMixin):
             snapshot = self.launch_snapshot()
             if snapshot.get("running") and not snapshot.get("done"):
                 self.launch_info["hidden"] = True
-        if modal and modal.get("kind") == "profile_guide":
+        if self._profile_guide_session is not None and not getattr(
+            self, "_profile_guide_launching", False
+        ):
+            # Closing the guide itself, or a guide-owned follow-up modal
+            # (success message, save input/confirm, failure launch window),
+            # must not leave the instance-switch guard permanently locked.
             self._profile_guide_session = None
+            self._profile_guide_rollback = None
         self.modal = None
 
     def modal_confirm(self) -> None:
@@ -5625,9 +6042,16 @@ class ConsoleApp(RenderMixin):
             return
         if kind == "confirm":
             if key == "enter":
-                self.modal_confirm()
+                if modal.get("default_cancel") and int(modal.get("selected", 0)) != 1:
+                    self.close_modal()
+                else:
+                    self.modal_confirm()
             elif key == "esc":
                 self.close_modal()
+            elif modal.get("default_cancel") and key in {"left", "right", "tab", "backtab"}:
+                modal["selected"] = 1 if int(modal.get("selected", 0)) == 0 else 0
+            elif key in {"space", " "} and modal.get("checkbox_label"):
+                modal["checkbox_checked"] = not bool(modal.get("checkbox_checked"))
             return
         if kind == "message":
             buttons = modal.get("buttons", [])
@@ -6776,6 +7200,17 @@ class ConsoleApp(RenderMixin):
             self.close_modal()
             return
         if name == "modal_ok":
+            modal = self.modal
+            if (
+                modal
+                and modal.get("kind") == "confirm"
+                and modal.get("default_cancel")
+                and int(modal.get("selected", 0)) != 1
+            ):
+                # Mouse users must explicitly arm the dangerous confirm button;
+                # the default focused button stays Cancel.
+                modal["selected"] = 1
+                return
             self.modal_confirm()
             return
         if name == "modal_step":
@@ -7017,6 +7452,9 @@ class ConsoleApp(RenderMixin):
             if arguments:
                 self.focus_pane = "category"
                 self.select_setting_category(int(arguments[0]))
+            return
+        if name == "settings_toggle_sm75_override":
+            self.toggle_force_sm75_features()
             return
         if name == "system_cat":
             if arguments:
@@ -7338,6 +7776,7 @@ class ConsoleApp(RenderMixin):
         self._after_config_changed(profile=True)
         self.profile_preview_scroll = 0
         self.toast(self.tr("profile_applied", name=profile.relative), "ok")
+        self._warn_profile_compat(profile)
 
     # -- animation/tick -------------------------------------------------------
 

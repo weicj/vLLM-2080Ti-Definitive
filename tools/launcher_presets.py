@@ -75,8 +75,22 @@ DENIED_KEYS = {
     "DOCKER_BUILDKIT",
     "VLLM_DOCKER_IMAGE",
     "VLLM_DOCKER_COMMAND",
+    "SELECTED_GPU_CAPS_VALUE",
+    "EFFECTIVE_ARCH_MODE",
+    "EFFECTIVE_GPU_CAPS_DISPLAY",
+    "EFFECTIVE_SM75_FEATURES_ENABLED",
 }
-DENIED_PREFIXES = ("LD_", "PYTHON", "BASH_", "SHELL_", "GIT_", "LAUNCHER_")
+DENIED_PREFIXES = (
+    "LD_",
+    "PYTHON",
+    "BASH_",
+    "SHELL_",
+    "GIT_",
+    "LAUNCHER_",
+    "GPU_CAPS_CACHE_",
+    "EFFECTIVE_GPU_ARCH_",
+    "SM75_GATE_",
+)
 
 # Human-friendly ordering.  Unknown valid keys keep their insertion order after
 # these entries.
@@ -241,6 +255,10 @@ def normalize_values(raw: Mapping[str, Any], *, strict: bool = True) -> dict[str
             text = str(value)
         if "\x00" in text:
             raise PresetError(f"preset setting {key} contains a NUL byte")
+        if any(ch in text for ch in "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"):
+            raise PresetError(
+                f"preset setting {key} must not contain line breaks or Unicode line separators"
+            )
         cleaned[upper] = text
     return cleaned
 
@@ -258,7 +276,9 @@ def _ordered_values(values: Mapping[str, str]) -> dict[str, str]:
 
 def _parse_shell_state(text: str) -> dict[str, str]:
     values: dict[str, str] = {}
-    for raw in text.splitlines():
+    # State records are LF-delimited; do not split on Unicode line separators
+    # that may appear inside a quoted value.
+    for raw in text.split("\n"):
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue

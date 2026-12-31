@@ -85,8 +85,7 @@ config is used. `VLLM_SM75_WINT8_LINEAR=off` forces the upstream Humming path
 on the Humming config, and the explicit `--quantization sm75_wint8` config
 forces the generic path for eligible layers. The generic
 activation-quantization kernel uses per-channel fast paths, chunk prefetch,
-and direct code stores; matched Muse INT8 TP4 follow-up results are recorded in
-`docs/muse-glimmer-benchmarks.md`. Muse fractional-Q4 checkpoints keep their
+and direct code stores. Muse fractional-Q4 checkpoints keep their
 existing `libw4a8.so` fused W4A8 Muse fast path; the generic operator also
 exposes W4A8 through its Python API.
 `Dockerfile.nemo` does not include this default-image Muse/generic runtime
