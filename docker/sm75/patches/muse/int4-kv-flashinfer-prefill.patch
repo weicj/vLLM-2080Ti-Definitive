@@ -43,7 +43,7 @@
 +            and model_config.hf_config.model_type == "muse_glimmer"
 +            and model_config.dtype == torch.float16
 +            and self.headdim == 128
-+            and self.num_heads_kv == 1
++            and self.num_heads_kv in (1, 2)
 +            and kv_bytes <= max_kv_bytes
 +            and parallel.tensor_parallel_size == 2
 +            and parallel.pipeline_parallel_size == 1

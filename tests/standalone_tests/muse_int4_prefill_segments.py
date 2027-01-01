@@ -2,6 +2,7 @@
 """Check Muse INT4 staged-prefill segmentation and base-2 LSE merging."""
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import torch
@@ -65,7 +66,9 @@ def make_metadata(seq_lens, q_lens, block_table, *, is_prefilling=None):
     )
 
 
-def make_staged_case(seq_lens, q_lens, *, num_heads=16, page_size=16):
+def make_staged_case(
+    seq_lens, q_lens, *, num_heads=16, page_size=16, num_kv_heads=1
+):
     device = torch.device("cuda:0")
     torch.cuda.set_device(device)
     torch.manual_seed(101 + sum(seq_lens) + sum(q_lens))
@@ -73,18 +76,29 @@ def make_staged_case(seq_lens, q_lens, *, num_heads=16, page_size=16):
     nb = len(seq_lens) * max_pages_per_req + 4
 
     # Random packed INT4 group-32 pages, with a non-contiguous page table.
-    kv = torch.zeros((nb, 1, page_size, 160), dtype=torch.uint8, device=device)
-    kv_g = kv.view(nb, 1, page_size, 8, 20)
-    kv_g[:, :, :, :, :16] = torch.randint(
-        0, 256, (nb, 1, page_size, 8, 16), dtype=torch.uint8, device=device
+    kv = torch.zeros(
+        (nb, num_kv_heads, page_size, 160), dtype=torch.uint8, device=device
     )
-    scales = torch.rand((nb, 1, page_size, 8), device=device) * 0.1
-    mins = (torch.rand((nb, 1, page_size, 8), device=device) - 0.5) * 0.5
+    kv_g = kv.view(nb, num_kv_heads, page_size, 8, 20)
+    kv_g[:, :, :, :, :16] = torch.randint(
+        0, 256, (nb, num_kv_heads, page_size, 8, 16),
+        dtype=torch.uint8, device=device
+    )
+    scales = torch.rand(
+        (nb, num_kv_heads, page_size, 8), device=device
+    ) * 0.1
+    mins = (torch.rand(
+        (nb, num_kv_heads, page_size, 8), device=device
+    ) - 0.5) * 0.5
     kv_g[:, :, :, :, 16:18] = (
-        scales.to(torch.float16).view(torch.uint8).view(nb, 1, page_size, 8, 2)
+        scales.to(torch.float16).view(torch.uint8).view(
+            nb, num_kv_heads, page_size, 8, 2
+        )
     )
     kv_g[:, :, :, :, 18:20] = (
-        mins.to(torch.float16).view(torch.uint8).view(nb, 1, page_size, 8, 2)
+        mins.to(torch.float16).view(torch.uint8).view(
+            nb, num_kv_heads, page_size, 8, 2
+        )
     )
     perm = torch.randperm(nb, dtype=torch.int32, device=device)
     block_table = perm[: len(seq_lens) * max_pages_per_req].view(
@@ -99,13 +113,15 @@ def make_staged_case(seq_lens, q_lens, *, num_heads=16, page_size=16):
 
 
 @torch.inference_mode()
-def check_segmented_case(seq_lens, q_lens) -> None:
-    device, q, key_cache, value_cache, metadata = make_staged_case(seq_lens, q_lens)
+def check_segmented_case(seq_lens, q_lens, *, num_kv_heads=1) -> None:
+    device, q, key_cache, value_cache, metadata = make_staged_case(
+        seq_lens, q_lens, num_kv_heads=num_kv_heads
+    )
     previous = os.environ.get("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB")
     try:
         os.environ["VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB"] = "32"
         reference = Int4FlashInferPrefill(
-            device, 16, q.shape[1], 1, 128, 128**-0.5
+            device, 16, q.shape[1], num_kv_heads, 128, 128**-0.5
         )
         assert reference.plan(metadata)
         assert not reference.segmented
@@ -114,7 +130,7 @@ def check_segmented_case(seq_lens, q_lens) -> None:
 
         os.environ["VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB"] = "1"
         segmented = Int4FlashInferPrefill(
-            device, 16, q.shape[1], 1, 128, 128**-0.5
+            device, 16, q.shape[1], num_kv_heads, 128, 128**-0.5
         )
         assert segmented.plan(metadata)
         assert segmented.segmented
@@ -134,8 +150,22 @@ def check_segmented_case(seq_lens, q_lens) -> None:
         f"segmented output differs: seq={seq_lens} q={q_lens} diff={diff} rel={rel}"
     )
     print(
-        f"PASS seq={seq_lens} q={q_lens}: max_diff={diff:.3e} rel={rel:.3e}"
+        f"PASS seq={seq_lens} q={q_lens} kv_heads={num_kv_heads}: "
+        f"max_diff={diff:.3e} rel={rel:.3e}"
     )
+
+
+def check_staged_gate_allows_muse_kv_heads() -> None:
+    root = Path(__file__).resolve().parents[2]
+    patch = (
+        root / "docker/sm75/patches/muse/int4-kv-flashinfer-prefill.patch"
+    ).read_text(encoding="utf-8")
+    assert "and self.num_heads_kv in (1, 2)" in patch
+    config_check = (
+        root / "docker/sm75/runtime/muse/vllm_sm75_muse/__init__.py"
+    ).read_text(encoding="utf-8")
+    assert "(6656, 19968, 32, 2, 128, 202048)" in config_check
+    print("PASS staged prefill gate accepts Muse 2-KV-head config")
 
 
 def check_mixed_batch_fallback() -> None:
@@ -314,8 +344,10 @@ if __name__ == "__main__":
     check_metadata_fallbacks()
     check_workspace_lifecycle()
     check_oom_fallback()
+    check_staged_gate_allows_muse_kv_heads()
     if torch.cuda.is_available():
         check_segmented_case([6000], [512])
+        check_segmented_case([6000], [512], num_kv_heads=2)
         check_segmented_case([4097, 1024], [512, 128])
         check_segmented_case([4097, 3000], [256, 512])
         check_segmented_case([3072, 2560, 2048, 1536], [256, 192, 128, 64])
