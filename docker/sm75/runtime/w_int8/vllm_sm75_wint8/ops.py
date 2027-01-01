@@ -451,8 +451,28 @@ _WORKSPACE_EPOCH = 0
 _DEFAULT_WORKSPACE_ROWS = 256
 
 
+def _workspace_key_for_stream(
+    device: torch.device,
+    kpad: int,
+    groups: int,
+    stream_id: int,
+) -> tuple[int, int, int, int]:
+    """Return the (device index, stream, kpad, groups) scratch key."""
+    if getattr(device, "type", None) != "cuda":
+        raise ValueError(f"scratch device must be CUDA, got {device}")
+    if device.index is None:
+        raise ValueError(
+            f"scratch device must have an explicit CUDA ordinal, got {device}"
+        )
+    return (int(device.index), int(stream_id), int(kpad), int(groups))
+
+
 def _workspace_key(
-    device: torch.device, kpad: int, groups: int
+    device: torch.device,
+    kpad: int,
+    groups: int,
+    *,
+    stream: Optional[int] = None,
 ) -> tuple[int, int, int, int]:
     """Return the (device index, current stream, kpad, groups) scratch key.
 
@@ -466,8 +486,8 @@ def _workspace_key(
         raise ValueError(
             f"scratch device must have an explicit CUDA ordinal, got {device}"
         )
-    stream = int(torch.cuda.current_stream(device).cuda_stream)
-    return (int(device.index), stream, int(kpad), int(groups))
+    stream_id = _stream(device) if stream is None else int(stream)
+    return _workspace_key_for_stream(device, kpad, groups, stream_id)
 
 
 def _private_workspace(
@@ -488,6 +508,7 @@ def _workspace_for(
     groups: int,
     *,
     return_workspace: bool = False,
+    stream: Optional[int] = None,
 ) -> tuple[torch.Tensor, ...]:
     if rows == 0:
         private = _private_workspace(device, rows, kpad, groups)
@@ -496,7 +517,7 @@ def _workspace_for(
     if capturing:
         private = _private_workspace(device, rows, kpad, groups)
         return (*private, None) if return_workspace else private
-    key = _workspace_key(device, kpad, groups)
+    key = _workspace_key(device, kpad, groups, stream=stream)
     ws = _WORKSPACES.get(key)
     if ws is None or ws.cap < rows:
         cap = max(rows, _DEFAULT_WORKSPACE_ROWS)
@@ -522,6 +543,7 @@ def quantize_activations(
     codes: Optional[torch.Tensor] = None,
     sums: Optional[torch.Tensor] = None,
     scales: Optional[torch.Tensor] = None,
+    stream: Optional[int] = None,
 ) -> ActQuant:
     """Quantize FP16 activations ``x[m, k]`` to dynamic per-token INT8.
 
@@ -552,8 +574,10 @@ def quantize_activations(
     device = x.device
     workspace = None
     if codes is None and sums is None and scales is None:
+        if rows > 0 and stream is None:
+            stream = _stream(device)
         codes, sums, scales, workspace = _workspace_for(
-            device, rows, kp, groups, return_workspace=True
+            device, rows, kp, groups, stream=stream, return_workspace=True
         )
     elif codes is None or sums is None or scales is None:
         raise ValueError("pass all of codes/sums/scales or none of them")
@@ -580,7 +604,8 @@ def quantize_activations(
             )
     if rows == 0:
         return ActQuant(codes, sums, scales, 0, width, kp, groups, gs, workspace)
-    stream = _stream(device)
+    if stream is None:
+        stream = _stream(device)
     rc = _LIB.sm75_wint8_quantize(
         x.data_ptr(),
         codes.data_ptr(),
@@ -609,6 +634,7 @@ def gemm(
     *,
     bias: Optional[torch.Tensor] = None,
     out: Optional[torch.Tensor] = None,
+    stream: Optional[int] = None,
 ) -> torch.Tensor:
     """Run the SM75 W4/W8 x INT8 GEMM for packed weights and activations."""
     if weight.k != act.k:
@@ -646,7 +672,8 @@ def gemm(
             )
         if not out.is_contiguous():
             raise ValueError("out must be contiguous")
-    stream = _stream(device)
+    if stream is None:
+        stream = _stream(device)
     rc = _LIB.sm75_wint8_gemm(
         weight.codes.data_ptr(),
         weight.params.data_ptr(),
@@ -676,6 +703,7 @@ def linear(
     bias: Optional[torch.Tensor] = None,
     round_scale_fp16: bool = False,
     act_buffers: Optional[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = None,
+    stream: Optional[int] = None,
 ) -> torch.Tensor:
     """Convenience wrapper: quantize activations then run the GEMM.
 
@@ -687,12 +715,15 @@ def linear(
         not isinstance(act_buffers, tuple) or len(act_buffers) != 3
     ):
         raise ValueError("act_buffers must be (codes, sums, scales)")
+    if stream is None and getattr(x.device, "type", None) == "cuda":
+        stream = _stream(x.device)
     x2d = x.reshape(-1, x.size(-1))
     if act_buffers is None:
         act = quantize_activations(
             x2d,
             weight.group_size,
             round_scale_fp16=round_scale_fp16,
+            stream=stream,
         )
     else:
         act = quantize_activations(
@@ -702,8 +733,9 @@ def linear(
             codes=act_buffers[0],
             sums=act_buffers[1],
             scales=act_buffers[2],
+            stream=stream,
         )
-    out = gemm(weight, act, bias=bias)
+    out = gemm(weight, act, bias=bias, stream=stream)
     return out.view(*x.shape[:-1], weight.n)
 
 

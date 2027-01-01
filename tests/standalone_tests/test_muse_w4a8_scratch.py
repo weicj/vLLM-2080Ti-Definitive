@@ -28,6 +28,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 W4A8_PATH = ROOT / "docker/sm75/runtime/muse/vllm_sm75_muse/w4a8.py"
+W4A8_CU_PATH = ROOT / "docker/sm75/runtime/muse/vllm_sm75_muse/w4a8.cu"
 WINT8_OPS_PATH = ROOT / "docker/sm75/runtime/w_int8/vllm_sm75_wint8/ops.py"
 MUSE_FAST_PATH = ROOT / "docker/sm75/runtime/muse/vllm_sm75_muse/muse_fast.py"
 
@@ -435,6 +436,56 @@ def test_w4a8_zero_rows_returns_empty_workspace():
     assert w4a8._WORKSPACES == {}
 
 
+def test_w4a8_explicit_stream_skips_current_stream_query():
+    w4a8 = _load_w4a8()
+    torch_mod = w4a8._test_torch
+    w4a8.clear_workspaces()
+    calls = []
+    torch_mod.cuda.current_stream = lambda device=None: (
+        calls.append(device) or types.SimpleNamespace(cuda_stream=111)
+    )
+    x = FakeTensor((4, 512))
+    a = w4a8.get_workspace(x, 4, 512)
+    assert len(calls) == 1
+    a2 = w4a8.get_workspace(x, 4, 512, stream=111)
+    assert len(calls) == 1
+    assert [t.data_ptr() for t in a] == [t.data_ptr() for t in a2]
+    b = w4a8.get_workspace(x, 4, 512, stream=222)
+    assert len(calls) == 1
+    assert [t.data_ptr() for t in a] != [t.data_ptr() for t in b]
+
+
+def test_muse_fast_silu_quant_queries_stream_once():
+    w4a8 = _load_w4a8()
+    torch_mod = w4a8._test_torch
+    w4a8.clear_workspaces()
+    muse_fast = _load_muse_fast(w4a8)
+    calls = []
+    original = torch_mod.cuda.current_stream
+    torch_mod.cuda.current_stream = lambda device=None: (
+        calls.append(device) or types.SimpleNamespace(cuda_stream=111)
+    )
+    try:
+        result = muse_fast.silu_quant(FakeTensor((1024, 19968)))
+        assert result is not None
+        assert len(calls) == 1
+        call = w4a8._test_lib.funcs["muse_w4a8_silu_quantize"].calls[0]
+        assert call[5] == 111
+    finally:
+        torch_mod.cuda.current_stream = original
+        muse_fast._restore_stub_modules()
+
+
+def test_w4a8_cuda_alias_guards_return_error_without_abort():
+    source = W4A8_CU_PATH.read_text(encoding="utf-8")
+    for name in ("fused_post_attn_norm_quant", "fused_norm_residual"):
+        start = source.index(f"int {name}(")
+        end = source.index("\n}\n", start) + 3
+        body = source[start:end]
+        assert "std::abort" not in body, name
+        assert "cudaErrorInvalidValue" in body, name
+
+
 class _FakeLibForOps(_FakeLib):
     pass
 
@@ -601,6 +652,30 @@ def test_wint8_ops_explicit_buffer_validation():
         ),
         "contiguous",
     )
+
+
+def test_wint8_ops_explicit_stream_skips_current_stream_query():
+    ops = _load_wint8_ops()
+    torch_mod = ops._test_torch
+    ops.clear_workspace()
+    calls = []
+    torch_mod.cuda.current_stream = lambda device=None: (
+        calls.append(device) or types.SimpleNamespace(cuda_stream=111)
+    )
+    dev = FakeDevice()
+    a = ops._workspace_for(dev, 4, 512, 2)
+    assert len(calls) == 1
+    a2 = ops._workspace_for(dev, 4, 512, 2, stream=111)
+    assert len(calls) == 1
+    assert [t.data_ptr() for t in a] == [t.data_ptr() for t in a2]
+    b = ops._workspace_for(dev, 4, 512, 2, stream=222)
+    assert len(calls) == 1
+    assert [t.data_ptr() for t in a] != [t.data_ptr() for t in b]
+    ops.clear_workspace()
+    calls.clear()
+    ops.padded_k = lambda width: int(width)
+    ops.quantize_activations(FakeTensor((4, 512), dtype=F16), 0)
+    assert len(calls) == 1
 
 
 if __name__ == "__main__":

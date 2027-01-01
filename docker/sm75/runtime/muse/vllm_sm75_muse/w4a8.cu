@@ -864,13 +864,13 @@ __global__ __launch_bounds__(256) void norm_residual_fused_kernel(
 int padded_n(int n) { return (n + kRows - 1) / kRows * kRows; }
 int padded_m(int m) { return (m + 7) / 8 * 8; }
 
-void repack_weights(const uint8_t* weight_packed, const __half* weight_scale,
-                    const __half* weight_offset, uint8_t* out_codes,
-                    uint32_t* out_params, int n, int npad, int k,
-                    cudaStream_t stream) {
+int repack_weights(const uint8_t* weight_packed, const __half* weight_scale,
+                   const __half* weight_offset, uint8_t* out_codes,
+                   uint32_t* out_params, int n, int npad, int k,
+                   cudaStream_t stream) {
     if (k % 256 != 0) {
         std::fprintf(stderr, "repack_weights requires K %% 256 == 0\n");
-        std::abort();
+        return static_cast<int>(cudaErrorInvalidValue);
     }
     const int64_t work =
         static_cast<int64_t>(npad) * (k >> 8) * 8;
@@ -880,18 +880,20 @@ void repack_weights(const uint8_t* weight_packed, const __half* weight_scale,
         weight_packed, weight_scale, weight_offset, out_codes, out_params, n,
         npad, k);
     CUDA_CHECK(cudaGetLastError());
+    return static_cast<int>(cudaSuccess);
 }
 
-void quantize_activations(const __half* x, int8_t* codes, int32_t* sums,
-                          float* scales, int m, int k, cudaStream_t stream) {
+int quantize_activations(const __half* x, int8_t* codes, int32_t* sums,
+                         float* scales, int m, int k, cudaStream_t stream) {
     if (k % 256 != 0) {
         std::fprintf(stderr, "quantize_activations requires K %% 256 == 0\n");
-        std::abort();
+        return static_cast<int>(cudaErrorInvalidValue);
     }
     const int code_mpad = (m + 63) & ~63;
     quantize_kernel<<<m, kQuantThreads, 0, stream>>>(
         x, codes, sums, scales, m, k, padded_m(m), code_mpad);
     CUDA_CHECK(cudaGetLastError());
+    return static_cast<int>(cudaSuccess);
 }
 
 void norm_quantize_6656(const __half* x, const __half* w, int8_t* codes,
@@ -906,13 +908,13 @@ void norm_quantize_6656(const __half* x, const __half* w, int8_t* codes,
     CUDA_CHECK(cudaGetLastError());
 }
 
-void fused_post_attn_norm_quant(
+int fused_post_attn_norm_quant(
     const __half* x_local, const __half* x_peer, const __half* hidden,
     const __half* w_post, const __half* w_preff, const int* flag,
     int base_seq, int chunk_rows, __half* residual_out, int8_t* codes,
     int32_t* sums, float* scales, int m, float eps_post, float eps_preff,
     cudaStream_t stream) {
-    if (m <= 0) return;
+    if (m <= 0) return static_cast<int>(cudaSuccess);
     // All kernel pointers below are declared __restrict__; aliasing any of
     // them is undefined behaviour, so reject overlapping ranges outright.
     const __half* ptrs[] = {x_local, x_peer, hidden, w_post, w_preff,
@@ -924,7 +926,7 @@ void fused_post_attn_norm_quant(
                              "fused_post_attn_norm_quant requires distinct "
                              "tensor buffers (input %d aliases %d)\n",
                              i, j);
-                std::abort();
+                return static_cast<int>(cudaErrorInvalidValue);
             }
         }
     }
@@ -939,13 +941,14 @@ void fused_post_attn_norm_quant(
         reinterpret_cast<half2*>(residual_out), codes, sums, scales, m,
         sum_stride, code_mpad, eps_post, eps_preff, kPeerFlagTimeoutNs);
     CUDA_CHECK(cudaGetLastError());
+    return static_cast<int>(cudaSuccess);
 }
 
-void fused_norm_residual(const __half* x_local, const __half* x_peer,
-                         const __half* residual, const __half* w,
-                         const int* flag, int base_seq, int chunk_rows,
-                         __half* y, int m, float eps, cudaStream_t stream) {
-    if (m <= 0) return;
+int fused_norm_residual(const __half* x_local, const __half* x_peer,
+                        const __half* residual, const __half* w,
+                        const int* flag, int base_seq, int chunk_rows,
+                        __half* y, int m, float eps, cudaStream_t stream) {
+    if (m <= 0) return static_cast<int>(cudaSuccess);
     const __half* ptrs[] = {x_local, x_peer, residual, w, y};
     for (int i = 0; i < 5; ++i) {
         for (int j = i + 1; j < 5; ++j) {
@@ -954,7 +957,7 @@ void fused_norm_residual(const __half* x_local, const __half* x_peer,
                              "fused_norm_residual requires distinct tensor "
                              "buffers (input %d aliases %d)\n",
                              i, j);
-                std::abort();
+                return static_cast<int>(cudaErrorInvalidValue);
             }
         }
     }
@@ -965,6 +968,7 @@ void fused_norm_residual(const __half* x_local, const __half* x_peer,
         reinterpret_cast<const half2*>(w), flag, base_seq, chunk_rows,
         reinterpret_cast<half2*>(y), m, eps);
     CUDA_CHECK(cudaGetLastError());
+    return static_cast<int>(cudaSuccess);
 }
 
 void silu_quantize_9984(const __half* gate_up, int8_t* codes, int32_t* sums,
@@ -2142,13 +2146,13 @@ void launch_w4a8_decode(const uint8_t* weight_codes, const uint32_t* params,
 
 }  // namespace
 
-void w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
-               const int8_t* act_codes, const int32_t* group_sums,
-               const float* token_scales, __half* out, int m, int n, int k,
-               int npad, cudaStream_t stream) {
+int w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
+              const int8_t* act_codes, const int32_t* group_sums,
+              const float* token_scales, __half* out, int m, int n, int k,
+              int npad, cudaStream_t stream) {
     if (k % 256 != 0) {
         std::fprintf(stderr, "w4a8_gemm requires K %% 256 == 0\n");
-        std::abort();
+        return static_cast<int>(cudaErrorInvalidValue);
     }
     if (m <= 64) {
         if (m <= 8) {
@@ -2168,7 +2172,7 @@ void w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
                                       npad, stream);
         }
         CUDA_CHECK(cudaGetLastError());
-        return;
+        return static_cast<int>(cudaSuccess);
     }
     const int row_tiles = (n + kRows - 1) / kRows;
     const int token_tiles = (m + kTokens - 1) / kTokens;
@@ -2183,6 +2187,7 @@ void w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
         k, npad, 0, m);
 #endif
     CUDA_CHECK(cudaGetLastError());
+    return static_cast<int>(cudaSuccess);
 }
 
 // local may alias peer (out is the local buffer); out must not alias either
@@ -2257,7 +2262,7 @@ __global__ void w4a8_signal_peer_kernel(int* own_flags,
     }
 }
 
-void w4a8_gemm_pipeline_impl(
+int w4a8_gemm_pipeline_impl(
     const uint8_t* weight_codes, const uint32_t* params,
     const int8_t* act_codes, const int32_t* group_sums,
     const float* token_scales, __half* out, int m, int n, int k, int npad,
@@ -2273,13 +2278,13 @@ void w4a8_gemm_pipeline_impl(
     int* local_own_flags = local_flags + 64;
     if (k % 256 != 0) {
         std::fprintf(stderr, "w4a8_gemm_pipeline requires K %% 256 == 0\n");
-        std::abort();
+        return static_cast<int>(cudaErrorInvalidValue);
     }
     if (fused && !fp_fused_peer_allowed()) {
         std::fprintf(stderr,
                      "w4a8_gemm_pipeline_copy is disabled without "
                      "VLLM_MUSE_W4A8_PEER_TRUST_INITIALIZED=1\n");
-        std::abort();
+        return static_cast<int>(cudaErrorInvalidValue);
     }
     static constexpr int kMaxChunks = 16;
     static constexpr int kEventPool = 2048;
@@ -2357,9 +2362,10 @@ void w4a8_gemm_pipeline_impl(
             CUDA_CHECK(cudaGetLastError());
         }
     }
+    return static_cast<int>(cudaSuccess);
 }
 
-void w4a8_gemm_pipeline(
+int w4a8_gemm_pipeline(
     const uint8_t* weight_codes, const uint32_t* params,
     const int8_t* act_codes, const int32_t* group_sums,
     const float* token_scales, __half* out, int m, int n, int k, int npad,
@@ -2367,14 +2373,14 @@ void w4a8_gemm_pipeline(
     volatile int* remote_flags, int base_seq, int chunk_rows, int buffer_slot,
     int local_dev, int peer_dev, cudaStream_t compute_stream,
     cudaStream_t copy_stream) {
-    w4a8_gemm_pipeline_impl(
+    return w4a8_gemm_pipeline_impl(
         weight_codes, params, act_codes, group_sums, token_scales, out, m, n, k,
         npad, local_recv, peer_dst, local_flags, remote_flags, base_seq,
         chunk_rows, buffer_slot, local_dev, peer_dev, compute_stream,
         copy_stream, false);
 }
 
-void w4a8_gemm_pipeline_copy(
+int w4a8_gemm_pipeline_copy(
     const uint8_t* weight_codes, const uint32_t* params,
     const int8_t* act_codes, const int32_t* group_sums,
     const float* token_scales, __half* out, int m, int n, int k, int npad,
@@ -2382,7 +2388,7 @@ void w4a8_gemm_pipeline_copy(
     volatile int* remote_flags, int base_seq, int chunk_rows, int buffer_slot,
     int local_dev, int peer_dev, cudaStream_t compute_stream,
     cudaStream_t copy_stream) {
-    w4a8_gemm_pipeline_impl(
+    return w4a8_gemm_pipeline_impl(
         weight_codes, params, act_codes, group_sums, token_scales, out, m, n, k,
         npad, local_recv, peer_dst, local_flags, remote_flags, base_seq,
         chunk_rows, buffer_slot, local_dev, peer_dev, compute_stream,
@@ -2400,21 +2406,23 @@ int muse_w4a8_repack(const void* weight_packed, const void* weight_scale,
                      const void* weight_offset, void* out_codes,
                      void* out_params, int n, int npad, int k,
                      cudaStream_t stream) {
-    muse_w4a8::repack_weights(
+    const int rc = muse_w4a8::repack_weights(
         static_cast<const uint8_t*>(weight_packed),
         static_cast<const __half*>(weight_scale),
         static_cast<const __half*>(weight_offset),
         static_cast<uint8_t*>(out_codes),
         static_cast<uint32_t*>(out_params), n, npad, k, stream);
+    if (rc != 0) return rc;
     return static_cast<int>(cudaGetLastError());
 }
 
 int muse_w4a8_quantize(const void* x, void* codes, void* sums, void* scales,
                        int m, int k, cudaStream_t stream) {
-    muse_w4a8::quantize_activations(static_cast<const __half*>(x),
-                                    static_cast<int8_t*>(codes),
-                                    static_cast<int32_t*>(sums),
-                                    static_cast<float*>(scales), m, k, stream);
+    const int rc = muse_w4a8::quantize_activations(
+        static_cast<const __half*>(x), static_cast<int8_t*>(codes),
+        static_cast<int32_t*>(sums), static_cast<float*>(scales), m, k,
+        stream);
+    if (rc != 0) return rc;
     return static_cast<int>(cudaGetLastError());
 }
 
@@ -2442,13 +2450,14 @@ int muse_w4a8_gemm(const void* weight_codes, const void* params,
                    const void* act_codes, const void* group_sums,
                    const void* token_scales, void* out, int m, int n, int k,
                    int npad, cudaStream_t stream) {
-    muse_w4a8::w4a8_gemm(
+    const int rc = muse_w4a8::w4a8_gemm(
         static_cast<const uint8_t*>(weight_codes),
         static_cast<const uint32_t*>(params),
         static_cast<const int8_t*>(act_codes),
         static_cast<const int32_t*>(group_sums),
         static_cast<const float*>(token_scales), static_cast<__half*>(out), m,
         n, k, npad, stream);
+    if (rc != 0) return rc;
     return static_cast<int>(cudaGetLastError());
 }
 
@@ -2461,7 +2470,7 @@ int muse_w4a8_gemm_pipeline(const void* weight_codes, const void* params,
                             int base_seq, int chunk_rows, int buffer_slot,
                             int local_dev, int peer_dev, void* compute_stream,
                             void* copy_stream) {
-    muse_w4a8::w4a8_gemm_pipeline(
+    return muse_w4a8::w4a8_gemm_pipeline(
         static_cast<const uint8_t*>(weight_codes),
         static_cast<const uint32_t*>(params),
         static_cast<const int8_t*>(act_codes),
@@ -2473,7 +2482,6 @@ int muse_w4a8_gemm_pipeline(const void* weight_codes, const void* params,
         base_seq, chunk_rows, buffer_slot, local_dev, peer_dev,
         reinterpret_cast<cudaStream_t>(compute_stream),
         reinterpret_cast<cudaStream_t>(copy_stream));
-    return static_cast<int>(cudaGetLastError());
 }
 
 int muse_w4a8_fused_post_attn_norm_quant(
@@ -2481,7 +2489,7 @@ int muse_w4a8_fused_post_attn_norm_quant(
     const void* w_post, const void* w_preff, const void* flag, int base_seq,
     int chunk_rows, void* residual_out, void* codes, void* sums, void* scales,
     int m, float eps_post, float eps_preff, void* stream) {
-    muse_w4a8::fused_post_attn_norm_quant(
+    const int rc = muse_w4a8::fused_post_attn_norm_quant(
         static_cast<const __half*>(x_local),
         static_cast<const __half*>(x_peer),
         static_cast<const __half*>(hidden),
@@ -2491,6 +2499,7 @@ int muse_w4a8_fused_post_attn_norm_quant(
         static_cast<__half*>(residual_out), static_cast<int8_t*>(codes),
         static_cast<int32_t*>(sums), static_cast<float*>(scales), m,
         eps_post, eps_preff, reinterpret_cast<cudaStream_t>(stream));
+    if (rc != 0) return rc;
     return static_cast<int>(cudaGetLastError());
 }
 
@@ -2499,13 +2508,14 @@ int muse_w4a8_fused_norm_residual(const void* x_local, const void* x_peer,
                                   const void* flag, int base_seq,
                                   int chunk_rows, void* y, int m, float eps,
                                   void* stream) {
-    muse_w4a8::fused_norm_residual(
+    const int rc = muse_w4a8::fused_norm_residual(
         static_cast<const __half*>(x_local),
         static_cast<const __half*>(x_peer),
         static_cast<const __half*>(residual), static_cast<const __half*>(w),
         static_cast<const int*>(flag), base_seq, chunk_rows,
         static_cast<__half*>(y), m, eps,
         reinterpret_cast<cudaStream_t>(stream));
+    if (rc != 0) return rc;
     return static_cast<int>(cudaGetLastError());
 }
 
@@ -2515,7 +2525,7 @@ int muse_w4a8_gemm_pipeline_copy(
     int k, int npad, void* local_recv, void* peer_dst, void* local_flags,
     void* remote_flags, int base_seq, int chunk_rows, int buffer_slot,
     int local_dev, int peer_dev, void* compute_stream, void* copy_stream) {
-    muse_w4a8::w4a8_gemm_pipeline_copy(
+    return muse_w4a8::w4a8_gemm_pipeline_copy(
         static_cast<const uint8_t*>(weight_codes),
         static_cast<const uint32_t*>(params),
         static_cast<const int8_t*>(act_codes),
@@ -2527,7 +2537,6 @@ int muse_w4a8_gemm_pipeline_copy(
         buffer_slot, local_dev, peer_dev,
         reinterpret_cast<cudaStream_t>(compute_stream),
         reinterpret_cast<cudaStream_t>(copy_stream));
-    return static_cast<int>(cudaGetLastError());
 }
 
 int muse_w4a8_alloc_exchange(size_t bytes, void** out, void* handle) {

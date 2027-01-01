@@ -388,7 +388,9 @@ def _current_stream_id(device: torch.device) -> int:
     return int(stream.cuda_stream)
 
 
-def workspace_key(x: torch.Tensor, k: int) -> tuple[int, int, int]:
+def workspace_key(
+    x: torch.Tensor, k: int, *, stream: int | None = None
+) -> tuple[int, int, int]:
     """Return the (device index, current stream, width) scratch key."""
     device = x.device
     if getattr(device, "type", None) != "cuda":
@@ -397,7 +399,8 @@ def workspace_key(x: torch.Tensor, k: int) -> tuple[int, int, int]:
         raise ValueError(
             f"scratch input must have an explicit CUDA ordinal, got {device}"
         )
-    return (int(device.index), _current_stream_id(device), int(k))
+    stream_id = _current_stream_id(device) if stream is None else int(stream)
+    return (int(device.index), stream_id, int(k))
 
 
 def _private_workspace(x: torch.Tensor, rows: int, k: int):
@@ -426,7 +429,12 @@ def workspace_generation() -> int:
 
 
 def get_workspace(
-    x: torch.Tensor, rows: int, k: int, *, input_width: int | None = None
+    x: torch.Tensor,
+    rows: int,
+    k: int,
+    *,
+    input_width: int | None = None,
+    stream: int | None = None,
 ):
     """Return reusable scratch tensors.
 
@@ -443,7 +451,7 @@ def get_workspace(
     stack) pass ``input_width``.
     """
     _check_scratch_input(x, rows, k, input_width=input_width)
-    key = workspace_key(x, k)
+    key = workspace_key(x, k, stream=stream)
     capturing = bool(torch.cuda.is_current_stream_capturing())
     if rows == 0 or capturing:
         return _private_workspace(x, rows, k)
