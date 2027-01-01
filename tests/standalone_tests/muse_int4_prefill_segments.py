@@ -285,6 +285,14 @@ def check_workspace_lifecycle() -> None:
     prefill._prepare_wrappers(1, 128, 32)
     assert len(prefill.wrappers) == 8
     assert len(syncs) == syncs_before + 1
+
+    # A growth that also prunes above the retention cap synchronizes once.
+    prefill._prepare_wrappers(10, 8192, 1024)
+    assert len(prefill.wrappers) == 10
+    syncs_before = len(syncs)
+    prefill._prepare_wrappers(1, 16384, 2048)
+    assert len(prefill.wrappers) == 8
+    assert len(syncs) == syncs_before + 1
     print("PASS staged workspace pool lifecycle 1->5->2->8->1")
 
 

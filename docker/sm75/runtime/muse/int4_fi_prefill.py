@@ -162,8 +162,10 @@ class Int4FlashInferPrefill:
             self.workspace is not None and self.workspace_bytes < float_bytes
         )
         int_grows = bool(self.wrappers) and int_bytes > self.wrapper_int_bytes
+        synchronized = False
         if workspace_grows or int_grows:
             self._synchronize_stream()
+            synchronized = True
         if self.workspace is None or self.workspace_bytes < float_bytes:
             self.workspace = torch.empty(
                 float_bytes, dtype=torch.uint8, device=self.device,
@@ -178,7 +180,8 @@ class Int4FlashInferPrefill:
             # (for example long/short prefill alternation) does not synchronize
             # and reallocate wrappers on every routine shrink.  Only prune
             # above the retention cap.
-            self._synchronize_stream()
+            if not synchronized:
+                self._synchronize_stream()
             del self.wrappers[retain:]
         if workspace_changed or int_bytes > self.wrapper_int_bytes:
             self.wrapper_int_bytes = max(self.wrapper_int_bytes, int_bytes)
