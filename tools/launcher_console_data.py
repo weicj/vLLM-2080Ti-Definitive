@@ -2555,6 +2555,7 @@ RUNTIME_POLICY_KEYS: tuple[str, ...] = (
     "LIVE_METRICS",
     "QWEN4_SM75_TUNING",
     "QWEN4_HC_SP",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
 )
 RUNTIME_POLICY_DEFAULTS: dict[str, str] = {
@@ -2563,6 +2564,7 @@ RUNTIME_POLICY_DEFAULTS: dict[str, str] = {
     "LIVE_METRICS": "1",
     "QWEN4_SM75_TUNING": "auto",
     "QWEN4_HC_SP": "auto",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA": "0",
     "QWEN4_SM75_DEFAULT_KV_SCALES": "1",
 }
 GRAPH_POLICY_OPTIONS: tuple[str, ...] = (
@@ -2610,6 +2612,7 @@ PROFILE_KEYS: tuple[str, ...] = (
     "LIVE_METRICS",
     "QWEN4_SM75_TUNING",
     "QWEN4_HC_SP",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
     "EXPERIMENTAL",
     "MODEL_FAMILY",
@@ -2728,6 +2731,7 @@ EXTRA_CONFIG_KEYS = (
     "LIVE_METRICS",
     "QWEN4_SM75_TUNING",
     "QWEN4_HC_SP",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
     "FORCE_SM75_FEATURES",
     "MODE",
@@ -2814,6 +2818,7 @@ BOOLEAN_KEYS = {
     "SAFETY_DIAGNOSTICS",
     "LIVE_METRICS",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "FORCE_SM75_FEATURES",
 }
 
@@ -4158,6 +4163,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("LIVE_METRICS", "field_live_metrics", "service", "toggle"),
     FieldSpec("QWEN4_SM75_TUNING", "field_qwen4_sm75_tuning", "runtime", "choice", TRISTATE_OPTIONS, arch_scope="sm75"),
     FieldSpec("QWEN4_HC_SP", "field_qwen4_hc_sp", "runtime", "choice", TRISTATE_OPTIONS, arch_scope="sm75"),
+    FieldSpec("QWEN4_QSA_INDEXER_DECODE_WMMA", "field_qwen4_wmma_decode_indexer", "runtime", "toggle", arch_scope="sm75"),
     FieldSpec("QWEN4_SM75_DEFAULT_KV_SCALES", "field_qwen4_default_kv_scales", "runtime", "toggle", arch_scope="sm75"),
     FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
     FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
@@ -4451,6 +4457,7 @@ MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
 )
 MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
     "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
+    "QWEN4_QSA_INDEXER_DECODE_WMMA": frozenset({"qwen4_moe"}),
     "VLLM_SM75_PREFER_HUMMING": frozenset({"qwen4_moe", "qwen35", "qwen35moe"}),
     "DEEPSEEK_MARLIN": frozenset({"deepseek_v41"}),
 }
@@ -4558,6 +4565,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_disable_log_stats": "Disable log stats (DISABLE_LOG_STATS, legacy)",
         "field_qwen4_sm75_tuning": "Qwen4 SM75 tuned kernels (QWEN4_SM75_TUNING)",
         "field_qwen4_hc_sp": "Qwen4 HC-SP (QWEN4_HC_SP)",
+        "field_qwen4_wmma_decode_indexer": "Qwen4 WMMA QSA decode indexer (QWEN4_QSA_INDEXER_DECODE_WMMA)",
         "field_qwen4_default_kv_scales": "Qwen4 default calibrated FP8 KV scales (QWEN4_SM75_DEFAULT_KV_SCALES)",
         "field_port": "API port",
         "field_served_name": "Served model name",
@@ -4627,6 +4635,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_disable_log_stats": "关闭日志统计（DISABLE_LOG_STATS，旧参数）",
         "field_qwen4_sm75_tuning": "Qwen4 SM75 调优内核（QWEN4_SM75_TUNING）",
         "field_qwen4_hc_sp": "Qwen4 HC-SP（QWEN4_HC_SP）",
+        "field_qwen4_wmma_decode_indexer": "Qwen4 WMMA QSA 解码索引器（QWEN4_QSA_INDEXER_DECODE_WMMA）",
         "field_qwen4_default_kv_scales": "Qwen4 默认校准 FP8 KV scale（QWEN4_SM75_DEFAULT_KV_SCALES）",
         "field_port": "API 端口",
         "field_served_name": "对外模型名",
@@ -5383,6 +5392,12 @@ class LauncherConfig:
                 if Path(resolved_file).is_file():
                     self.profile_file = resolved_file
                     self.base = read_env_profile(Path(resolved_file))
+        family = self.effective_family()
+        if not family:
+            family = str(self.base.get("MODEL_FAMILY", "")).strip().lower()
+        if family:
+            self._drop_unsupported_model_keys(family)
+        self._normalize_qwen4_wmma_dependency(family=family)
         detected_metadata = self._checkpoint_metadata()
         self.explicit = set()
         for key, value in self.values.items():
@@ -5437,9 +5452,6 @@ class LauncherConfig:
             if base_prefix.lower() not in {"0", "false", "no", "off"}:
                 self.values["ENABLE_PREFIX_CACHING"] = "0"
                 self.explicit.add("ENABLE_PREFIX_CACHING")
-        family = self.effective_family()
-        if family:
-            self._drop_unsupported_model_keys(family)
         self.scan_profiles()
 
     def scan_profiles(self) -> None:
@@ -5506,6 +5518,40 @@ class LauncherConfig:
         self.explicit.discard("REASONING_PARSER")
         self.state_raw.pop("REASONING_PARSER", None)
 
+    def _normalize_qwen4_wmma_dependency(
+        self, changed_key: str = "", *, mark_explicit: bool = False, family: str = ""
+    ) -> None:
+        """Keep the Qwen4 WMMA decode indexer coupled to Qwen4 SM75 tuning."""
+        family = (family or self.effective_family()).strip().lower()
+        if not family:
+            family = str(self.base.get("MODEL_FAMILY", "")).strip().lower()
+        if family != "qwen4_moe":
+            return
+        tuning = str(self.values.get("QWEN4_SM75_TUNING", "auto")).strip() or "auto"
+        wmma = str(self.values.get("QWEN4_QSA_INDEXER_DECODE_WMMA", "0")).strip() or "0"
+
+        def set_value(key: str, value: str) -> None:
+            self.values[key] = value
+            if mark_explicit:
+                self.explicit.add(key)
+
+        if changed_key == "QWEN4_QSA_INDEXER_DECODE_WMMA" and wmma == "1":
+            if tuning != "1":
+                set_value("QWEN4_SM75_TUNING", "1")
+            return
+        if changed_key == "QWEN4_SM75_TUNING":
+            if tuning == "0":
+                if wmma == "1":
+                    set_value("QWEN4_QSA_INDEXER_DECODE_WMMA", "0")
+            elif wmma == "1" and tuning != "1":
+                set_value("QWEN4_SM75_TUNING", "1")
+            return
+        if wmma == "1":
+            if tuning == "0":
+                set_value("QWEN4_QSA_INDEXER_DECODE_WMMA", "0")
+            elif tuning == "auto":
+                set_value("QWEN4_SM75_TUNING", "1")
+
     def set(self, key: str, value: str, *, explicit: bool = True) -> None:
         self.values[key] = value
         if explicit:
@@ -5550,6 +5596,18 @@ class LauncherConfig:
             self.scan_profiles()
         if key == "TEMPLATE_DIR":
             self.template_dir = Path(value).expanduser() if value else self.template_dir
+        if key in {
+            "MODEL_FAMILY",
+            "MODE",
+            "QWEN4_SM75_TUNING",
+            "QWEN4_QSA_INDEXER_DECODE_WMMA",
+        }:
+            changed = (
+                key
+                if key in {"QWEN4_SM75_TUNING", "QWEN4_QSA_INDEXER_DECODE_WMMA"}
+                else ""
+            )
+            self._normalize_qwen4_wmma_dependency(changed, mark_explicit=True)
 
     def launcher_text(self) -> str:
         if self._launcher_text is None:
@@ -5695,6 +5753,10 @@ class LauncherConfig:
                 family = detect_model_family(model_dir)
         if family:
             self._drop_unsupported_model_keys(family)
+        self._normalize_qwen4_wmma_dependency()
+        for key in ("QWEN4_SM75_TUNING", "QWEN4_QSA_INDEXER_DECODE_WMMA"):
+            if key in self.values:
+                self.base[key] = self.values[key]
         self.save_state()
 
     def clear_profile(self) -> None:
@@ -5831,7 +5893,12 @@ class LauncherConfig:
                 continue
             if key in {"QWEN4_SM75_TUNING", "QWEN4_HC_SP"} and value not in TRISTATE_OPTIONS:
                 continue
-            if key in {"SAFETY_DIAGNOSTICS", "LIVE_METRICS", "QWEN4_SM75_DEFAULT_KV_SCALES"} and value not in BOOL01_OPTIONS:
+            if key in {
+                "SAFETY_DIAGNOSTICS",
+                "LIVE_METRICS",
+                "QWEN4_QSA_INDEXER_DECODE_WMMA",
+                "QWEN4_SM75_DEFAULT_KV_SCALES",
+            } and value not in BOOL01_OPTIONS:
                 continue
             if key == "KV_CACHE_DTYPE" and value not in allowed_kv and not (
                 arch_mode == "mainline_compat" and value == "auto"
@@ -6320,8 +6387,11 @@ class LauncherConfig:
         if not self.state_raw:
             self.state_raw = {}
         family = self.effective_family()
+        if not family:
+            family = str(snapshot.get("model_family") or self.base.get("MODEL_FAMILY", "")).strip().lower()
         if family:
             self._drop_unsupported_model_keys(family)
+        self._normalize_qwen4_wmma_dependency(family=family)
         if save:
             self.save_state()
 

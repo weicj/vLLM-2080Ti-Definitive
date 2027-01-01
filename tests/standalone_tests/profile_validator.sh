@@ -159,6 +159,22 @@ sed -i 's/^KV_CACHE_DTYPE=.*/KV_CACHE_DTYPE=fp8/' \
   "$case_dir/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"
 expect_invalid "$case_dir" 'Qwen4 quality profiles require KV_CACHE_DTYPE=float16'
 
+case_dir="$TEST_ROOT/qwen4-wmma-ok"
+mkdir -p "$case_dir/qwen4-35b-a3b/int4_w4a16/2x16G/tp2"
+cp "$ROOT/profiles/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/dflash2-fp8kv-1x420K-text-image.env" \
+  "$case_dir/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/"
+printf 'QWEN4_QSA_INDEXER_DECODE_WMMA=1\n' >> \
+  "$case_dir/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/dflash2-fp8kv-1x420K-text-image.env"
+expect_valid "$case_dir"
+
+case_dir="$TEST_ROOT/wmma-non-qwen4"
+mkdir -p "$case_dir/muse15-30b/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+  "$case_dir/muse15-30b/int4_w4a8/2x16G/tp2/"
+printf 'QWEN4_QSA_INDEXER_DECODE_WMMA=1\n' >> \
+  "$case_dir/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
+expect_invalid "$case_dir" 'QWEN4_QSA_INDEXER_DECODE_WMMA=1 requires MODEL_FAMILY=qwen4_moe'
+
 case_dir="$TEST_ROOT/user-profile-ok"
 profile=$(write_valid_profile "$case_dir")
 mkdir -p "$case_dir/qwen38-27b/user"

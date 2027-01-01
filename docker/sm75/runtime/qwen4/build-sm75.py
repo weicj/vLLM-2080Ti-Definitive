@@ -18,6 +18,11 @@ for name, filename, target, python_module, defines in (
     # extensions: no fast-math for the paged QSA kernel. Re-benchmark
     # 2x2080Ti / 4xT10 performance separately; correctness/determinism first.
     ("qwen4_sm75_qsa_paged", "qsa_sm75_paged.cu", qwen4 / "ops", True, []),
+    # The indexer keeps --use_fast_math from the validated #292 kernel: it
+    # only performs WMMA FP32 accumulation plus fmaxf/add reductions (no
+    # div/sqrt/transcendentals), and the T10 A/B in the Qwen4 guide was
+    # measured with this flag. Re-benchmark before changing it.
+    ("qwen4_sm75_qsa_indexer", "qsa_sm75_indexer.cu", qwen4 / "ops", True, ["--use_fast_math"]),
     ("qsa_det_topk", "qsa_det_topk.cu", qwen4 / "ops", True, ["-std=c++20"]),
     ("qwen4_sm75_dcp_direct_fp32", "dcp_direct_a2a_fp32.cu", qwen4, False, []),
 ):

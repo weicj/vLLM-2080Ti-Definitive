@@ -57,7 +57,8 @@ docker_runtime_options() {
     case "$var" in
       VLLM_USE_V2_MODEL_RUNNER|VLLM_SM75_SPEC_SYNC_MODE|VLLM_ALLOW_MAMBA_SPEC_FULL_CUDAGRAPH|VLLM_KV_CACHE_LAYOUT|VLLM_DOCKER_*|VLLM_RUNTIME_BACKEND) ;;
       VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC|VLLM_USE_BREAKABLE_CUDAGRAPH|\
-      VLLM_SM75_QSA_INDEXER_CUBLAS|VLLM_SM75_QSA_ATTN_CUDA|VLLM_QWEN4_SM75_GDN_WARPS)
+      VLLM_SM75_QSA_INDEXER_CUBLAS|VLLM_SM75_QSA_ATTN_CUDA|\
+      VLLM_SM75_QSA_INDEXER_DECODE_WMMA|VLLM_QWEN4_SM75_GDN_WARPS)
         DOCKER_RUNTIME_OPTIONS+=(--env "$var=${!var}") ;;
       VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB|VLLM_NEMO_FLASHINFER_STAGING_MIB|VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS|VLLM_INKLING_PREFIX_TILE) ;;
       VLLM_*) DOCKER_RUNTIME_OPTIONS+=(--env "$var") ;;
@@ -463,6 +464,14 @@ docker_server_options() {
     if [[ ! -v VLLM_SM75_QSA_ATTN_CUDA ]]; then
       DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_QSA_ATTN_CUDA=$qsa_prefill_default")
     fi
+  fi
+  if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] &&
+     [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]] &&
+     [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]] &&
+     [[ ! -v VLLM_SM75_QSA_INDEXER_DECODE_WMMA ]]; then
+    # Launcher Qwen4-specific opt-in; depends on SM75 tuning and explicit
+    # env/--set VLLM_* wins.
+    DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1)
   fi
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 &&
         ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then

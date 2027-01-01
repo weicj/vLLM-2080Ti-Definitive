@@ -481,7 +481,11 @@ def warmup_qsa_mqa_paged_decode(
     max_num_batched_tokens: int,
     tune_sm75: bool = False,
 ) -> tuple[tuple[int, int], ...]:
-    """Compile every reachable decode specialization without launching it."""
+    """Compile every reachable decode specialization without launching it.
+
+    Also configure the opt-in SM75 WMMA indexer carveout before CUDA graph
+    capture, since launches during capture cannot call cudaFuncSetAttribute.
+    """
     page_size = k_cache.shape[1]
     page_table_width = page_table.shape[1]
     columns = page_table_width * page_size
@@ -493,6 +497,17 @@ def warmup_qsa_mqa_paged_decode(
     )
     if not profiles:
         return ()
+
+    if (
+        tune_sm75
+        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA") == "1"
+        and k_cache.dtype == torch.float16
+        and (num_heads, head_dim) == (4, 128)
+        and current_platform.get_device_capability() == (7, 5)
+    ):
+        from .qsa_sm75_indexer import prepare_qsa_indexer_decode
+
+        prepare_qsa_indexer_decode(k_cache.device)
 
     k_cache_ptr = TritonWarmupTensor(k_cache.dtype, shape=tuple(k_cache.shape))
     page_table_ptr = TritonWarmupTensor(
@@ -792,34 +807,49 @@ def qsa_select_paged_decode(
 
     columns = page_table.shape[1] * k_cache.shape[1]
     logits = torch.empty((q.shape[0], columns), dtype=torch.float32, device=q.device)
-    tiles_per_program = _decode_tiles_per_program(num_requests, columns)
-    block_n, num_warps = _decode_kernel_launch(
-        k_cache.dtype, q.shape[1], q.shape[2], decode_query_len, tune_sm75
-    )
-    grid = (
-        num_requests,
-        triton.cdiv(columns, block_n * tiles_per_program),
-    )
-    _qsa_mqa_paged_uniform_kernel[grid](
-        q,
-        k_cache,
-        page_table,
-        visible_blocks,
-        logits,
-        *q.stride()[:-1],
-        *k_cache.stride()[:2],
-        *page_table.stride()[:-1],
-        *logits.stride()[:-1],
-        PAGE_SIZE=k_cache.shape[1],
-        PAGE_TABLE_WIDTH=page_table.shape[1],
-        NUM_HEADS=q.shape[1],
-        HEAD_DIM=q.shape[2],
-        DECODE_QUERY_LEN=decode_query_len,
-        BLOCK_N=block_n,
-        TILES_PER_PROG=tiles_per_program,
-        STAGES=2,
-        num_warps=num_warps,
-    )
+    use_sm75_wmma = False
+    if (
+        tune_sm75
+        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA") == "1"
+        and q.dtype == torch.float16
+        and q.shape[1:] == (4, 128)
+        and 1 <= decode_query_len <= 8
+        and current_platform.get_device_capability() == (7, 5)
+    ):
+        from .qsa_sm75_indexer import launch_qsa_indexer_decode
+
+        use_sm75_wmma = launch_qsa_indexer_decode(
+            q, k_cache, page_table, visible_blocks, logits, decode_query_len
+        )
+    if not use_sm75_wmma:
+        tiles_per_program = _decode_tiles_per_program(num_requests, columns)
+        block_n, num_warps = _decode_kernel_launch(
+            k_cache.dtype, q.shape[1], q.shape[2], decode_query_len, tune_sm75
+        )
+        grid = (
+            num_requests,
+            triton.cdiv(columns, block_n * tiles_per_program),
+        )
+        _qsa_mqa_paged_uniform_kernel[grid](
+            q,
+            k_cache,
+            page_table,
+            visible_blocks,
+            logits,
+            *q.stride()[:-1],
+            *k_cache.stride()[:2],
+            *page_table.stride()[:-1],
+            *logits.stride()[:-1],
+            PAGE_SIZE=k_cache.shape[1],
+            PAGE_TABLE_WIDTH=page_table.shape[1],
+            NUM_HEADS=q.shape[1],
+            HEAD_DIM=q.shape[2],
+            DECODE_QUERY_LEN=decode_query_len,
+            BLOCK_N=block_n,
+            TILES_PER_PROG=tiles_per_program,
+            STAGES=2,
+            num_warps=num_warps,
+        )
     _topk(
         logits,
         visible_blocks,

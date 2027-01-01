@@ -76,6 +76,13 @@ CONSOLE_ARGS=()
 #                            PP1 condition only; 1 requires that PP1 route and
 #                            fails fast on PP>1 because the runtime rejects
 #                            --enable-hc-sp when PP!=1; 0 disables).
+#   QWEN4_QSA_INDEXER_DECODE_WMMA=0|1 (default 0: opt-in SM75 WMMA QSA decode
+#                            indexer; on a tuning-eligible route 1 automatically
+#                            enables QWEN4_SM75_TUNING=1, while ineligible routes
+#                            keep the Triton fallback; forwards
+#                            VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 for Qwen4 MoE
+#                            SM75 runs unless an explicit env/--set overrides
+#                            it; QWEN4_SM75_TUNING=0 automatically disables it).
 #   QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled per-layer
 #                            calibrated FP8 KV scale file matching the Qwen4-
 #                            family checkpoint selected in MODEL_DIR; 0
@@ -92,7 +99,7 @@ CONSOLE_ARGS=()
 CANONICAL_LAUNCH_MODES=(safe normal fast aggressive)
 GRAPH_POLICY_VALUES=(eager default auto piecewise full_decode_only full_and_piecewise)
 TRISTATE_VALUES=(auto 0 1)
-RUNTIME_POLICY_FIELDS=(SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP QWEN4_SM75_DEFAULT_KV_SCALES LIVE_METRICS)
+RUNTIME_POLICY_FIELDS=(SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP QWEN4_QSA_INDEXER_DECODE_WMMA QWEN4_SM75_DEFAULT_KV_SCALES LIVE_METRICS)
 # Keys derived from explicit policy fields (never persisted, never read from
 # inherited env as user intent; only CLI/--set overrides win).
 MODE_DERIVED_KEYS=(
@@ -1338,6 +1345,7 @@ ROUTE_PROFILE_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  QWEN4_QSA_INDEXER_DECODE_WMMA
   QWEN4_SM75_DEFAULT_KV_SCALES
   QWEN4_QSA_PREFILL
   EXPERIMENTAL
@@ -1386,6 +1394,7 @@ PROFILE_RESET_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  QWEN4_QSA_INDEXER_DECODE_WMMA
   QWEN4_SM75_DEFAULT_KV_SCALES
   QWEN4_QSA_PREFILL
   EXPERIMENTAL
@@ -1456,6 +1465,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   QWEN4_HC_SP
   LIVE_METRICS
   QWEN4_SM75_TUNING
+  QWEN4_QSA_INDEXER_DECODE_WMMA
   QWEN4_SM75_DEFAULT_KV_SCALES
   FORCE_SM75_FEATURES
   OPTIMIZATION_LEVEL
@@ -1518,6 +1528,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   ENABLE_YARN
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
+  QWEN4_QSA_INDEXER_DECODE_WMMA
   QWEN4_SM75_DEFAULT_KV_SCALES
   VLLM_ENFORCE_STRICT_TOOL_CALLING
   VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
@@ -2308,7 +2319,7 @@ profile_reference_family() {
 
 profile_key_is_allowed() {
   case "$1" in
-    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|QWEN4_SM75_DEFAULT_KV_SCALES|QWEN4_QSA_PREFILL|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
+    MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|QWEN4_QSA_INDEXER_DECODE_WMMA|QWEN4_SM75_DEFAULT_KV_SCALES|QWEN4_QSA_PREFILL|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
 SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|VLLM_SM75_WINT8_LINEAR)
       return 0
@@ -3180,6 +3191,7 @@ save_manager_state() {
     printf 'QWEN4_HC_SP=%q\n' "${QWEN4_HC_SP:-auto}"
     printf 'LIVE_METRICS=%q\n' "${LIVE_METRICS:-1}"
     printf 'QWEN4_SM75_TUNING=%q\n' "${QWEN4_SM75_TUNING:-auto}"
+    printf 'QWEN4_QSA_INDEXER_DECODE_WMMA=%q\n' "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}"
     printf 'QWEN4_SM75_DEFAULT_KV_SCALES=%q\n' "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}"
     printf 'FORCE_SM75_FEATURES=%q\n' "${FORCE_SM75_FEATURES:-0}"
     printf 'PORT=%q\n' "${PORT:-8000}"
@@ -4751,6 +4763,7 @@ apply_non_sm75_compat_gate() {
     "${ROUTE_PROFILE_KEYS[@]}" "${NON_INTERACTIVE_CONFIG_KEYS[@]}"
     "${INSTANCE_PRESET_EXTRA_KEYS[@]}"
     VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_SM75_QSA_ATTN_CUDA
+    VLLM_SM75_QSA_INDEXER_DECODE_WMMA
     VLLM_SM75_QSA_GDN_WARPS VLLM_QWEN4_SM75_GDN_WARPS
     VLLM_SM75_SPEC_SYNC_MODE
   )
@@ -5738,6 +5751,11 @@ Notes:
         PP1 route only; TP2xPP2 and other PP>1 routes stay off; 1 requires a
         validated PP1 route and fails fast on PP>1 because the runtime rejects
         --enable-hc-sp when PP!=1; 0 disables).
+      QWEN4_QSA_INDEXER_DECODE_WMMA=0|1 (default 0: opt-in SM75 WMMA QSA
+        decode indexer; on a tuning-eligible route 1 automatically enables
+        QWEN4_SM75_TUNING=1, while ineligible routes keep the Triton fallback;
+        forwards VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 unless an explicit
+        env/--set overrides it; QWEN4_SM75_TUNING=0 automatically disables it).
       QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled
         calibrated FP8 KV scale file matching the selected Qwen4-family
         checkpoint; 0 disables the bundled default and serves uncalibrated
@@ -6258,6 +6276,7 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" QWEN4_HC_SP "${QWEN4_HC_SP:-auto}"
   write_profile_entry "$target_file.tmp" LIVE_METRICS "${LIVE_METRICS:-1}"
   write_profile_entry "$target_file.tmp" QWEN4_SM75_TUNING "${QWEN4_SM75_TUNING:-auto}"
+  write_profile_entry "$target_file.tmp" QWEN4_QSA_INDEXER_DECODE_WMMA "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}"
   write_profile_entry "$target_file.tmp" QWEN4_SM75_DEFAULT_KV_SCALES "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}"
   if config_key_has_override MODEL_FAMILY && [[ -n "${MODEL_FAMILY:-}" ]]; then
     write_profile_entry "$target_file.tmp" MODEL_FAMILY "$MODEL_FAMILY"
@@ -7145,7 +7164,8 @@ runtime_parameter_menu() {
       choices=("Qwen4 routed experts: $(current_qwen4_moe_label)"
         "Looped Qwen4: ${QWEN4_LOOP:-0}"
         "Qwen4 SM75 tuned kernels: $(ui_policy_qwen4_tuning_label)"
-        "Qwen4 HC-SP: $(ui_policy_qwen4_hcsp_label)" "${choices[@]}")
+        "Qwen4 HC-SP: $(ui_policy_qwen4_hcsp_label)"
+        "Qwen4 WMMA decode indexer: $(ui_policy_qwen4_wmma_label)" "${choices[@]}")
     fi
     selected=$(menu_select "Runtime parameter" "Return" "${choices[@]}") || return 0
     case "$selected" in
@@ -7266,7 +7286,8 @@ runtime_parameter_menu() {
       "Live metrics"*)
         select_runtime_policy_menu || true
         ;;
-      "Qwen4 SM75 tuned kernels:"*|"Qwen4 HC-SP:"*)
+      "Qwen4 SM75 tuned kernels:"*|"Qwen4 HC-SP:"*|\
+      "Qwen4 WMMA decode indexer:"*)
         select_qwen4_runtime_menu || true
         ;;
       "Qwen4 calibrated FP8 KV scales:"*)
@@ -7300,8 +7321,10 @@ ui_policy_safety_value() { case "${SAFETY_DIAGNOSTICS:-0}" in 1) printf '1\n' ;;
 ui_policy_live_value() { case "${LIVE_METRICS:-1}" in 1) printf '1\n' ;; *) printf '0\n' ;; esac; }
 ui_policy_qwen4_tuning_value() { case "${QWEN4_SM75_TUNING:-auto}" in 1) printf '1\n' ;; 0) printf '0\n' ;; *) printf 'auto\n' ;; esac; }
 ui_policy_qwen4_hcsp_value() { case "${QWEN4_HC_SP:-auto}" in 1) printf '1\n' ;; 0) printf '0\n' ;; *) printf 'auto\n' ;; esac; }
+ui_policy_qwen4_wmma_value() { case "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" in 1) printf '1\n' ;; *) printf '0\n' ;; esac; }
 ui_policy_qwen4_tuning_label() { ui_policy_tri_label "${QWEN4_SM75_TUNING:-auto}"; }
 ui_policy_qwen4_hcsp_label() { ui_policy_tri_label "${QWEN4_HC_SP:-auto}"; }
+ui_policy_qwen4_wmma_label() { ui_policy_bool_label "$(ui_policy_qwen4_wmma_value)"; }
 ui_policy_qwen4_kvscale_value() { case "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}" in 0) printf '0\n' ;; *) printf '1\n' ;; esac; }
 ui_policy_qwen4_kvscale_label() { ui_policy_bool_label "$(ui_policy_qwen4_kvscale_value)"; }
 
@@ -7350,16 +7373,25 @@ select_qwen4_runtime_menu() {
     choice=$(menu_select "Qwen4 runtime options" "Return" \
       "Qwen4 SM75 tuned kernels: $(ui_policy_qwen4_tuning_label)" \
       "Qwen4 HC-SP: $(ui_policy_qwen4_hcsp_label)" \
+      "Qwen4 WMMA decode indexer: $(ui_policy_qwen4_wmma_label)" \
       "Qwen4 calibrated FP8 KV scales: $(ui_policy_qwen4_kvscale_label)" \
       "Return") || return 0
     case "$choice" in
       "Qwen4 SM75 tuned kernels:"*)
         local answer
-        answer=$(prompt_segmented "Qwen4 SM75 tuned kernels (Qwen4+SM75 only)" "$(ui_policy_qwen4_tuning_value)" auto 0 1) || continue
+        answer=$(prompt_segmented "Qwen4 SM75 tuned kernels (Qwen4+SM75 only; 0 also disables the WMMA decode indexer)" "$(ui_policy_qwen4_tuning_value)" auto 0 1) || continue
         case "$answer" in
           1) QWEN4_SM75_TUNING=1 ;;
-          0) QWEN4_SM75_TUNING=0 ;;
-          *) QWEN4_SM75_TUNING=auto ;;
+          0)
+            QWEN4_SM75_TUNING=0
+            if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+              QWEN4_QSA_INDEXER_DECODE_WMMA=0
+              echo "QWEN4_SM75_TUNING=0 disables QWEN4_QSA_INDEXER_DECODE_WMMA." >&2
+            fi
+            ;;
+          *)
+            QWEN4_SM75_TUNING=auto
+            ;;
         esac
         save_manager_state
         ;;
@@ -7377,6 +7409,21 @@ select_qwen4_runtime_menu() {
           0) QWEN4_HC_SP=0 ;;
           *) QWEN4_HC_SP=auto ;;
         esac
+        save_manager_state
+        ;;
+      "Qwen4 WMMA decode indexer:"*)
+        local answer previous_tuning=${QWEN4_SM75_TUNING:-auto}
+        answer=$(prompt_segmented "Qwen4 WMMA QSA decode indexer (opt-in; enabling also enables Qwen4 SM75 tuning)" "$(ui_policy_qwen4_wmma_value)" 0 1) || continue
+        QWEN4_QSA_INDEXER_DECODE_WMMA=$answer
+        if [[ "$answer" == 1 && "$previous_tuning" != 1 ]]; then
+          qwen4_sm75_route_eligibility || true
+          if [[ "${QWEN4_SM75_TUNING_ELIGIBLE:-0}" == 1 ]]; then
+            QWEN4_SM75_TUNING=1
+            echo "Qwen4 WMMA decode indexer requires Qwen4 SM75 tuning; enabled QWEN4_SM75_TUNING=1." >&2
+          else
+            echo "Qwen4 route is not SM75-tuning eligible; WMMA decode indexer will use the Triton fallback." >&2
+          fi
+        fi
         save_manager_state
         ;;
       "Qwen4 calibrated FP8 KV scales:"*)
@@ -8276,6 +8323,41 @@ runtime_policy_safe_is_explicit() {
   return 1
 }
 
+# Keep the Qwen4 WMMA decode indexer coupled to the Qwen4 SM75 tuning preset:
+# - Enabling WMMA automatically sets QWEN4_SM75_TUNING=1. An explicit CLI/env
+#   WMMA=1 also overrides a tuning=0 value coming only from a profile/state.
+# - Disabling tuning (QWEN4_SM75_TUNING=0) always disables WMMA. If both are
+#   explicitly set to those conflicting values, tuning stays off and WMMA is
+#   cleared with a warning.
+# Only Qwen4 MoE routes use this dependency; non-Qwen4 invalid WMMA=1 values
+# must still fail with the model-family error in build_args.
+apply_qwen4_wmma_dependency() {
+  [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] || return 0
+  local tuning=${QWEN4_SM75_TUNING:-auto}
+  local wmma=${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}
+  local tuning_src=${CONFIG_OVERRIDE_SOURCE[QWEN4_SM75_TUNING]:-}
+  local wmma_src=${CONFIG_OVERRIDE_SOURCE[QWEN4_QSA_INDEXER_DECODE_WMMA]:-}
+  [[ "$wmma" == 1 ]] || return 0
+  if [[ "$tuning" == 0 ]]; then
+    if [[ ( "$wmma_src" == cli || "$wmma_src" == env ) &&
+          "$tuning_src" != cli && "$tuning_src" != env ]]; then
+      QWEN4_SM75_TUNING=1
+    else
+      QWEN4_QSA_INDEXER_DECODE_WMMA=0
+      echo "WARNING: QWEN4_SM75_TUNING=0 disables QWEN4_QSA_INDEXER_DECODE_WMMA." >&2
+    fi
+  elif [[ "$tuning" == auto ]]; then
+    qwen4_sm75_route_eligibility || true
+    if [[ "${QWEN4_SM75_TUNING_ELIGIBLE:-0}" == 1 ]]; then
+      QWEN4_SM75_TUNING=1
+    else
+      QWEN4_QSA_INDEXER_DECODE_WMMA=0
+      echo "WARNING: route is not Qwen4 SM75-tuning eligible; disabling QWEN4_QSA_INDEXER_DECODE_WMMA and keeping Triton fallback." >&2
+    fi
+  fi
+  return 0
+}
+
 apply_runtime_policy_safe() {
   # Non-bypassable SAFETY_DIAGNOSTICS=1 enforcement. Explicit hard conflicts
   # (precision, KV, graph compilation, spec route, tuned kernels) fail fast;
@@ -8382,13 +8464,21 @@ apply_runtime_policy_safe() {
     fi
   fi
   mode_set_forced QWEN4_HC_SP 0 "safety diagnostics (no tuned kernels)"
+  if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" != 0 ]]; then
+    conflicts+=("QWEN4_QSA_INDEXER_DECODE_WMMA=${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}->off")
+    if [[ "$strict" == 1 && "$legacy_preset" != 1 && "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+      hard+=("QWEN4_QSA_INDEXER_DECODE_WMMA=1 conflicts with SAFETY_DIAGNOSTICS=1 (no tuned/custom kernels)")
+    fi
+  fi
+  mode_set_forced QWEN4_QSA_INDEXER_DECODE_WMMA 0 "safety diagnostics (no tuned/custom kernels)"
   QWEN4_SM75_TUNING_RESOLVED=0
   # Runtime env flags are forwarded verbatim by tools/docker_runtime.sh. Force
   # the Qwen4 SM75 tuning switches off even when a parent shell still exports
   # them, so the safety oracle cannot inherit a tuned kernel path.
   local sm75_env
   for sm75_env in VLLM_QWEN4_SM75_TUNING VLLM_SM75_QSA_ATTN_CUDA \
-      VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_QWEN4_SM75_FUSED_FRAGMENTS \
+      VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_SM75_QSA_INDEXER_DECODE_WMMA \
+      VLLM_QWEN4_SM75_FUSED_FRAGMENTS \
       VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY; do
     if [[ -n "${!sm75_env:-}" && "${!sm75_env}" != 0 ]]; then
       conflicts+=("${sm75_env}=${!sm75_env}->0")
@@ -8534,14 +8624,17 @@ apply_runtime_policy() {
   GRAPH_POLICY=${GRAPH_POLICY:-auto}
   QWEN4_SM75_TUNING=${QWEN4_SM75_TUNING:-auto}
   QWEN4_HC_SP=${QWEN4_HC_SP:-auto}
+  QWEN4_QSA_INDEXER_DECODE_WMMA=${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}
   QWEN4_SM75_DEFAULT_KV_SCALES=${QWEN4_SM75_DEFAULT_KV_SCALES:-1}
   LIVE_METRICS=${LIVE_METRICS:-1}
   if [[ "${EFFECTIVE_ARCH_MODE:-sm75_native}" == "mainline_compat" ]]; then
     QWEN4_SM75_TUNING=0
     QWEN4_HC_SP=0
+    QWEN4_QSA_INDEXER_DECODE_WMMA=0
     QWEN4_SM75_DEFAULT_KV_SCALES=0
   fi
-  export SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP QWEN4_SM75_DEFAULT_KV_SCALES LIVE_METRICS
+  export SAFETY_DIAGNOSTICS GRAPH_POLICY QWEN4_SM75_TUNING QWEN4_HC_SP \
+    QWEN4_QSA_INDEXER_DECODE_WMMA QWEN4_SM75_DEFAULT_KV_SCALES LIVE_METRICS
 
   validate_runtime_policy_fields || return 1
 
@@ -8555,6 +8648,11 @@ apply_runtime_policy() {
     legacy_disable_log_stats=${DISABLE_LOG_STATS:-}
   fi
   mode_clear_derived_values
+  # Re-apply the WMMA/tuning dependency after derived-value cleanup: tuning is
+  # also a mode-derived key, so a prerequisite promoted from WMMA defaults must
+  # not be dropped by mode_clear_derived_values.
+  apply_qwen4_wmma_dependency
+  export QWEN4_SM75_TUNING QWEN4_QSA_INDEXER_DECODE_WMMA
 
   # LIVE_METRICS canonical; legacy DISABLE_LOG_STATS is read-only compatibility.
   # A stale DISABLE_LOG_STATS value (e.g. exported env after an explicit
@@ -9012,6 +9110,13 @@ validate_runtime_policy_fields() {
       errors=1
       ;;
   esac
+  case "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" in
+    0|1) ;;
+    *)
+      echo "ERROR: QWEN4_QSA_INDEXER_DECODE_WMMA must be 0 or 1 (got ${QWEN4_QSA_INDEXER_DECODE_WMMA:-})." >&2
+      errors=1
+      ;;
+  esac
   case "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}" in
     0|1) ;;
     *)
@@ -9138,6 +9243,10 @@ _validate_mode_kv_policy_probe() {
     fi
     if [[ "${QWEN4_HC_SP:-auto}" == 1 ]]; then
       echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids QWEN4_HC_SP=1." >&2
+      errors=1
+    fi
+    if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+      echo "ERROR: SAFETY_DIAGNOSTICS=1 forbids QWEN4_QSA_INDEXER_DECODE_WMMA=1 custom kernels." >&2
       errors=1
     fi
     if is_dspine2_route; then
@@ -9319,13 +9428,25 @@ resolve_qwen4_sm75_tuning() {
   case "${QWEN4_SM75_TUNING:-auto}" in
     1)
       if [[ "${QWEN4_SM75_TUNING_ELIGIBLE}" != 1 ]]; then
+        if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+          QWEN4_QSA_INDEXER_DECODE_WMMA=0
+          QWEN4_SM75_TUNING=auto
+          echo "WARNING: route is not Qwen4 SM75-tuning eligible; disabling QWEN4_QSA_INDEXER_DECODE_WMMA and keeping Triton fallback." >&2
+          return 0
+        fi
         echo "ERROR: QWEN4_SM75_TUNING=1 requires Qwen4 DFlash on SM75 with a supported route/topology/quantization/KV (TP2/PP1, TP4/PP1, TP2xPP2; FP8/NVFP4/FP16 KV where the route supports it)." >&2
         return 1
       fi
       QWEN4_SM75_TUNING_RESOLVED=1
       ;;
     0) QWEN4_SM75_TUNING_RESOLVED=0 ;;
-    auto) QWEN4_SM75_TUNING_RESOLVED=${QWEN4_SM75_TUNING_ELIGIBLE} ;;
+    auto)
+      QWEN4_SM75_TUNING_RESOLVED=${QWEN4_SM75_TUNING_ELIGIBLE}
+      if [[ "${QWEN4_SM75_TUNING_RESOLVED}" != 1 && "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+        QWEN4_QSA_INDEXER_DECODE_WMMA=0
+        echo "WARNING: route is not Qwen4 SM75-tuning eligible; disabling QWEN4_QSA_INDEXER_DECODE_WMMA and keeping Triton fallback." >&2
+      fi
+      ;;
     *)
       echo "ERROR: QWEN4_SM75_TUNING must be auto, 0, or 1 (got ${QWEN4_SM75_TUNING:-})." >&2
       return 1
@@ -9413,6 +9534,16 @@ build_args() {
     fi
   fi
   resolve_qwen4_sm75_tuning || return 1
+  if [[ "$MODEL_FAMILY" != qwen4_moe && "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+    echo "ERROR: QWEN4_QSA_INDEXER_DECODE_WMMA=1 is only supported for Qwen4 (qwen4_moe) models." >&2
+    return 1
+  fi
+  if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 &&
+        "${QWEN4_SM75_TUNING_RESOLVED:-0}" != 1 ]]; then
+    # Defensive guard for direct build_args callers/tests that bypass
+    # apply_runtime_policy: WMMA only takes effect when tuning resolves on.
+    QWEN4_QSA_INDEXER_DECODE_WMMA=0
+  fi
   if [[ "$MODEL_FAMILY" != qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
     echo "ERROR: QWEN4_HC_SP=1 is only supported for Qwen4 (qwen4_moe) models." >&2
     return 1
@@ -11584,6 +11715,7 @@ Launch summary:
   Graph policy:         ${GRAPH_POLICY:-auto} (source: ${GRAPH_POLICY_SOURCE:-default}) -> $(resolved_graph_mode 2>/dev/null || printf 'invalid')
   Qwen4 SM75 tuning:    ${QWEN4_SM75_TUNING:-auto} (resolved: ${QWEN4_SM75_TUNING_RESOLVED:-0})
   Qwen4 HC-SP:          ${QWEN4_HC_SP:-auto}
+  Qwen4 WMMA decode indexer: ${QWEN4_QSA_INDEXER_DECODE_WMMA:-0} (requires Qwen4 SM75 tuning)
   Qwen4 calibrated FP8 KV scales: ${QWEN4_SM75_DEFAULT_KV_SCALES:-1}
   Live metrics:         ${LIVE_METRICS:-1} (DISABLE_LOG_STATS=${DISABLE_LOG_STATS:-0})
   Legacy mode preset:   ${LEGACY_MODE_VALUE:-none}${LEGACY_MODE_SOURCE:+ (source: $LEGACY_MODE_SOURCE)}
