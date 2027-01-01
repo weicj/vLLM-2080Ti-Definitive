@@ -159,12 +159,17 @@ JSON
   assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse INT4 default image"
   apply_family_reasoning_defaults
   assert_eq muse_glimmer "$REASONING_PARSER" "Muse default reasoning parser"
+  TOOL_CALL_PARSER=qwen3_xml
+  apply_family_tool_parser_default
+  assert_eq muse_glimmer "$TOOL_CALL_PARSER" "Muse default tool call parser"
 
   MODEL_FAMILY=qwen35
   MODEL_DIR=/models/qwen
   SERVED_NAME=qwen
   apply_family_reasoning_defaults
   assert_eq qwen3 "$REASONING_PARSER" "reasoning parser after switching to Qwen"
+  apply_family_tool_parser_default
+  assert_eq qwen3_xml "$TOOL_CALL_PARSER" "tool call parser after switching to Qwen"
 
   MODEL_FAMILY=nemochonk
   REASONING_PARSER=off

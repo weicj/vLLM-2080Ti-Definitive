@@ -3464,6 +3464,25 @@ default_qwen_reasoning_parser_applies() {
   return 1
 }
 
+family_tool_call_parser() {
+  case "${MODEL_FAMILY:-}" in
+    qwen4_moe) echo qwen4 ;;
+    muse_glimmer) echo muse_glimmer ;;
+    *) echo qwen3_xml ;;
+  esac
+}
+
+apply_family_tool_parser_default() {
+  if config_key_has_explicit_value TOOL_CALL_PARSER; then
+    return 0
+  fi
+  case "${MODEL_FAMILY:-}:${TOOL_CALL_PARSER:-}" in
+    # The default of a family selected before does not fit this one.
+    qwen4_moe:*|*:qwen3_xml|*:qwen4|*:muse_glimmer) TOOL_CALL_PARSER="" ;;
+  esac
+  TOOL_CALL_PARSER=${TOOL_CALL_PARSER:-$(family_tool_call_parser)}
+}
+
 apply_family_reasoning_defaults() {
   # Qwen3/Qwen3.5 tokenizer configs do not always advertise the parser.
   # Keep request thinking defaults template-driven, but make response parsing
@@ -6507,7 +6526,7 @@ edit_tool_calling_menu() {
     "auto tool choice")
       ENABLE_AUTO_TOOL_CHOICE=1
       if [[ -z "${TOOL_CALL_PARSER:-}" ]]; then
-        TOOL_CALL_PARSER=$(prompt_default "Tool call parser" "qwen3_xml") || return 0
+        TOOL_CALL_PARSER=$(prompt_default "Tool call parser" "$(family_tool_call_parser)") || return 0
       fi
       VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-1}
       save_manager_state
@@ -11623,14 +11642,7 @@ prepare_runtime_defaults() {
   ENABLE_AUTO_TOOL_CHOICE=$(normalize_bool "${ENABLE_AUTO_TOOL_CHOICE:-0}")
   apply_family_reasoning_defaults
   if [[ "$ENABLE_AUTO_TOOL_CHOICE" == "1" ]]; then
-    if ! config_key_has_explicit_value TOOL_CALL_PARSER; then
-      if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
-        TOOL_CALL_PARSER=qwen4
-      else
-        [[ "${TOOL_CALL_PARSER:-}" != qwen4 ]] || TOOL_CALL_PARSER=""
-        TOOL_CALL_PARSER=${TOOL_CALL_PARSER:-qwen3_xml}
-      fi
-    fi
+    apply_family_tool_parser_default
     if ! config_key_has_explicit_value VLLM_ENFORCE_STRICT_TOOL_CALLING; then
       VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-1}
     fi
