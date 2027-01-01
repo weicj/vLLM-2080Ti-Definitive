@@ -950,6 +950,60 @@ class ConsoleDataTests(unittest.TestCase):
             override_values = data.read_env_profile(override_saved)
             self.assertEqual(override_values.get("QUANTIZATION"), "humming")
 
+    def test_reload_replaces_stale_profile_metadata_with_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = root / "Qwen4-35B-A3B-NVFP4-RadixArk"
+            write_model(model, model_type="qwen4_moe", quant="modelopt_mixed")
+            pdir = root / "profiles"
+            profile = pdir / "2x2080Ti" / "qwen" / "legacy.env"
+            profile.parent.mkdir(parents=True)
+            profile.write_text(
+                "MODEL_FAMILY=qwen35\n"
+                "MODEL_VARIANT=fp8\n"
+                "QUANTIZATION=fp8\n"
+                "KV_CACHE_DTYPE=fp8\n"
+                "MAX_MODEL_LEN=131072\n"
+                "GPU_UTIL=0.92\n"
+                "MAX_NUM_SEQS=1\n"
+                "MESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\n"
+                "SPECULATIVE_TOKENS=0\n",
+                encoding="utf-8",
+            )
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model}\n"
+                "PROFILE=2x2080Ti/qwen/legacy.env\n"
+                "MODEL_FAMILY=qwen35\n"
+                "MODEL_VARIANT=fp8\n"
+                "QUANTIZATION=fp8\n"
+                "QWEN4_LOOP=1\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.effective_family(), "qwen4_moe")
+            self.assertEqual(config.get("MODEL_FAMILY"), "qwen4_moe")
+            self.assertEqual(config.get("MODEL_VARIANT"), "nvfp4")
+            self.assertEqual(config.get("QUANTIZATION"), "modelopt_mixed")
+            self.assertEqual(config.get("QWEN4_LOOP"), "1")
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, config.explicit)
+            saved = config.save_as_profile("checkpoint")
+            values = data.read_env_profile(saved)
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, values)
+
     def test_quantization_detection_matrix_and_explicit_humming(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cases = {

@@ -5392,13 +5392,20 @@ class LauncherConfig:
                 if Path(resolved_file).is_file():
                     self.profile_file = resolved_file
                     self.base = read_env_profile(Path(resolved_file))
+        detected_metadata = self._checkpoint_metadata()
+        if detected_metadata:
+            for key in DERIVED_METADATA_KEYS:
+                detected = detected_metadata.get(key, "")
+                current = str(self.values.get(key, ""))
+                base_value = str(self.base.get(key, ""))
+                if not current or current == base_value:
+                    self.values[key] = detected
         family = self.effective_family()
         if not family:
             family = str(self.base.get("MODEL_FAMILY", "")).strip().lower()
         if family:
             self._drop_unsupported_model_keys(family)
         self._normalize_qwen4_wmma_dependency(family=family)
-        detected_metadata = self._checkpoint_metadata()
         self.explicit = set()
         for key, value in self.values.items():
             if key in PROFILE_KEYS:
@@ -5460,6 +5467,8 @@ class LauncherConfig:
     def _checkpoint_metadata(self) -> dict[str, str]:
         model_dir = self.values.get("MODEL_DIR", "")
         if not model_dir or not Path(model_dir).is_dir():
+            return {}
+        if not model_metadata.has_checkpoint_metadata(model_dir):
             return {}
         family = detect_model_family(model_dir)
         quant = detect_quantization(model_dir, family)
