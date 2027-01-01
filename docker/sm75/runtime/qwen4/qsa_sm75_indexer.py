@@ -14,6 +14,7 @@ _CARVEOUT_DONE: set[int] = set()
 _SM_COUNT_CACHE: dict[int, int] = {}
 _INT32_MAX = (1 << 31) - 1
 _MAX_COLUMNS = _INT32_MAX - 32
+_LOGGED_DECODE_ROUTE = False
 
 
 @lru_cache(maxsize=1)
@@ -185,20 +186,23 @@ def launch_qsa_indexer_decode(
         int(grid_y),
     )
 
-    if torch.cuda.is_current_stream_capturing():
-        logger.info_once(
-            "Using SM75 WMMA paged QSA indexer decode "
-            "(CUDA graph capture, rows=%d, dql=%d, grid_y=%d)",
-            q.shape[0],
-            decode_query_len,
-            grid_y,
-        )
-    else:
-        logger.info_once(
-            "Using SM75 WMMA paged QSA indexer decode "
-            "(eager, rows=%d, dql=%d, grid_y=%d)",
-            q.shape[0],
-            decode_query_len,
-            grid_y,
-        )
+    global _LOGGED_DECODE_ROUTE
+    if not _LOGGED_DECODE_ROUTE:
+        _LOGGED_DECODE_ROUTE = True
+        if torch.cuda.is_current_stream_capturing():
+            logger.info_once(
+                "Using SM75 WMMA paged QSA indexer decode "
+                "(CUDA graph capture, rows=%d, dql=%d, grid_y=%d)",
+                q.shape[0],
+                decode_query_len,
+                grid_y,
+            )
+        else:
+            logger.info_once(
+                "Using SM75 WMMA paged QSA indexer decode "
+                "(eager, rows=%d, dql=%d, grid_y=%d)",
+                q.shape[0],
+                decode_query_len,
+                grid_y,
+            )
     return True
