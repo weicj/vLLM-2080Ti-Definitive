@@ -388,10 +388,7 @@ def _current_stream_id(device: torch.device) -> int:
     return int(stream.cuda_stream)
 
 
-def workspace_key(
-    x: torch.Tensor, k: int, *, stream: int | None = None
-) -> tuple[int, int, int]:
-    """Return the (device index, current stream, width) scratch key."""
+def _workspace_device_index(x: torch.Tensor) -> int:
     device = x.device
     if getattr(device, "type", None) != "cuda":
         raise ValueError(f"scratch input must be a CUDA tensor, got {device}")
@@ -399,8 +396,13 @@ def workspace_key(
         raise ValueError(
             f"scratch input must have an explicit CUDA ordinal, got {device}"
         )
-    stream_id = _current_stream_id(device) if stream is None else int(stream)
-    return (int(device.index), stream_id, int(k))
+    return int(device.index)
+
+
+def workspace_key(x: torch.Tensor, k: int) -> tuple[int, int, int]:
+    """Return the (device index, current stream, width) scratch key."""
+    device_index = _workspace_device_index(x)
+    return (device_index, _current_stream_id(x.device), int(k))
 
 
 def _private_workspace(x: torch.Tensor, rows: int, k: int):
@@ -434,7 +436,7 @@ def get_workspace(
     k: int,
     *,
     input_width: int | None = None,
-    stream: int | None = None,
+    return_stream: bool = False,
 ):
     """Return reusable scratch tensors.
 
@@ -448,13 +450,19 @@ def get_workspace(
 
     ``k`` is always the quantized output (scratch) width; fused inputs that
     feed a wider tensor (e.g. ``silu_quant`` reading a ``2 * k`` gate/up
-    stack) pass ``input_width``.
+    stack) pass ``input_width``.  Callers that also launch on the current
+    stream can pass ``return_stream=True`` to get ``(codes, sums, scales,
+    stream_id)`` from a single ``current_stream`` query instead of passing an
+    arbitrary stream id.
     """
     _check_scratch_input(x, rows, k, input_width=input_width)
-    key = workspace_key(x, k, stream=stream)
+    device_index = _workspace_device_index(x)
+    stream_id = _current_stream_id(x.device)
     capturing = bool(torch.cuda.is_current_stream_capturing())
     if rows == 0 or capturing:
-        return _private_workspace(x, rows, k)
+        private = _private_workspace(x, rows, k)
+        return (*private, stream_id) if return_stream else private
+    key = (device_index, stream_id, int(k))
     ws = _WORKSPACES.get(key)
     if ws is None or ws.cap < rows:
         cap = max(rows, _DEFAULT_WORKSPACE_ROWS)
@@ -467,7 +475,8 @@ def get_workspace(
     codes = ws.codes[: mpad * k]
     sums = ws.sums[: groups * sum_stride]
     scales = ws.scales[:rows]
-    return codes, sums, scales
+    result = (codes, sums, scales)
+    return (*result, stream_id) if return_stream else result
 
 
 # ---------------------------------------------------------------------------

@@ -436,7 +436,7 @@ def test_w4a8_zero_rows_returns_empty_workspace():
     assert w4a8._WORKSPACES == {}
 
 
-def test_w4a8_explicit_stream_skips_current_stream_query():
+def test_w4a8_return_stream_uses_single_current_stream_query():
     w4a8 = _load_w4a8()
     torch_mod = w4a8._test_torch
     w4a8.clear_workspaces()
@@ -445,14 +445,17 @@ def test_w4a8_explicit_stream_skips_current_stream_query():
         calls.append(device) or types.SimpleNamespace(cuda_stream=111)
     )
     x = FakeTensor((4, 512))
-    a = w4a8.get_workspace(x, 4, 512)
+    codes, sums, scales, stream = w4a8.get_workspace(
+        x, 4, 512, return_stream=True
+    )
+    assert stream == 111
     assert len(calls) == 1
-    a2 = w4a8.get_workspace(x, 4, 512, stream=111)
-    assert len(calls) == 1
-    assert [t.data_ptr() for t in a] == [t.data_ptr() for t in a2]
-    b = w4a8.get_workspace(x, 4, 512, stream=222)
-    assert len(calls) == 1
-    assert [t.data_ptr() for t in a] != [t.data_ptr() for t in b]
+    default = w4a8.get_workspace(x, 4, 512)
+    assert [t.data_ptr() for t in default] == [
+        codes.data_ptr(),
+        sums.data_ptr(),
+        scales.data_ptr(),
+    ]
 
 
 def test_muse_fast_silu_quant_queries_stream_once():
@@ -654,7 +657,7 @@ def test_wint8_ops_explicit_buffer_validation():
     )
 
 
-def test_wint8_ops_explicit_stream_skips_current_stream_query():
+def test_wint8_ops_quantize_queries_stream_once():
     ops = _load_wint8_ops()
     torch_mod = ops._test_torch
     ops.clear_workspace()
@@ -665,12 +668,14 @@ def test_wint8_ops_explicit_stream_skips_current_stream_query():
     dev = FakeDevice()
     a = ops._workspace_for(dev, 4, 512, 2)
     assert len(calls) == 1
-    a2 = ops._workspace_for(dev, 4, 512, 2, stream=111)
-    assert len(calls) == 1
+    a2 = ops._workspace_for(dev, 4, 512, 2)
+    assert len(calls) == 2
     assert [t.data_ptr() for t in a] == [t.data_ptr() for t in a2]
-    b = ops._workspace_for(dev, 4, 512, 2, stream=222)
-    assert len(calls) == 1
-    assert [t.data_ptr() for t in a] != [t.data_ptr() for t in b]
+    codes, sums, scales, stream = ops._workspace_for(
+        dev, 4, 512, 2, return_stream=True
+    )
+    assert stream == 111
+    assert len(calls) == 3
     ops.clear_workspace()
     calls.clear()
     ops.padded_k = lambda width: int(width)

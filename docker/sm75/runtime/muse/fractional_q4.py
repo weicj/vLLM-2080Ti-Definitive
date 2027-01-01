@@ -567,7 +567,6 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         if width != layer._w4a8_k:
             raise ValueError(f"Muse W4A8 width mismatch: {width} != {layer._w4a8_k}")
         global _LAST_QUANT, _QUANT_GEN
-        stream, capturing = _cache_environment(x)
         cacheable = inputs.data_ptr() == x.data_ptr()
         reused_ws = (
             _reuse_quant_workspace(x, inputs, rows, width, layer=layer)
@@ -577,11 +576,13 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         if reused_ws is not None:
             codes, sums, scales = reused_ws
             reused = True
+            stream, capturing = _cache_environment(x)
         else:
-            codes, sums, scales = _muse_w4a8.get_workspace(
-                inputs, rows, width, stream=stream
+            codes, sums, scales, stream = _muse_w4a8.get_workspace(
+                inputs, rows, width, return_stream=True
             )
             reused = False
+            capturing = bool(torch.cuda.is_current_stream_capturing())
         out = torch.empty((rows, n), dtype=torch.float16, device=inputs.device)
         reduce_row = bool(
             self._row_parallel

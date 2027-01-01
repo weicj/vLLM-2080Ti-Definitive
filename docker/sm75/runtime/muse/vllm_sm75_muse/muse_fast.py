@@ -59,9 +59,8 @@ def norm_quant(mod, x):
     rows = int(x.shape[0])
     if rows == 0:
         return None
-    stream = torch.cuda.current_stream(x.device).cuda_stream
-    codes, sums, scales = w4a8.get_workspace(
-        x, rows, 6656, stream=stream
+    codes, sums, scales, stream = w4a8.get_workspace(
+        x, rows, 6656, return_stream=True
     )
     w4a8.norm_quantize(
         x,
@@ -92,9 +91,8 @@ def silu_quant(gate_up):
 
     # Fused SwiGLU consumes the [rows, 2*k] gate/up stack but writes the
     # post-SwiGLU [rows, k] activations into a half-width scratch.
-    stream = torch.cuda.current_stream(gate_up.device).cuda_stream
-    codes, sums, scales = w4a8.get_workspace(
-        gate_up, rows, 9984, input_width=gate_up.shape[1], stream=stream
+    codes, sums, scales, stream = w4a8.get_workspace(
+        gate_up, rows, 9984, input_width=gate_up.shape[1], return_stream=True
     )
     w4a8.silu_quantize(
         gate_up,
@@ -139,9 +137,8 @@ def post_attn_norm_quant_fused(post_mod, x, hidden, preff_mod, o_proj_layer):
     rows = int(x.shape[0])
     if rows == 0:
         return None
-    stream = torch.cuda.current_stream(x.device).cuda_stream
-    codes, sums, scales = w4a8.get_workspace(
-        x, rows, 6656, stream=stream
+    codes, sums, scales, stream = w4a8.get_workspace(
+        x, rows, 6656, return_stream=True
     )
     residual = torch.empty_like(x)
     w4a8.fused_post_attn_norm_quant(
@@ -266,7 +263,6 @@ def _fused_decoder_mlp_chunked(
     o_proj_layer._w4a8_pending = None
     from . import w4a8
 
-    stream = torch.cuda.current_stream(x.device).cuda_stream
     residual = torch.empty_like(x)
     y = torch.empty_like(x)
     nchunks = rows // chunk_rows
@@ -275,15 +271,17 @@ def _fused_decoder_mlp_chunked(
     eps_preff = float(preff_mod.variance_epsilon)
     eps_postff = float(postff_mod.variance_epsilon)
     downs = []
+    # All chunks have the same shape and share one stream-scoped workspace;
+    # allocate/slice it once and reuse the same buffers sequentially.
+    codes, sums, scales, stream = w4a8.get_workspace(
+        x[:chunk_rows], chunk_rows, 6656, return_stream=True
+    )
     for c in range(nchunks):
         start = c * chunk_rows
         end = start + chunk_rows
         xc = x[start:end]
         hidden_c = hidden[start:end]
         residual_c = residual[start:end]
-        codes, sums, scales = w4a8.get_workspace(
-            xc, chunk_rows, 6656, stream=stream
-        )
         w4a8.fused_post_attn_norm_quant(
             xc,
             o_recv + start * 6656 * 2,
