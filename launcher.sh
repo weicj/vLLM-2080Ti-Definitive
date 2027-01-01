@@ -10663,6 +10663,18 @@ host_mem_available_gib() {
   awk '/^MemAvailable:/ { printf "%d\n", int($2 / 1048576); exit }' "$meminfo"
 }
 
+host_memory_status_line() {
+  # Objective startup status only; no warning/threshold wording so log
+  # viewers never highlight it as a warning.
+  local available
+  available=$(host_mem_available_gib || true)
+  if [[ -n "$available" ]]; then
+    printf 'Host memory: MemAvailable %s GiB\n' "$available"
+  else
+    printf 'Host memory: MemAvailable unavailable\n'
+  fi
+}
+
 host_memory_gate() {
   # Host memory is advisory: never block a launch on it. Warn below 16 GiB by
   # default; the legacy VLLM_MIN_MEM_AVAILABLE_GIB override changes only the
@@ -10797,9 +10809,7 @@ launch_server() {
   echo "  TQ diagnostics: $(current_tq_diagnostics_label)"
   echo "  Strict tool calling: VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-0}"
   echo "  Activation steering: $(current_activation_steering_label)"
-  local host_mem_warn_gib=${VLLM_MIN_MEM_AVAILABLE_GIB:-16}
-  [[ "$host_mem_warn_gib" =~ ^[0-9]+$ ]] || host_mem_warn_gib=16
-  echo "  Host memory warning: MemAvailable $(host_mem_available_gib || true) GiB, warns below ${host_mem_warn_gib} GiB (0 disables; never blocks)"
+  echo "  $(host_memory_status_line)"
   echo "  Served name: $SERVED_NAME"
   echo "  Model: $MODEL_DIR"
   echo "  Bind: $host_arg:$PORT"

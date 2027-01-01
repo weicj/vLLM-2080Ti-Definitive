@@ -10,7 +10,7 @@ This hardware-focused fork maintains the SM75 patches, launcher profiles, and va
 
 Stable: [v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10)
 
-Dev: [v0.3.11-dev6](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+Dev: [v0.3.11-dev7](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 [CHANGELOG](CHANGELOG.md)
 

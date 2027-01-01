@@ -740,6 +740,12 @@ bash -c '
   VLLM_MEMINFO_FILE="$3/verylow" VLLM_MIN_MEM_AVAILABLE_GIB=abc host_memory_gate 2>"$3/bad.err"
   grep -q "ignoring invalid VLLM_MIN_MEM_AVAILABLE_GIB" "$3/bad.err"
   grep -q "MemAvailable is 8 GiB, below the 16 GiB warning threshold" "$3/bad.err"
+  # Startup status is objective memory info, without warning/threshold labels.
+  status_line=$(VLLM_MEMINFO_FILE="$3/ok" host_memory_status_line)
+  [[ "$status_line" == "Host memory: MemAvailable 80 GiB" ]]
+  [[ "$status_line" != *warn* && "$status_line" != *threshold* ]]
+  status_line=$(VLLM_MEMINFO_FILE="$3/missing" host_memory_status_line)
+  [[ "$status_line" == "Host memory: MemAvailable unavailable" ]]
 ' _ "$ROOT/launcher.sh" "$TEST_ROOT" "$TEST_ROOT/memgate" || fail "host_memory_gate helper behavior"
 
 # Validator accepts all four tiers and rejects invalid/legacy values.

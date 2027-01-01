@@ -10,7 +10,7 @@
 
 稳定版本：[v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10)
 
-开发版：[v0.3.11-dev6](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+开发版：[v0.3.11-dev7](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 [版本记录](CHANGELOG.md)
 
