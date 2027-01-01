@@ -70,5 +70,11 @@ def test_build_sm75_keeps_qsa_paged_deterministic_without_fast_math() -> None:
     build_script = (
         ROOT / "docker" / "sm75" / "runtime" / "qwen4" / "build-sm75.py"
     ).read_text()
-    assert "--use_fast_math" not in build_script
-    assert "qwen4_sm75_qsa_paged" in build_script
+    paged = next(
+        line for line in build_script.splitlines() if '"qwen4_sm75_qsa_paged"' in line
+    )
+    indexer = next(
+        line for line in build_script.splitlines() if '"qwen4_sm75_qsa_indexer"' in line
+    )
+    assert '"--use_fast_math"' not in paged
+    assert '"--use_fast_math"' in indexer

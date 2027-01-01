@@ -173,7 +173,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
     install -d /opt/qwen4-kv-scales; \
     install -m 0644 /qwen4-runtime/kv_scales/*.json /opt/qwen4-kv-scales/; \
     install -m 0644 /qwen4-runtime/qsa_sm75_paged.py /qwen4-runtime/qsa_nvfp4.py \
-        "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
+        /qwen4-runtime/qsa_sm75_indexer.py "$site/vllm/models/qwen4_exp/nvidia/ops/"; \
     if ! cmp -s "$site/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py" \
         /qwen4-runtime/qsa_indexer_det_topk_base.py; then \
         echo "ERROR: patched ops/qsa_indexer.py no longer matches qsa_indexer_det_topk_base.py; a qwen4 patch changed the base file. Rebase qsa_indexer_det_topk.py and refresh the baseline snapshot instead of silently overwriting future patches." >&2; \

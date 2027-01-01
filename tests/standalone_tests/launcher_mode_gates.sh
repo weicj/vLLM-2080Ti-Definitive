@@ -312,9 +312,52 @@ run_launcher fast-int4 \
 grep -q '^  Graph policy:         auto (source: default) -> FULL_DECODE_ONLY' "$TEST_ROOT/fast-int4.out" || fail "int4 graph policy"
 grep -q '^  Qwen4 SM75 tuning:    auto (resolved: 1)' "$TEST_ROOT/fast-int4.out" || fail "int4 tuning auto resolved"
 grep -q '^  Qwen4 HC-SP:          auto' "$TEST_ROOT/fast-int4.out" || fail "int4 HC-SP auto"
+grep -q '^  Qwen4 WMMA decode indexer: 0' "$TEST_ROOT/fast-int4.out" || fail "int4 WMMA decode indexer default"
 has_arg fast-int4 --enable-hc-sp || fail "int4 auto HC-SP missing"
 has_arg fast-int4 --compilation-config || fail "int4 compilation config missing"
 grep -Fq 'FULL_DECODE_ONLY' "$TEST_ROOT/fast-int4.out" || fail "int4 FULL_DECODE_ONLY missing"
+
+run_launcher wmma-enables-tuning \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
+  PROFILE="$Q4_INT4_PROFILE" QWEN4_QSA_INDEXER_DECODE_WMMA=1 -- --print-config \
+  || fail "Qwen4 WMMA auto-tuning print-config failed: $(cat "$TEST_ROOT/wmma-enables-tuning.err")"
+grep -q '^  Qwen4 SM75 tuning:    1 (resolved: 1)' "$TEST_ROOT/wmma-enables-tuning.out" \
+  || fail "WMMA=1 did not enable Qwen4 SM75 tuning"
+grep -q '^  Qwen4 WMMA decode indexer: 1' "$TEST_ROOT/wmma-enables-tuning.out" \
+  || fail "WMMA=1 not retained after enabling tuning"
+
+run_launcher wmma-tuning-off \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
+  PROFILE="$Q4_INT4_PROFILE" QWEN4_SM75_TUNING=0 QWEN4_QSA_INDEXER_DECODE_WMMA=1 \
+  -- --print-config \
+  || fail "Qwen4 WMMA with tuning off print-config failed: $(cat "$TEST_ROOT/wmma-tuning-off.err")"
+grep -q '^  Qwen4 SM75 tuning:    0 (resolved: 0)' "$TEST_ROOT/wmma-tuning-off.out" \
+  || fail "tuning=0 was not preserved with WMMA=1"
+grep -q '^  Qwen4 WMMA decode indexer: 0' "$TEST_ROOT/wmma-tuning-off.out" \
+  || fail "tuning=0 did not disable QWEN4_QSA_INDEXER_DECODE_WMMA"
+grep -q 'QWEN4_SM75_TUNING=0 disables QWEN4_QSA_INDEXER_DECODE_WMMA' "$TEST_ROOT/wmma-tuning-off.err" \
+  || fail "tuning-off WMMA dependency warning missing"
+
+run_launcher wmma-ineligible-fallback \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
+  PROFILE="$Q4_INT4_PROFILE" KV_CACHE_DTYPE=bfloat16 QWEN4_QSA_INDEXER_DECODE_WMMA=1 \
+  -- --print-config \
+  || fail "ineligible WMMA route should fall back, not fail: $(cat "$TEST_ROOT/wmma-ineligible-fallback.err")"
+grep -q '^  Qwen4 SM75 tuning:    auto (resolved: 0)' "$TEST_ROOT/wmma-ineligible-fallback.out" \
+  || fail "ineligible WMMA route should keep tuning auto/off"
+grep -q '^  Qwen4 WMMA decode indexer: 0' "$TEST_ROOT/wmma-ineligible-fallback.out" \
+  || fail "ineligible WMMA route did not disable WMMA"
+grep -q 'not Qwen4 SM75-tuning eligible; disabling QWEN4_QSA_INDEXER_DECODE_WMMA' "$TEST_ROOT/wmma-ineligible-fallback.err" \
+  || fail "ineligible WMMA fallback warning missing"
+
+run_launcher wmma-set-cli \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
+  PROFILE="$Q4_INT4_PROFILE" -- --print-config --set QWEN4_QSA_INDEXER_DECODE_WMMA=1 \
+  || fail "--set WMMA=1 print-config failed: $(cat "$TEST_ROOT/wmma-set-cli.err")"
+grep -q '^  Qwen4 SM75 tuning:    1 (resolved: 1)' "$TEST_ROOT/wmma-set-cli.out" \
+  || fail "--set WMMA=1 did not enable Qwen4 SM75 tuning"
+grep -q '^  Qwen4 WMMA decode indexer: 1' "$TEST_ROOT/wmma-set-cli.out" \
+  || fail "--set WMMA=1 not retained"
 
 run_launcher tuning-off \
   MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
@@ -386,6 +429,10 @@ run_launcher muse-hcsp \
   MODEL_DIR="$MUSE_MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
   PROFILE="$MUSE_PROFILE" QWEN4_HC_SP=1 -- --print-config >/dev/null 2>&1 && fail "Muse accepted QWEN4_HC_SP=1" || true
 grep -q 'QWEN4_HC_SP=1 is only supported for Qwen4' "$TEST_ROOT/muse-hcsp.err" || fail "non-Qwen4 HC-SP message"
+run_launcher muse-wmma \
+  MODEL_DIR="$MUSE_MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
+  PROFILE="$MUSE_PROFILE" QWEN4_QSA_INDEXER_DECODE_WMMA=1 -- --print-config >/dev/null 2>&1 && fail "Muse accepted QWEN4_QSA_INDEXER_DECODE_WMMA=1" || true
+grep -q 'QWEN4_QSA_INDEXER_DECODE_WMMA=1 is only supported for Qwen4' "$TEST_ROOT/muse-wmma.err" || fail "non-Qwen4 WMMA decode indexer message"
 
 # ---------------------------------------------------------------------------
 # (d) removed VLLM_AGGRESSIVE_ALLOWLIST and legacy aliases
@@ -503,6 +550,7 @@ bash -c '
   expect_rc 1 "bogus graph" env GRAPH_POLICY=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus tuning" env QWEN4_SM75_TUNING=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus qsa prefill" env QWEN4_QSA_PREFILL=bogus bash -c "source \"$1\"; validate_runtime_policy"
+  expect_rc 1 "bogus qwen4 wmma decode indexer" env QWEN4_QSA_INDEXER_DECODE_WMMA=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus hcsp" env QWEN4_HC_SP=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus live" env LIVE_METRICS=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "safe quantized kv" env SAFETY_DIAGNOSTICS=1 ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=fp8 bash -c "source \"$1\"; validate_runtime_policy"
@@ -513,11 +561,67 @@ bash -c '
   expect_rc 0 "auto clean" env SAFETY_DIAGNOSTICS=0 GRAPH_POLICY=auto bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 0 "safe clears non-looped DCP2" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 DECODE_CONTEXT_PARALLEL_SIZE=2 bash -c "source \"$1\"; apply_runtime_policy; [[ -z \"\${DECODE_CONTEXT_PARALLEL_SIZE:-}\" ]]"
   expect_rc 0 "safe keeps looped DCP2" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 DECODE_CONTEXT_PARALLEL_SIZE=2 QWEN4_LOOP=1 bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${DECODE_CONTEXT_PARALLEL_SIZE:-}\" == 2 ]]"
-  expect_rc 0 "safe sanitizes SM75 tuning env" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 VLLM_QWEN4_SM75_TUNING=1 VLLM_SM75_QSA_ATTN_CUDA=1 VLLM_SM75_QSA_INDEXER_CUBLAS=1 VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1 VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY=1 VLLM_QWEN4_SM75_GDN_WARPS=2 VLLM_SM75_KV_SCALE_FILE=/tmp/stale.json VLLM_SM75_KV_CALIBRATE_OUT=/tmp/stale-calib.json bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${VLLM_QWEN4_SM75_TUNING:-}\" == 0 && \"\${VLLM_SM75_QSA_ATTN_CUDA:-}\" == 0 && \"\${VLLM_SM75_QSA_INDEXER_CUBLAS:-}\" == 0 && \"\${VLLM_QWEN4_SM75_FUSED_FRAGMENTS:-}\" == 0 && \"\${VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY:-}\" == 0 && -z \"\${VLLM_QWEN4_SM75_GDN_WARPS:-}\" && -z \"\${VLLM_SM75_KV_SCALE_FILE:-}\" && -z \"\${VLLM_SM75_KV_CALIBRATE_OUT:-}\" ]]"
+  expect_rc 0 "safe sanitizes SM75 tuning env" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 VLLM_QWEN4_SM75_TUNING=1 VLLM_SM75_QSA_ATTN_CUDA=1 VLLM_SM75_QSA_INDEXER_CUBLAS=1 VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1 VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY=1 VLLM_QWEN4_SM75_GDN_WARPS=2 VLLM_SM75_KV_SCALE_FILE=/tmp/stale.json VLLM_SM75_KV_CALIBRATE_OUT=/tmp/stale-calib.json bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${VLLM_QWEN4_SM75_TUNING:-}\" == 0 && \"\${VLLM_SM75_QSA_ATTN_CUDA:-}\" == 0 && \"\${VLLM_SM75_QSA_INDEXER_CUBLAS:-}\" == 0 && \"\${VLLM_SM75_QSA_INDEXER_DECODE_WMMA:-}\" == 0 && \"\${VLLM_QWEN4_SM75_FUSED_FRAGMENTS:-}\" == 0 && \"\${VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY:-}\" == 0 && -z \"\${VLLM_QWEN4_SM75_GDN_WARPS:-}\" && -z \"\${VLLM_SM75_KV_SCALE_FILE:-}\" && -z \"\${VLLM_SM75_KV_CALIBRATE_OUT:-}\" ]]"
+  expect_rc 0 "wmma auto-enables tuning" env MODEL_FAMILY=qwen4_moe QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; register_env_config_overrides; qwen4_sm75_route_eligibility() { QWEN4_SM75_TUNING_ELIGIBLE=1; return 0; }; apply_runtime_policy; [[ \"\${QWEN4_SM75_TUNING}\" == 1 && \"\${QWEN4_QSA_INDEXER_DECODE_WMMA}\" == 1 ]]"
+  expect_rc 0 "tuning off auto-disables wmma" env MODEL_FAMILY=qwen4_moe QWEN4_SM75_TUNING=0 QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; register_env_config_overrides; qwen4_sm75_route_eligibility() { QWEN4_SM75_TUNING_ELIGIBLE=1; return 0; }; apply_runtime_policy; [[ \"\${QWEN4_SM75_TUNING}\" == 0 && \"\${QWEN4_QSA_INDEXER_DECODE_WMMA}\" == 0 ]]"
+  expect_rc 1 "safe rejects qwen4 wmma decode indexer" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "unsupported graph" env MODEL_FAMILY=gemma4 GRAPH_POLICY=full_and_piecewise bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "allowlist removed" env VLLM_AGGRESSIVE_ALLOWLIST=full_decode_only bash -c "source \"$1\"; validate_runtime_policy"
   exit "$fail"
 ' _ "$ROOT/launcher.sh" || fail "validate_runtime_policy direct checks failed"
+
+bash -c '
+  set -euo pipefail
+  source "$1"
+  qwen4_sm75_route_eligibility() { QWEN4_SM75_TUNING_ELIGIBLE=1; return 0; }
+  MODEL_FAMILY=qwen4_moe QWEN4_SM75_TUNING=auto QWEN4_QSA_INDEXER_DECODE_WMMA=0
+  menu_select() {
+    if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 0 ]]; then
+      printf "%s\n" "Qwen4 WMMA decode indexer: off"
+    else
+      printf "Return\n"
+    fi
+  }
+  prompt_segmented() { printf "1\n"; }
+  save_manager_state() { :; }
+  select_qwen4_runtime_menu
+  [[ "$QWEN4_SM75_TUNING" == 1 && "$QWEN4_QSA_INDEXER_DECODE_WMMA" == 1 ]]
+' _ "$ROOT/launcher.sh" || fail "menu WMMA enable did not enable tuning"
+
+bash -c '
+  set -euo pipefail
+  source "$1"
+  MODEL_FAMILY=qwen4_moe QWEN4_SM75_TUNING=1 QWEN4_QSA_INDEXER_DECODE_WMMA=1
+  menu_select() {
+    if [[ "$QWEN4_SM75_TUNING" == 1 ]]; then
+      printf "%s\n" "Qwen4 SM75 tuned kernels: on"
+    else
+      printf "Return\n"
+    fi
+  }
+  prompt_segmented() { printf "0\n"; }
+  save_manager_state() { :; }
+  select_qwen4_runtime_menu
+  [[ "$QWEN4_SM75_TUNING" == 0 && "$QWEN4_QSA_INDEXER_DECODE_WMMA" == 0 ]]
+' _ "$ROOT/launcher.sh" || fail "menu tuning off did not disable WMMA"
+
+bash -c '
+  set -euo pipefail
+  source "$1"
+  qwen4_sm75_route_eligibility() { QWEN4_SM75_TUNING_ELIGIBLE=1; return 0; }
+  MODEL_FAMILY=qwen4_moe QWEN4_SM75_TUNING=1 QWEN4_QSA_INDEXER_DECODE_WMMA=1
+  menu_select() {
+    if [[ "$QWEN4_SM75_TUNING" == 1 ]]; then
+      printf "%s\n" "Qwen4 SM75 tuned kernels: on"
+    else
+      printf "Return\n"
+    fi
+  }
+  prompt_segmented() { printf "auto\n"; }
+  save_manager_state() { :; }
+  select_qwen4_runtime_menu
+  [[ "$QWEN4_SM75_TUNING" == auto && "$QWEN4_QSA_INDEXER_DECODE_WMMA" == 1 ]]
+' _ "$ROOT/launcher.sh" || fail "menu tuning auto was coerced to explicit 1"
 
 # ---------------------------------------------------------------------------
 # (g) profile/state: legacy MODE is a preset, new explicit fields persist

@@ -1409,6 +1409,76 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertNotIn("DISABLE_LOG_STATS", saved_profile)
             self.assertTrue(set(saved_profile) <= set(data.PROFILE_KEYS))
 
+    def test_wmma_tuning_dependency_reload_and_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "launcher.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            pdir = root / "profiles"
+            base = (
+                "MODEL_VARIANT=w4a16\nQUANTIZATION=modelopt_mixed\n"
+                "KV_CACHE_DTYPE=nvfp4\nMAX_MODEL_LEN=131072\nGPU_UTIL=0.9\n"
+                "MAX_NUM_SEQS=1\nMESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=dflash\nSPECULATIVE_TOKENS=7\n"
+            )
+            for rel, family in (
+                ("qwen4/route.env", "qwen4_moe"),
+                ("qwen35/route.env", "qwen35"),
+            ):
+                profile = pdir / rel
+                profile.parent.mkdir(parents=True, exist_ok=True)
+                profile.write_text(base + f"MODEL_FAMILY={family}\n", encoding="utf-8")
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "state"
+
+            def make_config() -> data.LauncherConfig:
+                return data.LauncherConfig(
+                    root=root,
+                    log_dir=log_dir,
+                    state_file=state_file,
+                    profile_dir=pdir,
+                    template_dir=pdir / "templates",
+                    ui_state=data.UiState(lang="en"),
+                )
+
+            # Profile-only state: the Qwen4 MoE family comes from the profile,
+            # not from the state file, and tuning=0 must clear WMMA.
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                "PROFILE=qwen4/route.env\n"
+                "QWEN4_SM75_TUNING=0\n"
+                "QWEN4_QSA_INDEXER_DECODE_WMMA=1\n",
+                encoding="utf-8",
+            )
+            config = make_config()
+            self.assertEqual(config.get("QWEN4_SM75_TUNING"), "0")
+            self.assertEqual(config.get("QWEN4_QSA_INDEXER_DECODE_WMMA"), "0")
+
+            # Instance preset snapshots normalize the invariant before saving.
+            config.apply_snapshot(
+                {
+                    "values": {
+                        "MODEL_FAMILY": "qwen4_moe",
+                        "QWEN4_SM75_TUNING": "0",
+                        "QWEN4_QSA_INDEXER_DECODE_WMMA": "1",
+                    }
+                }
+            )
+            self.assertEqual(config.get("QWEN4_QSA_INDEXER_DECODE_WMMA"), "0")
+            saved = data.parse_shell_state(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved.get("QWEN4_QSA_INDEXER_DECODE_WMMA"), "0")
+
+            # Stale WMMA settings are dropped for a non-Qwen4 profile.
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                "PROFILE=qwen35/route.env\n"
+                "QWEN4_SM75_TUNING=0\n"
+                "QWEN4_QSA_INDEXER_DECODE_WMMA=1\n",
+                encoding="utf-8",
+            )
+            config = make_config()
+            self.assertNotIn("QWEN4_QSA_INDEXER_DECODE_WMMA", config.values)
+
     def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -8416,13 +8486,34 @@ class ConsoleAppTests(unittest.TestCase):
             runtime_keys = [spec.key for spec in app.settings_fields()]
             self.assertIn("QWEN4_SM75_TUNING", runtime_keys)
             self.assertIn("QWEN4_HC_SP", runtime_keys)
+            self.assertIn("QWEN4_QSA_INDEXER_DECODE_WMMA", runtime_keys)
             self.assertIn("QWEN4_SM75_DEFAULT_KV_SCALES", runtime_keys)
             self.assertEqual(runtime_keys[0], "QWEN4_SM75_TUNING")
             self.assertEqual(runtime_keys[1], "QWEN4_HC_SP")
-            self.assertEqual(runtime_keys[2], "QWEN4_SM75_DEFAULT_KV_SCALES")
-            self.assertEqual(runtime_keys[3], "VLLM_SM75_PREFER_HUMMING")
+            self.assertEqual(runtime_keys[2], "QWEN4_QSA_INDEXER_DECODE_WMMA")
+            self.assertEqual(runtime_keys[3], "QWEN4_SM75_DEFAULT_KV_SCALES")
+            self.assertEqual(runtime_keys[4], "VLLM_SM75_PREFER_HUMMING")
             self.assertNotIn("DEEPSEEK_MARLIN", runtime_keys)
             self.assertNotIn("MAMBA_CACHE_MODE", runtime_keys)
+            wmma_spec = data.FIELD_BY_KEY["QWEN4_QSA_INDEXER_DECODE_WMMA"]
+            self.assertEqual(app.field_display_value(wmma_spec)[0], app.tr("field_off"))
+            app.apply_config_value("QWEN4_QSA_INDEXER_DECODE_WMMA", "1")
+            self.assertEqual(app.field_display_value(wmma_spec)[0], app.tr("field_on"))
+            self.assertEqual(app.config.get("QWEN4_SM75_TUNING"), "1")
+            args, _env = app.config.build_launch_command()
+            self.assertIn("QWEN4_QSA_INDEXER_DECODE_WMMA=1", args)
+            self.assertIn("QWEN4_SM75_TUNING=1", args)
+            app.apply_config_value("QWEN4_SM75_TUNING", "0")
+            self.assertEqual(app.config.get("QWEN4_QSA_INDEXER_DECODE_WMMA"), "0")
+            args, _env = app.config.build_launch_command()
+            self.assertIn("QWEN4_QSA_INDEXER_DECODE_WMMA=0", args)
+            app.apply_config_value("QWEN4_QSA_INDEXER_DECODE_WMMA", "1")
+            self.assertEqual(app.config.get("QWEN4_SM75_TUNING"), "1")
+            app.apply_config_value("QWEN4_SM75_TUNING", "auto")
+            self.assertEqual(app.config.get("QWEN4_QSA_INDEXER_DECODE_WMMA"), "1")
+            self.assertEqual(app.config.get("QWEN4_SM75_TUNING"), "1")
+            app.apply_config_value("QWEN4_QSA_INDEXER_DECODE_WMMA", "0")
+            app.apply_config_value("QWEN4_SM75_TUNING", "auto")
             spec = data.FIELD_BY_KEY["VLLM_SM75_PREFER_HUMMING"]
             self.assertEqual(app.field_display_value(spec)[0], app.tr("settings_empty_hint"))
             app.apply_config_value("VLLM_SM75_PREFER_HUMMING", "0")

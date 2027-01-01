@@ -72,6 +72,7 @@ MODEL_FAMILY=qwen4_moe
 PROFILE=$qwen4_profile
 QWEN4_SM75_TUNING=1
 QWEN4_HC_SP=1
+QWEN4_QSA_INDEXER_DECODE_WMMA=1
 VLLM_SM75_PREFER_HUMMING=1
 DEEPSEEK_MARLIN=1
 KV_CACHE_DTYPE=turboquant_k8v4
@@ -164,6 +165,7 @@ assert_contains "$out" "Selected GPU caps:    8.6,8.6 (non_sm75)"
 assert_contains "$out" "Ignored SM75 settings:"
 assert_contains "$out" "KV_CACHE_DTYPE"
 assert_contains "$out" "QWEN4_SM75_TUNING"
+assert_contains "$out" "QWEN4_QSA_INDEXER_DECODE_WMMA"
 assert_contains "$out" "KV precision:         auto"
 assert_contains "$out" "Spec decode:          disabled"
 assert_contains "$out" "KV_CACHE_DTYPE=auto"
@@ -184,6 +186,7 @@ done
 for preserved in \
   "QWEN4_SM75_TUNING=1" \
   "QWEN4_HC_SP=1" \
+  "QWEN4_QSA_INDEXER_DECODE_WMMA=1" \
   "VLLM_SM75_PREFER_HUMMING=1" \
   "DEEPSEEK_MARLIN=1" \
   "KV_CACHE_DTYPE=turboquant_k8v4" \
@@ -468,6 +471,7 @@ MODEL_DIR=$fixture_dir/qwen4
 MODEL_FAMILY=qwen4_moe
 QWEN4_SM75_TUNING=1
 QWEN4_HC_SP=1
+QWEN4_QSA_INDEXER_DECODE_WMMA=1
 VLLM_SM75_PREFER_HUMMING=1
 DEEPSEEK_MARLIN=1
 KV_CACHE_DTYPE=turboquant_k8v4
@@ -514,7 +518,7 @@ EOF
   export SPECULATIVE_DRAFT_SAMPLE_METHOD=probabilistic
   export SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH=1 SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION=1
   export SPECULATIVE_CONFIG='{"method":"dflash","num_speculative_tokens":7}'
-  export QWEN4_SM75_TUNING=1 QWEN4_HC_SP=1 VLLM_SM75_PREFER_HUMMING=1 DEEPSEEK_MARLIN=1
+  export QWEN4_SM75_TUNING=1 QWEN4_HC_SP=1 QWEN4_QSA_INDEXER_DECODE_WMMA=1 VLLM_SM75_PREFER_HUMMING=1 DEEPSEEK_MARLIN=1
   export QUANTIZATION=humming
   export PREFIX_CACHE_RETENTION_INTERVAL=64 PREFIX_CACHE_NEXT_TURN_RETENTION=1
   export VLLM_SWA_NEXT_TURN_RETENTION=1
@@ -531,6 +535,7 @@ EOF
   source "$ROOT/launcher.sh"
   apply_non_sm75_compat_gate
   [[ "${KV_CACHE_DTYPE:-}" == "auto" ]] || { echo "compat KV_CACHE_DTYPE not reset" >&2; exit 1; }
+  [[ -z "${QWEN4_QSA_INDEXER_DECODE_WMMA:-}" ]] || { echo "compat WMMA decode indexer leaked in memory" >&2; exit 1; }
   [[ -z "${QUANTIZATION:-}" ]] || { echo "compat QUANTIZATION not reset" >&2; exit 1; }
   [[ "${SPECULATIVE_METHOD:-}" == "none" ]] || { echo "compat speculative method not reset" >&2; exit 1; }
   [[ -z "${VLLM_ACTIVATION_STEERING_ENABLED:-}" ]] || { echo "activation steering leaked in memory" >&2; exit 1; }
@@ -539,10 +544,12 @@ EOF
   [[ "${COMPILATION_CONFIG_JSON:-}" != *use_breakable* && "${COMPILATION_CONFIG_JSON:-}" != *'u0061'* ]] || { echo "compilation config kept breakable cudagraph in memory" >&2; exit 1; }
   [[ "${HF_OVERRIDES_JSON:-}" != *use_breakable* ]] || { echo "hf overrides kept breakable cudagraph in memory" >&2; exit 1; }
   export VLLM_SM75_QSA_INDEXER_CUBLAS=1 VLLM_QWEN4_SM75_GDN_WARPS=8
+  export VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1
   export VLLM_MUSE_NVFP4_FLASHINFER=1 VLLM_DFLASH_PREP_SEQ_LENS=1
   docker_runtime_options
   opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
-  for leaked in VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_QWEN4_SM75_GDN_WARPS \
+  for leaked in VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_SM75_QSA_INDEXER_DECODE_WMMA \
+      VLLM_QWEN4_SM75_GDN_WARPS \
       VLLM_MUSE_NVFP4_FLASHINFER VLLM_DFLASH_PREP_SEQ_LENS \
       VLLM_ACTIVATION_STEERING_ENABLED VLLM_SWA_NEXT_TURN_RETENTION \
       VLLM_QWEN_AUDIT_MODE VLLM_SPARSE_INDEXER_MAX_LOGITS_MB \
@@ -566,6 +573,7 @@ EOF
   }
   check_saved QWEN4_SM75_TUNING 1
   check_saved QWEN4_HC_SP 1
+  check_saved QWEN4_QSA_INDEXER_DECODE_WMMA 1
   check_saved VLLM_SM75_PREFER_HUMMING 1
   check_saved DEEPSEEK_MARLIN 1
   check_saved KV_CACHE_DTYPE turboquant_k8v4
