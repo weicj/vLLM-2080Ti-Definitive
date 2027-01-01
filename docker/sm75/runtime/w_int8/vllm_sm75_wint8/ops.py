@@ -445,6 +445,7 @@ class _Workspace:
 
 
 _WORKSPACES: dict[tuple[torch.device, int, int], _Workspace] = {}
+_WORKSPACE_WRITE_GEN = 0
 _DEFAULT_WORKSPACE_ROWS = 256
 
 
@@ -522,6 +523,7 @@ def quantize_activations(
     If ``codes``/``sums``/``scales`` are omitted a reusable per-device
     workspace is used.  Passing a subset is not supported.
     """
+    global _WORKSPACE_WRITE_GEN
     _check_cuda(x, "x")
     if x.dtype != torch.float16:
         raise ValueError(f"sm75_wint8 requires FP16 activations, got {x.dtype}")
@@ -581,6 +583,7 @@ def quantize_activations(
     )
     if rc:
         raise RuntimeError(f"sm75_wint8 quantize failed: CUDA error {rc}")
+    _WORKSPACE_WRITE_GEN += 1
     return ActQuant(codes, sums, scales, rows, width, kp, groups, gs)
 
 
@@ -690,7 +693,14 @@ def linear(
 
 def clear_workspace() -> None:
     """Drop cached activation workspaces (useful in tests)."""
+    global _WORKSPACE_WRITE_GEN
     _WORKSPACES.clear()
+    _WORKSPACE_WRITE_GEN += 1
+
+
+def workspace_generation() -> int:
+    """Return a counter bumped whenever shared scratch contents are written."""
+    return _WORKSPACE_WRITE_GEN
 
 
 __all__ = [
@@ -707,4 +717,5 @@ __all__ = [
     "gemm",
     "linear",
     "clear_workspace",
+    "workspace_generation",
 ]

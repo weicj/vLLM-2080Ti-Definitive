@@ -22,6 +22,17 @@ import torch
 import triton
 import triton.language as tl
 from vllm.distributed import tensor_model_parallel_all_reduce
+try:
+    from vllm.forward_context import (
+        get_forward_context,
+        is_forward_context_available,
+    )
+except ImportError:  # CPU/stub test harness without vllm.forward_context.
+    def is_forward_context_available() -> bool:
+        return False
+
+    def get_forward_context():
+        raise RuntimeError("vLLM forward context is unavailable")
 from vllm.model_executor.layers.linear import (
     LinearBase,
     RowParallelLinear,
@@ -56,9 +67,11 @@ except Exception:  # Keep the Humming fallback when the experimental .so is abse
 # workspace pointer checks keep this safe across allocation reuse, in-place
 # mutation and CUDA graph capture.  Inference tensors do not expose a version
 # counter; they are reused only for the same object and pointer within the
-# current generation, without raising version-counter exceptions.
+# current vLLM forward context, without raising version-counter exceptions.
 _LAST_QUANT = None
 _QUANT_GEN = 0
+_LAST_FORWARD_CONTEXT_REF = None
+_FORWARD_GEN = 0
 
 
 def _is_inference_tensor(tensor) -> bool:
@@ -94,16 +107,42 @@ def _tensor_version(tensor) -> int | None:
         return None
 
 
+def _forward_generation() -> int | None:
+    """Return a token scoped to the active vLLM forward context.
+
+    ``set_forward_context`` creates a fresh ``ForwardContext`` for every model
+    forward (including target and speculator forwards).  Inference tensors
+    have no version counter, so their cache reuse is additionally keyed by
+    this per-forward token: an in-place update of the same tensor object after
+    the forward completes cannot reuse a stale quantized activation.  Outside
+    a vLLM forward context, inference tensors are treated as uncacheable.
+    """
+    global _LAST_FORWARD_CONTEXT_REF, _FORWARD_GEN
+    if not is_forward_context_available():
+        return None
+    context = get_forward_context()
+    last_ref = _LAST_FORWARD_CONTEXT_REF
+    if last_ref is None or last_ref() is not context:
+        _LAST_FORWARD_CONTEXT_REF = weakref.ref(context)
+        _FORWARD_GEN += 1
+    return _FORWARD_GEN
+
+
 def _tensor_version_key(tensor) -> tuple[str, int | None]:
     """Build a cache key for in-place-change detection.
 
-    Inference-mode tensors are intentionally reusable within the same forward:
-    they have no version counter, but the paired Muse projections consume the
-    same unmodified hidden-state tensor.  Other tensors without a readable
-    version counter remain conservative misses.
+    Inference-mode tensors are intentionally reusable only within the active
+    vLLM forward context: they have no version counter, but the paired Muse
+    projections consume the same hidden-state tensor in one forward.  A new
+    forward gets a fresh token, and missing forward context makes inference
+    keys uncacheable.  Other tensors without a readable version counter remain
+    conservative misses.
     """
     if _is_inference_tensor(tensor):
-        return ("inference", None)
+        token = _forward_generation()
+        if token is None:
+            return ("unknown", None)
+        return ("inference", token)
     try:
         return ("version", int(tensor._version))
     except Exception:
@@ -121,32 +160,61 @@ def _w4a8_fused_peer_allowed() -> bool:
     return value.strip().lower() in {"1", "true", "yes"}
 
 
-def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales) -> bool:
+def _cache_environment(x) -> tuple[int, bool]:
+    cuda = getattr(globals().get("torch"), "cuda", None)
+    if cuda is None:
+        return 0, False
+    capturing = bool(cuda.is_current_stream_capturing())
+    stream = int(cuda.current_stream(x.device).cuda_stream)
+    return stream, capturing
+
+
+def _workspace_generation() -> int:
+    ops = globals().get("_muse_w4a8")
+    getter = getattr(ops, "workspace_generation", None)
+    return int(getter()) if callable(getter) else 0
+
+
+def _quant_cache_matches(x, inputs, rows, width, layer=None):
     cache = _LAST_QUANT
     if cache is None or cache["gen"] != _QUANT_GEN:
-        return False
+        return None
     if cache.get("device") != x.device:
-        return False
+        return None
     # Any in-place change to a versioned tensor must not hit the cache.
     # Inference tensors have no version counter; for them the identity,
-    # pointer and metadata checks below guard the same-forward reuse.
+    # pointer, forward-token, layer and workspace-generation checks guard the
+    # same-forward reuse.
     x_version = _tensor_version_key(x)
     if x_version[0] == "unknown" or cache.get("x_version") != x_version:
-        return False
+        return None
     inputs_version = _tensor_version_key(inputs)
     if inputs_version[0] == "unknown" or cache.get("inputs_version") != inputs_version:
-        return False
+        return None
     if cache["x"]() is not x:
-        return False
+        return None
     if inputs.data_ptr() != cache["ptr"] or x.data_ptr() != cache["ptr"]:
-        return False
+        return None
     if x.shape != cache["x_shape"] or x.stride() != cache["x_stride"]:
-        return False
+        return None
     if x.dtype != cache["dtype"]:
-        return False
+        return None
     if (rows, width) != cache["shape"]:
-        return False
-    if (
+        return None
+    stream, capturing = _cache_environment(x)
+    if cache.get("stream") != stream or cache.get("capturing") != capturing:
+        return None
+    if cache.get("ws_gen") != _workspace_generation():
+        return None
+    if layer is not None:
+        layer_ref = cache.get("layer")
+        if layer_ref is None or layer_ref() is None or layer_ref() is layer:
+            return None
+    return cache
+
+
+def _workspace_matches(cache, x, codes, sums, scales) -> bool:
+    return not (
         codes.shape != cache.get("codes_shape")
         or sums.shape != cache.get("sums_shape")
         or scales.shape != cache.get("scales_shape")
@@ -156,15 +224,31 @@ def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales) -> bool:
         or codes.device != x.device
         or sums.device != x.device
         or scales.device != x.device
-    ):
-        return False
-    if (
-        codes.data_ptr() != cache["codes_ptr"]
+        or codes.data_ptr() != cache["codes_ptr"]
         or sums.data_ptr() != cache["sums_ptr"]
         or scales.data_ptr() != cache["scales_ptr"]
-    ):
+    )
+
+
+def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales, *, layer=None) -> bool:
+    cache = _quant_cache_matches(x, inputs, rows, width, layer=layer)
+    if cache is None:
         return False
-    return True
+    return _workspace_matches(cache, x, codes, sums, scales)
+
+
+def _reuse_quant_workspace(x, inputs, rows, width, layer=None):
+    cache = _quant_cache_matches(x, inputs, rows, width, layer=layer)
+    if cache is None:
+        return None
+    codes = cache.get("codes")
+    sums = cache.get("sums")
+    scales = cache.get("scales")
+    if codes is None or sums is None or scales is None:
+        return None
+    if not _workspace_matches(cache, x, codes, sums, scales):
+        return None
+    return codes, sums, scales
 
 
 class MuseFractionalEmbeddingMethod(QuantizeMethodBase):
@@ -354,6 +438,10 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         width: int,
         stream: int,
     ) -> bool:
+        # Cheap row/shape rejection first: eager decode layers should not read
+        # environment switches or query CUDA capture state only to bail out.
+        if rows < 128 or rows > 2048 or n > 8192:
+            return False
         if _muse_w4a8 is None:
             return False
         if not _muse_w4a8._peer_pipeline_allowed():
@@ -365,7 +453,7 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
             # use it when explicitly trusted.
             fuse_reduce = False
         min_rows = 128 if fuse_reduce else 512
-        if rows < min_rows or rows > 2048 or n > 8192:
+        if rows < min_rows:
             return False
         if torch.cuda.is_current_stream_capturing():
             return False
@@ -456,7 +544,18 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         if width != layer._w4a8_k:
             raise ValueError(f"Muse W4A8 width mismatch: {width} != {layer._w4a8_k}")
         global _LAST_QUANT, _QUANT_GEN
-        codes, sums, scales = _muse_w4a8.get_workspace(inputs, rows, width)
+        cacheable = inputs.data_ptr() == x.data_ptr()
+        reused_ws = (
+            _reuse_quant_workspace(x, inputs, rows, width, layer=layer)
+            if cacheable
+            else None
+        )
+        if reused_ws is not None:
+            codes, sums, scales = reused_ws
+            reused = True
+        else:
+            codes, sums, scales = _muse_w4a8.get_workspace(inputs, rows, width)
+            reused = False
         out = torch.empty((rows, n), dtype=torch.float16, device=inputs.device)
         reduce_row = bool(
             self._row_parallel
@@ -465,12 +564,8 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         )
         if reduce_row:
             layer._w4a8_pending = None
-        cacheable = inputs.data_ptr() == x.data_ptr()
-        reused = cacheable and _try_reuse_quant(
-            x, inputs, rows, width, codes, sums, scales
-        )
         with torch.cuda.device(inputs.device):
-            stream = torch.cuda.current_stream(inputs.device).cuda_stream
+            stream, capturing = _cache_environment(x)
             if not reused:
                 _muse_w4a8.quantize_activations(
                     inputs, codes, sums, scales, rows, width, stream
@@ -496,12 +591,19 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
                         "codes_ptr": codes.data_ptr(),
                         "sums_ptr": sums.data_ptr(),
                         "scales_ptr": scales.data_ptr(),
+                        "codes": codes,
+                        "sums": sums,
+                        "scales": scales,
                         "codes_shape": codes.shape,
                         "sums_shape": sums.shape,
                         "scales_shape": scales.shape,
                         "codes_dtype": codes.dtype,
                         "sums_dtype": sums.dtype,
                         "scales_dtype": scales.dtype,
+                        "stream": stream,
+                        "capturing": capturing,
+                        "ws_gen": _workspace_generation(),
+                        "layer": weakref.ref(layer),
                         "gen": _QUANT_GEN,
                     }
                 else:

@@ -25,10 +25,56 @@ FRACTIONAL_Q4 = ROOT / "docker/sm75/runtime/muse/fractional_q4.py"
 CACHE_HELPERS = {
     "_is_inference_tensor",
     "_tensor_version",
+    "_forward_generation",
+    "_cache_environment",
+    "_workspace_generation",
     "_tensor_version_key",
     "_invalidate_quant_cache",
+    "_quant_cache_matches",
+    "_workspace_matches",
     "_try_reuse_quant",
+    "_reuse_quant_workspace",
 }
+CACHE_GLOBALS = {
+    "_LAST_QUANT",
+    "_QUANT_GEN",
+    "_LAST_FORWARD_CONTEXT_REF",
+    "_FORWARD_GEN",
+}
+
+
+class FakeForwardContext:
+    """Identity-scoped stand-in for vllm.forward_context.ForwardContext."""
+
+
+class FakeStream:
+    def __init__(self, cuda_stream):
+        self.cuda_stream = cuda_stream
+
+
+class FakeCuda:
+    def __init__(self):
+        self.capturing = False
+        self.stream_id = 123
+
+    def is_current_stream_capturing(self):
+        return self.capturing
+
+    def current_stream(self, device):
+        return FakeStream(self.stream_id)
+
+
+class FakeTorch:
+    def __init__(self):
+        self.cuda = FakeCuda()
+
+
+class FakeMuseOps:
+    def __init__(self):
+        self.gen = 0
+
+    def workspace_generation(self):
+        return self.gen
 
 
 def _load_cache_helpers():
@@ -45,7 +91,7 @@ def _load_cache_helpers():
             isinstance(node, ast.Assign)
             and any(
                 isinstance(target, ast.Name)
-                and target.id in {"_LAST_QUANT", "_QUANT_GEN"}
+                and target.id in CACHE_GLOBALS
                 for target in node.targets
             )
         )
@@ -56,7 +102,18 @@ def _load_cache_helpers():
     if missing:
         raise AssertionError(f"fractional_q4 cache helpers missing: {sorted(missing)}")
     module = ast.Module(body=selected, type_ignores=[])
-    namespace = {"weakref": weakref}
+    context_state = {"current": FakeForwardContext()}
+    torch_fake = FakeTorch()
+    muse_fake = FakeMuseOps()
+    namespace = {
+        "weakref": weakref,
+        "torch": torch_fake,
+        "_muse_w4a8": muse_fake,
+        "is_forward_context_available": lambda: context_state["current"] is not None,
+        "get_forward_context": lambda: context_state["current"],
+        "_context_state": context_state,
+        "_torch": torch_fake,
+    }
     exec(compile(module, str(FRACTIONAL_Q4), "exec"), namespace)
     return namespace
 
@@ -106,7 +163,7 @@ class FakeTensor:
     @property
     def _version(self):
         self.version_attempts += 1
-        if self._inference or self._version_value is float("nan"):
+        if self._inference or self._version_value != self._version_value:
             raise RuntimeError("no version counter (inference tensor)")
         return self._version_value
 
@@ -137,7 +194,17 @@ def _fresh():
     return ns
 
 
-def _cache(ns, x, inputs=None, rows=2, width=32, codes=None, sums=None, scales=None):
+def _cache(
+    ns,
+    x,
+    inputs=None,
+    rows=2,
+    width=32,
+    codes=None,
+    sums=None,
+    scales=None,
+    layer=None,
+):
     """Populate the cache the same way ``_apply_custom`` does."""
     inputs = inputs if inputs is not None else x
     codes = (
@@ -163,19 +230,28 @@ def _cache(ns, x, inputs=None, rows=2, width=32, codes=None, sums=None, scales=N
         "codes_ptr": codes.data_ptr(),
         "sums_ptr": sums.data_ptr(),
         "scales_ptr": scales.data_ptr(),
+        "codes": codes,
+        "sums": sums,
+        "scales": scales,
         "codes_shape": codes.shape,
         "sums_shape": sums.shape,
         "scales_shape": scales.shape,
         "codes_dtype": codes.dtype,
         "sums_dtype": sums.dtype,
         "scales_dtype": scales.dtype,
+        "stream": 123,
+        "capturing": False,
+        "ws_gen": ns["_muse_w4a8"].workspace_generation(),
+        "layer": weakref.ref(layer) if layer is not None else None,
         "gen": ns["_QUANT_GEN"],
     }
     return codes, sums, scales
 
 
-def _hit(ns, x, inputs, rows, width, codes, sums, scales):
-    return ns["_try_reuse_quant"](x, inputs, rows, width, codes, sums, scales)
+def _hit(ns, x, inputs, rows, width, codes, sums, scales, layer=None):
+    return ns["_try_reuse_quant"](
+        x, inputs, rows, width, codes, sums, scales, layer=layer
+    )
 
 
 def test_same_tensor_same_forward_hits():
@@ -220,19 +296,74 @@ def test_missing_version_counter_is_never_a_hit():
     # A non-inference tensor without a readable version counter is unknown
     # and must never hit the cache.
     assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+    assert x.version_attempts >= 2
 
 
 def test_inference_tensor_cache_hits_without_version_exception():
     ns = _fresh()
     x = FakeTensor(inference=True)
     assert ns["_tensor_version"](x) is None
-    assert ns["_tensor_version_key"](x) == ("inference", None)
+    assert ns["_tensor_version_key"](x) == ("inference", 1)
     codes, sums, scales = _cache(ns, x)
     assert x.version_attempts == 0
     # Same-forward inference tensors have no version counter but are safe to
     # reuse; the check must not attempt tensor._version and raise.
     assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
     assert x.version_attempts == 0
+
+
+def test_inference_tensor_misses_in_new_forward_context():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    # A new forward creates a new ForwardContext token; the same inference
+    # tensor object must not reuse the previous forward's cached activation.
+    ns["_context_state"]["current"] = FakeForwardContext()
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_inference_tensor_uncacheable_without_forward_context():
+    ns = _fresh()
+    ns["_context_state"]["current"] = None
+    x = FakeTensor(inference=True)
+    assert ns["_tensor_version_key"](x) == ("unknown", None)
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_reuse_workspace_matches_current_forward_and_capture_mode():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    codes, sums, scales = _cache(ns, x)
+    assert ns["_reuse_quant_workspace"](x, x, 2, 32) == (codes, sums, scales)
+    ns["_torch"].cuda.capturing = True
+    assert ns["_reuse_quant_workspace"](x, x, 2, 32) is None
+
+
+def test_same_layer_misses_but_paired_layers_reuse():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    layer_a = FakeForwardContext()
+    layer_b = FakeForwardContext()
+    codes, sums, scales = _cache(ns, x, layer=layer_a)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=layer_b) is True
+    assert ns["_reuse_quant_workspace"](
+        x, x, 2, 32, layer=layer_b
+    ) == (codes, sums, scales)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=layer_a) is False
+
+
+def test_workspace_write_and_stream_change_invalidate_cache():
+    ns = _fresh()
+    x = FakeTensor()
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    ns["_muse_w4a8"].gen += 1
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+    ns["_muse_w4a8"].gen -= 1
+    ns["_torch"].cuda.stream_id = 456
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
 
 
 def test_inference_tensor_mismatches_still_miss():

@@ -24,10 +24,43 @@ WINT8_SOURCE = ROOT / "docker/sm75/runtime/w_int8/sm75_wint8.py"
 CACHE_HELPERS = {
     "_is_inference_tensor",
     "_tensor_version",
+    "_forward_generation",
+    "_cache_environment",
+    "_workspace_generation",
     "_tensor_version_key",
     "_quantize_activations_cached",
 }
-CACHE_GLOBALS = {"_LAST_ACT_QUANT"}
+CACHE_GLOBALS = {
+    "_LAST_ACT_QUANT",
+    "_LAST_FORWARD_CONTEXT_REF",
+    "_FORWARD_GEN",
+}
+
+
+class FakeForwardContext:
+    """Identity-scoped stand-in for vllm.forward_context.ForwardContext."""
+
+
+class FakeStream:
+    def __init__(self, cuda_stream):
+        self.cuda_stream = cuda_stream
+
+
+class FakeCuda:
+    def __init__(self):
+        self.capturing = False
+        self.stream_id = 123
+
+    def is_current_stream_capturing(self):
+        return self.capturing
+
+    def current_stream(self, device):
+        return FakeStream(self.stream_id)
+
+
+class FakeTorch:
+    def __init__(self):
+        self.cuda = FakeCuda()
 
 
 class FakeTensor:
@@ -41,9 +74,17 @@ class FakeTensor:
         ptr=10,
         version=1,
         inference=False,
+        device="cuda:0",
+        stride=None,
     ):
         self.shape = tuple(shape)
         self.dtype = dtype
+        self.device = device
+        self._stride = (
+            tuple(stride)
+            if stride is not None
+            else ((shape[1], 1) if len(shape) == 2 else (1,))
+        )
         self._ptr = ptr
         self._version_value = version
         self._inference = inference
@@ -52,7 +93,7 @@ class FakeTensor:
     @property
     def _version(self):
         self.version_attempts += 1
-        if self._inference or self._version_value is float("nan"):
+        if self._inference or self._version_value != self._version_value:
             raise RuntimeError("no version counter (inference tensor)")
         return self._version_value
 
@@ -65,14 +106,22 @@ class FakeTensor:
     def data_ptr(self):
         return self._ptr
 
+    def stride(self):
+        return self._stride
+
 
 class FakeOps:
     def __init__(self):
         self.calls = 0
+        self.gen = 0
 
     def quantize_activations(self, inputs, group_size, *, round_scale_fp16=False):
         self.calls += 1
+        self.gen += 1
         return ("act", self.calls, inputs.data_ptr(), int(group_size))
+
+    def workspace_generation(self):
+        return self.gen
 
 
 def _load_cache_helpers():
@@ -109,7 +158,17 @@ def _load_cache_helpers():
     if missing:
         raise AssertionError(f"sm75_wint8 cache helpers missing: {sorted(missing)}")
     module = ast.fix_missing_locations(ast.Module(body=selected, type_ignores=[]))
-    namespace = {"weakref": weakref, "_wint8_ops": FakeOps()}
+    context_state = {"current": FakeForwardContext()}
+    torch_fake = FakeTorch()
+    namespace = {
+        "weakref": weakref,
+        "torch": torch_fake,
+        "_wint8_ops": FakeOps(),
+        "is_forward_context_available": lambda: context_state["current"] is not None,
+        "get_forward_context": lambda: context_state["current"],
+        "_context_state": context_state,
+        "_torch": torch_fake,
+    }
     exec(compile(module, str(WINT8_SOURCE), "exec"), namespace)
     return namespace
 
@@ -142,12 +201,39 @@ def test_inference_tensor_reuses_without_version_attempt():
     ns = _fresh()
     x = FakeTensor(inference=True)
     assert ns["_tensor_version"](x) is None
-    assert ns["_tensor_version_key"](x) == ("inference", None)
+    assert ns["_tensor_version_key"](x) == ("inference", 1)
     first = ns["_quantize_activations_cached"](x, x, 32)
     second = ns["_quantize_activations_cached"](x, x, 32)
     assert x.version_attempts == 0
     assert second is first
     assert ns["_wint8_ops"].calls == 1
+
+
+def test_inference_tensor_misses_in_new_forward_context():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    first = ns["_quantize_activations_cached"](x, x, 32)
+    second = ns["_quantize_activations_cached"](x, x, 32)
+    assert second is first
+    # A new model forward gets a fresh ForwardContext.  Even though the
+    # inference tensor object/pointer is unchanged (and may have been
+    # mutated in place), its cached activation must not be reused.
+    ns["_context_state"]["current"] = FakeForwardContext()
+    third = ns["_quantize_activations_cached"](x, x, 32)
+    assert third is not first
+    assert ns["_wint8_ops"].calls == 2
+    assert x.version_attempts == 0
+
+
+def test_inference_tensor_uncacheable_without_forward_context():
+    ns = _fresh()
+    ns["_context_state"]["current"] = None
+    x = FakeTensor(inference=True)
+    first = ns["_quantize_activations_cached"](x, x, 32)
+    second = ns["_quantize_activations_cached"](x, x, 32)
+    assert second is not first
+    assert ns["_wint8_ops"].calls == 2
+    assert ns["_LAST_ACT_QUANT"] is None
 
 
 def test_inference_tensor_different_identity_misses():
@@ -160,6 +246,53 @@ def test_inference_tensor_different_identity_misses():
     assert ns["_wint8_ops"].calls == 2
 
 
+def test_same_layer_misses_but_paired_layers_reuse():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    layer_a = FakeForwardContext()
+    layer_b = FakeForwardContext()
+    first = ns["_quantize_activations_cached"](x, x, 32, layer=layer_a)
+    second = ns["_quantize_activations_cached"](x, x, 32, layer=layer_b)
+    assert second is first
+    assert ns["_wint8_ops"].calls == 1
+    # Calling the same cached layer again must not reuse a potentially mutated
+    # input buffer; only distinct paired projections may share the cache.
+    third = ns["_quantize_activations_cached"](x, x, 32, layer=layer_a)
+    assert third is not first
+    assert ns["_wint8_ops"].calls == 2
+
+
+def test_capture_transition_and_capture_reuse():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    first = ns["_quantize_activations_cached"](x, x, 32)
+    assert ns["_quantize_activations_cached"](x, x, 32) is first
+    assert ns["_wint8_ops"].calls == 1
+    # An eager cache entry must never suppress quantization in a captured graph.
+    ns["_torch"].cuda.capturing = True
+    captured = ns["_quantize_activations_cached"](x, x, 32)
+    assert captured is not first
+    assert ns["_wint8_ops"].calls == 2
+    # Paired projections inside the same capture and forward may reuse it.
+    assert ns["_quantize_activations_cached"](x, x, 32) is captured
+    assert ns["_wint8_ops"].calls == 2
+
+
+def test_workspace_write_and_stream_change_invalidate_cache():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    first = ns["_quantize_activations_cached"](x, x, 32)
+    assert ns["_quantize_activations_cached"](x, x, 32) is first
+    ns["_wint8_ops"].gen += 1
+    second = ns["_quantize_activations_cached"](x, x, 32)
+    assert second is not first
+    assert ns["_wint8_ops"].calls == 2
+    ns["_torch"].cuda.stream_id = 456
+    third = ns["_quantize_activations_cached"](x, x, 32)
+    assert third is not second
+    assert ns["_wint8_ops"].calls == 3
+
+
 def test_unknown_version_never_reuses():
     ns = _fresh()
     x = FakeTensor(version=float("nan"))
@@ -168,6 +301,9 @@ def test_unknown_version_never_reuses():
     assert second is not first
     assert ns["_wint8_ops"].calls == 2
     assert ns["_LAST_ACT_QUANT"] is None
+    # The unknown-version path must actually reach tensor._version and fail,
+    # rather than silently comparing against a fresh NaN object.
+    assert x.version_attempts == 2
 
 
 def test_cache_uses_inference_aware_version_key():
