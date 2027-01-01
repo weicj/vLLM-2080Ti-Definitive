@@ -6930,9 +6930,23 @@ class ConsoleAppTests(unittest.TestCase):
             text = "\n".join(app.snapshot_lines(112, 34, "none"))
             self.assertIn("实例管理", text)
             cv = app.build_canvas(112, 34)
-            header = next(h for h in cv.hits if h.action == ("nav", "instances"))
+            header = max(
+                (h for h in cv.hits if h.action == ("nav", "instances")),
+                key=lambda h: h.y,
+            )
+            self.assertGreater(header.y, 0)
             row = next(h for h in cv.hits if h.action == ("instance_select", "main"))
             self.assertGreaterEqual(row.y, header.y + 2)
+            self.assertFalse(
+                [
+                    h
+                    for h in cv.hits
+                    if isinstance(h.action, tuple)
+                    and h.action
+                    and h.action[0] == "instance_select"
+                    and h.y == header.y + 1
+                ]
+            )
             app.close()
 
     def test_keyboard_only_cache_page_bind_reuse_delete_clear(self) -> None:

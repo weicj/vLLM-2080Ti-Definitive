@@ -550,8 +550,8 @@ class RenderMixin:
             )
             cv.add_hit(x + 1, row_y, w - 2, current_row_h, ("nav", page_id))
             y_cursor += current_row_h
-        # Leave one blank row so the clickable management header is visually
-        # separated from the concrete instance rows below it.
+        # Leave one blank row above the management header and another one
+        # between the header and the concrete instance rows below it.
         info_y = y_cursor + 2
         bottom = y + h - 2
         if info_y >= bottom:
@@ -584,7 +584,7 @@ class RenderMixin:
             width=3,
             bg=theme.panel_alt,
         )
-        info_y += 1
+        info_y += 2
         list_rows = max(0, bottom - info_y + 1)
         records = self.instances.list()
         if list_rows > 0 and records:
