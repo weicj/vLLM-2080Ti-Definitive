@@ -10,6 +10,7 @@ from vllm.v1.attention.ops.int4_group32 import load_int4_group32
 
 STAGED_PREFILL_WORKSPACE_BYTES = 64 << 20
 STAGED_PREFILL_MIN_WORKSPACE_BYTES = 256
+STAGED_PREFILL_MAX_RETAINED_WRAPPERS = 8
 
 
 def merge_attention_state_(acc_o, acc_lse, part_o, part_lse):
@@ -161,7 +162,7 @@ class Int4FlashInferPrefill:
             self.workspace is not None and self.workspace_bytes < float_bytes
         )
         int_grows = bool(self.wrappers) and int_bytes > self.wrapper_int_bytes
-        if workspace_grows or int_grows or len(self.wrappers) > count:
+        if workspace_grows or int_grows:
             self._synchronize_stream()
         if self.workspace is None or self.workspace_bytes < float_bytes:
             self.workspace = torch.empty(
@@ -171,11 +172,14 @@ class Int4FlashInferPrefill:
             workspace_changed = True
         else:
             workspace_changed = False
-        if len(self.wrappers) > count:
-            # Plan slots are allocated on demand for the current batch; drop
-            # historical slots so an earlier wide batch does not pin wrapper
-            # workspaces for the rest of the process lifetime.
-            del self.wrappers[count:]
+        retain = max(count, STAGED_PREFILL_MAX_RETAINED_WRAPPERS)
+        if len(self.wrappers) > retain:
+            # Keep a bounded high-water pool so changing batch segment counts
+            # (for example long/short prefill alternation) does not synchronize
+            # and reallocate wrappers on every routine shrink.  Only prune
+            # above the retention cap.
+            self._synchronize_stream()
+            del self.wrappers[retain:]
         if workspace_changed or int_bytes > self.wrapper_int_bytes:
             self.wrapper_int_bytes = max(self.wrapper_int_bytes, int_bytes)
             for wrapper in self.wrappers:
