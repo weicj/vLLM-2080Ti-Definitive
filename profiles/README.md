@@ -191,10 +191,19 @@ Match the filename to the route values. The context label uses decimal thousands
 `none`, `mtp`, `dflash`, or `dspark` and set `SPECULATIVE_TOKENS` to the
 draft length. DSpark loads its draft from the official Inkling checkpoint.
 
-Use one `KEY=value` per line. Required fields are `MODEL_FAMILY`,
-`MODEL_VARIANT`, `QUANTIZATION`, `KV_CACHE_DTYPE`, `MAX_MODEL_LEN`,
-`GPU_UTIL`, `MAX_NUM_SEQS`, `MESSAGE_TYPE`, `SPECULATIVE_METHOD`, and
-`SPECULATIVE_TOKENS`. [Example Profile](qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env)
+A Profile is a context and memory reference for a route, not a hard model
+metadata constraint. Checkpoint properties (`MODEL_FAMILY`, `MODEL_VARIANT`,
+`QUANTIZATION`) are derived from `MODEL_DIR` (`config.json`, GGUF metadata, and
+`hf_quant_config.json`/`params.json` when available). Explicit CLI/environment
+overrides win; legacy values in a Profile are used only as a fallback when
+checkpoint metadata is unavailable, and a metadata mismatch does not reject a
+route that the runtime can start.
+
+Use one `KEY=value` per line. Required fields are `KV_CACHE_DTYPE`,
+`MAX_MODEL_LEN`, `GPU_UTIL`, `MAX_NUM_SEQS`, `MESSAGE_TYPE`,
+`SPECULATIVE_METHOD`, and `SPECULATIVE_TOKENS`. The legacy metadata keys
+`MODEL_FAMILY`, `MODEL_VARIANT`, and `QUANTIZATION` remain optional for local
+Profiles. [Example Profile](qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env)
 
 The launcher selects the KV page layout and displays it in `--print-config`.
 Existing `VLLM_KV_CACHE_LAYOUT` overrides still take precedence.

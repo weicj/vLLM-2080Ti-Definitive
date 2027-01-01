@@ -2262,6 +2262,61 @@ reset_route_profile_fields() {
   done
 }
 
+profile_key_supported_for_family() {
+  local key=$1
+  local family=$2
+  case "$key" in
+    MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION)
+      [[ "$family" == muse_glimmer ]]
+      ;;
+    QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION)
+      [[ "$family" == qwen4_moe ]]
+      ;;
+    QWEN4_*)
+      [[ "$family" == qwen4_moe || "$family" == qwen4 ]]
+      ;;
+    MUSE_*)
+      [[ "$family" == muse_glimmer ]]
+      ;;
+    NEMO_*)
+      [[ "$family" == nemochonk ]]
+      ;;
+    INKLING_*)
+      [[ "$family" == inkling2 ]]
+      ;;
+    GGUF_*)
+      [[ "$family" == qwen4 || "$family" == qwen4_moe || "$family" == deepseek_v41 ]]
+      ;;
+    DECODE_CONTEXT_PARALLEL_SIZE)
+      [[ "$family" == qwen4_moe ]]
+      ;;
+    VLLM_SM75_PREFER_HUMMING)
+      [[ "$family" == qwen4_moe || "$family" == qwen35 || "$family" == qwen35moe ]]
+      ;;
+    DEEPSEEK_MARLIN)
+      [[ "$family" == deepseek_v41 ]]
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+}
+
+profile_reference_family() {
+  local file=$1
+  local family line key value
+  family=$(read_profile_value "$file" MODEL_FAMILY)
+  if [[ -z "$family" ]]; then
+    while IFS='=' read -r key value; do
+      if [[ "$key" == MODEL_FAMILY ]]; then
+        family=$value
+        break
+      fi
+    done < <(profile_path_metadata_hints "$file")
+  fi
+  printf '%s\n' "$family"
+}
+
 profile_key_is_allowed() {
   case "$1" in
     MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|QWEN4_QSA_INDEXER_DECODE_WMMA|QWEN4_SM75_DEFAULT_KV_SCALES|QWEN4_QSA_PREFILL|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
@@ -2410,7 +2465,18 @@ apply_profile_overrides() {
   validate_profile_keys_for_launcher "$file" || return 1
 
   local key value profile_mode profile_mode_value
+  local previous_family=${MODEL_FAMILY:-}
+  local target_family="" profile_family="" detected_target_family=""
   reset_route_profile_fields
+  target_family=${MODEL_FAMILY:-$previous_family}
+  if ! config_key_has_override MODEL_FAMILY && [[ -n "${MODEL_DIR:-}" && -d "$MODEL_DIR" ]]; then
+    detected_target_family=$(guess_model_family "$MODEL_DIR")
+    if [[ -n "$detected_target_family" && "$detected_target_family" != qwen ]]; then
+      target_family=$detected_target_family
+    fi
+  fi
+  [[ "$target_family" == qwen ]] && target_family=""
+  profile_family=$(profile_reference_family "$file")
   profile_mode=$(read_profile_value "$file" MODE)
   if [[ -n "$profile_mode" ]]; then
     profile_mode_value=$(normalize_mode_value "$profile_mode") || {
@@ -2440,6 +2506,18 @@ apply_profile_overrides() {
     [[ -n "$key" ]] || continue
     [[ "$key" == MODE ]] && continue
     config_key_has_override "$key" && continue
+    if [[ -n "$target_family" && -n "$profile_family" && "$target_family" != "$profile_family" ]]; then
+      case "$key" in
+        MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION)
+          # A cross-family profile is a context reference only; it must not
+          # replace the selected checkpoint's model metadata.
+          continue
+          ;;
+      esac
+      if ! profile_key_supported_for_family "$key" "$target_family"; then
+        continue
+      fi
+    fi
     value=$(read_profile_value "$file" "$key")
     if [[ "$key" == GPU_UTIL ]]; then
       value=$(docker_profile_gpu_util "$file" "$value")
@@ -2462,6 +2540,16 @@ apply_profile_overrides() {
     export MODE
     runtime_policy_apply_legacy_mode "$PROFILE_MODE_LEGACY_VALUE" "profile $file" || return 1
     PROFILE_MODE_APPLIED=1
+  fi
+  # Profiles no longer need to carry checkpoint metadata. Fill missing legacy
+  # fields from the profile path as a fallback, then let the selected MODEL_DIR
+  # metadata take precedence (explicit CLI/env overrides still win).
+  if [[ -z "$target_family" || -z "$profile_family" || "$target_family" == "$profile_family" ]]; then
+    apply_profile_path_metadata_hints "$file"
+  fi
+  if [[ -z "${MODEL_FAMILY:-}" && -n "$target_family" ]]; then
+    MODEL_FAMILY=$target_family
+    export MODEL_FAMILY
   fi
 }
 
@@ -2844,12 +2932,8 @@ is_qwen4_t10_dcp2_static_kv_profile() {
   [[ "${QWEN4_SM75_TUNING_RESOLVED:-0}" == 1 &&
      "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 2 && -z "${KV_DISK_CACHE_DIR:-}" ]] || return 1
   profile_file=$(resolve_profile_file) || return 1
-  if [[ "${QUANTIZATION:-}" == fp8 ]]; then
-    [[ "$profile_file" == "$PROFILE_DIR"/qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-@(1x850K|2x360K|3x200K)-text-image.env ]]
-  else
-    [[ "${QUANTIZATION:-}" == modelopt_mixed &&
-       "$profile_file" == "$PROFILE_DIR"/qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-4x262K-text-image.env ]]
-  fi
+  [[ "$profile_file" == "$PROFILE_DIR"/qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-@(1x850K|2x360K|3x200K)-text-image.env ||
+     "$profile_file" == "$PROFILE_DIR"/qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/dflash2-fp8kv-4x262K-text-image.env ]]
 }
 
 is_docker_tp4_t10_qwen_profile() {
@@ -3168,36 +3252,10 @@ list_profiles() {
 }
 
 list_profiles_for_model() {
-  local family=$1
-  local quantization=${2:-}
-  local profile profile_file profile_family profile_variant profile_quantization
-
-  while IFS= read -r profile; do
-    [[ -n "$profile" ]] || continue
-    profile_file="$PROFILE_DIR/$profile"
-    profile_family=$(read_profile_value "$profile_file" MODEL_FAMILY)
-    profile_variant=$(read_profile_value "$profile_file" MODEL_VARIANT)
-
-    if ! model_families_match "$family" "$profile_family"; then
-      continue
-    fi
-
-    if [[ "$family" == qwen* && "$quantization" == fp8 && "$profile_variant" != fp8 ]]; then
-      continue
-    fi
-    if [[ "$family" == qwen* && -n "$quantization" && "$quantization" != fp8 && "$profile_variant" == fp8 ]]; then
-      continue
-    fi
-    if [[ "$family" == qwen4_moe && "$profile_family" == qwen4_moe && -n "$quantization" ]]; then
-      profile_quantization=$(read_profile_value "$profile_file" QUANTIZATION)
-      if [[ "$quantization" != "$profile_quantization" &&
-            ( "$quantization" == compressed-tensors || "$profile_quantization" == compressed-tensors ) ]]; then
-        continue
-      fi
-    fi
-
-    printf '%s\n' "$profile"
-  done < <(list_profiles)
+  # Profiles are context/route references, not a model-metadata allowlist. Show
+  # every profile so an operator can reuse any context budget that fits; the
+  # launcher derives actual model family/quantization from MODEL_DIR at launch.
+  list_profiles
 }
 
 model_families_match() {
@@ -4819,11 +4877,10 @@ select_model_path() {
   printf '%s\n' "$selected"
 }
 
-qwen4_fp8_mtp_draft() {
+qwen4_mtp_draft() {
   local draft=$1
   [[ -r "$draft/config.json" ]] || return 1
-  [[ "$(model_family_from_config "$draft" 2>/dev/null)" == qwen4_moe &&
-     "$(MODEL_FAMILY=qwen4_moe guess_quantization "$draft" 2>/dev/null)" == fp8 ]] || return 1
+  [[ "$(model_family_from_config "$draft" 2>/dev/null)" == qwen4_moe ]] || return 1
 
   python3 - "$draft/config.json" <<'PY_MTP'
 import json
@@ -6221,9 +6278,16 @@ save_current_profile_menu() {
   write_profile_entry "$target_file.tmp" QWEN4_SM75_TUNING "${QWEN4_SM75_TUNING:-auto}"
   write_profile_entry "$target_file.tmp" QWEN4_QSA_INDEXER_DECODE_WMMA "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}"
   write_profile_entry "$target_file.tmp" QWEN4_SM75_DEFAULT_KV_SCALES "${QWEN4_SM75_DEFAULT_KV_SCALES:-1}"
-  write_profile_entry "$target_file.tmp" MODEL_FAMILY "${MODEL_FAMILY:-}"
-  write_profile_entry "$target_file.tmp" MODEL_VARIANT "${MODEL_VARIANT:-}"
-  write_profile_entry "$target_file.tmp" QUANTIZATION "${QUANTIZATION:-}"
+  if config_key_has_override MODEL_FAMILY && [[ -n "${MODEL_FAMILY:-}" ]]; then
+    write_profile_entry "$target_file.tmp" MODEL_FAMILY "$MODEL_FAMILY"
+  fi
+  if config_key_has_override MODEL_VARIANT && [[ -n "${MODEL_VARIANT:-}" ]]; then
+    write_profile_entry "$target_file.tmp" MODEL_VARIANT "$MODEL_VARIANT"
+  fi
+  if { config_key_has_override QUANTIZATION || [[ "${QUANTIZATION_USER_SELECTED:-0}" == 1 ]]; } &&
+     [[ -n "${QUANTIZATION:-}" ]]; then
+    write_profile_entry "$target_file.tmp" QUANTIZATION "$QUANTIZATION"
+  fi
   write_profile_entry "$target_file.tmp" KV_CACHE_MIB "${KV_CACHE_MIB:-}"
   write_profile_entry "$target_file.tmp" MUSE_PARALLEL "${MUSE_PARALLEL:-}"
   write_profile_entry "$target_file.tmp" MUSE_PP_LAYER_PARTITION "${MUSE_PP_LAYER_PARTITION:-}"
@@ -7923,175 +7987,185 @@ stop_service() {
 }
 
 model_family_from_config() {
-  local config_file=${1%/}/config.json
-  [[ -f "$config_file" ]] || return 1
-
-  python3 - "$config_file" "${1%/}" <<'PY'
-import json
-import re
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as config_stream:
-        config = json.load(config_stream)
-except (OSError, json.JSONDecodeError):
-    raise SystemExit(1)
-
-text_config = config.get("text_config")
-if not isinstance(text_config, dict):
-    text_config = {}
-identifiers = [config.get("model_type", ""), text_config.get("model_type", "")]
-identifiers.extend(config.get("architectures") or [])
-identifiers.extend(text_config.get("architectures") or [])
-normalized = " ".join(str(value).lower().replace("-", "_") for value in identifiers)
-compact = re.sub(r"[^a-z0-9]+", "", normalized)
-configs = (config, text_config)
-directory = (sys.argv[2] if len(sys.argv) > 2 else "").lower()
-
-if any(isinstance(cfg, dict) and cfg.get("hybrid_layer_pattern") and cfg.get("gdp") for cfg in configs):
-    print("nemochonk")
-elif "deepseek_v41" in normalized or "deepseekv41" in compact:
-    print("deepseek_v41")
-elif (
-    "mistral_large5" in normalized
-    or "mistral_large_5" in normalized
-    or "mistrallarge5" in compact
-    or "nemochonk" in compact
-):
-    print("nemochonk")
-elif "muse_glimmer" in normalized or "museglimmer" in compact:
-    print("muse_glimmer")
-elif any(token in directory for token in ("nemochonk", "nemo-chonk", "nemo_chonk")):
-    print("nemochonk")
-elif any(token in directory for token in ("muse-glimmer", "muse_glimmer", "museglimmer")):
-    print("muse_glimmer")
-elif "deepseek" in directory and ("v4.1" in directory or "v41" in directory):
-    print("deepseek_v41")
-elif "qwen4_moe" in normalized or "qwen4moe" in compact:
-    print("qwen4_moe")
-elif "qwen4" in compact:
-    print("qwen4")
-elif "qwen3_5_moe" in normalized or "qwen35moe" in compact:
-    print("qwen35moe")
-elif (
-    "qwen3_5" in normalized
-    or "qwen3.5" in normalized
-    or "qwen3_8" in normalized
-    or "qwen3.8" in normalized
-    or "qwen35" in compact
-    or "qwen38" in compact
-):
-    print("qwen35")
-elif "gemma4" in compact:
-    print("gemma4")
-elif "inkling2" in compact:
-    print("inkling2")
-else:
-    raise SystemExit(1)
-PY
+  local dir=${1:-}
+  [[ -n "$dir" && -d "$dir" ]] || return 1
+  local detected=""
+  detected=$(python3 "$MANAGER_ROOT/tools/launcher_model_metadata.py" --dir "$dir" --field family 2>/dev/null || true)
+  [[ -n "$detected" ]] || return 1
+  printf '%s\n' "$detected"
 }
 
 guess_model_family() {
   local dir=${1:-}
-  local dir_l=${dir,,}
-  local detected
-
-  detected=$(model_family_from_config "$dir" 2>/dev/null || true)
+  local detected=""
+  [[ -n "$dir" ]] || { echo qwen; return 0; }
+  detected=$(python3 "$MANAGER_ROOT/tools/launcher_model_metadata.py" --dir "$dir" --field family 2>/dev/null || true)
   if [[ -n "$detected" ]]; then
     printf '%s\n' "$detected"
-    return 0
+  else
+    echo qwen
   fi
-
-  case "$dir_l" in
-    *nemochonk*|*nemo-chonk*|*nemo_chonk*) echo nemochonk ;;
-    *muse-glimmer*|*muse_glimmer*|*museglimmer*) echo muse_glimmer ;;
-    *deepseek*v4.1*|*deepseek*v41*) echo deepseek_v41 ;;
-    *gemma*) echo gemma4 ;;
-    *inkling-2*|*inkling2*) echo inkling2 ;;
-    *qwen4*|*flash-next*|*flash_next*) echo qwen4 ;;
-    *qwen*moe*|*moe*qwen*) echo qwen35moe ;;
-    *qwen3.5*|*qwen3_5*|*qwen35*|*qwen3.6*|*qwen36*|*qwen3.8*|*qwen3_8*|*qwen38*) echo qwen35 ;;
-    *) echo qwen ;;
-  esac
 }
 
 guess_quantization() {
-  local dir=${1,,}
-  local config=${1:+$1/config.json}
+  local dir=${1:-}
   local detected=""
-  if [[ -n "$config" && -r "$config" ]]; then
-    detected=$(python3 - "$config" <<'PY_QUANT'
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as stream:
-        config = json.load(stream)
-except (OSError, ValueError):
-    raise SystemExit(0)
-if not isinstance(config, dict):
-    raise SystemExit(0)
-text_config = config.get("text_config")
-if not isinstance(text_config, dict):
-    text_config = {}
-quant = config.get("quantization_config")
-if not isinstance(quant, dict):
-    quant = {}
-if not quant:
-    quant = text_config.get("quantization_config") or {}
-    if not isinstance(quant, dict):
-        quant = {}
-method = quant.get("quant_method")
-if method == "modelopt":
-    algo = str(quant.get("quant_algo") or "")
-    if algo == "MIXED_PRECISION":
-        method = "modelopt_mixed"
-    elif algo == "FP8":
-        method = "modelopt"
-    else:
-        # Leave unknown ModelOpt variants (NVFP4, MXFP8, custom
-        # algorithms) to vLLM's config-driven auto-detection.
-        method = None
-formats = set()
-if isinstance(quant.get("format"), str):
-    formats.add(quant["format"])
-groups = quant.get("config_groups")
-if isinstance(groups, dict):
-    for group in groups.values():
-        if isinstance(group, dict) and isinstance(group.get("format"), str):
-            formats.add(group["format"])
-if method in {"fp8", "modelopt", "modelopt_mixed"} or (
-    method == "compressed-tensors"
-    and bool(formats & {"pack-quantized", "nvfp4-pack-quantized"})
-):
-    print(method)
-elif quant:
-    # An explicit quantization config is authoritative: do not fall back to
-    # directory-name heuristics when its variant is unrecognized.
-    print("__no_guess__")
-PY_QUANT
-  )
+  if [[ -n "$dir" ]]; then
+    detected=$(python3 "$MANAGER_ROOT/tools/launcher_model_metadata.py" --dir "$dir" --field quantization 2>/dev/null || true)
   fi
   if [[ "$detected" == "__no_guess__" ]]; then
     return 0
   elif [[ -n "$detected" ]]; then
     printf '%s\n' "$detected"
-  elif [[ "$dir" == *fp8* ]]; then
+    return 0
+  fi
+  local dir_l=${dir,,}
+  if [[ "$dir_l" == *fp8* ]]; then
     echo fp8
-  elif [[ "$dir" == *gptq* ]]; then
+  elif [[ "$dir_l" == *gptq* ]]; then
     echo gptq_marlin
-  elif [[ "$dir" == *awq* ]]; then
+  elif [[ "$dir_l" == *awq* ]]; then
     echo awq_marlin
-  elif [[ "$dir" == *quark* ]]; then
+  elif [[ "$dir_l" == *quark* ]]; then
     echo quark
   else
     echo ""
   fi
 }
 
+guess_model_variant() {
+  local dir=${1:-${MODEL_DIR:-}}
+  [[ -n "$dir" ]] || return 0
+  python3 "$MANAGER_ROOT/tools/launcher_model_metadata.py" --dir "$dir" --field variant 2>/dev/null || true
+}
+
+profile_path_metadata_hints() {
+  local file=${1:-}
+  [[ -n "$file" && -f "$file" ]] || return 0
+  local rel="" abs profile_abs
+  case "$file" in
+    "$PROFILE_DIR"/*)
+      rel=${file#"$PROFILE_DIR"/}
+      ;;
+    *)
+      abs=$(realpath -m -- "$file" 2>/dev/null || printf '%s' "$file")
+      profile_abs=$(realpath -m -- "$PROFILE_DIR" 2>/dev/null || printf '%s' "$PROFILE_DIR")
+      if [[ "$abs" == "$profile_abs"/* ]]; then
+        rel=${abs#"$profile_abs"/}
+      fi
+      ;;
+  esac
+  [[ -n "$rel" ]] || return 0
+  python3 "$MANAGER_ROOT/tools/launcher_model_metadata.py" --profile-relative "$rel" 2>/dev/null || true
+}
+
+apply_profile_path_metadata_hints() {
+  local file=${1:-}
+  local line key value
+  while IFS= read -r line; do
+    [[ "$line" == *=* ]] || continue
+    key=${line%%=*}
+    value=${line#*=}
+    case "$key" in
+      MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION) ;;
+      *) continue ;;
+    esac
+    [[ -n "$value" ]] || continue
+    config_key_has_override "$key" && continue
+    [[ -n "${!key:-}" ]] && continue
+    printf -v "$key" '%s' "$value"
+    export "$key"
+    if [[ "$key" == QUANTIZATION ]]; then
+      QUANTIZATION_USER_SELECTED=0
+    fi
+  done < <(profile_path_metadata_hints "$file")
+}
+
+# Resolve checkpoint metadata from the selected MODEL_DIR. Explicit CLI/env
+# overrides always win. Profile metadata is only a legacy fallback for unknown
+# checkpoints; a mismatch must never reject a route that can actually start.
+resolve_model_metadata() {
+  local dir=${MODEL_DIR:-}
+  [[ -n "$dir" && -d "$dir" ]] || return 0
+  local detected_family="" detected_quant="" detected_variant="" has_metadata=0
+  local gguf_route_variant_hint=0 gguf_route_quant_hint=0 qwen4_gguf_route=0
+  [[ "${MODEL_VARIANT:-}" == flash-next-gguf ]] && gguf_route_variant_hint=1
+  [[ "${QUANTIZATION:-}" == gguf ]] && gguf_route_quant_hint=1
+  if [[ -f "$dir/config.json" || -f "$dir/params.json" || -f "$dir/hf_quant_config.json" ]] ||
+     compgen -G "$dir/*.gguf" >/dev/null; then
+    has_metadata=1
+  fi
+  detected_family=$(python3 "$MANAGER_ROOT/tools/launcher_model_metadata.py" --dir "$dir" --field family-authoritative 2>/dev/null || true)
+  if ! config_key_has_override MODEL_FAMILY; then
+    if [[ -n "$detected_family" ]]; then
+      MODEL_FAMILY=$detected_family
+      export MODEL_FAMILY
+    fi
+  fi
+  if [[ -z "${MODEL_FAMILY:-}" ]]; then
+    detected_family=$(guess_model_family "$dir")
+    if [[ -n "$detected_family" ]]; then
+      MODEL_FAMILY=$detected_family
+      export MODEL_FAMILY
+    fi
+  fi
+  if [[ "${MODEL_FAMILY:-}" == qwen4 ]] &&
+     { [[ -n "${GGUF_FILE:-}" ]] || (( gguf_route_variant_hint || gguf_route_quant_hint )); }; then
+    # Flash Next GGUF uses a base config/tokenizer directory for MODEL_DIR and
+    # keeps the actual GGUF shard in GGUF_FILE. The base config carries no
+    # weight metadata, so preserve the GGUF route hint from the profile.
+    qwen4_gguf_route=1
+  fi
+
+  if ! config_key_has_override QUANTIZATION; then
+    detected_quant=$(guess_quantization "$dir")
+    if (( qwen4_gguf_route )) && [[ -z "$detected_quant" ]]; then
+      detected_quant=gguf
+    fi
+    if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
+      # The DeepSeek loader selects its checkpoint quantization itself. A
+      # legacy profile value must not block startup.
+      QUANTIZATION=none
+      detected_quant=""
+    elif [[ -z "$detected_quant" && "${MODEL_FAMILY:-}" == inkling2 ]]; then
+      detected_quant=inkling2
+    elif [[ -z "$detected_quant" && "${MODEL_FAMILY:-}" == muse_glimmer ]]; then
+      case "${dir,,}" in
+        *fractional_q4*|*int4*) detected_quant=fractional_q4 ;;
+        *humming*|*int8*) detected_quant=humming ;;
+      esac
+    fi
+    if [[ -n "$detected_quant" ]]; then
+      QUANTIZATION=$detected_quant
+      QUANTIZATION_USER_SELECTED=0
+      export QUANTIZATION
+    elif (( has_metadata )) && [[ "${MODEL_FAMILY:-}" != deepseek_v41 ]]; then
+      # An explicit checkpoint config with no recognized quantization label
+      # must not inherit stale legacy profile metadata; let vLLM auto-detect.
+      QUANTIZATION=""
+      QUANTIZATION_USER_SELECTED=0
+      export QUANTIZATION
+    fi
+  fi
+
+  if ! config_key_has_override MODEL_VARIANT; then
+    detected_variant=$(guess_model_variant "$dir")
+    if (( qwen4_gguf_route )) && [[ -z "$detected_variant" ]]; then
+      detected_variant=flash-next-gguf
+    fi
+    if [[ -n "$detected_variant" ]]; then
+      MODEL_VARIANT=$detected_variant
+      export MODEL_VARIANT
+    elif (( has_metadata )); then
+      MODEL_VARIANT=""
+      export MODEL_VARIANT
+    fi
+  fi
+  return 0
+}
+
 refresh_quantization_after_model_select() {
   local detected
-  detected=$(guess_quantization "${MODEL_DIR:-}")
   # Humming is an explicit runtime opt-in. Do not let config auto-detection
   # replace a user-selected quantization backend when changing target models.
   if [[ "${QUANTIZATION:-}" == humming ]] &&
@@ -8099,8 +8173,31 @@ refresh_quantization_after_model_select() {
        [[ "${QUANTIZATION_USER_SELECTED:-0}" == 1 ]]; }; then
     return 0
   fi
+  detected=$(guess_quantization "${MODEL_DIR:-}")
+  if [[ -z "$detected" ]]; then
+    case "${MODEL_FAMILY:-}" in
+      inkling2) detected=inkling2 ;;
+      muse_glimmer)
+        case "${MODEL_DIR,,}" in
+          *fractional_q4*|*int4*) detected=fractional_q4 ;;
+          *humming*|*int8*) detected=humming ;;
+        esac
+        ;;
+    esac
+  fi
   QUANTIZATION=$detected
   QUANTIZATION_USER_SELECTED=0
+  local detected_variant
+  detected_variant=$(guess_model_variant "${MODEL_DIR:-}")
+  if [[ -n "$detected_variant" ]]; then
+    MODEL_VARIANT=$detected_variant
+    export MODEL_VARIANT
+  elif [[ -n "${MODEL_DIR:-}" && -d "$MODEL_DIR" ]] &&
+       { [[ -f "$MODEL_DIR/config.json" || -f "$MODEL_DIR/params.json" || -f "$MODEL_DIR/hf_quant_config.json" ]] ||
+         compgen -G "$MODEL_DIR/*.gguf" >/dev/null; }; then
+    MODEL_VARIANT=""
+    export MODEL_VARIANT
+  fi
 }
 
 guess_precision_scheme() {
@@ -8816,15 +8913,13 @@ validate_dspine2_route() {
   is_dspine2_route || return 0
 
   if [[ "${MODEL_FAMILY:-}" != qwen4_moe ||
-        "${MODEL_VARIANT:-}" != fp8 ||
-        "${QUANTIZATION:-}" != fp8 ||
         "${KV_CACHE_DTYPE:-}" != fp8 ||
         "${TP_SIZE:-1}" != 4 ||
         "${PP_SIZE:-1}" != 1 ||
         "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 ||
         "${QWEN4_LOOP:-0}" != 0 ||
         "$(docker_resolved_kv_cache_layout)" != BLNHC ]]; then
-    echo "ERROR: DSpine2 requires Qwen4 FP8 weights/KV, TP4 x PP1, DCP1 and BLNHC." >&2
+    echo "ERROR: DSpine2 requires Qwen4 FP8 KV, TP4 x PP1, DCP1 and BLNHC." >&2
     return 1
   fi
   if [[ ! "${MAX_MODEL_LEN:-}" =~ ^[1-9][0-9]*$ ]] ||
@@ -9266,19 +9361,19 @@ qwen_sm75_prefers_humming() {
 
 # Determine whether the current route qualifies for the Qwen4 SM75 tuned-kernel
 # preset and the validated PP1 HC-SP path. Sets:
-#   QWEN4_SM75_TUNING_ELIGIBLE (route/topology/quantization/KV match)
+#   QWEN4_SM75_TUNING_ELIGIBLE (route/topology/KV match)
 #   QWEN4_SM75_HC_SP_ELIGIBLE   (PP1 validated HC-SP route)
 # This is the single source of truth used by both build_args and print_review.
 qwen4_sm75_kv_cache_dtype_eligible() {
+  # The tuning preset is selected by hardware/capability, not by checkpoint
+  # quantization metadata or the profile filename.
   case "${KV_CACHE_DTYPE:-}" in
     fp8|fp8_e4m3|nvfp4) return 0 ;;
-    # FP16 main KV is validated on the TP4/PP1 DCP2 Quality route. Keep the
-    # existing TP2/TP2xPP2 eligibility unchanged until those combinations are
-    # covered by the capability-based gate cleanup.
+    # FP16/auto main KV tuning stays scoped to the validated TP4/PP1 DCP2 route
+    # regardless of the checkpoint weight-quantization label.
     auto|float16|fp16)
       [[ "${TP_SIZE:-}" == 4 && "${PP_SIZE:-1}" == 1 &&
-         "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 2 &&
-         "${QUANTIZATION:-}" == modelopt_mixed ]] && return 0
+         "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 2 ]] && return 0
       ;;
   esac
   return 1
@@ -9289,17 +9384,10 @@ qwen4_sm75_route_eligibility() {
   QWEN4_SM75_HC_SP_ELIGIBLE=0
   [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] || return 0
   qwen4_sm75_kv_cache_dtype_eligible || return 0
-  local qwen4_profile
-  qwen4_profile=$(resolve_profile_file 2>/dev/null) || qwen4_profile=""
   if [[ "${PP_SIZE:-1}" == 1 &&
         "${QWEN4_LOOP:-0}" == 0 &&
-        ( ( "${TP_SIZE:-}" == 4 &&
-            ( "${QUANTIZATION:-}" == modelopt_mixed || "${QUANTIZATION:-}" == fp8 ) ) ||
-          ( "${TP_SIZE:-}" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
-            ( "${QUANTIZATION:-}" == modelopt_mixed ||
-              ( ( "${QUANTIZATION:-}" == compressed-tensors || "${QUANTIZATION:-}" == humming ) &&
-                "${MODEL_VARIANT:-}" == w4a16 &&
-                "$qwen4_profile" == "$PROFILE_DIR"/qwen4-35b-a3b/int4_w4a16/2x16G/tp2/* ) ) ) ) &&
+        ( ( "${TP_SIZE:-}" == 4 ) ||
+          ( "${TP_SIZE:-}" == 2 && "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 ) ) &&
         "${NCCL_P2P_DISABLE:-0}" != 1 &&
         "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
         "${CUSTOM_ALL_REDUCE_MODE:-}" != off && "${DISABLE_CUSTOM_ALL_REDUCE:-0}" != 1 &&
@@ -9312,8 +9400,7 @@ qwen4_sm75_route_eligibility() {
   if [[ "${PP_SIZE:-1}" == 2 &&
         "${QWEN4_PARALLEL:-}" == tp2pp2 &&
         "${QWEN4_LOOP:-0}" == 0 &&
-        ( "${TP_SIZE:-}" == 2 &&
-          ( "${QUANTIZATION:-}" == modelopt_mixed || "${QUANTIZATION:-}" == fp8 ) ) &&
+        "${TP_SIZE:-}" == 2 &&
         "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" == 1 &&
         "${NCCL_P2P_DISABLE:-0}" != 1 &&
         "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-1}" != 0 &&
@@ -9462,14 +9549,17 @@ build_args() {
     return 1
   fi
   if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 &&
-        "${QWEN4_SM75_HC_SP_ELIGIBLE}" != 1 ]]; then
-    echo "ERROR: QWEN4_HC_SP=1 requires a validated PP1 Qwen4 route (Qwen4 DFlash2 on SM75 with a supported TP/quantization/KV combination; the runtime also rejects --enable-hc-sp when PP!=1). Got PP=${PP_SIZE:-1}, TP=${TP_SIZE:-1}, QUANTIZATION=${QUANTIZATION:-}, KV_CACHE_DTYPE=${KV_CACHE_DTYPE:-}, QWEN4_PARALLEL=${QWEN4_PARALLEL:-}. Use QWEN4_HC_SP=0 or auto for TP2xPP2/PP>1 or other ineligible routes." >&2
+        "${PP_SIZE:-1}" != 1 ]]; then
+    echo "ERROR: QWEN4_HC_SP=1 requires a PP1 Qwen4 route (the runtime rejects --enable-hc-sp when PP!=1). Got PP=${PP_SIZE:-1}, TP=${TP_SIZE:-1}, KV_CACHE_DTYPE=${KV_CACHE_DTYPE:-}, QWEN4_PARALLEL=${QWEN4_PARALLEL:-}. Use QWEN4_HC_SP=0 or auto for PP>1 routes." >&2
     return 1
   fi
-  if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_SM75_HC_SP_ELIGIBLE}" == 1 ]]; then
+  if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
     case "${QWEN4_HC_SP:-auto}" in
+      1) VLLM_ARGS+=(--enable-hc-sp) ;;
+      auto)
+        [[ "${QWEN4_SM75_HC_SP_ELIGIBLE}" == 1 ]] && VLLM_ARGS+=(--enable-hc-sp)
+        ;;
       0) ;;
-      1|auto) VLLM_ARGS+=(--enable-hc-sp) ;;
     esac
   fi
   if [[ "${QWEN_FLASH_HAS_PLE:-0}" == 1 ]]; then
@@ -11156,13 +11246,7 @@ prepare_runtime_defaults() {
     VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=$(normalize_cudagraph_memory_profile_value "$VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS") || return 1
     export VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
   fi
-  local detected_model_family
-  detected_model_family=$(guess_model_family "$MODEL_DIR")
-  if [[ -z "${MODEL_FAMILY:-}" ]] || {
-    [[ "$MODEL_FAMILY" == "qwen" ]] && ! config_key_has_explicit_value MODEL_FAMILY
-  }; then
-    MODEL_FAMILY=$detected_model_family
-  fi
+  resolve_model_metadata || return 1
   sm75_compat_route_guard || return 1
   if [[ -n "${QWEN4_MOE_TOP_K:-}" || -n "${QWEN4_MOE_NORM_CALIBRATION:-}" ]]; then
     if [[ "$MODEL_FAMILY" != qwen4_moe || ! "${QWEN4_MOE_TOP_K:-}" =~ ^[1-9][0-9]*$ ||
@@ -11376,7 +11460,7 @@ prepare_runtime_defaults() {
         "$MODEL_FAMILY" != muse_glimmer ]]; then
     local nvfp4_route
     nvfp4_route="${PP_SIZE:-1}:$(effective_speculative_method):$(effective_speculative_tokens)"
-    if [[ "$MODEL_FAMILY" != qwen4_moe || "$QUANTIZATION" != modelopt_mixed ]] ||
+    if [[ "$MODEL_FAMILY" != qwen4_moe ]] ||
        ! mode_allows_graph_compilation || ! mode_allows_fast_features || [[
           "$TP_SIZE" != 2 ||
           "${DECODE_CONTEXT_PARALLEL_SIZE:-1}" != 1 || "${QWEN4_LOOP:-0}" == 1 ||
@@ -11384,7 +11468,7 @@ prepare_runtime_defaults() {
           "${DISABLE_HYBRID_KV_CACHE_MANAGER:-0}" == 1 ||
           ( -n "${MAMBA_CACHE_MODE:-}" && "${MAMBA_CACHE_MODE:-}" != align ) ]] ||
        ! is_on_sm75_gpu_set; then
-      echo "ERROR: NVFP4 KV requires Qwen4 NVFP4, SM75 TP2, a graph-enabled fast/aggressive tier, DCP1 and mamba align." >&2
+      echo "ERROR: NVFP4 KV requires Qwen4 SM75 TP2 x PP1 with a graph-enabled fast/aggressive tier, DCP1 and mamba align." >&2
       return 1
     fi
     case "$nvfp4_route" in
@@ -11403,8 +11487,8 @@ prepare_runtime_defaults() {
           local draft_model
           draft_model=$(effective_speculative_model)
           if [[ -z "$draft_model" || "$draft_model" -ef "$MODEL_DIR" ]] ||
-             ! qwen4_fp8_mtp_draft "$draft_model"; then
-            echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 MTP requires a separate FP8 MTP draft checkpoint via SPECULATIVE_MODEL." >&2
+             ! qwen4_mtp_draft "$draft_model"; then
+            echo "ERROR: Qwen4 NVFP4 KV TP2 x PP2 MTP requires a separate Qwen4 MoE MTP draft checkpoint via SPECULATIVE_MODEL." >&2
             return 1
           fi
         fi
@@ -11416,7 +11500,7 @@ prepare_runtime_defaults() {
     esac
   fi
   if [[ "${KV_CACHE_DTYPE:-}" == nvfp4 && "$MODEL_FAMILY" == muse_glimmer ]]; then
-    if [[ "$QUANTIZATION" != modelopt_mixed ]] || ! mode_allows_graph_compilation || ! mode_allows_fast_features || [[
+    if ! mode_allows_graph_compilation || ! mode_allows_fast_features || [[
           "$(effective_speculative_method)" != dflash ||
           "$(effective_speculative_tokens)" != 7 ]] ||
        ! muse_nvfp4_parallel_supported || ! is_on_sm75_gpu_set ||

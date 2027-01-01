@@ -34,9 +34,6 @@ import launcher_console as lc  # noqa: E402
 
 GPU_SPEC = "0:RTX 2080 Ti:11264:512:cap=7.5,1:RTX 2080 Ti:11264:256:cap=7.5"
 REQUIRED_PROFILE_KEYS = {
-    "MODEL_FAMILY",
-    "MODEL_VARIANT",
-    "QUANTIZATION",
     "KV_CACHE_DTYPE",
     "MAX_MODEL_LEN",
     "GPU_UTIL",
@@ -855,6 +852,157 @@ class ConsoleDataTests(unittest.TestCase):
                     )
                     summary = data.read_model_summary(model)
                     self.assertEqual(summary.quant, "compressed-tensors")
+
+    def test_hf_quant_sidecar_drives_variant_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "model"
+            model.mkdir()
+            (model / "config.json").write_text(
+                json.dumps({"model_type": "qwen3_5"}),
+                encoding="utf-8",
+            )
+            (model / "hf_quant_config.json").write_text(
+                json.dumps(
+                    {
+                        "quantization": {
+                            "quant_method": "compressed-tensors",
+                            "format": "nvfp4-pack-quantized",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            family = data.detect_model_family(model)
+            quant = data.detect_quantization(model, family)
+            self.assertEqual(family, "qwen35")
+            self.assertEqual(quant, "compressed-tensors")
+            self.assertEqual(data.detect_variant(model, family, quant), "nvfp4")
+
+    def test_derived_metadata_is_not_saved_after_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = root / "Qwen3.5-27B-FP8"
+            write_model(model, model_type="qwen3_5", quant="fp8")
+            pdir = root / "profiles"
+            pdir.mkdir()
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model}\n"
+                "MODEL_FAMILY=qwen35\n"
+                "MODEL_VARIANT=fp8\n"
+                "QUANTIZATION=fp8\n"
+                "MAX_MODEL_LEN=131072\n"
+                "GPU_UTIL=0.92\n"
+                "MAX_NUM_SEQS=1\n"
+                "MESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\n"
+                "SPECULATIVE_TOKENS=0\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, config.explicit)
+            saved = config.save_as_profile("derived")
+            values = data.read_env_profile(saved)
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, values)
+
+            # Re-selecting a model clears stale explicit metadata flags left by
+            # older state snapshots, while a genuine humming override survives.
+            config.explicit.update({"MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"})
+            config.set_model(str(model))
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, config.explicit)
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
+            self.assertIn("QUANTIZATION", config.explicit)
+
+            override_state = log_dir / "override.state"
+            override_state.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model}\n"
+                "MODEL_FAMILY=qwen35\n"
+                "MODEL_VARIANT=fp8\n"
+                "QUANTIZATION=humming\n",
+                encoding="utf-8",
+            )
+            override_config = data.LauncherConfig(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=override_state,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertIn("QUANTIZATION", override_config.explicit)
+            override_saved = override_config.save_as_profile("override")
+            override_values = data.read_env_profile(override_saved)
+            self.assertEqual(override_values.get("QUANTIZATION"), "humming")
+
+    def test_reload_replaces_stale_profile_metadata_with_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = root / "Qwen4-35B-A3B-NVFP4-RadixArk"
+            write_model(model, model_type="qwen4_moe", quant="modelopt_mixed")
+            pdir = root / "profiles"
+            profile = pdir / "2x2080Ti" / "qwen" / "legacy.env"
+            profile.parent.mkdir(parents=True)
+            profile.write_text(
+                "MODEL_FAMILY=qwen35\n"
+                "MODEL_VARIANT=fp8\n"
+                "QUANTIZATION=fp8\n"
+                "KV_CACHE_DTYPE=fp8\n"
+                "MAX_MODEL_LEN=131072\n"
+                "GPU_UTIL=0.92\n"
+                "MAX_NUM_SEQS=1\n"
+                "MESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\n"
+                "SPECULATIVE_TOKENS=0\n",
+                encoding="utf-8",
+            )
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model}\n"
+                "PROFILE=2x2080Ti/qwen/legacy.env\n"
+                "MODEL_FAMILY=qwen35\n"
+                "MODEL_VARIANT=fp8\n"
+                "QUANTIZATION=fp8\n"
+                "QWEN4_LOOP=1\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.effective_family(), "qwen4_moe")
+            self.assertEqual(config.get("MODEL_FAMILY"), "qwen4_moe")
+            self.assertEqual(config.get("MODEL_VARIANT"), "nvfp4")
+            self.assertEqual(config.get("QUANTIZATION"), "modelopt_mixed")
+            self.assertEqual(config.get("QWEN4_LOOP"), "1")
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, config.explicit)
+            saved = config.save_as_profile("checkpoint")
+            values = data.read_env_profile(saved)
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, values)
 
     def test_quantization_detection_matrix_and_explicit_humming(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -4002,16 +4150,21 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual([p.path.name for p in gemma], ["gemma.env"])
             app.handle_action(("profiles_apply", str(gemma[0].path)))
             self.assertIn("gemma.env", app.config.profile)
+            # Legacy profile model metadata must not replace the selected checkpoint's metadata.
+            self.assertEqual(app.config.get("MODEL_FAMILY"), "qwen35")
+            self.assertEqual(app.config.get("QUANTIZATION"), "")
             app.open_save_profile_modal()
             app.handle_text("saved")
             app.handle_key(ui.KeyEvent("enter"))
             saved = next(p for p in app.config.profiles if p.path.name == "saved.env")
             values = data.read_env_profile(saved.path)
             self.assertTrue(REQUIRED_PROFILE_KEYS <= set(values))
+            for metadata_key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(metadata_key, values)
             self.assertEqual(app.config.profile, saved.relative)
             app.handle_action(("profiles_clear",))
             self.assertEqual(app.config.profile, "")
-            self.assertEqual(app.config.get("MODEL_FAMILY"), "")
+            self.assertEqual(app.config.get("MODEL_FAMILY"), "qwen35")
             self.assertFalse(any(k in app.config.values and k in data.PROFILE_KEYS for k in ("MAX_MODEL_LEN",)))
 
     def _guide_text(self, app: lc.ConsoleApp, value: str) -> None:
@@ -4204,7 +4357,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.ui_state.auto_match_profile = False
             app.use_model_path(str(model))
             self.assertEqual(app.config.get("MODEL_FAMILY"), "qwen4_moe")
-            self.assertEqual(app.config.get("MODEL_VARIANT"), "")
+            self.assertEqual(app.config.get("MODEL_VARIANT"), "nvfp4")
             app.open_profile_guide_modal()
             self._guide_text(app, "1")
             self._guide_choice(app, "yes")

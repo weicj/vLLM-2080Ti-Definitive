@@ -2838,10 +2838,7 @@ class ConsoleApp(RenderMixin):
                 modal["error"] = tr("profile_guide_arch_compat_note")
                 return
             if kind == "dspine":
-                family = session.get("family")
-                quant = session.get("quantization")
-                variant = session.get("variant") or ""
-                if family != "qwen4_moe" or quant != "fp8" or variant not in {"", "fp8"}:
+                if session.get("family") != "qwen4_moe":
                     modal["error"] = tr("profile_guide_dspine_requires")
                     return
                 session["kv"] = "fp8"

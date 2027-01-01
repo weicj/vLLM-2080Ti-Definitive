@@ -36,9 +36,11 @@ from typing import Any, Iterable, Mapping, Sequence
 try:  # pragma: no cover - import style depends on how the module is loaded
     from .launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
     from . import launcher_presets as presets
+    from . import launcher_model_metadata as model_metadata
 except ImportError:  # pragma: no cover
     from launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
     import launcher_presets as presets
+    import launcher_model_metadata as model_metadata
 
 PresetStore = presets.PresetStore
 PresetError = presets.PresetError
@@ -1295,7 +1297,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profile_guide_back": "Back",
         "profile_guide_next": "Next",
         "profile_guide_start": "Start service",
-        "profile_guide_dspine_requires": "DSpine2 requires a Qwen4 FP8 target model (MODEL_FAMILY=qwen4_moe, MODEL_VARIANT=fp8, QUANTIZATION=fp8).",
+        "profile_guide_dspine_requires": "DSpine2 requires a Qwen4 MoE target model (MODEL_FAMILY=qwen4_moe).",
         "profile_guide_dspark_requires": "DSpark requires an Inkling2 or DeepSeek-V4.1 target model.",
         "profile_guide_dspine_locked_note": "The DSpine2 route locks concurrency=1, text-only input, FP8 KV and context <= 131072.",
         "profile_guide_context_dspine_limit": "DSpine2 supports at most 131072 context tokens.",
@@ -1312,7 +1314,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profile_guide_spec_dflash2": "DFlash2",
         "profile_guide_spec_dflash2_desc": "Default 7 draft tokens; separate DFlash2 draft model",
         "profile_guide_spec_dspine": "DSpine2",
-        "profile_guide_spec_dspine_desc": "Default 7 draft tokens; Qwen4 FP8 DSpine2 draft",
+        "profile_guide_spec_dspine_desc": "Default 7 draft tokens; Qwen4 DSpine2 draft",
         "profile_guide_spec_dspark": "DSpark",
         "profile_guide_spec_dspark_desc": "Default 7 draft tokens; Inkling2 / DeepSeek DSpark draft",
         "profile_guide_spec_mtp": "MTP",
@@ -1728,7 +1730,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profile_guide_back": "上一步",
         "profile_guide_next": "下一步",
         "profile_guide_start": "启动服务",
-        "profile_guide_dspine_requires": "DSpine2 需要 Qwen4 FP8 目标模型（MODEL_FAMILY=qwen4_moe、MODEL_VARIANT=fp8、QUANTIZATION=fp8）。",
+        "profile_guide_dspine_requires": "DSpine2 需要 Qwen4 MoE 目标模型（MODEL_FAMILY=qwen4_moe）。",
         "profile_guide_dspark_requires": "DSpark 需要 Inkling2 或 DeepSeek-V4.1 目标模型。",
         "profile_guide_dspine_locked_note": "DSpine2 路线锁定并发=1、仅文本、FP8 KV 且上下文 ≤ 131072。",
         "profile_guide_context_dspine_limit": "DSpine2 最多支持 131072 上下文 tokens。",
@@ -1745,7 +1747,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "profile_guide_spec_dflash2": "DFlash2",
         "profile_guide_spec_dflash2_desc": "预测数默认 7；使用独立 DFlash2 草稿模型",
         "profile_guide_spec_dspine": "DSpine2",
-        "profile_guide_spec_dspine_desc": "预测数默认 7；Qwen4 FP8 专用 DSpine2 草稿",
+        "profile_guide_spec_dspine_desc": "预测数默认 7；Qwen4 专用 DSpine2 草稿",
         "profile_guide_spec_dspark": "DSpark",
         "profile_guide_spec_dspark_desc": "预测数默认 7；Inkling2 / DeepSeek DSpark 草稿",
         "profile_guide_spec_mtp": "MTP",
@@ -2651,6 +2653,8 @@ PROFILE_KEYS: tuple[str, ...] = (
 
 PROFILE_RESET_KEYS = tuple(k for k in PROFILE_KEYS if k not in {"MODE", *RUNTIME_POLICY_KEYS})
 
+DERIVED_METADATA_KEYS = frozenset({"MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"})
+
 PATH_KEYS = {
     "MODEL_DIR",
     "PROFILE_DIR",
@@ -3063,136 +3067,18 @@ def read_json_file(path: Path) -> dict[str, Any]:
 
 
 def detect_model_family(path: str | Path) -> str:
-    directory = Path(path)
-    config = read_json_file(directory / "config.json") if (directory / "config.json").is_file() else {}
-    text_cfg = config.get("text_config") if isinstance(config.get("text_config"), dict) else {}
-    identifiers = [str(config.get("model_type", "")), str(text_cfg.get("model_type", ""))]
-    arch = config.get("architectures")
-    if isinstance(arch, list):
-        identifiers.extend(str(item) for item in arch)
-    text_arch = text_cfg.get("architectures") if isinstance(text_cfg, dict) else None
-    if isinstance(text_arch, list):
-        identifiers.extend(str(item) for item in text_arch)
-    normalized = " ".join(identifiers).lower().replace("-", "_")
-    compact = re.sub(r"[^a-z0-9]+", "", normalized)
-    # NemoChonk checkpoints use the Mistral Large 5 sparse-MQA layout and can
-    # wrap it in a Pixtral config. The raw HF config identifies it by these
-    # feature fields rather than by a stable model_type.
-    configs = [config] + ([text_cfg] if text_cfg else [])
-    if any(isinstance(cfg, dict) and cfg.get("hybrid_layer_pattern") and cfg.get("gdp") for cfg in configs):
-        return "nemochonk"
-    if "deepseek_v41" in normalized or "deepseekv41" in compact:
-        return "deepseek_v41"
-    if (
-        "mistral_large5" in normalized
-        or "mistral_large_5" in normalized
-        or "mistrallarge5" in compact
-        or "nemochonk" in compact
-    ):
-        return "nemochonk"
-    if "muse_glimmer" in normalized or "museglimmer" in compact:
-        return "muse_glimmer"
-    # Directory names are more reliable than the config model_type for
-    # DFlash draft/assistant checkpoints: their config is Qwen3-based even
-    # when they belong to a Muse or NemoChonk wrapper.
-    lower = str(path).lower()
-    if any(token in lower for token in ("nemochonk", "nemo-chonk", "nemo_chonk")):
-        return "nemochonk"
-    if "muse-glimmer" in lower or "muse_glimmer" in lower or "museglimmer" in lower:
-        return "muse_glimmer"
-    if "deepseek" in lower and ("v4.1" in lower or "v41" in lower):
-        return "deepseek_v41"
-    if "qwen4_moe" in normalized or "qwen4moe" in compact:
-        return "qwen4_moe"
-    if "qwen4" in compact:
-        return "qwen4"
-    if "qwen3_5_moe" in normalized or "qwen35moe" in compact:
-        return "qwen35moe"
-    if (
-        "qwen3_5" in normalized
-        or "qwen3.5" in normalized
-        or "qwen3_8" in normalized
-        or "qwen3.8" in normalized
-        or "qwen35" in compact
-        or "qwen38" in compact
-    ):
-        return "qwen35"
-    if "gemma4" in compact:
-        return "gemma4"
-    if "inkling2" in compact:
-        return "inkling2"
-    # DFlash draft configs (for example Qwen3.8 Flash Next) use Qwen3
-    # architectures; the directory name identifies the target family.
-    if "gemma" in lower:
-        return "gemma4"
-    if "inkling-2" in lower or "inkling2" in lower:
-        return "inkling2"
-    if any(token in lower for token in ("qwen4", "flash-next", "flash_next")):
-        return "qwen4"
-    if any(token in lower for token in ("qwen*moe", "moe*qwen")):
-        return "qwen35moe"
-    if any(
-        token in lower
-        for token in ("qwen3.5", "qwen3_5", "qwen35", "qwen3.6", "qwen36", "qwen3.8", "qwen38", "qwen3_8")
-    ):
-        return "qwen35"
-    if "qwen" in compact:
-        return "qwen"
-    return "qwen"
+    """Detect the model family from config.json, GGUF metadata, or directory name."""
+    return model_metadata.detect_family(path)
 
 
 def detect_quantization(path: str | Path, family: str | None = None) -> str:
-    directory = Path(path)
-    config = read_json_file(directory / "config.json") if (directory / "config.json").is_file() else {}
-    quant = config.get("quantization_config") if config else {}
-    text_cfg = config.get("text_config") if config else None
-    if not isinstance(quant, dict):
-        quant = {}
-    if isinstance(text_cfg, dict) and not quant:
-        quant = text_cfg.get("quantization_config") or {}
-        if not isinstance(quant, dict):
-            quant = {}
-    if isinstance(quant, dict):
-        method = quant.get("quant_method")
-        if method == "modelopt":
-            algo = str(quant.get("quant_algo") or "")
-            if algo == "MIXED_PRECISION":
-                method = "modelopt_mixed"
-            elif algo == "FP8":
-                method = "modelopt"
-            else:
-                # Leave unknown ModelOpt variants (NVFP4, MXFP8, custom
-                # algorithms) to vLLM's config-driven auto-detection.
-                method = None
-        if method in {"fp8", "modelopt", "modelopt_mixed"}:
-            return str(method)
-        formats: set[str] = set()
-        if isinstance(quant.get("format"), str):
-            formats.add(quant["format"])
-        groups = quant.get("config_groups")
-        if isinstance(groups, dict):
-            for group in groups.values():
-                if isinstance(group, dict) and isinstance(group.get("format"), str):
-                    formats.add(group["format"])
-        if method == "compressed-tensors" and formats & {
-            "pack-quantized",
-            "nvfp4-pack-quantized",
-        }:
-            return str(method)
-        if quant:
-            # An explicit quantization config is authoritative: do not fall
-            # back to directory-name heuristics when its variant is unknown.
-            return ""
-    lower = str(path).lower()
-    if "fp8" in lower:
-        return "fp8"
-    if "gptq" in lower:
-        return "gptq_marlin"
-    if "awq" in lower:
-        return "awq_marlin"
-    if "quark" in lower:
-        return "quark"
-    return ""
+    """Detect weight quantization metadata; empty means vLLM auto or unknown."""
+    value = model_metadata.detect_quantization(path, family)
+    return "" if value == "__no_guess__" else value
+
+
+def detect_variant(path: str | Path, family: str | None = None, quantization: str | None = None) -> str:
+    return model_metadata.detect_variant(path, family, quantization)
 
 
 def read_model_summary(path: str | Path) -> ModelSummary:
@@ -3365,14 +3251,15 @@ def scan_profiles(profile_dir: Path) -> list[ProfileInfo]:
             continue
         relative = str(path.relative_to(profile_dir))
         values = read_env_profile(path)
+        hints = model_metadata.profile_path_metadata_hints(relative)
         profiles.append(
             ProfileInfo(
                 path=path,
                 relative=relative,
                 values=values,
-                family=values.get("MODEL_FAMILY", ""),
-                variant=values.get("MODEL_VARIANT", ""),
-                quant=values.get("QUANTIZATION", ""),
+                family=values.get("MODEL_FAMILY", "") or hints["MODEL_FAMILY"],
+                variant=values.get("MODEL_VARIANT", "") or hints["MODEL_VARIANT"],
+                quant=values.get("QUANTIZATION", "") or hints["QUANTIZATION"],
                 kv_dtype=values.get("KV_CACHE_DTYPE", ""),
                 max_model_len=values.get("MAX_MODEL_LEN", ""),
                 max_num_seqs=values.get("MAX_NUM_SEQS", ""),
@@ -5505,6 +5392,14 @@ class LauncherConfig:
                 if Path(resolved_file).is_file():
                     self.profile_file = resolved_file
                     self.base = read_env_profile(Path(resolved_file))
+        detected_metadata = self._checkpoint_metadata()
+        if detected_metadata:
+            for key in DERIVED_METADATA_KEYS:
+                detected = detected_metadata.get(key, "")
+                current = str(self.values.get(key, ""))
+                base_value = str(self.base.get(key, ""))
+                if not current or current == base_value:
+                    self.values[key] = detected
         family = self.effective_family()
         if not family:
             family = str(self.base.get("MODEL_FAMILY", "")).strip().lower()
@@ -5515,6 +5410,14 @@ class LauncherConfig:
         for key, value in self.values.items():
             if key in PROFILE_KEYS:
                 if self.base.get(key) != value:
+                    if (
+                        key in DERIVED_METADATA_KEYS
+                        and value == detected_metadata.get(key, "")
+                    ):
+                        # Saved state carries derived checkpoint metadata.
+                        # Do not treat it as a user override when rebuilding
+                        # the explicit set after a restart.
+                        continue
                     self.explicit.add(key)
             elif (
                 key not in PATH_KEYS
@@ -5560,6 +5463,21 @@ class LauncherConfig:
 
     def scan_profiles(self) -> None:
         self.profiles = scan_profiles(self.profile_dir)
+
+    def _checkpoint_metadata(self) -> dict[str, str]:
+        model_dir = self.values.get("MODEL_DIR", "")
+        if not model_dir or not Path(model_dir).is_dir():
+            return {}
+        if not model_metadata.has_checkpoint_metadata(model_dir):
+            return {}
+        family = detect_model_family(model_dir)
+        quant = detect_quantization(model_dir, family)
+        variant = detect_variant(model_dir, family, quant)
+        return {
+            "MODEL_FAMILY": family,
+            "MODEL_VARIANT": variant,
+            "QUANTIZATION": quant,
+        }
 
     def get(self, key: str, default: str = "") -> str:
         value = self.values.get(key)
@@ -5730,13 +5648,14 @@ class LauncherConfig:
             path = Path(self.profile_file)
             if path.is_file():
                 values = read_env_profile(path)
+                hints = model_metadata.profile_path_metadata_hints(self.profile)
                 return ProfileInfo(
                     path=path,
                     relative=self.profile,
                     values=values,
-                    family=values.get("MODEL_FAMILY", ""),
-                    variant=values.get("MODEL_VARIANT", ""),
-                    quant=values.get("QUANTIZATION", ""),
+                    family=values.get("MODEL_FAMILY", "") or hints["MODEL_FAMILY"],
+                    variant=values.get("MODEL_VARIANT", "") or hints["MODEL_VARIANT"],
+                    quant=values.get("QUANTIZATION", "") or hints["QUANTIZATION"],
                     kv_dtype=values.get("KV_CACHE_DTYPE", ""),
                     max_model_len=values.get("MAX_MODEL_LEN", ""),
                     max_num_seqs=values.get("MAX_NUM_SEQS", ""),
@@ -5765,10 +5684,33 @@ class LauncherConfig:
                 continue
             if self.values.get(key) == value:
                 self.values.pop(key, None)
+        model_dir = self.get("MODEL_DIR", "")
+        actual_family = ""
+        actual_quant = ""
+        actual_variant = ""
+        checkpoint_metadata = False
+        if model_dir and Path(model_dir).is_dir():
+            checkpoint_metadata = model_metadata.has_checkpoint_metadata(model_dir)
+            if checkpoint_metadata:
+                actual_family = detect_model_family(model_dir)
+                actual_quant = detect_quantization(model_dir, actual_family)
+                actual_variant = detect_variant(model_dir, actual_family, actual_quant)
+        applied_keys: set[str] = set()
         for key, value in info.values.items():
             if key in META_KEYS or key.startswith("LAST_"):
                 continue
+            if key in {"MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"} and checkpoint_metadata:
+                # The selected checkpoint owns its derived metadata; legacy
+                # profile labels must not replace it.
+                continue
+            if key == "MODEL_FAMILY" and actual_family:
+                continue
+            if key == "MODEL_VARIANT" and (actual_variant or actual_quant):
+                continue
+            if key == "QUANTIZATION" and actual_quant:
+                continue
             self.values[key] = value
+            applied_keys.add(key)
             self.explicit.discard(key)
         # Legacy profile MODE is loaded as a compatibility preset: fill axes
         # the profile did not set itself.
@@ -5777,11 +5719,37 @@ class LauncherConfig:
             for key, preset_value in LEGACY_MODE_PRESETS[profile_mode].items():
                 if not str(info.values.get(key, "")).strip() and key not in self.explicit:
                     self.values[key] = preset_value
+        # Profiles without metadata fall back to their path-derived reference
+        # metadata only when the selected checkpoint cannot provide it.
+        for key, fallback in (
+            ("MODEL_FAMILY", info.family),
+            ("MODEL_VARIANT", info.variant),
+            ("QUANTIZATION", info.quant),
+        ):
+            if not fallback:
+                continue
+            if key in applied_keys or key in META_KEYS:
+                continue
+            if checkpoint_metadata:
+                continue
+            if key == "MODEL_FAMILY" and actual_family:
+                continue
+            if key == "MODEL_VARIANT" and (actual_variant or actual_quant):
+                continue
+            if key == "QUANTIZATION" and actual_quant:
+                continue
+            if key in self.explicit:
+                continue
+            self.values[key] = fallback
+            applied_keys.add(key)
         self.base = {
             key: value
             for key, value in info.values.items()
-            if key not in META_KEYS and not key.startswith("LAST_")
+            if key not in META_KEYS and not key.startswith("LAST_") and key in applied_keys
         }
+        for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+            if key in applied_keys and key not in self.base:
+                self.base[key] = self.values.get(key, "")
         for key in RUNTIME_POLICY_KEYS:
             if key in self.values and key not in self.base:
                 self.base[key] = self.values[key]
@@ -5826,29 +5794,33 @@ class LauncherConfig:
         self.set("SERVED_NAME", directory.name or "vllm")
         family = detect_model_family(directory)
         quant = detect_quantization(directory, family)
-        self.set("MODEL_FAMILY", family)
+        self.explicit.discard("MODEL_FAMILY")
+        self.set("MODEL_FAMILY", family, explicit=False)
         preserve_explicit_humming = (
             self.get("QUANTIZATION") == "humming"
             and "QUANTIZATION" in self.explicit
         )
         if preserve_explicit_humming:
             pass
-        elif quant:
-            self.set("QUANTIZATION", quant)
-        elif "QUANTIZATION" in self.values or "QUANTIZATION" in self.base:
-            # The new model has no safely mapped quantization (for example
-            # modelopt MXFP8). Keep an explicit empty override so a stale
-            # previous model/profile value cannot force the wrong quantizer.
-            self.set("QUANTIZATION", "")
+        else:
+            self.explicit.discard("QUANTIZATION")
+            if quant:
+                self.set("QUANTIZATION", quant, explicit=False)
+            elif "QUANTIZATION" in self.values or "QUANTIZATION" in self.base:
+                # The new model has no safely mapped quantization (for example
+                # modelopt MXFP8). Keep an empty non-explicit value so a stale
+                # previous model/profile value cannot force the wrong quantizer.
+                self.set("QUANTIZATION", "", explicit=False)
+        self.explicit.discard("MODEL_VARIANT")
+        self.set(
+            "MODEL_VARIANT",
+            detect_variant(directory, family, quant),
+            explicit=False,
+        )
         self.note_recent("target", text)
-        # Drop a profile that belongs to another model family; auto-match if enabled.
-        current = self.current_profile_info()
-        if current and current.family and family and current.family != family:
-            self.profile = ""
-            self.profile_file = ""
-            self.base = {}
-            self.explicit.difference_update(set(PROFILE_KEYS))
-            self._drop_stale_reasoning_parser(family)
+        # A profile is a context/route reference, not a model allowlist. Keep a
+        # selected profile as the context preset even if its old path belongs
+        # to another model family; auto-match may replace it when enabled.
         self.save_state()
         if self.ui_state.auto_match_profile:
             gpu_count = len(normalize_device_list(self.get("GPU_DEVICES", "")))
@@ -5903,16 +5875,6 @@ class LauncherConfig:
             "turboquant_k8v4",
         }
         defaults = {
-            "MODEL_FAMILY": family,
-            "MODEL_VARIANT": self.get("MODEL_VARIANT", "") or "custom",
-            "QUANTIZATION": (
-                effective_value_for_arch(
-                    "QUANTIZATION",
-                    self.get("QUANTIZATION", "") or "auto",
-                    arch_mode,
-                )[0]
-                or "auto"
-            ),
             "KV_CACHE_DTYPE": "auto" if arch_mode == "mainline_compat" else "fp16",
             "MAX_MODEL_LEN": str((model_summary.native_context if model_summary and model_summary.native_context else 0) or 131072),
             "GPU_UTIL": "0.92",
@@ -5925,6 +5887,10 @@ class LauncherConfig:
         for key in PROFILE_KEYS:
             value = self.get(key, "")
             if key == "MODE":
+                continue
+            if key in {"MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"} and not (
+                key in self.explicit and value
+            ):
                 continue
             if arch_mode == "mainline_compat":
                 if is_sm75_only_key(key):

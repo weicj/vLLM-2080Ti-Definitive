@@ -124,8 +124,11 @@ Profile、拓扑、运行参数）。
   预览栏展示架构、原生上下文、检查点/GGUF 文件信息。
 - `Enter` 进入目录（详情按钮可应用模型）；工具栏 `Use this folder`、详情
   `Use as target` / `Use as draft` 应用当前模型。双击模型直接使用，双击普通目录进入。
-- 选择目标模型会更新 `MODEL_DIR`、`SERVED_NAME`、`MODEL_FAMILY`、`QUANTIZATION`，
-  开启“自动应用匹配的配置”时会自动套用最匹配的 Profile。
+- 选择目标模型会更新 `MODEL_DIR`、`SERVED_NAME`，并从检查点（`config.json`/GGUF
+  元数据）自动推导 `MODEL_FAMILY`、`MODEL_VARIANT`、`QUANTIZATION`。保存的 Profile
+  只记录上下文/路线设置，不再写入推导出的元数据；旧式 Profile 元数据不会覆盖当前
+  检查点。开启“自动应用匹配的配置”时会推荐并套用最匹配的 Profile；元数据不匹配的
+  Profile 仍可作为上下文参考应用。
 - **磁盘 KV 缓存目录**（系统 → 运行时与目录，也可在设置 → 缓存中编辑）、
   **配置目录**、**模板目录**、**日志目录**、
   **JIT 缓存目录**（系统 → 运行时与目录）等目录项会打开目录浏览器（标题为

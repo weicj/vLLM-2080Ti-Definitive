@@ -157,9 +157,13 @@ A read-only checkpoint browser replacing long path typing.
   if you use the details button); toolbar `Use this folder` / details `Use as
   target` / `Use as draft` applies the selected model. Double-click uses a model
   directly, double-click enters a normal folder.
-- Selecting a target updates `MODEL_DIR`, `SERVED_NAME`, `MODEL_FAMILY` and
-  `QUANTIZATION`, then auto-applies the best matching route profile when
-  Auto-apply matching profile is enabled.
+- Selecting a target updates `MODEL_DIR` and `SERVED_NAME` and derives
+  `MODEL_FAMILY`, `MODEL_VARIANT`, and `QUANTIZATION` from the checkpoint
+  (`config.json`/GGUF metadata). Saved Profiles describe context/route settings
+  and omit derived metadata; legacy Profile metadata does not override the
+  selected checkpoint. When Auto-apply matching profile is enabled, the console
+  recommends and applies the best matching route Profile; a mismatched Profile
+  can still be applied as a context reference.
 - Directory settings such as **Disk KV cache directory** (System → Runtime &
   paths, also editable under Settings → Cache) and the **Profile**,
   **Template**, **Log** and **JIT cache** directories

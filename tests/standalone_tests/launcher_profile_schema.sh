@@ -314,7 +314,13 @@ profile_without_mode=$(mktemp)
 profile_with_mode=$(mktemp)
 mtp_profile=$(mktemp)
 model_dir=$(mktemp -d)
-trap 'rm -f "$profile_without_mode" "$profile_with_mode" "$mtp_profile"; rm -rf "$model_dir"' EXIT
+muse_model_dir=$(mktemp -d)
+nemo_model_dir=$(mktemp -d)
+qwen4_model_dir=$(mktemp -d)
+printf '%s\n' '{"model_type":"muse_glimmer"}' > "$muse_model_dir/config.json"
+printf '%s\n' '{"model_type":"mistral_large5"}' > "$nemo_model_dir/config.json"
+printf '%s\n' '{"model_type":"qwen4_moe"}' > "$qwen4_model_dir/config.json"
+trap 'rm -f "$profile_without_mode" "$profile_with_mode" "$mtp_profile"; rm -rf "$model_dir" "$muse_model_dir" "$nemo_model_dir" "$qwen4_model_dir"' EXIT
 printf '%s\n' \
   'MODEL_FAMILY=qwen35moe' \
   'MODEL_VARIANT=fp8' \
@@ -520,6 +526,12 @@ SPECULATIVE_METHOD=dflash
   assert_eq 'dspine2/7 (dspine)' "$(current_speculative_label)" "DSpine2 current spec label"
   assert_eq 'dspine2:7' "$(profile_speculative_label "$PROFILE_DIR/qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dspine2-fp8kv-1x131K-text-only.env")" "DSpine2 profile label"
   validate_dspine2_route
+  # A different weight-quantization label must not reject a launchable route.
+  MODEL_VARIANT=w4a16
+  QUANTIZATION=compressed-tensors
+  validate_dspine2_route
+  MODEL_VARIANT=fp8
+  QUANTIZATION=fp8
 
   SPECULATIVE_MODEL=/models/Qwen4-35B-A3B-DSpine2-b8
   assert_eq 0 "$(is_dspine2_route; echo $?)" "DSpine2 name fallback route"
@@ -547,7 +559,7 @@ SPECULATIVE_METHOD=dflash
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  MODEL_DIR=$model_dir
+  MODEL_DIR=$nemo_model_dir
   touch "$MODEL_DIR/params.json"
   GPU_DEVICES=0,1,2,3
   TP_SIZE=1
@@ -837,7 +849,7 @@ done
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  MODEL_DIR=$model_dir
+  MODEL_DIR=$muse_model_dir
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
@@ -897,7 +909,7 @@ ENV
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  MODEL_DIR=$model_dir
+  MODEL_DIR=$muse_model_dir
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
@@ -922,7 +934,7 @@ ENV
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  MODEL_DIR=$model_dir
+  MODEL_DIR=$muse_model_dir
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
@@ -946,7 +958,7 @@ ENV
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  MODEL_DIR=$model_dir
+  MODEL_DIR=$muse_model_dir
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
@@ -968,7 +980,7 @@ ENV
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  MODEL_DIR=$model_dir
+  MODEL_DIR=$muse_model_dir
   GPU_DEVICES=10,11,12,13
   MODE=fast
   apply_profile_overrides "$PROFILE_DIR/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
@@ -1132,7 +1144,7 @@ ENV
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  MODEL_DIR=$model_dir
+  MODEL_DIR=$qwen4_model_dir
   HF_HOME=$model_dir
   HF_HUB_CACHE=$model_dir
   unset SPECULATIVE_MODEL SPECULATIVE_CONFIG SPECULATIVE_METHOD SPECULATIVE_TOKENS
@@ -1188,9 +1200,12 @@ ENV
     > "$hybrid_root/Qwen4-35B-A3B-FP8/config.json"
   printf '%s\n' '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' \
     > "$hybrid_root/Qwen4-35B-A3B-DFlash2/config.json"
-  qwen4_fp8_mtp_draft "$hybrid_root/Qwen4-35B-A3B-FP8"
-  if qwen4_fp8_mtp_draft "$hybrid_root/Qwen4-35B-A3B-DFlash2"; then
-    echo "DFlash2 checkpoint accepted as the FP8 MTP draft" >&2
+  qwen4_mtp_draft "$hybrid_root/Qwen4-35B-A3B-FP8"
+  printf '%s\n' '{"model_type":"qwen4_moe","quantization_config":{"quant_method":"compressed-tensors","format":"pack-quantized"},"mtp_num_hidden_layers":1}' \
+    > "$hybrid_root/Qwen4-35B-A3B-FP8/config.json"
+  qwen4_mtp_draft "$hybrid_root/Qwen4-35B-A3B-FP8"
+  if qwen4_mtp_draft "$hybrid_root/Qwen4-35B-A3B-DFlash2"; then
+    echo "DFlash2 checkpoint accepted as the Qwen4 MTP draft" >&2
     exit 1
   fi
   MODEL_DIR="$hybrid_root/Qwen4-35B-A3B-NVFP4-RadixArk"
@@ -1475,11 +1490,12 @@ ENV
       QWEN4_LOOP=0; KV_CACHE_DTYPE=$kv_bad; qwen4_sm75_route_eligibility
       assert_eq 0 "$QWEN4_SM75_TUNING_ELIGIBLE" "Qwen4 TP2xPP2 $kv_bad KV not eligible" )
   done
-  # FP16/auto KV tuning is scoped to the validated NVFP4-weight Quality route.
+  # FP16/auto KV tuning is scoped to the validated TP4/PP1 DCP2 route; the
+  # checkpoint weight-quantization label must not decide eligibility.
   ( MODEL_FAMILY=qwen4_moe; TP_SIZE=4; PP_SIZE=1; QWEN4_PARALLEL="";
     QUANTIZATION=fp8; KV_CACHE_DTYPE=auto; DECODE_CONTEXT_PARALLEL_SIZE=2;
     qwen4_sm75_route_eligibility
-    assert_eq 0 "$QWEN4_SM75_TUNING_ELIGIBLE" "Qwen4 FP8-weight auto-KV custom DCP2 not eligible" )
+    assert_eq 1 "$QWEN4_SM75_TUNING_ELIGIBLE" "Qwen4 FP8-weight auto-KV DCP2 eligible" )
   # fp8_e4m3 is accepted by the DCP2 validator and must resolve BLNHC too.
   ( MODEL_FAMILY=qwen4_moe; TP_SIZE=4; PP_SIZE=1; QWEN4_PARALLEL="";
     KV_CACHE_DTYPE=fp8_e4m3; DECODE_CONTEXT_PARALLEL_SIZE=2; VLLM_KV_CACHE_LAYOUT="";
@@ -1525,9 +1541,20 @@ ENV
   apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/gguf_iq1_m_coder/4x16G/tp4/dflash2-fp8kv-3x262K-text-image.env"
   prepare_runtime_defaults
   assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next model family"
+  assert_eq flash-next-gguf "$MODEL_VARIANT" "Qwen3.8-Flash-Next GGUF variant from profile path"
+  assert_eq gguf "$QUANTIZATION" "Qwen3.8-Flash-Next GGUF quantization from profile path"
   assert_eq auto "${QWEN4_SM75_TUNING:-}" "Qwen3.8-Flash-Next keeps default QWEN4_SM75_TUNING=auto"
   build_args 127.0.0.1
   assert_eq 0 "${QWEN4_SM75_TUNING_RESOLVED:-}" "Qwen3.8-Flash-Next resolves tuning off"
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--gguf-file' <<<"$args" | grep -Fxq "$(realpath "$qsa_root/dummy.gguf")" || {
+    echo "Qwen3.8-Flash-Next GGUF route did not pass --gguf-file" >&2
+    exit 1
+  }
+  grep -A1 -Fx -- '--gguf-mm-proj' <<<"$args" | grep -Fxq "$(realpath "$qsa_root/dummy-mm.safetensors")" || {
+    echo "Qwen3.8-Flash-Next GGUF route did not pass --gguf-mm-proj" >&2
+    exit 1
+  }
   assert_qsa_flags "Qwen3.8-Flash-Next GGUF route"
 
   export VLLM_SM75_QSA_ATTN_CUDA=0 VLLM_SM75_QSA_INDEXER_CUBLAS=0
@@ -1550,6 +1577,7 @@ ENV
   ! grep -Eq '^VLLM_SM75_QSA_(ATTN_CUDA|INDEXER_CUBLAS)=1$' <<<"$opts"
 
   MODE=normal
+  MODEL_DIR=$qsa_root/Qwen4-35B-A3B-FP8
   SPECULATIVE_MODEL=$qsa_root/Qwen4-35B-A3B-DFlash2
   apply_profile_overrides "$PROFILE_DIR/qwen4-35b-a3b/experimental/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x220K-text-image-dcp1.env"
   prepare_runtime_defaults
@@ -1997,7 +2025,7 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   apply_profile_overrides "$PROFILE_FILE"
   SPECULATIVE_MODEL=$tmp/Qwen4-DFlash2
   for quant in compressed-tensors humming; do
-    QUANTIZATION=$quant
+    set_config_override QUANTIZATION "$quant" cli
     prepare_runtime_defaults
     build_args 127.0.0.1
     args=$(printf '%s\n' "${VLLM_ARGS[@]}")
@@ -2008,6 +2036,7 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
     opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
     grep -Fxq 'VLLM_QWEN4_SM75_TUNING=1' <<<"$opts"
   done
+  unset 'CONFIG_OVERRIDE_SOURCE[QUANTIZATION]' 'CONFIG_OVERRIDE_UNSET[QUANTIZATION]'
 )
 
 (
@@ -2248,6 +2277,152 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
     echo "VLLM_DFLASH_PREP_SEQ_LENS was not forwarded to docker" >&2
     exit 1
   }
+)
+
+(
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  meta_tmp=$(mktemp -d)
+  trap 'rm -rf "$meta_tmp"' EXIT
+  mkdir -p "$meta_tmp/model" "$meta_tmp/ct-model" "$meta_tmp/gguf" "$meta_tmp/sidecar"
+  printf '%s\n' '{"model_type":"qwen4_moe","architectures":["Qwen4MoeForConditionalGeneration"],"quantization_config":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}' \
+    > "$meta_tmp/model/config.json"
+  printf '%s\n' '{"model_type":"qwen4_moe","architectures":["Qwen4MoeForConditionalGeneration"],"quantization_config":{"quant_method":"compressed-tensors","format":"pack-quantized"}}' \
+    > "$meta_tmp/ct-model/config.json"
+  printf '%s\n' '{"model_type":"qwen4_moe","architectures":["Qwen4MoeForConditionalGeneration"]}' \
+    > "$meta_tmp/sidecar/config.json"
+  printf '%s\n' '{"quantization":{"quant_method":"modelopt","quant_algo":"MIXED_PRECISION"}}' \
+    > "$meta_tmp/sidecar/hf_quant_config.json"
+  python3 - "$meta_tmp/gguf/model-Q4_K_M.gguf" <<'PY_GGUF'
+import struct
+import sys
+path = sys.argv[1]
+with open(path, "wb") as stream:
+    stream.write(struct.pack("<4sIQQ", b"GGUF", 3, 0, 2))
+    for key, value in (
+        ("general.architecture", "qwen4_moe"),
+        ("general.name", "Mystery Qwen4 MoE"),
+    ):
+        key_b = key.encode()
+        value_b = value.encode()
+        stream.write(struct.pack("<Q", len(key_b)) + key_b)
+        stream.write(struct.pack("<I", 8))
+        stream.write(struct.pack("<Q", len(value_b)) + value_b)
+PY_GGUF
+  cat > "$meta_tmp/stale.env" <<'ENV'
+MODEL_FAMILY=qwen35
+MODEL_VARIANT=fp8
+QUANTIZATION=fp8
+KV_CACHE_DTYPE=fp8
+MAX_MODEL_LEN=208000
+GPU_UTIL=0.92
+MAX_NUM_SEQS=1
+MESSAGE_TYPE=text-only
+SPECULATIVE_METHOD=none
+SPECULATIVE_TOKENS=0
+ENV
+  nvidia-smi() {
+    if [[ "$*" == *compute_cap* ]]; then
+      printf '7.5\n7.5\n'
+    else
+      printf 'GPU-test\n'
+    fi
+  }
+  recommend_gpu_rank_order() { return 0; }
+  MODEL_DIR=$meta_tmp/model
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  DP_SIZE=1
+  apply_profile_overrides "$meta_tmp/stale.env"
+  prepare_runtime_defaults
+  assert_eq qwen4_moe "$MODEL_FAMILY" "Checkpoint family wins over stale profile metadata"
+  assert_eq modelopt_mixed "$QUANTIZATION" "Checkpoint quantization wins over stale profile metadata"
+  assert_eq nvfp4 "$MODEL_VARIANT" "Checkpoint variant derived with quantization"
+  # Explicit CLI/environment override still wins over checkpoint detection.
+  MODEL_DIR=$meta_tmp/ct-model
+  set_config_override QUANTIZATION humming cli
+  apply_profile_overrides "$meta_tmp/stale.env"
+  prepare_runtime_defaults
+  assert_eq humming "$QUANTIZATION" "Explicit quantization override wins"
+  unset 'CONFIG_OVERRIDE_SOURCE[QUANTIZATION]' 'CONFIG_OVERRIDE_UNSET[QUANTIZATION]'
+  # GGUF metadata provides family/quantization when config.json is absent.
+  assert_eq qwen4_moe "$(guess_model_family "$meta_tmp/gguf")" "GGUF metadata family detection"
+  assert_eq gguf "$(guess_quantization "$meta_tmp/gguf")" "GGUF file quantization detection"
+  # hf_quant_config.json sidecar is used when config.json has no quant block.
+  assert_eq modelopt_mixed "$(guess_quantization "$meta_tmp/sidecar")" "hf_quant_config sidecar quantization detection"
+  mkdir -p "$meta_tmp/sidecar-ct"
+  printf '%s\n' '{"model_type":"qwen3_5"}' \
+    > "$meta_tmp/sidecar-ct/config.json"
+  printf '%s\n' '{"quantization":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized"}}' \
+    > "$meta_tmp/sidecar-ct/hf_quant_config.json"
+  assert_eq nvfp4 "$(guess_model_variant "$meta_tmp/sidecar-ct")" "hf_quant_config sidecar variant detection"
+  # An unrecognized explicit quant config must clear stale profile labels and
+  # let vLLM auto-detect rather than forwarding a mismatched legacy label.
+  mkdir -p "$meta_tmp/unknown"
+  printf '%s\n' '{"model_type":"qwen4_moe","quantization_config":{"quant_method":"compressed-tensors","format":"custom-unknown"}}' \
+    > "$meta_tmp/unknown/config.json"
+  MODEL_DIR=$meta_tmp/unknown
+  apply_profile_overrides "$meta_tmp/stale.env"
+  prepare_runtime_defaults
+  assert_eq qwen4_moe "$MODEL_FAMILY" "Unknown quant config still derives family"
+  assert_eq "" "$QUANTIZATION" "Unknown quant config clears stale profile label"
+  assert_eq "" "$MODEL_VARIANT" "Unknown quant config clears stale profile variant"
+  # Muse NVFP4 runtime selection depends on the derived weight variant, not a
+  # specific quantization label.
+  unset CONFIG_OVERRIDE_SOURCE CONFIG_OVERRIDE_UNSET
+  MODEL_FAMILY=muse_glimmer
+  MODEL_VARIANT=nvfp4
+  QUANTIZATION=compressed-tensors
+  TP_SIZE=2
+  PP_SIZE=1
+  KV_CACHE_DTYPE=nvfp4
+  MUSE_PARALLEL=tp4
+  muse_fast_runtime_selected
+  muse_nvfp4_flashinfer_selected
+)
+
+(
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  cross_tmp=$(mktemp -d)
+  trap 'rm -rf "$cross_tmp"' EXIT
+  mkdir -p "$cross_tmp/qwen-model" "$cross_tmp/profiles"
+  printf '%s\n' '{"model_type":"qwen3_5","architectures":["Qwen3_5ForCausalLM"]}' \
+    > "$cross_tmp/qwen-model/config.json"
+  cat > "$cross_tmp/profiles/muse.env" <<'ENV'
+MODEL_FAMILY=muse_glimmer
+MODEL_VARIANT=fp8
+QUANTIZATION=compressed-tensors
+KV_CACHE_DTYPE=fp8
+MAX_MODEL_LEN=131072
+GPU_UTIL=0.92
+MAX_NUM_SEQS=1
+MESSAGE_TYPE=text-only
+SPECULATIVE_METHOD=none
+SPECULATIVE_TOKENS=0
+MUSE_PARALLEL=tp2pp2
+MUSE_PP_LAYER_PARTITION=29,23
+ENV
+  MODEL_DIR=$cross_tmp/qwen-model
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  DP_SIZE=1
+  nvidia-smi() {
+    if [[ "$*" == *compute_cap* ]]; then
+      printf '7.5\n7.5\n'
+    else
+      printf 'GPU-test\n'
+    fi
+  }
+  recommend_gpu_rank_order() { return 0; }
+  apply_profile_overrides "$cross_tmp/profiles/muse.env"
+  assert_eq "" "${MUSE_PARALLEL:-}" "cross-family Muse parallel cleared"
+  assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "cross-family Muse partition cleared"
+  assert_eq 131072 "$MAX_MODEL_LEN" "cross-family shared route context applied"
+  prepare_runtime_defaults
+  assert_eq qwen35 "$MODEL_FAMILY" "cross-family target family preserved"
 )
 
 echo "launcher_profile_schema_ok"
