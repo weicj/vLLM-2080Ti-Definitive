@@ -506,8 +506,11 @@ void qsa_attn_wmma_launch(
                 "output dtype must be fp32 with return_lse else fp16");
     TORCH_CHECK(!packed ||
                     (lut.defined() && lut.scalar_type() == at::kHalf &&
-                     lut.numel() == 256 && lut.device() == q_device),
+                     lut.numel() == 256 && lut.is_contiguous() &&
+                     lut.device() == q_device),
                 "packed KV paths require a 256-entry half LUT");
+    TORCH_CHECK(!lut.defined() || lut.device() == q_device,
+                "LUT must be on q's CUDA device when provided");
     TORCH_CHECK(q.stride(2) == 1 && k_cache.stride(3) == 1 && v_cache.stride(3) == 1 &&
                     indices.stride(1) == 1 && block_table.stride(1) == 1 &&
                     token_to_req.stride(0) == 1 && output.stride(2) == 1 &&
