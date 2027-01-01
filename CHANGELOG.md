@@ -52,12 +52,8 @@ Optional NemoChonk image `vllm-2080ti:0.3.10-nemo-vllm0.36.0rc1.dev217`.
 
 ### Muse-Glimmer 1.5 30B
 
-- **INT4 3 × 1M image route:** lowers `GPU_UTIL` to `0.88` for the 2 × 2080 Ti
-  22G TP2 profile; `0.92` OOMs on the first 4K prompt and `0.90` runs text but
-  not a 1,792 × 1,792 image. Documents the completed benchmark results
-  (3,753 / 218 tok/s at 4K/128, 3,388 / 221 at 32K/512, 452 tok/s N-way
-  decode, and 3,462,470 startup KV tokens) and notes that three ~990K prompts
-  decode concurrently without OOM or preemption.
+- **INT4 3 × 1M image route:** updates the 2 × 2080 Ti 22G TP2 profile to
+  `GPU_UTIL=0.88`; benchmark results for this profile are not published yet.
 
 ### Launcher and console
 
@@ -89,7 +85,7 @@ Optional NemoChonk image `vllm-2080ti:0.3.10-nemo-vllm0.36.0rc1.dev217`.
 ### Credits
 
 - Thanks to @cghgoe for the original SM75 WMMA QSA decode indexer (PR #292)
-  and to @coolio986 for the Muse INT4 3 × 1M validation results (PR #409).
+  and to @coolio986 for the Muse INT4 3 × 1M profile update (PR #409).
 
 ## v0.3.9
 

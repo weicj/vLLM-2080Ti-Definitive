@@ -48,7 +48,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 178 | 2,297 / 183 | 343 |
 | 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,584 / 201 | 2,293 / 205 | 377 |
 | 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
-| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | 3,753 / 218 | 3,388 / 221 | 452 |
+| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | — | — | — |
 
 #### NVFP4 (W4A16)
 
@@ -97,6 +97,8 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 · **Speculative decoding** · Every row uses DFlash2 (n=7) with FP16 draft KV. Real-task decode depends on draft acceptance.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
+
+· **2080Ti 22G** · The 2 × 2080Ti 22G 3 × 1M INT4 profile is available in the profile guide; benchmark results are not shown yet.
 
 </details>
 
