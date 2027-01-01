@@ -66,6 +66,10 @@ docker_runtime_options() {
   done < <(compgen -e)
 }
 
+is_exported_env() {
+  compgen -e -X "!$1" >/dev/null
+}
+
 docker_runtime_mount() {
   local path=$1 mode=${2:-}
   local source
@@ -282,7 +286,7 @@ muse_runtime_options() {
   MUSE_RUNTIME_OPTIONS=()
   docker_sm75_features_enabled || return 0
   if muse_int4_kv_selected &&
-     [[ ! -v VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB ]]; then
+     ! is_exported_env VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB; then
     MUSE_RUNTIME_OPTIONS+=(--env "VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB")
   fi
   if muse_fast_runtime_selected; then
@@ -308,14 +312,14 @@ muse_runtime_options() {
 qwen4_sm75_env_options() {
   docker_sm75_features_enabled || return 0
   if [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]]; then
-    if [[ ! -v VLLM_QWEN4_SM75_TUNING ]]; then
+    if ! is_exported_env VLLM_QWEN4_SM75_TUNING; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN4_SM75_TUNING=1)
     fi
     # The environment loop forwards only exported variables.
-    if ! compgen -e -X '!VLLM_QWEN4_SM75_GDN_WARPS' >/dev/null; then
+    if ! is_exported_env VLLM_QWEN4_SM75_GDN_WARPS; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN4_SM75_GDN_WARPS=2)
     fi
-    if [[ ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
+    if ! is_exported_env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
     fi
   fi
@@ -333,23 +337,23 @@ qwen4_sm75_env_options() {
     if [[ "${QWEN4_QSA_PREFILL:-auto}" == 0 ]]; then
       qsa_prefill_default=0
     fi
-    if [[ ! -v VLLM_SM75_QSA_INDEXER_CUBLAS ]]; then
+    if ! is_exported_env VLLM_SM75_QSA_INDEXER_CUBLAS; then
       DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_QSA_INDEXER_CUBLAS=$qsa_prefill_default")
     fi
-    if [[ ! -v VLLM_SM75_QSA_ATTN_CUDA ]]; then
+    if ! is_exported_env VLLM_SM75_QSA_ATTN_CUDA; then
       DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_QSA_ATTN_CUDA=$qsa_prefill_default")
     fi
   fi
   if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] &&
      [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]] &&
      [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]] &&
-     [[ ! -v VLLM_SM75_QSA_INDEXER_DECODE_WMMA ]]; then
+     ! is_exported_env VLLM_SM75_QSA_INDEXER_DECODE_WMMA; then
     # Launcher Qwen4-specific opt-in; depends on SM75 tuning and explicit
     # env/--set VLLM_* wins.
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1)
   fi
-  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${TP_SIZE:-1}" == 2 &&
-        ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${TP_SIZE:-1}" == 2 ]] &&
+     ! is_exported_env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB; then
     # Keep QSA's long-prefill scratch within the headroom of a 16 GiB GPU.
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
   fi
