@@ -54,22 +54,60 @@ except Exception:  # Keep the Humming fallback when the experimental .so is abse
 # exact same tensor in the same forward (Muse computes qkv_proj and
 # output_gate_proj from the same hidden_states).  The weakref + version +
 # workspace pointer checks keep this safe across allocation reuse, in-place
-# mutation and CUDA graph capture.
+# mutation and CUDA graph capture.  Inference tensors do not expose a version
+# counter; they are reused only for the same object and pointer within the
+# current generation, without raising version-counter exceptions.
 _LAST_QUANT = None
 _QUANT_GEN = 0
 
 
-def _tensor_version(tensor) -> int | None:
-    """Return the autograd version counter, or None when unavailable.
+def _is_inference_tensor(tensor) -> bool:
+    """Return whether ``tensor`` is an inference tensor.
 
-    Inference tensors created under ``torch.inference_mode`` do not track a
-    version counter at all, so callers must treat ``None`` as "unknown" and
-    refuse to hit the cache rather than reusing a potentially stale result.
+    Inference tensors do not have a version counter.  Check this without
+    touching ``_version`` so inference-mode forwards do not raise and catch a
+    Python exception on every projection.
     """
+    checker = getattr(tensor, "is_inference", None)
+    if callable(checker):
+        try:
+            return bool(checker())
+        except Exception:
+            return False
+    torch_module = globals().get("torch")
+    checker = getattr(torch_module, "is_inference", None)
+    if callable(checker):
+        try:
+            return bool(checker(tensor))
+        except Exception:
+            return False
+    return False
+
+
+def _tensor_version(tensor) -> int | None:
+    """Return the autograd version counter, or None when unavailable."""
+    if _is_inference_tensor(tensor):
+        return None
     try:
         return int(tensor._version)
     except Exception:
         return None
+
+
+def _tensor_version_key(tensor) -> tuple[str, int | None]:
+    """Build a cache key for in-place-change detection.
+
+    Inference-mode tensors are intentionally reusable within the same forward:
+    they have no version counter, but the paired Muse projections consume the
+    same unmodified hidden-state tensor.  Other tensors without a readable
+    version counter remain conservative misses.
+    """
+    if _is_inference_tensor(tensor):
+        return ("inference", None)
+    try:
+        return ("version", int(tensor._version))
+    except Exception:
+        return ("unknown", None)
 
 
 def _invalidate_quant_cache() -> None:
@@ -89,13 +127,14 @@ def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales) -> bool:
         return False
     if cache.get("device") != x.device:
         return False
-    # Any in-place weight/metadata change (or an inference tensor without a
-    # version counter) must not hit the cache.
-    x_version = _tensor_version(x)
-    if x_version is None or cache.get("x_version") != x_version:
+    # Any in-place change to a versioned tensor must not hit the cache.
+    # Inference tensors have no version counter; for them the identity,
+    # pointer and metadata checks below guard the same-forward reuse.
+    x_version = _tensor_version_key(x)
+    if x_version[0] == "unknown" or cache.get("x_version") != x_version:
         return False
-    inputs_version = _tensor_version(inputs)
-    if inputs_version is None or cache.get("inputs_version") != inputs_version:
+    inputs_version = _tensor_version_key(inputs)
+    if inputs_version[0] == "unknown" or cache.get("inputs_version") != inputs_version:
         return False
     if cache["x"]() is not x:
         return False
@@ -437,12 +476,12 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
                     inputs, codes, sums, scales, rows, width, stream
                 )
                 _QUANT_GEN += 1
-                x_version = _tensor_version(x)
-                inputs_version = _tensor_version(inputs)
+                x_version = _tensor_version_key(x)
+                inputs_version = _tensor_version_key(inputs)
                 if (
                     cacheable
-                    and x_version is not None
-                    and inputs_version is not None
+                    and x_version[0] != "unknown"
+                    and inputs_version[0] != "unknown"
                 ):
                     _LAST_QUANT = {
                         "x": weakref.ref(x),

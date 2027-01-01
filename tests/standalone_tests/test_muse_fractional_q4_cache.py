@@ -4,9 +4,9 @@
 The guard lives in ``docker/sm75/runtime/muse/fractional_q4.py``.  Importing
 that module pulls in Triton, vLLM and the CUDA extension, so this test loads
 only the pure-Python cache helpers (``_tensor_version``,
-``_invalidate_quant_cache``, ``_try_reuse_quant``) from the real source file.
-The helpers are exercised with lightweight tensor doubles, so the test runs on
-a CPU-only host without torch installed.
+``_tensor_version_key``, ``_invalidate_quant_cache``, ``_try_reuse_quant``)
+from the real source file.  The helpers are exercised with lightweight tensor
+doubles, so the test runs on a CPU-only host without torch installed.
 
 Usage::
 
@@ -23,7 +23,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FRACTIONAL_Q4 = ROOT / "docker/sm75/runtime/muse/fractional_q4.py"
 CACHE_HELPERS = {
+    "_is_inference_tensor",
     "_tensor_version",
+    "_tensor_version_key",
     "_invalidate_quant_cache",
     "_try_reuse_quant",
 }
@@ -75,6 +77,7 @@ class FakeTensor:
         device="cuda:0",
         ptr=10,
         version=1,
+        inference=False,
         _shape_override=None,
         _stride_override=None,
         _dtype_override=None,
@@ -86,6 +89,8 @@ class FakeTensor:
         self._device = device
         self._ptr = ptr
         self._version_value = version
+        self._inference = inference
+        self.version_attempts = 0
         # Default attributes match the constructor arguments; tests can pass a
         # different override to emulate a tensor whose reported property
         # changed after the cache entry was recorded.
@@ -100,9 +105,13 @@ class FakeTensor:
 
     @property
     def _version(self):
-        if self._version_value is float("nan"):
+        self.version_attempts += 1
+        if self._inference or self._version_value is float("nan"):
             raise RuntimeError("no version counter (inference tensor)")
         return self._version_value
+
+    def is_inference(self):
+        return self._inference
 
     def bump(self):
         self._version_value += 1
@@ -148,8 +157,8 @@ def _cache(ns, x, inputs=None, rows=2, width=32, codes=None, sums=None, scales=N
         "x_shape": x.shape,
         "x_stride": x.stride(),
         "dtype": x.dtype,
-        "x_version": ns["_tensor_version"](x),
-        "inputs_version": ns["_tensor_version"](inputs),
+        "x_version": ns["_tensor_version_key"](x),
+        "inputs_version": ns["_tensor_version_key"](inputs),
         "shape": (rows, width),
         "codes_ptr": codes.data_ptr(),
         "sums_ptr": sums.data_ptr(),
@@ -208,8 +217,39 @@ def test_missing_version_counter_is_never_a_hit():
     ns = _fresh()
     x = FakeTensor(version=float("nan"))
     codes, sums, scales = _cache(ns, x)
-    # Inference tensors have no version counter; cache must not hit.
+    # A non-inference tensor without a readable version counter is unknown
+    # and must never hit the cache.
     assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+
+
+def test_inference_tensor_cache_hits_without_version_exception():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    assert ns["_tensor_version"](x) is None
+    assert ns["_tensor_version_key"](x) == ("inference", None)
+    codes, sums, scales = _cache(ns, x)
+    assert x.version_attempts == 0
+    # Same-forward inference tensors have no version counter but are safe to
+    # reuse; the check must not attempt tensor._version and raise.
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    assert x.version_attempts == 0
+
+
+def test_inference_tensor_mismatches_still_miss():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    codes, sums, scales = _cache(ns, x)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    other = FakeTensor(inference=True, ptr=11)
+    # Different Python identity and pointer must miss even without versions.
+    assert _hit(ns, other, other, 2, 32, codes, sums, scales) is False
+    bad_codes = FakeTensor(
+        inference=True,
+        shape=codes.shape,
+        ptr=codes.data_ptr(),
+        _shape_override=(999,),
+    )
+    assert _hit(ns, x, x, 2, 32, bad_codes, sums, scales) is False
 
 
 def test_different_device_misses():
@@ -291,6 +331,8 @@ def test_cache_metadata_field_set_is_guarded():
         '"scales_dtype"',
     ):
         assert field in source, f"cache metadata field {field} missing from source"
+    assert "_tensor_version_key" in source
+    assert "is_inference" in source
 
 
 if __name__ == "__main__":
