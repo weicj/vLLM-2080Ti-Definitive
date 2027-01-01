@@ -683,6 +683,34 @@ def test_wint8_ops_quantize_queries_stream_once():
     assert len(calls) == 1
 
 
+def test_peer_pipeline_rejects_out_of_bounds_shapes():
+    w4a8 = _load_w4a8()
+    comm = object.__new__(w4a8.PeerAllReduce)
+    comm.chunk_rows = 128
+    comm.max_rows = 2048
+    comm.max_cols = 8192
+    comm.fused_supported = True
+
+    def expect_shape_error(fn):
+        try:
+            fn()
+        except RuntimeError as error:
+            assert "outside" in str(error)
+        else:
+            raise AssertionError("out-of-bounds peer shape was accepted")
+
+    args = (None, None, None, None, None)
+    expect_shape_error(
+        lambda: comm.run(*args, 2049, 6656, 6656, 6656, 0)
+    )
+    expect_shape_error(
+        lambda: comm.run(*args, 256, 8193, 8193, 8193, 0)
+    )
+    expect_shape_error(
+        lambda: comm.run_fused(*args, 2049, 6656, 6656, 6656, 0)
+    )
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

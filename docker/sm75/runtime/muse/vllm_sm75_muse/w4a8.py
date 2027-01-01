@@ -1115,6 +1115,13 @@ class PeerAllReduce:
         compute_stream: int,
     ) -> None:
         chunk_rows = self.chunk_rows
+        if rows <= 0 or n <= 0 or not self.fits(rows, n):
+            raise RuntimeError(
+                f"peer pipeline shape {rows}x{n} is outside the "
+                f"allocated {self.max_rows}x{self.max_cols} exchange buffer"
+            )
+        if chunk_rows <= 0:
+            raise RuntimeError(f"invalid peer pipeline chunk_rows {chunk_rows}")
         nchunks = (rows + chunk_rows - 1) // chunk_rows
         if nchunks > 16:
             raise RuntimeError(f"peer pipeline chunk count {nchunks} > 16")
@@ -1167,6 +1174,13 @@ class PeerAllReduce:
                 "GPU-validated"
             )
         chunk_rows = self.chunk_rows
+        if rows <= 0 or n <= 0 or not self.fits(rows, n):
+            raise RuntimeError(
+                f"peer pipeline shape {rows}x{n} is outside the "
+                f"allocated {self.max_rows}x{self.max_cols} exchange buffer"
+            )
+        if chunk_rows <= 0:
+            raise RuntimeError(f"invalid peer pipeline chunk_rows {chunk_rows}")
         nchunks = (rows + chunk_rows - 1) // chunk_rows
         if nchunks > 16:
             raise RuntimeError(f"peer pipeline chunk count {nchunks} > 16")

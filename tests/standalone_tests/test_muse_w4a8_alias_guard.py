@@ -158,6 +158,32 @@ def main() -> int:
         lib.muse_w4a8_gemm_pipeline_copy(*pipeline_args),
         "gemm_pipeline_copy K % 256 guard",
     )
+    _assert_invalid(
+        lib.muse_w4a8_repack(0, 0, 0, 0, 0, 0, 0, 256, stream),
+        "repack zero rows guard",
+    )
+    zero_m_args = (
+        ptr, ptr, ptr, ptr, ptr, ptr,
+        0, 1, 256, 128,
+        ptr, ptr, ptr, ptr,
+        0, 128, 0, 0, 1,
+        stream, stream,
+    )
+    _assert_invalid(
+        lib.muse_w4a8_gemm_pipeline(*zero_m_args),
+        "gemm_pipeline zero m guard",
+    )
+    too_many_chunks_args = (
+        ptr, ptr, ptr, ptr, ptr, ptr,
+        2049, 1, 256, 128,
+        ptr, ptr, ptr, ptr,
+        0, 128, 0, 0, 1,
+        stream, stream,
+    )
+    _assert_invalid(
+        lib.muse_w4a8_gemm_pipeline(*too_many_chunks_args),
+        "gemm_pipeline chunk limit guard",
+    )
     print(
         f"W4A8 compiled guard checks passed using {lib_path} "
         "(aliases return cudaErrorInvalidValue; process stays alive)"

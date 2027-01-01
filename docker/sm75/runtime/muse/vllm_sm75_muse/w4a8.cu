@@ -71,7 +71,7 @@ constexpr int kWsThreads = (kWsComputeWarps + kWsProducerWarps) * 32;
         if (err__ != cudaSuccess) {                                          \
             std::fprintf(stderr, "%s:%d: %s failed: %s\n", __FILE__,         \
                          __LINE__, #expr, cudaGetErrorString(err__));        \
-            std::abort();                                                    \
+            return static_cast<int>(err__);                                  \
         }                                                                    \
     } while (0)
 
@@ -868,8 +868,10 @@ int repack_weights(const uint8_t* weight_packed, const __half* weight_scale,
                    const __half* weight_offset, uint8_t* out_codes,
                    uint32_t* out_params, int n, int npad, int k,
                    cudaStream_t stream) {
-    if (k % 256 != 0) {
-        std::fprintf(stderr, "repack_weights requires K %% 256 == 0\n");
+    if (k <= 0 || k % 256 != 0 || n <= 0 || npad < n || npad % 16 != 0) {
+        std::fprintf(stderr,
+                     "repack_weights requires K > 0, K %% 256 == 0, "
+                     "n > 0 and npad >= n (multiple of 16)\n");
         return static_cast<int>(cudaErrorInvalidValue);
     }
     const int64_t work =
@@ -885,10 +887,13 @@ int repack_weights(const uint8_t* weight_packed, const __half* weight_scale,
 
 int quantize_activations(const __half* x, int8_t* codes, int32_t* sums,
                          float* scales, int m, int k, cudaStream_t stream) {
-    if (k % 256 != 0) {
-        std::fprintf(stderr, "quantize_activations requires K %% 256 == 0\n");
+    if (k <= 0 || k % 256 != 0 || m < 0) {
+        std::fprintf(stderr,
+                     "quantize_activations requires K > 0, K %% 256 == 0 "
+                     "and m >= 0\n");
         return static_cast<int>(cudaErrorInvalidValue);
     }
+    if (m == 0) return static_cast<int>(cudaSuccess);
     const int code_mpad = (m + 63) & ~63;
     quantize_kernel<<<m, kQuantThreads, 0, stream>>>(
         x, codes, sums, scales, m, k, padded_m(m), code_mpad);
@@ -896,16 +901,17 @@ int quantize_activations(const __half* x, int8_t* codes, int32_t* sums,
     return static_cast<int>(cudaSuccess);
 }
 
-void norm_quantize_6656(const __half* x, const __half* w, int8_t* codes,
-                        int32_t* sums, float* scales, int m, float eps,
-                        cudaStream_t stream) {
-    if (m <= 0) return;
+int norm_quantize_6656(const __half* x, const __half* w, int8_t* codes,
+                       int32_t* sums, float* scales, int m, float eps,
+                       cudaStream_t stream) {
+    if (m <= 0) return static_cast<int>(cudaSuccess);
     const int code_mpad = (m + 63) & ~63;
     const int sum_stride = (m + 7) & ~7;
     norm_quantize_6656_kernel<<<m, 256, 0, stream>>>(
         reinterpret_cast<const half2*>(x), reinterpret_cast<const half2*>(w),
         codes, sums, scales, m, sum_stride, code_mpad, eps);
     CUDA_CHECK(cudaGetLastError());
+    return static_cast<int>(cudaSuccess);
 }
 
 int fused_post_attn_norm_quant(
@@ -971,14 +977,15 @@ int fused_norm_residual(const __half* x_local, const __half* x_peer,
     return static_cast<int>(cudaSuccess);
 }
 
-void silu_quantize_9984(const __half* gate_up, int8_t* codes, int32_t* sums,
-                        float* scales, int m, cudaStream_t stream) {
-    if (m <= 0) return;
+int silu_quantize_9984(const __half* gate_up, int8_t* codes, int32_t* sums,
+                       float* scales, int m, cudaStream_t stream) {
+    if (m <= 0) return static_cast<int>(cudaSuccess);
     const int code_mpad = (m + 63) & ~63;
     const int sum_stride = (m + 7) & ~7;
     silu_quantize_9984_kernel<<<m, 256, 0, stream>>>(
         gate_up, codes, sums, scales, m, sum_stride, code_mpad);
     CUDA_CHECK(cudaGetLastError());
+    return static_cast<int>(cudaSuccess);
 }
 
 namespace {
@@ -2270,14 +2277,11 @@ int w4a8_gemm_pipeline_impl(
     volatile int* remote_flags, int base_seq, int chunk_rows, int buffer_slot,
     int local_dev, int peer_dev, cudaStream_t compute_stream,
     cudaStream_t copy_stream, bool fused) {
-    const size_t full_bytes = static_cast<size_t>(m) * n * sizeof(__half);
-    local_recv = reinterpret_cast<__half*>(
-        reinterpret_cast<char*>(local_recv) + full_bytes * buffer_slot);
-    peer_dst = reinterpret_cast<__half*>(
-        reinterpret_cast<char*>(peer_dst) + full_bytes * buffer_slot);
-    int* local_own_flags = local_flags + 64;
-    if (k % 256 != 0) {
-        std::fprintf(stderr, "w4a8_gemm_pipeline requires K %% 256 == 0\n");
+    if (m <= 0 || n <= 0 || k <= 0 || k % 256 != 0 || npad < n ||
+        chunk_rows <= 0 || buffer_slot < 0 || buffer_slot >= 8) {
+        std::fprintf(stderr,
+                     "w4a8_gemm_pipeline requires m,n,K,npad,nchunk valid "
+                     "and K %% 256 == 0 (buffer_slot in [0,8))\n");
         return static_cast<int>(cudaErrorInvalidValue);
     }
     if (fused && !fp_fused_peer_allowed()) {
@@ -2287,6 +2291,19 @@ int w4a8_gemm_pipeline_impl(
         return static_cast<int>(cudaErrorInvalidValue);
     }
     static constexpr int kMaxChunks = 16;
+    const int nchunks = (m + chunk_rows - 1) / chunk_rows;
+    if (nchunks > kMaxChunks) {
+        std::fprintf(stderr,
+                     "w4a8_gemm_pipeline chunk count %d exceeds %d\n",
+                     nchunks, kMaxChunks);
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    const size_t full_bytes = static_cast<size_t>(m) * n * sizeof(__half);
+    local_recv = reinterpret_cast<__half*>(
+        reinterpret_cast<char*>(local_recv) + full_bytes * buffer_slot);
+    peer_dst = reinterpret_cast<__half*>(
+        reinterpret_cast<char*>(peer_dst) + full_bytes * buffer_slot);
+    int* local_own_flags = local_flags + 64;
     static constexpr int kEventPool = 2048;
     static cudaEvent_t events[kEventPool];
     static bool events_init = false;
@@ -2297,8 +2314,6 @@ int w4a8_gemm_pipeline_impl(
         events_init = true;
     }
     const int row_tiles = (n + kRows - 1) / kRows;
-    int nchunks = (m + chunk_rows - 1) / chunk_rows;
-    if (nchunks > kMaxChunks) nchunks = kMaxChunks;
     int starts[kMaxChunks];
     int rows_a[kMaxChunks];
     int seqs[kMaxChunks];
@@ -2429,20 +2444,22 @@ int muse_w4a8_quantize(const void* x, void* codes, void* sums, void* scales,
 int muse_w4a8_norm_quantize(const void* x, const void* w, void* codes,
                             void* sums, void* scales, int m, float eps,
                             void* stream) {
-    muse_w4a8::norm_quantize_6656(
+    const int rc = muse_w4a8::norm_quantize_6656(
         static_cast<const __half*>(x), static_cast<const __half*>(w),
         static_cast<int8_t*>(codes), static_cast<int32_t*>(sums),
         static_cast<float*>(scales), m, eps,
         reinterpret_cast<cudaStream_t>(stream));
+    if (rc != 0) return rc;
     return static_cast<int>(cudaGetLastError());
 }
 
 int muse_w4a8_silu_quantize(const void* gate_up, void* codes, void* sums,
                             void* scales, int m, void* stream) {
-    muse_w4a8::silu_quantize_9984(
+    const int rc = muse_w4a8::silu_quantize_9984(
         static_cast<const __half*>(gate_up), static_cast<int8_t*>(codes),
         static_cast<int32_t*>(sums), static_cast<float*>(scales), m,
         reinterpret_cast<cudaStream_t>(stream));
+    if (rc != 0) return rc;
     return static_cast<int>(cudaGetLastError());
 }
 
