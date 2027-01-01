@@ -2650,6 +2650,8 @@ PROFILE_KEYS: tuple[str, ...] = (
 
 PROFILE_RESET_KEYS = tuple(k for k in PROFILE_KEYS if k not in {"MODE", *RUNTIME_POLICY_KEYS})
 
+DERIVED_METADATA_KEYS = frozenset({"MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"})
+
 PATH_KEYS = {
     "MODEL_DIR",
     "PROFILE_DIR",
@@ -5381,10 +5383,19 @@ class LauncherConfig:
                 if Path(resolved_file).is_file():
                     self.profile_file = resolved_file
                     self.base = read_env_profile(Path(resolved_file))
+        detected_metadata = self._checkpoint_metadata()
         self.explicit = set()
         for key, value in self.values.items():
             if key in PROFILE_KEYS:
                 if self.base.get(key) != value:
+                    if (
+                        key in DERIVED_METADATA_KEYS
+                        and value == detected_metadata.get(key, "")
+                    ):
+                        # Saved state carries derived checkpoint metadata.
+                        # Do not treat it as a user override when rebuilding
+                        # the explicit set after a restart.
+                        continue
                     self.explicit.add(key)
             elif (
                 key not in PATH_KEYS
@@ -5433,6 +5444,19 @@ class LauncherConfig:
 
     def scan_profiles(self) -> None:
         self.profiles = scan_profiles(self.profile_dir)
+
+    def _checkpoint_metadata(self) -> dict[str, str]:
+        model_dir = self.values.get("MODEL_DIR", "")
+        if not model_dir or not Path(model_dir).is_dir():
+            return {}
+        family = detect_model_family(model_dir)
+        quant = detect_quantization(model_dir, family)
+        variant = detect_variant(model_dir, family, quant)
+        return {
+            "MODEL_FAMILY": family,
+            "MODEL_VARIANT": variant,
+            "QUANTIZATION": quant,
+        }
 
     def get(self, key: str, default: str = "") -> str:
         value = self.values.get(key)
@@ -5699,6 +5723,7 @@ class LauncherConfig:
         self.set("SERVED_NAME", directory.name or "vllm")
         family = detect_model_family(directory)
         quant = detect_quantization(directory, family)
+        self.explicit.discard("MODEL_FAMILY")
         self.set("MODEL_FAMILY", family, explicit=False)
         preserve_explicit_humming = (
             self.get("QUANTIZATION") == "humming"
@@ -5706,13 +5731,16 @@ class LauncherConfig:
         )
         if preserve_explicit_humming:
             pass
-        elif quant:
-            self.set("QUANTIZATION", quant, explicit=False)
-        elif "QUANTIZATION" in self.values or "QUANTIZATION" in self.base:
-            # The new model has no safely mapped quantization (for example
-            # modelopt MXFP8). Keep an empty non-explicit value so a stale
-            # previous model/profile value cannot force the wrong quantizer.
-            self.set("QUANTIZATION", "", explicit=False)
+        else:
+            self.explicit.discard("QUANTIZATION")
+            if quant:
+                self.set("QUANTIZATION", quant, explicit=False)
+            elif "QUANTIZATION" in self.values or "QUANTIZATION" in self.base:
+                # The new model has no safely mapped quantization (for example
+                # modelopt MXFP8). Keep an empty non-explicit value so a stale
+                # previous model/profile value cannot force the wrong quantizer.
+                self.set("QUANTIZATION", "", explicit=False)
+        self.explicit.discard("MODEL_VARIANT")
         self.set(
             "MODEL_VARIANT",
             detect_variant(directory, family, quant),

@@ -853,6 +853,103 @@ class ConsoleDataTests(unittest.TestCase):
                     summary = data.read_model_summary(model)
                     self.assertEqual(summary.quant, "compressed-tensors")
 
+    def test_hf_quant_sidecar_drives_variant_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "model"
+            model.mkdir()
+            (model / "config.json").write_text(
+                json.dumps({"model_type": "qwen3_5"}),
+                encoding="utf-8",
+            )
+            (model / "hf_quant_config.json").write_text(
+                json.dumps(
+                    {
+                        "quantization": {
+                            "quant_method": "compressed-tensors",
+                            "format": "nvfp4-pack-quantized",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            family = data.detect_model_family(model)
+            quant = data.detect_quantization(model, family)
+            self.assertEqual(family, "qwen35")
+            self.assertEqual(quant, "compressed-tensors")
+            self.assertEqual(data.detect_variant(model, family, quant), "nvfp4")
+
+    def test_derived_metadata_is_not_saved_after_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = root / "Qwen3.5-27B-FP8"
+            write_model(model, model_type="qwen3_5", quant="fp8")
+            pdir = root / "profiles"
+            pdir.mkdir()
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model}\n"
+                "MODEL_FAMILY=qwen35\n"
+                "MODEL_VARIANT=fp8\n"
+                "QUANTIZATION=fp8\n"
+                "MAX_MODEL_LEN=131072\n"
+                "GPU_UTIL=0.92\n"
+                "MAX_NUM_SEQS=1\n"
+                "MESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\n"
+                "SPECULATIVE_TOKENS=0\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, config.explicit)
+            saved = config.save_as_profile("derived")
+            values = data.read_env_profile(saved)
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, values)
+
+            # Re-selecting a model clears stale explicit metadata flags left by
+            # older state snapshots, while a genuine humming override survives.
+            config.explicit.update({"MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"})
+            config.set_model(str(model))
+            for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(key, config.explicit)
+            config.set("QUANTIZATION", "humming")
+            config.set_model(str(model))
+            self.assertEqual(config.get("QUANTIZATION"), "humming")
+            self.assertIn("QUANTIZATION", config.explicit)
+
+            override_state = log_dir / "override.state"
+            override_state.write_text(
+                "launcher_state_version=2\n"
+                f"MODEL_DIR={model}\n"
+                "MODEL_FAMILY=qwen35\n"
+                "MODEL_VARIANT=fp8\n"
+                "QUANTIZATION=humming\n",
+                encoding="utf-8",
+            )
+            override_config = data.LauncherConfig(
+                root=ROOT,
+                log_dir=log_dir,
+                state_file=override_state,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertIn("QUANTIZATION", override_config.explicit)
+            override_saved = override_config.save_as_profile("override")
+            override_values = data.read_env_profile(override_saved)
+            self.assertEqual(override_values.get("QUANTIZATION"), "humming")
+
     def test_quantization_detection_matrix_and_explicit_humming(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cases = {

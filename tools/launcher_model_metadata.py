@@ -447,6 +447,8 @@ def detect_variant(directory: str | Path, family: str | None = None, quantizatio
         text_config = config.get("text_config")
         if isinstance(text_config, dict):
             quant = text_config.get("quantization_config")
+    if not isinstance(quant, dict) or not quant:
+        quant = load_hf_quant_config(directory) if dir_text else {}
     quant = quant if isinstance(quant, dict) else {}
     formats: set[str] = set()
     if isinstance(quant.get("format"), str):

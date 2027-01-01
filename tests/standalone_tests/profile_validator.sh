@@ -173,4 +173,38 @@ printf 'MUSE_INT4_FLASHINFER_STAGING_MIB=16\n' >> \
   "$case_dir/muse15-30b/user/dflash2-int4kv-4x220K-text-image.env"
 expect_invalid "$case_dir" 'MUSE_INT4_FLASHINFER_STAGING_MIB is not part of the route-profile schema'
 
+case_dir="$TEST_ROOT/local-qwen4-parallel"
+mkdir -p "$case_dir/local"
+cat > "$case_dir/local/dflash2-fp8kv-1x131K-text-only.env" <<'ENV'
+MODEL_FAMILY=qwen4_moe
+MODEL_VARIANT=nvfp4
+QUANTIZATION=modelopt_mixed
+QWEN4_PARALLEL=tp2pp2
+QWEN4_PP_LAYER_PARTITION=20,20
+KV_CACHE_DTYPE=fp8
+MAX_MODEL_LEN=131072
+GPU_UTIL=0.92
+MAX_NUM_SEQS=1
+MESSAGE_TYPE=text-only
+SPECULATIVE_METHOD=dflash
+SPECULATIVE_TOKENS=7
+ENV
+expect_valid "$case_dir"
+
+case_dir="$TEST_ROOT/local-muse-parallel"
+mkdir -p "$case_dir/local"
+cat > "$case_dir/local/nomtp-fp8kv-1x131K-text-only.env" <<'ENV'
+MODEL_FAMILY=muse_glimmer
+MUSE_PARALLEL=tp2pp2
+MUSE_PP_LAYER_PARTITION=29,23
+KV_CACHE_DTYPE=fp8
+MAX_MODEL_LEN=131072
+GPU_UTIL=0.92
+MAX_NUM_SEQS=1
+MESSAGE_TYPE=text-only
+SPECULATIVE_METHOD=none
+SPECULATIVE_TOKENS=0
+ENV
+expect_valid "$case_dir"
+
 echo "profile_validator_ok"

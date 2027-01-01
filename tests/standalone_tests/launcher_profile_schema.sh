@@ -1497,9 +1497,20 @@ ENV
   apply_profile_overrides "$PROFILE_DIR/qwen38-flash-next/experimental/gguf_iq1_m_coder/4x16G/tp4/dflash2-fp8kv-3x262K-text-image.env"
   prepare_runtime_defaults
   assert_eq qwen4 "$MODEL_FAMILY" "Qwen3.8-Flash-Next model family"
+  assert_eq flash-next-gguf "$MODEL_VARIANT" "Qwen3.8-Flash-Next GGUF variant from profile path"
+  assert_eq gguf "$QUANTIZATION" "Qwen3.8-Flash-Next GGUF quantization from profile path"
   assert_eq auto "${QWEN4_SM75_TUNING:-}" "Qwen3.8-Flash-Next keeps default QWEN4_SM75_TUNING=auto"
   build_args 127.0.0.1
   assert_eq 0 "${QWEN4_SM75_TUNING_RESOLVED:-}" "Qwen3.8-Flash-Next resolves tuning off"
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  grep -A1 -Fx -- '--gguf-file' <<<"$args" | grep -Fxq "$(realpath "$qsa_root/dummy.gguf")" || {
+    echo "Qwen3.8-Flash-Next GGUF route did not pass --gguf-file" >&2
+    exit 1
+  }
+  grep -A1 -Fx -- '--gguf-mm-proj' <<<"$args" | grep -Fxq "$(realpath "$qsa_root/dummy-mm.safetensors")" || {
+    echo "Qwen3.8-Flash-Next GGUF route did not pass --gguf-mm-proj" >&2
+    exit 1
+  }
   assert_qsa_flags "Qwen3.8-Flash-Next GGUF route"
 
   export VLLM_SM75_QSA_ATTN_CUDA=0 VLLM_SM75_QSA_INDEXER_CUBLAS=0
@@ -2296,6 +2307,12 @@ ENV
   assert_eq gguf "$(guess_quantization "$meta_tmp/gguf")" "GGUF file quantization detection"
   # hf_quant_config.json sidecar is used when config.json has no quant block.
   assert_eq modelopt_mixed "$(guess_quantization "$meta_tmp/sidecar")" "hf_quant_config sidecar quantization detection"
+  mkdir -p "$meta_tmp/sidecar-ct"
+  printf '%s\n' '{"model_type":"qwen3_5"}' \
+    > "$meta_tmp/sidecar-ct/config.json"
+  printf '%s\n' '{"quantization":{"quant_method":"compressed-tensors","format":"nvfp4-pack-quantized"}}' \
+    > "$meta_tmp/sidecar-ct/hf_quant_config.json"
+  assert_eq nvfp4 "$(guess_model_variant "$meta_tmp/sidecar-ct")" "hf_quant_config sidecar variant detection"
   # An unrecognized explicit quant config must clear stale profile labels and
   # let vLLM auto-detect rather than forwarding a mismatched legacy label.
   mkdir -p "$meta_tmp/unknown"
@@ -2319,6 +2336,49 @@ ENV
   MUSE_PARALLEL=tp4
   muse_fast_runtime_selected
   muse_nvfp4_flashinfer_selected
+)
+
+(
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  cross_tmp=$(mktemp -d)
+  trap 'rm -rf "$cross_tmp"' EXIT
+  mkdir -p "$cross_tmp/qwen-model" "$cross_tmp/profiles"
+  printf '%s\n' '{"model_type":"qwen3_5","architectures":["Qwen3_5ForCausalLM"]}' \
+    > "$cross_tmp/qwen-model/config.json"
+  cat > "$cross_tmp/profiles/muse.env" <<'ENV'
+MODEL_FAMILY=muse_glimmer
+MODEL_VARIANT=fp8
+QUANTIZATION=compressed-tensors
+KV_CACHE_DTYPE=fp8
+MAX_MODEL_LEN=131072
+GPU_UTIL=0.92
+MAX_NUM_SEQS=1
+MESSAGE_TYPE=text-only
+SPECULATIVE_METHOD=none
+SPECULATIVE_TOKENS=0
+MUSE_PARALLEL=tp2pp2
+MUSE_PP_LAYER_PARTITION=29,23
+ENV
+  MODEL_DIR=$cross_tmp/qwen-model
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  PP_SIZE=1
+  DP_SIZE=1
+  nvidia-smi() {
+    if [[ "$*" == *compute_cap* ]]; then
+      printf '7.5\n7.5\n'
+    else
+      printf 'GPU-test\n'
+    fi
+  }
+  recommend_gpu_rank_order() { return 0; }
+  apply_profile_overrides "$cross_tmp/profiles/muse.env"
+  assert_eq "" "${MUSE_PARALLEL:-}" "cross-family Muse parallel cleared"
+  assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "cross-family Muse partition cleared"
+  assert_eq 131072 "$MAX_MODEL_LEN" "cross-family shared route context applied"
+  prepare_runtime_defaults
+  assert_eq qwen35 "$MODEL_FAMILY" "cross-family target family preserved"
 )
 
 echo "launcher_profile_schema_ok"

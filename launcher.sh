@@ -2251,6 +2251,61 @@ reset_route_profile_fields() {
   done
 }
 
+profile_key_supported_for_family() {
+  local key=$1
+  local family=$2
+  case "$key" in
+    MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION)
+      [[ "$family" == muse_glimmer ]]
+      ;;
+    QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION)
+      [[ "$family" == qwen4_moe ]]
+      ;;
+    QWEN4_*)
+      [[ "$family" == qwen4_moe || "$family" == qwen4 ]]
+      ;;
+    MUSE_*)
+      [[ "$family" == muse_glimmer ]]
+      ;;
+    NEMO_*)
+      [[ "$family" == nemochonk ]]
+      ;;
+    INKLING_*)
+      [[ "$family" == inkling2 ]]
+      ;;
+    GGUF_*)
+      [[ "$family" == qwen4 || "$family" == qwen4_moe || "$family" == deepseek_v41 ]]
+      ;;
+    DECODE_CONTEXT_PARALLEL_SIZE)
+      [[ "$family" == qwen4_moe ]]
+      ;;
+    VLLM_SM75_PREFER_HUMMING)
+      [[ "$family" == qwen4_moe || "$family" == qwen35 || "$family" == qwen35moe ]]
+      ;;
+    DEEPSEEK_MARLIN)
+      [[ "$family" == deepseek_v41 ]]
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+}
+
+profile_reference_family() {
+  local file=$1
+  local family line key value
+  family=$(read_profile_value "$file" MODEL_FAMILY)
+  if [[ -z "$family" ]]; then
+    while IFS='=' read -r key value; do
+      if [[ "$key" == MODEL_FAMILY ]]; then
+        family=$value
+        break
+      fi
+    done < <(profile_path_metadata_hints "$file")
+  fi
+  printf '%s\n' "$family"
+}
+
 profile_key_is_allowed() {
   case "$1" in
     MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|QWEN4_SM75_DEFAULT_KV_SCALES|QWEN4_QSA_PREFILL|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
@@ -2399,7 +2454,18 @@ apply_profile_overrides() {
   validate_profile_keys_for_launcher "$file" || return 1
 
   local key value profile_mode profile_mode_value
+  local previous_family=${MODEL_FAMILY:-}
+  local target_family="" profile_family="" detected_target_family=""
   reset_route_profile_fields
+  target_family=${MODEL_FAMILY:-$previous_family}
+  if ! config_key_has_override MODEL_FAMILY && [[ -n "${MODEL_DIR:-}" && -d "$MODEL_DIR" ]]; then
+    detected_target_family=$(guess_model_family "$MODEL_DIR")
+    if [[ -n "$detected_target_family" && "$detected_target_family" != qwen ]]; then
+      target_family=$detected_target_family
+    fi
+  fi
+  [[ "$target_family" == qwen ]] && target_family=""
+  profile_family=$(profile_reference_family "$file")
   profile_mode=$(read_profile_value "$file" MODE)
   if [[ -n "$profile_mode" ]]; then
     profile_mode_value=$(normalize_mode_value "$profile_mode") || {
@@ -2429,6 +2495,18 @@ apply_profile_overrides() {
     [[ -n "$key" ]] || continue
     [[ "$key" == MODE ]] && continue
     config_key_has_override "$key" && continue
+    if [[ -n "$target_family" && -n "$profile_family" && "$target_family" != "$profile_family" ]]; then
+      case "$key" in
+        MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION)
+          # A cross-family profile is a context reference only; it must not
+          # replace the selected checkpoint's model metadata.
+          continue
+          ;;
+      esac
+      if ! profile_key_supported_for_family "$key" "$target_family"; then
+        continue
+      fi
+    fi
     value=$(read_profile_value "$file" "$key")
     if [[ "$key" == GPU_UTIL ]]; then
       value=$(docker_profile_gpu_util "$file" "$value")
@@ -2455,7 +2533,13 @@ apply_profile_overrides() {
   # Profiles no longer need to carry checkpoint metadata. Fill missing legacy
   # fields from the profile path as a fallback, then let the selected MODEL_DIR
   # metadata take precedence (explicit CLI/env overrides still win).
-  apply_profile_path_metadata_hints "$file"
+  if [[ -z "$target_family" || -z "$profile_family" || "$target_family" == "$profile_family" ]]; then
+    apply_profile_path_metadata_hints "$file"
+  fi
+  if [[ -z "${MODEL_FAMILY:-}" && -n "$target_family" ]]; then
+    MODEL_FAMILY=$target_family
+    export MODEL_FAMILY
+  fi
 }
 
 translate_legacy_profile_relative() {
@@ -7957,6 +8041,9 @@ resolve_model_metadata() {
   local dir=${MODEL_DIR:-}
   [[ -n "$dir" && -d "$dir" ]] || return 0
   local detected_family="" detected_quant="" detected_variant="" has_metadata=0
+  local gguf_route_variant_hint=0 gguf_route_quant_hint=0 qwen4_gguf_route=0
+  [[ "${MODEL_VARIANT:-}" == flash-next-gguf ]] && gguf_route_variant_hint=1
+  [[ "${QUANTIZATION:-}" == gguf ]] && gguf_route_quant_hint=1
   if [[ -f "$dir/config.json" || -f "$dir/params.json" || -f "$dir/hf_quant_config.json" ]] ||
      compgen -G "$dir/*.gguf" >/dev/null; then
     has_metadata=1
@@ -7975,9 +8062,19 @@ resolve_model_metadata() {
       export MODEL_FAMILY
     fi
   fi
+  if [[ "${MODEL_FAMILY:-}" == qwen4 ]] &&
+     { [[ -n "${GGUF_FILE:-}" ]] || (( gguf_route_variant_hint || gguf_route_quant_hint )); }; then
+    # Flash Next GGUF uses a base config/tokenizer directory for MODEL_DIR and
+    # keeps the actual GGUF shard in GGUF_FILE. The base config carries no
+    # weight metadata, so preserve the GGUF route hint from the profile.
+    qwen4_gguf_route=1
+  fi
 
   if ! config_key_has_override QUANTIZATION; then
     detected_quant=$(guess_quantization "$dir")
+    if (( qwen4_gguf_route )) && [[ -z "$detected_quant" ]]; then
+      detected_quant=gguf
+    fi
     if [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
       # The DeepSeek loader selects its checkpoint quantization itself. A
       # legacy profile value must not block startup.
@@ -8006,6 +8103,9 @@ resolve_model_metadata() {
 
   if ! config_key_has_override MODEL_VARIANT; then
     detected_variant=$(guess_model_variant "$dir")
+    if (( qwen4_gguf_route )) && [[ -z "$detected_variant" ]]; then
+      detected_variant=flash-next-gguf
+    fi
     if [[ -n "$detected_variant" ]]; then
       MODEL_VARIANT=$detected_variant
       export MODEL_VARIANT
