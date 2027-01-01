@@ -410,6 +410,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/kv_cache/swa-next-turn-retentio
 # Adapted from lepoulet1/VLLM-SM75-lepoulet 7851c990bcb4c087ba85b056b4084b5dc32e12e7
 # (docker/sm75/lepoulet/02-preparation-avancee.patch, Apache-2.0).
 # 0003 plans single-request verification steps before their length is known.
+# 0004 lets DFlash's non-causal draft queries use Triton split-K.
 RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
@@ -419,9 +420,12 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
         < /dflash-patches/0002-rejection-sampling-residual-fp32.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /dflash-patches/0003-plan-ahead.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /dflash-patches/0004-triton-split-k-non-causal.patch; \
     python3 -m compileall -q \
         "$site/vllm/envs.py" \
         "$site/vllm/v1/attention/backends/flashinfer.py" \
+        "$site/vllm/v1/attention/ops/triton_unified_attention.py" \
         "$site/vllm/v1/worker/gpu/model_runner.py" \
         "$site/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py"; \
     python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; from vllm.v1.worker.gpu.spec_decode import rejection_sampler_utils as rsu; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0; assert hasattr(rsu, "_compute_max_and_sumexp_excluding_max")'
