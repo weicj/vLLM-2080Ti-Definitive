@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Ported from cghgoe's SM75 WMMA QSA indexer in PR #292.
 // Native SM75 (Turing) WMMA persistent-grid QSA compressed-key indexer decode kernel.
 #include <torch/extension.h>
 #include <c10/cuda/CUDAException.h>
@@ -183,21 +184,28 @@ void qsa_indexer_wmma_launch(
                 q.stride(0) % 2 == 0 && q.stride(1) % 2 == 0 &&
                 reinterpret_cast<uintptr_t>(q.data_ptr()) % 4 == 0,
                 "q layout/alignment invalid");
-    TORCH_CHECK(k_cache.is_cuda() && k_cache.dim() == 4 && k_cache.scalar_type() == at::kHalf,
+    const auto device = q.device();
+    TORCH_CHECK(k_cache.is_cuda() && k_cache.device() == device &&
+                k_cache.dim() == 4 && k_cache.scalar_type() == at::kHalf,
                 "k_cache must be CUDA FP16 [blocks, page_size, 1, 128]");
     TORCH_CHECK(k_cache.size(2) == 1 && k_cache.size(3) == 128 && k_cache.stride(3) == 1 &&
                 k_cache.stride(0) % 8 == 0 && k_cache.stride(1) % 8 == 0 &&
                 reinterpret_cast<uintptr_t>(k_cache.data_ptr()) % 16 == 0,
                 "k_cache layout/alignment invalid");
-    TORCH_CHECK(page_table.is_cuda() && page_table.dim() == 2 &&
+    TORCH_CHECK(page_table.is_cuda() && page_table.device() == device &&
+                page_table.dim() == 2 &&
                 page_table.scalar_type() == at::kInt && page_table.stride(1) == 1,
                 "page_table must be CUDA int32 [num_reqs, page_table_width]");
-    TORCH_CHECK(visible_blocks.is_cuda() && visible_blocks.dim() == 1 &&
+    TORCH_CHECK(visible_blocks.is_cuda() && visible_blocks.device() == device &&
+                visible_blocks.dim() == 1 &&
                 visible_blocks.scalar_type() == at::kInt && visible_blocks.is_contiguous(),
                 "visible_blocks must be contiguous CUDA int32 [rows]");
-    TORCH_CHECK(logits.is_cuda() && logits.dim() == 2 &&
+    TORCH_CHECK(logits.is_cuda() && logits.device() == device && logits.dim() == 2 &&
                 logits.scalar_type() == at::kFloat && logits.stride(1) == 1,
                 "logits must be CUDA float32 [rows, cols]");
+    const int64_t num_columns = page_table.size(1) * k_cache.size(1);
+    TORCH_CHECK(logits.size(1) >= num_columns && logits.stride(0) >= num_columns,
+                "logits columns must cover page_table_width * page_size");
     TORCH_CHECK(decode_query_len >= 1 && decode_query_len <= 8,
                 "decode_query_len must be in [1, 8]");
 

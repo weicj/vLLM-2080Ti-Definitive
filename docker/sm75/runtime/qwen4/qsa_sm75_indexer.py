@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Ported from cghgoe's SM75 WMMA QSA indexer in PR #292.
 """Dispatch native SM75 WMMA QSA paged indexer decode kernel."""
 
 from functools import lru_cache
@@ -9,7 +10,7 @@ from vllm.logger import init_logger
 
 logger = init_logger(__name__)
 
-_CARVEOUT_DONE = False
+_CARVEOUT_DONE: set[int] = set()
 _SM_COUNT_CACHE: dict[int, int] = {}
 
 
@@ -23,12 +24,15 @@ def _load_extension():
     return qwen4_sm75_qsa_indexer
 
 
-def _ensure_carveout(extension) -> None:
-    global _CARVEOUT_DONE
-    if _CARVEOUT_DONE or torch.cuda.is_current_stream_capturing():
+def _ensure_carveout(extension, device: torch.device) -> None:
+    device_index = device.index if device.index is not None else torch.cuda.current_device()
+    if device_index in _CARVEOUT_DONE:
         return
-    extension.configure_carveout()
-    _CARVEOUT_DONE = True
+    with torch.cuda.device(device_index):
+        if torch.cuda.is_current_stream_capturing():
+            return
+        extension.configure_carveout()
+    _CARVEOUT_DONE.add(device_index)
 
 
 def _get_sm_count(device: torch.device) -> int:
@@ -75,7 +79,7 @@ def launch_qsa_indexer_decode(
     if extension is None:
         return False
 
-    _ensure_carveout(extension)
+    _ensure_carveout(extension, q.device)
 
     num_requests = int(page_table.shape[0])
     columns = int(page_table.shape[1] * k_cache.shape[1])
