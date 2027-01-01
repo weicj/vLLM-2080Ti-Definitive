@@ -134,7 +134,9 @@ def load_scale_file(
             return _FILE_CACHE["data"]
     try:
         with open(path, encoding="utf-8") as handle:
-            raw = json.load(handle)
+            raw = json.load(handle, object_pairs_hook=_unique_json_object)
+    except KVScaleError:
+        raise
     except FileNotFoundError as exc:
         raise KVScaleError(
             f"{SCALE_FILE_ENV}={path!r} does not exist"
@@ -197,6 +199,16 @@ def load_scale_file(
         _FILE_CACHE["key"] = cache_key
         _FILE_CACHE["data"] = parsed
     return parsed
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject duplicate JSON object keys, including duplicate layer names."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise KVScaleError(f"KV scale file contains duplicate JSON key {key!r}")
+        result[key] = value
+    return result
 
 
 def resolve_expect_layers() -> int | None:

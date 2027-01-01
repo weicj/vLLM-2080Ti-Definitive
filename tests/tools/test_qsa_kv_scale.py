@@ -146,6 +146,21 @@ def test_malformed_scale_file_fails_fast(mod, monkeypatch, tmp_path, text, needl
         mod.load_scale_file(str(path))
 
 
+def test_duplicate_scale_layer_fails_fast(mod, tmp_path) -> None:
+    payload = _valid_payload(layers=1)
+    entry = json.dumps(payload["layers"][LAYER])
+    text = (
+        '{"schema": "qwen4_fp8_kv_scales_v1", '
+        '"kv_cache_dtype": "fp8", "expected_layers": 1, "layers": {'
+        f'"{LAYER}": {entry}, "{LAYER}": {entry}'
+        "}}"
+    )
+    path = tmp_path / "duplicate.json"
+    path.write_text(text)
+    with pytest.raises(mod.KVScaleError, match="duplicate JSON key"):
+        mod.load_scale_file(str(path))
+
+
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0.0, -0.5, "0.5", True])
 def test_non_finite_or_negative_scale_fails_fast(mod, tmp_path, bad) -> None:
     payload = _valid_payload()
