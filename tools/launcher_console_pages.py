@@ -550,7 +550,9 @@ class RenderMixin:
             )
             cv.add_hit(x + 1, row_y, w - 2, current_row_h, ("nav", page_id))
             y_cursor += current_row_h
-        info_y = y_cursor + 1
+        # Leave one blank row so the clickable management header is visually
+        # separated from the concrete instance rows below it.
+        info_y = y_cursor + 2
         bottom = y + h - 2
         if info_y >= bottom:
             return
@@ -5015,15 +5017,56 @@ class RenderMixin:
     def _draw_modal_confirm(self, cv: ui.Canvas, modal: dict[str, Any]) -> None:
         theme = self.theme
         width, height = cv.width, cv.height
-        frame_w = min(64, width - 8)
-        body_lines = ui.wrap_text(str(modal.get("body", "")), max(10, frame_w - 8))[:4]
-        h = max(8, min(height - 4, len(body_lines) + 6))
+        frame_w = min(78, width - 8)
+        checkbox_label = str(modal.get("checkbox_label", "") or "")
+        has_checkbox = bool(checkbox_label)
+        wrapped = ui.wrap_text(str(modal.get("body", "")), max(10, frame_w - 8))
+        if not wrapped:
+            wrapped = [""]
+        max_body = max(1, height - (12 if has_checkbox else 10))
+        body_lines = wrapped[:max_body]
+        if len(wrapped) > len(body_lines):
+            body_lines[-1] = body_lines[-1].rstrip() + ("…" if self.glyphs.unicode else "...")
+        h = max(8, min(height - 4, len(body_lines) + (8 if has_checkbox else 6)))
         x, y, w, h, ix, iy, iw, ih = self._modal_frame(cv, frame_w, h, str(modal.get("title", "")), border=theme.danger if modal.get("danger") else theme.accent)
         if iw < 8 or ih < 4:
             return
-        for idx, line in enumerate(body_lines[: max(1, ih - 3)]):
-            cv.put_text(ix + 1, iy + 1 + idx, ui.clip_text(line, iw - 2, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel_alt, max_width=iw - 2)
         row_y = iy + ih - 1
+        max_rows = max(1, ih - (4 if has_checkbox else 3))
+        if len(body_lines) > max_rows:
+            body_lines = body_lines[:max_rows]
+            body_lines[-1] = body_lines[-1].rstrip() + ("…" if self.glyphs.unicode else "...")
+        for idx, line in enumerate(body_lines):
+            cv.put_text(ix + 1, iy + 1 + idx, ui.clip_text(line, iw - 2, ellipsis=self.glyphs.ellipsis), fg=theme.ink_soft, bg=theme.panel_alt, max_width=iw - 2)
+        if has_checkbox:
+            check_y = row_y - 2
+            if check_y > iy:
+                checked = bool(modal.get("checkbox_checked"))
+                marker = "[x]" if checked else "[ ]"
+                hint = self.tr("modal_toggle_check_hint")
+                hint_w = ui.display_width(hint) if hint else 0
+                label = f"{marker} {checkbox_label}"
+                show_hint = bool(hint_w) and iw >= 30
+                label_w = max(4, iw - 2 - (hint_w + 1 if show_hint else 0))
+                cv.put_text(
+                    ix + 1,
+                    check_y,
+                    ui.clip_text(label, label_w, ellipsis=self.glyphs.ellipsis),
+                    fg=theme.accent_text if checked else theme.ink_soft,
+                    bg=theme.panel_alt,
+                    bold=checked,
+                    max_width=label_w,
+                )
+                if show_hint:
+                    cv.put_text(
+                        ix + iw - hint_w,
+                        check_y,
+                        hint,
+                        fg=theme.faint,
+                        bg=theme.panel_alt,
+                        max_width=hint_w,
+                    )
+                cv.add_hit(ix + 1, check_y, iw - 2, 1, ("modal_toggle_check",))
         confirm_label = str(modal.get("confirm_label", self.tr("confirm")))
         cancel_label = str(modal.get("cancel_label", self.tr("cancel")))
         confirm_w = ui.display_width(f"[ {confirm_label} ]")

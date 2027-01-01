@@ -1252,6 +1252,31 @@ class ConsoleApp(RenderMixin):
         if count <= 0 or dp <= 0 or count % dp != 0:
             self.toast(self.tr("topology_invalid"), "warn")
             return
+        current = self.config.get_int("DP_SIZE", 1)
+        if (
+            dp > 1
+            and dp != current
+            and not self.ui_state.dp_replica_notice_dismissed
+        ):
+            self.open_confirm_modal(
+                self.tr("dp_replica_notice_title"),
+                self.tr("dp_replica_notice_body"),
+                lambda: self._apply_dp(dp),
+                confirm_key="dp_replica_notice_continue",
+                checkbox_label=self.tr("dp_replica_notice_dont_show"),
+                on_confirm_checked=lambda checked: self._confirm_dp_replica_notice(dp, checked),
+            )
+            return
+        self._apply_dp(dp)
+
+    def _confirm_dp_replica_notice(self, dp: int, dont_show: bool) -> None:
+        if dont_show:
+            self.ui_state.dp_replica_notice_dismissed = True
+            self.ui_state.save()
+        self._apply_dp(dp)
+
+    def _apply_dp(self, dp: int) -> None:
+        count = len(self.selected_gpus)
         self.config.values["DP_SIZE"] = str(dp)
         per = count // dp
         layouts = data.valid_tp_pp_layouts(count, dp)
@@ -5919,9 +5944,13 @@ class ConsoleApp(RenderMixin):
                 callback(value)
             return
         if kind == "confirm":
+            checked = bool(modal.get("checkbox_checked")) if modal.get("checkbox_label") else False
+            checked_callback = modal.get("on_confirm_checked")
             callback = modal.get("on_confirm")
             self.modal = None
-            if callback:
+            if checked_callback is not None:
+                checked_callback(checked)
+            elif callback:
                 callback()
             return
         if kind == "message":
@@ -5981,7 +6010,9 @@ class ConsoleApp(RenderMixin):
             modal["buffer"].insert(text)
             modal["error"] = ""
         elif kind == "confirm":
-            if text.lower() in {"y", "yes"}:
+            if text == " " and modal.get("checkbox_label"):
+                modal["checkbox_checked"] = not bool(modal.get("checkbox_checked"))
+            elif text.lower() in {"y", "yes"}:
                 self.modal_confirm()
             elif text.lower() in {"n", "no"}:
                 self.close_modal()
@@ -7254,6 +7285,16 @@ class ConsoleApp(RenderMixin):
                 return
             self.modal_confirm()
             return
+        if name == "modal_toggle_check":
+            if (
+                self.modal
+                and self.modal.get("kind") == "confirm"
+                and self.modal.get("checkbox_label")
+            ):
+                self.modal["checkbox_checked"] = not bool(
+                    self.modal.get("checkbox_checked")
+                )
+            return
         if name == "modal_step":
             if arguments:
                 self.modal_step(int(arguments[0]))
@@ -7564,7 +7605,7 @@ class ConsoleApp(RenderMixin):
             return
         if name == "instance_select":
             if arguments:
-                self.switch_instance(str(arguments[0]))
+                self.switch_instance(str(arguments[0]), open_page=double)
             return
         if name == "instance_open":
             if arguments:

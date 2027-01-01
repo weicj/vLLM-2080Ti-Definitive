@@ -246,6 +246,14 @@ PP) using the DP support merged from the DP layout work.
 - Select `DP` (valid divisors of the selected GPU count) and a matching
   `TP × PP` layout; the invariant `DP × TP × PP = selected GPUs` is enforced.
   `D` cycles DP, `P` cycles TP/PP, arrow keys cycle DP/layout too.
+- Selecting `DP > 1` for the first time shows a confirmation notice: vLLM's
+  concurrency limit and KV cache capacity are per replica, so actual total
+  concurrency and KV capacity scale by the replica count. Divide the target
+  total concurrency by the replica count when setting the limit. Profiles
+  shipped with the repository work in DP mode without manual splitting
+  (actual concurrency and available KV space are multiplied by the DP count);
+  use the multi-instance mode at the bottom left for service isolation. The
+  notice can be suppressed with its checkbox.
 - The rank layout card prints the same zero-based DP/PP/TP groups as
   `format_tp_rank_groups` in `launcher.sh`, one DP/PP group per row so PP
   groups read vertically.
@@ -688,11 +696,13 @@ Multi-instance support for running several models side by side on the same
 machine (for example two GPUs for Qwen4 and two for Muse on a six-GPU host).
 Instances are not a Workspace nav page: the bottom-left panel is the switcher,
 and the header instance chip (or the `INSTANCES` header in the sidebar) opens
-the details page for the active instance.
+the details page for the active instance. The header is separated from the
+instance rows; double-clicking an instance row also opens the management page.
 
 - The sidebar bottom lists instances with running/stopped dots, port, GPUs and
   model; clicking a row switches the active instance without leaving the
-  current page, `+` creates a new one, and `F3`/`F4` cycle instances globally.
+  current page, double-clicking a row opens the Instances management page,
+  `+` creates a new one, and `F3`/`F4` cycle instances globally.
   Update and JIT Cache both live in the System workspace (`9`, or `0` for
   Update).
 - Each instance owns its state/log directory under

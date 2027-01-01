@@ -289,6 +289,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "topology_need_gpu": "Select at least one GPU",
         "topology_invalid": "DP × TP × PP must equal the selected GPU count",
         "topology_dp_unsupported": "DP selection unavailable here",
+        "dp_replica_notice_title": "Multiple DP replicas",
+        "dp_replica_notice_body": "DP is a multi-replica option: vLLM's concurrency limit (MAX_NUM_SEQS) and KV cache capacity apply to each replica. The actual total concurrency and KV capacity are multiplied by the replica count. When setting the concurrency limit, divide your target total concurrency by the replica count. Profiles shipped with the repository can be used seamlessly in DP mode without further manual splitting (actual concurrency and available KV space are multiplied by the DP count). For service isolation, use the multi-instance mode at the bottom left.",
+        "dp_replica_notice_continue": "Continue",
+        "dp_replica_notice_dont_show": "Don't show this again",
+        "modal_toggle_check_hint": "Space",
         "gpu_selected": "selected",
         "gpu_free": "free",
         "settings_title": "Service settings",
@@ -758,6 +763,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "topology_need_gpu": "请至少选择一个 GPU",
         "topology_invalid": "DP × TP × PP 必须等于所选 GPU 数",
         "topology_dp_unsupported": "当前版本不支持 DP",
+        "dp_replica_notice_title": "多副本 DP 提示",
+        "dp_replica_notice_body": "DP 为多副本选项：vLLM 内的并发数与 KV 容量均为单副本设置，实际支持的并发总数与 KV 大小为副本数量的倍数。在设置并发上限时，请按照目标总体并发数 / 副本数 折算。仓库随附的 Profile 可无缝用于 DP 模式，无需进一步手动拆分（实际并发数与可用 KV 空间会乘以 DP 数）；如需服务隔绝，请利用左下方的多实例模式进行管理。",
+        "dp_replica_notice_continue": "继续",
+        "dp_replica_notice_dont_show": "不再提示",
+        "modal_toggle_check_hint": "空格",
         "gpu_selected": "已选",
         "gpu_free": "空闲",
         "settings_title": "服务设置",
@@ -1426,13 +1436,13 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "arch_summary_unknown": "unknown cap → compat",
     },
     "zh": {
-        "nav_instances": "实例",
+        "nav_instances": "实例管理",
         "nav_cache": "JIT 缓存",
         "nav_update": "更新",
         "active_instance": "当前实例",
         "instances_title": "实例详情",
         "instances_subtitle": "当前实例的 API 与资源占用",
-        "instances_section": "实例",
+        "instances_section": "实例管理",
         "instances_new": "新建实例",
         "instances_rename": "重命名",
         "instances_delete": "删除",
@@ -4726,6 +4736,7 @@ class UiState:
     recent_draft_dirs: list[str] = field(default_factory=list)
     path_overrides: dict[str, str] = field(default_factory=dict)
     active_instance: str = "main"
+    dp_replica_notice_dismissed: bool = False
     path: Path | None = None
     layout_debug: dict[str, Any] = field(default_factory=dict)
 
@@ -4768,6 +4779,7 @@ class UiState:
                 if isinstance(key, str) and isinstance(value, str) and value.strip()
             }
         state.active_instance = str(data.get("active_instance", "main")) or "main"
+        state.dp_replica_notice_dismissed = bool(data.get("dp_replica_notice_dismissed", False))
         state.layout_debug = data.get("layout_debug") if isinstance(data.get("layout_debug"), dict) else {}
         return state
 
@@ -4789,6 +4801,7 @@ class UiState:
             "recent_draft_dirs": self.recent_draft_dirs[:12],
             "paths": {key: value for key, value in sorted(self.path_overrides.items()) if value},
             "active_instance": self.active_instance,
+            "dp_replica_notice_dismissed": self.dp_replica_notice_dismissed,
         }
         tmp = target.with_suffix(".tmp")
         try:

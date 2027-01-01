@@ -4851,6 +4851,8 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.selected_gpus, [0, 1])
             self.assertEqual((app.config.get_int("TP_SIZE"), app.config.get_int("PP_SIZE")), (2, 1))
             app.handle_action(("topo_dp", 2))
+            self.assertEqual(app.modal["kind"], "confirm")
+            app.modal_confirm()
             self.assertEqual(
                 (app.config.get_int("DP_SIZE"), app.config.get_int("TP_SIZE"), app.config.get_int("PP_SIZE")),
                 (2, 1, 1),
@@ -4876,6 +4878,8 @@ class ConsoleAppTests(unittest.TestCase):
             cv = app.build_canvas(112, 32)
             dp_hit = next(h for h in cv.hits if h.action == ("topo_dp", 2))
             app.handle_mouse(ui.MouseEvent("press", dp_hit.x + 1, dp_hit.y, 0))
+            self.assertEqual(app.modal["kind"], "confirm")
+            app.modal_confirm()
             self.assertEqual(app.config.get_int("DP_SIZE"), 2)
             # Settings choice, toggles, validation, custom option
             app.switch_page("settings")
@@ -4925,6 +4929,54 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.max_concurrent_slots(), 1)
             app.switch_page("chat")
             self.assertEqual(len(app.chat_slots), 1)
+
+    def test_dp_replica_notice_modal_and_suppression(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="topology")
+            app.handle_action(("topo_dp", 2))
+            self.assertEqual(app.modal["kind"], "confirm")
+            self.assertEqual(app.modal["title"], app.tr("dp_replica_notice_title"))
+            self.assertIn("MAX_NUM_SEQS", app.modal["body"])
+            self.assertEqual(app.modal["checkbox_label"], app.tr("dp_replica_notice_dont_show"))
+            self.assertEqual(app.config.get_int("DP_SIZE"), 1)
+            app.handle_key(ui.KeyEvent("esc"))
+            self.assertIsNone(app.modal)
+            self.assertEqual(app.config.get_int("DP_SIZE"), 1)
+            self.assertFalse(app.ui_state.dp_replica_notice_dismissed)
+            # Confirming without checking the box applies DP but keeps the notice.
+            app.handle_action(("topo_dp", 2))
+            self.assertEqual(app.modal["kind"], "confirm")
+            app.modal_confirm()
+            self.assertIsNone(app.modal)
+            self.assertEqual(app.config.get_int("DP_SIZE"), 2)
+            self.assertFalse(app.ui_state.dp_replica_notice_dismissed)
+            app.handle_action(("topo_dp", 1))
+            self.assertIsNone(app.modal)
+            self.assertEqual(app.config.get_int("DP_SIZE"), 1)
+            # Toggle the checkbox via mouse and Space, then suppress future notices.
+            app.handle_action(("topo_dp", 2))
+            self.assertEqual(app.modal["kind"], "confirm")
+            cv = app.build_canvas(112, 32)
+            check_hit = next(h for h in cv.hits if h.action == ("modal_toggle_check",))
+            app.handle_mouse(ui.MouseEvent("press", check_hit.x + 1, check_hit.y, 0))
+            self.assertTrue(app.modal["checkbox_checked"])
+            app.handle_text(" ")
+            self.assertFalse(app.modal["checkbox_checked"])
+            app.handle_text(" ")
+            self.assertTrue(app.modal["checkbox_checked"])
+            app.modal_confirm()
+            self.assertIsNone(app.modal)
+            self.assertEqual(app.config.get_int("DP_SIZE"), 2)
+            self.assertTrue(app.ui_state.dp_replica_notice_dismissed)
+            saved = json.loads((tmp_path / "ui.json").read_text(encoding="utf-8"))
+            self.assertTrue(saved["dp_replica_notice_dismissed"])
+            # Subsequent DP switches are silent once dismissed.
+            app.handle_action(("topo_dp", 1))
+            self.assertIsNone(app.modal)
+            app.handle_action(("topo_dp", 2))
+            self.assertIsNone(app.modal)
+            self.assertEqual(app.config.get_int("DP_SIZE"), 2)
 
     def test_settings_expose_newer_options_and_partition_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -6701,6 +6753,24 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_mouse(ui.MouseEvent("press", row.x + 1, row.y, 0))
             self.assertEqual(app.active_instance_id, other)
             self.assertEqual(app.page, "chat")
+            # The management header is separated from the concrete rows, and
+            # double-clicking a row opens the Instances management page.
+            cv = app.build_canvas(118, 34)
+            header = next(h for h in cv.hits if h.action == ("nav", "instances"))
+            other_row = next(
+                h
+                for h in cv.hits
+                if h.action == ("instance_select", other)
+            )
+            self.assertGreaterEqual(other_row.y, header.y + 2)
+            app.last_click_at = 0.0
+            app.handle_mouse(ui.MouseEvent("press", other_row.x + 1, other_row.y, 0))
+            self.assertEqual(app.active_instance_id, other)
+            self.assertEqual(app.page, "chat")
+            app.handle_mouse(ui.MouseEvent("press", other_row.x + 1, other_row.y, 0))
+            self.assertEqual(app.page, "instances")
+            app.handle_text("7")  # chat
+            self.assertEqual(app.page, "chat")
             app.handle_key(ui.KeyEvent("f3"))
             self.assertEqual(app.active_instance_id, "main")
             self.assertEqual(app.page, "chat")
@@ -6733,6 +6803,24 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.modal["kind"], "message")
             app.handle_key(ui.KeyEvent("enter"))
             self.assertIsNone(app.modal)
+            app.close()
+
+    def test_chinese_instances_management_label_and_sidebar_gap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="home", lang="zh")
+            self.assertEqual(data.translate("en", "instances_section"), "Instances")
+            self.assertEqual(data.translate("zh", "instances_section"), "实例管理")
+            self.assertIn("目标总体并发数 / 副本数", data.translate("zh", "dp_replica_notice_body"))
+            self.assertIn("仓库随附的 Profile 可无缝用于 DP 模式", data.translate("zh", "dp_replica_notice_body"))
+            self.assertIn("无需进一步手动拆分", data.translate("zh", "dp_replica_notice_body"))
+            self.assertEqual(data.translate("zh", "dp_replica_notice_dont_show"), "不再提示")
+            text = "\n".join(app.snapshot_lines(112, 34, "none"))
+            self.assertIn("实例管理", text)
+            cv = app.build_canvas(112, 34)
+            header = next(h for h in cv.hits if h.action == ("nav", "instances"))
+            row = next(h for h in cv.hits if h.action == ("instance_select", "main"))
+            self.assertGreaterEqual(row.y, header.y + 2)
             app.close()
 
     def test_keyboard_only_cache_page_bind_reuse_delete_clear(self) -> None:
@@ -7030,6 +7118,8 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_text("[")
             self.assertEqual(app.topo_gpu_focus, 0)
             app.handle_text("d")
+            self.assertEqual(app.modal["kind"], "confirm")
+            app.handle_key(ui.KeyEvent("esc"))
             app.handle_text("p")
             app.handle_text("o")
             app.handle_text("m")
