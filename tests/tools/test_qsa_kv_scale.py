@@ -422,11 +422,25 @@ def test_calibration_patch_applies_on_chained_qsa_fixture(tmp_path) -> None:
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     patched = (qsa / "qsa.py").read_text()
+    compile(patched, "qsa.py", "exec")
     assert "self._apply_fp8_kv_scales()" in patched
     assert "kv_cache_dtype=self.kv_cache_dtype," in patched
     assert "validate_scale_for_prefill(" in patched
     assert "resolve_fp8_kv_scales(" in patched
     assert "record_kv_calibration(" in patched
+    assert "self._record_kv_calibration = None" in patched
+    assert "if self._record_kv_calibration is not None:" in patched
+    assert "self._kv_calibrate = bool(" in patched
+    assert "validate_calibration_prepare_path(" in patched
+    # Validation is done once at load time and once in the SM75 prefill
+    # helper, not on every QSA forward call.
+    assert patched.count("validate_scale_for_prefill(") == 1
+    process_start = patched.index("def process_weights_after_loading")
+    process_end = patched.index("def load_weights", process_start)
+    assert "validate_scale_for_prefill(" in patched[process_start:process_end]
+    assert "VLLM_SM75_KV_CALIBRATE_OUT" not in patched[
+        patched.index("def _run_qsa("):process_start
+    ]
 
 
 def test_fp16_then_calibration_patch_apply_in_dockerfile_order(tmp_path) -> None:
@@ -446,6 +460,21 @@ def test_fp16_then_calibration_patch_apply_in_dockerfile_order(tmp_path) -> None
     assert '"float16"' in patched and '"fp16"' in patched
     assert "record_kv_calibration(" in patched
     assert "self._apply_fp8_kv_scales()" in patched
+    assert "if self._record_kv_calibration is not None:" in patched
+
+
+def test_decode_scale_factors_skip_redundant_validation(mod, monkeypatch) -> None:
+    expected = mod.decode_scale_factors(0.0179, 0.0140, 256)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("scale revalidated")
+
+    monkeypatch.setattr(mod, "_validate_scale", fail)
+    assert mod.decode_scale_factors(
+        0.0179, 0.0140, 256, validate=False
+    ) == expected
+    with pytest.raises(AssertionError, match="scale revalidated"):
+        mod.decode_scale_factors(0.0179, 0.0140, 256)
 
 
 def test_dockerfile_installs_scale_module_and_patch() -> None:

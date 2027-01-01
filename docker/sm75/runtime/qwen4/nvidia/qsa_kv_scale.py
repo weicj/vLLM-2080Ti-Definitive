@@ -642,7 +642,7 @@ def record_kv_calibration(
 
 
 def decode_scale_factors(
-    k_scale: float, v_scale: float, dim: int
+    k_scale: float, v_scale: float, dim: int, *, validate: bool = True
 ) -> tuple[float, float]:
     """Local score/output factors for E4M3 bytes pre-scaled by 2**-8.
 
@@ -651,8 +651,14 @@ def decode_scale_factors(
     1 and ``scale`` is the exact dequant scale (calibrated FP8 convention:
     cache stores ``x / scale``, softmax/output uses ``scale``).
     """
-    k = _validate_scale(k_scale, "k_scale")
-    v = _validate_scale(v_scale, "v_scale")
+    if validate:
+        k = _validate_scale(k_scale, "k_scale")
+        v = _validate_scale(v_scale, "v_scale")
+    else:
+        # Internal fast path for callers that already validated the pair with
+        # validate_scale_for_prefill() in the same call.
+        k = float(k_scale)
+        v = float(v_scale)
     if not isinstance(dim, int) or dim <= 0:
         raise KVScaleError(f"head dim must be a positive integer, got {dim!r}")
     log2_scale = k * E4M3_HALF_RESCALE * (1.0 / math.sqrt(dim)) * math.log2(math.e)
