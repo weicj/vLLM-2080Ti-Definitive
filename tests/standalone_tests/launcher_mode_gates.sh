@@ -338,6 +338,18 @@ grep -q '^  Qwen4 WMMA decode indexer: 0' "$TEST_ROOT/wmma-tuning-off.out" \
 grep -q 'QWEN4_SM75_TUNING=0 disables QWEN4_QSA_INDEXER_DECODE_WMMA' "$TEST_ROOT/wmma-tuning-off.err" \
   || fail "tuning-off WMMA dependency warning missing"
 
+run_launcher wmma-ineligible-fallback \
+  MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
+  PROFILE="$Q4_INT4_PROFILE" KV_CACHE_DTYPE=bfloat16 QWEN4_QSA_INDEXER_DECODE_WMMA=1 \
+  -- --print-config \
+  || fail "ineligible WMMA route should fall back, not fail: $(cat "$TEST_ROOT/wmma-ineligible-fallback.err")"
+grep -q '^  Qwen4 SM75 tuning:    auto (resolved: 0)' "$TEST_ROOT/wmma-ineligible-fallback.out" \
+  || fail "ineligible WMMA route should keep tuning auto/off"
+grep -q '^  Qwen4 WMMA decode indexer: 0' "$TEST_ROOT/wmma-ineligible-fallback.out" \
+  || fail "ineligible WMMA route did not disable WMMA"
+grep -q 'not Qwen4 SM75-tuning eligible; disabling QWEN4_QSA_INDEXER_DECODE_WMMA' "$TEST_ROOT/wmma-ineligible-fallback.err" \
+  || fail "ineligible WMMA fallback warning missing"
+
 run_launcher wmma-set-cli \
   MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
   PROFILE="$Q4_INT4_PROFILE" -- --print-config --set QWEN4_QSA_INDEXER_DECODE_WMMA=1 \
@@ -550,8 +562,8 @@ bash -c '
   expect_rc 0 "safe clears non-looped DCP2" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 DECODE_CONTEXT_PARALLEL_SIZE=2 bash -c "source \"$1\"; apply_runtime_policy; [[ -z \"\${DECODE_CONTEXT_PARALLEL_SIZE:-}\" ]]"
   expect_rc 0 "safe keeps looped DCP2" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 DECODE_CONTEXT_PARALLEL_SIZE=2 QWEN4_LOOP=1 bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${DECODE_CONTEXT_PARALLEL_SIZE:-}\" == 2 ]]"
   expect_rc 0 "safe sanitizes SM75 tuning env" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 VLLM_QWEN4_SM75_TUNING=1 VLLM_SM75_QSA_ATTN_CUDA=1 VLLM_SM75_QSA_INDEXER_CUBLAS=1 VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1 VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY=1 VLLM_QWEN4_SM75_GDN_WARPS=2 VLLM_SM75_KV_SCALE_FILE=/tmp/stale.json VLLM_SM75_KV_CALIBRATE_OUT=/tmp/stale-calib.json bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${VLLM_QWEN4_SM75_TUNING:-}\" == 0 && \"\${VLLM_SM75_QSA_ATTN_CUDA:-}\" == 0 && \"\${VLLM_SM75_QSA_INDEXER_CUBLAS:-}\" == 0 && \"\${VLLM_SM75_QSA_INDEXER_DECODE_WMMA:-}\" == 0 && \"\${VLLM_QWEN4_SM75_FUSED_FRAGMENTS:-}\" == 0 && \"\${VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY:-}\" == 0 && -z \"\${VLLM_QWEN4_SM75_GDN_WARPS:-}\" && -z \"\${VLLM_SM75_KV_SCALE_FILE:-}\" && -z \"\${VLLM_SM75_KV_CALIBRATE_OUT:-}\" ]]"
-  expect_rc 0 "wmma auto-enables tuning" env MODEL_FAMILY=qwen4_moe QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; register_env_config_overrides; apply_runtime_policy; [[ \"\${QWEN4_SM75_TUNING}\" == 1 && \"\${QWEN4_QSA_INDEXER_DECODE_WMMA}\" == 1 ]]"
-  expect_rc 0 "tuning off auto-disables wmma" env MODEL_FAMILY=qwen4_moe QWEN4_SM75_TUNING=0 QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; register_env_config_overrides; apply_runtime_policy; [[ \"\${QWEN4_SM75_TUNING}\" == 0 && \"\${QWEN4_QSA_INDEXER_DECODE_WMMA}\" == 0 ]]"
+  expect_rc 0 "wmma auto-enables tuning" env MODEL_FAMILY=qwen4_moe QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; register_env_config_overrides; qwen4_sm75_route_eligibility() { QWEN4_SM75_TUNING_ELIGIBLE=1; return 0; }; apply_runtime_policy; [[ \"\${QWEN4_SM75_TUNING}\" == 1 && \"\${QWEN4_QSA_INDEXER_DECODE_WMMA}\" == 1 ]]"
+  expect_rc 0 "tuning off auto-disables wmma" env MODEL_FAMILY=qwen4_moe QWEN4_SM75_TUNING=0 QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; register_env_config_overrides; qwen4_sm75_route_eligibility() { QWEN4_SM75_TUNING_ELIGIBLE=1; return 0; }; apply_runtime_policy; [[ \"\${QWEN4_SM75_TUNING}\" == 0 && \"\${QWEN4_QSA_INDEXER_DECODE_WMMA}\" == 0 ]]"
   expect_rc 1 "safe rejects qwen4 wmma decode indexer" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "unsupported graph" env MODEL_FAMILY=gemma4 GRAPH_POLICY=full_and_piecewise bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "allowlist removed" env VLLM_AGGRESSIVE_ALLOWLIST=full_decode_only bash -c "source \"$1\"; validate_runtime_policy"
@@ -561,6 +573,7 @@ bash -c '
 bash -c '
   set -euo pipefail
   source "$1"
+  qwen4_sm75_route_eligibility() { QWEN4_SM75_TUNING_ELIGIBLE=1; return 0; }
   MODEL_FAMILY=qwen4_moe QWEN4_SM75_TUNING=auto QWEN4_QSA_INDEXER_DECODE_WMMA=0
   menu_select() {
     if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 0 ]]; then
@@ -591,6 +604,24 @@ bash -c '
   select_qwen4_runtime_menu
   [[ "$QWEN4_SM75_TUNING" == 0 && "$QWEN4_QSA_INDEXER_DECODE_WMMA" == 0 ]]
 ' _ "$ROOT/launcher.sh" || fail "menu tuning off did not disable WMMA"
+
+bash -c '
+  set -euo pipefail
+  source "$1"
+  qwen4_sm75_route_eligibility() { QWEN4_SM75_TUNING_ELIGIBLE=1; return 0; }
+  MODEL_FAMILY=qwen4_moe QWEN4_SM75_TUNING=1 QWEN4_QSA_INDEXER_DECODE_WMMA=1
+  menu_select() {
+    if [[ "$QWEN4_SM75_TUNING" == 1 ]]; then
+      printf "%s\n" "Qwen4 SM75 tuned kernels: on"
+    else
+      printf "Return\n"
+    fi
+  }
+  prompt_segmented() { printf "auto\n"; }
+  save_manager_state() { :; }
+  select_qwen4_runtime_menu
+  [[ "$QWEN4_SM75_TUNING" == auto && "$QWEN4_QSA_INDEXER_DECODE_WMMA" == 1 ]]
+' _ "$ROOT/launcher.sh" || fail "menu tuning auto was coerced to explicit 1"
 
 # ---------------------------------------------------------------------------
 # (g) profile/state: legacy MODE is a preset, new explicit fields persist

@@ -77,8 +77,9 @@ CONSOLE_ARGS=()
 #                            fails fast on PP>1 because the runtime rejects
 #                            --enable-hc-sp when PP!=1; 0 disables).
 #   QWEN4_QSA_INDEXER_DECODE_WMMA=0|1 (default 0: opt-in SM75 WMMA QSA decode
-#                            indexer; 1 automatically enables
-#                            QWEN4_SM75_TUNING=1 and forwards
+#                            indexer; on a tuning-eligible route 1 automatically
+#                            enables QWEN4_SM75_TUNING=1, while ineligible routes
+#                            keep the Triton fallback; forwards
 #                            VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 for Qwen4 MoE
 #                            SM75 runs unless an explicit env/--set overrides
 #                            it; QWEN4_SM75_TUNING=0 automatically disables it).
@@ -5694,7 +5695,8 @@ Notes:
         validated PP1 route and fails fast on PP>1 because the runtime rejects
         --enable-hc-sp when PP!=1; 0 disables).
       QWEN4_QSA_INDEXER_DECODE_WMMA=0|1 (default 0: opt-in SM75 WMMA QSA
-        decode indexer; 1 automatically enables QWEN4_SM75_TUNING=1 and
+        decode indexer; on a tuning-eligible route 1 automatically enables
+        QWEN4_SM75_TUNING=1, while ineligible routes keep the Triton fallback;
         forwards VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 unless an explicit
         env/--set overrides it; QWEN4_SM75_TUNING=0 automatically disables it).
       QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled
@@ -7324,12 +7326,7 @@ select_qwen4_runtime_menu() {
             fi
             ;;
           *)
-            if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
-              QWEN4_SM75_TUNING=1
-              echo "Qwen4 WMMA decode indexer requires Qwen4 SM75 tuning; keeping QWEN4_SM75_TUNING=1." >&2
-            else
-              QWEN4_SM75_TUNING=auto
-            fi
+            QWEN4_SM75_TUNING=auto
             ;;
         esac
         save_manager_state
@@ -7355,8 +7352,13 @@ select_qwen4_runtime_menu() {
         answer=$(prompt_segmented "Qwen4 WMMA QSA decode indexer (opt-in; enabling also enables Qwen4 SM75 tuning)" "$(ui_policy_qwen4_wmma_value)" 0 1) || continue
         QWEN4_QSA_INDEXER_DECODE_WMMA=$answer
         if [[ "$answer" == 1 && "$previous_tuning" != 1 ]]; then
-          QWEN4_SM75_TUNING=1
-          echo "Qwen4 WMMA decode indexer requires Qwen4 SM75 tuning; enabled QWEN4_SM75_TUNING=1." >&2
+          qwen4_sm75_route_eligibility || true
+          if [[ "${QWEN4_SM75_TUNING_ELIGIBLE:-0}" == 1 ]]; then
+            QWEN4_SM75_TUNING=1
+            echo "Qwen4 WMMA decode indexer requires Qwen4 SM75 tuning; enabled QWEN4_SM75_TUNING=1." >&2
+          else
+            echo "Qwen4 route is not SM75-tuning eligible; WMMA decode indexer will use the Triton fallback." >&2
+          fi
         fi
         save_manager_state
         ;;
@@ -8248,7 +8250,13 @@ apply_qwen4_wmma_dependency() {
       echo "WARNING: QWEN4_SM75_TUNING=0 disables QWEN4_QSA_INDEXER_DECODE_WMMA." >&2
     fi
   elif [[ "$tuning" == auto ]]; then
-    QWEN4_SM75_TUNING=1
+    qwen4_sm75_route_eligibility || true
+    if [[ "${QWEN4_SM75_TUNING_ELIGIBLE:-0}" == 1 ]]; then
+      QWEN4_SM75_TUNING=1
+    else
+      QWEN4_QSA_INDEXER_DECODE_WMMA=0
+      echo "WARNING: route is not Qwen4 SM75-tuning eligible; disabling QWEN4_QSA_INDEXER_DECODE_WMMA and keeping Triton fallback." >&2
+    fi
   fi
   return 0
 }
@@ -9333,13 +9341,25 @@ resolve_qwen4_sm75_tuning() {
   case "${QWEN4_SM75_TUNING:-auto}" in
     1)
       if [[ "${QWEN4_SM75_TUNING_ELIGIBLE}" != 1 ]]; then
+        if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+          QWEN4_QSA_INDEXER_DECODE_WMMA=0
+          QWEN4_SM75_TUNING=auto
+          echo "WARNING: route is not Qwen4 SM75-tuning eligible; disabling QWEN4_QSA_INDEXER_DECODE_WMMA and keeping Triton fallback." >&2
+          return 0
+        fi
         echo "ERROR: QWEN4_SM75_TUNING=1 requires Qwen4 DFlash on SM75 with a supported route/topology/quantization/KV (TP2/PP1, TP4/PP1, TP2xPP2; FP8/NVFP4/FP16 KV where the route supports it)." >&2
         return 1
       fi
       QWEN4_SM75_TUNING_RESOLVED=1
       ;;
     0) QWEN4_SM75_TUNING_RESOLVED=0 ;;
-    auto) QWEN4_SM75_TUNING_RESOLVED=${QWEN4_SM75_TUNING_ELIGIBLE} ;;
+    auto)
+      QWEN4_SM75_TUNING_RESOLVED=${QWEN4_SM75_TUNING_ELIGIBLE}
+      if [[ "${QWEN4_SM75_TUNING_RESOLVED}" != 1 && "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+        QWEN4_QSA_INDEXER_DECODE_WMMA=0
+        echo "WARNING: route is not Qwen4 SM75-tuning eligible; disabling QWEN4_QSA_INDEXER_DECODE_WMMA and keeping Triton fallback." >&2
+      fi
+      ;;
     *)
       echo "ERROR: QWEN4_SM75_TUNING must be auto, 0, or 1 (got ${QWEN4_SM75_TUNING:-})." >&2
       return 1

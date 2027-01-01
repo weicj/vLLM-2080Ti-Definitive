@@ -5491,7 +5491,6 @@ class LauncherConfig:
         self.values.setdefault("START_TIMEOUT", "900")
         self.values["PROFILE_DIR"] = str(self.profile_dir)
         self.values["TEMPLATE_DIR"] = str(self.template_dir)
-        self._normalize_qwen4_wmma_dependency()
         self.profile = self.state_raw.get("PROFILE", "")
         self.profile_file = self.state_raw.get("PROFILE_FILE", "")
         self.base = {}
@@ -5506,6 +5505,12 @@ class LauncherConfig:
                 if Path(resolved_file).is_file():
                     self.profile_file = resolved_file
                     self.base = read_env_profile(Path(resolved_file))
+        family = self.effective_family()
+        if not family:
+            family = str(self.base.get("MODEL_FAMILY", "")).strip().lower()
+        if family:
+            self._drop_unsupported_model_keys(family)
+        self._normalize_qwen4_wmma_dependency(family=family)
         self.explicit = set()
         for key, value in self.values.items():
             if key in PROFILE_KEYS:
@@ -5551,9 +5556,6 @@ class LauncherConfig:
             if base_prefix.lower() not in {"0", "false", "no", "off"}:
                 self.values["ENABLE_PREFIX_CACHING"] = "0"
                 self.explicit.add("ENABLE_PREFIX_CACHING")
-        family = self.effective_family()
-        if family:
-            self._drop_unsupported_model_keys(family)
         self.scan_profiles()
 
     def scan_profiles(self) -> None:
@@ -5608,10 +5610,13 @@ class LauncherConfig:
         self.state_raw.pop("REASONING_PARSER", None)
 
     def _normalize_qwen4_wmma_dependency(
-        self, changed_key: str = "", *, mark_explicit: bool = False
+        self, changed_key: str = "", *, mark_explicit: bool = False, family: str = ""
     ) -> None:
         """Keep the Qwen4 WMMA decode indexer coupled to Qwen4 SM75 tuning."""
-        if self.effective_family() != "qwen4_moe":
+        family = (family or self.effective_family()).strip().lower()
+        if not family:
+            family = str(self.base.get("MODEL_FAMILY", "")).strip().lower()
+        if family != "qwen4_moe":
             return
         tuning = str(self.values.get("QWEN4_SM75_TUNING", "auto")).strip() or "auto"
         wmma = str(self.values.get("QWEN4_QSA_INDEXER_DECODE_WMMA", "0")).strip() or "0"
@@ -6425,8 +6430,11 @@ class LauncherConfig:
         if not self.state_raw:
             self.state_raw = {}
         family = self.effective_family()
+        if not family:
+            family = str(snapshot.get("model_family") or self.base.get("MODEL_FAMILY", "")).strip().lower()
         if family:
             self._drop_unsupported_model_keys(family)
+        self._normalize_qwen4_wmma_dependency(family=family)
         if save:
             self.save_state()
 
