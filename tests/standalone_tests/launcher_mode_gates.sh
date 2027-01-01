@@ -312,6 +312,7 @@ run_launcher fast-int4 \
 grep -q '^  Graph policy:         auto (source: default) -> FULL_DECODE_ONLY' "$TEST_ROOT/fast-int4.out" || fail "int4 graph policy"
 grep -q '^  Qwen4 SM75 tuning:    auto (resolved: 1)' "$TEST_ROOT/fast-int4.out" || fail "int4 tuning auto resolved"
 grep -q '^  Qwen4 HC-SP:          auto' "$TEST_ROOT/fast-int4.out" || fail "int4 HC-SP auto"
+grep -q '^  Qwen4 WMMA decode indexer: 0' "$TEST_ROOT/fast-int4.out" || fail "int4 WMMA decode indexer default"
 has_arg fast-int4 --enable-hc-sp || fail "int4 auto HC-SP missing"
 has_arg fast-int4 --compilation-config || fail "int4 compilation config missing"
 grep -Fq 'FULL_DECODE_ONLY' "$TEST_ROOT/fast-int4.out" || fail "int4 FULL_DECODE_ONLY missing"
@@ -386,6 +387,10 @@ run_launcher muse-hcsp \
   MODEL_DIR="$MUSE_MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
   PROFILE="$MUSE_PROFILE" QWEN4_HC_SP=1 -- --print-config >/dev/null 2>&1 && fail "Muse accepted QWEN4_HC_SP=1" || true
 grep -q 'QWEN4_HC_SP=1 is only supported for Qwen4' "$TEST_ROOT/muse-hcsp.err" || fail "non-Qwen4 HC-SP message"
+run_launcher muse-wmma \
+  MODEL_DIR="$MUSE_MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1 \
+  PROFILE="$MUSE_PROFILE" QWEN4_QSA_INDEXER_DECODE_WMMA=1 -- --print-config >/dev/null 2>&1 && fail "Muse accepted QWEN4_QSA_INDEXER_DECODE_WMMA=1" || true
+grep -q 'QWEN4_QSA_INDEXER_DECODE_WMMA=1 is only supported for Qwen4' "$TEST_ROOT/muse-wmma.err" || fail "non-Qwen4 WMMA decode indexer message"
 
 # ---------------------------------------------------------------------------
 # (d) removed VLLM_AGGRESSIVE_ALLOWLIST and legacy aliases
@@ -503,6 +508,7 @@ bash -c '
   expect_rc 1 "bogus graph" env GRAPH_POLICY=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus tuning" env QWEN4_SM75_TUNING=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus qsa prefill" env QWEN4_QSA_PREFILL=bogus bash -c "source \"$1\"; validate_runtime_policy"
+  expect_rc 1 "bogus qwen4 wmma decode indexer" env QWEN4_QSA_INDEXER_DECODE_WMMA=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus hcsp" env QWEN4_HC_SP=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "bogus live" env LIVE_METRICS=bogus bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "safe quantized kv" env SAFETY_DIAGNOSTICS=1 ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=fp8 bash -c "source \"$1\"; validate_runtime_policy"
@@ -514,6 +520,7 @@ bash -c '
   expect_rc 0 "safe clears non-looped DCP2" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 DECODE_CONTEXT_PARALLEL_SIZE=2 bash -c "source \"$1\"; apply_runtime_policy; [[ -z \"\${DECODE_CONTEXT_PARALLEL_SIZE:-}\" ]]"
   expect_rc 0 "safe keeps looped DCP2" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 DECODE_CONTEXT_PARALLEL_SIZE=2 QWEN4_LOOP=1 bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${DECODE_CONTEXT_PARALLEL_SIZE:-}\" == 2 ]]"
   expect_rc 0 "safe sanitizes SM75 tuning env" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 VLLM_QWEN4_SM75_TUNING=1 VLLM_SM75_QSA_ATTN_CUDA=1 VLLM_SM75_QSA_INDEXER_CUBLAS=1 VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 VLLM_QWEN4_SM75_FUSED_FRAGMENTS=1 VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY=1 VLLM_QWEN4_SM75_GDN_WARPS=2 VLLM_SM75_KV_SCALE_FILE=/tmp/stale.json VLLM_SM75_KV_CALIBRATE_OUT=/tmp/stale-calib.json bash -c "source \"$1\"; apply_runtime_policy; [[ \"\${VLLM_QWEN4_SM75_TUNING:-}\" == 0 && \"\${VLLM_SM75_QSA_ATTN_CUDA:-}\" == 0 && \"\${VLLM_SM75_QSA_INDEXER_CUBLAS:-}\" == 0 && \"\${VLLM_SM75_QSA_INDEXER_DECODE_WMMA:-}\" == 0 && \"\${VLLM_QWEN4_SM75_FUSED_FRAGMENTS:-}\" == 0 && \"\${VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY:-}\" == 0 && -z \"\${VLLM_QWEN4_SM75_GDN_WARPS:-}\" && -z \"\${VLLM_SM75_KV_SCALE_FILE:-}\" && -z \"\${VLLM_SM75_KV_CALIBRATE_OUT:-}\" ]]"
+  expect_rc 1 "safe rejects qwen4 wmma decode indexer" env SAFETY_DIAGNOSTICS=1 ENFORCE_EAGER=1 GRAPH_POLICY=eager ENABLE_PREFIX_CACHING=0 DISABLE_PREFIX_CACHING=1 KV_CACHE_DTYPE=float16 SPECULATIVE_METHOD=none SPECULATIVE_TOKENS=0 QWEN4_QSA_INDEXER_DECODE_WMMA=1 bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "unsupported graph" env MODEL_FAMILY=gemma4 GRAPH_POLICY=full_and_piecewise bash -c "source \"$1\"; validate_runtime_policy"
   expect_rc 1 "allowlist removed" env VLLM_AGGRESSIVE_ALLOWLIST=full_decode_only bash -c "source \"$1\"; validate_runtime_policy"
   exit "$fail"

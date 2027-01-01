@@ -2553,6 +2553,7 @@ RUNTIME_POLICY_KEYS: tuple[str, ...] = (
     "LIVE_METRICS",
     "QWEN4_SM75_TUNING",
     "QWEN4_HC_SP",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
 )
 RUNTIME_POLICY_DEFAULTS: dict[str, str] = {
@@ -2561,6 +2562,7 @@ RUNTIME_POLICY_DEFAULTS: dict[str, str] = {
     "LIVE_METRICS": "1",
     "QWEN4_SM75_TUNING": "auto",
     "QWEN4_HC_SP": "auto",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA": "0",
     "QWEN4_SM75_DEFAULT_KV_SCALES": "1",
 }
 GRAPH_POLICY_OPTIONS: tuple[str, ...] = (
@@ -2608,6 +2610,7 @@ PROFILE_KEYS: tuple[str, ...] = (
     "LIVE_METRICS",
     "QWEN4_SM75_TUNING",
     "QWEN4_HC_SP",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
     "EXPERIMENTAL",
     "MODEL_FAMILY",
@@ -2724,6 +2727,7 @@ EXTRA_CONFIG_KEYS = (
     "LIVE_METRICS",
     "QWEN4_SM75_TUNING",
     "QWEN4_HC_SP",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
     "FORCE_SM75_FEATURES",
     "MODE",
@@ -2810,6 +2814,7 @@ BOOLEAN_KEYS = {
     "SAFETY_DIAGNOSTICS",
     "LIVE_METRICS",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
+    "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "FORCE_SM75_FEATURES",
 }
 
@@ -4271,6 +4276,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("LIVE_METRICS", "field_live_metrics", "service", "toggle"),
     FieldSpec("QWEN4_SM75_TUNING", "field_qwen4_sm75_tuning", "runtime", "choice", TRISTATE_OPTIONS, arch_scope="sm75"),
     FieldSpec("QWEN4_HC_SP", "field_qwen4_hc_sp", "runtime", "choice", TRISTATE_OPTIONS, arch_scope="sm75"),
+    FieldSpec("QWEN4_QSA_INDEXER_DECODE_WMMA", "field_qwen4_wmma_decode_indexer", "runtime", "toggle", arch_scope="sm75"),
     FieldSpec("QWEN4_SM75_DEFAULT_KV_SCALES", "field_qwen4_default_kv_scales", "runtime", "toggle", arch_scope="sm75"),
     FieldSpec("OPTIMIZATION_LEVEL", "field_optimization_level", "runtime", "choice", ("", "0", "1", "2", "3")),
     FieldSpec("ATTENTION_BACKEND", "field_attention_backend", "runtime", "choice", ("", "FLASH_ATTN", "TRITON_ATTN", "FLASHINFER", "XFORMERS")),
@@ -4564,6 +4570,7 @@ MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
 )
 MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
     "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
+    "QWEN4_QSA_INDEXER_DECODE_WMMA": frozenset({"qwen4_moe"}),
     "VLLM_SM75_PREFER_HUMMING": frozenset({"qwen4_moe", "qwen35", "qwen35moe"}),
     "DEEPSEEK_MARLIN": frozenset({"deepseek_v41"}),
 }
@@ -4671,6 +4678,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_disable_log_stats": "Disable log stats (DISABLE_LOG_STATS, legacy)",
         "field_qwen4_sm75_tuning": "Qwen4 SM75 tuned kernels (QWEN4_SM75_TUNING)",
         "field_qwen4_hc_sp": "Qwen4 HC-SP (QWEN4_HC_SP)",
+        "field_qwen4_wmma_decode_indexer": "Qwen4 WMMA QSA decode indexer (QWEN4_QSA_INDEXER_DECODE_WMMA)",
         "field_qwen4_default_kv_scales": "Qwen4 default calibrated FP8 KV scales (QWEN4_SM75_DEFAULT_KV_SCALES)",
         "field_port": "API port",
         "field_served_name": "Served model name",
@@ -4740,6 +4748,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_disable_log_stats": "关闭日志统计（DISABLE_LOG_STATS，旧参数）",
         "field_qwen4_sm75_tuning": "Qwen4 SM75 调优内核（QWEN4_SM75_TUNING）",
         "field_qwen4_hc_sp": "Qwen4 HC-SP（QWEN4_HC_SP）",
+        "field_qwen4_wmma_decode_indexer": "Qwen4 WMMA QSA 解码索引器（QWEN4_QSA_INDEXER_DECODE_WMMA）",
         "field_qwen4_default_kv_scales": "Qwen4 默认校准 FP8 KV scale（QWEN4_SM75_DEFAULT_KV_SCALES）",
         "field_port": "API 端口",
         "field_served_name": "对外模型名",
@@ -5874,7 +5883,12 @@ class LauncherConfig:
                 continue
             if key in {"QWEN4_SM75_TUNING", "QWEN4_HC_SP"} and value not in TRISTATE_OPTIONS:
                 continue
-            if key in {"SAFETY_DIAGNOSTICS", "LIVE_METRICS", "QWEN4_SM75_DEFAULT_KV_SCALES"} and value not in BOOL01_OPTIONS:
+            if key in {
+                "SAFETY_DIAGNOSTICS",
+                "LIVE_METRICS",
+                "QWEN4_QSA_INDEXER_DECODE_WMMA",
+                "QWEN4_SM75_DEFAULT_KV_SCALES",
+            } and value not in BOOL01_OPTIONS:
                 continue
             if key == "KV_CACHE_DTYPE" and value not in allowed_kv and not (
                 arch_mode == "mainline_compat" and value == "auto"

@@ -463,6 +463,12 @@ docker_server_options() {
       DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_QSA_ATTN_CUDA=$qsa_prefill_default")
     fi
   fi
+  if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] &&
+     [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]] &&
+     [[ ! -v VLLM_SM75_QSA_INDEXER_DECODE_WMMA ]]; then
+    # Launcher Qwen4-specific opt-in; explicit env/--set VLLM_* wins.
+    DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1)
+  fi
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 &&
         ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
     # Keep QSA's long-prefill scratch within the headroom of a 16 GiB GPU.

@@ -1408,6 +1408,27 @@ ENV
   }
   unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS \
     VLLM_SM75_QSA_INDEXER_DECODE_WMMA
+  # Launcher Qwen4-specific WMMA decode indexer toggle; explicit runtime env
+  # overrides the launcher default.
+  QWEN4_QSA_INDEXER_DECODE_WMMA=1
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1' <<<"$opts" || {
+    echo "Qwen4 WMMA decode indexer toggle was not forwarded" >&2
+    exit 1
+  }
+  export VLLM_SM75_QSA_INDEXER_DECODE_WMMA=0
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_QSA_INDEXER_DECODE_WMMA=0' <<<"$opts" || {
+    echo "Explicit WMMA decode indexer env override was not forwarded" >&2
+    exit 1
+  }
+  if grep -Fxq 'VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1' <<<"$opts"; then
+    echo "Launcher toggle overrode explicit WMMA decode indexer env" >&2
+    exit 1
+  fi
+  unset VLLM_SM75_QSA_INDEXER_DECODE_WMMA QWEN4_QSA_INDEXER_DECODE_WMMA
   # A non-eligible KV dtype must not inherit tuning/HC-SP/QSA flags, and
   # forced QWEN4_SM75_TUNING=1 must fail instead of silently enabling them.
   quality_bfloat16=$(mktemp)

@@ -11,7 +11,7 @@
 1. 选择主模型权重和可选的 DFlash 草稿权重。
 2. 应用 Profile，选择 chat template，编辑运行参数。
 3. 选择 GPU，先选择 DP 大小（默认 1），再为每个 DP 副本选择 TP/PP 拓扑。Launcher 会检查 P2P，并显示 rank 布局。所选 GPU 数必须等于 `DP × TP × PP`：四卡在 DP1 下可选 TP1×PP4、TP2×PP2 或 TP4×PP1；选择 DP2 后只能选 TP1×PP2 或 TP2×PP1；DP4 使用 TP1×PP1。
-4. 打开运行策略菜单。跨模型运行策略使用显式轴：`SAFETY_DIAGNOSTICS`、`GRAPH_POLICY` 与 `LIVE_METRICS`（默认开启）。Qwen4 家族（Qwen4 与 Qwen3.8-Flash-Next）专用的 `QWEN4_SM75_TUNING`、`QWEN4_HC_SP` 和 `QWEN4_SM75_DEFAULT_KV_SCALES` 只出现在 Qwen4 运行子菜单；HC-SP 仅限 PP1，在 TP2×PP2 或任何 PP>1 路线强制开启会在启动前快速失败，因为运行时拒绝 PP!=1 的 `--enable-hc-sp`；校准 FP8 KV 默认注入可在该菜单关闭，或用 `--set QWEN4_SM75_DEFAULT_KV_SCALES=0` 关闭。旧 `MODE`（`fast`、`normal`、`safe`、`aggressive`）仍可作为兼容预设映射到显式字段，显式字段优先；`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。
+4. 打开运行策略菜单。跨模型运行策略使用显式轴：`SAFETY_DIAGNOSTICS`、`GRAPH_POLICY` 与 `LIVE_METRICS`（默认开启）。Qwen4 家族（Qwen4 与 Qwen3.8-Flash-Next）专用的 `QWEN4_SM75_TUNING`、`QWEN4_HC_SP` 和 `QWEN4_SM75_DEFAULT_KV_SCALES` 只出现在 Qwen4 运行子菜单；仅限 Qwen4 MoE 的 opt-in `QWEN4_QSA_INDEXER_DECODE_WMMA`（默认 `0`）也出现在 Qwen4 MoE 的子菜单中，在 SM75 上会转发 `VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1`（显式设置优先），非 Qwen4 模型会拒绝 `QWEN4_QSA_INDEXER_DECODE_WMMA=1`；HC-SP 仅限 PP1，在 TP2×PP2 或任何 PP>1 路线强制开启会在启动前快速失败，因为运行时拒绝 PP!=1 的 `--enable-hc-sp`；校准 FP8 KV 默认注入可在该菜单关闭，或用 `--set QWEN4_SM75_DEFAULT_KV_SCALES=0` 关闭。旧 `MODE`（`fast`、`normal`、`safe`、`aggressive`）仍可作为兼容预设映射到显式字段，显式字段优先；`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。
 5. 设置 API 端口。
 6. 选择 `local only` 或 `local + LAN`。LAN 模式默认启用浏览器 CORS 和 Private Network Access 预检。
 7. 查看帮助。
