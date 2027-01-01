@@ -48,7 +48,7 @@ void qsa_indexer_decode_wmma_kernel(
 
     const int num_columns = page_table_width * page_size;
     if (tid < dql) {
-        vis_smem[tid] = visible_blocks[req * dql + tid];
+        vis_smem[tid] = visible_blocks[static_cast<int64_t>(req) * dql + tid];
     }
     __syncthreads();
 
@@ -70,7 +70,7 @@ void qsa_indexer_decode_wmma_kernel(
 
     // Load all query heads [MAX_Q_TILES * 16, 128] once per CTA using half2 (64 pairs/row).
     const int q_total_rows = MAX_Q_TILES * 16;
-    const int q_base_row = req * dql;
+    const int64_t q_base_row = static_cast<int64_t>(req) * dql;
     for (int r = 0; r < q_total_rows; ++r) {
         const int d = r >> 2;
         const int h = r & 3;
@@ -145,7 +145,9 @@ void qsa_indexer_decode_wmma_kernel(
                     const float s1 = fmaxf(S_smem[warp][m_in_warp][n0 + 1], 0.0f);
                     const float s2 = fmaxf(S_smem[warp][m_in_warp][n0 + 2], 0.0f);
                     const float s3 = fmaxf(S_smem[warp][m_in_warp][n0 + 3], 0.0f);
-                    logits[static_cast<int64_t>(req * dql + d) * stride_logits_row + col] =
+                    logits[(static_cast<int64_t>(req) * dql + d) *
+                               stride_logits_row +
+                           col] =
                         (s0 + s1) + (s2 + s3);
                 }
             }
@@ -181,6 +183,7 @@ void qsa_indexer_wmma_launch(
     TORCH_CHECK(q.is_cuda() && q.dim() == 3 && q.scalar_type() == at::kHalf,
                 "q must be CUDA FP16 [rows, 4, 128]");
     TORCH_CHECK(q.size(1) == 4 && q.size(2) == 128 && q.stride(2) == 1 &&
+                q.stride(0) >= 0 && q.stride(1) >= 0 &&
                 q.stride(0) % 2 == 0 && q.stride(1) % 2 == 0 &&
                 reinterpret_cast<uintptr_t>(q.data_ptr()) % 4 == 0,
                 "q layout/alignment invalid");
@@ -189,12 +192,14 @@ void qsa_indexer_wmma_launch(
                 k_cache.dim() == 4 && k_cache.scalar_type() == at::kHalf,
                 "k_cache must be CUDA FP16 [blocks, page_size, 1, 128]");
     TORCH_CHECK(k_cache.size(2) == 1 && k_cache.size(3) == 128 && k_cache.stride(3) == 1 &&
+                k_cache.stride(0) >= 0 && k_cache.stride(1) >= 0 &&
                 k_cache.stride(0) % 8 == 0 && k_cache.stride(1) % 8 == 0 &&
                 reinterpret_cast<uintptr_t>(k_cache.data_ptr()) % 16 == 0,
                 "k_cache layout/alignment invalid");
     TORCH_CHECK(page_table.is_cuda() && page_table.device() == device &&
                 page_table.dim() == 2 &&
-                page_table.scalar_type() == at::kInt && page_table.stride(1) == 1,
+                page_table.scalar_type() == at::kInt && page_table.stride(1) == 1 &&
+                page_table.stride(0) >= 0,
                 "page_table must be CUDA int32 [num_reqs, page_table_width]");
     TORCH_CHECK(visible_blocks.is_cuda() && visible_blocks.device() == device &&
                 visible_blocks.dim() == 1 &&
@@ -204,8 +209,14 @@ void qsa_indexer_wmma_launch(
                 logits.scalar_type() == at::kFloat && logits.stride(1) == 1,
                 "logits must be CUDA float32 [rows, cols]");
     const int64_t num_columns = page_table.size(1) * k_cache.size(1);
+    TORCH_CHECK(page_table.size(0) <= INT32_MAX && page_table.size(1) <= INT32_MAX &&
+                k_cache.size(0) <= INT32_MAX && k_cache.size(1) <= INT32_MAX &&
+                num_columns <= INT32_MAX - 32,
+                "indexer dimensions exceed int32 range");
     TORCH_CHECK(logits.size(1) >= num_columns && logits.stride(0) >= num_columns,
                 "logits columns must cover page_table_width * page_size");
+    TORCH_CHECK(grid_y >= 1 && grid_y <= 65535,
+                "grid_y must be in [1, 65535]");
     TORCH_CHECK(decode_query_len >= 1 && decode_query_len <= 8,
                 "decode_query_len must be in [1, 8]");
 

@@ -1290,6 +1290,10 @@ ENV
         echo "QSA indexer not disabled by default for $label" >&2
         return 1
       }
+      if grep -Fq 'VLLM_SM75_QSA_INDEXER_DECODE_WMMA=' <<<"$opts"; then
+        echo "Opt-in WMMA decode indexer unexpectedly injected for $label" >&2
+        return 1
+      fi
       return 0
     fi
     grep -Fxq 'VLLM_SM75_QSA_ATTN_CUDA=1' <<<"$opts" || {
@@ -1392,9 +1396,17 @@ ENV
   QWEN4_QSA_PREFILL=1
   assert_qsa_flags "Qwen4 Quality QSA opt-in" 1
   QWEN4_QSA_PREFILL=0
-  export VLLM_SM75_QSA_ATTN_CUDA=1 VLLM_SM75_QSA_INDEXER_CUBLAS=1
+  export VLLM_SM75_QSA_ATTN_CUDA=1 VLLM_SM75_QSA_INDEXER_CUBLAS=1 \
+    VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1
   assert_qsa_flags "Qwen4 Quality explicit QSA env" 1
-  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1' <<<"$opts" || {
+    echo "Opt-in WMMA decode indexer value was not forwarded explicitly" >&2
+    exit 1
+  }
+  unset VLLM_SM75_QSA_ATTN_CUDA VLLM_SM75_QSA_INDEXER_CUBLAS \
+    VLLM_SM75_QSA_INDEXER_DECODE_WMMA
   # A non-eligible KV dtype must not inherit tuning/HC-SP/QSA flags, and
   # forced QWEN4_SM75_TUNING=1 must fail instead of silently enabling them.
   quality_bfloat16=$(mktemp)

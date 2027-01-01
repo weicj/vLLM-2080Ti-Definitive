@@ -481,7 +481,11 @@ def warmup_qsa_mqa_paged_decode(
     max_num_batched_tokens: int,
     tune_sm75: bool = False,
 ) -> tuple[tuple[int, int], ...]:
-    """Compile every reachable decode specialization without launching it."""
+    """Compile every reachable decode specialization without launching it.
+
+    Also configure the opt-in SM75 WMMA indexer carveout before CUDA graph
+    capture, since launches during capture cannot call cudaFuncSetAttribute.
+    """
     page_size = k_cache.shape[1]
     page_table_width = page_table.shape[1]
     columns = page_table_width * page_size
@@ -493,6 +497,17 @@ def warmup_qsa_mqa_paged_decode(
     )
     if not profiles:
         return ()
+
+    if (
+        tune_sm75
+        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA") == "1"
+        and k_cache.dtype == torch.float16
+        and (num_heads, head_dim) == (4, 128)
+        and current_platform.get_device_capability() == (7, 5)
+    ):
+        from .qsa_sm75_indexer import prepare_qsa_indexer_decode
+
+        prepare_qsa_indexer_decode(k_cache.device)
 
     k_cache_ptr = TritonWarmupTensor(k_cache.dtype, shape=tuple(k_cache.shape))
     page_table_ptr = TritonWarmupTensor(
