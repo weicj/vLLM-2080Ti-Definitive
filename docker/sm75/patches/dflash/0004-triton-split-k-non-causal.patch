@@ -1,0 +1,21 @@
+--- a/vllm/v1/attention/ops/triton_unified_attention.py
++++ b/vllm/v1/attention/ops/triton_unified_attention.py
+@@ -1274,8 +1274,8 @@
+     # 1. No split-K threshold or scratch buffers, or the scratch has fewer
+     #    rows than query tokens, or
+     # 2. max_seqlen_q > 1 and either it exceeds MAX_3D_QUERY_LEN, masking is
+-    #    non-causal, per-sequence causal, or mm-prefix, or the tuned
+-    #    large-head path applies, or
++    #    per-sequence causal or mm-prefix, or the tuned large-head path
++    #    applies (uniformly non-causal queries, e.g. DFlash, can split), or
+     # 3. The number of Q blocks exceeds seq_threshold_3D, or
+     # 4. Batch invariance is enabled
+     use_3d = not (
+@@ -1288,7 +1288,6 @@
+             max_seqlen_q > 1
+             and (
+                 max_seqlen_q > MAX_3D_QUERY_LEN
+-                or not use_causal
+                 or use_per_seq_causal
+                 or use_mm_prefix
+                 or tuned_large_head
