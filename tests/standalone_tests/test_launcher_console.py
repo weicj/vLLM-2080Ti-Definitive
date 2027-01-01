@@ -1557,6 +1557,118 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertNotIn("DISABLE_LOG_STATS", saved_profile)
             self.assertTrue(set(saved_profile) <= set(data.PROFILE_KEYS))
 
+    def test_profile_load_drops_stale_state_not_defined_by_active_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "launcher.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            pdir = root / "profiles"
+            pdir.mkdir()
+            (pdir / "muse.env").write_text(
+                "MODEL_FAMILY=muse_glimmer\nMODEL_VARIANT=int4\n"
+                "QUANTIZATION=fractional_q4\nKV_CACHE_DTYPE=int4_group32_swa_fp16\n"
+                "MAX_MODEL_LEN=220000\nGPU_UTIL=0.875\nMAX_NUM_SEQS=4\n"
+                "MESSAGE_TYPE=text+image\nSKIP_MM_PROFILING=1\n",
+                encoding="utf-8",
+            )
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            state_file.write_text(
+                "launcher_state_version=2\n"
+                "PROFILE=muse.env\n"
+                "MODEL_DIR=/models/Muse-Glimmer-1.5-30B-INT4\n"
+                "GPU_DEVICES=12,13\n"
+                "PORT=8002\n"
+                "KV_CACHE_DTYPE=int4_group32_swa_fp16\n"
+                "KV_CACHE_MIB=4096\n"
+                "MAX_MODEL_LEN=220000\n"
+                "GPU_UTIL=0.875\n"
+                "MAX_NUM_SEQS=2\n",
+                encoding="utf-8",
+            )
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            # The active profile does not define KV_CACHE_MIB, so the saved
+            # value is stale profile state, not a user override.
+            self.assertNotIn("KV_CACHE_MIB", config.values)
+            self.assertNotIn("KV_CACHE_MIB", config.explicit)
+            self.assertNotIn("KV_CACHE_MIB", config.state_raw)
+            self.assertEqual(config.get("KV_CACHE_DTYPE"), "int4_group32_swa_fp16")
+            # Explicit overrides for keys the profile does define survive a
+            # reload (MAX_NUM_SEQS=2 overrides the profile's 4).
+            self.assertEqual(config.get("MAX_NUM_SEQS"), "2")
+            # Instance-level settings are outside profile scope and survive.
+            self.assertEqual(config.get("MODEL_DIR"), "/models/Muse-Glimmer-1.5-30B-INT4")
+            self.assertEqual(config.get("GPU_DEVICES"), "12,13")
+            self.assertEqual(config.get("PORT"), "8002")
+            args, _env = config.build_launch_command()
+            self.assertNotIn("KV_CACHE_MIB=4096", args)
+            self.assertIn("MAX_NUM_SEQS=2", args)
+            config.save_state()
+            saved = data.parse_shell_state(state_file.read_text(encoding="utf-8"))
+            self.assertNotIn("KV_CACHE_MIB", saved)
+            self.assertEqual(saved.get("GPU_DEVICES"), "12,13")
+            self.assertEqual(saved.get("PORT"), "8002")
+
+    def test_profile_switch_drops_stale_profile_state_and_keeps_instance_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "launcher.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            pdir = root / "profiles"
+            pdir.mkdir()
+            (pdir / "kv.env").write_text(
+                "MODEL_FAMILY=qwen35\nMODEL_VARIANT=fp8\nQUANTIZATION=fp8\n"
+                "KV_CACHE_DTYPE=fp8\nKV_CACHE_MIB=4096\nMAX_MODEL_LEN=262144\n"
+                "GPU_UTIL=0.96\nMAX_NUM_SEQS=2\nMESSAGE_TYPE=text-only\n"
+                "SPECULATIVE_METHOD=none\nSPECULATIVE_TOKENS=0\n",
+                encoding="utf-8",
+            )
+            (pdir / "muse.env").write_text(
+                "MODEL_FAMILY=muse_glimmer\nMODEL_VARIANT=int4\n"
+                "QUANTIZATION=fractional_q4\nKV_CACHE_DTYPE=int4_group32_swa_fp16\n"
+                "MAX_MODEL_LEN=220000\nGPU_UTIL=0.875\nMAX_NUM_SEQS=4\n"
+                "MESSAGE_TYPE=text+image\nSKIP_MM_PROFILING=1\n",
+                encoding="utf-8",
+            )
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            state_file = log_dir / "start-manager.state"
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=log_dir,
+                state_file=state_file,
+                profile_dir=pdir,
+                template_dir=pdir / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            config.scan_profiles()
+            kv_profile = next(p for p in config.profiles if p.relative == "kv.env")
+            muse_profile = next(p for p in config.profiles if p.relative == "muse.env")
+            config.apply_profile(kv_profile)
+            self.assertEqual(config.get("KV_CACHE_MIB"), "4096")
+            config.set("MODEL_DIR", "/models/Muse-Glimmer-1.5-30B-INT4")
+            config.set("GPU_DEVICES", "12,13")
+            config.set("PORT", "8002")
+            config.apply_profile(muse_profile)
+            for mapping in (config.values, config.explicit, config.state_raw):
+                self.assertNotIn("KV_CACHE_MIB", mapping)
+            self.assertEqual(config.get("GPU_DEVICES"), "12,13")
+            self.assertEqual(config.get("PORT"), "8002")
+            self.assertEqual(config.get("MODEL_DIR"), "/models/Muse-Glimmer-1.5-30B-INT4")
+            args, _env = config.build_launch_command()
+            self.assertNotIn("KV_CACHE_MIB=4096", args)
+            saved = data.parse_shell_state(state_file.read_text(encoding="utf-8"))
+            self.assertNotIn("KV_CACHE_MIB", saved)
+            self.assertEqual(saved.get("PROFILE"), "muse.env")
+            self.assertEqual(saved.get("GPU_DEVICES"), "12,13")
+            self.assertEqual(saved.get("PORT"), "8002")
+
     def test_wmma_tuning_dependency_reload_and_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

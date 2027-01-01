@@ -264,6 +264,32 @@ STATE
 )
 unset MODEL_FAMILY KV_CACHE_DTYPE
 
+(
+  state_dir=$(mktemp -d)
+  trap 'rm -rf "$state_dir"' EXIT
+  LOG_DIR=$state_dir
+  STATE_FILE=$state_dir/start-manager.state
+  PROFILE="muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
+  PROFILE_FILE="$PROFILE_DIR/$PROFILE"
+  cat > "$STATE_FILE" <<STATE
+launcher_state_version=2
+PROFILE=$PROFILE
+MODEL_DIR=/models/Muse-Glimmer-1.5-30B-INT4
+GPU_DEVICES=12,13
+PORT=8002
+KV_CACHE_MIB=4096
+MAX_MODEL_LEN=220000
+GPU_UTIL=0.875
+MAX_NUM_SEQS=4
+STATE
+  load_manager_state
+  apply_profile_overrides "$PROFILE_FILE"
+  assert_eq "" "${KV_CACHE_MIB:-}" "loading Muse profile drops stale saved KV_CACHE_MIB"
+  assert_eq 12,13 "$GPU_DEVICES" "loading profile keeps instance GPU devices"
+  assert_eq 8002 "$PORT" "loading profile keeps instance port"
+  assert_eq 220000 "$MAX_MODEL_LEN" "loading profile applies Muse context"
+)
+
 reset_message_type_test_state
 MESSAGE_TYPE=text-only
 normalize_message_type_defaults

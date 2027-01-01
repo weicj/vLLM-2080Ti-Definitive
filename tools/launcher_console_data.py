@@ -2624,6 +2624,7 @@ PROFILE_KEYS: tuple[str, ...] = (
     "QWEN4_HC_SP",
     "QWEN4_QSA_INDEXER_DECODE_WMMA",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
+    "QWEN4_QSA_PREFILL",
     "EXPERIMENTAL",
     "MODEL_FAMILY",
     "MODEL_VARIANT",
@@ -2641,6 +2642,7 @@ PROFILE_KEYS: tuple[str, ...] = (
     "NEMO_PARALLEL",
     "NEMO_PP_LAYER_PARTITION",
     "VLLM_KV_CACHE_LAYOUT",
+    "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS",
     "DECODE_CONTEXT_PARALLEL_SIZE",
     "NCCL_P2P_LEVEL",
     "ENABLE_YARN",
@@ -2659,6 +2661,8 @@ PROFILE_KEYS: tuple[str, ...] = (
     "SPECULATIVE_DRAFT_SAMPLE_METHOD",
     "MESSAGE_TYPE",
     "MM_PROCESSOR_KWARGS",
+    "SKIP_MM_PROFILING",
+    "VLLM_SM75_WINT8_LINEAR",
 )
 
 PROFILE_RESET_KEYS = tuple(k for k in PROFILE_KEYS if k not in {"MODE", *RUNTIME_POLICY_KEYS})
@@ -4506,6 +4510,22 @@ def is_model_specific_key(key: str) -> bool:
     return any(key.startswith(prefix) for prefix, _families in MODEL_GATED_PREFIXES)
 
 
+# Saved generic route values in this scope belong to the active profile. If
+# the active profile does not define one of them it is stale state from an
+# earlier profile and must be dropped instead of being treated as an explicit
+# user override. Model-specific keys are governed by family filtering and
+# explicit user tuning; SPECULATIVE_MODEL is intentionally left out because
+# many profiles rely on the launcher resolving the draft model from the target
+# checkpoint.
+PROFILE_STALE_KEYS = tuple(
+    k
+    for k in PROFILE_RESET_KEYS
+    if k not in DERIVED_METADATA_KEYS
+    and k != "SPECULATIVE_MODEL"
+    and not is_model_specific_key(k)
+)
+
+
 def field_supported_for_family(key: str, family: str) -> bool:
     """Return whether a settings field applies to the selected model family."""
     family = (family or "").strip().lower()
@@ -5419,6 +5439,7 @@ class LauncherConfig:
         if family:
             self._drop_unsupported_model_keys(family)
         self._normalize_qwen4_wmma_dependency(family=family)
+        self._purge_stale_profile_state()
         self.explicit = set()
         for key, value in self.values.items():
             if key in PROFILE_KEYS:
@@ -5539,6 +5560,17 @@ class LauncherConfig:
         self.values.pop("REASONING_PARSER", None)
         self.explicit.discard("REASONING_PARSER")
         self.state_raw.pop("REASONING_PARSER", None)
+
+    def _purge_stale_profile_state(self) -> None:
+        """Drop saved route values that the active profile does not define."""
+        if not self.base:
+            return
+        for key in PROFILE_STALE_KEYS:
+            if key in self.base:
+                continue
+            self.values.pop(key, None)
+            self.explicit.discard(key)
+            self.state_raw.pop(key, None)
 
     def _normalize_qwen4_wmma_dependency(
         self, changed_key: str = "", *, mark_explicit: bool = False, family: str = ""
@@ -5760,6 +5792,7 @@ class LauncherConfig:
             for key, value in info.values.items()
             if key not in META_KEYS and not key.startswith("LAST_") and key in applied_keys
         }
+        self._purge_stale_profile_state()
         for key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
             if key in applied_keys and key not in self.base:
                 self.base[key] = self.values.get(key, "")
