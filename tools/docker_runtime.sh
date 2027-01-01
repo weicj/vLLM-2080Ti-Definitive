@@ -464,9 +464,11 @@ docker_server_options() {
     fi
   fi
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] &&
+     [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]] &&
      [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]] &&
      [[ ! -v VLLM_SM75_QSA_INDEXER_DECODE_WMMA ]]; then
-    # Launcher Qwen4-specific opt-in; explicit env/--set VLLM_* wins.
+    # Launcher Qwen4-specific opt-in; depends on SM75 tuning and explicit
+    # env/--set VLLM_* wins.
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1)
   fi
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 &&

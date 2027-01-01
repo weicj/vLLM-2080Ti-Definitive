@@ -347,7 +347,11 @@ while IFS= read -r -d '' file; do
   esac
   qsa_decode_wmma=$(read_profile_value "$file" QWEN4_QSA_INDEXER_DECODE_WMMA)
   case "$qsa_decode_wmma" in
-    ""|0|1) ;;
+    ""|0) ;;
+    1)
+      [[ "$(read_profile_value "$file" MODEL_FAMILY)" == qwen4_moe ]] ||
+        profile_error "$rel" "QWEN4_QSA_INDEXER_DECODE_WMMA=1 requires MODEL_FAMILY=qwen4_moe"
+      ;;
     *) profile_error "$rel" "unsupported QWEN4_QSA_INDEXER_DECODE_WMMA=$qsa_decode_wmma" ;;
   esac
 

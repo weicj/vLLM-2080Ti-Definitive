@@ -1417,6 +1417,16 @@ ENV
     echo "Qwen4 WMMA decode indexer toggle was not forwarded" >&2
     exit 1
   }
+  QWEN4_SM75_TUNING=0
+  QWEN4_SM75_TUNING_RESOLVED=0
+  docker_server_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  if grep -Fxq 'VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1' <<<"$opts"; then
+    echo "Qwen4 WMMA decode indexer was forwarded with SM75 tuning off" >&2
+    exit 1
+  fi
+  QWEN4_SM75_TUNING=auto
+  QWEN4_SM75_TUNING_RESOLVED=1
   export VLLM_SM75_QSA_INDEXER_DECODE_WMMA=0
   docker_server_options
   opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")

@@ -5491,6 +5491,7 @@ class LauncherConfig:
         self.values.setdefault("START_TIMEOUT", "900")
         self.values["PROFILE_DIR"] = str(self.profile_dir)
         self.values["TEMPLATE_DIR"] = str(self.template_dir)
+        self._normalize_qwen4_wmma_dependency()
         self.profile = self.state_raw.get("PROFILE", "")
         self.profile_file = self.state_raw.get("PROFILE_FILE", "")
         self.base = {}
@@ -5606,6 +5607,37 @@ class LauncherConfig:
         self.explicit.discard("REASONING_PARSER")
         self.state_raw.pop("REASONING_PARSER", None)
 
+    def _normalize_qwen4_wmma_dependency(
+        self, changed_key: str = "", *, mark_explicit: bool = False
+    ) -> None:
+        """Keep the Qwen4 WMMA decode indexer coupled to Qwen4 SM75 tuning."""
+        if self.effective_family() != "qwen4_moe":
+            return
+        tuning = str(self.values.get("QWEN4_SM75_TUNING", "auto")).strip() or "auto"
+        wmma = str(self.values.get("QWEN4_QSA_INDEXER_DECODE_WMMA", "0")).strip() or "0"
+
+        def set_value(key: str, value: str) -> None:
+            self.values[key] = value
+            if mark_explicit:
+                self.explicit.add(key)
+
+        if changed_key == "QWEN4_QSA_INDEXER_DECODE_WMMA" and wmma == "1":
+            if tuning != "1":
+                set_value("QWEN4_SM75_TUNING", "1")
+            return
+        if changed_key == "QWEN4_SM75_TUNING":
+            if tuning == "0":
+                if wmma == "1":
+                    set_value("QWEN4_QSA_INDEXER_DECODE_WMMA", "0")
+            elif wmma == "1" and tuning != "1":
+                set_value("QWEN4_SM75_TUNING", "1")
+            return
+        if wmma == "1":
+            if tuning == "0":
+                set_value("QWEN4_QSA_INDEXER_DECODE_WMMA", "0")
+            elif tuning == "auto":
+                set_value("QWEN4_SM75_TUNING", "1")
+
     def set(self, key: str, value: str, *, explicit: bool = True) -> None:
         self.values[key] = value
         if explicit:
@@ -5650,6 +5682,18 @@ class LauncherConfig:
             self.scan_profiles()
         if key == "TEMPLATE_DIR":
             self.template_dir = Path(value).expanduser() if value else self.template_dir
+        if key in {
+            "MODEL_FAMILY",
+            "MODE",
+            "QWEN4_SM75_TUNING",
+            "QWEN4_QSA_INDEXER_DECODE_WMMA",
+        }:
+            changed = (
+                key
+                if key in {"QWEN4_SM75_TUNING", "QWEN4_QSA_INDEXER_DECODE_WMMA"}
+                else ""
+            )
+            self._normalize_qwen4_wmma_dependency(changed, mark_explicit=True)
 
     def launcher_text(self) -> str:
         if self._launcher_text is None:
@@ -5745,6 +5789,10 @@ class LauncherConfig:
                 family = detect_model_family(model_dir)
         if family:
             self._drop_unsupported_model_keys(family)
+        self._normalize_qwen4_wmma_dependency()
+        for key in ("QWEN4_SM75_TUNING", "QWEN4_QSA_INDEXER_DECODE_WMMA"):
+            if key in self.values:
+                self.base[key] = self.values[key]
         self.save_state()
 
     def clear_profile(self) -> None:

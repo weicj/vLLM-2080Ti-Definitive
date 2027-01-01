@@ -77,10 +77,11 @@ CONSOLE_ARGS=()
 #                            fails fast on PP>1 because the runtime rejects
 #                            --enable-hc-sp when PP!=1; 0 disables).
 #   QWEN4_QSA_INDEXER_DECODE_WMMA=0|1 (default 0: opt-in SM75 WMMA QSA decode
-#                            indexer; 1 forwards
-#                            VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 for Qwen4 SM75
-#                            runs unless an explicit env/--set overrides it;
-#                            requires QWEN4_SM75_TUNING resolved on).
+#                            indexer; 1 automatically enables
+#                            QWEN4_SM75_TUNING=1 and forwards
+#                            VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 for Qwen4 MoE
+#                            SM75 runs unless an explicit env/--set overrides
+#                            it; QWEN4_SM75_TUNING=0 automatically disables it).
 #   QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled per-layer
 #                            calibrated FP8 KV scale file matching the Qwen4-
 #                            family checkpoint selected in MODEL_DIR; 0
@@ -5693,8 +5694,9 @@ Notes:
         validated PP1 route and fails fast on PP>1 because the runtime rejects
         --enable-hc-sp when PP!=1; 0 disables).
       QWEN4_QSA_INDEXER_DECODE_WMMA=0|1 (default 0: opt-in SM75 WMMA QSA
-        decode indexer; 1 forwards VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 unless an
-        explicit env/--set overrides it; requires QWEN4_SM75_TUNING resolved on).
+        decode indexer; 1 automatically enables QWEN4_SM75_TUNING=1 and
+        forwards VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1 unless an explicit
+        env/--set overrides it; QWEN4_SM75_TUNING=0 automatically disables it).
       QWEN4_SM75_DEFAULT_KV_SCALES=0|1 (default 1: inject the bundled
         calibrated FP8 KV scale file matching the selected Qwen4-family
         checkpoint; 0 disables the bundled default and serves uncalibrated
@@ -7311,11 +7313,24 @@ select_qwen4_runtime_menu() {
     case "$choice" in
       "Qwen4 SM75 tuned kernels:"*)
         local answer
-        answer=$(prompt_segmented "Qwen4 SM75 tuned kernels (Qwen4+SM75 only)" "$(ui_policy_qwen4_tuning_value)" auto 0 1) || continue
+        answer=$(prompt_segmented "Qwen4 SM75 tuned kernels (Qwen4+SM75 only; 0 also disables the WMMA decode indexer)" "$(ui_policy_qwen4_tuning_value)" auto 0 1) || continue
         case "$answer" in
           1) QWEN4_SM75_TUNING=1 ;;
-          0) QWEN4_SM75_TUNING=0 ;;
-          *) QWEN4_SM75_TUNING=auto ;;
+          0)
+            QWEN4_SM75_TUNING=0
+            if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+              QWEN4_QSA_INDEXER_DECODE_WMMA=0
+              echo "QWEN4_SM75_TUNING=0 disables QWEN4_QSA_INDEXER_DECODE_WMMA." >&2
+            fi
+            ;;
+          *)
+            if [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
+              QWEN4_SM75_TUNING=1
+              echo "Qwen4 WMMA decode indexer requires Qwen4 SM75 tuning; keeping QWEN4_SM75_TUNING=1." >&2
+            else
+              QWEN4_SM75_TUNING=auto
+            fi
+            ;;
         esac
         save_manager_state
         ;;
@@ -7336,9 +7351,13 @@ select_qwen4_runtime_menu() {
         save_manager_state
         ;;
       "Qwen4 WMMA decode indexer:"*)
-        local answer
-        answer=$(prompt_segmented "Qwen4 WMMA QSA decode indexer (opt-in; requires Qwen4 SM75 tuning + SM75 FP16 path)" "$(ui_policy_qwen4_wmma_value)" 0 1) || continue
+        local answer previous_tuning=${QWEN4_SM75_TUNING:-auto}
+        answer=$(prompt_segmented "Qwen4 WMMA QSA decode indexer (opt-in; enabling also enables Qwen4 SM75 tuning)" "$(ui_policy_qwen4_wmma_value)" 0 1) || continue
         QWEN4_QSA_INDEXER_DECODE_WMMA=$answer
+        if [[ "$answer" == 1 && "$previous_tuning" != 1 ]]; then
+          QWEN4_SM75_TUNING=1
+          echo "Qwen4 WMMA decode indexer requires Qwen4 SM75 tuning; enabled QWEN4_SM75_TUNING=1." >&2
+        fi
         save_manager_state
         ;;
       "Qwen4 calibrated FP8 KV scales:"*)
@@ -8205,6 +8224,35 @@ runtime_policy_safe_is_explicit() {
   return 1
 }
 
+# Keep the Qwen4 WMMA decode indexer coupled to the Qwen4 SM75 tuning preset:
+# - Enabling WMMA automatically sets QWEN4_SM75_TUNING=1. An explicit CLI/env
+#   WMMA=1 also overrides a tuning=0 value coming only from a profile/state.
+# - Disabling tuning (QWEN4_SM75_TUNING=0) always disables WMMA. If both are
+#   explicitly set to those conflicting values, tuning stays off and WMMA is
+#   cleared with a warning.
+# Only Qwen4 MoE routes use this dependency; non-Qwen4 invalid WMMA=1 values
+# must still fail with the model-family error in build_args.
+apply_qwen4_wmma_dependency() {
+  [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] || return 0
+  local tuning=${QWEN4_SM75_TUNING:-auto}
+  local wmma=${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}
+  local tuning_src=${CONFIG_OVERRIDE_SOURCE[QWEN4_SM75_TUNING]:-}
+  local wmma_src=${CONFIG_OVERRIDE_SOURCE[QWEN4_QSA_INDEXER_DECODE_WMMA]:-}
+  [[ "$wmma" == 1 ]] || return 0
+  if [[ "$tuning" == 0 ]]; then
+    if [[ ( "$wmma_src" == cli || "$wmma_src" == env ) &&
+          "$tuning_src" != cli && "$tuning_src" != env ]]; then
+      QWEN4_SM75_TUNING=1
+    else
+      QWEN4_QSA_INDEXER_DECODE_WMMA=0
+      echo "WARNING: QWEN4_SM75_TUNING=0 disables QWEN4_QSA_INDEXER_DECODE_WMMA." >&2
+    fi
+  elif [[ "$tuning" == auto ]]; then
+    QWEN4_SM75_TUNING=1
+  fi
+  return 0
+}
+
 apply_runtime_policy_safe() {
   # Non-bypassable SAFETY_DIAGNOSTICS=1 enforcement. Explicit hard conflicts
   # (precision, KV, graph compilation, spec route, tuned kernels) fail fast;
@@ -8495,6 +8543,11 @@ apply_runtime_policy() {
     legacy_disable_log_stats=${DISABLE_LOG_STATS:-}
   fi
   mode_clear_derived_values
+  # Re-apply the WMMA/tuning dependency after derived-value cleanup: tuning is
+  # also a mode-derived key, so a prerequisite promoted from WMMA defaults must
+  # not be dropped by mode_clear_derived_values.
+  apply_qwen4_wmma_dependency
+  export QWEN4_SM75_TUNING QWEN4_QSA_INDEXER_DECODE_WMMA
 
   # LIVE_METRICS canonical; legacy DISABLE_LOG_STATS is read-only compatibility.
   # A stale DISABLE_LOG_STATS value (e.g. exported env after an explicit
@@ -9377,6 +9430,12 @@ build_args() {
   if [[ "$MODEL_FAMILY" != qwen4_moe && "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]]; then
     echo "ERROR: QWEN4_QSA_INDEXER_DECODE_WMMA=1 is only supported for Qwen4 (qwen4_moe) models." >&2
     return 1
+  fi
+  if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 &&
+        "${QWEN4_SM75_TUNING_RESOLVED:-0}" != 1 ]]; then
+    # Defensive guard for direct build_args callers/tests that bypass
+    # apply_runtime_policy: WMMA only takes effect when tuning resolves on.
+    QWEN4_QSA_INDEXER_DECODE_WMMA=0
   fi
   if [[ "$MODEL_FAMILY" != qwen4_moe && "${QWEN4_HC_SP:-auto}" == 1 ]]; then
     echo "ERROR: QWEN4_HC_SP=1 is only supported for Qwen4 (qwen4_moe) models." >&2
