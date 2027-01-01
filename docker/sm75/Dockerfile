@@ -430,6 +430,14 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
         "$site/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py"; \
     python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; from vllm.v1.worker.gpu.spec_decode import rejection_sampler_utils as rsu; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0; assert hasattr(rsu, "_compute_max_and_sumexp_excluding_max")'
 
+# Muse W4A8 decode: q/k/v and the output gate read the same input and each fill
+# about half of TU102, so compute them in one call.
+RUN --mount=type=bind,source=docker/sm75/patches/muse/w4a8-merge-output-gate.patch,target=/w4a8-merge-output-gate.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /w4a8-merge-output-gate.patch; \
+    python3 -m compileall -q "$site/vllm/model_executor/models/muse_glimmer.py"
+
 # Check the lengths of allowed_token_ids, logit_bias, stop token ids and
 # bad_words in the API process. The worker raises for lists that are too long,
 # which ends the engine for every client; see vllm-project/vllm#55164 and

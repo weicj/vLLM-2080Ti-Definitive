@@ -1,0 +1,82 @@
+--- a/vllm/model_executor/models/muse_glimmer.py
++++ b/vllm/model_executor/models/muse_glimmer.py
+@@ -1021,17 +1021,66 @@
+             prefix=f"{prefix}.attn",
+         )
+ 
++    def _merge_output_gate(self) -> bool:
++        """Compute q, k, v and the output gate in one W4A8 call.
++
++        Both read the same input. Alone, they launch 36 and 32 CTAs per decode
++        step under TP2, each about half of TU102's 68 SMs; together they launch
++        68. Packed weights are stored per 16-row tile, so the gate's tiles are
++        appended to q/k/v's and every output row is computed as before.
++        """
++        qkv, gate = self.qkv_proj, self.output_gate_proj
++        qkv_rows = self.q_size + 2 * self.kv_size
++        # Loading weights again resets the row count, and both layers merge again.
++        if getattr(qkv, "_w4a8_n", 0) == qkv_rows + self.q_size:
++            return True
++        for layer, rows in ((qkv, qkv_rows), (gate, self.q_size)):
++            if (
++                not getattr(layer.quant_method, "uses_custom_w4a8", False)
++                or layer._w4a8_n != rows
++                or layer._w4a8_npad != rows
++            ):
++                return False
++        k = qkv._w4a8_k
++        if k != gate._w4a8_k:
++            return False
++        codes, params = (
++            torch.cat(
++                [
++                    getattr(layer, name).view(k // step, -1, *tail)
++                    for layer in (qkv, gate)
++                ],
++                dim=1,
++            ).reshape(-1)
++            for name, step, tail in (
++                ("_w4a8_codes", 64, (512,)),
++                ("_w4a8_params", 256, ()),
++            )
++        )
++        qkv._w4a8_codes, qkv._w4a8_params = codes, params
++        qkv._w4a8_n = qkv._w4a8_npad = qkv_rows + self.q_size
++        gate._w4a8_codes = codes.new_empty(0)
++        gate._w4a8_params = params.new_empty(0)
++        logger.info_once("Muse W4A8: output gate merged into q/k/v")
++        return True
++
+     def forward(
+         self,
+         positions: torch.Tensor,
+         hidden_states: torch.Tensor | None,
+         prequant=None,
+     ) -> torch.Tensor:
++        merged = self._merge_output_gate()
+         if prequant is not None:
+             qkv = self.qkv_proj.quant_method.apply_prequant(self.qkv_proj, prequant)
+         else:
+             qkv, _ = self.qkv_proj(hidden_states)
+-        q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
++        if merged:
++            q, k, v, gate = qkv.split(
++                [self.q_size, self.kv_size, self.kv_size, self.q_size], dim=-1
++            )
++        else:
++            q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
+ 
+         # QK-norm over head_dim, fp32, applied BEFORE RoPE; then pre-scale q.
+         q = q.reshape(-1, self.head_dim)
+@@ -1046,6 +1095,11 @@
+ 
+         attn_output = self.attn(q, k, v)
+ 
++        if merged:
++            attn_output = torch.sigmoid(gate) * attn_output
++            output, _ = self.o_proj(attn_output)
++            return output
++
+         # Gate reads the layer input hidden states (not the attn output).
+         if prequant is not None:
+             gate = self.output_gate_proj.quant_method.apply_prequant(
