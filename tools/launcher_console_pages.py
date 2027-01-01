@@ -4474,6 +4474,7 @@ class RenderMixin:
         if pane_h < 5:
             pane_h = max(3, y + h - pane_y)
         visible_slots = list(range(start_slot, end_slot))
+        self.prepare_chat_prompt_assignments(visible_slots)
         layout = self._chat_grid_shape(len(visible_slots), w, pane_h)
         if layout is not None:
             cols, rows = layout
@@ -4654,13 +4655,6 @@ class RenderMixin:
         if not slot.messages:
             # Empty state
             empty_title = t("chat_empty_title")
-            pool = [
-                t(f"chat_suggestion_{idx}")
-                for idx in range(1, data.CHAT_SUGGESTION_COUNT + 1)
-            ]
-            if slot_idx and pool:
-                offset = slot_idx % len(pool)
-                pool = pool[offset:] + pool[:offset]
             compact = vp_h < 10
             show_title = vp_h >= 3
             hint_lines = (
@@ -4671,7 +4665,12 @@ class RenderMixin:
             header_rows = 1 if show_title else 0
             if hint_lines:
                 header_rows += 1 + len(hint_lines) + 1
-            suggestions = pool[: max(0, vp_h - header_rows)]
+            suggestions = self.chat_prompt_suggestions(slot_idx)[
+                : min(
+                    data.CHAT_SUGGESTIONS_PER_WINDOW,
+                    max(0, vp_h - header_rows),
+                )
+            ]
             total = header_rows + len(suggestions)
             cur_y = vp_y + max(0, (vp_h - total) // 2)
             if show_title:

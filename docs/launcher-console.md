@@ -662,9 +662,9 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   TTFT, token count and a `Send`/`Stop` button at the right of the input row
   (`Clear` sits at the pane's top-right; the top strip also has `Clear`,
   `Expand all`, `Collapse all`).
-- **Empty windows** show clickable preset prompts (8 built-in suggestions; the
-  first 8 windows rotate the list so every open window starts with a different
-  suggestion).
+- **Empty windows** show up to 3 clickable preset prompts (from 24 built-in
+  suggestions); each time you switch to Chat the prompts are randomly drawn
+  and distributed across the visible windows without repeats.
 - Requests use the OpenAI-compatible `POST /v1/chat/completions` streaming API
   (`stream: true`, `stream_options.include_usage=true`, vLLM extension
   `return_token_ids=true`). Per-window decode speed counts the actual generated

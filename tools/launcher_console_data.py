@@ -427,6 +427,22 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_suggestion_6": "Compare FP8 and NVFP4 KV cache tradeoffs",
         "chat_suggestion_7": "Suggest a safe GPU utilization and context size",
         "chat_suggestion_8": "Help troubleshoot a slow model startup",
+        "chat_suggestion_9": "Explain prefill and decode latency in simple terms",
+        "chat_suggestion_10": "Write a curl request for the chat completions API",
+        "chat_suggestion_11": "Compare FP8 and BF16 model weights for 2080 Ti",
+        "chat_suggestion_12": "List common causes of CUDA out of memory",
+        "chat_suggestion_13": "Recommend a context length for a 22 GB card",
+        "chat_suggestion_14": "Explain speculative decoding in one paragraph",
+        "chat_suggestion_15": "Draft a checklist for validating a new profile",
+        "chat_suggestion_16": "Explain how prefix caching affects throughput",
+        "chat_suggestion_17": "Write a Python script to stream chat completions",
+        "chat_suggestion_18": "Compare tensor parallel and pipeline parallel tradeoffs",
+        "chat_suggestion_19": "Suggest a prompt to test long-context retrieval",
+        "chat_suggestion_20": "Explain what TTFT means for interactive chat",
+        "chat_suggestion_21": "Outline a smoke test for a newly launched model",
+        "chat_suggestion_22": "Explain quantization tradeoffs for local inference",
+        "chat_suggestion_23": "Recommend benchmark metrics for serving quality",
+        "chat_suggestion_24": "Help debug a chat request returning an error",
         "chat_placeholder": "Message slot {index}… (Enter send · Ctrl+J newline · Esc leave input)",
         "chat_placeholder_unfocused": "Click or press Tab to focus slot {index} input",
         "chat_send": "Send",
@@ -912,6 +928,22 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_suggestion_6": "对比 FP8 与 NVFP4 KV cache 的取舍",
         "chat_suggestion_7": "给出保守的 GPU 利用率和上下文长度起点",
         "chat_suggestion_8": "帮我排查模型启动慢的原因",
+        "chat_suggestion_9": "用简单的话解释预填充和解码延迟",
+        "chat_suggestion_10": "写一个 chat completions API 的 curl 请求",
+        "chat_suggestion_11": "对比 2080 Ti 上 FP8 与 BF16 权重的差异",
+        "chat_suggestion_12": "列出常见的 CUDA 显存不足原因",
+        "chat_suggestion_13": "为 22 GB 显存推荐上下文长度",
+        "chat_suggestion_14": "用一段话解释投机解码",
+        "chat_suggestion_15": "整理一份新 Profile 的验证清单",
+        "chat_suggestion_16": "解释前缀缓存如何影响吞吐",
+        "chat_suggestion_17": "写一个流式调用 chat completions 的 Python 脚本",
+        "chat_suggestion_18": "对比张量并行与流水线并行的取舍",
+        "chat_suggestion_19": "设计一个测试长上下文检索的提示词",
+        "chat_suggestion_20": "解释 TTFT 对交互式对话意味着什么",
+        "chat_suggestion_21": "列出新启动模型的冒烟测试步骤",
+        "chat_suggestion_22": "解释本地推理中的量化取舍",
+        "chat_suggestion_23": "推荐衡量服务质量的基准指标",
+        "chat_suggestion_24": "帮我排查 Chat 请求返回错误的原因",
         "chat_placeholder": "给窗口 {index} 发消息…（Enter 发送 · Ctrl+J 换行 · Esc 退出输入）",
         "chat_placeholder_unfocused": "点击或按 Tab 聚焦窗口 {index} 输入框",
         "chat_send": "发送",
@@ -8328,7 +8360,8 @@ def render_message(
 
 CHAT_WINDOWS_PER_PAGE = 8
 CHAT_MAX_WINDOWS = 32
-CHAT_SUGGESTION_COUNT = 8
+CHAT_SUGGESTION_COUNT = 24
+CHAT_SUGGESTIONS_PER_WINDOW = 3
 
 
 @dataclass

@@ -15,6 +15,7 @@ import base64
 import math
 import os
 import queue
+import random
 import re
 import signal
 import shutil
@@ -345,6 +346,8 @@ class ConsoleApp(RenderMixin):
         self.chat_focus = 0
         self.chat_editing = False
         self.chat_block_cursors: dict[int, int] = {}
+        self.chat_prompt_pages: dict[int, tuple[tuple[int, ...], dict[int, list[str]]]] = {}
+        self.chat_prompt_current: dict[int, list[str]] = {}
         self._chat_states: dict[str, dict[str, Any]] = {}
         self._save_chat_state()
         self._last_chat_settings = None
@@ -400,6 +403,8 @@ class ConsoleApp(RenderMixin):
             self.focus_pane = "content"
         if page == "chat":
             self.ensure_chat_slots()
+            self.chat_prompt_pages.clear()
+            self.chat_prompt_current = {}
             if self.focus_pane == "content":
                 self.chat_editing = True
                 self._focus_chat_input(self.chat_focus)
@@ -4877,6 +4882,36 @@ class ConsoleApp(RenderMixin):
             len(self.chat_slots) - 1,
         )
         self.chat_editing = False
+
+    def prepare_chat_prompt_assignments(self, slot_indices: Sequence[int]) -> None:
+        if not slot_indices:
+            self.chat_prompt_current = {}
+            return
+        page_key = slot_indices[0] // data.CHAT_WINDOWS_PER_PAGE
+        wanted = tuple(slot_indices)
+        cached = self.chat_prompt_pages.get(page_key)
+        if cached is not None and cached[0] == wanted:
+            self.chat_prompt_current = cached[1]
+            return
+        pool = [
+            f"chat_suggestion_{index}"
+            for index in range(1, data.CHAT_SUGGESTION_COUNT + 1)
+        ]
+        random.shuffle(pool)
+        per_window = data.CHAT_SUGGESTIONS_PER_WINDOW
+        assignments: dict[int, list[str]] = {}
+        for position, slot_idx in enumerate(wanted):
+            assignments[slot_idx] = pool[
+                position * per_window : (position + 1) * per_window
+            ]
+        self.chat_prompt_pages[page_key] = (wanted, assignments)
+        self.chat_prompt_current = assignments
+
+    def chat_prompt_suggestions(self, slot_idx: int) -> list[str]:
+        return [
+            self.tr(key)
+            for key in self.chat_prompt_current.get(slot_idx, [])
+        ]
 
     def ensure_chat_slots(self) -> None:
         wanted = self.max_concurrent_slots()

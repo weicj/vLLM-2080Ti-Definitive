@@ -5891,6 +5891,10 @@ class ConsoleAppTests(unittest.TestCase):
             app.switch_page("chat")
             app.ensure_chat_slots()
             app.chat_editing = False
+            pool = [
+                data.translate("en", f"chat_suggestion_{idx}")
+                for idx in range(1, data.CHAT_SUGGESTION_COUNT + 1)
+            ]
             cv = app.build_canvas(118, 34)
             suggestions = [
                 hit.action[2]
@@ -5899,11 +5903,9 @@ class ConsoleAppTests(unittest.TestCase):
                 and hit.action
                 and hit.action[0] == "chat_suggest"
             ]
-            self.assertEqual(len(suggestions), 8)
-            self.assertEqual(len(set(suggestions)), 8)
-            self.assertIn(
-                data.translate("en", "chat_suggestion_8"), suggestions
-            )
+            self.assertEqual(len(suggestions), data.CHAT_SUGGESTIONS_PER_WINDOW)
+            self.assertEqual(len(set(suggestions)), len(suggestions))
+            self.assertTrue(set(suggestions) <= set(pool))
             send_hit = next(
                 hit
                 for hit in cv.hits
@@ -5986,7 +5988,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.chat_focus = 0
             app.chat_editing = False
             cv = app.build_canvas(118, 34)
-            first_by_slot: dict[int, tuple[int, str]] = {}
+            by_slot: dict[int, list[str]] = {}
             for hit in cv.hits:
                 if (
                     isinstance(hit.action, tuple)
@@ -5994,15 +5996,18 @@ class ConsoleAppTests(unittest.TestCase):
                     and hit.action[0] == "chat_suggest"
                 ):
                     slot_index = int(hit.action[1])
-                    if (
-                        slot_index not in first_by_slot
-                        or hit.y < first_by_slot[slot_index][0]
-                    ):
-                        first_by_slot[slot_index] = (hit.y, hit.action[2])
-            self.assertEqual(set(first_by_slot), set(range(8)))
-            self.assertEqual(
-                len({value[1] for value in first_by_slot.values()}), 8
-            )
+                    by_slot.setdefault(slot_index, []).append(hit.action[2])
+            self.assertEqual(set(by_slot), set(range(8)))
+            for items in by_slot.values():
+                self.assertEqual(len(items), data.CHAT_SUGGESTIONS_PER_WINDOW)
+            all_suggestions = [
+                suggestion
+                for items in by_slot.values()
+                for suggestion in items
+            ]
+            self.assertEqual(len(all_suggestions), 24)
+            self.assertEqual(len(set(all_suggestions)), 24)
+            self.assertTrue(set(all_suggestions) <= set(pool))
             sends = [
                 hit
                 for hit in cv.hits
@@ -6011,6 +6016,76 @@ class ConsoleAppTests(unittest.TestCase):
                 and hit.action[0] == "chat_send"
             ]
             self.assertEqual(len(sends), 8)
+            app.close()
+
+    def test_chat_prompt_suggestions_randomize_on_chat_entry(self) -> None:
+        def suggestions_by_slot(app: lc.ConsoleApp) -> dict[int, list[str]]:
+            app.chat_editing = False
+            cv = app.build_canvas(118, 34)
+            grouped: dict[int, list[str]] = {}
+            for hit in cv.hits:
+                if (
+                    isinstance(hit.action, tuple)
+                    and hit.action
+                    and hit.action[0] == "chat_suggest"
+                ):
+                    grouped.setdefault(int(hit.action[1]), []).append(
+                        hit.action[2]
+                    )
+            return grouped
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home", lang="en")
+            route = SimpleNamespace(
+                name="demo",
+                display_name="demo-model",
+                status="live",
+                port=8000,
+                api_root="http://127.0.0.1:8000",
+                prefill=0.0,
+                decode=0.0,
+                running=0.0,
+                waiting=0.0,
+                kv=0.0,
+                prefix=0.0,
+                req_rate=0.0,
+                ttft_ms=None,
+            )
+            app.chat_route = lambda: route
+            app.config.values["MAX_NUM_SEQS"] = "8"
+            calls = [0]
+
+            def alternating_shuffle(items: list[str]) -> None:
+                calls[0] += 1
+                shift = 1 if calls[0] % 2 else 7
+                items[:] = items[shift:] + items[:shift]
+
+            with mock.patch.object(
+                lc.random, "shuffle", side_effect=alternating_shuffle
+            ):
+                app.switch_page("chat")
+                app.ensure_chat_slots()
+                first = suggestions_by_slot(app)
+                # Re-rendering the same page keeps the same assignment.
+                self.assertEqual(suggestions_by_slot(app), first)
+                app.switch_page("home")
+                app.switch_page("chat")
+                app.ensure_chat_slots()
+                second = suggestions_by_slot(app)
+            for grouped in (first, second):
+                self.assertEqual(set(grouped), set(range(8)))
+                for items in grouped.values():
+                    self.assertEqual(
+                        len(items), data.CHAT_SUGGESTIONS_PER_WINDOW
+                    )
+                flat = [
+                    suggestion
+                    for items in grouped.values()
+                    for suggestion in items
+                ]
+                self.assertEqual(len(flat), 24)
+                self.assertEqual(len(set(flat)), 24)
+            self.assertNotEqual(first, second)
             app.close()
 
     def test_chat_slot_counts_multi_token_delta_chunks(self) -> None:
