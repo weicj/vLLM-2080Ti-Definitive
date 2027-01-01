@@ -2,6 +2,91 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.10
+
+2027-01-01
+
+Release image `vllm-2080ti:0.3.10-vllm0.34.0`, integrating PRs #393, #401,
+#402, #403, #404, #405, #406, #407, #408, #409, #410 and #411.
+Optional NemoChonk image `vllm-2080ti:0.3.10-nemo-vllm0.36.0rc1.dev217`.
+
+### Qwen4
+
+- **Calibrated FP8 KV scales enabled by default:** all Qwen4 `fp8`/`fp8_e4m3`
+  routes now select bundled per-layer scale files by checkpoint identity
+  (`config.json` sha256 with model/quantization fallback), covering
+  Qwen4-35B-A3B FP8, NVFP4-RadixArk and W4A16-AutoRound checkpoints. Explicit
+  `VLLM_SM75_KV_SCALE_FILE` overrides the default, and
+  `QWEN4_SM75_DEFAULT_KV_SCALES=0` disables it; unrecognized checkpoints still
+  warn, and FP16 KV quality routes ignore scale injection. Adds opt-in
+  `VLLM_SM75_KV_CALIBRATE_OUT` collection and `tools/build_qwen4_kv_scales.py`;
+  calibration and scale injection are mutually exclusive, and calibration is
+  TP-only (`DP_SIZE=1`, `PP_SIZE=1`). Looped routes use the base checkpoint's
+  bundled scales.
+- **Qwen3.8-Flash-Next FP8 KV scales:** the bundled manifest covers both the
+  `Qwen3.8-Flash-Next-NVFP4-NVIDIA` checkpoint
+  (`qwen38-flash-next-nvfp4-nvidia.json`, 12 QSA layers calibrated on
+  8 × T10 / TP8 / FP8 KV) and the GGUF profiles' shared base config
+  (`qwen38-flash-next-gguf.json`), which inherits the NVFP4-NVIDIA scales as a
+  base-model baseline; exact GGUF weights were not separately calibrated.
+  Both are selected by checkpoint identity, and explicit
+  `VLLM_SM75_KV_SCALE_FILE` overrides them.
+- **Opt-in SM75 WMMA QSA decode indexer:** adds
+  `VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1` (default off, with Triton retained as
+  the fallback) for Qwen4 SM75 tuning routes with FP16 `(4, 128)` query and
+  1–8 decode rows; unsupported shapes keep Triton, safety diagnostics force it
+  off, and non-SM75 compatibility suppresses it. Launcher exposes
+  `QWEN4_QSA_INDEXER_DECODE_WMMA=0|1` in the Qwen4 MoE runtime menu with a
+  dependency on `QWEN4_SM75_TUNING`: enabling WMMA enables tuning,
+  `QWEN4_SM75_TUNING=0` disables WMMA, and ineligible routes keep WMMA off.
+  On 0.3.10-dev1, 64K decode rises 4.0–5.1% across INT4 TP2, FP8 TP4 and NVFP4
+  TP2, with prefill and short-context decode within noise; production
+  `/v1/chat/completions` needle/math probes pass ON/OFF with bit-identical
+  needle hashes. Ported from PR #292.
+- **HC-SP restricted to PP1:** `QWEN4_HC_SP=1` now fails fast on PP>1 and
+  Launcher only enables HC-SP on validated PP1 routes.
+- **KV-precision comparison:** records matched FP8 KV (with bundled calibrated
+  scales) versus NVFP4 KV on RadixArk NVFP4 weights: NVFP4 KV is 7.0–7.6%
+  faster at 32K prefill while FP8 KV decode is about 4.2–4.6% higher; the
+  existing 208K NVFP4-KV profile remains the deployment preset.
+
+### Muse-Glimmer 1.5 30B
+
+- **INT4 3 × 1M image route:** updates the 2 × 2080 Ti 22G TP2 profile to
+  `GPU_UTIL=0.88`; benchmark results for this profile are not published yet.
+
+### Launcher and console
+
+- **Profiles as route references:** removes `MODEL_FAMILY`, `MODEL_VARIANT` and
+  `QUANTIZATION` from all 127 shipped profiles and derives them from
+  `MODEL_DIR` (`config.json`, GGUF metadata, `hf_quant_config.json`,
+  `params.json`) through the shared `tools/launcher_model_metadata.py`.
+  Explicit CLI/environment overrides still win, legacy profile metadata is a
+  fallback only, and mismatches no longer reject launchable routes. The console
+  derives checkpoint metadata, replaces stale legacy profile values on reload,
+  ignores model-specific fields from cross-family profiles, and omits derived
+  metadata when saving profiles.
+- **Host memory check:** Launcher now warns instead of blocking startup when
+  free host memory is below the estimate.
+- **Stable and dev update channels:** `update.sh` defaults to the latest stable
+  GitHub release and adds `--dev` / `--channel dev` tracking of the repository
+  dev branch with its `VERSION` and recent commits. The console exposes a
+  Stable/Dev selector (`S` / `D`), persists the choice, and supports archive
+  and Git updates for both channels.
+- **Profile schema updates:** updates validation and schema expectations for
+  metadata-free profiles, dev-version README links and Muse INT4 `GPU_UTIL`
+  changes.
+
+### Other changes
+
+- Adds SM75 WMMA QSA decode-indexer parity/fallback tests plus launcher and
+  Qwen4 KV-scale tooling tests.
+
+### Credits
+
+- Thanks to @cghgoe for the original SM75 WMMA QSA decode indexer (PR #292)
+  and to @coolio986 for the Muse INT4 3 × 1M profile update (PR #409).
+
 ## v0.3.9
 
 2026-12-31

@@ -52,11 +52,11 @@ tested on 2xT10.
 
 ### 2x22G
 
-tested on 2x2080Ti 22 GiB.
+2x2080Ti 22 GiB profile; benchmark results are not shown yet.
 
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | 3,752.81 / 217.74 | 3,388.44 / 221.30 | 451.97 |
+| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | — | — | — |
 
 ## nvfp4_w4a16
 
@@ -133,7 +133,7 @@ tested on 4xT10.
 
 - T10 16G profiles were tested on 2026-12-31 with `vllm-2080ti:0.3.9-vllm0.34.0`, Launcher fast mode, Prefix Cache disabled and `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. Each helper invocation follows an untimed 4K/16 `--pre-warmup` request; 4K/128 is a three-run median, 32K/512 is one run, and the last column is N-way 128/8096 aggregate decode. Startup KV tokens are engine allocations. The INT8 Humming and `-wint8` rows were measured together on the same GPU groups.
 - The FP8 TP2 × PP2 2 × 560K route uses `GPU_UTIL=0.91`; the INT4 4 × 220K route uses `GPU_UTIL=0.875` and `MAX_BATCHED_TOKENS=1024`.
-- The 2 × 2080Ti 22G 3 × 1M row was tested with the same image, flags and method. It uses `GPU_UTIL=0.88`: `0.92` runs out of memory on the first 4K prompt, and `0.90` runs text but not a 1,792 × 1,792 image. Three different prompts of about 990K tokens were also held and decoded together without OOM or preemption; a new one takes about 23 minutes to its first token alone.
+- The 2 × 2080Ti 22G 3 × 1M profile uses `GPU_UTIL=0.88`; benchmark results for this profile are not shown yet.
 - All profiles accept text+image and use automatic KV sizing. Default INT8 profiles use Humming, while the `-wint8` variants select the self-developed SM75 W8A8 per-warp kernel; INT4 uses Humming W4A8 with staged FlashInfer FA2 prefill. The `quality/` route is fidelity-first; regular routes remain the maximum-context/throughput choices.
 
 ## Launch

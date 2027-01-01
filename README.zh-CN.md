@@ -8,9 +8,9 @@
 面向双 RTX 2080 Ti 及其他 SM75 GPU 的 vLLM 专用推理运行时，包括 Tesla T10/T40/T4、TITAN RTX 和 Quadro RTX 6000/8000。
 本硬件定向 fork 维护复现上述 Turing 推理栈所需的 SM75 补丁、launcher profile 和验证资料。
 
-稳定版本：[v0.3.9](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.9)
+稳定版本：[v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10)
 
-开发版：[v0.3.10-dev1](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+开发版：[v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 [版本记录](CHANGELOG.md)
 
@@ -46,7 +46,7 @@
 | 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 178 | 2,297 / 183 | 343 |
 | 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,584 / 201 | 2,293 / 205 | 377 |
 | 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
-| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | 3,753 / 218 | 3,388 / 221 | 452 |
+| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | — | — | — |
 
 #### NVFP4 (W4A16)
 
@@ -95,6 +95,8 @@
 · **投机解码** · 所有行使用 DFlash2 (n=7)，草稿 KV 为 FP16。真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
+
+· **2080Ti 22G** · 2 × 2080Ti 22G 3 × 1M INT4 Profile 已在 Profile 指南中提供；测速结果暂不展示。
 
 </details>
 
