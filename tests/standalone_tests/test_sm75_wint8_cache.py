@@ -373,6 +373,48 @@ def test_workspace_generation_is_per_workspace_and_epoch_scoped():
     assert ns["workspace_generation"](act_b) != token_b
 
 
+def test_ops_dataclasses_keep_valid_field_order():
+    """Catch defaulted fields accidentally placed on PackedWeight."""
+    import dataclasses
+
+    source = OPS_SOURCE.read_text(encoding="utf-8")
+    tree = ast.parse(source, str(OPS_SOURCE))
+    classes = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and node.name in {"PackedWeight", "ActQuant"}
+    ]
+    assert {c.name for c in classes} == {"PackedWeight", "ActQuant"}
+    module = ast.Module(
+        body=[
+            ast.ImportFrom(
+                module="__future__",
+                names=[ast.alias(name="annotations")],
+                level=0,
+            ),
+            ast.ImportFrom(
+                module="dataclasses",
+                names=[
+                    ast.alias(name="dataclass"),
+                    ast.alias(name="field"),
+                ],
+                level=0,
+            ),
+            *classes,
+        ],
+        type_ignores=[],
+    )
+    ns = {"dataclass": dataclasses.dataclass, "field": dataclasses.field}
+    ast.fix_missing_locations(module)
+    exec(compile(module, str(OPS_SOURCE), "exec"), ns)
+    packed = ns["PackedWeight"].__dataclass_fields__
+    act = ns["ActQuant"].__dataclass_fields__
+    assert "_workspace" not in packed
+    assert "_workspace" in act
+    assert act["_workspace"].default is None
+
+
 def test_unknown_version_never_reuses():
     ns = _fresh()
     x = FakeTensor(version=float("nan"))

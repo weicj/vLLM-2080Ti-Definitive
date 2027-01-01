@@ -87,7 +87,6 @@ class PackedWeight:
     kpad: int
     groups: int
     group_size: int
-    _workspace: object | None = field(default=None, repr=False, compare=False)
     is_w8: bool
 
 
@@ -103,6 +102,7 @@ class ActQuant:
     kpad: int
     groups: int
     group_size: int
+    _workspace: object | None = field(default=None, repr=False, compare=False)
 
 
 def _check_cuda(t: torch.Tensor, name: str) -> None:
