@@ -4158,6 +4158,29 @@ class RenderMixin:
     # Chat
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _chat_grid_shape(
+        count: int, width: int, height: int
+    ) -> tuple[int, int] | None:
+        if count <= 0:
+            return None
+        if count == 1:
+            options = [(1, 1)]
+        elif count == 2:
+            options = [(2, 1), (1, 2)]
+        elif count <= 4:
+            options = [(2, 2), (1, count)]
+        elif count <= 6:
+            options = [(3, 2), (2, 3), (1, count)]
+        else:
+            options = [(4, 2), (2, 4), (3, 3), (1, count)]
+        for cols, rows in options:
+            pane_w = (width - (cols - 1)) // cols if cols > 1 else width
+            pane_h = (height - (rows - 1)) // rows if rows > 1 else height
+            if pane_w >= 12 and pane_h >= 5:
+                return cols, rows
+        return None
+
     def draw_chat(self, cv: ui.Canvas, x: int, y: int, w: int, h: int) -> None:
         theme = self.theme
         t = self.tr
@@ -4306,77 +4329,94 @@ class RenderMixin:
             bw = ui.display_width(f"[ {btn_label} ]")
             self._button(cv, cx + max(0, (cw - bw) // 2), cy + ch - 1, btn_label, ("nav", "home"), primary=True, bg_override=theme.panel, max_width=bw)
             return
-        # Slot strip when multiple windows
-        strip_rows = 0
+        page_size = data.CHAT_WINDOWS_PER_PAGE
+        page_count = max(1, (n + page_size - 1) // page_size)
+        page = min(self.chat_focus // page_size, page_count - 1)
+        start_slot = page * page_size
+        end_slot = min(n, start_slot + page_size)
         pane_y = y + top_h + 1
-        if n > 1:
-            strip_y = pane_y
-            cols = min(n, max(1, iw // 22)) if n <= 4 else min(n, max(2, iw // 18))
-            rows = (n + cols - 1) // cols
-            slot_indices = list(range(n))
-            if rows > 3:
-                rows = 3
-                visible_count = cols * rows
-                start_idx = max(0, min(self.chat_focus - cols, n - visible_count))
-                slot_indices = list(range(start_idx, min(n, start_idx + visible_count)))
-            chip_w = max(8, (iw - (cols - 1)) // cols)
-            for visible_pos, slot_idx in enumerate(slot_indices):
-                row = visible_pos // cols
-                col = visible_pos % cols
-                if row >= rows:
+        if page_count > 1:
+            nav_y = pane_y
+            specs: list[tuple[str, int, bool, bool]] = [
+                ("<", max(0, page - 1), page == 0, False)
+            ]
+            for page_idx in range(page_count):
+                specs.append(
+                    (str(page_idx + 1), page_idx, False, page_idx == page)
+                )
+            specs.append(
+                (
+                    ">",
+                    min(page_count - 1, page + 1),
+                    page == page_count - 1,
+                    False,
+                )
+            )
+            total_btn_w = sum(
+                ui.display_width(f"[ {label} ]") + 1
+                for label, _target, _disabled, _selected in specs
+            )
+            if total_btn_w > iw - 4:
+                specs = [
+                    ("<", max(0, page - 1), page == 0, False),
+                    (f"{page + 1}/{page_count}", page, False, True),
+                    (
+                        ">",
+                        min(page_count - 1, page + 1),
+                        page == page_count - 1,
+                        False,
+                    ),
+                ]
+            bx = ix + iw
+            drawn = 0
+            for label, target, disabled, selected in reversed(specs):
+                bw = ui.display_width(f"[ {label} ]")
+                if bx - bw < ix + 4:
                     break
-                slot = slots[slot_idx]
-                chip_x = ix + col * (chip_w + 1)
-                chip_y = strip_y + row
-                selected = slot_idx == self.chat_focus
-                bg = theme.accent_tint if selected else theme.panel_alt
-                cv.fill(chip_x, chip_y, chip_w, 1, bg=bg)
-                if selected:
-                    cv.put_text(chip_x, chip_y, "▌" if self.glyphs.unicode else "|", fg=theme.accent, bg=bg)
-                if slot.streaming:
-                    dot = self.spinner
-                    dot_color = theme.ok if slot.first_token_at else theme.warn
-                    speed = slot.display_decode
-                    pre = slot.prefill_rate or 0.0
-                elif slot.messages:
-                    dot = "●" if self.glyphs.unicode else "*"
-                    dot_color = theme.danger if slot.status == "error" else theme.muted
-                    speed = slot.active_speed()
-                    pre = slot.prefill_rate or 0.0
-                else:
-                    dot = "○" if self.glyphs.unicode else "o"
-                    dot_color = theme.faint
-                    speed = 0.0
-                    pre = 0.0
-                text = f"{dot} {slot_idx + 1} ↓{speed:5.1f} ↑{pre:3.0f}"
-                cv.put_text(chip_x + 2, chip_y, ui.clip_text(text, max(4, chip_w - 3), ellipsis=self.glyphs.ellipsis), fg=dot_color if selected else theme.ink_soft, bg=bg, bold=selected, max_width=chip_w - 3)
-                cv.add_hit(chip_x, chip_y, chip_w, 1, ("chat_focus_input", slot_idx))
-            strip_rows = rows
-            pane_y = strip_y + rows + 1
+                bx -= bw
+                self._button(
+                    cv,
+                    bx,
+                    nav_y,
+                    label,
+                    ("chat_page", target),
+                    selected=selected,
+                    disabled=disabled,
+                    bg_override=theme.panel,
+                    max_width=bw,
+                )
+                bx -= 1
+                drawn += 1
+            info = t(
+                "chat_page_info",
+                start=start_slot + 1,
+                end=end_slot,
+                total=n,
+            )
+            info_w = max(4, bx - ix - 1) if drawn else iw
+            cv.put_text(
+                ix,
+                nav_y,
+                ui.clip_text(info, info_w, ellipsis=self.glyphs.ellipsis),
+                fg=theme.muted,
+                bg=theme.panel,
+                max_width=info_w,
+            )
+            pane_y = nav_y + 2
         pane_h = y + h - pane_y
         if pane_h < 5:
             pane_h = max(3, y + h - pane_y)
-        # Layout choice
-        grid = False
-        cols = 1
-        rows = 1
-        if n == 1:
-            grid = True
-        elif n == 2 and w >= 78 and pane_h >= 8:
-            grid = True
-            cols, rows = 2, 1
-        elif n in (3, 4) and w >= 92 and pane_h >= 16:
-            grid = True
-            cols, rows = 2, 2
-        if grid:
+        visible_slots = list(range(start_slot, end_slot))
+        layout = self._chat_grid_shape(len(visible_slots), w, pane_h)
+        if layout is not None:
+            cols, rows = layout
             pane_w = (w - (cols - 1)) // cols if cols > 1 else w
-            pane_row_h = pane_h if rows == 1 else (pane_h - 1) // rows
-            if pane_w < 34 or pane_row_h < 8:
-                grid = False
-        if grid:
-            for slot_idx in range(n):
-                row = slot_idx // cols
-                col = slot_idx % cols
+            pane_row_h = (
+                pane_h if rows == 1 else (pane_h - (rows - 1)) // rows
+            )
+            for pos, slot_idx in enumerate(visible_slots):
+                row = pos // cols
+                col = pos % cols
                 px = x + col * (pane_w + 1)
                 py = pane_y + row * (pane_row_h + 1)
                 if py >= y + h:

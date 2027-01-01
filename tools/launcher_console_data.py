@@ -404,6 +404,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_active": "{active}/{max} active",
         "chat_top_speed": "Total throughput",
         "chat_slot_sum": "Slot decode sum",
+        "chat_page_info": "Windows {start}-{end} / {total}",
         "chat_live_on": "live metrics on",
         "chat_live_off": "live metrics off",
         "chat_live_off_hint": "Enable Live metrics in Settings → Service to see metrics-backed speeds.",
@@ -466,7 +467,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_quit": "Ctrl+C or Q: quit (asks for confirmation) · Esc: go up one menu level (leave input / close dialog) · Q works whenever not typing",
         "help_key_launch": "Home: Q quit, C chat, M monitor, V live metrics (use buttons/Enter for start, stop, restart) · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
         "help_key_lists": "Lists: arrows/PgUp/PgDn move, Enter opens/applies, / focuses filter, M toggles matching profiles, [ ] scrolls profile preview · Chat: X stops generation, C clears",
-        "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
+        "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot/page · page buttons switch 8-window pages · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
         "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · A / Z expand / collapse all · C clears the focused slot",
         "help_sources": "Data & behaviour",
         "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Launcher keeps live metrics (LIVE_METRICS=1) on by default.",
@@ -878,6 +879,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_active": "{active}/{max} 活跃",
         "chat_top_speed": "总体吞吐",
         "chat_slot_sum": "窗口解码合计",
+        "chat_page_info": "窗口 {start}-{end} / {total}",
         "chat_live_on": "实时指标已开启",
         "chat_live_off": "实时指标已关闭",
         "chat_live_off_hint": "在 设置 → 服务 中开启实时指标后即可看到指标速度。",
@@ -940,7 +942,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_quit": "Ctrl+C 或 Q：退出（会弹出确认） · Esc：返回上一级菜单（退出输入框 / 关闭弹窗） · 非输入状态按 Q 即可退出",
         "help_key_launch": "首页：Q 退出、C 对话、M 监控、V 实时指标（启动、停止、重启用按钮或 Enter） · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
         "help_key_lists": "列表：方向键/PgUp/PgDn 移动、Enter 打开/应用、/ 聚焦筛选、M 仅看匹配配置、[ ] 滚动配置预览 · 对话：X 停止生成、C 清空",
-        "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
+        "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口/翻页 · 页码按钮切换每页 8 个窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
         "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
         "help_sources": "数据与行为",
         "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；Launcher 默认开启实时指标（LIVE_METRICS=1）。",
@@ -2393,7 +2395,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (
             "7. Chat",
             (
-                "The number of independent windows follows MAX_NUM_SEQS (clamped to 1-12). Each window keeps its own history, stream, folding state, scroll position and speed statistics.",
+                "The number of independent windows follows MAX_NUM_SEQS (clamped to 1-32). Up to 8 windows are expanded per page, with page buttons for larger concurrency; each window keeps its own history, stream, folding state, scroll position and speed statistics.",
                 "Enter sends, Ctrl+J inserts a newline, Tab/Shift-Tab or ←/→ switch windows while editing, X or Stop cancels the active stream, and C or Clear clears the active window.",
                 "A expands and Z collapses foldable reasoning/code/HTML blocks; click a block header to toggle it. Decode speed counts actual token_ids when vLLM returns them so multi-token chunks are not under-counted.",
                 "If live metrics are off for the service, Chat explains how to enable them in Settings → Service.",
@@ -2495,7 +2497,7 @@ SYSTEM_HELP_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (
             "7. 对话",
             (
-                "独立窗口数跟随 MAX_NUM_SEQS（限制 1–12）；每个窗口保留独立历史、流式生成、折叠状态、滚动位置与速度统计。",
+                "独立窗口数跟随 MAX_NUM_SEQS（限制 1–32）；每页最多同时展开 8 个窗口，超过时提供页码切换；每个窗口保留独立历史、流式生成、折叠状态、滚动位置与速度统计。",
                 "Enter 发送，Ctrl+J 换行，编辑时 Tab/Shift-Tab 或 ←/→ 切换窗口，X 或“停止”取消当前流，C 或“清空”清空当前窗口。",
                 "A 展开、Z 折叠思考链/代码/HTML 块，点击块标题可切换；vLLM 返回 token_ids 时按实际 token 数计算 decode 速度，避免多 token chunk 少算。",
                 "服务未开启实时指标时，对话页会提示到“设置 → 服务”开启实时指标。",
@@ -8262,6 +8264,10 @@ def render_message(
     if message.partial and not message.text and not message.reasoning:
         lines.append(RenderLine([(indent + f"{spinner} {t('chat_waiting_first')}", Style(fg=theme.muted, bg=bg, italic=True))], bg))
     return lines
+
+
+CHAT_WINDOWS_PER_PAGE = 8
+CHAT_MAX_WINDOWS = 32
 
 
 @dataclass

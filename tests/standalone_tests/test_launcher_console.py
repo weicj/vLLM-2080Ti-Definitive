@@ -5544,6 +5544,114 @@ class ConsoleAppTests(unittest.TestCase):
                 proc.terminate()
                 proc.wait()
 
+    def test_chat_expands_eight_windows_per_page_with_pagination(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home", lang="en")
+            route = SimpleNamespace(
+                name="demo",
+                display_name="demo-model",
+                status="live",
+                port=8000,
+                api_root="http://127.0.0.1:8000",
+                prefill=0.0,
+                decode=0.0,
+                running=0.0,
+                waiting=0.0,
+                kv=0.0,
+                prefix=0.0,
+                req_rate=0.0,
+                ttft_ms=None,
+            )
+            app.chat_route = lambda: route
+            # Concurrency is clamped to the supported 32 windows.
+            app.config.values["MAX_NUM_SEQS"] = "64"
+            self.assertEqual(app.max_concurrent_slots(), 32)
+            app.config.values["MAX_NUM_SEQS"] = "16"
+            app.switch_page("chat")
+            app.ensure_chat_slots()
+            self.assertEqual(len(app.chat_slots), 16)
+            cv = app.build_canvas(118, 34)
+            visible = {
+                int(hit.action[1])
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_scroll"
+            }
+            self.assertEqual(visible, set(range(8)))
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Windows 1-8 / 16", lines)
+            self.assertIn("Slot 8", lines)
+            self.assertNotIn("Slot 9", lines)
+            page2_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_page", 1)
+            )
+            app.handle_mouse(ui.MouseEvent("press", page2_hit.x + 1, page2_hit.y, 0))
+            self.assertEqual(app.chat_focus, 8)
+            self.assertFalse(app.chat_editing)
+            cv = app.build_canvas(118, 34)
+            visible = {
+                int(hit.action[1])
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_scroll"
+            }
+            self.assertEqual(visible, set(range(8, 16)))
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Windows 9-16 / 16", lines)
+            self.assertIn("Slot 16", lines)
+            # Tab across a page boundary switches to the next page automatically.
+            app.chat_focus = 7
+            app.handle_key(ui.KeyEvent("tab"))
+            self.assertEqual(app.chat_focus, 8)
+            cv = app.build_canvas(118, 34)
+            visible = {
+                int(hit.action[1])
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_scroll"
+            }
+            self.assertEqual(visible, set(range(8, 16)))
+            # 32 windows render four pages.
+            app.config.values["MAX_NUM_SEQS"] = "32"
+            app.ensure_chat_slots()
+            self.assertEqual(len(app.chat_slots), 32)
+            cv = app.build_canvas(118, 34)
+            page_actions = {
+                int(hit.action[1])
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_page"
+            }
+            self.assertEqual(page_actions, {0, 1, 2, 3})
+            page4_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_page", 3)
+            )
+            app.handle_mouse(ui.MouseEvent("press", page4_hit.x + 1, page4_hit.y, 0))
+            self.assertEqual(app.chat_focus, 24)
+            cv = app.build_canvas(118, 34)
+            visible = {
+                int(hit.action[1])
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_scroll"
+            }
+            self.assertEqual(visible, set(range(24, 32)))
+            lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Windows 25-32 / 32", lines)
+            self.assertIn("Slot 32", lines)
+            app.close()
+
     def test_chat_slot_counts_multi_token_delta_chunks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="chat")

@@ -4735,7 +4735,21 @@ class ConsoleApp(RenderMixin):
         value = self.config.get_int("MAX_NUM_SEQS", 1)
         if value <= 0:
             value = 1
-        return max(1, min(12, value))
+        return max(1, min(data.CHAT_MAX_WINDOWS, value))
+
+    def set_chat_page(self, page: int) -> None:
+        self.ensure_chat_slots()
+        pages = max(
+            1,
+            (len(self.chat_slots) + data.CHAT_WINDOWS_PER_PAGE - 1)
+            // data.CHAT_WINDOWS_PER_PAGE,
+        )
+        page = max(0, min(pages - 1, int(page)))
+        self.chat_focus = min(
+            page * data.CHAT_WINDOWS_PER_PAGE,
+            len(self.chat_slots) - 1,
+        )
+        self.chat_editing = False
 
     def ensure_chat_slots(self) -> None:
         wanted = self.max_concurrent_slots()
@@ -7602,6 +7616,10 @@ class ConsoleApp(RenderMixin):
             return
         if name == "chat_collapse_all":
             self.collapse_all_chat()
+            return
+        if name == "chat_page":
+            if arguments:
+                self.set_chat_page(int(arguments[0]))
             return
         if name == "instance_select":
             if arguments:

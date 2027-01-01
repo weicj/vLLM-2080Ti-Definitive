@@ -643,12 +643,13 @@ fallback used by the standalone monitor) and adds mouse interaction:
 A multi-window chatbot designed for the Launcher's concurrency setting.
 
 - The number of chat windows follows `MAX_NUM_SEQS` from the current profile or
-  state (clamped to 1–12; set it in Settings/Runtime or a profile). Each window
-  keeps independent history, input buffer, folding state, scrolling and stats.
+  state (clamped to 1–32; set it in Settings/Runtime or a profile). Up to 8
+  windows are expanded per page; when there are more, the page buttons (and
+  moving `Tab`/`←`/`→` across a page boundary) switch pages. Each window keeps
+  independent history, input buffer, folding state, scrolling and stats.
 - **Top strip** shows overall service prefill/decode throughput from `/metrics`
-  (with live/frozen status and KV/prefix/request telemetry), active slot count,
-  and a per-slot chip strip showing each window's decode (`↓`) and prefill (`↑`)
-  speed.
+  (with live/frozen status and KV/prefix/request telemetry), active slot count
+  and, when concurrency exceeds 8, the current window range with page buttons.
 - **Each pane** shows its own phase (`Connecting`/`Prefilling`/`Streaming`/
   `Done`/`Cancelled`/`Error`), current decode tok/s, estimated prefill tok/s,
   TTFT, token count and a `Send`/`Stop` button (`Clear` in wide panes; the top
