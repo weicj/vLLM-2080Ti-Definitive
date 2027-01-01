@@ -156,10 +156,17 @@ Qwen4 TP2 × PP2 Profile 设置 `QWEN4_PARALLEL=tp2pp2`，并用 `QWEN4_PP_LAYER
 `SPECULATIVE_METHOD` 可选 `none`、`mtp`、`dflash` 或 `dspark`，草稿长度由
 `SPECULATIVE_TOKENS` 设置。DSpark 从 Inkling 官方权重目录加载草稿。
 
-每行写一个 `KEY=value`。必填字段为 `MODEL_FAMILY`、`MODEL_VARIANT`、
-`QUANTIZATION`、`KV_CACHE_DTYPE`、`MAX_MODEL_LEN`、`GPU_UTIL`、
-`MAX_NUM_SEQS`、`MESSAGE_TYPE`、`SPECULATIVE_METHOD` 和
-`SPECULATIVE_TOKENS`。[Profile 示例](qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env)
+Profile 是路线的上下文与显存预算参考，不是模型元数据的硬约束。检查点属性
+（`MODEL_FAMILY`、`MODEL_VARIANT`、`QUANTIZATION`）由 Launcher 从 `MODEL_DIR`
+（`config.json`、GGUF 元数据，以及可用的 `hf_quant_config.json`/`params.json`）
+自动推导。显式 CLI/环境变量覆盖优先；Profile 中的旧式元数据字段仅在无法读取检查点
+元数据时作为回退，元数据不一致不会拒绝运行时能够启动的路线。
+
+每行写一个 `KEY=value`。必填字段为 `KV_CACHE_DTYPE`、`MAX_MODEL_LEN`、
+`GPU_UTIL`、`MAX_NUM_SEQS`、`MESSAGE_TYPE`、`SPECULATIVE_METHOD` 和
+`SPECULATIVE_TOKENS`。旧式元数据字段 `MODEL_FAMILY`、`MODEL_VARIANT`、
+`QUANTIZATION` 仍作为本地 Profile 的可选字段保留。
+[Profile 示例](qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env)
 
 Launcher 自动选择 KV 页布局，可用 `--print-config` 查看。已有的
 `VLLM_KV_CACHE_LAYOUT` 显式设置依然优先。双 RTX 2080 Ti 的 Inkling DSpark 档显式指定 `LBNHC`。

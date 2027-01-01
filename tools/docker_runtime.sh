@@ -258,9 +258,11 @@ docker_resolved_kv_cache_layout() {
 }
 
 muse_fast_runtime_selected() {
+  # The weight variant is derived from the checkpoint; do not reject a Muse
+  # NVFP4 route merely because its quantization label is not modelopt_mixed.
   [[ "${MODEL_FAMILY:-}" == muse_glimmer &&
      "${TP_SIZE:-1}" == 2 && "${PP_SIZE:-1}" == 1 &&
-     "${MODEL_VARIANT:-}" == nvfp4 && "${QUANTIZATION:-}" == modelopt_mixed ]] || return 1
+     "${MODEL_VARIANT:-}" == nvfp4 ]] || return 1
   case "${KV_CACHE_DTYPE:-}" in
     fp8|nvfp4) return 0 ;;
     float16)
@@ -311,7 +313,7 @@ muse_nvfp4_parallel_supported() {
 
 muse_nvfp4_flashinfer_selected() {
   [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${MODEL_VARIANT:-}" == nvfp4 &&
-     "${QUANTIZATION:-}" == modelopt_mixed && "${KV_CACHE_DTYPE:-}" == nvfp4 ]] &&
+     "${KV_CACHE_DTYPE:-}" == nvfp4 ]] &&
     muse_nvfp4_parallel_supported
 }
 

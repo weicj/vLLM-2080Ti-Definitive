@@ -24,10 +24,10 @@ read_profile_value() {
   ' "$file"
 }
 
+# Checkpoint metadata (MODEL_FAMILY/MODEL_VARIANT/QUANTIZATION) is derived by
+# the launcher from MODEL_DIR; ship profiles carry only the context/route
+# recipe. Legacy keys stay accepted in allowed_key for local profiles.
 required_keys=(
-  MODEL_FAMILY
-  MODEL_VARIANT
-  QUANTIZATION
   KV_CACHE_DTYPE
   MAX_MODEL_LEN
   GPU_UTIL
@@ -36,6 +36,72 @@ required_keys=(
   SPECULATIVE_METHOD
   SPECULATIVE_TOKENS
 )
+
+path_family_hint() {
+  case "$1" in
+    qwen4-35b-a3b/*) echo qwen4_moe ;;
+    qwen38-27b/*) echo qwen35 ;;
+    qwen36-35b/*) echo qwen35moe ;;
+    inkling-2-mini/*) echo inkling2 ;;
+    muse15-30b/*) echo muse_glimmer ;;
+    nemochonk-nano/*) echo nemochonk ;;
+    qwen38-flash-next/*) echo qwen4 ;;
+    deepseek-v41-flash-1017/*) echo deepseek_v41 ;;
+    gemma31b/*) echo gemma4 ;;
+    *) echo "" ;;
+  esac
+}
+
+path_quant_hint() {
+  local path_rel=$1 parts quant_dir
+  IFS='/' read -r -a parts <<< "$path_rel"
+  quant_dir=${parts[1]:-}
+  [[ "${parts[1]:-}" != experimental && "${parts[1]:-}" != quality ]] || quant_dir=${parts[2]:-}
+  case "${parts[0]}:${quant_dir}" in
+    qwen4-35b-a3b:fp8_w8a16) echo fp8 ;;
+    qwen4-35b-a3b:nvfp4_w4a16) echo modelopt_mixed ;;
+    qwen4-35b-a3b:int4_w4a16) echo compressed-tensors ;;
+    qwen38-27b:fp8_w8a16) echo fp8 ;;
+    qwen38-27b:nvfp4_w4a16|qwen38-27b:int4_w4a16) echo compressed-tensors ;;
+    qwen36-35b:fp8_w8a16) echo fp8 ;;
+    inkling-2-mini:inkling2) echo inkling2 ;;
+    muse15-30b:fp8_w8a16) echo compressed-tensors ;;
+    muse15-30b:int4_w4a8) echo fractional_q4 ;;
+    muse15-30b:int8_w8a8) echo humming ;;
+    muse15-30b:nvfp4_w4a16) echo modelopt_mixed ;;
+    nemochonk-nano:mxfp8_mxfp4) echo mistral_modelopt_mxfp8_mxfp4_mxfp8_routed_experts ;;
+    qwen38-flash-next:gguf_*) echo gguf ;;
+    qwen38-flash-next:nvfp4_w4a16) echo modelopt_mixed ;;
+    deepseek-v41-flash-1017:gguf_*) echo none ;;
+    *) echo "" ;;
+  esac
+}
+
+path_variant_hint() {
+  local path_rel=$1 parts quant_dir
+  IFS='/' read -r -a parts <<< "$path_rel"
+  quant_dir=${parts[1]:-}
+  [[ "${parts[1]:-}" != experimental && "${parts[1]:-}" != quality ]] || quant_dir=${parts[2]:-}
+  case "${parts[0]}:${quant_dir}" in
+    qwen4-35b-a3b:fp8_w8a16) echo fp8 ;;
+    qwen4-35b-a3b:nvfp4_w4a16) echo nvfp4 ;;
+    qwen4-35b-a3b:int4_w4a16) echo w4a16 ;;
+    qwen38-27b:fp8_w8a16) echo fp8 ;;
+    qwen38-27b:nvfp4_w4a16) echo nvfp4 ;;
+    qwen38-27b:int4_w4a16) echo int4 ;;
+    qwen36-35b:fp8_w8a16) echo fp8 ;;
+    inkling-2-mini:inkling2) echo official ;;
+    muse15-30b:fp8_w8a16) echo fp8 ;;
+    muse15-30b:int4_w4a8) echo int4 ;;
+    muse15-30b:int8_w8a8) echo int8 ;;
+    muse15-30b:nvfp4_w4a16) echo nvfp4 ;;
+    nemochonk-nano:mxfp8_mxfp4) echo official ;;
+    qwen38-flash-next:gguf_*) echo flash-next-gguf ;;
+    qwen38-flash-next:nvfp4_w4a16) echo flash-next-nvfp4 ;;
+    deepseek-v41-flash-1017:gguf_*) echo gsq-rco-coder-iq2-xxs ;;
+    *) echo "" ;;
+  esac
+}
 
 allowed_key() {
   case "$1" in
@@ -306,7 +372,7 @@ while IFS= read -r -d '' file; do
       ;;
   esac
   if (( rel_quality )); then
-    case "$(read_profile_value "$file" MODEL_FAMILY)" in
+    case "$(path_family_hint "$path_rel")" in
       qwen4_moe)
         [[ "$kv" == float16 ]] || profile_error "$rel" "Qwen4 quality profiles require KV_CACHE_DTYPE=float16"
         ;;
@@ -349,7 +415,7 @@ while IFS= read -r -d '' file; do
   top_k=$(read_profile_value "$file" QWEN4_MOE_TOP_K)
   calibration=$(read_profile_value "$file" QWEN4_MOE_NORM_CALIBRATION)
   if [[ -n "$top_k" || -n "$calibration" ]]; then
-    if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != qwen4_moe ||
+    if [[ "$(path_family_hint "$path_rel")" != qwen4_moe ||
           ! "$top_k" =~ ^[1-9][0-9]*$ || ! "$calibration" =~ ^(none|token_alpha)$ ]]; then
       profile_error "$rel" "Qwen4 routing requires qwen4_moe, a positive expert count and calibration of none or token_alpha"
     fi
@@ -372,18 +438,18 @@ while IFS= read -r -d '' file; do
   for key in NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS; do
     value=$(read_profile_value "$file" "$key")
     if [[ -n "$value" && ( ! "$value" =~ ^[1-9][0-9]*$ ||
-          "$(read_profile_value "$file" MODEL_FAMILY)" != nemochonk ) ]]; then
+          "$(path_family_hint "$path_rel")" != nemochonk ) ]]; then
       profile_error "$rel" "$key requires a positive integer on a NemoChonk profile"
     fi
   done
   inkling_prefix_tile=$(read_profile_value "$file" INKLING_PREFIX_TILE)
   if [[ -n "$inkling_prefix_tile" && ( ! "$inkling_prefix_tile" =~ ^[1-9][0-9]*$ ||
-        "$(read_profile_value "$file" MODEL_FAMILY)" != inkling2 ) ]]; then
+        "$(path_family_hint "$path_rel")" != inkling2 ) ]]; then
     profile_error "$rel" "INKLING_PREFIX_TILE requires a positive integer on an Inkling2 profile"
   fi
   muse_parallel=$(read_profile_value "$file" MUSE_PARALLEL)
   if [[ -n "$muse_parallel" && ( "$muse_parallel" != tp2pp2 ||
-        "$(read_profile_value "$file" MODEL_FAMILY)" != muse_glimmer ) ]]; then
+        "$(path_family_hint "$path_rel")" != muse_glimmer ) ]]; then
     profile_error "$rel" "MUSE_PARALLEL must be tp2pp2 for Muse-Glimmer"
   fi
   muse_partition=$(read_profile_value "$file" MUSE_PP_LAYER_PARTITION)
@@ -404,7 +470,7 @@ while IFS= read -r -d '' file; do
   qwen4_parallel=$(read_profile_value "$file" QWEN4_PARALLEL)
   qwen4_partition=$(read_profile_value "$file" QWEN4_PP_LAYER_PARTITION)
   if [[ -n "$qwen4_parallel" && ( "$qwen4_parallel" != tp2pp2 ||
-        "$(read_profile_value "$file" MODEL_FAMILY)" != qwen4_moe ) ]]; then
+        "$(path_family_hint "$path_rel")" != qwen4_moe ) ]]; then
     profile_error "$rel" "QWEN4_PARALLEL must be tp2pp2 for Qwen4 MoE"
   fi
   if [[ -n "$qwen4_partition" ]]; then
@@ -421,9 +487,9 @@ while IFS= read -r -d '' file; do
       spec_model=$(read_profile_value "$file" SPECULATIVE_MODEL)
       case "$spec_method" in
         mtp)
-          if [[ "$(read_profile_value "$file" MODEL_VARIANT)" == nvfp4 ]]; then
+          if [[ "$(path_variant_hint "$path_rel")" == nvfp4 ]]; then
             [[ -n "$spec_model" ]] ||
-              profile_error "$rel" "Qwen4 NVFP4 TP2 x PP2 MTP profiles require an FP8 MTP draft model"
+              profile_error "$rel" "Qwen4 NVFP4 TP2 x PP2 MTP profiles require a separate MTP draft model"
           fi
           ;;
         dflash)
@@ -475,7 +541,7 @@ while IFS= read -r -d '' file; do
   esac
   nemo_partition=$(read_profile_value "$file" NEMO_PP_LAYER_PARTITION)
   if [[ -n "$nemo_partition" ]]; then
-    if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != nemochonk ||
+    if [[ "$(path_family_hint "$path_rel")" != nemochonk ||
           "$(read_profile_value "$file" NEMO_PARALLEL)" != pp4 ||
           ! "$nemo_partition" =~ ^[1-9][0-9]?(,[1-9][0-9]?){3}$ ]]; then
       profile_error "$rel" "NEMO_PP_LAYER_PARTITION requires four positive NemoChonk PP4 layer counts"
@@ -546,7 +612,7 @@ while IFS= read -r -d '' file; do
           ;;
         *) profile_error "$rel" "Looped Qwen4 requires a T10 INT4, NVFP4 or FP8 route" ;;
       esac
-      if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != qwen4_moe ||
+      if [[ "$(path_family_hint "$path_rel")" != qwen4_moe ||
             "$(read_profile_value "$file" KV_CACHE_DTYPE)" != fp8 ||
             "$message_type" != text+image ||
             "$speculative_method" != dflash || "$speculative_tokens" != 7 ]]; then
@@ -584,13 +650,11 @@ while IFS= read -r -d '' file; do
     if [[ "$speculative_method" != dflash || "$speculative_tokens" != 7 ]]; then
       profile_error "$rel" "DSpine2 filename requires SPECULATIVE_METHOD=dflash and SPECULATIVE_TOKENS=7"
     fi
-    if [[ "$(read_profile_value "$file" MODEL_FAMILY)" != qwen4_moe ||
-          "$(read_profile_value "$file" MODEL_VARIANT)" != fp8 ||
-          "$(read_profile_value "$file" QUANTIZATION)" != fp8 ||
+    if [[ "$(path_family_hint "$path_rel")" != qwen4_moe ||
           "$kv" != fp8 ||
           "$(read_profile_value "$file" MAX_NUM_SEQS)" != 1 ||
           "$message_type" != text-only ]]; then
-      profile_error "$rel" "DSpine2 requires Qwen4 FP8 weights/KV, one sequence and text-only"
+      profile_error "$rel" "DSpine2 requires a Qwen4 MoE route, FP8 KV, one sequence and text-only"
     fi
   fi
   if [[ "$profile_name" =~ ^dspark([1-9][0-9]*)- ]]; then
@@ -632,9 +696,9 @@ while IFS= read -r -d '' file; do
       [[ "$speculative_tokens" =~ ^[1-9][0-9]*$ ]] || \
         profile_error "$rel" "$speculative_method requires positive SPECULATIVE_TOKENS"
       if [[ "$speculative_method" == dspark ]] &&
-         [[ "$(read_profile_value "$file" MODEL_FAMILY)" != inkling2 &&
-            "$(read_profile_value "$file" MODEL_FAMILY)" != deepseek_v41 ]]; then
-        profile_error "$rel" "SPECULATIVE_METHOD=dspark requires MODEL_FAMILY=inkling2 or deepseek_v41"
+         [[ "$(path_family_hint "$path_rel")" != inkling2 &&
+            "$(path_family_hint "$path_rel")" != deepseek_v41 ]]; then
+        profile_error "$rel" "SPECULATIVE_METHOD=dspark requires an Inkling2 or DeepSeek V4.1 profile route"
       fi
       ;;
     *)

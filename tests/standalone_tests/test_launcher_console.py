@@ -34,9 +34,6 @@ import launcher_console as lc  # noqa: E402
 
 GPU_SPEC = "0:RTX 2080 Ti:11264:512:cap=7.5,1:RTX 2080 Ti:11264:256:cap=7.5"
 REQUIRED_PROFILE_KEYS = {
-    "MODEL_FAMILY",
-    "MODEL_VARIANT",
-    "QUANTIZATION",
     "KV_CACHE_DTYPE",
     "MAX_MODEL_LEN",
     "GPU_UTIL",
@@ -3932,16 +3929,21 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual([p.path.name for p in gemma], ["gemma.env"])
             app.handle_action(("profiles_apply", str(gemma[0].path)))
             self.assertIn("gemma.env", app.config.profile)
+            # Legacy profile model metadata must not replace the selected checkpoint's metadata.
+            self.assertEqual(app.config.get("MODEL_FAMILY"), "qwen35")
+            self.assertEqual(app.config.get("QUANTIZATION"), "")
             app.open_save_profile_modal()
             app.handle_text("saved")
             app.handle_key(ui.KeyEvent("enter"))
             saved = next(p for p in app.config.profiles if p.path.name == "saved.env")
             values = data.read_env_profile(saved.path)
             self.assertTrue(REQUIRED_PROFILE_KEYS <= set(values))
+            for metadata_key in ("MODEL_FAMILY", "MODEL_VARIANT", "QUANTIZATION"):
+                self.assertNotIn(metadata_key, values)
             self.assertEqual(app.config.profile, saved.relative)
             app.handle_action(("profiles_clear",))
             self.assertEqual(app.config.profile, "")
-            self.assertEqual(app.config.get("MODEL_FAMILY"), "")
+            self.assertEqual(app.config.get("MODEL_FAMILY"), "qwen35")
             self.assertFalse(any(k in app.config.values and k in data.PROFILE_KEYS for k in ("MAX_MODEL_LEN",)))
 
     def _guide_text(self, app: lc.ConsoleApp, value: str) -> None:
@@ -4134,7 +4136,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.ui_state.auto_match_profile = False
             app.use_model_path(str(model))
             self.assertEqual(app.config.get("MODEL_FAMILY"), "qwen4_moe")
-            self.assertEqual(app.config.get("MODEL_VARIANT"), "")
+            self.assertEqual(app.config.get("MODEL_VARIANT"), "nvfp4")
             app.open_profile_guide_modal()
             self._guide_text(app, "1")
             self._guide_choice(app, "yes")

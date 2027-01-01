@@ -353,7 +353,7 @@ if run_launcher tp2pp2-hcsp-on \
   >/dev/null 2>&1; then
   fail "TP2PP2 QWEN4_HC_SP=1 must fail fast"
 fi
-grep -q 'QWEN4_HC_SP=1 requires a validated PP1 Qwen4 route' "$TEST_ROOT/tp2pp2-hcsp-on.err" \
+grep -q 'QWEN4_HC_SP=1 requires a PP1 Qwen4 route' "$TEST_ROOT/tp2pp2-hcsp-on.err" \
   || fail "TP2PP2 HC-SP PP1-only error missing: $(cat "$TEST_ROOT/tp2pp2-hcsp-on.err")"
 if grep -Fq -- '--enable-hc-sp' "$TEST_ROOT/tp2pp2-hcsp-on.out"; then
   fail "TP2PP2 QWEN4_HC_SP=1 still emitted --enable-hc-sp"
@@ -361,21 +361,13 @@ fi
 grep -q 'Got PP=2, TP=2,' "$TEST_ROOT/tp2pp2-hcsp-on.err" \
   || fail "TP2PP2 HC-SP error must report route values: $(cat "$TEST_ROOT/tp2pp2-hcsp-on.err")"
 
-# A PP1 route that is not HC-SP eligible (quality route: TP4 + DCP2) must
-# also fail with the route-eligibility error rather than claiming PP!=1.
-if run_launcher quality-hcsp-on \
+# Any PP1 Qwen4 route may force HC-SP; only the runtime PP1 limitation is
+# enforced (metadata/path eligibility must not block a launchable route).
+run_launcher quality-hcsp-on \
   MODEL_DIR="$MODEL_DIR" SPECULATIVE_MODEL="$DRAFT_DIR" GPU_DEVICES=0,1,2,3 \
   PROFILE="$Q4_QUALITY_PROFILE" QWEN4_HC_SP=1 -- --print-config \
-  >/dev/null 2>&1; then
-  fail "ineligible PP1 Qwen4 QWEN4_HC_SP=1 must fail fast"
-fi
-grep -q 'QWEN4_HC_SP=1 requires a validated PP1 Qwen4 route' "$TEST_ROOT/quality-hcsp-on.err" \
-  || fail "ineligible PP1 HC-SP route error missing: $(cat "$TEST_ROOT/quality-hcsp-on.err")"
-grep -q 'Got PP=1, TP=4,' "$TEST_ROOT/quality-hcsp-on.err" \
-  || fail "ineligible PP1 HC-SP error must report PP=1/TP=4: $(cat "$TEST_ROOT/quality-hcsp-on.err")"
-if grep -Fq -- '--enable-hc-sp' "$TEST_ROOT/quality-hcsp-on.out"; then
-  fail "ineligible PP1 QWEN4_HC_SP=1 emitted --enable-hc-sp"
-fi
+  || fail "PP1 Qwen4 QWEN4_HC_SP=1 unexpectedly rejected: $(cat "$TEST_ROOT/quality-hcsp-on.err")"
+has_arg quality-hcsp-on --enable-hc-sp || fail "PP1 Qwen4 QWEN4_HC_SP=1 missing --enable-hc-sp"
 
 # Qwen4-specific axes on a non-Qwen4 model fail fast instead of silently no-oping.
 run_launcher muse-tuning \
