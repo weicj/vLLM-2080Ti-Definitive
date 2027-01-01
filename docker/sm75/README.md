@@ -66,7 +66,9 @@ Patch files and runtime sources are kept separate: only `patches/` contains
 15. Apply `patches/kv_cache/swa-next-turn-retention.patch` to the installed
     vLLM sources.
 16. Apply `patches/sampling/trace-replay-max-len.patch` to the installed vLLM
-    sources.
+16. Apply `patches/sampling/trace-replay-max-len.patch` to the installed vLLM
+    sources. The final `Dockerfile.nemo` stage applies the same patch so
+    NemoChonk sampling has the trace-replay guard too.
 17. Apply `patches/sampling/sampler-list-limits.patch` to the installed vLLM
     sources, as the last step. `Dockerfile.nemo` does not include it.
 

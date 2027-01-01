@@ -2,7 +2,8 @@
 # The worker stages the whole list into a [max_num_reqs, max_model_len]
 # buffer at add_request without a bounds check, so an oversized list can
 # write past the row into the GPU buffer. Validate it in the API process
-# after the other trace-replay compatibility checks.
+# after the other trace-replay compatibility checks, and keep a defensive
+# worker-side check for direct engine callers.
 --- a/vllm/sampling_params.py
 +++ b/vllm/sampling_params.py
 @@ -1110,6 +1110,14 @@
@@ -20,3 +21,18 @@
          if self.n != 1:
              raise ValueError("trace_decode_token_ids requires n=1.")
          if not all(isinstance(t, int) and t >= 0 for t in self.trace_decode_token_ids):
+--- a/vllm/v1/worker/gpu/sample/trace_replay.py
++++ b/vllm/v1/worker/gpu/sample/trace_replay.py
+@@ -34,6 +34,12 @@
+     def add_request(self, req_idx: int, sampling_params: SamplingParams) -> None:
+         trace = sampling_params.trace_decode_token_ids
+         if trace is not None:
++            max_len = self.trace_token_ids.gpu.shape[1]
++            if len(trace) > max_len:
++                raise ValueError(
++                    f"trace_decode_token_ids has length {len(trace)}, "
++                    f"which exceeds max_model_len {max_len}."
++                )
+             self.trace_len.np[req_idx] = len(trace)
+             self.trace_token_ids.stage_write(req_idx, 0, trace)
+         else:

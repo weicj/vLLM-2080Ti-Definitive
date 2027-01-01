@@ -138,3 +138,13 @@ RUN --mount=type=bind,source=docker/sm75/patches/steering,target=/steering \
         "$site/vllm/v1/worker/gpu/states.py" \
         "$site/vllm/models/mistral/mistral_large5/nvidia/model.py"; \
     python3 -c 'from vllm.activation_steering import ActivationSteeringRegistry, parse_activation_steering_xargs'
+
+# Generic sampling validation; Python-only, keeps the Nemo LLM layers cached.
+RUN --mount=type=bind,source=docker/sm75/patches/sampling,target=/sampling \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /sampling/trace-replay-max-len.patch; \
+    python3 -m compileall -q \
+        "$site/vllm/sampling_params.py" \
+        "$site/vllm/v1/worker/gpu/sample/trace_replay.py"

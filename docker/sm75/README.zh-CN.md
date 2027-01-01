@@ -61,7 +61,8 @@
 15. 将 `patches/kv_cache/swa-next-turn-retention.patch` 应用到已安装的
     vLLM 源码。
 16. 将 `patches/sampling/trace-replay-max-len.patch` 应用到已安装的
-    vLLM 源码。
+    vLLM 源码。`Dockerfile.nemo` 最终阶段也应用同一补丁，使 NemoChonk
+    采样同样具备 trace replay 长度保护。
 17. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
     源码。`Dockerfile.nemo` 不包含该补丁。
 
