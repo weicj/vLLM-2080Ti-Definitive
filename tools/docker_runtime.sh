@@ -60,7 +60,7 @@ docker_runtime_options() {
       VLLM_SM75_QSA_INDEXER_CUBLAS|VLLM_SM75_QSA_ATTN_CUDA|\
       VLLM_SM75_QSA_INDEXER_DECODE_WMMA|VLLM_QWEN4_SM75_GDN_WARPS)
         DOCKER_RUNTIME_OPTIONS+=(--env "$var=${!var}") ;;
-      VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB|VLLM_NEMO_FLASHINFER_STAGING_MIB|VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS|VLLM_INKLING_PREFIX_TILE) ;;
+      VLLM_NEMO_FLASHINFER_STAGING_MIB|VLLM_NEMO_INDEXER_PREFILL_MAX_TOKENS|VLLM_INKLING_PREFIX_TILE) ;;
       VLLM_*) DOCKER_RUNTIME_OPTIONS+=(--env "$var") ;;
     esac
   done < <(compgen -e)
@@ -281,7 +281,8 @@ muse_int4_kv_selected() {
 muse_runtime_options() {
   MUSE_RUNTIME_OPTIONS=()
   docker_sm75_features_enabled || return 0
-  if muse_int4_kv_selected; then
+  if muse_int4_kv_selected &&
+     [[ ! -v VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB ]]; then
     MUSE_RUNTIME_OPTIONS+=(--env "VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB")
   fi
   if muse_fast_runtime_selected; then
@@ -301,6 +302,56 @@ muse_runtime_options() {
   if [[ "${MODEL_FAMILY:-}" == muse_glimmer && "${MUSE_PARALLEL:-}" == tp2pp2 &&
         -n "${MUSE_PP_LAYER_PARTITION:-}" ]]; then
     MUSE_RUNTIME_OPTIONS+=(--env "VLLM_PP_LAYER_PARTITION=$MUSE_PP_LAYER_PARTITION")
+  fi
+}
+
+qwen4_sm75_env_options() {
+  docker_sm75_features_enabled || return 0
+  if [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]]; then
+    if [[ ! -v VLLM_QWEN4_SM75_TUNING ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN4_SM75_TUNING=1)
+    fi
+    # The environment loop forwards only exported variables.
+    if ! compgen -e -X '!VLLM_QWEN4_SM75_GDN_WARPS' >/dev/null; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN4_SM75_GDN_WARPS=2)
+    fi
+    if [[ ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
+    fi
+  fi
+  if { [[ "${MODEL_FAMILY:-}" == qwen4 ]] ||
+       { [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] && [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]]; }; }; then
+    # QSA models share the native QSA prefill paths. Qwen4Exp routes
+    # (MODEL_FAMILY=qwen4, including Qwen3.8-Flash-Next) never set
+    # QWEN4_SM75_TUNING, so gate them on the model family; the runtime guards
+    # the kernels by SM75, FP16 dtype and head/shape constraints. Qwen4Moe
+    # keeps its tuned-route gate. Inject both flags for a uniform QSA route
+    # policy; the indexer cuBLAS gate currently accepts Qwen4Moe only. Keep
+    # explicit user overrides, including =0 to fall back to the Triton paths.
+    # QWEN4_QSA_PREFILL=0 defaults the route to 0/0; explicit env/--set always wins.
+    local qsa_prefill_default=1
+    if [[ "${QWEN4_QSA_PREFILL:-auto}" == 0 ]]; then
+      qsa_prefill_default=0
+    fi
+    if [[ ! -v VLLM_SM75_QSA_INDEXER_CUBLAS ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_QSA_INDEXER_CUBLAS=$qsa_prefill_default")
+    fi
+    if [[ ! -v VLLM_SM75_QSA_ATTN_CUDA ]]; then
+      DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_QSA_ATTN_CUDA=$qsa_prefill_default")
+    fi
+  fi
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] &&
+     [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]] &&
+     [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]] &&
+     [[ ! -v VLLM_SM75_QSA_INDEXER_DECODE_WMMA ]]; then
+    # Launcher Qwen4-specific opt-in; depends on SM75 tuning and explicit
+    # env/--set VLLM_* wins.
+    DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1)
+  fi
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${TP_SIZE:-1}" == 2 &&
+        ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
+    # Keep QSA's long-prefill scratch within the headroom of a 16 GiB GPU.
+    DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
   fi
 }
 
@@ -432,52 +483,7 @@ docker_server_options() {
       fi
     fi
   fi
-  if docker_sm75_features_enabled && [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]]; then
-    DOCKER_RUNTIME_OPTIONS+=(
-      --env VLLM_QWEN4_SM75_TUNING=1
-    )
-    # The environment loop forwards only exported variables.
-    if ! compgen -e -X '!VLLM_QWEN4_SM75_GDN_WARPS' >/dev/null; then
-      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN4_SM75_GDN_WARPS=2)
-    fi
-    if [[ ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
-      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
-    fi
-  fi
-  if docker_sm75_features_enabled && { [[ "${MODEL_FAMILY:-}" == qwen4 ]] ||
-     { [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] && [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]]; }; }; then
-    # QSA models share the native QSA prefill paths. Qwen4Exp routes
-    # (MODEL_FAMILY=qwen4, including Qwen3.8-Flash-Next) never set
-    # QWEN4_SM75_TUNING, so gate them on the model family; the runtime guards
-    # the kernels by SM75, FP16 dtype and head/shape constraints. Qwen4Moe
-    # keeps its tuned-route gate. Inject both flags for a uniform QSA route
-    # policy; the indexer cuBLAS gate currently accepts Qwen4Moe only. Keep
-    # explicit user overrides, including =0 to fall back to the Triton paths.
-    # QWEN4_QSA_PREFILL=0 defaults the route to 0/0; explicit env/--set always wins.
-    local qsa_prefill_default=1
-    if [[ "${QWEN4_QSA_PREFILL:-auto}" == 0 ]]; then
-      qsa_prefill_default=0
-    fi
-    if [[ ! -v VLLM_SM75_QSA_INDEXER_CUBLAS ]]; then
-      DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_QSA_INDEXER_CUBLAS=$qsa_prefill_default")
-    fi
-    if [[ ! -v VLLM_SM75_QSA_ATTN_CUDA ]]; then
-      DOCKER_RUNTIME_OPTIONS+=(--env "VLLM_SM75_QSA_ATTN_CUDA=$qsa_prefill_default")
-    fi
-  fi
-  if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe ]] &&
-     [[ "${QWEN4_SM75_TUNING:-0}" == 1 ]] &&
-     [[ "${QWEN4_QSA_INDEXER_DECODE_WMMA:-0}" == 1 ]] &&
-     [[ ! -v VLLM_SM75_QSA_INDEXER_DECODE_WMMA ]]; then
-    # Launcher Qwen4-specific opt-in; depends on SM75 tuning and explicit
-    # env/--set VLLM_* wins.
-    DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1)
-  fi
-  if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe && "$TP_SIZE" == 2 &&
-        ! -v VLLM_SPARSE_INDEXER_MAX_LOGITS_MB ]]; then
-    # Keep QSA's long-prefill scratch within the headroom of a 16 GiB GPU.
-    DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
-  fi
+  qwen4_sm75_env_options
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == deepseek_v41 ]]; then
     local shard_dir index shard resolved
     shard_dir=$(dirname -- "$GGUF_FILE")
