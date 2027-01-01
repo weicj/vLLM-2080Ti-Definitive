@@ -59,17 +59,48 @@ _SUPPORTED_GROUP_SIZES = (32, 64, 128, 256)
 
 # Reuse the quantized activation workspace when consecutive linear layers read
 # the exact same immutable tensor (for example Muse qkv_proj and
-# output_gate_proj).  The weakref and tensor version check keep the cache safe
-# across allocation reuse and in-place mutation.
+# output_gate_proj).  The weakref and version-key checks keep the cache safe
+# across allocation reuse and in-place mutation.  Inference tensors have no
+# version counter and are reused only for the same object/pointer in the
+# current forward, without raising tensor._version exceptions.
 _LAST_ACT_QUANT: Any = None
 
 
+def _is_inference_tensor(x: torch.Tensor) -> bool:
+    checker = getattr(x, "is_inference", None)
+    if callable(checker):
+        try:
+            return bool(checker())
+        except Exception:
+            return False
+    torch_module = globals().get("torch")
+    checker = getattr(torch_module, "is_inference", None)
+    if callable(checker):
+        try:
+            return bool(checker(x))
+        except Exception:
+            return False
+    return False
+
+
 def _tensor_version(x: torch.Tensor):
-    # Inference tensors do not track a version counter.
+    """Return the autograd version counter, or None for inference tensors."""
+    if _is_inference_tensor(x):
+        return None
     try:
         return x._version
     except Exception:
         return None
+
+
+def _tensor_version_key(x: torch.Tensor) -> tuple[str, int | None]:
+    """Cache key that avoids version-counter exceptions in inference mode."""
+    if _is_inference_tensor(x):
+        return ("inference", None)
+    try:
+        return ("version", int(x._version))
+    except Exception:
+        return ("unknown", None)
 
 
 def _quantize_activations_cached(
@@ -77,11 +108,12 @@ def _quantize_activations_cached(
 ):
     global _LAST_ACT_QUANT
     cache = _LAST_ACT_QUANT
-    version = _tensor_version(x)
+    version = _tensor_version_key(x)
     shape = (int(inputs.shape[0]), int(inputs.shape[1]))
     if (
         cache is not None
         and cache[0]() is x
+        and version[0] != "unknown"
         and cache[1] == version
         and cache[2] == x.data_ptr()
         and cache[3] == inputs.data_ptr()
@@ -96,15 +128,18 @@ def _quantize_activations_cached(
         ref = weakref.ref(x)
     except TypeError:
         ref = lambda: None
-    _LAST_ACT_QUANT = (
-        ref,
-        version,
-        x.data_ptr(),
-        inputs.data_ptr(),
-        shape,
-        group_size,
-        act,
-    )
+    if version[0] == "unknown":
+        _LAST_ACT_QUANT = None
+    else:
+        _LAST_ACT_QUANT = (
+            ref,
+            version,
+            x.data_ptr(),
+            inputs.data_ptr(),
+            shape,
+            group_size,
+            act,
+        )
     return act
 
 
