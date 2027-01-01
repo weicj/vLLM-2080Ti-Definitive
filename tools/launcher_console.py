@@ -54,6 +54,7 @@ UI_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
     data.FieldSpec("__ui_language__", "field_language", "appearance", "choice", ("en", "zh")),
     data.FieldSpec("__ui_theme__", "field_theme", "appearance", "choice", tuple(ui.THEME_ORDER)),
     data.FieldSpec("__ui_thought_lines__", "field_thought_lines", "appearance", "int"),
+    data.FieldSpec("__ui_monitor_interval__", "field_monitor_interval", "appearance", "choice", data.MONITOR_INTERVAL_OPTIONS),
     data.FieldSpec("__ui_auto_match__", "field_auto_match", "appearance", "toggle"),
     data.FieldSpec("__ui_auto_chat__", "field_auto_chat", "appearance", "toggle"),
 )
@@ -181,13 +182,18 @@ class ConsoleApp(RenderMixin):
             template_dir=self.template_dir,
             ui_state=self.ui_state,
         )
+        self._reconcile_instance_ports()
         self.active_instance_id = self.instances.active().id
         active_record = self.instances.active()
         self.log_dir = active_record.log_dir
         self.state_file = active_record.state_file
         self.config = self.instances.config_for(active_record)
         self.preset_store = data.PresetStore(ui_state_path=ui_state_path)
-        self.controller = MonitorController(self.log_dir, self.state_file, interval=0.5)
+        self.controller = MonitorController(
+            self.log_dir,
+            self.state_file,
+            interval=data.normalize_monitor_interval(self.ui_state.monitor_interval),
+        )
         self._controller_started = False
         stored_jit = overrides.get("JIT_CACHE_DIR", "").strip()
         self.jit_cache = data.JitCacheManager(
@@ -897,13 +903,88 @@ class ConsoleApp(RenderMixin):
                 return port
         return 8000
 
+    def _reconcile_instance_ports(self) -> None:
+        """Keep instance ports unique so instances never share an endpoint."""
+        records = self.instances.list()
+        if not records:
+            return
+        ports: dict[str, int | None] = {}
+        running: dict[str, bool] = {}
+        for record in records:
+            state = self.instances.state_for(record)
+            raw = str(state.get("PORT", "")).strip()
+            try:
+                port = int(raw)
+                if not (1 <= port <= 65535):
+                    port = None
+            except (TypeError, ValueError):
+                port = None
+            ports[record.id] = port
+            running[record.id] = self.instances.is_running(record)
+        used: set[int] = set()
+        assigned: dict[str, int] = {}
+
+        def take_free() -> int:
+            for candidate in range(8000, 9000):
+                if candidate not in used:
+                    return candidate
+            for candidate in range(9000, 65536):
+                if candidate not in used:
+                    return candidate
+            return 8000
+
+        # Running instances keep their active endpoint first.
+        for record in records:
+            if not running[record.id]:
+                continue
+            port = ports[record.id]
+            if port is None or port in used:
+                port = take_free()
+            assigned[record.id] = port
+            used.add(port)
+        for record in records:
+            if record.id in assigned:
+                continue
+            port = ports[record.id]
+            if port is None or port in used:
+                port = take_free()
+            assigned[record.id] = port
+            used.add(port)
+        for record in records:
+            new_port = assigned[record.id]
+            if ports[record.id] == new_port:
+                continue
+            if not record.state_file.parent.exists():
+                continue
+            config = self.instances.config_for(record)
+            config.values["PORT"] = str(new_port)
+            config.save_state()
+
+    def monitor_sampling_interval(self) -> float:
+        return data.normalize_monitor_interval(self.ui_state.monitor_interval)
+
+    def set_monitor_interval(self, value: Any, *, save: bool = True) -> float:
+        seconds = data.normalize_monitor_interval(value)
+        self.ui_state.monitor_interval = seconds
+        if save:
+            self.ui_state.save()
+        controller = getattr(self, "controller", None)
+        if controller is not None:
+            controller.interval = seconds
+            controller.request_refresh()
+        return seconds
+
     def _replace_controller(self) -> None:
         was_started = bool(self._controller_started)
         try:
             self.controller.stop()
         except Exception:  # noqa: BLE001
             pass
-        self.controller = MonitorController(self.log_dir, self.state_file, interval=0.5)
+        self.controller = MonitorController(
+            self.log_dir,
+            self.state_file,
+            interval=self.monitor_sampling_interval(),
+        )
         if was_started:
             try:
                 self.controller.start()
@@ -3615,6 +3696,8 @@ class ConsoleApp(RenderMixin):
             return self.theme_name, "normal"
         if key == "__ui_thought_lines__":
             return str(self.ui_state.thought_lines), "normal"
+        if key == "__ui_monitor_interval__":
+            return data.format_monitor_interval(self.ui_state.monitor_interval), "normal"
         if key == "__ui_auto_match__":
             return (self.tr("field_on") if self.ui_state.auto_match_profile else self.tr("field_off")), (
                 "on" if self.ui_state.auto_match_profile else "off"
@@ -3941,6 +4024,8 @@ class ConsoleApp(RenderMixin):
             current = self.lang
         elif key == "__ui_theme__":
             current = self.theme_name
+        elif key == "__ui_monitor_interval__":
+            current = f"{data.normalize_monitor_interval(self.ui_state.monitor_interval):g}"
         else:
             current = self.config.get(key, "")
         family = self.config.effective_family()
@@ -3969,6 +4054,8 @@ class ConsoleApp(RenderMixin):
                 label = "English" if option == "en" else "简体中文"
             elif key == "__ui_theme__":
                 label = option
+            elif key == "__ui_monitor_interval__":
+                label = data.format_monitor_interval(option)
             items.append((option, label, ""))
         items.append(("__custom__", self.tr("field_custom"), ""))
         try:
@@ -3991,6 +4078,16 @@ class ConsoleApp(RenderMixin):
                 self.ui_state.theme = self.theme_name
                 self.ui_state.save()
                 self.toast(f"{self.tr('theme_switched')}: {self.theme_name}", "ok")
+            elif key == "__ui_monitor_interval__":
+                seconds = self.set_monitor_interval(value)
+                self.toast(
+                    self.tr(
+                        "field_stepped",
+                        label=self.field_label(spec),
+                        value=data.format_monitor_interval(seconds),
+                    ),
+                    "info",
+                )
             else:
                 self.apply_config_value(key, str(value))
 
@@ -4010,6 +4107,8 @@ class ConsoleApp(RenderMixin):
                 initial = self.config.get(key, "")
             if spec.kind == "int" and key == "__ui_thought_lines__":
                 initial = str(self.ui_state.thought_lines)
+            if key == "__ui_monitor_interval__":
+                initial = f"{data.normalize_monitor_interval(self.ui_state.monitor_interval):g}"
         validator: Callable[[str], tuple[bool, Any]] | None = None
         optional_int_keys = {
             "KV_CACHE_MIB",
@@ -4035,7 +4134,23 @@ class ConsoleApp(RenderMixin):
             "MUSE_PP_LAYER_PARTITION": (2, 52, "field_invalid_muse_partition"),
             "NEMO_PP_LAYER_PARTITION": (4, 40, "field_invalid_nemo_partition"),
         }
-        if spec.kind == "int":
+        if key == "__ui_monitor_interval__":
+            def _val_monitor_interval(value: str) -> tuple[bool, Any]:
+                text = value.strip()
+                try:
+                    number = float(text)
+                except ValueError:
+                    return False, self.tr("field_invalid_float")
+                if not math.isfinite(number) or not (
+                    data.MONITOR_INTERVAL_MIN
+                    <= number
+                    <= data.MONITOR_INTERVAL_MAX
+                ):
+                    return False, self.tr("field_invalid_monitor_interval")
+                return True, f"{number:g}"
+
+            validator = _val_monitor_interval
+        elif spec.kind == "int":
             def _val_int(value: str) -> tuple[bool, Any]:
                 text = value.strip()
                 if text == "" and (spec.category == "advanced" or key in optional_int_keys):
@@ -4105,6 +4220,17 @@ class ConsoleApp(RenderMixin):
             validator = _val_text
 
         def confirm(value: str) -> None:
+            if key == "__ui_monitor_interval__":
+                seconds = self.set_monitor_interval(float(value))
+                self.toast(
+                    self.tr(
+                        "field_stepped",
+                        label=self.field_label(spec),
+                        value=data.format_monitor_interval(seconds),
+                    ),
+                    "info",
+                )
+                return
             if key == "__ui_thought_lines__":
                 try:
                     self.ui_state.thought_lines = max(1, min(12, int(float(value))))

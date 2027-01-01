@@ -510,7 +510,8 @@ It has seven panels with the same category-focus navigation as Settings:
   serving path — startup timeout (`START_TIMEOUT`), skip startup smoke test
   (`SKIP_STARTUP_SMOKE`) and CUDA device order (`CUDA_DEVICE_ORDER`).
 - **Appearance & UI**: console-only preferences — language, color theme, thought
-  preview lines, auto-apply matching profile and open chat after launch. These
+  preview lines, monitor sampling interval (default 0.5 s, custom
+  `0.1`–`10` seconds), auto-apply matching profile and open chat after launch. These
   are stored in the console UI state file (`launcher-console.json`), not in
   service profiles or `start-manager.state`, so they never affect model-serving
   parameters. Theme/language shortcuts (`L`, `T`, `F2`) still work from any
@@ -658,8 +659,12 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   Changes are saved in the console UI state and apply to new Chat requests.
 - **Each pane** shows its own phase (`Connecting`/`Prefilling`/`Streaming`/
   `Done`/`Cancelled`/`Error`), current decode tok/s, estimated prefill tok/s,
-  TTFT, token count and a `Send`/`Stop` button (`Clear` in wide panes; the top
-  strip also has `Clear`, `Expand all`, `Collapse all`).
+  TTFT, token count and a `Send`/`Stop` button at the right of the input row
+  (`Clear` sits at the pane's top-right; the top strip also has `Clear`,
+  `Expand all`, `Collapse all`).
+- **Empty windows** show clickable preset prompts (8 built-in suggestions; the
+  first 8 windows rotate the list so every open window starts with a different
+  suggestion).
 - Requests use the OpenAI-compatible `POST /v1/chat/completions` streaming API
   (`stream: true`, `stream_options.include_usage=true`, vLLM extension
   `return_token_ids=true`). Per-window decode speed counts the actual generated
@@ -733,6 +738,9 @@ instance rows; double-clicking an instance row also opens the management page.
 - New instances clone the active model/profile/settings; launching checks port
   and GPU conflicts against running/launching instances before starting. The
   existing JIT cache binding runs automatically after a successful launch.
+  Instance ports are kept unique: existing duplicates are reconciled to
+  `8000`, `8001`, `8002`, … on startup, and new instances take the next free
+  port in that range.
 - The Instances card also has **Save preset**, **Load preset** and **Import
   preset** buttons. Presets are user-owned full-configuration snapshots saved
   outside the repository under

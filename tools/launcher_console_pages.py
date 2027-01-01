@@ -4585,36 +4585,25 @@ class RenderMixin:
         ix, iy, iw, ih = cv.content_rect(sx, sy, sw, sh)
         if iw < 6 or ih < 3:
             return
-        # Toolbar row
+        # Toolbar row: Clear stays at the top-right; Send/Stop moves beside the input.
         toolbar_y = iy
-        specs: list[tuple[str, str, str, bool, bool]] = []
-        if slot.streaming:
-            specs.append((t("chat_stop"), f"chat_stop", "danger", False, True))
-        else:
-            specs.append((t("chat_send"), "chat_send", "primary", False, False))
-        if slot.messages and not slot.streaming and iw >= 52:
-            specs.append((t("chat_clear"), "chat_clear", "secondary", False, False))
-        bx = ix + iw
-        buttons_total = 0
-        for label, action_name, style_kind, _unused, _is_stop in reversed(specs):
-            bw = ui.display_width(f"[ {label} ]")
-            if bx - bw < ix + 4:
-                break
-            bx -= bw
-            self._button(
-                cv,
-                bx,
-                toolbar_y,
-                label,
-                (action_name, slot_idx),
-                primary=style_kind == "primary",
-                danger=style_kind == "danger",
-                bg_override=theme.panel,
-                max_width=bw,
-            )
-            bx -= 1
-            buttons_total += bw + 1
-        left_w = max(4, iw - buttons_total - 1)
+        toolbar_buttons_w = 0
+        if slot.messages and not slot.streaming:
+            clear_label = t("chat_clear")
+            bw = ui.display_width(f"[ {clear_label} ]")
+            if iw >= bw + 6:
+                bx = ix + iw - bw
+                self._button(
+                    cv,
+                    bx,
+                    toolbar_y,
+                    clear_label,
+                    ("chat_clear", slot_idx),
+                    bg_override=theme.panel,
+                    max_width=bw,
+                )
+                toolbar_buttons_w = bw + 1
+        left_w = max(4, iw - toolbar_buttons_w - 1)
         # status + speed segments
         phase_key = {
             "connecting": "chat_starting",
@@ -4647,7 +4636,10 @@ class RenderMixin:
         cv.put_segments(ix, toolbar_y, ui.clip_segments(segments, left_w), max_width=left_w, default_bg=theme.panel)
         # Input area sizing
         max_input_lines = 2 if ih >= 8 else 1
-        input_w = max(4, iw - 2)
+        send_label = t("chat_stop") if slot.streaming else t("chat_send")
+        send_bw = ui.display_width(f"[ {send_label} ]")
+        show_send = iw >= send_bw + 6
+        input_w = max(4, iw - 2 - (send_bw + 1 if show_send else 0))
         text_lines, _cr, _cc = ui.wrap_input(buffer.text, buffer.cursor, input_w, max_lines=max_input_lines)
         input_h = max(1, min(max_input_lines, len(text_lines), max(1, ih - 3)))
         input_y = iy + ih - input_h
@@ -4662,25 +4654,61 @@ class RenderMixin:
         if not slot.messages:
             # Empty state
             empty_title = t("chat_empty_title")
-            hint_lines = ui.wrap_text(t("chat_empty_hint"), max(6, min(iw - 4, 54)))[:3]
-            suggestions = [t("chat_suggestion_1"), t("chat_suggestion_2"), t("chat_suggestion_3")]
-            total = 1 + 1 + len(hint_lines) + 1 + len(suggestions)
-            y0 = vp_y + max(0, (vp_h - total) // 2)
-            cv.put_text(ix + max(0, (iw - ui.display_width(empty_title)) // 2), y0, empty_title, fg=theme.accent_text, bg=theme.panel, bold=True, max_width=iw)
-            for idx, line in enumerate(hint_lines):
-                yy = y0 + 2 + idx
-                if yy >= vp_y + vp_h:
-                    break
-                cv.put_text(ix + max(0, (iw - ui.display_width(line)) // 2), yy, line, fg=theme.muted, bg=theme.panel, italic=True, max_width=iw)
-            sug_y = y0 + 2 + len(hint_lines) + 1
-            for idx, suggestion in enumerate(suggestions):
-                yy = sug_y + idx
-                if yy >= vp_y + vp_h:
+            pool = [
+                t(f"chat_suggestion_{idx}")
+                for idx in range(1, data.CHAT_SUGGESTION_COUNT + 1)
+            ]
+            if slot_idx and pool:
+                offset = slot_idx % len(pool)
+                pool = pool[offset:] + pool[:offset]
+            compact = vp_h < 10
+            show_title = vp_h >= 3
+            hint_lines = (
+                []
+                if compact
+                else ui.wrap_text(t("chat_empty_hint"), max(6, min(iw - 4, 54)))[:2]
+            )
+            header_rows = 1 if show_title else 0
+            if hint_lines:
+                header_rows += 1 + len(hint_lines) + 1
+            suggestions = pool[: max(0, vp_h - header_rows)]
+            total = header_rows + len(suggestions)
+            cur_y = vp_y + max(0, (vp_h - total) // 2)
+            if show_title:
+                cv.put_text(
+                    ix + max(0, (iw - ui.display_width(empty_title)) // 2),
+                    cur_y,
+                    empty_title,
+                    fg=theme.accent_text,
+                    bg=theme.panel,
+                    bold=True,
+                    max_width=iw,
+                )
+                cur_y += 1
+            if hint_lines:
+                cur_y += 1
+                for line in hint_lines:
+                    if cur_y >= vp_y + vp_h:
+                        break
+                    cv.put_text(
+                        ix + max(0, (iw - ui.display_width(line)) // 2),
+                        cur_y,
+                        line,
+                        fg=theme.muted,
+                        bg=theme.panel,
+                        italic=True,
+                        max_width=iw,
+                    )
+                    cur_y += 1
+                cur_y += 1
+            for suggestion in suggestions:
+                if cur_y >= vp_y + vp_h:
                     break
                 marker = "▸ " if self.glyphs.unicode else "> "
                 text = ui.clip_text(marker + suggestion, iw - 1, ellipsis=self.glyphs.ellipsis)
-                cv.put_text(ix + 1, yy, text, fg=theme.info, bg=theme.panel, max_width=iw - 2)
-                cv.add_hit(ix + 1, yy, iw - 2, 1, ("chat_suggest", slot_idx, suggestion))
+                cv.put_text(ix + 1, cur_y, text, fg=theme.info, bg=theme.panel, max_width=iw - 2)
+                cv.add_hit(ix + 1, cur_y, iw - 2, 1, ("chat_suggest", slot_idx, suggestion))
+                cur_y += 1
         else:
             spinner_token = self.spinner if any(m.partial for m in slot.messages) else ""
             lines = self._conversation_lines(slot, content_w, spinner_token)
@@ -4775,7 +4803,21 @@ class RenderMixin:
             focused=focused and self.chat_editing,
             max_lines=input_h,
         )
-        cv.add_hit(ix, input_y, iw, input_h, ("chat_focus_input", slot_idx))
+        cv.add_hit(ix, input_y, input_w + 2, input_h, ("chat_focus_input", slot_idx))
+        if show_send:
+            send_x = ix + iw - send_bw
+            send_y = input_y + input_h - 1
+            self._button(
+                cv,
+                send_x,
+                send_y,
+                send_label,
+                ("chat_stop" if slot.streaming else "chat_send", slot_idx),
+                primary=not slot.streaming,
+                danger=slot.streaming,
+                bg_override=input_bg,
+                max_width=send_bw,
+            )
 
     # ------------------------------------------------------------------
     # Modals

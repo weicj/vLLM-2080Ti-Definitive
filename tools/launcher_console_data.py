@@ -315,6 +315,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_auto_match": "Auto-apply matching profile",
         "field_auto_chat": "Open chat after launch",
         "field_thought_lines": "Thought preview lines",
+        "field_monitor_interval": "Monitor sampling interval",
         "field_theme": "Color theme",
         "field_language": "Language",
         "field_custom": "Custom…",
@@ -327,6 +328,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_invalid_int": "Invalid integer value",
         "field_positive_int": "Enter a positive whole number.",
         "field_invalid_float": "Invalid decimal value",
+        "field_invalid_monitor_interval": "Enter a value between 0.1 and 10 seconds",
         "field_required": "Value cannot be empty",
         "field_profile_dir": "Profile directory",
         "field_template_dir": "Template directory",
@@ -420,6 +422,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_suggestion_1": "Explain this model's throughput in one sentence",
         "chat_suggestion_2": "Write a Python HTTP health check",
         "chat_suggestion_3": "Summarize the current launch setup",
+        "chat_suggestion_4": "Explain how KV cache capacity is calculated",
+        "chat_suggestion_5": "Draft a benchmark plan for concurrent chat",
+        "chat_suggestion_6": "Compare FP8 and NVFP4 KV cache tradeoffs",
+        "chat_suggestion_7": "Suggest a safe GPU utilization and context size",
+        "chat_suggestion_8": "Help troubleshoot a slow model startup",
         "chat_placeholder": "Message slot {index}… (Enter send · Ctrl+J newline · Esc leave input)",
         "chat_placeholder_unfocused": "Click or press Tab to focus slot {index} input",
         "chat_send": "Send",
@@ -793,6 +800,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_auto_match": "自动应用匹配的配置",
         "field_auto_chat": "启动后自动打开对话",
         "field_thought_lines": "思考链默认预览行数",
+        "field_monitor_interval": "监控采样间隔",
         "field_theme": "配色主题",
         "field_language": "语言",
         "field_custom": "自定义…",
@@ -805,6 +813,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "field_invalid_int": "请输入整数",
         "field_positive_int": "请输入正整数。",
         "field_invalid_float": "请输入小数",
+        "field_invalid_monitor_interval": "请输入 0.1–10 秒之间的值",
         "field_required": "不能为空",
         "field_profile_dir": "配置目录",
         "field_template_dir": "模板目录",
@@ -898,6 +907,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_suggestion_1": "用一句话解释当前模型的吞吐表现",
         "chat_suggestion_2": "写一个 Python HTTP 健康检查",
         "chat_suggestion_3": "总结当前启动配置",
+        "chat_suggestion_4": "解释 KV cache 容量是如何计算的",
+        "chat_suggestion_5": "设计一份并发对话性能测试计划",
+        "chat_suggestion_6": "对比 FP8 与 NVFP4 KV cache 的取舍",
+        "chat_suggestion_7": "给出保守的 GPU 利用率和上下文长度起点",
+        "chat_suggestion_8": "帮我排查模型启动慢的原因",
         "chat_placeholder": "给窗口 {index} 发消息…（Enter 发送 · Ctrl+J 换行 · Esc 退出输入）",
         "chat_placeholder_unfocused": "点击或按 Tab 聚焦窗口 {index} 输入框",
         "chat_send": "发送",
@@ -4748,6 +4762,30 @@ def field_label(lang: str, spec: FieldSpec) -> str:
 # ---------------------------------------------------------------------------
 
 
+MONITOR_INTERVAL_DEFAULT = 0.5
+MONITOR_INTERVAL_MIN = 0.1
+MONITOR_INTERVAL_MAX = 10.0
+MONITOR_INTERVAL_OPTIONS = ("0.25", "0.5", "1", "2", "5")
+
+
+def normalize_monitor_interval(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = MONITOR_INTERVAL_DEFAULT
+    if not math.isfinite(number) or number <= 0:
+        number = MONITOR_INTERVAL_DEFAULT
+    number = max(MONITOR_INTERVAL_MIN, min(MONITOR_INTERVAL_MAX, number))
+    return round(number, 2)
+
+
+def format_monitor_interval(value: Any) -> str:
+    seconds = normalize_monitor_interval(value)
+    hz = 1.0 / seconds
+    hz_text = f"{hz:.1f}".rstrip("0").rstrip(".") if hz >= 10 else f"{hz:.2f}".rstrip("0").rstrip(".")
+    return f"{seconds:g} s ({hz_text} Hz)"
+
+
 @dataclass
 class UiState:
     lang: str = "en"
@@ -4761,6 +4799,7 @@ class UiState:
     temperature: float = 0.7
     max_tokens: int = 0
     chat_thinking: str = ""
+    monitor_interval: float = MONITOR_INTERVAL_DEFAULT
     recent_target_dirs: list[str] = field(default_factory=list)
     recent_draft_dirs: list[str] = field(default_factory=list)
     path_overrides: dict[str, str] = field(default_factory=dict)
@@ -4798,6 +4837,9 @@ class UiState:
         except (TypeError, ValueError):
             state.max_tokens = 0
         state.chat_thinking = str(data.get("chat_thinking", "") or "").strip().lower()
+        state.monitor_interval = normalize_monitor_interval(
+            data.get("monitor_interval", MONITOR_INTERVAL_DEFAULT)
+        )
         if isinstance(data.get("recent_target_dirs"), list):
             state.recent_target_dirs = [str(item) for item in data["recent_target_dirs"]][:12]
         if isinstance(data.get("recent_draft_dirs"), list):
@@ -4828,6 +4870,7 @@ class UiState:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "chat_thinking": self.chat_thinking,
+            "monitor_interval": self.monitor_interval,
             "recent_target_dirs": self.recent_target_dirs[:12],
             "recent_draft_dirs": self.recent_draft_dirs[:12],
             "paths": {key: value for key, value in sorted(self.path_overrides.items()) if value},
@@ -8285,6 +8328,7 @@ def render_message(
 
 CHAT_WINDOWS_PER_PAGE = 8
 CHAT_MAX_WINDOWS = 32
+CHAT_SUGGESTION_COUNT = 8
 
 
 @dataclass

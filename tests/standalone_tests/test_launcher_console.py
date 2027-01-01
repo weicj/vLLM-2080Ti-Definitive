@@ -5869,6 +5869,150 @@ class ConsoleAppTests(unittest.TestCase):
         finally:
             server.stop()
 
+    def test_chat_preset_prompts_and_send_button_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home", lang="en")
+            route = SimpleNamespace(
+                name="demo",
+                display_name="demo-model",
+                status="live",
+                port=8000,
+                api_root="http://127.0.0.1:8000",
+                prefill=0.0,
+                decode=0.0,
+                running=0.0,
+                waiting=0.0,
+                kv=0.0,
+                prefix=0.0,
+                req_rate=0.0,
+                ttft_ms=None,
+            )
+            app.chat_route = lambda: route
+            app.switch_page("chat")
+            app.ensure_chat_slots()
+            app.chat_editing = False
+            cv = app.build_canvas(118, 34)
+            suggestions = [
+                hit.action[2]
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_suggest"
+            ]
+            self.assertEqual(len(suggestions), 8)
+            self.assertEqual(len(set(suggestions)), 8)
+            self.assertIn(
+                data.translate("en", "chat_suggestion_8"), suggestions
+            )
+            send_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_send", 0)
+            )
+            input_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_focus_input", 0)
+            )
+            self.assertGreaterEqual(send_hit.y, input_hit.y)
+            self.assertGreaterEqual(send_hit.x, input_hit.x + input_hit.w)
+            suggestion_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_suggest"
+            )
+            app.handle_mouse(
+                ui.MouseEvent(
+                    "press", suggestion_hit.x + 1, suggestion_hit.y, 0
+                )
+            )
+            self.assertEqual(
+                app.chat_buffers[0].text, suggestion_hit.action[2]
+            )
+            self.assertTrue(app.chat_editing)
+            # With messages, Clear is at the pane top-right and Send stays at
+            # the right of the input field.
+            slot = app.chat_slots[0]
+            slot.messages.append(
+                data.ChatMessage(role="user", text="hi", created_at=time.time())
+            )
+            slot.messages.append(
+                data.ChatMessage(
+                    role="assistant",
+                    text="hello",
+                    created_at=time.time(),
+                    finish_reason="stop",
+                )
+            )
+            slot.status = "done"
+            slot.render_cache.clear()
+            cv = app.build_canvas(118, 34)
+            clear_hits = [
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_clear", 0)
+            ]
+            self.assertGreaterEqual(len(clear_hits), 2)
+            pane_clear = max(clear_hits, key=lambda hit: hit.y)
+            send_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_send", 0)
+            )
+            self.assertLess(pane_clear.y, send_hit.y)
+            self.assertGreater(send_hit.x, pane_clear.x)
+            slot.streaming = True
+            slot.status = "streaming"
+            cv = app.build_canvas(118, 34)
+            stop_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_stop", 0)
+            )
+            self.assertEqual((stop_hit.x, stop_hit.y), (send_hit.x, send_hit.y))
+            # With 8 empty windows, each window starts with a different preset.
+            slot.streaming = False
+            slot.status = "idle"
+            app.clear_chat(0)
+            app.config.values["MAX_NUM_SEQS"] = "8"
+            app.ensure_chat_slots()
+            app.chat_focus = 0
+            app.chat_editing = False
+            cv = app.build_canvas(118, 34)
+            first_by_slot: dict[int, tuple[int, str]] = {}
+            for hit in cv.hits:
+                if (
+                    isinstance(hit.action, tuple)
+                    and hit.action
+                    and hit.action[0] == "chat_suggest"
+                ):
+                    slot_index = int(hit.action[1])
+                    if (
+                        slot_index not in first_by_slot
+                        or hit.y < first_by_slot[slot_index][0]
+                    ):
+                        first_by_slot[slot_index] = (hit.y, hit.action[2])
+            self.assertEqual(set(first_by_slot), set(range(8)))
+            self.assertEqual(
+                len({value[1] for value in first_by_slot.values()}), 8
+            )
+            sends = [
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_send"
+            ]
+            self.assertEqual(len(sends), 8)
+            app.close()
+
     def test_chat_slot_counts_multi_token_delta_chunks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="chat")
@@ -8292,6 +8436,7 @@ class ConsoleAppTests(unittest.TestCase):
                     "__ui_language__",
                     "__ui_theme__",
                     "__ui_thought_lines__",
+                    "__ui_monitor_interval__",
                     "__ui_auto_match__",
                     "__ui_auto_chat__",
                 ],
@@ -8302,6 +8447,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("Language", appearance_lines)
             self.assertIn("Color theme", appearance_lines)
             self.assertIn("Thought preview lines", appearance_lines)
+            self.assertIn("Monitor sampling interval", appearance_lines)
             # Launcher/container environment options live in System, not in
             # model-serving Settings.
             app.select_system_category(app.system_categories().index("environment"))
@@ -9487,6 +9633,99 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(config.profile_file, str(target))
             self.assertEqual(config.base.get("MAX_MODEL_LEN"), "400000")
             self.assertNotIn("MAX_MODEL_LEN", config.explicit)
+
+    def test_monitor_sampling_interval_setting_and_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="system")
+            app.select_system_category(app.system_categories().index("appearance"))
+            fields = app.system_fields()
+            keys = [spec.key for spec in fields]
+            index = keys.index("__ui_monitor_interval__")
+            spec = fields[index]
+            self.assertEqual(app.field_display_value(spec)[0], "0.5 s (2 Hz)")
+            app.activate_system_setting(index)
+            self.assertEqual(app.modal["kind"], "choice")
+            labels = [item[1] for item in app.modal["items"]]
+            self.assertIn("1 s (1 Hz)", labels)
+            one_index = next(
+                i
+                for i, item in enumerate(app.modal["items"])
+                if item[0] == "1"
+            )
+            app.handle_action(("modal_choice", one_index))
+            self.assertEqual(app.monitor_sampling_interval(), 1.0)
+            self.assertEqual(app.ui_state.monitor_interval, 1.0)
+            self.assertEqual(app.controller.interval, 1.0)
+            saved = json.loads((tmp_path / "ui.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["monitor_interval"], 1.0)
+            app.activate_system_setting(index)
+            custom_index = next(
+                i
+                for i, item in enumerate(app.modal["items"])
+                if item[0] == "__custom__"
+            )
+            app.handle_action(("modal_choice", custom_index))
+            self.assertEqual(app.modal["kind"], "input")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text("0.25")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertAlmostEqual(app.monitor_sampling_interval(), 0.25)
+            self.assertAlmostEqual(app.controller.interval, 0.25)
+            app.activate_system_setting(index)
+            custom_index = next(
+                i
+                for i, item in enumerate(app.modal["items"])
+                if item[0] == "__custom__"
+            )
+            app.handle_action(("modal_choice", custom_index))
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text("20")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.modal["kind"], "input")
+            self.assertEqual(
+                app.modal.get("error"),
+                data.translate("en", "field_invalid_monitor_interval"),
+            )
+            app.handle_key(ui.KeyEvent("esc"))
+            app.close()
+            reloaded = self.make_app(tmp_path, page="system")
+            self.assertAlmostEqual(reloaded.monitor_sampling_interval(), 0.25)
+            self.assertAlmostEqual(reloaded.controller.interval, 0.25)
+            reloaded.close()
+
+    def test_instance_ports_reconcile_to_unique_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = self.make_app(tmp_path, page="instances")
+            app.config.values["PORT"] = "8000"
+            app.config.save_state()
+            snapshot = app.config.snapshot()
+            app.instances.create_from_snapshot(
+                "one", snapshot, port="8000", gpu_devices="0"
+            )
+            app.instances.create_from_snapshot(
+                "two", snapshot, port="8000", gpu_devices="1"
+            )
+            app.close()
+            reopened = self.make_app(tmp_path, page="instances")
+            ports = [
+                reopened.instances.state_for(record).get("PORT")
+                for record in reopened.instances.list()
+            ]
+            self.assertEqual(ports, ["8000", "8001", "8002"])
+            reopened.switch_instance("two")
+            self.assertEqual(reopened.config.get("PORT"), "8002")
+            new_record = reopened.instances.create_from_snapshot(
+                "three",
+                reopened.config.snapshot(),
+                port=str(reopened.next_instance_port()),
+                gpu_devices="2",
+            )
+            self.assertEqual(
+                reopened.instances.state_for(new_record).get("PORT"), "8003"
+            )
+            reopened.close()
 
 
 if __name__ == "__main__":
