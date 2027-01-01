@@ -8291,7 +8291,8 @@ apply_runtime_policy_safe() {
   # them, so the safety oracle cannot inherit a tuned kernel path.
   local sm75_env
   for sm75_env in VLLM_QWEN4_SM75_TUNING VLLM_SM75_QSA_ATTN_CUDA \
-      VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_QWEN4_SM75_FUSED_FRAGMENTS \
+      VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_SM75_QSA_INDEXER_DECODE_WMMA \
+      VLLM_QWEN4_SM75_FUSED_FRAGMENTS \
       VLLM_QWEN4_SM75_STRIDED_GDN_VERIFY; do
     if [[ -n "${!sm75_env:-}" && "${!sm75_env}" != 0 ]]; then
       conflicts+=("${sm75_env}=${!sm75_env}->0")

@@ -539,10 +539,12 @@ EOF
   [[ "${COMPILATION_CONFIG_JSON:-}" != *use_breakable* && "${COMPILATION_CONFIG_JSON:-}" != *'u0061'* ]] || { echo "compilation config kept breakable cudagraph in memory" >&2; exit 1; }
   [[ "${HF_OVERRIDES_JSON:-}" != *use_breakable* ]] || { echo "hf overrides kept breakable cudagraph in memory" >&2; exit 1; }
   export VLLM_SM75_QSA_INDEXER_CUBLAS=1 VLLM_QWEN4_SM75_GDN_WARPS=8
+  export VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1
   export VLLM_MUSE_NVFP4_FLASHINFER=1 VLLM_DFLASH_PREP_SEQ_LENS=1
   docker_runtime_options
   opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
-  for leaked in VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_QWEN4_SM75_GDN_WARPS \
+  for leaked in VLLM_SM75_QSA_INDEXER_CUBLAS VLLM_SM75_QSA_INDEXER_DECODE_WMMA \
+      VLLM_QWEN4_SM75_GDN_WARPS \
       VLLM_MUSE_NVFP4_FLASHINFER VLLM_DFLASH_PREP_SEQ_LENS \
       VLLM_ACTIVATION_STEERING_ENABLED VLLM_SWA_NEXT_TURN_RETENTION \
       VLLM_QWEN_AUDIT_MODE VLLM_SPARSE_INDEXER_MAX_LOGITS_MB \
