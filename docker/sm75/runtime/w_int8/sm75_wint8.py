@@ -147,9 +147,9 @@ def _cache_environment(x: torch.Tensor) -> tuple[Any, int, bool]:
     return (x.device, stream, capturing)
 
 
-def _workspace_generation() -> int:
+def _workspace_generation(act) -> int:
     getter = getattr(_wint8_ops, "workspace_generation", None)
-    return int(getter()) if callable(getter) else 0
+    return int(getter(act)) if callable(getter) else 0
 
 
 def _invalidate_activation_quant_cache() -> None:
@@ -169,7 +169,9 @@ def _quantize_activations_cached(
     version = _tensor_version_key(x)
     shape = (int(inputs.shape[0]), int(inputs.shape[1]))
     device, stream, capturing = _cache_environment(x)
-    ws_gen = _workspace_generation()
+    ws_gen = (
+        _workspace_generation(cache["act"]) if cache is not None else 0
+    )
     if (
         cache is not None
         and cache["x"]() is x
@@ -217,7 +219,7 @@ def _quantize_activations_cached(
             "device": device,
             "stream": stream,
             "capturing": capturing,
-            "ws_gen": _workspace_generation(),
+            "ws_gen": _workspace_generation(act),
             "layer": weakref.ref(layer) if layer is not None else None,
             "shape": shape,
             "group_size": group_size,

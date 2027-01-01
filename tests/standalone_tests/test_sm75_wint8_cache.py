@@ -18,9 +18,14 @@ from __future__ import annotations
 import ast
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 WINT8_SOURCE = ROOT / "docker/sm75/runtime/w_int8/sm75_wint8.py"
+OPS_SOURCE = (
+    ROOT
+    / "docker/sm75/runtime/w_int8/vllm_sm75_wint8/ops.py"
+)
 CACHE_HELPERS = {
     "_is_inference_tensor",
     "_tensor_version",
@@ -114,14 +119,28 @@ class FakeOps:
     def __init__(self):
         self.calls = 0
         self.gen = 0
+        self.workspaces = {}
 
     def quantize_activations(self, inputs, group_size, *, round_scale_fp16=False):
         self.calls += 1
         self.gen += 1
-        return ("act", self.calls, inputs.data_ptr(), int(group_size))
+        workspace = self.workspaces.setdefault("default", {"gen": 0})
+        workspace["gen"] += 1
+        return (
+            "act",
+            self.calls,
+            inputs.data_ptr(),
+            int(group_size),
+            workspace,
+        )
 
-    def workspace_generation(self):
-        return self.gen
+    def workspace_generation(self, act):
+        workspace = act[4] if isinstance(act, tuple) and len(act) > 4 else None
+        return workspace["gen"] if workspace is not None else 0
+
+    def write_unrelated_workspace(self):
+        workspace = self.workspaces.setdefault("other", {"gen": 0})
+        workspace["gen"] += 1
 
 
 def _load_cache_helpers():
@@ -283,14 +302,75 @@ def test_workspace_write_and_stream_change_invalidate_cache():
     x = FakeTensor(inference=True)
     first = ns["_quantize_activations_cached"](x, x, 32)
     assert ns["_quantize_activations_cached"](x, x, 32) is first
-    ns["_wint8_ops"].gen += 1
+    # A write to the cached activation's own workspace invalidates it.
+    workspace = next(iter(ns["_wint8_ops"].workspaces.values()))
+    workspace["gen"] += 1
     second = ns["_quantize_activations_cached"](x, x, 32)
     assert second is not first
+    assert ns["_wint8_ops"].calls == 2
+    assert ns["_quantize_activations_cached"](x, x, 32) is second
+    # Quantizing into an unrelated workspace must not invalidate the paired
+    # projection's cached activation.
+    ns["_wint8_ops"].write_unrelated_workspace()
+    assert ns["_quantize_activations_cached"](x, x, 32) is second
     assert ns["_wint8_ops"].calls == 2
     ns["_torch"].cuda.stream_id = 456
     third = ns["_quantize_activations_cached"](x, x, 32)
     assert third is not second
     assert ns["_wint8_ops"].calls == 3
+
+
+def _load_ops_workspace_helpers():
+    tree = ast.parse(OPS_SOURCE.read_text(encoding="utf-8"), str(OPS_SOURCE))
+    selected = [
+        ast.ImportFrom(
+            module="__future__",
+            names=[ast.alias(name="annotations")],
+            level=0,
+        )
+    ]
+    globals_wanted = {"_WORKSPACE_EPOCH", "_WORKSPACES"}
+    funcs_wanted = {"workspace_generation", "clear_workspace"}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in funcs_wanted:
+            selected.append(node)
+        elif isinstance(node, ast.Assign):
+            if any(
+                isinstance(target, ast.Name) and target.id in globals_wanted
+                for target in node.targets
+            ):
+                selected.append(node)
+        elif isinstance(node, ast.AnnAssign):
+            if (
+                isinstance(node.target, ast.Name)
+                and node.target.id in globals_wanted
+            ):
+                selected.append(node)
+    module = ast.fix_missing_locations(ast.Module(body=selected, type_ignores=[]))
+    namespace = {}
+    exec(compile(module, str(OPS_SOURCE), "exec"), namespace)
+    namespace["_WORKSPACES"] = {}
+    return namespace
+
+
+def test_workspace_generation_is_per_workspace_and_epoch_scoped():
+    ns = _load_ops_workspace_helpers()
+    a_ws = SimpleNamespace(gen=1)
+    b_ws = SimpleNamespace(gen=2)
+    act_a = SimpleNamespace(_workspace=a_ws)
+    act_b = SimpleNamespace(_workspace=b_ws)
+    explicit = SimpleNamespace(_workspace=None)
+    assert ns["workspace_generation"](explicit) == 0
+    token_a = ns["workspace_generation"](act_a)
+    token_b = ns["workspace_generation"](act_b)
+    assert token_a != token_b
+    a_ws.gen += 1
+    assert ns["workspace_generation"](act_a) != token_a
+    assert ns["workspace_generation"](act_b) == token_b
+    ns["clear_workspace"]()
+    cleared_a = ns["workspace_generation"](act_a)
+    assert cleared_a != token_a + 1
+    assert ns["workspace_generation"](act_b) != token_b
 
 
 def test_unknown_version_never_reuses():
