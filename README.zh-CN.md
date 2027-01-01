@@ -10,7 +10,7 @@
 
 稳定版本：[v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10)
 
-开发版：[v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+开发版：[v0.3.11-dev6](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 [版本记录](CHANGELOG.md)
 
@@ -295,7 +295,7 @@ git clone --branch main https://github.com/weicj/vLLM-2080Ti-Definitive.git
 cd vLLM-2080Ti-Definitive
 ```
 
-使用 `--branch dev` 跟踪开发版（`0.3.10-devN`）；需要固定版本时检出 release tag。
+使用 `--branch dev` 跟踪开发版（`0.3.11-devN`）；需要固定版本时检出 release tag。
 
 ### 构建
 
