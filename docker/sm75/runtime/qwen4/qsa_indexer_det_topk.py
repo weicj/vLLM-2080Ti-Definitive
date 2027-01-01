@@ -500,7 +500,7 @@ def _decode_kernel_launch(
         and dtype == torch.float16
         and (num_heads, head_dim) == (4, 128)
         and query_len in (4, 8)
-        and current_platform.get_device_capability() == (7, 5)
+        and _is_sm75_platform()
     ):
         return 32, 4
     return _DECODE_BLOCK_N, 1 if dtype == torch.float8_e4m3fn else 2
@@ -536,10 +536,9 @@ def warmup_qsa_mqa_paged_decode(
 
     if (
         tune_sm75
-        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA") == "1"
+        and _sm75_wmma_decode_enabled()
         and k_cache.dtype == torch.float16
         and (num_heads, head_dim) == (4, 128)
-        and current_platform.get_device_capability() == (7, 5)
     ):
         from .qsa_sm75_indexer import prepare_qsa_indexer_decode
 
@@ -622,7 +621,7 @@ def _prefill_logits(
 
     BLOCK_N = 64
     K_TILES = 16
-    if current_platform.get_device_capability() == (7, 5):
+    if _is_sm75_platform():
         # Bound shared memory for FP16 indexer Q/K on Turing.
         TILE_R, STAGES, num_warps = 16, 1, 4
         BLOCK_N = 32

@@ -119,10 +119,19 @@ def test_platform_and_env_gates_are_cached():
         assert ns["_sm75_qsa_cublas_enabled"]() is True
         assert state["cap_calls"] == 1
 
-        # Clearing one gate's cache still reuses the cached platform query.
-        ns["_sm75_wmma_decode_enabled"].cache_clear()
+        # Changing the env vars must not affect cached gate results.
         os.environ["VLLM_SM75_QSA_INDEXER_DECODE_WMMA"] = "0"
+        os.environ["VLLM_SM75_QSA_INDEXER_CUBLAS"] = "0"
+        assert ns["_sm75_wmma_decode_enabled"]() is True
+        assert ns["_sm75_qsa_cublas_enabled"]() is True
+        assert state["cap_calls"] == 1
+
+        # Clearing one gate's cache reads the new env value while reusing the
+        # cached platform query.
+        ns["_sm75_wmma_decode_enabled"].cache_clear()
         assert ns["_sm75_wmma_decode_enabled"]() is False
+        ns["_sm75_qsa_cublas_enabled"].cache_clear()
+        assert ns["_sm75_qsa_cublas_enabled"]() is False
         assert state["cap_calls"] == 1
     finally:
         if old_wmma is None:
@@ -173,13 +182,14 @@ def test_successful_canonicalizer_is_cached():
 class _FakeCuda:
     def __init__(self):
         self.capture_calls = 0
+        self.capturing = False
 
     def current_device(self):
         return 0
 
     def is_current_stream_capturing(self):
         self.capture_calls += 1
-        return False
+        return self.capturing
 
 
 class _FakeTorch:
@@ -254,7 +264,8 @@ def _load_launch_helper():
     wanted_globals = {
         "_INT32_MAX",
         "_MAX_COLUMNS",
-        "_LOGGED_DECODE_ROUTE",
+        "_LOGGED_DECODE_CAPTURE",
+        "_LOGGED_DECODE_EAGER",
     }
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name == "launch_qsa_indexer_decode":
@@ -287,7 +298,7 @@ def _load_launch_helper():
     return namespace, torch_fake, logger
 
 
-def test_wmma_decode_route_logs_once_without_per_launch_capture_query():
+def test_wmma_decode_route_logs_once_per_mode_then_stops_querying():
     ns, torch_fake, logger = _load_launch_helper()
     device = _FakeDevice()
     q = _FakeTensor((1, 4, 128), "float16", device=device, ptr=0)
@@ -295,13 +306,29 @@ def test_wmma_decode_route_logs_once_without_per_launch_capture_query():
     page_table = _FakeTensor((1, 64), "int32", device=device, ptr=0)
     visible = _FakeTensor((1,), "int32", device=device, ptr=0)
     logits = _FakeTensor((1, 4096), "float32", device=device, ptr=0)
+    assert ns["launch_qsa_indexer_decode"](
+        q, k_cache, page_table, visible, logits, 1
+    )
+    assert len(logger.infos) == 1
+    assert "eager" in logger.infos[0]
+    torch_fake.cuda.capturing = True
+    assert ns["launch_qsa_indexer_decode"](
+        q, k_cache, page_table, visible, logits, 1
+    )
+    assert len(logger.infos) == 2
+    assert "capture" in logger.infos[1]
+    capture_calls = torch_fake.cuda.capture_calls
     for _ in range(3):
         assert ns["launch_qsa_indexer_decode"](
             q, k_cache, page_table, visible, logits, 1
         )
-    assert torch_fake.cuda.capture_calls == 1
-    assert len(logger.infos) == 1
-    assert "eager" in logger.infos[0]
+    assert torch_fake.cuda.capture_calls == capture_calls
+    assert len(logger.infos) == 2
+
+
+def test_all_capability_queries_use_cached_helper():
+    source = DET_TOPK_SOURCE.read_text(encoding="utf-8")
+    assert source.count("current_platform.get_device_capability()") == 1
 
 
 if __name__ == "__main__":
