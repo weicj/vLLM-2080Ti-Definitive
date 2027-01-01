@@ -52,11 +52,11 @@ profiles/muse15-30b/
 
 ### 2x22G
 
-在 2x2080Ti 22 GiB 上测试（3 × 1M 档报告）。
+在 2x2080Ti 22 GiB 上测试。
 
 | Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 待测试 | 待测试 | 待测试 | 待测试 |
+| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | 3,752.81 / 217.74 | 3,388.44 / 221.30 | 451.97 |
 
 ## nvfp4_w4a16
 
@@ -132,7 +132,7 @@ prefill/decode 提升约 4%/1%，TP4 的 prefill 提升约 6%，但 TP4 decode �
 
 - T10 16G Profile 于 2026-12-31 使用 `vllm-2080ti:0.3.9-vllm0.34.0`、Launcher fast 模式、关闭 Prefix Cache 并带 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1` 测试。每次 helper 调用前先发一次不计时的 4K/16 `--pre-warmup` 请求；4K/128 取三次中位数，32K/512 测一次，最后一列为 N 路 128/8096 合计 decode。启动 KV token 来自引擎分配。INT8 的 Humming 与 `-wint8` 行在同场、同一组 GPU 上复测。
 - FP8 TP2 × PP2 2 × 560K 档使用 `GPU_UTIL=0.91`；INT4 4 × 220K 档使用 `GPU_UTIL=0.875` 与 `MAX_BATCHED_TOKENS=1024`。
-- 2 × 2080Ti 22G 3 × 1M 行待测试，数据暂不展现。
+- 2 × 2080Ti 22G 3 × 1M 行使用相同镜像、参数与方法测试，采用 `GPU_UTIL=0.88`：`0.92` 在首个 4K 请求时 OOM，`0.90` 可运行文本，但处理 1,792 × 1,792 图像时 OOM。另已验证三路各约 990K token 的不同请求可同时驻留并共同 decode，无 OOM、无抢占；单路全新请求首 token 约需 23 分钟。
 - 所有档均支持图文输入并使用自动 KV 分配；默认 INT8 档使用 Humming，`-wint8` 变体显式使用自研 SM75 W8A8 per-warp kernel；INT4 使用 Humming W4A8 与分页暂存 FlashInfer FA2 prefill。`quality/` 为质量优先路线，常规路线仍用于最大上下文与吞吐。
 
 ## 启动

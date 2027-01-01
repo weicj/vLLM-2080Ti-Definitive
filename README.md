@@ -48,7 +48,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 178 | 2,297 / 183 | 343 |
 | 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,584 / 201 | 2,293 / 205 | 377 |
 | 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
-| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | Pending test | Pending test | Pending test |
+| 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | 3,753 / 218 | 3,388 / 221 | 452 |
 
 #### NVFP4 (W4A16)
 
