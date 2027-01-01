@@ -650,6 +650,12 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
 - **Top strip** shows overall service prefill/decode throughput from `/metrics`
   (with live/frozen status and KV/prefix/request telemetry), active slot count
   and, when concurrency exceeds 8, the current window range with page buttons.
+- **Sampling controls** in the top card show temperature (`0`–`2` in `0.1`
+  steps, default `0.7`) and the model-aware thinking mode. Toggle-capable
+  models switch `chat_template_kwargs.enable_thinking` between `off` and `on`
+  (default `on`); Muse/Glimmer models cannot disable thinking and use
+  `reasoning_effort` levels `low`/`medium`/`high`/`xhigh` (default `low`).
+  Changes are saved in the console UI state and apply to new Chat requests.
 - **Each pane** shows its own phase (`Connecting`/`Prefilling`/`Streaming`/
   `Done`/`Cancelled`/`Error`), current decode tok/s, estimated prefill tok/s,
   TTFT, token count and a `Send`/`Stop` button (`Clear` in wide panes; the top
@@ -675,7 +681,10 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
 - **Code and HTML**: fenced code blocks (```lang) and raw multi-line HTML
   (`<html>`, `<div>`, `<script>`, …) collapse into a compact window showing the
   label, line count and size plus two preview lines (the latest two while the
-  block is still streaming); click to expand. Ordinary
+  block is still streaming); click to expand. When expanded, the block header
+  shows a right-aligned `Copy` button (or focus the block and press `Y`) that
+  copies the full code/HTML content to the clipboard via terminal OSC 52, with
+  local clipboard-tool fallback when available. Ordinary
   Markdown (headings, lists, quotes, bold, inline code, links) renders with
   styled inline segments.
 - Speed numbers come from `/metrics` for the service and from streamed tokens

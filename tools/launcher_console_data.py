@@ -459,6 +459,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_open": "Open chat",
         "chat_expand": "Expand",
         "chat_collapse": "Collapse",
+        "chat_copy": "Copy",
+        "chat_copied": "Copied {label}",
+        "chat_copy_failed": "Copy failed",
         "help_title": "Launcher console help",
         "help_keys": "Keyboard & mouse",
         "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-9/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Esc always goes up one menu level (input → content → category → sidebar), so ←/→ stay available for text editing inside inputs. Monitor and Chat have a top-right fullscreen toggle (also Ctrl+F; Esc exits fullscreen). Double-click a model to use it, a folder to open it, or a profile to apply it.",
@@ -467,8 +470,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_quit": "Ctrl+C or Q: quit (asks for confirmation) · Esc: go up one menu level (leave input / close dialog) · Q works whenever not typing",
         "help_key_launch": "Home: Q quit, C chat, M monitor, V live metrics (use buttons/Enter for start, stop, restart) · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
         "help_key_lists": "Lists: arrows/PgUp/PgDn move, Enter opens/applies, / focuses filter, M toggles matching profiles, [ ] scrolls profile preview · Chat: X stops generation, C clears",
-        "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot/page · page buttons switch 8-window pages · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
-        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · A / Z expand / collapse all · C clears the focused slot",
+        "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot/page · page buttons switch 8-window pages · Temp/Thinking buttons adjust sampling · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
+        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · Y or the right-side Copy button on expanded Code/HTML headers copies the block · A / Z expand / collapse all · C clears the focused slot",
         "help_sources": "Data & behaviour",
         "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Launcher keeps live metrics (LIVE_METRICS=1) on by default.",
         "help_source_browser": "The model browser is read-only; it only inspects config.json and .gguf files. Launcher remains the single source of truth for startup validation.",
@@ -934,6 +937,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_open": "打开对话",
         "chat_expand": "展开",
         "chat_collapse": "收起",
+        "chat_copy": "复制",
+        "chat_copied": "已复制 {label}",
+        "chat_copy_failed": "复制失败",
         "help_title": "启动器控制台帮助",
         "help_keys": "键盘与鼠标",
         "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-9/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。Esc 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏），输入框内的 ←/→ 始终留给文本编辑。监控页与对话页右上角都有全屏切换（也可按 Ctrl+F，Esc 退出全屏）。双击模型直接使用、双击目录进入、双击配置应用。",
@@ -942,8 +948,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_quit": "Ctrl+C 或 Q：退出（会弹出确认） · Esc：返回上一级菜单（退出输入框 / 关闭弹窗） · 非输入状态按 Q 即可退出",
         "help_key_launch": "首页：Q 退出、C 对话、M 监控、V 实时指标（启动、停止、重启用按钮或 Enter） · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
         "help_key_lists": "列表：方向键/PgUp/PgDn 移动、Enter 打开/应用、/ 聚焦筛选、M 仅看匹配配置、[ ] 滚动配置预览 · 对话：X 停止生成、C 清空",
-        "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口/翻页 · 页码按钮切换每页 8 个窗口 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
-        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · A / Z 全部展开/收起 · C 清空当前窗口",
+        "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口/翻页 · 页码按钮切换每页 8 个窗口 · 温度/思考按钮调整采样参数 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
+        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · 已展开的代码/HTML 标题右侧可点“复制”，或按 Y 复制焦点块 · A / Z 全部展开/收起 · C 清空当前窗口",
         "help_sources": "数据与行为",
         "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；Launcher 默认开启实时指标（LIVE_METRICS=1）。",
         "help_source_browser": "模型浏览器只读，仅检查 config.json 与 .gguf 文件；最终启动校验仍由 Launcher 负责。",
@@ -4754,6 +4760,7 @@ class UiState:
     live_metrics: bool = True
     temperature: float = 0.7
     max_tokens: int = 0
+    chat_thinking: str = ""
     recent_target_dirs: list[str] = field(default_factory=list)
     recent_draft_dirs: list[str] = field(default_factory=list)
     path_overrides: dict[str, str] = field(default_factory=dict)
@@ -4790,6 +4797,7 @@ class UiState:
             state.max_tokens = max(0, int(data.get("max_tokens", 0)))
         except (TypeError, ValueError):
             state.max_tokens = 0
+        state.chat_thinking = str(data.get("chat_thinking", "") or "").strip().lower()
         if isinstance(data.get("recent_target_dirs"), list):
             state.recent_target_dirs = [str(item) for item in data["recent_target_dirs"]][:12]
         if isinstance(data.get("recent_draft_dirs"), list):
@@ -4819,6 +4827,7 @@ class UiState:
             "live_metrics": self.live_metrics,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
+            "chat_thinking": self.chat_thinking,
             "recent_target_dirs": self.recent_target_dirs[:12],
             "recent_draft_dirs": self.recent_draft_dirs[:12],
             "paths": {key: value for key, value in sorted(self.path_overrides.items()) if value},
@@ -8069,6 +8078,7 @@ class RenderLine:
     bg: str
     action: str | None = None
     meta: str = ""
+    copy_text: str | None = None
 
 
 def _format_bytes(size: int) -> str:
@@ -8228,7 +8238,14 @@ def render_message(
                 (f" · {t('chat_code_lines', count=count)} · {size}", Style(fg=theme.muted, bg=bg)),
                 (f" · {t('chat_thought_collapsed') if not expanded_now else t('chat_collapse')}", Style(fg=theme.faint, bg=bg)),
             ]
-            lines.append(RenderLine(header_line, bg, action=block.key))
+            lines.append(
+                RenderLine(
+                    header_line,
+                    bg,
+                    action=block.key,
+                    copy_text=block.content if expanded_now else None,
+                )
+            )
             code_style = Style(fg=theme.ink_soft, bg=theme.panel_alt)
             if expanded_now:
                 for raw in content_lines:
@@ -8315,6 +8332,13 @@ class ChatSlot:
                 if body.strip():
                     payload.append({"role": "assistant", "content": body})
         return payload
+
+    def find_block(self, key: str) -> ContentBlock | None:
+        for msg_index, message in enumerate(self.messages):
+            for block in parse_message_blocks(message, msg_index):
+                if block.key == key:
+                    return block
+        return None
 
     def reset_stats(self) -> None:
         self.started_at = None
@@ -8416,6 +8440,8 @@ def start_chat_stream(
     payload_messages: list[dict[str, str]],
     temperature: float = 0.7,
     max_tokens: int = 0,
+    thinking: str = "",
+    thinking_capability: dict[str, Any] | None = None,
 ) -> threading.Thread:
     """Start an OpenAI-compatible streaming request for ``slot``.
 
@@ -8440,6 +8466,20 @@ def start_chat_stream(
     }
     if max_tokens > 0:
         body["max_tokens"] = max_tokens
+    capability = thinking_capability or {}
+    mode = str(thinking or "").strip().lower()
+    if capability:
+        options = tuple(capability.get("options") or ())
+        if capability.get("uses_effort"):
+            if mode not in options:
+                mode = str(capability.get("default") or "low")
+            body["reasoning_effort"] = mode
+        else:
+            if mode not in options:
+                mode = str(capability.get("default") or "off")
+            body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
+    elif mode in {"on", "off"}:
+        body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
     raw_body = json.dumps(body).encode("utf-8")
 
     def worker() -> None:

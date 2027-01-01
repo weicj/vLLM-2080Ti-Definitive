@@ -11,6 +11,7 @@ dependency terminal UI primitives used by the monitor.
 from __future__ import annotations
 
 import argparse
+import base64
 import math
 import os
 import queue
@@ -4802,6 +4803,57 @@ class ConsoleApp(RenderMixin):
             return route.display_name
         return "model"
 
+    def chat_model_name(self) -> str:
+        return self.config.get("SERVED_NAME", "") or Path(
+            self.config.get("MODEL_DIR", "")
+        ).name
+
+    def chat_thinking_capability(self) -> dict[str, Any]:
+        return data.benchmark_thinking_capability(
+            self.config.effective_family(), self.chat_model_name()
+        )
+
+    def chat_thinking_value(self) -> str:
+        capability = self.chat_thinking_capability()
+        options = tuple(capability.get("options") or ())
+        value = str(self.ui_state.chat_thinking or "").strip().lower()
+        if value in options:
+            return value
+        return "low" if capability.get("uses_effort") else "on"
+
+    def adjust_chat_temperature(self, delta: int) -> None:
+        current = data.normalize_benchmark_temperature(self.ui_state.temperature)
+        value = data.normalize_benchmark_temperature(
+            round(current + delta * data.BENCHMARK_TEMPERATURE_STEP, 2)
+        )
+        self.ui_state.temperature = value
+        self.ui_state.save()
+        self.toast(
+            self.tr(
+                "benchmark_temperature_toast",
+                value=data.format_benchmark_temperature(value),
+            ),
+            "info",
+        )
+
+    def cycle_chat_thinking(self, delta: int) -> None:
+        capability = self.chat_thinking_capability()
+        options = list(capability.get("options") or ())
+        if not options:
+            return
+        current = self.chat_thinking_value()
+        index = options.index(current) if current in options else 0
+        value = options[(index + delta) % len(options)]
+        self.ui_state.chat_thinking = value
+        self.ui_state.save()
+        self.toast(
+            self.tr(
+                "benchmark_thinking_toast",
+                label=data.benchmark_thinking_label(self.lang, value),
+            ),
+            "info",
+        )
+
     def send_chat(self, index: int | None = None) -> None:
         self.ensure_chat_slots()
         index = self.chat_focus if index is None else index
@@ -4850,6 +4902,8 @@ class ConsoleApp(RenderMixin):
             payload_messages=payload,
             temperature=self.ui_state.temperature,
             max_tokens=self.ui_state.max_tokens,
+            thinking=self.chat_thinking_value(),
+            thinking_capability=self.chat_thinking_capability(),
         )
 
     def stop_chat(self, index: int | None = None) -> None:
@@ -4888,6 +4942,69 @@ class ConsoleApp(RenderMixin):
             self.chat_focus = index
             self.chat_editing = False
             self.chat_slots[index].toggle_block(key)
+
+    def copy_chat_block(self, index: int, key: str) -> bool:
+        self.ensure_chat_slots()
+        if not (0 <= index < len(self.chat_slots)):
+            return False
+        block = self.chat_slots[index].find_block(key)
+        if block is None or block.kind not in {"code", "html"}:
+            return False
+        label = "HTML" if block.kind == "html" else (block.lang or "CODE").upper()
+        if not self.copy_text_to_clipboard(block.content):
+            self.toast(self.tr("chat_copy_failed"), "warn")
+            return False
+        self.toast(self.tr("chat_copied", label=label), "ok")
+        return True
+
+    def copy_focused_chat_block(self) -> bool:
+        idx = self.chat_focus
+        keys = self.chat_block_keys(idx)
+        if not keys:
+            return False
+        key = keys[self.chat_block_cursors.get(idx, 0) % len(keys)]
+        return self.copy_chat_block(idx, key)
+
+    def copy_text_to_clipboard(self, text: str) -> bool:
+        try:
+            encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        except Exception:
+            return False
+        stream = sys.stdout
+        if getattr(stream, "isatty", lambda: False)():
+            if os.environ.get("TMUX"):
+                sequence = f"\x1bPtmux;\x1b\x1b]52;c;{encoded}\x07\x1b\\"
+            else:
+                sequence = f"\x1b]52;c;{encoded}\x07"
+            try:
+                stream.write(sequence)
+                stream.flush()
+                return True
+            except OSError:
+                pass
+        commands = (
+            ("wl-copy",),
+            ("xclip", "-selection", "clipboard"),
+            ("xsel", "--clipboard", "--input"),
+            ("pbcopy",),
+        )
+        for command in commands:
+            executable = shutil.which(command[0])
+            if not executable:
+                continue
+            try:
+                result = subprocess.run(
+                    [executable, *command[1:]],
+                    input=text.encode("utf-8"),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if result.returncode == 0:
+                return True
+        return False
 
     def chat_block_keys(self, index: int | None = None) -> list[str]:
         self.ensure_chat_slots()
@@ -6581,6 +6698,9 @@ class ConsoleApp(RenderMixin):
         if ch in {" ", "e", "E"}:
             self.toggle_focused_chat_block()
             return True
+        if ch in {"y", "Y"}:
+            self.copy_focused_chat_block()
+            return True
         return False
 
     def _handle_monitor_char(self, ch: str) -> bool:
@@ -7616,6 +7736,18 @@ class ConsoleApp(RenderMixin):
             return
         if name == "chat_collapse_all":
             self.collapse_all_chat()
+            return
+        if name == "chat_copy":
+            if len(arguments) >= 2:
+                self.copy_chat_block(int(arguments[0]), str(arguments[1]))
+            return
+        if name == "chat_temperature":
+            if arguments:
+                self.adjust_chat_temperature(int(arguments[0]))
+            return
+        if name == "chat_thinking":
+            if arguments:
+                self.cycle_chat_thinking(int(arguments[0]))
             return
         if name == "chat_page":
             if arguments:

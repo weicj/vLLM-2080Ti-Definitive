@@ -5652,6 +5652,223 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertIn("Slot 32", lines)
             app.close()
 
+    def test_chat_code_copy_button_and_osc52_clipboard(self) -> None:
+        import base64
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home", lang="en")
+            route = SimpleNamespace(
+                name="demo",
+                display_name="demo-model",
+                status="live",
+                port=8000,
+                api_root="http://127.0.0.1:8000",
+                prefill=0.0,
+                decode=0.0,
+                running=0.0,
+                waiting=0.0,
+                kv=0.0,
+                prefix=0.0,
+                req_rate=0.0,
+                ttft_ms=None,
+            )
+            app.chat_route = lambda: route
+            app.switch_page("chat")
+            app.ensure_chat_slots()
+            app.chat_editing = False
+            slot = app.chat_slots[0]
+            html_body = "<html>\n<body>\n  <h1>Hi</h1>\n</body>\n</html>"
+            code_body = "print('hi')\nprint('copied')"
+            slot.messages.append(
+                data.ChatMessage(
+                    role="assistant",
+                    created_at=time.time(),
+                    text=(
+                        f"{html_body}\n\n"
+                        f"```python\n{code_body}\n```"
+                    ),
+                )
+            )
+            slot.render_cache.clear()
+            keys = slot.all_block_keys()
+            html_key = next(key for key in keys if ":html:" in key)
+            code_key = next(key for key in keys if ":code:" in key)
+            # Collapsed blocks do not expose copy actions.
+            cv = app.build_canvas(118, 34)
+            self.assertFalse(
+                [
+                    hit
+                    for hit in cv.hits
+                    if isinstance(hit.action, tuple)
+                    and hit.action
+                    and hit.action[0] == "chat_copy"
+                ]
+            )
+            app.expand_all_chat()
+            cv = app.build_canvas(118, 34)
+            copy_hits = [
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_copy"
+            ]
+            self.assertEqual(
+                {hit.action[2] for hit in copy_hits},
+                {html_key, code_key},
+            )
+            copied: list[str] = []
+            app.copy_text_to_clipboard = lambda text: copied.append(text) or True
+            html_hit = next(
+                hit
+                for hit in copy_hits
+                if hit.action == ("chat_copy", 0, html_key)
+            )
+            app.handle_mouse(
+                ui.MouseEvent("press", html_hit.x + 1, html_hit.y, 0)
+            )
+            self.assertEqual(len(copied), 1)
+            self.assertIn("<h1>Hi</h1>", copied[0])
+            self.assertEqual(app.toasts[-1]["text"], "Copied HTML")
+            self.assertIn(html_key, slot.expanded_blocks)
+            # The keyboard route copies the focused code block too.
+            app.chat_block_cursors = {0: keys.index(code_key)}
+            app.handle_text("y")
+            self.assertEqual(len(copied), 2)
+            self.assertIn("print('copied')", copied[1])
+            self.assertEqual(app.toasts[-1]["text"], "Copied PYTHON")
+            # OSC 52 writing path for a TTY.
+            fake_stdout = mock.MagicMock()
+            fake_stdout.isatty.return_value = True
+            with mock.patch.object(lc.sys, "stdout", fake_stdout), mock.patch.dict(
+                os.environ, {"TMUX": ""}
+            ):
+                self.assertTrue(
+                    lc.ConsoleApp.copy_text_to_clipboard(app, "copy me")
+                )
+            sequence = fake_stdout.write.call_args[0][0]
+            encoded = sequence.split("]52;c;", 1)[1].split("\x07", 1)[0]
+            self.assertEqual(base64.b64decode(encoded).decode("utf-8"), "copy me")
+            app.collapse_all_chat()
+            cv = app.build_canvas(118, 34)
+            self.assertFalse(
+                [
+                    hit
+                    for hit in cv.hits
+                    if isinstance(hit.action, tuple)
+                    and hit.action
+                    and hit.action[0] == "chat_copy"
+                ]
+            )
+            app.close()
+
+    def test_chat_sampling_controls_and_request_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="home", lang="en")
+            route = SimpleNamespace(
+                name="demo",
+                display_name="demo-model",
+                status="live",
+                port=8000,
+                api_root="http://127.0.0.1:8000",
+                prefill=0.0,
+                decode=0.0,
+                running=0.0,
+                waiting=0.0,
+                kv=0.0,
+                prefix=0.0,
+                req_rate=0.0,
+                ttft_ms=None,
+            )
+            app.chat_route = lambda: route
+            app.switch_page("chat")
+            app.ensure_chat_slots()
+            app.chat_editing = False
+            self.assertEqual(app.chat_thinking_value(), "on")
+            cv = app.build_canvas(118, 34)
+            temp_plus = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_temperature", 1)
+            )
+            app.handle_mouse(
+                ui.MouseEvent("press", temp_plus.x + 1, temp_plus.y, 0)
+            )
+            self.assertAlmostEqual(app.ui_state.temperature, 0.8)
+            self.assertEqual(app.toasts[-1]["text"], "Temperature: 0.8")
+            app.handle_action(("chat_temperature", -1))
+            self.assertAlmostEqual(app.ui_state.temperature, 0.7)
+            app.handle_action(("chat_thinking", 1))
+            self.assertEqual(app.chat_thinking_value(), "off")
+            self.assertEqual(app.toasts[-1]["text"], "Thinking: thinking off")
+            app.handle_action(("chat_thinking", -1))
+            self.assertEqual(app.chat_thinking_value(), "on")
+            # send_chat forwards the selected sampling settings.
+            app.ui_state.temperature = 0.9
+            app.ui_state.chat_thinking = "off"
+            app.chat_buffers[0].set_text("hello")
+            with mock.patch.object(data, "start_chat_stream") as start:
+                app.send_chat(0)
+            kwargs = start.call_args.kwargs
+            self.assertEqual(kwargs["temperature"], 0.9)
+            self.assertEqual(kwargs["thinking"], "off")
+            self.assertEqual(
+                kwargs["thinking_capability"]["options"], ("off", "on")
+            )
+            # Muse/Glimmer uses reasoning_effort levels and cannot disable thinking.
+            app.config.values["MODEL_FAMILY"] = "muse_glimmer"
+            app.ui_state.chat_thinking = ""
+            self.assertEqual(app.chat_thinking_value(), "low")
+            app.handle_action(("chat_thinking", 1))
+            self.assertEqual(app.chat_thinking_value(), "medium")
+            self.assertTrue(app.chat_thinking_capability()["uses_effort"])
+            app.close()
+        server = FakeVllmServer().start()
+        try:
+            slot = data.ChatSlot(index=0)
+            thread = data.start_chat_stream(
+                slot,
+                host="127.0.0.1",
+                port=server.port,
+                model="demo-model",
+                payload_messages=[{"role": "user", "content": "hi"}],
+                temperature=0.8,
+                thinking="off",
+                thinking_capability=data.benchmark_thinking_capability(
+                    "qwen35", "demo"
+                ),
+            )
+            thread.join(5)
+            self.assertFalse(thread.is_alive())
+            payload = server.requests[-1]
+            self.assertEqual(payload["temperature"], 0.8)
+            self.assertEqual(
+                payload["chat_template_kwargs"], {"enable_thinking": False}
+            )
+            self.assertNotIn("reasoning_effort", payload)
+            slot2 = data.ChatSlot(index=1)
+            thread2 = data.start_chat_stream(
+                slot2,
+                host="127.0.0.1",
+                port=server.port,
+                model="muse",
+                payload_messages=[{"role": "user", "content": "hi"}],
+                temperature=0.6,
+                thinking="high",
+                thinking_capability=data.benchmark_thinking_capability(
+                    "muse_glimmer", "muse"
+                ),
+            )
+            thread2.join(5)
+            self.assertFalse(thread2.is_alive())
+            payload2 = server.requests[-1]
+            self.assertEqual(payload2["temperature"], 0.6)
+            self.assertEqual(payload2["reasoning_effort"], "high")
+            self.assertNotIn("chat_template_kwargs", payload2)
+        finally:
+            server.stop()
+
     def test_chat_slot_counts_multi_token_delta_chunks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = self.make_app(Path(tmp), page="chat")

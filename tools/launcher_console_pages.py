@@ -4189,7 +4189,7 @@ class RenderMixin:
         n = len(slots)
         self.chat_focus = max(0, min(self.chat_focus, n - 1))
         route = self.chat_route()
-        top_h = 5 if h >= 24 else 4
+        top_h = 6 if h >= 26 else (5 if h >= 24 else 4)
         self._card(cv, x, y, w, top_h, title=t("chat_title"), subtitle=t("chat_subtitle"), bg=theme.panel, border=theme.edge, accent_top=True)
         ix, iy, iw, ih = cv.content_rect(x, y, w, top_h)
         if iw < 8 or ih < 1:
@@ -4307,6 +4307,73 @@ class RenderMixin:
                 live_color = theme.warn
             avail = max(4, iw - buttons_w)
             cv.put_text(ix, row_y, ui.clip_text(live_text, avail, ellipsis=self.glyphs.ellipsis), fg=live_color, bg=theme.panel, max_width=avail)
+        if ih >= 4:
+            row_y = iy + 3
+            xcur = ix
+            temp_label = (
+                f"{t('benchmark_temperature_label')}: "
+                f"{data.format_benchmark_temperature(self.ui_state.temperature)}"
+            )
+            temp_w = ui.display_width(temp_label)
+            cv.put_text(
+                xcur,
+                row_y,
+                temp_label,
+                fg=theme.ink_soft,
+                bg=theme.panel,
+                bold=True,
+                max_width=max(4, iw),
+            )
+            xcur += temp_w + 1
+            for delta, label in ((-1, "-"), (1, "+")):
+                bw = ui.display_width(f"[ {label} ]")
+                if xcur + bw >= ix + iw:
+                    break
+                self._button(
+                    cv,
+                    xcur,
+                    row_y,
+                    label,
+                    ("chat_temperature", delta),
+                    bg_override=theme.panel,
+                    max_width=bw,
+                )
+                xcur += bw + 1
+            thinking = self.chat_thinking_value()
+            capability = self.chat_thinking_capability()
+            think_label = (
+                f"{t('benchmark_thinking_label')}: "
+                f"{data.benchmark_thinking_control_label(self.lang, thinking)}"
+            )
+            think_w = ui.display_width(think_label)
+            if xcur + 3 + think_w + 10 <= ix + iw:
+                xcur += 3
+                cv.put_text(
+                    xcur,
+                    row_y,
+                    think_label,
+                    fg=theme.ink_soft,
+                    bg=theme.panel,
+                    bold=True,
+                    max_width=max(4, iw - (xcur - ix)),
+                )
+                xcur += think_w + 1
+                multi = len(capability.get("options") or ()) > 1
+                for delta, label in ((-1, "-"), (1, "+")):
+                    bw = ui.display_width(f"[ {label} ]")
+                    if xcur + bw >= ix + iw:
+                        break
+                    self._button(
+                        cv,
+                        xcur,
+                        row_y,
+                        label,
+                        ("chat_thinking", delta),
+                        disabled=not multi,
+                        bg_override=theme.panel,
+                        max_width=bw,
+                    )
+                    xcur += bw + 1
         if route is None:
             # No-service state
             body_y = y + top_h + 1
@@ -4633,16 +4700,49 @@ class RenderMixin:
                 if row < len(visible):
                     rline = visible[row]
                     bg = rline.bg or theme.panel
+                    copy_label = ""
+                    copy_w = 0
+                    line_w = content_w
+                    if rline.copy_text is not None:
+                        candidate = f"[ {t('chat_copy')} ]"
+                        candidate_w = ui.display_width(candidate)
+                        if content_w >= candidate_w + 6:
+                            copy_label = candidate
+                            copy_w = candidate_w
+                            line_w = max(1, content_w - copy_w - 1)
                     block_focused = bool(rline.action and focus_key and rline.action == focus_key)
                     if block_focused:
                         bg = ui.mix_hex(bg, theme.info, 0.22)
                     cv.fill(ix, yrow, content_w, 1, bg=bg)
+                    text_w = (
+                        line_w - 1
+                        if block_focused and line_w >= 8
+                        else line_w
+                    )
                     if rline.line:
-                        cv.put_segments(ix, yrow, rline.line, max_width=content_w, default_bg=bg)
-                    if block_focused and content_w >= 8:
-                        cv.put_text(ix + content_w - 1, yrow, "▸" if self.glyphs.unicode else ">", fg=theme.info, bg=bg, bold=True, max_width=1)
+                        cv.put_segments(ix, yrow, rline.line, max_width=text_w, default_bg=bg)
+                    if block_focused and line_w >= 8:
+                        cv.put_text(ix + line_w - 1, yrow, "▸" if self.glyphs.unicode else ">", fg=theme.info, bg=bg, bold=True, max_width=1)
                     if rline.action:
-                        cv.add_hit(ix, yrow, content_w, 1, ("chat_toggle", slot_idx, rline.action))
+                        cv.add_hit(ix, yrow, line_w, 1, ("chat_toggle", slot_idx, rline.action))
+                    if copy_label:
+                        copy_x = ix + content_w - copy_w
+                        cv.put_text(
+                            copy_x,
+                            yrow,
+                            copy_label,
+                            fg=theme.info,
+                            bg=bg,
+                            bold=True,
+                            max_width=copy_w,
+                        )
+                        cv.add_hit(
+                            copy_x,
+                            yrow,
+                            copy_w,
+                            1,
+                            ("chat_copy", slot_idx, rline.action or ""),
+                        )
                 else:
                     cv.fill(ix, yrow, content_w, 1, bg=theme.panel)
             self._scrollbar(
