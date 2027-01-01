@@ -423,6 +423,15 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
         "$site/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py"; \
     python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; from vllm.v1.worker.gpu.spec_decode import rejection_sampler_utils as rsu; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0; assert hasattr(rsu, "_compute_max_and_sumexp_excluding_max")'
 
+# Refuse trace_decode_token_ids lists longer than the worker's max_model_len
+# buffer. Python only, so earlier stages stay cached.
+RUN --mount=type=bind,source=docker/sm75/patches/sampling/trace-replay-max-len.patch,target=/trace-replay-max-len.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /trace-replay-max-len.patch; \
+    python3 -m compileall -q "$site/vllm/sampling_params.py"
+
 # Check the lengths of allowed_token_ids, logit_bias, stop token ids and
 # bad_words in the API process. The worker raises for lists that are too long,
 # which ends the engine for every client; see vllm-project/vllm#55164 and

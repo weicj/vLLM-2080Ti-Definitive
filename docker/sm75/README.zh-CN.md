@@ -14,7 +14,7 @@
 | `patches/shared/` | 按顺序应用到 site-packages 的共享 vLLM 补丁，文件名保留 `0001`–`0019` 顺序。 |
 | `patches/humming/` | Humming 内核补丁、默认镜像最后的 SM75 INT8 epilogue 修复，以及 `sm75-wint8.patch`（通用 SM75 W4/W8 INT8 线性层注册与分发）。 |
 | `patches/kv_cache/` | Prefix Cache 补丁；`swa-next-turn-retention.patch` 增加可选 SWA 下一轮 KV 保留（`VLLM_SWA_NEXT_TURN_RETENTION`，默认关闭）。 |
-| `patches/sampling/` | `sampler-list-limits.patch`：当请求中的 token id 数量超出 worker 采样器的容量时拒绝该请求，而不是让引擎退出。 |
+| `patches/sampling/` | `sampler-list-limits.patch`：当请求中的 token id 数量超出 worker 采样器的容量时拒绝该请求，而不是让引擎退出；`trace-replay-max-len.patch` 拒绝长度超过模型最大上下文长度的 trace replay token 列表。 |
 | `patches/<model>/` | 各模型补丁：`muse`、`qwen4`、`qwen-flash`、`nemo`、`deepseek-v41`、`inkling`、`marlin` 和 `steering`。`qwen4/dspine2`、`qwen-flash/gguf`、`nemo/overrides` 保留各自子目录分组。 |
 | `runtime/<model>/` | 构建时拷入镜像的源码、CUDA 文件、Python 模块和构建脚本。`runtime/w_int8/` 是与模型无关的 SM75 W4/W8 × INT8 线性算子（`vllm_sm75_wint8` 包和 `sm75_wint8.py` vLLM 适配层）。 |
 | `flashqla-LICENSE` | FlashQLA 源码的上游许可证。 |
@@ -60,7 +60,9 @@
     Apache-2.0）。`Dockerfile.nemo` 不包含这个默认镜像的 FlashInfer 层。
 15. 将 `patches/kv_cache/swa-next-turn-retention.patch` 应用到已安装的
     vLLM 源码。
-16. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
+16. 将 `patches/sampling/trace-replay-max-len.patch` 应用到已安装的
+    vLLM 源码。
+17. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
     源码。`Dockerfile.nemo` 不包含该补丁。
 
 ## SM75 通用 W4/W8 INT8 后端
