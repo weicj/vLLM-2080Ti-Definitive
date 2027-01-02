@@ -1,0 +1,90 @@
+name: Sync development version
+
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The deployment environment accepts only dev. Request a run on that ref
+  # when main moves, including promotions that change the commit distance.
+  request-sync:
+    if: github.repository == 'weicj/vLLM-2080Ti-Definitive' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Schedule sync on dev if the branch exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/dev" --jq '.[].ref')
+          if grep -qx refs/heads/dev <<< "$refs"; then
+            gh workflow run development-version-check.yml -R "$GITHUB_REPOSITORY" --ref dev
+          fi
+
+  sync:
+    concurrency:
+      group: sync-dev-version
+      cancel-in-progress: false
+    if: github.repository == 'weicj/vLLM-2080Ti-Definitive' && github.ref == 'refs/heads/dev' && !github.event.deleted
+    runs-on: ubuntu-latest
+    environment: dev-version
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: dev
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare and verify version
+        id: prepare
+        run: |
+          set -euo pipefail
+          python3 -I tools/update_dev_version.py
+          if git diff --quiet; then
+            bash tools/validate_dev_version.sh
+            exit 0
+          fi
+          git diff --check
+          git add -- VERSION README.md README.zh-CN.md
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "chore: sync development version to $(cat VERSION)"
+          bash tools/validate_dev_version.sh
+          # Let a burst of merges settle. A queued run picks up the newest tip.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then sleep 30; fi
+          remote=$(git ls-remote --exit-code origin refs/heads/dev | cut -f1)
+          if [[ "$remote" == "$(git rev-parse HEAD^)" ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "dev advanced while preparing the version. Discarding this candidate."
+          fi
+
+      - name: Publish one commit on the observed dev tip
+        if: steps.prepare.outputs.publish == 'true'
+        env:
+          VERSION_KEY: ${{ secrets.DEV_VERSION_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          eval "$(ssh-agent -s)"
+          trap 'ssh-agent -k >/dev/null' EXIT
+          ssh-add - <<< "$VERSION_KEY"
+          unset VERSION_KEY
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/version_hosts"
+          export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/version_hosts"
+          # The only accepted remote tip is the new commit's direct parent.
+          base=$(git rev-parse HEAD^)
+          if ! git push --force-with-lease="refs/heads/dev:$base" \
+              "git@github.com:$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev; then
+            remote=$(git ls-remote --exit-code origin refs/heads/dev | cut -f1)
+            if [[ "$remote" == "$base" ]]; then exit 1; fi
+            echo "dev has moved. Leaving the newer branch untouched."
+          fi

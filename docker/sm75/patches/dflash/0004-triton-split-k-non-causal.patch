@@ -1,0 +1,31 @@
+--- a/vllm/v1/attention/ops/triton_unified_attention.py
++++ b/vllm/v1/attention/ops/triton_unified_attention.py
+@@ -9,6 +9,8 @@
+ 
+ from typing import Any
+ 
++import os
++
+ import torch
+ 
+ import vllm.envs as envs
+@@ -31,6 +33,10 @@
+ from vllm.v1.kv_cache_interface import KVQuantMode
+ 
+ logger = init_logger(__name__)
++
++_NONCAUSAL_SPLITK_ENABLED = os.environ.get(
++    "VLLM_TRITON_NONCAUSAL_SPLITK", "0"
++).strip().lower() in {"1", "true", "yes"}
+ is_batch_invariant = envs.VLLM_BATCH_INVARIANT
+ float8_info = torch.finfo(current_platform.fp8_dtype())
+ # Longest per-request query (e.g. 1 + num_speculative_tokens) run by split-K.
+@@ -1228,7 +1234,7 @@
+             max_seqlen_q > 1
+             and (
+                 max_seqlen_q > MAX_3D_QUERY_LEN
+-                or not use_causal
++                or (not use_causal and not _NONCAUSAL_SPLITK_ENABLED)
+                 or use_per_seq_causal
+                 or use_mm_prefix
+                 or tuned_large_head

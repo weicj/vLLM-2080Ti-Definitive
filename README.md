@@ -8,7 +8,7 @@ Language: English | [简体中文](README.zh-CN.md)
 The definitive vLLM inference runtime for dual RTX 2080 Ti and other SM75 GPUs, including Tesla T10/T40/T4, TITAN RTX, and Quadro RTX 6000/8000.
 This hardware-focused fork maintains the SM75 patches, launcher profiles, and validation evidence needed to reproduce these Turing inference stacks.
 
-Stable: [v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10) ([CHANGELOG](CHANGELOG.md)) | [Dev](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+Stable: [v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10) ([CHANGELOG](CHANGELOG.md)) | Dev: [v0.3.11-dev108](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 Current releases use Docker. Default image: official vLLM 0.34.0 base, CUDA 13.0 ([release metadata and digests](PROJECT_RELEASE.env)).
 
@@ -36,17 +36,59 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 <details>
 <summary>Preset configurations</summary>
 
-#### INT4 (W4A8)
+Muse profiles are grouped by weight type and quality tier, ordered from fastest
+to most conservative: aggressive → fast → normal → quality. Profiles live under
+`profiles/muse15-30b/{aggressive,fast,normal,quality}/<quantization>/`.
+`aggressive/`, `fast/`, and `normal/` currently ship only the validated INT4
+W4A8 routes; NVFP4 W4A16, INT8 W8A8, and FP8 W8A16 ship the all-off `quality/`
+baseline profiles, and users can opt in to the other tier switches via
+`--set`/environment variables or local profiles.
+
+#### INT4(W4A8)-Aggressive
+
+All three tuning switches (W4A8 output-gate merge, DFlash plan-ahead, and
+Triton non-causal split-K) on the existing 2 × 350K / 3 × 220K routes: about
++22–30% decode; greedy trajectories may differ on open-ended tasks.
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,549 / 176 | 2,293 / 186 | — |
-| 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 178 | 2,297 / 183 | 343 |
-| 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,584 / 201 | 2,293 / 205 | 377 |
-| 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
+| 2 × T10 | TP2 | FP8 | **2 × 350K** | 2 | 2,132 / 256 | 2,270 / 257 | 442 |
+| 2 × T10 | TP2 | FP8 | **3 × 220K** | 3 | 2,306 / 257 | 2,297 / 259 | 453 |
+
+#### INT4(W4A8)-Fast
+
+W4A8 output-gate merge + DFlash plan-ahead (split-K off) on a 2 × 350K budget:
+outputs are byte-identical to baseline; about +17–20% decode and +0.50 GiB/GPU
+extra consumed memory.
+
+| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | TP2 | FP8 | **2 × 350K** | 2 | 2,288 / 240 | 2,269 / 243 | 428 |
+
+#### INT4(W4A8)-Normal
+
+Default INT4 tier: DFlash plan-ahead only; preserves every existing context
+budget and keeps outputs byte-identical. About +11–14% decode.
+
+| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,549 / 227 | 2,293 / 186 | — |
+| 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 222 | 2,297 / 183 | 343 |
+| 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,584 / 231 | 2,293 / 205 | 377 |
+| 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 228 | 2,288 / 179 | 459 |
 | 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | — | — | — |
 
-#### NVFP4 (W4A16)
+#### INT4(W4A8)-Quality
+
+All-off baseline reference tier for INT4 W4A8.
+
+| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,579 / 203 | 2,292 / 206 | 381 |
+
+#### NVFP4(W4A16)-Quality
+
+All-off baseline tier for NVFP4 W4A16.
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -61,7 +103,9 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 4 × T10 | TP2 × PP2 | NVFP4 | **4 × 1M** | 4 | 1,637 / 169 | 1,720 / 172 | 516 |
 | 4 × T10 | TP2 × PP2 | NVFP4 | **8 × 512K** | 8 | 1,661 / 169 | 1,782 / 170 | 713 |
 
-#### FP8 (W8A16)
+#### FP8(W8A16)-Quality
+
+All-off baseline tier for FP8 W8A16.
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -69,7 +113,9 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 4 × T10 | TP2 × PP2 | FP8 | **2 × 560K** | 2 | 1,513 / 113 | 1,708 / 114 | 206 |
 | 4 × T10 | TP4 | FP8 | **1M** | 1 | 1,318 / 167 | 1,267 / 171 | — |
 
-#### INT8 (W8A8)
+#### INT8(W8A8)-Quality
+
+All-off baseline tier for INT8 W8A8.
 
 | Hardware | Topology | Linear kernel | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -78,13 +124,7 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 4 × T10 | TP4 | Humming (default) | FP8 | **1 × 262K** | 1 | 1,569 / 167 | 1,502 / 173 | — |
 | 4 × T10 | TP4 | SM75 W8A8 per-warp | FP8 | **1 × 262K** | 1 | 1,668 / 162 | 1,593 / 166 | — |
 
-#### Quality (INT4 W4A8)
-
-| Hardware | Topology | Target KV | Draft KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | TP2 | FP8 | FP16 | **2 × 400K** | 2 | 2,579 / 201 | 2,292 / 206 | 381 |
-
-· **Runtime** · `vllm-2080ti:0.3.9-vllm0.34.0` for the 2026-12-31 T10 16G full-profile retest, Launcher fast mode and decode CUDA Graphs.
+· **Runtime** · The 2026-12-31 T10 16G full-profile retest used `vllm-2080ti:0.3.9-vllm0.34.0`; the 2027-01-02 INT4 tier rows were retested on 2 × T10 16G with the SM75 runtime patches behind #425/#426/#427, Launcher fast mode and decode CUDA Graphs.
 
 · **KV and inputs** · KV precision is shown per row. All profiles accept text+image and use the checkpoint's default image tokenization.
 
@@ -92,7 +132,9 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 
 · **Speculative decoding** · Every row uses DFlash2 (n=7) with FP16 draft KV. Real-task decode depends on draft acceptance.
 
-· **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
+· **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window. INT4 tier 4K/128 decode values come from the 2027-01-02 retest; 32K/512 and N-way values retain the earlier benchmark run.
+
+· **Tier notes** · `normal/` is the default INT4 tier; `fast/` adds the W4A8 output-gate merge (+0.50 GiB/GPU, 2 × 350K); `aggressive/` adds split-K and may change greedy trajectories. See the [Muse profile guide](profiles/muse15-30b/README.md) for switches, memory accounting and the controlled real-task ablation.
 
 · **2080Ti 22G** · The 2 × 2080Ti 22G 3 × 1M INT4 profile is available in the profile guide; benchmark results are not shown yet.
 
@@ -343,7 +385,7 @@ Non-interactive Muse NVFP4 launch on two T10s:
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
+PROFILE=muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 GRAPH_POLICY=auto \
 NON_INTERACTIVE=1 ./launcher.sh
 ```

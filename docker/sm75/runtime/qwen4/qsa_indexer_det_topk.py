@@ -5,6 +5,7 @@
 import importlib.util
 import os
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 import torch
@@ -25,6 +26,36 @@ _QSA_DET_TOPK_API_CONTRACT = "qsa_det_topk.v2"
 _QSA_DET_TOPK_FAILURE_SENTINEL = -1
 _QSA_DET_TOPK_FALLBACK_ENV = "QSA_DET_TOPK_ALLOW_UNCANONICALIZED_FALLBACK"
 _fallback_warning_emitted = False
+_CANONICALIZER_UNSET = object()
+_canonicalizer_cache = _CANONICALIZER_UNSET
+
+
+@lru_cache(maxsize=1)
+def _is_sm75_platform() -> bool:
+    return current_platform.get_device_capability() == (7, 5)
+
+
+@lru_cache(maxsize=1)
+def _sm75_wmma_decode_enabled() -> bool:
+    return (
+        os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA") == "1"
+        and _is_sm75_platform()
+    )
+
+
+@lru_cache(maxsize=1)
+def _sm75_qsa_cublas_enabled() -> bool:
+    return (
+        os.environ.get("VLLM_SM75_QSA_INDEXER_CUBLAS") == "1"
+        and _is_sm75_platform()
+    )
+
+
+@lru_cache(maxsize=1)
+def _launch_qsa_indexer_decode():
+    from .qsa_sm75_indexer import launch_qsa_indexer_decode
+
+    return launch_qsa_indexer_decode
 
 
 def _qsa_det_topk_candidates() -> list[Path]:
@@ -143,8 +174,11 @@ def _warn_fallback_once() -> None:
 
 def _require_canonicalizer():
     """Return the canonicalize_topk callable, or None for explicit fallback."""
+    global _canonicalizer_cache
+    if _canonicalizer_cache is not _CANONICALIZER_UNSET:
+        return _canonicalizer_cache
     try:
-        return _get_qsa_det_topk().canonicalize_topk
+        canonicalizer = _get_qsa_det_topk().canonicalize_topk
     except ImportError as exc:
         if not _allow_uncanonicalized_fallback():
             raise ImportError(
@@ -157,7 +191,9 @@ def _require_canonicalizer():
                 "unsafe nondeterministic fallback."
             ) from exc
         _warn_fallback_once()
-        return None
+        canonicalizer = None
+    _canonicalizer_cache = canonicalizer
+    return canonicalizer
 
 _TOPK_WORKSPACE_BYTES = 1024 * 1024
 _DECODE_BLOCK_N = 64
@@ -464,7 +500,7 @@ def _decode_kernel_launch(
         and dtype == torch.float16
         and (num_heads, head_dim) == (4, 128)
         and query_len in (4, 8)
-        and current_platform.get_device_capability() == (7, 5)
+        and _is_sm75_platform()
     ):
         return 32, 4
     return _DECODE_BLOCK_N, 1 if dtype == torch.float8_e4m3fn else 2
@@ -500,10 +536,9 @@ def warmup_qsa_mqa_paged_decode(
 
     if (
         tune_sm75
-        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA") == "1"
+        and _sm75_wmma_decode_enabled()
         and k_cache.dtype == torch.float16
         and (num_heads, head_dim) == (4, 128)
-        and current_platform.get_device_capability() == (7, 5)
     ):
         from .qsa_sm75_indexer import prepare_qsa_indexer_decode
 
@@ -586,7 +621,7 @@ def _prefill_logits(
 
     BLOCK_N = 64
     K_TILES = 16
-    if current_platform.get_device_capability() == (7, 5):
+    if _is_sm75_platform():
         # Bound shared memory for FP16 indexer Q/K on Turing.
         TILE_R, STAGES, num_warps = 16, 1, 4
         BLOCK_N = 32
@@ -789,7 +824,7 @@ def qsa_select_paged_decode(
         and q.dtype == torch.float16
         and q.shape[1:] == (4, 128)
         and decode_query_len == 8
-        and current_platform.get_device_capability() == (7, 5)
+        and _is_sm75_platform()
     ):
         from vllm.distributed.parallel_state import get_dcp_group
 
@@ -810,15 +845,12 @@ def qsa_select_paged_decode(
     use_sm75_wmma = False
     if (
         tune_sm75
-        and os.environ.get("VLLM_SM75_QSA_INDEXER_DECODE_WMMA") == "1"
+        and _sm75_wmma_decode_enabled()
         and q.dtype == torch.float16
         and q.shape[1:] == (4, 128)
         and 1 <= decode_query_len <= 8
-        and current_platform.get_device_capability() == (7, 5)
     ):
-        from .qsa_sm75_indexer import launch_qsa_indexer_decode
-
-        use_sm75_wmma = launch_qsa_indexer_decode(
+        use_sm75_wmma = _launch_qsa_indexer_decode()(
             q, k_cache, page_table, visible_blocks, logits, decode_query_len
         )
     if not use_sm75_wmma:
@@ -926,7 +958,7 @@ def qsa_select_paged_prefill(
         and rows >= 1024
         and rows % 64 == 0
         and max_seq_len >= 16384
-        and current_platform.get_device_capability() == (7, 5)
+        and _is_sm75_platform()
     ):
         from vllm.distributed.parallel_state import get_tp_group
 
@@ -939,12 +971,11 @@ def qsa_select_paged_prefill(
             shard_end = shard_start + shard_rows
 
     use_cublas = (
-        os.environ.get("VLLM_SM75_QSA_INDEXER_CUBLAS") == "1"
-        and tune_sm75
+        tune_sm75
+        and _sm75_qsa_cublas_enabled()
         and q.dtype == torch.float16
         and q.shape[1:] == (4, 128)
         and max_seq_len >= 16384
-        and current_platform.get_device_capability() == (7, 5)
         and not torch.cuda.is_current_stream_capturing()
     )
     if use_cublas:

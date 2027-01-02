@@ -30,7 +30,7 @@ fractional-Q4 fast path and fused norm/quant kernels remain separate.
 from __future__ import annotations
 
 import ctypes as ct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -102,6 +102,7 @@ class ActQuant:
     kpad: int
     groups: int
     group_size: int
+    _workspace: object | None = field(default=None, repr=False, compare=False)
 
 
 def _check_cuda(t: torch.Tensor, name: str) -> None:
@@ -428,7 +429,7 @@ def pack_w4_signed_weights(
 
 
 class _Workspace:
-    __slots__ = ("cap", "kpad", "groups", "device", "codes", "sums", "scales")
+    __slots__ = ("cap", "kpad", "groups", "device", "codes", "sums", "scales", "gen")
 
     def __init__(self, cap: int, kpad: int, groups: int, device: torch.device):
         self.cap = cap
@@ -442,14 +443,34 @@ class _Workspace:
             groups * sum_stride, dtype=torch.int32, device=device
         )
         self.scales = torch.empty(cap, dtype=torch.float32, device=device)
+        self.gen = 0
 
 
 _WORKSPACES: dict[tuple[torch.device, int, int], _Workspace] = {}
+_WORKSPACE_EPOCH = 0
 _DEFAULT_WORKSPACE_ROWS = 256
 
 
+def _workspace_key_for_stream(
+    device: torch.device,
+    kpad: int,
+    groups: int,
+    stream_id: int,
+) -> tuple[int, int, int, int]:
+    """Return the (device index, stream, kpad, groups) scratch key."""
+    if getattr(device, "type", None) != "cuda":
+        raise ValueError(f"scratch device must be CUDA, got {device}")
+    if device.index is None:
+        raise ValueError(
+            f"scratch device must have an explicit CUDA ordinal, got {device}"
+        )
+    return (int(device.index), int(stream_id), int(kpad), int(groups))
+
+
 def _workspace_key(
-    device: torch.device, kpad: int, groups: int
+    device: torch.device,
+    kpad: int,
+    groups: int,
 ) -> tuple[int, int, int, int]:
     """Return the (device index, current stream, kpad, groups) scratch key.
 
@@ -463,8 +484,7 @@ def _workspace_key(
         raise ValueError(
             f"scratch device must have an explicit CUDA ordinal, got {device}"
         )
-    stream = int(torch.cuda.current_stream(device).cuda_stream)
-    return (int(device.index), stream, int(kpad), int(groups))
+    return _workspace_key_for_stream(device, kpad, groups, _stream(device))
 
 
 def _private_workspace(
@@ -479,14 +499,36 @@ def _private_workspace(
 
 
 def _workspace_for(
-    device: torch.device, rows: int, kpad: int, groups: int
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    device: torch.device,
+    rows: int,
+    kpad: int,
+    groups: int,
+    *,
+    return_workspace: bool = False,
+    return_stream: bool = False,
+) -> tuple[torch.Tensor, ...]:
+    def result(codes, sums, scales, workspace, stream_id):
+        if return_workspace and return_stream:
+            return codes, sums, scales, workspace, stream_id
+        if return_workspace:
+            return codes, sums, scales, workspace
+        if return_stream:
+            return codes, sums, scales, stream_id
+        return codes, sums, scales
+
     if rows == 0:
-        return _private_workspace(device, rows, kpad, groups)
+        private = _private_workspace(device, rows, kpad, groups)
+        return result(*private, None, None)
+    stream_id = _stream(device) if return_stream else None
     capturing = bool(torch.cuda.is_current_stream_capturing())
     if capturing:
-        return _private_workspace(device, rows, kpad, groups)
-    key = _workspace_key(device, kpad, groups)
+        private = _private_workspace(device, rows, kpad, groups)
+        return result(*private, None, stream_id)
+    key = (
+        _workspace_key(device, kpad, groups)
+        if stream_id is None
+        else _workspace_key_for_stream(device, kpad, groups, stream_id)
+    )
     ws = _WORKSPACES.get(key)
     if ws is None or ws.cap < rows:
         cap = max(rows, _DEFAULT_WORKSPACE_ROWS)
@@ -498,7 +540,7 @@ def _workspace_for(
     codes = ws.codes[: code_mpad * kpad]
     sums = ws.sums[: groups * sum_stride]
     scales = ws.scales[:rows]
-    return codes, sums, scales
+    return result(codes, sums, scales, ws, stream_id)
 
 
 def quantize_activations(
@@ -538,8 +580,17 @@ def quantize_activations(
     groups = group_count(width, gs)
     kp = padded_k(width)
     device = x.device
+    workspace = None
+    stream = None
     if codes is None and sums is None and scales is None:
-        codes, sums, scales = _workspace_for(device, rows, kp, groups)
+        codes, sums, scales, workspace, stream = _workspace_for(
+            device,
+            rows,
+            kp,
+            groups,
+            return_workspace=True,
+            return_stream=True,
+        )
     elif codes is None or sums is None or scales is None:
         raise ValueError("pass all of codes/sums/scales or none of them")
     else:
@@ -564,8 +615,9 @@ def quantize_activations(
                 f"got {scales.dtype} with {scales.numel()}"
             )
     if rows == 0:
-        return ActQuant(codes, sums, scales, 0, width, kp, groups, gs)
-    stream = _stream(device)
+        return ActQuant(codes, sums, scales, 0, width, kp, groups, gs, workspace)
+    if stream is None:
+        stream = _stream(device)
     rc = _LIB.sm75_wint8_quantize(
         x.data_ptr(),
         codes.data_ptr(),
@@ -581,7 +633,11 @@ def quantize_activations(
     )
     if rc:
         raise RuntimeError(f"sm75_wint8 quantize failed: CUDA error {rc}")
-    return ActQuant(codes, sums, scales, rows, width, kp, groups, gs)
+    if workspace is not None:
+        workspace.gen += 1
+    return ActQuant(
+        codes, sums, scales, rows, width, kp, groups, gs, workspace
+    )
 
 
 def gemm(
@@ -690,7 +746,23 @@ def linear(
 
 def clear_workspace() -> None:
     """Drop cached activation workspaces (useful in tests)."""
+    global _WORKSPACE_EPOCH
     _WORKSPACES.clear()
+    _WORKSPACE_EPOCH += 1
+
+
+def workspace_generation(act: ActQuant) -> int:
+    """Return a write-generation token for the shared workspace backing ``act``.
+
+    The generation is tracked per workspace, so quantizing into an unrelated
+    workspace, stream, device, or an explicit caller-provided buffer does not
+    invalidate this activation.  ``clear_workspace()`` advances the epoch part
+    of the token so a recycled key cannot alias an earlier workspace.
+    """
+    workspace = getattr(act, "_workspace", None)
+    if workspace is None:
+        return 0
+    return (_WORKSPACE_EPOCH << 32) | workspace.gen
 
 
 __all__ = [
@@ -707,4 +779,5 @@ __all__ = [
     "gemm",
     "linear",
     "clear_workspace",
+    "workspace_generation",
 ]

@@ -217,6 +217,8 @@ def check_workspace_lifecycle() -> None:
         return wrapper
 
     prefill._new_wrapper = new_wrapper
+    syncs = []
+    prefill._synchronize_stream = lambda: syncs.append(1)
     steps = [
         (1, 512, 64),
         (5, 1024, 128),
@@ -225,9 +227,10 @@ def check_workspace_lifecycle() -> None:
         (1, 128, 32),
     ]
     peak_total_bytes = 0
-    for count, float_bytes, int_bytes in steps:
+    expected_lens = [1, 5, 5, 8, 8]
+    for (count, float_bytes, int_bytes), expected_len in zip(steps, expected_lens):
         prefill._prepare_wrappers(count, float_bytes, int_bytes)
-        assert len(prefill.wrappers) == count
+        assert len(prefill.wrappers) == expected_len
         assert prefill.workspace_bytes >= float_bytes
         assert all(
             wrapper.float_bytes == prefill.workspace_bytes
@@ -246,32 +249,50 @@ def check_workspace_lifecycle() -> None:
     assert prefill.workspace_bytes == 4096
     assert prefill.wrapper_int_bytes == 512
     assert peak_total_bytes == 4096 + 8 * 512
-    assert (
-        prefill.workspace_bytes
-        + len(prefill.wrappers) * prefill.wrapper_int_bytes
-        == 4096 + 512
-    )
-    # Resets happen only for wrappers that already exist when the shared
-    # workspace or int budget grows: 1 (step 2) + 2 (step 3) + 2 (step 4).
-    assert len(resets) == 5
+    # The pool retains up to 8 wrappers and all of them are reset when the
+    # shared workspace or int budget grows: 1 (step 2) + 5 (step 3) + 5 (step 4).
+    assert len(prefill.wrappers) == 8
+    assert len(resets) == 11
+    # Only workspace/int growth synchronizes; shrinking the active plan count
+    # reuses the retained pool without a stream synchronize.
+    assert len(syncs) == 3
 
     # Repeating an identical or smaller batch reuses the existing wrapper and
     # does not allocate or reset its workspace.
     existing = list(prefill.wrappers)
     resets_before = len(resets)
+    syncs_before = len(syncs)
     prefill._prepare_wrappers(1, 128, 32)
     assert prefill.wrappers == existing
     assert len(resets) == resets_before
+    assert len(syncs) == syncs_before
 
-    # A new wide batch trims back to its own plan count and shares one float
-    # workspace; retained high-water workspace/int sizes stay bounded.
+    # A new wide batch shares one float workspace; widths still fit inside the
+    # retained pool and do not allocate extra wrappers.
     prefill._prepare_wrappers(8, 4096, 512)
     assert len(prefill.wrappers) == 8
     assert len({id(wrapper) for wrapper in prefill.wrappers}) == 8
     prefill._prepare_wrappers(1, 128, 32)
-    assert len(prefill.wrappers) == 1
+    assert len(prefill.wrappers) == 8
     assert prefill.workspace_bytes == 4096
     assert prefill.wrapper_int_bytes == 512
+    assert len(syncs) == syncs_before
+
+    # Growing beyond the retention cap is allowed; pruning back down to the
+    # cap is the only shrink that still synchronizes.
+    prefill._prepare_wrappers(10, 4096, 512)
+    assert len(prefill.wrappers) == 10
+    prefill._prepare_wrappers(1, 128, 32)
+    assert len(prefill.wrappers) == 8
+    assert len(syncs) == syncs_before + 1
+
+    # A growth that also prunes above the retention cap synchronizes once.
+    prefill._prepare_wrappers(10, 8192, 1024)
+    assert len(prefill.wrappers) == 10
+    syncs_before = len(syncs)
+    prefill._prepare_wrappers(1, 16384, 2048)
+    assert len(prefill.wrappers) == 8
+    assert len(syncs) == syncs_before + 1
     print("PASS staged workspace pool lifecycle 1->5->2->8->1")
 
 

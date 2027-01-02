@@ -1278,6 +1278,37 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(saved.get("CUSTOM_ALL_REDUCE_MODE"), "off")
             self.assertNotIn("DISABLE_CUSTOM_ALL_REDUCE", saved)
 
+    def test_muse_profile_tiers_rank_normal_over_fast_and_aggressive(self) -> None:
+        def profile(relative: str) -> data.ProfileInfo:
+            return data.ProfileInfo(
+                path=Path(relative),
+                relative=relative,
+                values={},
+                family="muse_glimmer",
+                variant="int4",
+                quant="fractional_q4",
+                kv_dtype="fp8",
+                max_model_len="256000",
+                max_num_seqs="2",
+                speculative="dflash",
+                message_type="text+image",
+                topology_hint="2x16G TP2",
+            )
+
+        normal = profile("muse15-30b/normal/int4_w4a8/2x16G/tp2/normal.env")
+        quality = profile("muse15-30b/quality/int4_w4a8/2x16G/tp2/quality.env")
+        fast = profile("muse15-30b/fast/int4_w4a8/2x16G/tp2/fast.env")
+        aggressive = profile("muse15-30b/aggressive/int4_w4a8/2x16G/tp2/aggressive.env")
+        ranked = data.ranked_profiles(
+            [fast, aggressive, quality, normal], "muse_glimmer", "fractional_q4", 2
+        )
+        self.assertEqual(
+            [item.relative for item in ranked],
+            [normal.relative, quality.relative, fast.relative, aggressive.relative],
+        )
+        self.assertGreater(ranked[0].score, ranked[2].score)
+        self.assertGreater(ranked[2].score, ranked[3].score)
+
     def test_profile_scan_rank_and_save_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1838,8 +1869,22 @@ class ConsoleDataTests(unittest.TestCase):
             "OPTIMIZATION_LEVEL",
             "PREFIX_CACHE_RETENTION_INTERVAL",
             "PREFIX_CACHE_NEXT_TURN_RETENTION",
+            "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
+            "VLLM_TRITON_NONCAUSAL_SPLITK",
         }
         self.assertTrue(required <= set(data.FIELD_BY_KEY))
+        self.assertEqual(
+            data.FIELD_BY_KEY["VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE"].kind, "toggle"
+        )
+        self.assertEqual(
+            data.FIELD_BY_KEY["VLLM_TRITON_NONCAUSAL_SPLITK"].kind, "toggle"
+        )
+        self.assertEqual(
+            data.FIELD_BY_KEY["VLLM_TRITON_NONCAUSAL_SPLITK"].category,
+            "speculative",
+        )
+        self.assertIn("VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE", data.BOOLEAN_KEYS)
+        self.assertIn("VLLM_TRITON_NONCAUSAL_SPLITK", data.BOOLEAN_KEYS)
         self.assertEqual(data.FIELD_BY_KEY["OPTIMIZATION_LEVEL"].options, ("", "0", "1", "2", "3"))
         self.assertEqual(
             data.FIELD_BY_KEY["VLLM_DFLASH_PREP_SEQ_LENS"].options,
@@ -1870,7 +1915,10 @@ class ConsoleDataTests(unittest.TestCase):
                 "ACTIVATION_STEERING=1\nACTIVATION_STEERING_VECTORS=/vectors/steer.json\n"
                 "ACTIVATION_STEERING_CAPTURE=capture-1\nVLLM_KV_CACHE_LAYOUT=LBNHC\n"
                 "NCCL_P2P_LEVEL=SYS\nPREFIX_CACHE_RETENTION_INTERVAL=17920\n"
-                "PREFIX_CACHE_NEXT_TURN_RETENTION=1\n",
+                "PREFIX_CACHE_NEXT_TURN_RETENTION=1\n"
+                "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1\n"
+                "VLLM_DFLASH_PREP_SEQ_LENS=1\n"
+                "VLLM_TRITON_NONCAUSAL_SPLITK=1\n",
                 encoding="utf-8",
             )
             config = data.LauncherConfig(
@@ -1897,6 +1945,9 @@ class ConsoleDataTests(unittest.TestCase):
                 "NCCL_P2P_LEVEL=SYS",
                 "PREFIX_CACHE_RETENTION_INTERVAL=17920",
                 "PREFIX_CACHE_NEXT_TURN_RETENTION=1",
+                "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1",
+                "VLLM_DFLASH_PREP_SEQ_LENS=1",
+                "VLLM_TRITON_NONCAUSAL_SPLITK=1",
             ):
                 self.assertIn(item, args)
 
@@ -9385,6 +9436,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],
                 [
+                    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
                     "SAFETY_DIAGNOSTICS",
                     "GRAPH_POLICY",
                     "OPTIMIZATION_LEVEL",
@@ -9474,8 +9526,10 @@ class ConsoleAppTests(unittest.TestCase):
                 ],
             )
             app.select_setting_category(categories.index("speculative"))
+            speculative_keys = [spec.key for spec in app.settings_fields()]
+            self.assertIn("VLLM_TRITON_NONCAUSAL_SPLITK", speculative_keys)
             self.assertEqual(
-                [spec.key for spec in app.settings_fields()][-1],
+                speculative_keys[-1],
                 "PER_REQUEST_SPEC_DECODE_METRICS",
             )
             app.select_setting_category(categories.index("service"))
@@ -9649,7 +9703,7 @@ class ConsoleAppTests(unittest.TestCase):
 
     def test_saved_legacy_fp8kv_profile_resolves_to_400k(self) -> None:
         old = "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env"
-        new = "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+        new = "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
         profile_body = (
             "MODEL_FAMILY=muse_glimmer\n"
             "MODEL_VARIANT=int4\n"
@@ -9708,6 +9762,47 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(config.profile_file, str(target))
             self.assertEqual(config.base.get("MAX_MODEL_LEN"), "400000")
             self.assertNotIn("MAX_MODEL_LEN", config.explicit)
+
+    def test_saved_legacy_flat_muse_quant_profile_resolves_to_quality(self) -> None:
+        old = (
+            "muse15-30b/nvfp4_w4a16/2x16G/tp2/"
+            "dflash2-nvfp4kv-1x1M-text-image.env"
+        )
+        new = (
+            "muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/"
+            "dflash2-nvfp4kv-1x1M-text-image.env"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp) / "profiles"
+            target = pdir / new
+            target.parent.mkdir(parents=True)
+            target.write_text("KV_CACHE_DTYPE=nvfp4\n", encoding="utf-8")
+            self.assertEqual(data.resolve_legacy_profile(old, pdir), new)
+            self.assertEqual(
+                data.resolve_legacy_profile_file(str(pdir / old)), str(target)
+            )
+
+    def test_legacy_muse_context_profiles_alias_to_normal(self) -> None:
+        cases = {
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env",
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x250K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x240K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x230K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp) / "profiles"
+            for new in set(cases.values()):
+                target = pdir / new
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("", encoding="utf-8")
+            for old, new in cases.items():
+                self.assertEqual(data.resolve_legacy_profile(old, pdir), new)
 
     def test_monitor_sampling_interval_setting_and_persistence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

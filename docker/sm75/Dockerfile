@@ -297,13 +297,17 @@ RUN --mount=type=bind,source=docker/sm75/patches/muse,target=/muse-patches \
 
 FROM muse-runtime AS default-runtime
 
-# General per-request activation steering for Muse-Glimmer and Qwen4Exp.
-# Applied after the model patches so the hunks see the final runtime sources.
+# General per-request activation steering for Muse-Glimmer and Qwen4Exp, plus
+# the trace-replay max-model-len guard. Applied after the model patches so the
+# hunks see the final runtime sources.
 RUN --mount=type=bind,source=docker/sm75/patches/steering,target=/steering \
+    --mount=type=bind,source=docker/sm75/patches/sampling/trace-replay-max-len.patch,target=/trace-replay-max-len.patch \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /steering/activation-steering.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /trace-replay-max-len.patch; \
     python3 -m compileall -q \
         "$site/vllm/activation_steering.py" \
         "$site/vllm/envs.py" \
@@ -316,7 +320,9 @@ RUN --mount=type=bind,source=docker/sm75/patches/steering,target=/steering \
         "$site/vllm/v1/worker/gpu/input_batch.py" \
         "$site/vllm/v1/worker/gpu/model_runner.py" \
         "$site/vllm/v1/worker/gpu/states.py" \
+        "$site/vllm/v1/worker/gpu/sample/trace_replay.py" \
         "$site/vllm/model_executor/models/muse_glimmer.py" \
+        "$site/vllm/sampling_params.py" \
         "$site/vllm/models/qwen4_exp/nvidia/model.py"; \
     python3 -c 'from vllm.activation_steering import ActivationSteeringRegistry, parse_activation_steering_xargs'
 
@@ -409,6 +415,8 @@ RUN --mount=type=bind,source=docker/sm75/patches/kv_cache/swa-next-turn-retentio
 # prefetched values against the original synchronous read.
 # Adapted from lepoulet1/VLLM-SM75-lepoulet 7851c990bcb4c087ba85b056b4084b5dc32e12e7
 # (docker/sm75/lepoulet/02-preparation-avancee.patch, Apache-2.0).
+# 0003 plans single-request verification steps before their length is known.
+# 0004 lets DFlash's non-causal draft queries use Triton split-K.
 RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
@@ -416,9 +424,35 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
         < /dflash-patches/0001-dflash-prep-seq-lens.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /dflash-patches/0002-rejection-sampling-residual-fp32.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /dflash-patches/0003-plan-ahead.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /dflash-patches/0004-triton-split-k-non-causal.patch; \
     python3 -m compileall -q \
         "$site/vllm/envs.py" \
         "$site/vllm/v1/attention/backends/flashinfer.py" \
+        "$site/vllm/v1/attention/ops/triton_unified_attention.py" \
         "$site/vllm/v1/worker/gpu/model_runner.py" \
         "$site/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py"; \
     python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; from vllm.v1.worker.gpu.spec_decode import rejection_sampler_utils as rsu; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0; assert hasattr(rsu, "_compute_max_and_sumexp_excluding_max")'
+
+# Muse W4A8 decode: q/k/v and the output gate read the same input and each fill
+# about half of TU102, so compute them in one call.
+RUN --mount=type=bind,source=docker/sm75/patches/muse/w4a8-merge-output-gate.patch,target=/w4a8-merge-output-gate.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /w4a8-merge-output-gate.patch; \
+    python3 -m compileall -q "$site/vllm/model_executor/models/muse_glimmer.py"
+
+# Check the lengths of allowed_token_ids, logit_bias, stop token ids and
+# bad_words in the API process. The worker raises for lists that are too long,
+# which ends the engine for every client; see vllm-project/vllm#55164 and
+# #73013. Python only, so the stages above stay cached.
+RUN --mount=type=bind,source=docker/sm75/patches/sampling/sampler-list-limits.patch,target=/sampler-list-limits.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /sampler-list-limits.patch; \
+    python3 -m compileall -q \
+        "$site/vllm/sampling_params.py" \
+        "$site/vllm/v1/engine/input_processor.py"; \
+    python3 -c 'from vllm import SamplingParams; from vllm.v1.engine.input_processor import InputProcessor; assert hasattr(SamplingParams, "verify_sampler_limits")'

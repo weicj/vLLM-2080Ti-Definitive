@@ -1254,6 +1254,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_spec_disable_padded": "Disable padded drafter batch",
         "field_spec_local_argmax": "Draft local argmax reduction",
         "field_dflash_prep_seq_lens": "FlashInfer speculative seq_lens prefetch",
+        "field_muse_merge_gate": "Muse W4A8 output-gate merge",
+        "field_triton_splitk": "Triton non-causal split-K",
         "field_mamba_cache_mode": "Mamba cache mode",
         "field_custom_all_reduce": "Custom all-reduce mode",
         "field_disable_custom_all_reduce": "Disable custom all-reduce",
@@ -1687,6 +1689,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_spec_disable_padded": "禁用草稿 padding batch",
         "field_spec_local_argmax": "草稿本地 argmax 归约",
         "field_dflash_prep_seq_lens": "FlashInfer 投机 seq_lens 预取",
+        "field_muse_merge_gate": "Muse W4A8 输出门控合并",
+        "field_triton_splitk": "Triton 非因果 split-K",
         "field_mamba_cache_mode": "Mamba 缓存模式",
         "field_custom_all_reduce": "自定义 all-reduce 模式",
         "field_disable_custom_all_reduce": "禁用自定义 all-reduce",
@@ -2717,6 +2721,9 @@ PROFILE_KEYS: tuple[str, ...] = (
     "MM_PROCESSOR_KWARGS",
     "SKIP_MM_PROFILING",
     "VLLM_SM75_WINT8_LINEAR",
+    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
+    "VLLM_DFLASH_PREP_SEQ_LENS",
+    "VLLM_TRITON_NONCAUSAL_SPLITK",
 )
 
 PROFILE_RESET_KEYS = tuple(k for k in PROFILE_KEYS if k not in {"MODE", *RUNTIME_POLICY_KEYS})
@@ -2781,7 +2788,6 @@ EXTRA_CONFIG_KEYS = (
     "SERVED_NAME",
     "SPECULATIVE_MODEL",
     "PER_REQUEST_SPEC_DECODE_METRICS",
-    "VLLM_DFLASH_PREP_SEQ_LENS",
     "PREFILL_SCHEDULE_INTERVAL",
     "PROFILE_DIR",
     "PROFILE",
@@ -2883,6 +2889,8 @@ BOOLEAN_KEYS = {
     "SKIP_STARTUP_SMOKE",
     "VLLM_SM75_PREFER_HUMMING",
     "DEEPSEEK_MARLIN",
+    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
+    "VLLM_TRITON_NONCAUSAL_SPLITK",
     "SAFETY_DIAGNOSTICS",
     "LIVE_METRICS",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
@@ -3076,8 +3084,56 @@ def read_env_profile(path: Path) -> dict[str, str]:
 # state. Keep this in sync with launcher.sh's legacy profile translation.
 LEGACY_PROFILE_ALIASES: dict[str, str] = {
     "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env":
-        "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x250K-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x240K-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x230K-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+    "muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env":
+        "muse15-30b/normal/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env",
+    "muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env":
+        "muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+    "muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env":
+        "muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env",
+    "muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env":
+        "muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env",
 }
+
+
+def _rewrite_legacy_muse_profile(relative: str) -> str:
+    """Translate pre-tier-first Muse relative paths to the shipped layout."""
+    cleaned = relative.replace("\\", "/").strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    for quant in ("nvfp4_w4a16", "fp8_w8a16", "int8_w8a8"):
+        old = f"muse15-30b/{quant}/"
+        if cleaned.startswith(old):
+            return f"muse15-30b/quality/{quant}/" + cleaned[len(old):]
+    for tier in ("quality", "normal", "fast", "aggressive"):
+        old = f"muse15-30b/int4_w4a8/{tier}/"
+        if cleaned.startswith(old):
+            return f"muse15-30b/{tier}/int4_w4a8/" + cleaned[len(old):]
+    old = "muse15-30b/int4_w4a8/"
+    if cleaned.startswith(old):
+        return "muse15-30b/normal/int4_w4a8/" + cleaned[len(old):]
+    seconds = "muse15-30b/fastdecode/int4_w4a8/"
+    if cleaned.startswith(seconds):
+        return "muse15-30b/aggressive/int4_w4a8/" + cleaned[len(seconds):]
+    return relative
 
 
 def resolve_legacy_profile(profile: str, profile_dir: Path) -> str:
@@ -3088,6 +3144,9 @@ def resolve_legacy_profile(profile: str, profile_dir: Path) -> str:
     mapped = LEGACY_PROFILE_ALIASES.get(cleaned)
     if mapped and (profile_dir / mapped).is_file():
         return mapped
+    rewritten = _rewrite_legacy_muse_profile(cleaned)
+    if rewritten != cleaned and (profile_dir / rewritten).is_file():
+        return rewritten
     return profile
 
 
@@ -3102,6 +3161,16 @@ def resolve_legacy_profile_file(profile_file: str) -> str:
                 if Path(candidate).is_file():
                     return candidate
                 break
+    marker = "/muse15-30b/"
+    idx = cleaned.find(marker)
+    if idx != -1:
+        root = cleaned[:idx]
+        relative = cleaned[idx + 1 :]
+        rewritten = _rewrite_legacy_muse_profile(relative)
+        if rewritten != relative:
+            candidate = root + "/" + rewritten
+            if Path(candidate).is_file():
+                return candidate
     return profile_file
 
 
@@ -3362,6 +3431,14 @@ def score_profile(profile: ProfileInfo, family: str, quant: str, gpu_count: int)
         score += 2
     if "/quality/" in name:
         score += 30
+    if "/normal/" in name:
+        score += 30
+    if "/fast/" in name:
+        score -= 5
+    if "/aggressive/" in name:
+        score -= 15
+    if "/fastdecode/" in name:
+        score -= 10
     return score
 
 
@@ -4282,6 +4359,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("SPECULATIVE_DRAFT_TP_SIZE", "field_spec_draft_tp", "speculative", "int"),
     FieldSpec("SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION", "field_spec_local_argmax", "speculative", "toggle", arch_scope="sm75"),
     FieldSpec("VLLM_DFLASH_PREP_SEQ_LENS", "field_dflash_prep_seq_lens", "speculative", "choice", ("", "0", "1", "2"), arch_scope="sm75"),
+    FieldSpec("VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE", "field_muse_merge_gate", "runtime", "toggle", arch_scope="sm75"),
+    FieldSpec("VLLM_TRITON_NONCAUSAL_SPLITK", "field_triton_splitk", "speculative", "toggle", arch_scope="sm75"),
     FieldSpec("PER_REQUEST_SPEC_DECODE_METRICS", "field_spec_metrics", "speculative", "choice", ("none", "summary", "detailed")),
     FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "choice", ("", "2"), arch_scope="sm75"),
     FieldSpec("NCCL_P2P_LEVEL", "field_nccl_p2p_level", "parallel", "choice", (
@@ -4527,6 +4606,7 @@ MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
     "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
     "QWEN4_QSA_INDEXER_DECODE_WMMA": frozenset({"qwen4_moe"}),
     "VLLM_SM75_PREFER_HUMMING": frozenset({"qwen4_moe", "qwen35", "qwen35moe"}),
+    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE": frozenset({"muse_glimmer"}),
     "DEEPSEEK_MARLIN": frozenset({"deepseek_v41"}),
 }
 REASONING_PARSER_FAMILY_DEFAULTS: dict[str, str] = {

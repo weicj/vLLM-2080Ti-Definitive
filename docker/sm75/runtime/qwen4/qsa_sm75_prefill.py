@@ -124,7 +124,9 @@ def qsa_short_prefill_rows(
         value = value.view(torch.float8_e4m3fn).to(torch.float16).mul_(
             2.0 ** E4M3_HALF_EXPONENT
         )
-        log2_scale, out_scale = decode_scale_factors(k_scale, v_scale, dim)
+        log2_scale, out_scale = decode_scale_factors(
+            k_scale, v_scale, dim, validate=False,
+        )
     tile_rows = 256
     if output is None:
         output = torch.empty(query.shape, device=query.device, dtype=torch.float32)

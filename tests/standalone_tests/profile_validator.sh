@@ -107,7 +107,7 @@ expect_invalid "$case_dir" 'duplicate key MAX_NUM_SEQS'
 
 case_dir="$TEST_ROOT/legacy-dir/fast"
 write_valid_profile "$case_dir" >/dev/null
-expect_invalid "$TEST_ROOT/legacy-dir" 'fast/normal must be selected by the launcher'
+expect_invalid "$TEST_ROOT/legacy-dir" 'profiles must use <model>/<quantization>'
 
 case_dir="$TEST_ROOT/yarn"
 profile=$(write_valid_profile "$case_dir" 'yarn-fp16kv-1x131k-text-only.env')
@@ -168,11 +168,11 @@ printf 'QWEN4_QSA_INDEXER_DECODE_WMMA=1\n' >> \
 expect_valid "$case_dir"
 
 case_dir="$TEST_ROOT/wmma-non-qwen4"
-mkdir -p "$case_dir/muse15-30b/int4_w4a8/2x16G/tp2"
-cp "$ROOT/profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
-  "$case_dir/muse15-30b/int4_w4a8/2x16G/tp2/"
+mkdir -p "$case_dir/muse15-30b/normal/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+  "$case_dir/muse15-30b/normal/int4_w4a8/2x16G/tp2/"
 printf 'QWEN4_QSA_INDEXER_DECODE_WMMA=1\n' >> \
-  "$case_dir/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
+  "$case_dir/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
 expect_invalid "$case_dir" 'QWEN4_QSA_INDEXER_DECODE_WMMA=1 requires MODEL_FAMILY=qwen4_moe'
 
 case_dir="$TEST_ROOT/user-profile-ok"
@@ -183,7 +183,7 @@ expect_valid "$case_dir"
 
 case_dir="$TEST_ROOT/muse-staging-in-profile"
 mkdir -p "$case_dir/muse15-30b/user"
-cp "$ROOT/profiles/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+cp "$ROOT/profiles/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
   "$case_dir/muse15-30b/user/"
 printf 'MUSE_INT4_FLASHINFER_STAGING_MIB=16\n' >> \
   "$case_dir/muse15-30b/user/dflash2-int4kv-4x220K-text-image.env"
@@ -222,5 +222,72 @@ SPECULATIVE_METHOD=none
 SPECULATIVE_TOKENS=0
 ENV
 expect_valid "$case_dir"
+
+case_dir="$TEST_ROOT/fastdecode-profile-ok"
+mkdir -p "$case_dir/muse15-30b/fast/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env" \
+  "$case_dir/muse15-30b/fast/int4_w4a8/2x16G/tp2/"
+expect_valid "$case_dir"
+sed -i 's/^VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=.*/VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=2/' \
+  "$case_dir/muse15-30b/fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env"
+expect_invalid "$case_dir" 'VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE must be 0 or 1 when present'
+
+case_dir="$TEST_ROOT/fastdecode-bad-splitk"
+mkdir -p "$case_dir/muse15-30b/aggressive/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env" \
+  "$case_dir/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/"
+sed -i 's/^VLLM_TRITON_NONCAUSAL_SPLITK=.*/VLLM_TRITON_NONCAUSAL_SPLITK=2/' \
+  "$case_dir/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env"
+expect_invalid "$case_dir" 'VLLM_TRITON_NONCAUSAL_SPLITK must be 0 or 1 when present'
+
+case_dir="$TEST_ROOT/muse-merge-gate-wrong-family"
+mkdir -p "$case_dir/qwen38-27b/int4_w4a16/2x16G/tp2"
+cp "$ROOT/profiles/qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env" \
+  "$case_dir/qwen38-27b/int4_w4a16/2x16G/tp2/"
+printf 'VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1\n' >> \
+  "$case_dir/qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env"
+expect_invalid "$case_dir" 'VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE requires a Muse-Glimmer profile'
+
+case_dir="$TEST_ROOT/fastdecode-bad-dflash-prefetch"
+mkdir -p "$case_dir/muse15-30b/aggressive/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env" \
+  "$case_dir/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/"
+sed -i 's/^VLLM_DFLASH_PREP_SEQ_LENS=.*/VLLM_DFLASH_PREP_SEQ_LENS=3/' \
+  "$case_dir/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env"
+expect_invalid "$case_dir" 'VLLM_DFLASH_PREP_SEQ_LENS must be 0, 1, or 2 when present'
+
+case_dir="$TEST_ROOT/muse-normal-tier-bad-merge"
+mkdir -p "$case_dir/muse15-30b/normal/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env" \
+  "$case_dir/muse15-30b/normal/int4_w4a8/2x16G/tp2/"
+sed -i 's/^VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=0/VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1/' \
+  "$case_dir/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+expect_invalid "$case_dir" 'normal Muse profiles must enable only VLLM_DFLASH_PREP_SEQ_LENS=1'
+
+case_dir="$TEST_ROOT/muse-tier-wrong-model"
+mkdir -p "$case_dir/qwen38-27b/fast/int4_w4a16/2x16G/tp2"
+cp "$ROOT/profiles/qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env" \
+  "$case_dir/qwen38-27b/fast/int4_w4a16/2x16G/tp2/"
+expect_invalid "$case_dir" 'normal/fast/aggressive profile tiers are only supported for muse15-30b/int4_w4a8'
+
+case_dir="$TEST_ROOT/muse-tier-wrong-quant"
+mkdir -p "$case_dir/muse15-30b/normal/fp8_w8a16/4x16G/tp2pp2"
+cp "$ROOT/profiles/muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env" \
+  "$case_dir/muse15-30b/normal/fp8_w8a16/4x16G/tp2pp2/"
+printf '\nVLLM_DFLASH_PREP_SEQ_LENS=1\n' >> \
+  "$case_dir/muse15-30b/normal/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+expect_invalid "$case_dir" 'normal/fast/aggressive profile tiers are only supported for muse15-30b/int4_w4a8'
+
+case_dir="$TEST_ROOT/muse-quality-nvfp4kv-ok"
+mkdir -p "$case_dir/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env" \
+  "$case_dir/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/"
+expect_valid "$case_dir"
+
+case_dir="$TEST_ROOT/muse-flat-layout-invalid"
+mkdir -p "$case_dir/muse15-30b/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+  "$case_dir/muse15-30b/int4_w4a8/2x16G/tp2/"
+expect_invalid "$case_dir" 'Muse profiles must use muse15-30b/<quality|normal|fast|aggressive>/<quantization>'
 
 echo "profile_validator_ok"

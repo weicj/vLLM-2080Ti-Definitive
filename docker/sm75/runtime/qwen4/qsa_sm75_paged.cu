@@ -40,6 +40,7 @@
 //   output_gate variants) and NUM_SPLITS>1 (partials for the Triton merge).
 //
 #include <torch/extension.h>
+#include <cstdint>
 #include <c10/cuda/CUDAException.h>
 #include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAStream.h>
@@ -461,10 +462,22 @@ void qsa_attn_wmma_launch(
     const torch::Tensor& lut) {
     TORCH_CHECK(q.is_cuda() && q.dim() == 3 && q.scalar_type() == at::kHalf,
                 "q must be CUDA fp16 [rows, heads, 256]");
+    const auto q_device = q.device();
+    TORCH_CHECK(k_cache.device() == q_device &&
+                    v_cache.device() == q_device &&
+                    indices.device() == q_device &&
+                    block_table.device() == q_device &&
+                    token_to_req.device() == q_device &&
+                    partial_output.device() == q_device &&
+                    partial_lse.device() == q_device &&
+                    output.device() == q_device &&
+                    output_gate.device() == q_device,
+                "all QSA tensors must be on q's CUDA device");
     TORCH_CHECK(q.size(2) == QSA_HEAD_DIM, "HEAD_DIM must be 256");
     TORCH_CHECK(k_cache.dim() == 4 && v_cache.dim() == 4 &&
                     k_cache.sizes() == v_cache.sizes(),
                 "k_cache/v_cache must be 4-D with equal shapes");
+    TORCH_CHECK(k_cache.size(1) > 0, "cache page size must be positive");
     const int64_t rows = q.size(0);
     const int64_t heads = q.size(1);
     const int64_t kv_heads = k_cache.size(2);
@@ -490,17 +503,29 @@ void qsa_attn_wmma_launch(
     TORCH_CHECK(output_gate.scalar_type() == at::kHalf &&
                     output_gate.sizes() == q.sizes(),
                 "output_gate must be fp16 with q's shape");
+    TORCH_CHECK(output.dim() == 3 && output.sizes() == q.sizes(),
+                "output must be 3-D with q's shape");
     TORCH_CHECK(return_lse ? output.scalar_type() == at::kFloat
                            : output.scalar_type() == at::kHalf,
                 "output dtype must be fp32 with return_lse else fp16");
     TORCH_CHECK(!packed ||
                     (lut.defined() && lut.scalar_type() == at::kHalf &&
-                     lut.numel() == 256),
+                     lut.numel() == 256 && lut.is_contiguous() &&
+                     lut.device() == q_device),
                 "packed KV paths require a 256-entry half LUT");
+    TORCH_CHECK(!lut.defined() || lut.device() == q_device,
+                "LUT must be on q's CUDA device when provided");
     TORCH_CHECK(q.stride(2) == 1 && k_cache.stride(3) == 1 && v_cache.stride(3) == 1 &&
                     indices.stride(1) == 1 && block_table.stride(1) == 1 &&
-                    token_to_req.stride(0) == 1 && output.stride(2) == 1,
+                    token_to_req.stride(0) == 1 && output.stride(2) == 1 &&
+                    output_gate.stride(2) == 1,
                 "innermost dims must be contiguous");
+    if (rows == 0) return;
+    TORCH_CHECK(k_cache.data_ptr() != nullptr &&
+                    v_cache.data_ptr() != nullptr &&
+                    reinterpret_cast<std::uintptr_t>(k_cache.data_ptr()) % 16 == 0 &&
+                    reinterpret_cast<std::uintptr_t>(v_cache.data_ptr()) % 16 == 0,
+                "cache base pointers must be 16-byte aligned for the WMMA gather");
     // Vectorized gather needs 16-B-aligned cache strides (elements * itemsize).
     for (int dim_idx = 0; dim_idx < 3; ++dim_idx) {
         const auto kstride = k_cache.stride(dim_idx) *
@@ -511,12 +536,27 @@ void qsa_attn_wmma_launch(
                     "cache strides must be 16-byte multiples for the WMMA gather");
     }
 
-    if (rows == 0) return;
-
     const int64_t sel_width = indices.size(1) - 1;
     const int num_tiles = static_cast<int>((sel_width + QSA_BLOCK_N - 1) / QSA_BLOCK_N);
     TORCH_CHECK(num_splits >= 1 && num_splits <= num_tiles,
                 "num_splits out of range [1, num_tiles]");
+    if (num_splits > 1) {
+        const int64_t expected_parts =
+            num_splits * rows * heads * QSA_HEAD_DIM;
+        const int64_t expected_lse = num_splits * rows * heads;
+        TORCH_CHECK(partial_output.scalar_type() == at::kFloat &&
+                        partial_lse.scalar_type() == at::kFloat &&
+                        partial_output.is_contiguous() &&
+                        partial_lse.is_contiguous() &&
+                        partial_output.numel() >= expected_parts &&
+                        partial_lse.numel() >= expected_lse,
+                    "split-K QSA needs contiguous fp32 partial buffers");
+    } else if (return_lse) {
+        TORCH_CHECK(partial_lse.scalar_type() == at::kFloat &&
+                        partial_lse.is_contiguous() &&
+                        partial_lse.numel() >= rows * heads,
+                    "QSA return_lse needs a contiguous fp32 partial_lse buffer");
+    }
 
     const c10::cuda::CUDAGuard guard(q.device());
     const cudaStream_t stream = c10::cuda::getCurrentCUDAStream();

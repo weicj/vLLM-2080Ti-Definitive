@@ -1385,6 +1385,9 @@ ROUTE_PROFILE_KEYS=(
   MESSAGE_TYPE
   MM_PROCESSOR_KWARGS
   SKIP_MM_PROFILING
+  VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE
+  VLLM_DFLASH_PREP_SEQ_LENS
+  VLLM_TRITON_NONCAUSAL_SPLITK
   VLLM_SM75_WINT8_LINEAR
 )
 
@@ -1433,6 +1436,9 @@ PROFILE_RESET_KEYS=(
   MESSAGE_TYPE
   MM_PROCESSOR_KWARGS
   SKIP_MM_PROFILING
+  VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE
+  VLLM_DFLASH_PREP_SEQ_LENS
+  VLLM_TRITON_NONCAUSAL_SPLITK
   VLLM_SM75_WINT8_LINEAR
 )
 
@@ -2275,6 +2281,9 @@ profile_key_supported_for_family() {
     QWEN4_*)
       [[ "$family" == qwen4_moe || "$family" == qwen4 ]]
       ;;
+    VLLM_MUSE_*)
+      [[ "$family" == muse_glimmer ]]
+      ;;
     MUSE_*)
       [[ "$family" == muse_glimmer ]]
       ;;
@@ -2321,7 +2330,8 @@ profile_key_is_allowed() {
   case "$1" in
     MODE|SAFETY_DIAGNOSTICS|GRAPH_POLICY|QWEN4_HC_SP|LIVE_METRICS|QWEN4_SM75_TUNING|QWEN4_QSA_INDEXER_DECODE_WMMA|QWEN4_SM75_DEFAULT_KV_SCALES|QWEN4_QSA_PREFILL|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|ENABLE_YARN|MAX_MODEL_LEN|GPU_UTIL|NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|VLLM_SM75_WINT8_LINEAR)
+SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|VLLM_SM75_WINT8_LINEAR|\
+VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE|VLLM_DFLASH_PREP_SEQ_LENS|VLLM_TRITON_NONCAUSAL_SPLITK)
       return 0
       ;;
     *)
@@ -2687,6 +2697,20 @@ translate_legacy_profile_relative() {
     esac
   fi
 
+  if [[ "$model" == muse15-30b ]]; then
+    if [[ "$quant" == int4_w4a8 ]]; then
+      for tier in normal quality fast aggressive; do
+        if [[ -f "$PROFILE_DIR/$model/$tier/$quant/$hw/$topo/$fname" ]]; then
+          printf '%s\n' "$model/$tier/$quant/$hw/$topo/$fname"
+          return 0
+        fi
+      done
+    elif [[ -f "$PROFILE_DIR/$model/quality/$quant/$hw/$topo/$fname" ]]; then
+      printf '%s\n' "$model/quality/$quant/$hw/$topo/$fname"
+      return 0
+    fi
+  fi
+
   newrel="$model/$quant/$hw/$topo/$fname"
   [[ "$newrel" != "$rel" ]] || return 1
   if [[ ! -f "$PROFILE_DIR/$newrel" && -f "$PROFILE_DIR/$model/experimental/$quant/$hw/$topo/$fname" ]]; then
@@ -2729,6 +2753,24 @@ resolve_profile_file() {
   if [[ -z "${PROFILE_FILE:-}" && -z "${PROFILE:-}" ]]; then
     return 1
   fi
+  case "$file" in
+    "$PROFILE_DIR"/muse15-30b/int4_w4a8/quality/*|"$PROFILE_DIR"/muse15-30b/int4_w4a8/normal/*|"$PROFILE_DIR"/muse15-30b/int4_w4a8/fast/*|"$PROFILE_DIR"/muse15-30b/int4_w4a8/aggressive/*)
+      relative=${file#"$PROFILE_DIR"/muse15-30b/int4_w4a8/}
+      tier=${relative%%/*}
+      rest=${relative#*/}
+      if [[ -f "$PROFILE_DIR/muse15-30b/$tier/int4_w4a8/$rest" ]]; then
+        printf '%s\n' "$PROFILE_DIR/muse15-30b/$tier/int4_w4a8/$rest"
+        return 0
+      fi
+      ;;
+    "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/*.env|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x22G/tp2/*.env)
+      relative=${file#"$PROFILE_DIR"/muse15-30b/int4_w4a8/}
+      if [[ -f "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/$relative" ]]; then
+        printf '%s\n' "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/$relative"
+        return 0
+      fi
+      ;;
+  esac
   if local legacy; legacy=$(translate_legacy_profile_path "$file" 2>/dev/null) && [[ -f "$legacy" ]]; then
     printf '%s\n' "$legacy"
     return 0
@@ -2748,7 +2790,7 @@ resolve_profile_file() {
       renamed="${file%/*}/dflash2-int4kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image)
-      renamed="${file%/*}/dflash2-fp8kv-2x400K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-1x900K-text-image.env"
@@ -2826,16 +2868,25 @@ resolve_profile_file() {
       renamed="${file%/*}/tp4/${file##*/}"
       ;;
     */4xT10/muse15-30b/int8/dflash2-fp8kv-2x425K-text-image|"$PROFILE_DIR"/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x425K-text-image)
-      renamed="$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image)
-      renamed="${file%/*}/dflash2-int4kv-2x500K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x250K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x240K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x230K-text-image)
-      renamed="${file%/*}/dflash2-int4kv-4x220K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image)
+      renamed="$PROFILE_DIR/muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image)
+      renamed="$PROFILE_DIR/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image)
+      renamed="$PROFILE_DIR/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image)
-      renamed="${file%/*}/dflash2-fp8kv-2x500K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x200K-text-image)
       renamed="${file%/*}/dflash2-fp16kv-2x262K-text-image.env"
@@ -3175,6 +3226,8 @@ save_manager_state() {
     printf 'VLLM_ENFORCE_STRICT_TOOL_CALLING=%q\n' "${VLLM_ENFORCE_STRICT_TOOL_CALLING:-}"
     printf 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=%q\n' "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}"
     printf 'VLLM_DFLASH_PREP_SEQ_LENS=%q\n' "${VLLM_DFLASH_PREP_SEQ_LENS:-}"
+    printf 'VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=%q\n' "${VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE:-}"
+    printf 'VLLM_TRITON_NONCAUSAL_SPLITK=%q\n' "${VLLM_TRITON_NONCAUSAL_SPLITK:-}"
     # Mode-derived values (ENFORCE_EAGER / DISABLE_LOG_STATS) are not saved:
     # they are recomputed by apply_mode from MODE on every run.
     printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-}"
@@ -3409,6 +3462,33 @@ default_qwen_reasoning_parser_applies() {
       ;;
   esac
   return 1
+}
+
+family_tool_call_parser() {
+  case "${MODEL_FAMILY:-}" in
+    qwen4_moe) echo qwen4 ;;
+    muse_glimmer) echo muse_glimmer ;;
+    *) echo qwen3_xml ;;
+  esac
+}
+
+clear_stale_family_tool_parser() {
+  if config_key_has_explicit_value TOOL_CALL_PARSER ||
+    [[ "${TOOL_CALL_PARSER:-}" == "$(family_tool_call_parser)" ]]; then
+    return 0
+  fi
+  case "${MODEL_FAMILY:-}:${TOOL_CALL_PARSER:-}" in
+    # The default of a family selected before does not fit this one.
+    *:qwen3_xml|*:qwen4|*:muse_glimmer) TOOL_CALL_PARSER="" ;;
+  esac
+}
+
+apply_family_tool_parser_default() {
+  if config_key_has_explicit_value TOOL_CALL_PARSER; then
+    return 0
+  fi
+  clear_stale_family_tool_parser
+  TOOL_CALL_PARSER=${TOOL_CALL_PARSER:-$(family_tool_call_parser)}
 }
 
 apply_family_reasoning_defaults() {
@@ -4168,6 +4248,7 @@ _sm75_key_is_sm75_only() {
     PREFIX_CACHE_NEXT_TURN_RETENTION|ACTIVATION_STEERING|\
     ACTIVATION_STEERING_VECTORS|ACTIVATION_STEERING_CAPTURE|\
     DECODE_CONTEXT_PARALLEL_SIZE|VLLM_DFLASH_PREP_SEQ_LENS|\
+    VLLM_TRITON_NONCAUSAL_SPLITK|\
     VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC|VLLM_SPARSE_INDEXER_MAX_LOGITS_MB|\
     VLLM_USE_BREAKABLE_CUDAGRAPH|SPECULATIVE_DRAFT_SAMPLE_METHOD|\
     SPECULATIVE_DISABLE_PADDED_DRAFTER_BATCH|SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION)
@@ -6452,8 +6533,9 @@ edit_tool_calling_menu() {
       ;;
     "auto tool choice")
       ENABLE_AUTO_TOOL_CHOICE=1
+      clear_stale_family_tool_parser
       if [[ -z "${TOOL_CALL_PARSER:-}" ]]; then
-        TOOL_CALL_PARSER=$(prompt_default "Tool call parser" "qwen3_xml") || return 0
+        TOOL_CALL_PARSER=$(prompt_default "Tool call parser" "$(family_tool_call_parser)") || return 0
       fi
       VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-1}
       save_manager_state
@@ -9038,6 +9120,18 @@ validate_dflash_prep_seq_lens() {
   export VLLM_DFLASH_PREP_SEQ_LENS
 }
 
+validate_fastdecode_env_switches() {
+  local key value
+  for key in VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_TRITON_NONCAUSAL_SPLITK; do
+    value=${!key:-}
+    if [[ -n "$value" && "$value" != 0 && "$value" != 1 ]]; then
+      echo "ERROR: $key must be 0 or 1." >&2
+      return 1
+    fi
+    export "$key"
+  done
+}
+
 graph_policy_normalize() {
   case "${1:-}" in
     auto|eager|default|piecewise|full_decode_only|full_and_piecewise) printf '%s\n' "$1" ;;
@@ -11363,9 +11457,15 @@ prepare_runtime_defaults() {
     return 1
   fi
   if muse_int4_kv_selected; then
-    RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=${MUSE_INT4_FLASHINFER_STAGING_MIB:-32}
+    # An explicitly exported VLLM_* value wins in the runtime; validate and
+    # display that effective value instead of the interactive default.
+    if [[ -n "${VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB:-}" ]]; then
+      RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=$VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB
+    else
+      RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=${MUSE_INT4_FLASHINFER_STAGING_MIB:-32}
+    fi
     if [[ ! "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" =~ ^[1-9][0-9]*$ ]]; then
-      echo "ERROR: MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer." >&2
+      echo "ERROR: MUSE_INT4_FLASHINFER_STAGING_MIB / VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer." >&2
       return 1
     fi
   fi
@@ -11551,14 +11651,7 @@ prepare_runtime_defaults() {
   ENABLE_AUTO_TOOL_CHOICE=$(normalize_bool "${ENABLE_AUTO_TOOL_CHOICE:-0}")
   apply_family_reasoning_defaults
   if [[ "$ENABLE_AUTO_TOOL_CHOICE" == "1" ]]; then
-    if ! config_key_has_explicit_value TOOL_CALL_PARSER; then
-      if [[ "$MODEL_FAMILY" == qwen4_moe ]]; then
-        TOOL_CALL_PARSER=qwen4
-      else
-        [[ "${TOOL_CALL_PARSER:-}" != qwen4 ]] || TOOL_CALL_PARSER=""
-        TOOL_CALL_PARSER=${TOOL_CALL_PARSER:-qwen3_xml}
-      fi
-    fi
+    apply_family_tool_parser_default
     if ! config_key_has_explicit_value VLLM_ENFORCE_STRICT_TOOL_CALLING; then
       VLLM_ENFORCE_STRICT_TOOL_CALLING=${VLLM_ENFORCE_STRICT_TOOL_CALLING:-1}
     fi
@@ -11567,6 +11660,7 @@ prepare_runtime_defaults() {
   validate_optimization_level || return 1
   validate_spec_decode_metrics || return 1
   validate_dflash_prep_seq_lens || return 1
+  validate_fastdecode_env_switches || return 1
   validate_speculative_route || return 1
   validate_dspine2_route || return 1
   local speculative_method
@@ -11715,6 +11809,8 @@ Launch summary:
   Spec decode:          $(current_speculative_label)
   Spec metrics:         ${PER_REQUEST_SPEC_DECODE_METRICS:-none}
   FlashInfer spec prefetch: ${VLLM_DFLASH_PREP_SEQ_LENS:-0}
+  Muse W4A8 merge gate: ${VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE:-0}
+  Triton non-causal split-K: ${VLLM_TRITON_NONCAUSAL_SPLITK:-0}
   DFlash draft fetch:   $(current_dflash_download_route_label)
   Message type:         $message_type
   Chat template:        $(current_template_label)

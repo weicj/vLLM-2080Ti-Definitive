@@ -47,7 +47,7 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 # 保存已解析的完整配置（模型路径、端点、GPU、Profile、对话默认设置）
 ./launcher.sh \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
-  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
+  --profile muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --served-name muse-500k --port 8000 --service-scope lan \
   --gpu-devices 0,1 --mode fast \
@@ -145,9 +145,46 @@ SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
 新请求、完成或抢占请求、prefill 批次、流水线/数据并行、PCP 与自适应验证仍走
 原始同步路径。
 
+模式 `1` 和 `2` 在仅有一个请求解码时还会提前规划：为下一步可能出现的每种 KV 页数
+预先准备 FlashInfer 调度，由 GPU 选择正确的一份，CPU 无需等待当前步骤结束
+（`docker/sm75/patches/dflash/0003-plan-ahead.patch`）。模式 `2` 会把每次选中的调度
+与按真实长度生成的调度进行比对。该功能适用于启用 CUDA graph 的 FlashInfer `fa2`
+验证步骤，且草稿 token 数不超过一个 KV 页；其他步骤仍按原方式读取精确长度。
+
 使用 `--vllm-dflash-prep-seq-lens 1` 开启（或 `--set VLLM_DFLASH_PREP_SEQ_LENS=2`
 启用逐次校验）。launcher 会拒绝 `0`/`1`/`2` 以外的值，并把导出的变量传入容器。
-`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。
+`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。提前规划仅适用于
+默认 SM75 镜像；NemoChonk 镜像（`--with-nemochonk`）不应用 DFlash 补丁，不支持
+该选项。
+
+## Muse Profile 分级
+
+Muse Profile 先按档位、再按量化类型放在
+`profiles/muse15-30b/{quality,normal,fast,aggressive}/<量化类型>/` 下：
+
+- `quality/`：所有 Muse 量化的三个调优开关全关基线参考，包括 INT4 W4A8
+  （含 2×400K、FP8 KV 参考档）、NVFP4 W4A16、INT8 W8A8 与 FP8 W8A16。NVFP4、
+  INT8、FP8 目前只随仓提供该档；如需其他档位，用户可通过 `--set`/环境变量或
+  所需档位下的本地 Profile 自行开启开关。
+- `normal/`：0.3.11 默认档，只开启 DFlash 提前规划
+  （`VLLM_DFLASH_PREP_SEQ_LENS=1`），保住既有上下文预算，输出逐字节一致，
+  解码吞吐提升约 11%～14%。提前规划缓冲在运行时按活跃 wrapper 懒分配，约
+  2 MiB GPU + 2 MiB pinned host。目前仅随仓提供 INT4 W4A8 档。
+- `fast/`：开启 W4A8 输出门控合并
+  （`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`）和提前规划，关闭 split-K；约增加
+  0.50 GiB/GPU，使用较小的 2×350K 上下文预算，输出逐字节一致，解码吞吐提升
+  约 17%～20%。目前仅随仓提供 INT4 W4A8 档。
+- `aggressive/`：三个开关全开，包含 Triton 非因果 split-K
+  （`VLLM_TRITON_NONCAUSAL_SPLITK=1`）。split-K 可能改变低位 FP16 舍入，并在
+  部分开放题上改变贪心轨迹；该档作为最高解码速度的显式选项。目前仅随仓提供
+  INT4 W4A8 档（2×350K 与 3×220K）。
+
+Launcher 允许在 route Profile 中直接设置这些字段，也可通过 `--set KEY=VALUE` 或
+环境变量设置；会校验 `0`/`1`（`VLLM_DFLASH_PREP_SEQ_LENS` 校验 `0`/`1`/`2`）并
+转发到容器。`--print-config` 会显示合并门控和 split-K 当前值。环境变量默认均为
+`0`，随仓发布的 `normal/`、`fast/`、`aggressive/` 各档显式设置对应开关，
+`quality/` 则使用这些默认值。三个开关都需要带对应补丁的 SM75 运行时镜像；
+未包含补丁时这些变量会被忽略。
 
 ## SWA 下一轮前缀保留
 
@@ -173,7 +210,7 @@ block size 倍数，`0` 表示保留语义检查点。关闭前缀缓存时开�
 
 ```bash
 ./launcher.sh \
-  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
+  --profile muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --gpu-devices 6,7 --tp-size 2 --mode fast \

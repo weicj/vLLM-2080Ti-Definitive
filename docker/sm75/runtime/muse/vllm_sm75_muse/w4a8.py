@@ -149,6 +149,7 @@ def quantize_activations(
     k: int,
     stream: int,
 ) -> None:
+    global _WORKSPACE_WRITE_GEN
     rc = _lib.muse_w4a8_quantize(
         x.data_ptr(),
         codes.data_ptr(),
@@ -160,6 +161,7 @@ def quantize_activations(
     )
     if rc:
         raise RuntimeError(f"muse_w4a8_quantize failed: CUDA error {rc}")
+    _WORKSPACE_WRITE_GEN += 1
 
 
 def norm_quantize(
@@ -172,6 +174,7 @@ def norm_quantize(
     eps: float,
     stream: int,
 ) -> None:
+    global _WORKSPACE_WRITE_GEN
     rc = _lib.muse_w4a8_norm_quantize(
         x.data_ptr(),
         weight.data_ptr(),
@@ -184,6 +187,7 @@ def norm_quantize(
     )
     if rc:
         raise RuntimeError(f"muse_w4a8_norm_quantize failed: CUDA error {rc}")
+    _WORKSPACE_WRITE_GEN += 1
 
 
 def silu_quantize(
@@ -194,6 +198,7 @@ def silu_quantize(
     m: int,
     stream: int,
 ) -> None:
+    global _WORKSPACE_WRITE_GEN
     rc = _lib.muse_w4a8_silu_quantize(
         gate_up.data_ptr(),
         codes.data_ptr(),
@@ -204,6 +209,7 @@ def silu_quantize(
     )
     if rc:
         raise RuntimeError(f"muse_w4a8_silu_quantize failed: CUDA error {rc}")
+    _WORKSPACE_WRITE_GEN += 1
 
 
 def fused_post_attn_norm_quant(
@@ -224,6 +230,7 @@ def fused_post_attn_norm_quant(
     eps_preff: float,
     stream: int,
 ) -> None:
+    global _WORKSPACE_WRITE_GEN
     rc = _lib.muse_w4a8_fused_post_attn_norm_quant(
         x_local.data_ptr(),
         x_peer_ptr,
@@ -246,6 +253,7 @@ def fused_post_attn_norm_quant(
         raise RuntimeError(
             f"muse_w4a8_fused_post_attn_norm_quant failed: CUDA error {rc}"
         )
+    _WORKSPACE_WRITE_GEN += 1
 
 
 def fused_norm_residual(
@@ -329,6 +337,7 @@ class _Workspace:
 # stream.  Non-captured calls may grow a stream's workspace; graph capture
 # always gets private allocations so a captured pointer is never retired.
 _WORKSPACES: dict[tuple[int, int, int], _Workspace] = {}
+_WORKSPACE_WRITE_GEN = 0
 _DEFAULT_WORKSPACE_ROWS = 2048
 
 
@@ -379,8 +388,7 @@ def _current_stream_id(device: torch.device) -> int:
     return int(stream.cuda_stream)
 
 
-def workspace_key(x: torch.Tensor, k: int) -> tuple[int, int, int]:
-    """Return the (device index, current stream, width) scratch key."""
+def _workspace_device_index(x: torch.Tensor) -> int:
     device = x.device
     if getattr(device, "type", None) != "cuda":
         raise ValueError(f"scratch input must be a CUDA tensor, got {device}")
@@ -388,7 +396,13 @@ def workspace_key(x: torch.Tensor, k: int) -> tuple[int, int, int]:
         raise ValueError(
             f"scratch input must have an explicit CUDA ordinal, got {device}"
         )
-    return (int(device.index), _current_stream_id(device), int(k))
+    return int(device.index)
+
+
+def workspace_key(x: torch.Tensor, k: int) -> tuple[int, int, int]:
+    """Return the (device index, current stream, width) scratch key."""
+    device_index = _workspace_device_index(x)
+    return (device_index, _current_stream_id(x.device), int(k))
 
 
 def _private_workspace(x: torch.Tensor, rows: int, k: int):
@@ -406,11 +420,23 @@ def _private_workspace(x: torch.Tensor, rows: int, k: int):
 
 def clear_workspaces() -> None:
     """Drop cached activation workspaces (useful in tests)."""
+    global _WORKSPACE_WRITE_GEN
     _WORKSPACES.clear()
+    _WORKSPACE_WRITE_GEN += 1
+
+
+def workspace_generation() -> int:
+    """Return a counter bumped whenever shared scratch contents are written."""
+    return _WORKSPACE_WRITE_GEN
 
 
 def get_workspace(
-    x: torch.Tensor, rows: int, k: int, *, input_width: int | None = None
+    x: torch.Tensor,
+    rows: int,
+    k: int,
+    *,
+    input_width: int | None = None,
+    return_stream: bool = False,
 ):
     """Return reusable scratch tensors.
 
@@ -424,13 +450,19 @@ def get_workspace(
 
     ``k`` is always the quantized output (scratch) width; fused inputs that
     feed a wider tensor (e.g. ``silu_quant`` reading a ``2 * k`` gate/up
-    stack) pass ``input_width``.
+    stack) pass ``input_width``.  Callers that also launch on the current
+    stream can pass ``return_stream=True`` to get ``(codes, sums, scales,
+    stream_id)`` from a single ``current_stream`` query instead of passing an
+    arbitrary stream id.
     """
     _check_scratch_input(x, rows, k, input_width=input_width)
-    key = workspace_key(x, k)
+    device_index = _workspace_device_index(x)
+    stream_id = _current_stream_id(x.device)
     capturing = bool(torch.cuda.is_current_stream_capturing())
     if rows == 0 or capturing:
-        return _private_workspace(x, rows, k)
+        private = _private_workspace(x, rows, k)
+        return (*private, stream_id) if return_stream else private
+    key = (device_index, stream_id, int(k))
     ws = _WORKSPACES.get(key)
     if ws is None or ws.cap < rows:
         cap = max(rows, _DEFAULT_WORKSPACE_ROWS)
@@ -443,7 +475,8 @@ def get_workspace(
     codes = ws.codes[: mpad * k]
     sums = ws.sums[: groups * sum_stride]
     scales = ws.scales[:rows]
-    return codes, sums, scales
+    result = (codes, sums, scales)
+    return (*result, stream_id) if return_stream else result
 
 
 # ---------------------------------------------------------------------------
@@ -1082,6 +1115,13 @@ class PeerAllReduce:
         compute_stream: int,
     ) -> None:
         chunk_rows = self.chunk_rows
+        if rows <= 0 or n <= 0 or not self.fits(rows, n):
+            raise RuntimeError(
+                f"peer pipeline shape {rows}x{n} is outside the "
+                f"allocated {self.max_rows}x{self.max_cols} exchange buffer"
+            )
+        if chunk_rows <= 0:
+            raise RuntimeError(f"invalid peer pipeline chunk_rows {chunk_rows}")
         nchunks = (rows + chunk_rows - 1) // chunk_rows
         if nchunks > 16:
             raise RuntimeError(f"peer pipeline chunk count {nchunks} > 16")
@@ -1134,6 +1174,13 @@ class PeerAllReduce:
                 "GPU-validated"
             )
         chunk_rows = self.chunk_rows
+        if rows <= 0 or n <= 0 or not self.fits(rows, n):
+            raise RuntimeError(
+                f"peer pipeline shape {rows}x{n} is outside the "
+                f"allocated {self.max_rows}x{self.max_cols} exchange buffer"
+            )
+        if chunk_rows <= 0:
+            raise RuntimeError(f"invalid peer pipeline chunk_rows {chunk_rows}")
         nchunks = (rows + chunk_rows - 1) // chunk_rows
         if nchunks > 16:
             raise RuntimeError(f"peer pipeline chunk count {nchunks} > 16")

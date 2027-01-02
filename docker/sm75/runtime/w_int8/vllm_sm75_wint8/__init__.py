@@ -16,6 +16,7 @@ from .ops import (
     padded_k,
     padded_n,
     quantize_activations,
+    workspace_generation,
 )
 
 __all__ = [
@@ -33,4 +34,5 @@ __all__ = [
     "gemm",
     "linear",
     "clear_workspace",
+    "workspace_generation",
 ]

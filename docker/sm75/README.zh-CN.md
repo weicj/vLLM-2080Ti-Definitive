@@ -14,6 +14,7 @@
 | `patches/shared/` | 按顺序应用到 site-packages 的共享 vLLM 补丁，文件名保留 `0001`–`0019` 顺序。 |
 | `patches/humming/` | Humming 内核补丁、默认镜像最后的 SM75 INT8 epilogue 修复，以及 `sm75-wint8.patch`（通用 SM75 W4/W8 INT8 线性层注册与分发）。 |
 | `patches/kv_cache/` | Prefix Cache 补丁；`swa-next-turn-retention.patch` 增加可选 SWA 下一轮 KV 保留（`VLLM_SWA_NEXT_TURN_RETENTION`，默认关闭）。 |
+| `patches/sampling/` | `sampler-list-limits.patch`：当请求中的 token id 数量超出 worker 采样器的容量时拒绝该请求，而不是让引擎退出；`sampler-list-limits-nemo.patch` 拒绝超过 vLLM 0.36 Nemo worker 固定采样缓冲区长度的 token 列表；`trace-replay-max-len.patch` 拒绝长度超过模型最大上下文长度的 trace replay token 列表。 |
 | `patches/<model>/` | 各模型补丁：`muse`、`qwen4`、`qwen-flash`、`nemo`、`deepseek-v41`、`inkling`、`marlin` 和 `steering`。`qwen4/dspine2`、`qwen-flash/gguf`、`nemo/overrides` 保留各自子目录分组。 |
 | `runtime/<model>/` | 构建时拷入镜像的源码、CUDA 文件、Python 模块和构建脚本。`runtime/w_int8/` 是与模型无关的 SM75 W4/W8 × INT8 线性算子（`vllm_sm75_wint8` 包和 `sm75_wint8.py` vLLM 适配层）。 |
 | `flashqla-LICENSE` | FlashQLA 源码的上游许可证。 |
@@ -43,7 +44,8 @@
    第 14 步单独应用。
 10. 应用 Muse 运行时补丁（`fast-runtime`、`dflash-pipeline`、
     `int4-g32-gqa-mma`、`w4a8-runtime`）并运行 `runtime/muse/build.sh`。
-11. 应用 `patches/steering/activation-steering.patch`。
+11. 应用 `patches/steering/activation-steering.patch` 和
+    `patches/sampling/trace-replay-max-len.patch`。
 12. 应用 `patches/humming/humming-int8-epilogue-scale.patch`。
 13. 应用 `patches/humming/sm75-wint8.patch` 并运行 `runtime/w_int8/build.sh`，
     向默认镜像安装 `vllm_sm75_wint8`（含 `libsm75_wint8.so`）和
@@ -59,6 +61,23 @@
     Apache-2.0）。`Dockerfile.nemo` 不包含这个默认镜像的 FlashInfer 层。
 15. 将 `patches/kv_cache/swa-next-turn-retention.patch` 应用到已安装的
     vLLM 源码。
+16. 同一 DFlash 补丁阶段在 `0001`/`0002` 之后应用
+    `patches/dflash/0003-plan-ahead.patch`；通过
+    `VLLM_DFLASH_PREP_SEQ_LENS=1|2` 显式开启（默认 `0`）。详见
+    `docs/non-interactive-launch.md`。
+17. 同一 DFlash 补丁阶段还会应用
+    `patches/dflash/0004-triton-split-k-non-causal.patch`，允许 Triton 统一
+    attention 的 3D split-K 路径处理统一非因果的多 token 查询（例如 DFlash
+    验证），但需通过 `VLLM_TRITON_NONCAUSAL_SPLITK=1` 显式开启（默认 `0`）。
+    默认情况下其他非因果 Triton 调用方不受影响；split-K 合并可能改变与非
+    split 路径的低位 FP16 舍入结果。
+18. 默认镜像还会应用 `patches/muse/w4a8-merge-output-gate.patch`。合并逻辑
+    需通过 `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` 显式开启（默认 `0`）：首次
+    forward 的 `torch.cat` 在其他权重仍占用旧分配器段时会留下碎片，并减少
+    16 GiB T10 档位的 KV cache 预算。在改为加载期直接打包权重布局之前保持
+    关闭。
+19. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
+    源码。`Dockerfile.nemo` 不包含该补丁。
 
 ## SM75 通用 W4/W8 INT8 后端
 
@@ -111,3 +130,9 @@ Triton 或选中页回退路径。
 和分组查询批次，不再使用单行批次。独立测试
 `tests/standalone_tests/nemo_segmented_prefill.py` 覆盖 LSE 合并辅助函数以及
 FP16、FP8 和 NVFP4 KV 的分段 prefill 一致性。
+
+## 采样校验
+
+`patches/sampling/trace-replay-max-len.patch` 拒绝长度超过模型最大上下文长度的
+trace replay token 列表。默认镜像在 steering 阶段（第 11 步）应用该补丁；
+`Dockerfile.nemo` 也在最终阶段应用同一补丁，使 NemoChonk 采样同样具备该保护。
