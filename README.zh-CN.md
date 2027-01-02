@@ -44,12 +44,16 @@
 | 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
 | 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | — | — | — |
 
-Muse INT4 W4A8 Profile 在
-`profiles/muse15-30b/int4_w4a8/{quality,normal,fast,aggressive}/` 下分级：
-`normal/` 是默认档（仅提前规划；保住全部上下文预算与输出，解码约 +11%～14%），
-`fast/` 增加 W4A8 输出门控合并并使用 2 × 350K 上下文预算（约 +17%～20%，
-每卡 +0.50 GiB），`aggressive/` 在现有 2 × 350K / 3 × 220K 档上再开启 split-K
-（约 +22%～30%，贪心轨迹可能变化）。详见 [Muse Profile 指南](profiles/muse15-30b/README.zh-CN.md)。
+Muse Profile 先按档位、再按量化类型放在
+`profiles/muse15-30b/{quality,normal,fast,aggressive}/` 下。`quality/` 存放
+INT4 W4A8、NVFP4 W4A16、INT8 W8A8 与 FP8 W8A16 的全关基线 Profile；只有
+INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` 档：
+`normal/` 是默认档（仅提前规划；保住全部上下文预算与输出，解码约
++11%～14%），`fast/` 增加 W4A8 输出门控合并并使用 2 × 350K 上下文预算
+（约 +17%～20%，每卡 +0.50 GiB），`aggressive/` 在现有 2 × 350K / 3 × 220K
+档上再开启 split-K（约 +22%～30%，贪心轨迹可能变化）。其他 Muse 量化可通过
+`--set`/环境变量或本地 Profile 自行开启。详见
+[Muse Profile 指南](profiles/muse15-30b/README.zh-CN.md)。
 
 #### NVFP4 (W4A16)
 
@@ -346,7 +350,7 @@ GPU/布局选择、实时监控、多并发对话、性能测试、更新/JIT �
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
+PROFILE=muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 GRAPH_POLICY=auto \
 NON_INTERACTIVE=1 ./launcher.sh
 ```

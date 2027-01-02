@@ -56,7 +56,7 @@ path_variant_hint() {
   local path_rel=$1 parts quant_dir
   IFS='/' read -r -a parts <<< "$path_rel"
   quant_dir=${parts[1]:-}
-  [[ "${parts[1]:-}" != experimental && "${parts[1]:-}" != quality && "${parts[1]:-}" != fastdecode ]] || quant_dir=${parts[2]:-}
+  [[ "${parts[1]:-}" != experimental && "${parts[1]:-}" != quality && "${parts[1]:-}" != fastdecode && "${parts[1]:-}" != normal && "${parts[1]:-}" != fast && "${parts[1]:-}" != aggressive ]] || quant_dir=${parts[2]:-}
   case "${parts[0]}:${quant_dir}" in
     qwen4-35b-a3b:fp8_w8a16) echo fp8 ;;
     qwen4-35b-a3b:nvfp4_w4a16) echo nvfp4 ;;
@@ -140,32 +140,32 @@ expected_profiles=(
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-1x1048K-text-image.env
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-2x500K-text-image.env
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-4x250K-text-image.env
-  muse15-30b/int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env
-  muse15-30b/int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env
-  muse15-30b/int4_w4a8/fast/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env
-  muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
-  muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
-  muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env
-  muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env
-  muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env
-  muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env
-  muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env
-  muse15-30b/int4_w4a8/normal/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env
-  muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env
-  muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env
-  muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env
-  muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env
-  muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env
-  muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env
-  muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env
-  muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env
-  muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env
-  muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env
-  muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env
-  muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env
-  muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env
-  muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-8x256K-text-image.env
-  muse15-30b/int4_w4a8/quality/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env
+  muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env
+  muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env
+  muse15-30b/fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env
+  muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env
+  muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env
+  muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env
+  muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env
+  muse15-30b/normal/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env
+  muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
+  muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
+  muse15-30b/quality/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env
+  muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env
+  muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env
+  muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env
+  muse15-30b/quality/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env
+  muse15-30b/quality/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-8x256K-text-image.env
   nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-2x500K-host-kv-text-image.env
   nemochonk-nano/experimental/mxfp8_mxfp4/4x16G/pp4/nomtp-nvfp4kv-pp4-1x368K-gpu-kv-text-only.env
   nemochonk-nano/mxfp8_mxfp4/4x16G/pp4/mtp3-fp8kv-pp4-1x56K-gpu-kv-text-image.env
@@ -259,7 +259,7 @@ while IFS= read -r -d '' file; do
   rel=${file#"$PROFILE_DIR"/}
 
   # Official profiles follow [<model>/(experimental|quality|fastdecode)/]<quantization>/...
-  # or <model>/int4_w4a8/<quality|normal|fast|aggressive>/<hardware>/<topology>/<route>.env.
+  # or Muse's <model>/<quality|normal|fast|aggressive>/<quantization>/<hardware>/<topology>/<route>.env.
   # Local and Console-saved user profiles are exempt from the official matrix.
   rel_experimental=0
   rel_quality=0
@@ -268,28 +268,34 @@ while IFS= read -r -d '' file; do
   if [[ "$rel" != local/* && "/$rel/" != */user/* ]]; then
     IFS='/' read -r -a rel_parts <<< "$rel"
     layout_ok=0
-    if (( ${#rel_parts[@]} == 6 )) && [[ "${rel_parts[1]}" == experimental || "${rel_parts[1]}" == quality || "${rel_parts[1]}" == fastdecode ]]; then
-      if [[ "${rel_parts[1]}" == experimental ]]; then
+    if (( ${#rel_parts[@]} == 6 )) && [[ "${rel_parts[1]}" == experimental || "${rel_parts[1]}" == quality || "${rel_parts[1]}" == fastdecode || "${rel_parts[1]}" == normal || "${rel_parts[1]}" == fast || "${rel_parts[1]}" == aggressive ]]; then
+      rel_category=${rel_parts[1]}
+      if [[ "$rel_category" == normal || "$rel_category" == fast || "$rel_category" == aggressive ]]; then
+        if [[ "${rel_parts[0]}" != muse15-30b ]]; then
+          profile_error "$rel" "normal/fast/aggressive profile tiers are only supported for muse15-30b"
+        fi
+      elif [[ "${rel_parts[0]}" == muse15-30b && "$rel_category" != quality ]]; then
+        profile_error "$rel" "Muse profiles must use muse15-30b/<quality|normal|fast|aggressive>/<quantization>/<hardware>/<topology>/<route>.env"
+      fi
+      if [[ "${rel_parts[0]}" == muse15-30b ]]; then
+        muse_tier=$rel_category
+      fi
+      if [[ "$rel_category" == experimental ]]; then
         rel_experimental=1
-      elif [[ "${rel_parts[1]}" == quality ]]; then
+      elif [[ "$rel_category" == quality ]]; then
         rel_quality=1
       fi
       rel_parts=("${rel_parts[0]}" "${rel_parts[2]}" "${rel_parts[3]}" "${rel_parts[4]}" "${rel_parts[5]}")
       path_rel="${rel_parts[0]}/${rel_parts[1]}/${rel_parts[2]}/${rel_parts[3]}/${rel_parts[4]}"
       layout_ok=1
-    elif (( ${#rel_parts[@]} == 6 )) && [[ "${rel_parts[2]}" == quality || "${rel_parts[2]}" == normal || "${rel_parts[2]}" == fast || "${rel_parts[2]}" == aggressive ]] && [[ "${rel_parts[1]}" != experimental && "${rel_parts[1]}" != quality && "${rel_parts[1]}" != fastdecode ]]; then
-      muse_tier=${rel_parts[2]}
-      if [[ "$muse_tier" == quality ]]; then
-        rel_quality=1
+    elif (( ${#rel_parts[@]} == 5 )) && [[ "${rel_parts[1]}" != experimental && "${rel_parts[1]}" != quality && "${rel_parts[1]}" != fastdecode && "${rel_parts[1]}" != normal && "${rel_parts[1]}" != fast && "${rel_parts[1]}" != aggressive ]]; then
+      if [[ "${rel_parts[0]}" == muse15-30b ]]; then
+        profile_error "$rel" "Muse profiles must use muse15-30b/<quality|normal|fast|aggressive>/<quantization>/<hardware>/<topology>/<route>.env"
       fi
-      rel_parts=("${rel_parts[0]}" "${rel_parts[1]}" "${rel_parts[3]}" "${rel_parts[4]}" "${rel_parts[5]}")
-      path_rel="${rel_parts[0]}/${rel_parts[1]}/${rel_parts[2]}/${rel_parts[3]}/${rel_parts[4]}"
-      layout_ok=1
-    elif (( ${#rel_parts[@]} == 5 )) && [[ "${rel_parts[1]}" != experimental && "${rel_parts[1]}" != quality && "${rel_parts[1]}" != fastdecode ]]; then
       path_rel=$rel
       layout_ok=1
     else
-      profile_error "$rel" "profiles must use <model>/<quantization>/<hardware>/<topology>/<route>.env, <model>/<experimental|quality|fastdecode>/<quantization>/<hardware>/<topology>/<route>.env, or <model>/int4_w4a8/<quality|normal|fast|aggressive>/<hardware>/<topology>/<route>.env"
+      profile_error "$rel" "profiles must use <model>/<quantization>/<hardware>/<topology>/<route>.env, <model>/<experimental|quality|fastdecode>/<quantization>/<hardware>/<topology>/<route>.env, or muse15-30b/<quality|normal|fast|aggressive>/<quantization>/<hardware>/<topology>/<route>.env"
     fi
     if (( layout_ok )); then
       rel_model=${rel_parts[0]}
@@ -309,9 +315,6 @@ while IFS= read -r -d '' file; do
           profile_error "$rel" "quantization directory is missing or invalid"
           ;;
       esac
-      if [[ -n "$muse_tier" && ( "$rel_model" != muse15-30b || "$rel_quant" != int4_w4a8 ) ]]; then
-        profile_error "$rel" "profile tiers are only supported under muse15-30b/int4_w4a8"
-      fi
       case "$rel_hardware" in
         2x22G|4x22G|2x16G|4x16G|8x16G) ;;
         *) profile_error "$rel" "hardware directory must be 2x22G, 4x22G, 2x16G, 4x16G, or 8x16G" ;;
@@ -382,7 +385,8 @@ while IFS= read -r -d '' file; do
         [[ "$kv" == float16 ]] || profile_error "$rel" "Qwen4 quality profiles require KV_CACHE_DTYPE=float16"
         ;;
       muse_glimmer)
-        [[ "$kv" == fp8 || "$kv" == float16 ]] || profile_error "$rel" "Muse quality profiles require KV_CACHE_DTYPE=fp8 or float16"
+        # Muse quality/ is the all-off baseline tier for every Muse
+        # quantization, so its profiles may use any supported KV precision.
         ;;
       *)
         profile_error "$rel" "quality profiles are not supported for this model family"
@@ -768,33 +772,33 @@ done < <(find "$PROFILE_DIR" -type f -name '*.env' -print0 | sort -z)
 
 if [[ "$PROFILE_DIR" == "$ROOT/profiles" ]]; then
   legacy_aliases=(
-    "2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env"
-    "2xT10/muse15-30b/int4/dflash7-int4kv-1x1048K-text-image.env|muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env"
-    "2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env|muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
-    "2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env|muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env"
-    "2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env|muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
-    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env|muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env"
-    "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env|muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
-    "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env|muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
-    "4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env|muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
-    "4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env|muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
-    "4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env|muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
-    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env|muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
-    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env|muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
-    "4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env|muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env"
-    "4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env|muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
-    "4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env|muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env"
-    "4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env|muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env"
-    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env|muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env"
-    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env|muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x260K-text-image.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-1x600K-text-image.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1M-text-only.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x512K-text-only.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env"
+    "2xT10/muse15-30b/int4/dflash7-int4kv-1x1048K-text-image.env|muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env"
+    "2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env|muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
+    "2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env|muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env"
+    "2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env|muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
+    "2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env|muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env"
+    "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x180K-text-image.env|muse15-30b/quality/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
+    "4xT10/muse15-30b/fp8/tp4/dflash2-fp8kv-1x1M-text-only.env|muse15-30b/quality/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
+    "4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-1x1048K-text-image.env|muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
+    "4xT10/muse15-30b/fp8/tp2pp2/dflash2-fp8kv-2x525K-text-image.env|muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-1x180K-text-image.env|muse15-30b/quality/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-1x720K-text-image.env|muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
+    "4xT10/muse15-30b/fp8/dflash2-fp8kv-pp2-2x350K-text-image.env|muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+    "4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-2x1048K-text-image.env|muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env"
+    "4xT10/muse15-30b/nvfp4/tp4/dflash2-nvfp4kv-4x500K-text-image.env|muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
+    "4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-4x1048K-text-image.env|muse15-30b/quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env"
+    "4xT10/muse15-30b/nvfp4/tp2pp2/dflash2-nvfp4kv-8x500K-text-image.env|muse15-30b/quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env"
+    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-2x1048K-text-image.env|muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env"
+    "4xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-4x500K-text-image.env|muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
   )
   for mapping in "${legacy_aliases[@]}"; do
     legacy=${mapping%%|*}

@@ -47,7 +47,7 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 # 保存已解析的完整配置（模型路径、端点、GPU、Profile、对话默认设置）
 ./launcher.sh \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
-  --profile muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
+  --profile muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --served-name muse-500k --port 8000 --service-scope lan \
   --gpu-devices 0,1 --mode fast \
@@ -149,23 +149,27 @@ SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
 启用逐次校验）。launcher 会拒绝 `0`/`1`/`2` 以外的值，并把导出的变量传入容器。
 `--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。
 
-## Muse INT4 Profile 分级
+## Muse Profile 分级
 
-Muse INT4 W4A8 Profile 放在
-`profiles/muse15-30b/int4_w4a8/{quality,normal,fast,aggressive}/` 下：
+Muse Profile 先按档位、再按量化类型放在
+`profiles/muse15-30b/{quality,normal,fast,aggressive}/<量化类型>/` 下：
 
-- `quality/`：三个调优开关全关，作为基线参考（2×400K，FP8 KV）。
+- `quality/`：所有 Muse 量化的三个调优开关全关基线参考，包括 INT4 W4A8
+  （含 2×400K、FP8 KV 参考档）、NVFP4 W4A16、INT8 W8A8 与 FP8 W8A16。NVFP4、
+  INT8、FP8 目前只随仓提供该档；如需其他档位，用户可通过 `--set`/环境变量或
+  所需档位下的本地 Profile 自行开启开关。
 - `normal/`：0.3.11 默认档，只开启 DFlash 提前规划
   （`VLLM_DFLASH_PREP_SEQ_LENS=1`），保住既有上下文预算，输出逐字节一致，
   解码吞吐提升约 11%～14%。提前规划缓冲在运行时按活跃 wrapper 懒分配，约
-  2 MiB GPU + 2 MiB pinned host。
+  2 MiB GPU + 2 MiB pinned host。目前仅随仓提供 INT4 W4A8 档。
 - `fast/`：开启 W4A8 输出门控合并
   （`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`）和提前规划，关闭 split-K；约增加
   0.50 GiB/GPU，使用较小的 2×350K 上下文预算，输出逐字节一致，解码吞吐提升
-  约 17%～20%。
+  约 17%～20%。目前仅随仓提供 INT4 W4A8 档。
 - `aggressive/`：三个开关全开，包含 Triton 非因果 split-K
   （`VLLM_TRITON_NONCAUSAL_SPLITK=1`）。split-K 可能改变低位 FP16 舍入，并在
-  部分开放题上改变贪心轨迹；该档作为最高解码速度的显式选项。
+  部分开放题上改变贪心轨迹；该档作为最高解码速度的显式选项。目前仅随仓提供
+  INT4 W4A8 档（2×350K 与 3×220K）。
 
 Launcher 允许在 route Profile 中直接设置这些字段，也可通过 `--set KEY=VALUE` 或
 环境变量设置；会校验 `0`/`1`（`VLLM_DFLASH_PREP_SEQ_LENS` 校验 `0`/`1`/`2`）并
@@ -197,7 +201,7 @@ block size 倍数，`0` 表示保留语义检查点。关闭前缀缓存时开�
 
 ```bash
 ./launcher.sh \
-  --profile muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
+  --profile muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --gpu-devices 6,7 --tp-size 2 --mode fast \

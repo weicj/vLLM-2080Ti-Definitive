@@ -46,13 +46,16 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
 | 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | — | — | — |
 
-Muse INT4 W4A8 profiles are tiered under
-`profiles/muse15-30b/int4_w4a8/{quality,normal,fast,aggressive}/`. `normal/`
-is the default tier (plan-ahead only; keeps every context budget and outputs,
-about +11–14% decode), `fast/` adds the W4A8 output-gate merge on a 2 × 350K
-budget (about +17–20%, +0.50 GiB/GPU), and `aggressive/` adds split-K on the
-existing 2 × 350K / 3 × 220K routes (about +22–30%, greedy trajectories may
-differ). See the [Muse profile guide](profiles/muse15-30b/README.md).
+Muse profiles are tiered first, then by quantization, under
+`profiles/muse15-30b/{quality,normal,fast,aggressive}/`. `quality/` holds the
+all-off baseline profiles for INT4 W4A8, NVFP4 W4A16, INT8 W8A8, and FP8
+W8A16. Only INT4 W4A8 ships verified `normal/`, `fast/`, and `aggressive/`
+profiles: `normal/` is the default tier (plan-ahead only; keeps every context
+budget and outputs, about +11–14% decode), `fast/` adds the W4A8 output-gate
+merge on a 2 × 350K budget (about +17–20%, +0.50 GiB/GPU), and `aggressive/`
+adds split-K on the existing 2 × 350K / 3 × 220K routes (about +22–30%, greedy
+trajectories may differ). Other Muse quantizations can opt in via `--set`/env
+or a local profile. See the [Muse profile guide](profiles/muse15-30b/README.md).
 
 #### NVFP4 (W4A16)
 
@@ -351,7 +354,7 @@ Non-interactive Muse NVFP4 launch on two T10s:
 ```bash
 MODEL_DIR=/path/to/Muse-Glimmer-1.5-30B-NVFP4 \
 SPECULATIVE_MODEL=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
-PROFILE=muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
+PROFILE=muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env \
 GPU_DEVICES=0,1 TP_SIZE=2 PP_SIZE=1 GRAPH_POLICY=auto \
 NON_INTERACTIVE=1 ./launcher.sh
 ```

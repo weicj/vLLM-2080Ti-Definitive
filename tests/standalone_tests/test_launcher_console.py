@@ -1295,10 +1295,10 @@ class ConsoleDataTests(unittest.TestCase):
                 topology_hint="2x16G TP2",
             )
 
-        normal = profile("muse15-30b/int4_w4a8/normal/2x16G/tp2/normal.env")
-        quality = profile("muse15-30b/int4_w4a8/quality/2x16G/tp2/quality.env")
-        fast = profile("muse15-30b/int4_w4a8/fast/2x16G/tp2/fast.env")
-        aggressive = profile("muse15-30b/int4_w4a8/aggressive/2x16G/tp2/aggressive.env")
+        normal = profile("muse15-30b/normal/int4_w4a8/2x16G/tp2/normal.env")
+        quality = profile("muse15-30b/quality/int4_w4a8/2x16G/tp2/quality.env")
+        fast = profile("muse15-30b/fast/int4_w4a8/2x16G/tp2/fast.env")
+        aggressive = profile("muse15-30b/aggressive/int4_w4a8/2x16G/tp2/aggressive.env")
         ranked = data.ranked_profiles(
             [fast, aggressive, quality, normal], "muse_glimmer", "fractional_q4", 2
         )
@@ -9697,7 +9697,7 @@ class ConsoleAppTests(unittest.TestCase):
 
     def test_saved_legacy_fp8kv_profile_resolves_to_400k(self) -> None:
         old = "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env"
-        new = "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+        new = "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
         profile_body = (
             "MODEL_FAMILY=muse_glimmer\n"
             "MODEL_VARIANT=int4\n"
@@ -9756,6 +9756,25 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(config.profile_file, str(target))
             self.assertEqual(config.base.get("MAX_MODEL_LEN"), "400000")
             self.assertNotIn("MAX_MODEL_LEN", config.explicit)
+
+    def test_saved_legacy_flat_muse_quant_profile_resolves_to_quality(self) -> None:
+        old = (
+            "muse15-30b/nvfp4_w4a16/2x16G/tp2/"
+            "dflash2-nvfp4kv-1x1M-text-image.env"
+        )
+        new = (
+            "muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/"
+            "dflash2-nvfp4kv-1x1M-text-image.env"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp) / "profiles"
+            target = pdir / new
+            target.parent.mkdir(parents=True)
+            target.write_text("KV_CACHE_DTYPE=nvfp4\n", encoding="utf-8")
+            self.assertEqual(data.resolve_legacy_profile(old, pdir), new)
+            self.assertEqual(
+                data.resolve_legacy_profile_file(str(pdir / old)), str(target)
+            )
 
     def test_monitor_sampling_interval_setting_and_persistence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

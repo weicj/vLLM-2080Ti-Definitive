@@ -6,41 +6,41 @@ Language: English | [简体中文](README.zh-CN.md)
 
 ## Layout
 
-The leaf directories in this tree hold the route `.env` files linked in the sections below. Muse INT4 W4A8 routes are grouped under `int4_w4a8/{quality,normal,fast,aggressive}/`; other quantizations keep their existing layout.
+Muse profiles are organized first by quality tier and then by quantization: `muse15-30b/{quality,normal,fast,aggressive}/<quantization>/<hardware>/<topology>/<route>.env`. `quality/` holds the all-off baseline profiles for every Muse quantization (INT4 W4A8, NVFP4 W4A16, INT8 W8A8, and FP8 W8A16). `normal/`, `fast/`, and `aggressive/` currently ship only the validated INT4 W4A8 profiles; for other quantizations, use the baseline under `quality/` and opt in via `--set`/exported env or a local profile if desired.
 
 ```text
 profiles/muse15-30b/
-├── int4_w4a8/
-│   ├── quality/
+├── quality/
+│   ├── int4_w4a8/
 │   │   └── 2x16G/tp2/
-│   ├── normal/
+│   ├── nvfp4_w4a16/
 │   │   ├── 2x16G/tp2/
-│   │   └── 2x22G/tp2/
-│   ├── fast/
-│   │   └── 2x16G/tp2/
-│   └── aggressive/
+│   │   └── 4x16G/
+│   │       ├── tp2pp2/
+│   │       └── tp4/
+│   ├── int8_w8a8/
+│   │   └── 4x16G/
+│   │       ├── tp2pp2/
+│   │       └── tp4/
+│   └── fp8_w8a16/
+│       └── 4x16G/
+│           ├── tp2pp2/
+│           └── tp4/
+├── normal/
+│   └── int4_w4a8/
+│       ├── 2x16G/tp2/
+│       └── 2x22G/tp2/
+├── fast/
+│   └── int4_w4a8/
 │       └── 2x16G/tp2/
-├── nvfp4_w4a16/
-│   ├── 2x16G/
-│   │   └── tp2/
-│   └── 4x16G/
-│       ├── tp2pp2/
-│       └── tp4/
-├── int8_w8a8/
-│   └── 4x16G/
-│       ├── tp2pp2/
-│       └── tp4/
-└── fp8_w8a16/
-    └── 4x16G/
-        ├── tp2pp2/
-        └── tp4/
+└── aggressive/
+    └── int4_w4a8/
+        └── 2x16G/tp2/
 ```
 
-## int4_w4a8
+## Muse tiers
 
-Weights [Muse-Glimmer-1.5-30B-INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-INT4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
-
-### Tier overview
+The table below summarizes the validated INT4 W4A8 tiers. The same tier names are the top-level directories for every Muse profile; `quality/` also contains the baseline profiles for NVFP4, INT8, and FP8.
 
 | Tier | Tuning switches | Context profiles | Output vs baseline | Decode gain | Extra GPU memory |
 | --- | --- | --- | --- | --- | --- |
@@ -57,60 +57,130 @@ enabled for maximum decode speed. All three switches require the SM75 runtime
 patches behind #425/#426/#427; without them the profile runs the original
 path and the switches are ignored.
 
-### quality
+## quality
+
+`quality/` is the all-off baseline tier for every Muse quantization: INT4 W4A8, NVFP4 W4A16, INT8 W8A8, and FP8 W8A16. Keep all three tuning switches off here. Other quantizations ship only this baseline tier; users can opt in to `normal/`, `fast/`, or `aggressive/` switches themselves via `--set`/environment variables or a local profile.
+
+### int4_w4a8
+
+
+Weights [Muse-Glimmer-1.5-30B-INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-INT4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
 
 #### 2x16G
 
 | Profile | Target KV | Draft KV | Speculative | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-2x400K-text-image.env](int4_w4a8/quality/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 | 877,872 | 2,579.40 / 203.04 | 2,291.98 / 206.43 | 381.27 |
+| [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 | 877,872 | 2,579.40 / 203.04 | 2,291.98 / 206.43 | 381.27 |
 
-### normal
+### nvfp4_w4a16
 
-Default INT4 tier: plan-ahead only, original contexts preserved.
+Weights [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
 
 #### 2x16G
 
+tested on 2xT10.
+
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-int4kv-1x1M-text-image.env](int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,510,918 | 2,549.43 / 227.25 | 2,293.08 / 185.94 | — |
-| [dflash2-int4kv-2x500K-text-image.env](int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 2 × 500,000 | 1,227,355 | 2,555.54 / 222.39 | 2,297.40 / 183.43 | 342.84 |
-| [dflash2-int4kv-4x220K-text-image.env](int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 4 × 220,000 | 899,243 | 2,551.11 / 227.62 | 2,287.99 / 179.48 | 458.64 |
-| [dflash2-fp8kv-2x400K-text-image.env](int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 400,000 | 877,872 | 2,583.92 / 231.08 | 2,293.37 / 205.06 | 376.68 |
+| [dflash2-nvfp4kv-1x1M-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env) | NVFP4 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,652,574 | 1,395.64 / 197.56 | 1,262.47 / 199.79 | — |
+| [dflash2-nvfp4kv-2x750K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 2 × 750,000 | 1,694,203 | 1,329.57 / 197.99 | 1,185.71 / 199.10 | 373.59 |
+| [dflash2-nvfp4kv-4x375K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 375,000 | 1,619,061 | 1,328.19 / 199.40 | 1,176.79 / 199.92 | 592.04 |
+| [dflash2-nvfp4kv-8x170K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,392,617 | 1,331.11 / 198.51 | 1,185.07 / 194.73 | 796.79 |
+| [dflash2-fp8kv-1x900K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 900,000 | 1,011,828 | 1,394.86 / 196.48 | 1,305.04 / 197.85 | — |
 
-#### 2x22G
+#### 4x16G
+
+tested on 4xT10.
+
+| Profile | Target KV | Speculative | Parallelism | Input | Concurrency × context per request | Startup KV tokens | Scheduler (tokens / step) | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-nvfp4kv-4x1M-text-image.env](quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | NVFP4 | DFlash2/7 | TP2 × PP2 | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,637.03 / 169.32 | 1,720.39 / 171.66 | 516.45 |
+| [dflash2-nvfp4kv-8x512K-text-image.env](quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | NVFP4 | DFlash2/7 | TP2 × PP2 | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,660.63 / 168.94 | 1,782.15 / 170.14 | 713.11 |
+| [dflash2-nvfp4kv-2x1M-text-image.env](quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 2 × 1,048,576 | 3,956,724 | — | 1,456.85 / 222.46 | 1,384.27 / 230.96 | 410.68 |
+| [dflash2-nvfp4kv-4x512K-text-image.env](quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 4 × 512,000 | 3,749,863 | — | 1,458.06 / 220.99 | 1,385.54 / 231.40 | 679.39 |
+| [dflash2-nvfp4kv-8x256K-text-image.env](quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 8 × 256,000 | 3,405,400 | — | 1,453.56 / 221.30 | 1,387.10 / 230.53 | 915.30 |
+
+### int8_w8a8
+
+Checkpoint and bundled draft [Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
+
+#### 4x16G
+
+tested on 4xT10.
+
+| Profile | Linear kernel | Target KV | Speculative | Parallelism | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x500K-text-image.env](quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env) | Humming (default) | FP8 | DFlash2/7 | TP2 × PP2 | 2 × 500,000 | 1,226,273 | 2,058.37 / 111.20 | 2,252.49 / 112.36 | 204.84 |
+| [dflash2-fp8kv-2x500K-text-image-wint8.env](quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env) | SM75 W8A8 per-warp | FP8 | DFlash2/7 | TP2 × PP2 | 2 × 500,000 | 1,215,104 | 2,137.79 / 112.65 | 2,341.34 / 113.77 | 206.67 |
+| [dflash2-fp8kv-1x262K-text-image.env](quality/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env) | Humming (default) | FP8 | DFlash2/7 | TP4 | 1 × 262,144 | 948,782 | 1,568.79 / 167.49 | 1,501.91 / 172.61 | — |
+| [dflash2-fp8kv-1x262K-text-image-wint8.env](quality/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env) | SM75 W8A8 per-warp | FP8 | DFlash2/7 | TP4 | 1 × 262,144 | 944,335 | 1,667.77 / 162.44 | 1,593.46 / 166.48 | — |
+
+The `-wint8` variants select the self-developed SM75 W8A8 per-warp kernel
+(`VLLM_SM75_WINT8_LINEAR=force`); the default profiles keep Humming. Both are
+W8A8 routes. In the same-session 2026-12-31 retest, `-wint8` raises TP2 × PP2
+prefill/decode by about 4%/1% and TP4 prefill by about 6%, while TP4 decode is
+about 3–4% lower.
+
+### fp8_w8a16
+
+Weights [Firworks Muse-Glimmer-1.5-30B-fp8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · DFlash2 assistant [Muse-Glimmer-1.5-30B-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+
+#### 4x16G
+
+tested on 4xT10.
+
+| Profile | Target KV | Speculative | Parallelism | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 1 × 1,048,576 | 1,351,229 | 1,511.92 / 111.44 | 1,697.00 / 111.95 | — |
+| [dflash2-fp8kv-2x560K-text-image.env](quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 2 × 560,000 | 1,206,997 | 1,513.43 / 112.80 | 1,708.29 / 113.64 | 205.51 |
+| [dflash2-fp8kv-1x1M-text-image.env](quality/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | text+image | 1 × 1,048,576 | 1,067,528 | 1,317.64 / 166.85 | 1,266.52 / 171.00 | — |
+
+## normal
+
+Default INT4 tier: plan-ahead only, original contexts preserved.
+
+### 2x16G
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-int4kv-1x1M-text-image.env](normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,510,918 | 2,549.43 / 227.25 | 2,293.08 / 185.94 | — |
+| [dflash2-int4kv-2x500K-text-image.env](normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 2 × 500,000 | 1,227,355 | 2,555.54 / 222.39 | 2,297.40 / 183.43 | 342.84 |
+| [dflash2-int4kv-4x220K-text-image.env](normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 4 × 220,000 | 899,243 | 2,551.11 / 227.62 | 2,287.99 / 179.48 | 458.64 |
+| [dflash2-fp8kv-2x400K-text-image.env](normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 400,000 | 877,872 | 2,583.92 / 231.08 | 2,293.37 / 205.06 | 376.68 |
+
+### 2x22G
 
 2x2080Ti 22 GiB profile; needs 22 GiB hardware for validation.
 
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/normal/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | — | — | — |
+| [dflash2-int4kv-3x1M-text-image.env](normal/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | — | — | — |
 
-### fast
+## fast
 
 Merge gate + plan-ahead with split-K off; outputs are byte-identical to the
 default route while the merge gate costs +0.50 GiB/GPU and shrinks KV capacity.
 
-#### 2x16G
+### 2x16G
 
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-2x350K-text-image.env](int4_w4a8/fast/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,288.00 / 240.11 | 2,269.00 / 242.55 | 428.49 |
+| [dflash2-fp8kv-2x350K-text-image.env](fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,288.00 / 240.11 | 2,269.00 / 242.55 | 428.49 |
 
-### aggressive
+## aggressive
 
 All three tuning switches, including Triton non-causal split-K. These preserve
 the previous fastdecode profiles; split-K can change low-order FP16 rounding
 and greedy trajectories on some open-ended tasks.
 
-#### 2x16G
+### 2x16G
 
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-2x350K-text-image.env](int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.69 | 2,269.87 / 257.39 | 441.99 |
-| [dflash2-fp8kv-3x220K-text-image.env](int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 256.63 | 2,296.76 / 258.66 | 452.96 |
+| [dflash2-fp8kv-2x350K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.69 | 2,269.87 / 257.39 | 441.99 |
+| [dflash2-fp8kv-3x220K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 256.63 | 2,296.76 / 258.66 | 452.96 |
 
-### Launcher real tasks
+## Launcher real tasks
 
 Launcher Console real-task suite (Code, Scientific computing, English Sci-Fi,
 Chinese Novel): ~2K input, 16K output cap, `thinking=low`, greedy
@@ -149,71 +219,9 @@ the continuation and length change (Code 770→780 tokens, English Sci-Fi
 four combinations. If exact token equality with the default route is
 required, use `quality/`, `normal/`, or `fast/`, not `aggressive/`.
 
-## nvfp4_w4a16
-
-Weights [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
-
-### 2x16G
-
-tested on 2xT10.
-
-| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-nvfp4kv-1x1M-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env) | NVFP4 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,652,574 | 1,395.64 / 197.56 | 1,262.47 / 199.79 | — |
-| [dflash2-nvfp4kv-2x750K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 2 × 750,000 | 1,694,203 | 1,329.57 / 197.99 | 1,185.71 / 199.10 | 373.59 |
-| [dflash2-nvfp4kv-4x375K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 375,000 | 1,619,061 | 1,328.19 / 199.40 | 1,176.79 / 199.92 | 592.04 |
-| [dflash2-nvfp4kv-8x170K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,392,617 | 1,331.11 / 198.51 | 1,185.07 / 194.73 | 796.79 |
-| [dflash2-fp8kv-1x900K-text-image.env](nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 900,000 | 1,011,828 | 1,394.86 / 196.48 | 1,305.04 / 197.85 | — |
-
-### 4x16G
-
-tested on 4xT10.
-
-| Profile | Target KV | Speculative | Parallelism | Input | Concurrency × context per request | Startup KV tokens | Scheduler (tokens / step) | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
-| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-nvfp4kv-4x1M-text-image.env](nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env) | NVFP4 | DFlash2/7 | TP2 × PP2 | text+image | 4 × 1,048,576 | 4,541,838 | 256 / 1 | 1,637.03 / 169.32 | 1,720.39 / 171.66 | 516.45 |
-| [dflash2-nvfp4kv-8x512K-text-image.env](nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env) | NVFP4 | DFlash2/7 | TP2 × PP2 | text+image | 8 × 512,000 | 4,131,877 | 128 / 4 | 1,660.63 / 168.94 | 1,782.15 / 170.14 | 713.11 |
-| [dflash2-nvfp4kv-2x1M-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 2 × 1,048,576 | 3,956,724 | — | 1,456.85 / 222.46 | 1,384.27 / 230.96 | 410.68 |
-| [dflash2-nvfp4kv-4x512K-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 4 × 512,000 | 3,749,863 | — | 1,458.06 / 220.99 | 1,385.54 / 231.40 | 679.39 |
-| [dflash2-nvfp4kv-8x256K-text-image.env](nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-8x256K-text-image.env) | NVFP4 | DFlash2/7 | TP4 | text+image | 8 × 256,000 | 3,405,400 | — | 1,453.56 / 221.30 | 1,387.10 / 230.53 | 915.30 |
-
-## int8_w8a8
-
-Checkpoint and bundled draft [Muse-Glimmer-1.5-30B-Coder393-EfficientThink INT8](https://huggingface.co/nerkyor/Muse-Glimmer-1.5-30B-Coder393-EfficientThink/tree/c1d003d164cdfd63707f16b9da961f2ce5015018/INT8)
-
-### 4x16G
-
-tested on 4xT10.
-
-| Profile | Linear kernel | Target KV | Speculative | Parallelism | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
-| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-2x500K-text-image.env](int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env) | Humming (default) | FP8 | DFlash2/7 | TP2 × PP2 | 2 × 500,000 | 1,226,273 | 2,058.37 / 111.20 | 2,252.49 / 112.36 | 204.84 |
-| [dflash2-fp8kv-2x500K-text-image-wint8.env](int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env) | SM75 W8A8 per-warp | FP8 | DFlash2/7 | TP2 × PP2 | 2 × 500,000 | 1,215,104 | 2,137.79 / 112.65 | 2,341.34 / 113.77 | 206.67 |
-| [dflash2-fp8kv-1x262K-text-image.env](int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env) | Humming (default) | FP8 | DFlash2/7 | TP4 | 1 × 262,144 | 948,782 | 1,568.79 / 167.49 | 1,501.91 / 172.61 | — |
-| [dflash2-fp8kv-1x262K-text-image-wint8.env](int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env) | SM75 W8A8 per-warp | FP8 | DFlash2/7 | TP4 | 1 × 262,144 | 944,335 | 1,667.77 / 162.44 | 1,593.46 / 166.48 | — |
-
-The `-wint8` variants select the self-developed SM75 W8A8 per-warp kernel
-(`VLLM_SM75_WINT8_LINEAR=force`); the default profiles keep Humming. Both are
-W8A8 routes. In the same-session 2026-12-31 retest, `-wint8` raises TP2 × PP2
-prefill/decode by about 4%/1% and TP4 prefill by about 6%, while TP4 decode is
-about 3–4% lower.
-
-## fp8_w8a16
-
-Weights [Firworks Muse-Glimmer-1.5-30B-fp8](https://huggingface.co/Firworks/Muse-Glimmer-1.5-30B-fp8) · DFlash2 assistant [Muse-Glimmer-1.5-30B-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
-
-### 4x16G
-
-tested on 4xT10.
-
-| Profile | Target KV | Speculative | Parallelism | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
-| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 1 × 1,048,576 | 1,351,229 | 1,511.92 / 111.44 | 1,697.00 / 111.95 | — |
-| [dflash2-fp8kv-2x560K-text-image.env](fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 2 × 560,000 | 1,206,997 | 1,513.43 / 112.80 | 1,708.29 / 113.64 | 205.51 |
-| [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | text+image | 1 × 1,048,576 | 1,067,528 | 1,317.64 / 166.85 | 1,266.52 / 171.00 | — |
-
 ## Notes
 
+- Muse profiles use tier-first paths (`muse15-30b/<quality|normal|fast|aggressive>/<quant>/...`). `quality/` contains the existing all-off baseline profiles for INT4 W4A8, NVFP4 W4A16, INT8 W8A8, and FP8 W8A16. Only INT4 W4A8 ships validated `normal/`, `fast/`, and `aggressive/` profiles; for NVFP4, INT8, and FP8, enable switches on the baseline via `--set`/exported env or add a local profile under the desired tier. The merge gate is a no-op for those quantizations, and plan-ahead/split-K are not yet validated on them.
 - T10 16G INT4 profiles were validated on 2027-01-02 with Launcher fast mode, Prefix Cache disabled, and `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. Startup KV tokens are engine allocations. The `quality`/`normal`/`fast`/`aggressive` tier retest used `vllm-2080ti:pr416-test` with the #425/#426/#427 opt-in behavior; the shipped profiles set the switches directly. The 2x22G 3 × 1M profile requires 22 GiB hardware and was not retested on 16 GiB T10 cards.
 - Tier measurements: the 4K/128 decode column is from the post-migration retest of each profile (one 4K/128 request after startup); the 4K prefill values, 32K/512 and N-way columns are from the earlier benchmark runs (for `normal/`, those columns predate plan-ahead becoming the tier default, so they understate the new decode rate). The retest confirmed startup KV budgets: `quality`/`normal` 2 × 400K 877,872 tokens, `normal` 2 × 500K 1,227,355, `normal` 1 × 1M 1,510,918, `normal` 4 × 220K 899,243, `fast`/`aggressive` 2 × 350K 723,434, and `aggressive` 3 × 220K 685,346. Consumed memory stayed 10.77 GiB/GPU for `quality`/`normal` and 11.27 GiB/GPU for `fast`/`aggressive`.
 - `fast/` uses `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` and `VLLM_DFLASH_PREP_SEQ_LENS=1` with split-K off; its 2 × 350K context starts with 723,434 KV tokens (2.07×). The merge gate costs about +0.50 GiB/GPU consumed and reduces KV capacity by about 16.7%; it is emitted only for W4A8 layers, and outputs remain byte-identical to the default route.

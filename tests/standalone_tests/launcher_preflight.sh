@@ -47,7 +47,7 @@ common_args=(
   --state-file "$fixture_dir/logs/state"
   --runtime-root "$fixture_dir/runtime"
   --model-dir "$fixture_dir/model"
-  --profile muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env
+  --profile muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env
   --gpu-devices 0,1
   --port "$port"
 )

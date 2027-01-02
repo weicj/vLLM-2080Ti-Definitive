@@ -3084,24 +3084,46 @@ def read_env_profile(path: Path) -> dict[str, str]:
 # state. Keep this in sync with launcher.sh's legacy profile translation.
 LEGACY_PROFILE_ALIASES: dict[str, str] = {
     "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env":
-        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
     "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env":
-        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
     "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env":
-        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env",
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env",
     "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env":
-        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env",
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env",
     "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env":
-        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+        "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
     "muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env":
-        "muse15-30b/int4_w4a8/normal/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env",
+        "muse15-30b/normal/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env",
     "muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env":
-        "muse15-30b/int4_w4a8/quality/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+        "muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
     "muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env":
-        "muse15-30b/int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env",
+        "muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env",
     "muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env":
-        "muse15-30b/int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env",
+        "muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env",
 }
+
+
+def _rewrite_legacy_muse_profile(relative: str) -> str:
+    """Translate pre-tier-first Muse relative paths to the shipped layout."""
+    cleaned = relative.replace("\\", "/").strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    for quant in ("nvfp4_w4a16", "fp8_w8a16", "int8_w8a8"):
+        old = f"muse15-30b/{quant}/"
+        if cleaned.startswith(old):
+            return f"muse15-30b/quality/{quant}/" + cleaned[len(old):]
+    for tier in ("quality", "normal", "fast", "aggressive"):
+        old = f"muse15-30b/int4_w4a8/{tier}/"
+        if cleaned.startswith(old):
+            return f"muse15-30b/{tier}/int4_w4a8/" + cleaned[len(old):]
+    old = "muse15-30b/int4_w4a8/"
+    if cleaned.startswith(old):
+        return "muse15-30b/normal/int4_w4a8/" + cleaned[len(old):]
+    seconds = "muse15-30b/fastdecode/int4_w4a8/"
+    if cleaned.startswith(seconds):
+        return "muse15-30b/aggressive/int4_w4a8/" + cleaned[len(seconds):]
+    return relative
 
 
 def resolve_legacy_profile(profile: str, profile_dir: Path) -> str:
@@ -3112,6 +3134,9 @@ def resolve_legacy_profile(profile: str, profile_dir: Path) -> str:
     mapped = LEGACY_PROFILE_ALIASES.get(cleaned)
     if mapped and (profile_dir / mapped).is_file():
         return mapped
+    rewritten = _rewrite_legacy_muse_profile(cleaned)
+    if rewritten != cleaned and (profile_dir / rewritten).is_file():
+        return rewritten
     return profile
 
 
@@ -3126,6 +3151,16 @@ def resolve_legacy_profile_file(profile_file: str) -> str:
                 if Path(candidate).is_file():
                     return candidate
                 break
+    marker = "/muse15-30b/"
+    idx = cleaned.find(marker)
+    if idx != -1:
+        root = cleaned[:idx]
+        relative = cleaned[idx + 1 :]
+        rewritten = _rewrite_legacy_muse_profile(relative)
+        if rewritten != relative:
+            candidate = root + "/" + rewritten
+            if Path(candidate).is_file():
+                return candidate
     return profile_file
 
 
