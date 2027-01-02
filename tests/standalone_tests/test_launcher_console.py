@@ -1809,6 +1809,10 @@ class ConsoleDataTests(unittest.TestCase):
             config.reload()
             config.values["MODEL_FAMILY"] = "qwen4_moe"
             self.assertEqual(config.get(key), "last")
+            config.values["MODEL_FAMILY"] = "nemochonk"
+            config.apply_snapshot({"values": {"MODEL_FAMILY": "nemochonk", "THINKING_HISTORY": "adaptive"}}, save=False)
+            self.assertNotIn(key, config.values)
+            self.assertNotIn(key, config.state_raw)
 
     def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

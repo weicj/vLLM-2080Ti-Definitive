@@ -74,7 +74,7 @@
 
 ## 测试条件与边界
 
-- 使用 [PR #461 的测试提交](https://github.com/weicj/vLLM-2080Ti-Definitive/commit/a2e917b6bd69053232ad14405a5d6e641bbc03b7) 的 Launcher 和渲染器，在 `vllm-2080ti:0.3.10-vllm0.34.0` 上增量构建测试镜像。每个实例独占 2 × Tesla T10 16 GiB（SM75，PCIe），TP2，FP8 KV，DFlash2 每步预推 7 个 token。
+- 使用 [PR #461 的测试提交](https://github.com/weicj/vLLM-2080Ti-Definitive/commit/a2e917b6bd69053232ad14405a5d6e641bbc03b7) 的 Launcher 和渲染器，在 `vllm-2080ti:0.3.10-vllm0.34.0` 上增量构建测试镜像。实际测试使用 Tesla T10 16 GiB（SM75，PCIe）。Qwen4 和 Muse 各使用一对独占 T10，TP2，FP8 KV，DFlash2 每步预推 7 个 token。这里的 `2x22G` 和 `2x16G` 是发布 Profile 的容量命名，测试机并未使用 2080 Ti。
 - [Qwen4-35B-A3B-NVFP4-RadixArk](../profiles/qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-2x524K-text-image.env) 使用 W4A16、校准的 FP8 KV 缩放值和 `Qwen4-35B-A3B-DFlash2`。批处理上限为 4,096 个 token。
 - [Muse-Glimmer-1.5-30B-INT4](../profiles/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) 使用 W4A8 和 `Muse-Glimmer-1.5-30B-INT4-assistant`。批处理上限为 1,024 个 token。
 - 两条路线都使用 `--mode fast --set MAX_MODEL_LEN=32768 --set KV_CACHE_DTYPE=fp8 --allow-kv-oversubscription`，配置 2 个序列，每实例只串行运行 1 个任务。开启前缀缓存，关闭 SWA 下一轮前缀保留。先测 `native` 和 `off`，再用同一批 GPU 测 `last` 和 `adaptive`。

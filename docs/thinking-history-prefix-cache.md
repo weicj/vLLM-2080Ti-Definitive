@@ -74,7 +74,7 @@ On Qwen4, `off` shortened the final prompt from 15,556 to 11,332 tokens. Even wi
 
 ## Test conditions and limits
 
-- The launcher and renderer came from [the tested revision of PR #461](https://github.com/weicj/vLLM-2080Ti-Definitive/commit/a2e917b6bd69053232ad14405a5d6e641bbc03b7) with an incremental image built on `vllm-2080ti:0.3.10-vllm0.34.0`. Each instance had a dedicated pair of Tesla T10 16 GiB GPUs (SM75, PCIe), TP2, FP8 KV and DFlash2 with seven draft tokens.
+- The launcher and renderer came from [the tested revision of PR #461](https://github.com/weicj/vLLM-2080Ti-Definitive/commit/a2e917b6bd69053232ad14405a5d6e641bbc03b7) with an incremental image built on `vllm-2080ti:0.3.10-vllm0.34.0`. The actual test host used Tesla T10 16 GiB GPUs (SM75, PCIe). Qwen4 and Muse each had a dedicated T10 pair, TP2, FP8 KV and DFlash2 with seven draft tokens. `2x22G` and `2x16G` are release Profile capacity names, not the cards used in this measurement.
 - [Qwen4-35B-A3B-NVFP4-RadixArk](../profiles/qwen4-35b-a3b/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-2x524K-text-image.env) used W4A16, calibrated FP8 KV scales and `Qwen4-35B-A3B-DFlash2`. The batch token limit was 4,096.
 - [Muse-Glimmer-1.5-30B-INT4](../profiles/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) used W4A8 and `Muse-Glimmer-1.5-30B-INT4-assistant`. The batch token limit was 1,024.
 - Both routes used `--mode fast --set MAX_MODEL_LEN=32768 --set KV_CACHE_DTYPE=fp8 --allow-kv-oversubscription` with two sequences configured. Each instance ran one task at a time. Prefix caching was enabled and SWA next-turn retention was disabled. The first batch ran `native` and `off`, then the same GPUs ran `last` and `adaptive`.
