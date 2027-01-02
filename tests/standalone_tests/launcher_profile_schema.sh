@@ -269,8 +269,8 @@ unset MODEL_FAMILY KV_CACHE_DTYPE
   trap 'rm -rf "$state_dir"' EXIT
   LOG_DIR=$state_dir
   STATE_FILE=$state_dir/start-manager.state
-  PROFILE="muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
-  PROFILE_FILE="$PROFILE_DIR/$PROFILE"
+  PROFILE="muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
+  PROFILE_FILE=""
   cat > "$STATE_FILE" <<STATE
 launcher_state_version=2
 PROFILE=$PROFILE
@@ -283,6 +283,9 @@ GPU_UTIL=0.875
 MAX_NUM_SEQS=4
 STATE
   load_manager_state
+  PROFILE_FILE=$(resolve_profile_file)
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+    "$PROFILE_FILE" "legacy saved Muse profile resolves to normal tier"
   apply_profile_overrides "$PROFILE_FILE"
   assert_eq "" "${KV_CACHE_MIB:-}" "loading Muse profile drops stale saved KV_CACHE_MIB"
   assert_eq 12,13 "$GPU_DEVICES" "loading profile keeps instance GPU devices"
@@ -2462,6 +2465,14 @@ ENV
   assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "aggressive DFlash prefetch profile key"
   assert_eq 1 "$VLLM_TRITON_NONCAUSAL_SPLITK" "aggressive split-K profile key"
   assert_eq 350000 "$MAX_MODEL_LEN" "aggressive 350K context"
+  validate_dflash_prep_seq_lens
+  validate_fastdecode_env_switches
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env"
+  assert_eq 1 "$VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE" "aggressive 3x220K merge gate profile key"
+  assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "aggressive 3x220K DFlash prefetch profile key"
+  assert_eq 1 "$VLLM_TRITON_NONCAUSAL_SPLITK" "aggressive 3x220K split-K profile key"
+  assert_eq 220000 "$MAX_MODEL_LEN" "aggressive 3x220K context"
+  assert_eq 3 "$MAX_NUM_SEQS" "aggressive 3x220K concurrency"
   validate_dflash_prep_seq_lens
   validate_fastdecode_env_switches
   apply_profile_overrides "$PROFILE_DIR/muse15-30b/fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env"

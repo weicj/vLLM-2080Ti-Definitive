@@ -276,8 +276,8 @@ while IFS= read -r -d '' file; do
     if (( ${#rel_parts[@]} == 6 )) && [[ "${rel_parts[1]}" == experimental || "${rel_parts[1]}" == quality || "${rel_parts[1]}" == fastdecode || "${rel_parts[1]}" == normal || "${rel_parts[1]}" == fast || "${rel_parts[1]}" == aggressive ]]; then
       rel_category=${rel_parts[1]}
       if [[ "$rel_category" == normal || "$rel_category" == fast || "$rel_category" == aggressive ]]; then
-        if [[ "${rel_parts[0]}" != muse15-30b ]]; then
-          profile_error "$rel" "normal/fast/aggressive profile tiers are only supported for muse15-30b"
+        if [[ "${rel_parts[0]}" != muse15-30b || "${rel_parts[2]}" != int4_w4a8 ]]; then
+          profile_error "$rel" "normal/fast/aggressive profile tiers are only supported for muse15-30b/int4_w4a8"
         fi
       elif [[ "${rel_parts[0]}" == muse15-30b && "$rel_category" != quality ]]; then
         profile_error "$rel" "Muse profiles must use muse15-30b/<quality|normal|fast|aggressive>/<quantization>/<hardware>/<topology>/<route>.env"

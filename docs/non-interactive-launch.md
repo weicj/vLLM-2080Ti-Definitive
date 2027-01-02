@@ -229,7 +229,8 @@ The launcher accepts these as route-profile keys, or through `--set KEY=VALUE`
 or the environment, validates `0`/`1` (and `0`/`1`/`2` for
 `VLLM_DFLASH_PREP_SEQ_LENS`), and forwards them to the container.
 `--print-config` reports the merge gate and split-K values. The environment
-defaults are `0`; the shipped tiers set the switches explicitly. All three
+defaults are `0`; the `normal/`, `fast/`, and `aggressive/` tiers set the
+switches explicitly, while `quality/` relies on those defaults. All three
 switches require the SM75 runtime image patches; without them the variables
 are ignored.
 

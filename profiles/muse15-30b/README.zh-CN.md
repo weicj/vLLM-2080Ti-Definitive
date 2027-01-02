@@ -46,7 +46,7 @@ profiles/muse15-30b/
 | --- | --- | --- | --- | --- | --- |
 | `quality/` | 全关 | 2 × 400K FP8 KV | 基线参考 | — | — |
 | `normal/` | 仅提前规划（`VLLM_DFLASH_PREP_SEQ_LENS=1`） | 保留现有 2 × 400K、2 × 500K、1 × 1M、4 × 220K 与 2x22G 3 × 1M 档 | 逐字节一致 | 约 +11%～14% | 每个活跃 wrapper 懒分配约 2 MiB GPU + 2 MiB pinned host |
-| `fast/` | 合并门控 + 提前规划（`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`、`VLLM_DFLASH_PREP_SEQ_LENS=1`） | 2 × 350K FP8 KV | 逐字节一致 | 约 +17%～20% | 每卡多 +0.50 GiB 常驻显存；KV 容量下降 16.7%（2 × 350K 下为 723,434 tokens） |
+| `fast/` | 合并门控 + 提前规划（`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`、`VLLM_DFLASH_PREP_SEQ_LENS=1`） | 2 × 350K FP8 KV | 逐字节一致 | 约 +17%～20% | 每卡多 +0.50 GiB 常驻显存；2 × 350K 下为 723,434 tokens（较同上下文 868,308 下降 16.7%；较 2 × 400K 的 877,872 下降 17.6%） |
 | `aggressive/` | 三项全开，新增 `VLLM_TRITON_NONCAUSAL_SPLITK=1` | 保留现有 2 × 350K 与 3 × 220K FP8 KV 档 | 部分开放题贪心轨迹可能分叉 | 约 +22%～30% | 与 `fast/` 相同的 +0.50 GiB/GPU |
 
 `normal/` 是默认档：只开启 DFlash 提前规划，保住所有现有 INT4 上下文预算，输出逐字节一致。`fast/` 增加 W4A8 输出门控合并并配合较小的 2 × 350K 上下文预算；`aggressive/` 保留之前的 fastdecode 档并开启 split-K，作为最高解码速度选项。三个开关都需要 #425/#426/#427 对应的 SM75 运行时补丁；未包含补丁时 Profile 按原路径运行且开关被忽略。
@@ -200,8 +200,8 @@ Launcher Console 四个真实任务（代码、科学计算、英文科幻小说
 - Muse Profile 采用档位优先路径（`muse15-30b/<quality|normal|fast|aggressive>/<量化类型>/...`）。`quality/` 包含 INT4 W4A8、NVFP4 W4A16、INT8 W8A8 与 FP8 W8A16 的现有全关基线 Profile。只有 INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` Profile；NVFP4、INT8 与 FP8 可通过 `--set`/环境变量在基线档上开启开关，或在所需档位下添加本地 Profile。合并门控对这些量化不生效，提前规划与 split-K 也尚未在这些量化上验证。
 - T10 16G 的 INT4 Profile 于 2027-01-02 使用 Launcher fast 模式、关闭 Prefix Cache 并带 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1` 复测。启动 KV token 来自引擎分配。`quality`/`normal`/`fast`/`aggressive` 分级复测使用 `vllm-2080ti:pr416-test` 及 #425/#426/#427 的 opt-in 行为；随仓 Profile 已显式写入对应开关。2x22G 3 × 1M Profile 需要 22 GiB 硬件，未在 16 GiB T10 上复测。
 - 分级测速口径：4K/128 decode 列来自迁移后各 Profile 的复测（启动后单次 4K/128 请求）；4K prefill、32K/512 与 N 路列来自之前的基准测试（`normal/` 的这些列在提前规划成为该档默认前测得，因此会低估当前 decode 速度）。复测确认启动 KV 预算：`quality`/`normal` 2 × 400K 为 877,872 tokens，`normal` 2 × 500K 为 1,227,355，`normal` 1 × 1M 为 1,510,918，`normal` 4 × 220K 为 899,243，`fast`/`aggressive` 2 × 350K 为 723,434，`aggressive` 3 × 220K 为 685,346。`quality`/`normal` 的常驻 consumed 显存保持 10.77 GiB/GPU，`fast`/`aggressive` 为 11.27 GiB/GPU。
-- `fast/` 开启 `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` 与 `VLLM_DFLASH_PREP_SEQ_LENS=1`，关闭 split-K；2 × 350K 启动 KV 为 723,434 tokens（2.07×）。合并门控每卡多约 +0.50 GiB 常驻显存、KV 容量下降约 16.7%；它只作用于 W4A8 层，输出与默认路线逐字节一致。
-- `aggressive/` 保留之前的两个 fastdecode Profile（2 × 350K 与 3 × 220K）并开启三个开关，启动 KV 分别为 723,434 tokens（2.07×）与 685,346 tokens（3.12×）。split-K 可能改变低位 FP16 舍入，在部分开放题上改变贪心轨迹；它不改变模型语义或使输出失效，但不是默认路线的逐 token 副本。
+- `fast/` 开启 `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` 与 `VLLM_DFLASH_PREP_SEQ_LENS=1`，关闭 split-K；2 × 350K 启动 KV 为 723,434 tokens（为配置总量 700,000 的 1.03×；单路 350K 上下文为 2.07×）。合并门控每卡多约 +0.50 GiB 常驻显存；同上下文下 KV 容量下降约 16.7%（2 × 350K 基线 868,308 → 723,434；2 × 400K 基线 877,872 → 731,403），改用 2 × 350K 相对 2 × 400K 基线下降约 17.6%；它只作用于 W4A8 层，输出与默认路线逐字节一致。
+- `aggressive/` 保留之前的两个 fastdecode Profile（2 × 350K 与 3 × 220K）并开启三个开关，启动 KV 分别为 723,434 tokens（配置总量 700,000 的 1.03×；单路 2.07×）与 685,346 tokens（配置总量 660,000 的 1.04×；单路 3.12×）。split-K 可能改变低位 FP16 舍入，在部分开放题上改变贪心轨迹；它不改变模型语义或使输出失效，但不是默认路线的逐 token 副本。
 - `quality/` 保留现有全关参考 Profile。`VLLM_DFLASH_PREP_SEQ_LENS` 在运行时环境变量中默认 `0`，避免影响其他模型家族（例如 Qwen3.8 上会回退约 5%～6%）；Muse INT4 Profile 显式开启。另外两个开关的环境变量默认值也是 `0`。
 - FP8 TP2 × PP2 2 × 560K 档使用 `GPU_UTIL=0.91`；INT4 4 × 220K 档使用 `GPU_UTIL=0.875` 与 `MAX_BATCHED_TOKENS=1024`。
 - 所有档均支持图文输入并使用自动 KV 分配；默认 INT8 档使用 Humming，`-wint8` 变体显式使用自研 SM75 W8A8 per-warp kernel；INT4 使用 Humming W4A8 与分页暂存 FlashInfer FA2 prefill。合并门控调优只对 Muse INT4 W4A8 生效；NVFP4、INT8、FP8 Muse 路线中为空操作。

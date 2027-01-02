@@ -1879,6 +1879,10 @@ class ConsoleDataTests(unittest.TestCase):
         self.assertEqual(
             data.FIELD_BY_KEY["VLLM_TRITON_NONCAUSAL_SPLITK"].kind, "toggle"
         )
+        self.assertEqual(
+            data.FIELD_BY_KEY["VLLM_TRITON_NONCAUSAL_SPLITK"].category,
+            "speculative",
+        )
         self.assertIn("VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE", data.BOOLEAN_KEYS)
         self.assertIn("VLLM_TRITON_NONCAUSAL_SPLITK", data.BOOLEAN_KEYS)
         self.assertEqual(data.FIELD_BY_KEY["OPTIMIZATION_LEVEL"].options, ("", "0", "1", "2", "3"))
@@ -9522,8 +9526,10 @@ class ConsoleAppTests(unittest.TestCase):
                 ],
             )
             app.select_setting_category(categories.index("speculative"))
+            speculative_keys = [spec.key for spec in app.settings_fields()]
+            self.assertIn("VLLM_TRITON_NONCAUSAL_SPLITK", speculative_keys)
             self.assertEqual(
-                [spec.key for spec in app.settings_fields()][-1],
+                speculative_keys[-1],
                 "PER_REQUEST_SPEC_DECODE_METRICS",
             )
             app.select_setting_category(categories.index("service"))
@@ -9775,6 +9781,28 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 data.resolve_legacy_profile_file(str(pdir / old)), str(target)
             )
+
+    def test_legacy_muse_context_profiles_alias_to_normal(self) -> None:
+        cases = {
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env",
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x250K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x240K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+            "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x230K-text-image.env":
+                "muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp) / "profiles"
+            for new in set(cases.values()):
+                target = pdir / new
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("", encoding="utf-8")
+            for old, new in cases.items():
+                self.assertEqual(data.resolve_legacy_profile(old, pdir), new)
 
     def test_monitor_sampling_interval_setting_and_persistence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

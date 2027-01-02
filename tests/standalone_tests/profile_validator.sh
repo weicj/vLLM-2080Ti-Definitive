@@ -268,7 +268,15 @@ case_dir="$TEST_ROOT/muse-tier-wrong-model"
 mkdir -p "$case_dir/qwen38-27b/fast/int4_w4a16/2x16G/tp2"
 cp "$ROOT/profiles/qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env" \
   "$case_dir/qwen38-27b/fast/int4_w4a16/2x16G/tp2/"
-expect_invalid "$case_dir" 'normal/fast/aggressive profile tiers are only supported for muse15-30b'
+expect_invalid "$case_dir" 'normal/fast/aggressive profile tiers are only supported for muse15-30b/int4_w4a8'
+
+case_dir="$TEST_ROOT/muse-tier-wrong-quant"
+mkdir -p "$case_dir/muse15-30b/normal/fp8_w8a16/4x16G/tp2pp2"
+cp "$ROOT/profiles/muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env" \
+  "$case_dir/muse15-30b/normal/fp8_w8a16/4x16G/tp2pp2/"
+printf '\nVLLM_DFLASH_PREP_SEQ_LENS=1\n' >> \
+  "$case_dir/muse15-30b/normal/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+expect_invalid "$case_dir" 'normal/fast/aggressive profile tiers are only supported for muse15-30b/int4_w4a8'
 
 case_dir="$TEST_ROOT/muse-quality-nvfp4kv-ok"
 mkdir -p "$case_dir/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2"
