@@ -34,28 +34,57 @@
 <details>
 <summary>预设配置</summary>
 
-#### INT4 (W4A8)
+Muse Profile 按下方的权重类型-质量档位分组，档位按速度从高到低排列：
+激进 → 快速 → 常规 → 质量。Profile 位于
+`profiles/muse15-30b/{aggressive,fast,normal,quality}/<量化类型>/`。
+`aggressive/`、`fast/`、`normal/` 目前只随仓提供已验证的 INT4 W4A8 路线；
+NVFP4 W4A16、INT8 W8A8 与 FP8 W8A16 随仓提供全关的 `quality/` 基线 Profile，
+其他档位可通过 `--set`/环境变量或本地 Profile 自行开启。
+
+#### INT4(W4A8)-激进档
+
+三个调优开关全开（W4A8 输出门控合并、DFlash 提前规划与 Triton 非因果
+split-K），保留现有 2 × 350K / 3 × 220K 路线：解码约 +22%～30%；
+部分开放题的贪心轨迹可能变化。
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,549 / 176 | 2,293 / 186 | — |
-| 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 178 | 2,297 / 183 | 343 |
-| 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,584 / 201 | 2,293 / 205 | 377 |
-| 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
+| 2 × T10 | TP2 | FP8 | **2 × 350K** | 2 | 2,132 / 256 | 2,270 / 257 | 442 |
+| 2 × T10 | TP2 | FP8 | **3 × 220K** | 3 | 2,306 / 257 | 2,297 / 259 | 453 |
+
+#### INT4(W4A8)-快速档
+
+W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 350K 预算：
+输出与基线逐字节一致；解码约 +17%～20%，每卡额外常驻 +0.50 GiB 显存。
+
+| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | TP2 | FP8 | **2 × 350K** | 2 | 2,288 / 240 | 2,269 / 243 | 428 |
+
+#### INT4(W4A8)-常规档
+
+默认 INT4 档：仅开启 DFlash 提前规划；保留全部现有上下文预算，输出与基线
+逐字节一致。解码约 +11%～14%。
+
+| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,549 / 227 | 2,293 / 186 | — |
+| 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 222 | 2,297 / 183 | 343 |
+| 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,584 / 231 | 2,293 / 205 | 377 |
+| 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 228 | 2,288 / 179 | 459 |
 | 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | — | — | — |
 
-Muse Profile 先按档位、再按量化类型放在
-`profiles/muse15-30b/{quality,normal,fast,aggressive}/` 下。`quality/` 存放
-INT4 W4A8、NVFP4 W4A16、INT8 W8A8 与 FP8 W8A16 的全关基线 Profile；只有
-INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` 档：
-`normal/` 是默认档（仅提前规划；保住全部上下文预算与输出，解码约
-+11%～14%），`fast/` 增加 W4A8 输出门控合并并使用 2 × 350K 上下文预算
-（约 +17%～20%，每卡 +0.50 GiB），`aggressive/` 在现有 2 × 350K / 3 × 220K
-档上再开启 split-K（约 +22%～30%，贪心轨迹可能变化）。其他 Muse 量化可通过
-`--set`/环境变量或本地 Profile 自行开启。详见
-[Muse Profile 指南](profiles/muse15-30b/README.zh-CN.md)。
+#### INT4(W4A8)-质量档
 
-#### NVFP4 (W4A16)
+INT4 W4A8 的全关基线参考档。
+
+| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,579 / 203 | 2,292 / 206 | 381 |
+
+#### NVFP4(W4A16)-质量档
+
+NVFP4 W4A16 的全关基线档。
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -70,7 +99,9 @@ INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` 档：
 | 4 × T10 | TP2 × PP2 | NVFP4 | **4 × 1M** | 4 | 1,637 / 169 | 1,720 / 172 | 516 |
 | 4 × T10 | TP2 × PP2 | NVFP4 | **8 × 512K** | 8 | 1,661 / 169 | 1,782 / 170 | 713 |
 
-#### FP8 (W8A16)
+#### FP8(W8A16)-质量档
+
+FP8 W8A16 的全关基线档。
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -78,7 +109,9 @@ INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` 档：
 | 4 × T10 | TP2 × PP2 | FP8 | **2 × 560K** | 2 | 1,513 / 113 | 1,708 / 114 | 206 |
 | 4 × T10 | TP4 | FP8 | **1M** | 1 | 1,318 / 167 | 1,267 / 171 | — |
 
-#### INT8 (W8A8)
+#### INT8(W8A8)-质量档
+
+INT8 W8A8 的全关基线档。
 
 | Hardware | Topology | 线性 kernel | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -87,13 +120,7 @@ INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` 档：
 | 4 × T10 | TP4 | Humming（默认） | FP8 | **1 × 262K** | 1 | 1,569 / 167 | 1,502 / 173 | — |
 | 4 × T10 | TP4 | SM75 W8A8 per-warp | FP8 | **1 × 262K** | 1 | 1,668 / 162 | 1,593 / 166 | — |
 
-#### Quality (INT4 W4A8)
-
-| Hardware | Topology | Target KV | Draft KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 × T10 | TP2 | FP8 | FP16 | **2 × 400K** | 2 | 2,579 / 201 | 2,292 / 206 | 381 |
-
-· **运行时** · 2026-12-31 T10 16G 全量复测使用 `vllm-2080ti:0.3.9-vllm0.34.0`，Launcher fast 模式与解码 CUDA Graph。
+· **运行时** · 2026-12-31 T10 16G 全量复测使用 `vllm-2080ti:0.3.9-vllm0.34.0`；2027-01-02 的 INT4 分级行在 2 × T10 16G 上使用 #425/#426/#427 对应的 SM75 运行时补丁、Launcher fast 模式和解码 CUDA Graph 复测。
 
 · **KV 与输入** · KV 精度见各行；所有档支持图文输入，使用检查点默认图像 token 处理。
 
@@ -101,7 +128,9 @@ INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` 档：
 
 · **投机解码** · 所有行使用 DFlash2 (n=7)，草稿 KV 为 FP16。真实任务的解码速度取决于草稿接受率。
 
-· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
+· **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。INT4 分级的 4K/128 decode 数值来自 2027-01-02 复测；32K/512 与 N 路数值沿用之前的基准测试。
+
+· **档位说明** · `normal/` 是默认 INT4 档；`fast/` 增加 W4A8 输出门控合并（每卡 +0.50 GiB，2 × 350K）；`aggressive/` 增加 split-K，可能改变贪心轨迹。开关、显存核算与受控真实任务消融详见 [Muse Profile 指南](profiles/muse15-30b/README.zh-CN.md)。
 
 · **2080Ti 22G** · 2 × 2080Ti 22G 3 × 1M INT4 Profile 已在 Profile 指南中提供；测速结果暂不展示。
 
