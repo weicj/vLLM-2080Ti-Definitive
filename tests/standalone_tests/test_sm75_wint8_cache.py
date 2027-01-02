@@ -28,12 +28,14 @@ OPS_SOURCE = (
 )
 CACHE_HELPERS = {
     "_is_inference_tensor",
+    "_inference_reuse_pair",
     "_tensor_version",
     "_forward_generation",
     "_cache_environment",
     "_workspace_generation",
     "_tensor_version_key",
     "_quantize_activations_cached",
+    "_invalidate_activation_quant_cache",
 }
 CACHE_GLOBALS = {
     "_LAST_ACT_QUANT",
@@ -44,6 +46,18 @@ CACHE_GLOBALS = {
 
 class FakeForwardContext:
     """Identity-scoped stand-in for vllm.forward_context.ForwardContext."""
+
+
+class FakeLayer:
+    def __init__(self, prefix):
+        self.prefix = prefix
+
+
+def _layer_pair(layer_idx=0):
+    return (
+        FakeLayer(f"model.layers.{layer_idx}.self_attn.qkv_proj"),
+        FakeLayer(f"model.layers.{layer_idx}.self_attn.output_gate_proj"),
+    )
 
 
 class FakeStream:
@@ -219,10 +233,11 @@ def test_inplace_mutation_misses():
 def test_inference_tensor_reuses_without_version_attempt():
     ns = _fresh()
     x = FakeTensor(inference=True)
+    qkv, gate = _layer_pair()
     assert ns["_tensor_version"](x) is None
     assert ns["_tensor_version_key"](x) == ("inference", 1)
-    first = ns["_quantize_activations_cached"](x, x, 32)
-    second = ns["_quantize_activations_cached"](x, x, 32)
+    first = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
+    second = ns["_quantize_activations_cached"](x, x, 32, layer=gate)
     assert x.version_attempts == 0
     assert second is first
     assert ns["_wint8_ops"].calls == 1
@@ -231,14 +246,15 @@ def test_inference_tensor_reuses_without_version_attempt():
 def test_inference_tensor_misses_in_new_forward_context():
     ns = _fresh()
     x = FakeTensor(inference=True)
-    first = ns["_quantize_activations_cached"](x, x, 32)
-    second = ns["_quantize_activations_cached"](x, x, 32)
+    qkv, gate = _layer_pair()
+    first = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
+    second = ns["_quantize_activations_cached"](x, x, 32, layer=gate)
     assert second is first
     # A new model forward gets a fresh ForwardContext.  Even though the
     # inference tensor object/pointer is unchanged (and may have been
     # mutated in place), its cached activation must not be reused.
     ns["_context_state"]["current"] = FakeForwardContext()
-    third = ns["_quantize_activations_cached"](x, x, 32)
+    third = ns["_quantize_activations_cached"](x, x, 32, layer=gate)
     assert third is not first
     assert ns["_wint8_ops"].calls == 2
     assert x.version_attempts == 0
@@ -268,8 +284,8 @@ def test_inference_tensor_different_identity_misses():
 def test_same_layer_misses_but_paired_layers_reuse():
     ns = _fresh()
     x = FakeTensor(inference=True)
-    layer_a = FakeForwardContext()
-    layer_b = FakeForwardContext()
+    layer_a, layer_b = _layer_pair()
+    unpaired = FakeLayer("model.layers.0.mlp.gate_up_proj")
     first = ns["_quantize_activations_cached"](x, x, 32, layer=layer_a)
     second = ns["_quantize_activations_cached"](x, x, 32, layer=layer_b)
     assert second is first
@@ -279,43 +295,67 @@ def test_same_layer_misses_but_paired_layers_reuse():
     third = ns["_quantize_activations_cached"](x, x, 32, layer=layer_a)
     assert third is not first
     assert ns["_wint8_ops"].calls == 2
+    # A mutation between different cached layers must not reuse the old
+    # activation when the layer pair is not the explicit qkv/gate pair.
+    x.bump()
+    fourth = ns["_quantize_activations_cached"](x, x, 32, layer=unpaired)
+    assert fourth is not third
+    assert ns["_wint8_ops"].calls == 3
+
+
+def test_inference_tensor_rejects_unpaired_layers_and_fallback_clears():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    qkv, gate = _layer_pair(0)
+    other_gate = FakeLayer("model.layers.1.self_attn.output_gate_proj")
+    first = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
+    # Different parent layer: not the explicit pair.
+    assert ns["_quantize_activations_cached"](x, x, 32, layer=other_gate) is not first
+    ns["_invalidate_activation_quant_cache"]()
+    assert ns["_LAST_ACT_QUANT"] is None
+    # Re-populate and verify the exact pair still works with no version reads.
+    first = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
+    assert ns["_quantize_activations_cached"](x, x, 32, layer=gate) is first
+    assert x.version_attempts == 0
 
 
 def test_capture_transition_and_capture_reuse():
     ns = _fresh()
     x = FakeTensor(inference=True)
-    first = ns["_quantize_activations_cached"](x, x, 32)
-    assert ns["_quantize_activations_cached"](x, x, 32) is first
+    qkv, gate = _layer_pair()
+    first = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
+    assert ns["_quantize_activations_cached"](x, x, 32, layer=gate) is first
     assert ns["_wint8_ops"].calls == 1
     # An eager cache entry must never suppress quantization in a captured graph.
     ns["_torch"].cuda.capturing = True
-    captured = ns["_quantize_activations_cached"](x, x, 32)
+    captured = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
     assert captured is not first
     assert ns["_wint8_ops"].calls == 2
     # Paired projections inside the same capture and forward may reuse it.
-    assert ns["_quantize_activations_cached"](x, x, 32) is captured
+    assert ns["_quantize_activations_cached"](x, x, 32, layer=gate) is captured
     assert ns["_wint8_ops"].calls == 2
 
 
 def test_workspace_write_and_stream_change_invalidate_cache():
     ns = _fresh()
     x = FakeTensor(inference=True)
-    first = ns["_quantize_activations_cached"](x, x, 32)
-    assert ns["_quantize_activations_cached"](x, x, 32) is first
+    qkv, gate = _layer_pair()
+    first = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
+    assert ns["_quantize_activations_cached"](x, x, 32, layer=gate) is first
     # A write to the cached activation's own workspace invalidates it.
     workspace = next(iter(ns["_wint8_ops"].workspaces.values()))
     workspace["gen"] += 1
-    second = ns["_quantize_activations_cached"](x, x, 32)
+    second = ns["_quantize_activations_cached"](x, x, 32, layer=gate)
     assert second is not first
     assert ns["_wint8_ops"].calls == 2
-    assert ns["_quantize_activations_cached"](x, x, 32) is second
+    assert ns["_quantize_activations_cached"](x, x, 32, layer=qkv) is second
     # Quantizing into an unrelated workspace must not invalidate the paired
     # projection's cached activation.
     ns["_wint8_ops"].write_unrelated_workspace()
-    assert ns["_quantize_activations_cached"](x, x, 32) is second
+    assert ns["_quantize_activations_cached"](x, x, 32, layer=qkv) is second
     assert ns["_wint8_ops"].calls == 2
     ns["_torch"].cuda.stream_id = 456
-    third = ns["_quantize_activations_cached"](x, x, 32)
+    third = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
     assert third is not second
     assert ns["_wint8_ops"].calls == 3
 

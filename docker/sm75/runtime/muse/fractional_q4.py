@@ -66,8 +66,9 @@ except Exception:  # Keep the Humming fallback when the experimental .so is abse
 # output_gate_proj from the same hidden_states).  The weakref + version +
 # workspace pointer checks keep this safe across allocation reuse, in-place
 # mutation and CUDA graph capture.  Inference tensors do not expose a version
-# counter; they are reused only for the same object and pointer within the
-# current vLLM forward context, without raising version-counter exceptions.
+# counter; they are reused only within the current vLLM forward context and
+# only for the explicit qkv_proj/output_gate_proj sibling pair, without
+# raising version-counter exceptions.
 _LAST_QUANT = None
 _QUANT_GEN = 0
 _LAST_FORWARD_CONTEXT_REF = None
@@ -95,6 +96,21 @@ def _is_inference_tensor(tensor) -> bool:
         except Exception:
             return False
     return False
+
+
+def _inference_reuse_pair(cached_layer, layer) -> bool:
+    """Allow inference-tensor reuse only for the immutable qkv/gate pair."""
+    if cached_layer is None or layer is None or cached_layer is layer:
+        return False
+    p1 = getattr(cached_layer, "prefix", "")
+    p2 = getattr(layer, "prefix", "")
+    if not isinstance(p1, str) or not isinstance(p2, str):
+        return False
+    parent1, _, leaf1 = p1.rpartition(".")
+    parent2, _, leaf2 = p2.rpartition(".")
+    return bool(parent1) and parent1 == parent2 and {
+        leaf1, leaf2
+    } == {"qkv_proj", "output_gate_proj"}
 
 
 def _tensor_version(tensor) -> int | None:
@@ -132,10 +148,10 @@ def _tensor_version_key(tensor) -> tuple[str, int | None]:
     """Build a cache key for in-place-change detection.
 
     Inference-mode tensors are intentionally reusable only within the active
-    vLLM forward context: they have no version counter, but the paired Muse
-    projections consume the same hidden-state tensor in one forward.  A new
-    forward gets a fresh token, and missing forward context makes inference
-    keys uncacheable.  Other tensors without a readable version counter remain
+    vLLM forward context and only when the cached/current layers are the
+    explicit Muse qkv_proj/output_gate_proj sibling pair.  A new forward gets a
+    fresh token, and missing forward context makes inference keys
+    uncacheable.  Other tensors without a readable version counter remain
     conservative misses.
     """
     if _is_inference_tensor(tensor):
@@ -183,8 +199,8 @@ def _quant_cache_matches(x, inputs, rows, width, layer=None):
         return None
     # Any in-place change to a versioned tensor must not hit the cache.
     # Inference tensors have no version counter; for them the identity,
-    # pointer, forward-token, layer and workspace-generation checks guard the
-    # same-forward reuse.
+    # pointer, forward-token, explicit qkv/gate pair and workspace-generation
+    # checks guard the same-forward reuse.
     x_version = _tensor_version_key(x)
     if x_version[0] == "unknown" or cache.get("x_version") != x_version:
         return None
@@ -206,7 +222,14 @@ def _quant_cache_matches(x, inputs, rows, width, layer=None):
         return None
     if cache.get("ws_gen") != _workspace_generation():
         return None
-    if layer is not None:
+    if x_version[0] == "inference":
+        cached_layer_ref = cache.get("layer")
+        cached_layer = (
+            cached_layer_ref() if cached_layer_ref is not None else None
+        )
+        if not _inference_reuse_pair(cached_layer, layer):
+            return None
+    elif layer is not None:
         layer_ref = cache.get("layer")
         if layer_ref is None or layer_ref() is None or layer_ref() is layer:
             return None
@@ -638,6 +661,7 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         self, layer: torch.nn.Module, prequant: tuple
     ) -> torch.Tensor:
         """Consume activation codes produced by a fused norm+quantize kernel."""
+        _invalidate_quant_cache()
         if not self.uses_custom_w4a8 or _muse_w4a8 is None:
             raise RuntimeError("Muse W4A8 prequant requires custom weights")
         x_shape, rows, width, codes, sums, scales = prequant
@@ -726,6 +750,9 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
     ) -> torch.Tensor:
         if self.uses_custom_w4a8:
             return self._apply_custom(layer, x, bias)
+        # The non-custom Humming path bypasses the activation cache; clear it
+        # so a later layer cannot reuse an activation from before this layer.
+        _invalidate_quant_cache()
         inputs = x.reshape(-1, x.size(-1)).contiguous()
         rows, width = inputs.shape
         if rows == 0:

@@ -72,8 +72,9 @@ _SUPPORTED_GROUP_SIZES = (32, 64, 128, 256)
 # the exact same immutable tensor (for example Muse qkv_proj and
 # output_gate_proj).  The weakref and version-key checks keep the cache safe
 # across allocation reuse and in-place mutation.  Inference tensors have no
-# version counter and are reused only for the same object/pointer in the
-# current vLLM forward context, without raising tensor._version exceptions.
+# version counter, so they are reused only within the current vLLM forward
+# context and only for the explicit qkv_proj/output_gate_proj sibling pair;
+# every other inference-tensor path misses without touching tensor._version.
 _LAST_ACT_QUANT: Any = None
 _LAST_FORWARD_CONTEXT_REF = None
 _FORWARD_GEN = 0
@@ -94,6 +95,21 @@ def _is_inference_tensor(x: torch.Tensor) -> bool:
         except Exception:
             return False
     return False
+
+
+def _inference_reuse_pair(cached_layer, layer) -> bool:
+    """Allow inference-tensor reuse only for the immutable qkv/gate pair."""
+    if cached_layer is None or layer is None or cached_layer is layer:
+        return False
+    p1 = getattr(cached_layer, "prefix", "")
+    p2 = getattr(layer, "prefix", "")
+    if not isinstance(p1, str) or not isinstance(p2, str):
+        return False
+    parent1, _, leaf1 = p1.rpartition(".")
+    parent2, _, leaf2 = p2.rpartition(".")
+    return bool(parent1) and parent1 == parent2 and {
+        leaf1, leaf2
+    } == {"qkv_proj", "output_gate_proj"}
 
 
 def _tensor_version(x: torch.Tensor):
@@ -123,8 +139,9 @@ def _tensor_version_key(x: torch.Tensor) -> tuple[str, int | None]:
     """Cache key that avoids version-counter exceptions in inference mode.
 
     Inference tensors are keyed by the active vLLM forward context token so
-    reuse cannot outlive one forward; outside a forward context they are
-    conservatively uncacheable.
+    reuse cannot outlive one forward; actual reuse additionally requires the
+    explicit qkv_proj/output_gate_proj pair.  Outside a forward context they
+    are conservatively uncacheable.
     """
     if _is_inference_tensor(x):
         token = _forward_generation()
@@ -172,6 +189,17 @@ def _quantize_activations_cached(
     ws_gen = (
         _workspace_generation(cache["act"]) if cache is not None else 0
     )
+    cached_layer = (
+        cache["layer"]()
+        if cache is not None and cache.get("layer") is not None
+        else None
+    )
+    if version[0] == "inference":
+        layer_ok = _inference_reuse_pair(cached_layer, layer)
+    else:
+        layer_ok = layer is None or (
+            cached_layer is not None and cached_layer is not layer
+        )
     if (
         cache is not None
         and cache["x"]() is x
@@ -188,14 +216,7 @@ def _quantize_activations_cached(
         and cache["ws_gen"] == ws_gen
         and cache["shape"] == shape
         and cache["group_size"] == group_size
-        and (
-            layer is None
-            or (
-                cache.get("layer") is not None
-                and cache["layer"]() is not None
-                and cache["layer"]() is not layer
-            )
-        )
+        and layer_ok
     ):
         return cache["act"]
     act = _wint8_ops.quantize_activations(
@@ -566,6 +587,9 @@ class Sm75Wint8LinearMethod(HummingLinearMethod):
     ) -> torch.Tensor:
         if self.uses_sm75_wint8:
             return self._apply_sm75(layer, x, bias)
+        # A fallback/unquantized linear is not part of the cached activation
+        # pair; a later layer must not reuse an earlier quantized tensor.
+        _invalidate_activation_quant_cache()
         return super().apply(layer, x, bias)
 
 

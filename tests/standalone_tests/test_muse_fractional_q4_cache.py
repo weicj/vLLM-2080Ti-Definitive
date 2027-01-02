@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FRACTIONAL_Q4 = ROOT / "docker/sm75/runtime/muse/fractional_q4.py"
 CACHE_HELPERS = {
     "_is_inference_tensor",
+    "_inference_reuse_pair",
     "_tensor_version",
     "_forward_generation",
     "_cache_environment",
@@ -45,6 +46,18 @@ CACHE_GLOBALS = {
 
 class FakeForwardContext:
     """Identity-scoped stand-in for vllm.forward_context.ForwardContext."""
+
+
+class FakeLayer:
+    def __init__(self, prefix):
+        self.prefix = prefix
+
+
+def _layer_pair(layer_idx=0):
+    return (
+        FakeLayer(f"model.layers.{layer_idx}.self_attn.qkv_proj"),
+        FakeLayer(f"model.layers.{layer_idx}.self_attn.output_gate_proj"),
+    )
 
 
 class FakeStream:
@@ -302,25 +315,27 @@ def test_missing_version_counter_is_never_a_hit():
 def test_inference_tensor_cache_hits_without_version_exception():
     ns = _fresh()
     x = FakeTensor(inference=True)
+    qkv, gate = _layer_pair()
     assert ns["_tensor_version"](x) is None
     assert ns["_tensor_version_key"](x) == ("inference", 1)
-    codes, sums, scales = _cache(ns, x)
+    codes, sums, scales = _cache(ns, x, layer=qkv)
     assert x.version_attempts == 0
     # Same-forward inference tensors have no version counter but are safe to
     # reuse; the check must not attempt tensor._version and raise.
-    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=gate) is True
     assert x.version_attempts == 0
 
 
 def test_inference_tensor_misses_in_new_forward_context():
     ns = _fresh()
     x = FakeTensor(inference=True)
-    codes, sums, scales = _cache(ns, x)
-    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    qkv, gate = _layer_pair()
+    codes, sums, scales = _cache(ns, x, layer=qkv)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=gate) is True
     # A new forward creates a new ForwardContext token; the same inference
     # tensor object must not reuse the previous forward's cached activation.
     ns["_context_state"]["current"] = FakeForwardContext()
-    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is False
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=gate) is False
 
 
 def test_inference_tensor_uncacheable_without_forward_context():
@@ -335,23 +350,42 @@ def test_inference_tensor_uncacheable_without_forward_context():
 def test_reuse_workspace_matches_current_forward_and_capture_mode():
     ns = _fresh()
     x = FakeTensor(inference=True)
-    codes, sums, scales = _cache(ns, x)
-    assert ns["_reuse_quant_workspace"](x, x, 2, 32) == (codes, sums, scales)
+    qkv, gate = _layer_pair()
+    codes, sums, scales = _cache(ns, x, layer=qkv)
+    assert ns["_reuse_quant_workspace"](
+        x, x, 2, 32, layer=gate
+    ) == (codes, sums, scales)
     ns["_torch"].cuda.capturing = True
-    assert ns["_reuse_quant_workspace"](x, x, 2, 32) is None
+    assert ns["_reuse_quant_workspace"](x, x, 2, 32, layer=gate) is None
 
 
 def test_same_layer_misses_but_paired_layers_reuse():
     ns = _fresh()
     x = FakeTensor(inference=True)
-    layer_a = FakeForwardContext()
-    layer_b = FakeForwardContext()
+    layer_a, layer_b = _layer_pair()
     codes, sums, scales = _cache(ns, x, layer=layer_a)
     assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=layer_b) is True
     assert ns["_reuse_quant_workspace"](
         x, x, 2, 32, layer=layer_b
     ) == (codes, sums, scales)
     assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=layer_a) is False
+    unpaired = FakeLayer("model.layers.1.self_attn.output_gate_proj")
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=unpaired) is False
+
+
+def test_inference_tensor_stale_reuse_requires_explicit_pair():
+    ns = _fresh()
+    x = FakeTensor(inference=True)
+    qkv, gate = _layer_pair(0)
+    mlp = FakeLayer("model.layers.0.mlp.gate_up_proj")
+    codes, sums, scales = _cache(ns, x, layer=qkv)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=gate) is True
+    x.bump()
+    # Same forward, same tensor object mutated in place, unpaired layer: miss.
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=mlp) is False
+    # Explicit fallback invalidation clears the entry.
+    ns["_invalidate_quant_cache"]()
+    assert ns["_LAST_QUANT"] is None
 
 
 def test_workspace_write_and_stream_change_invalidate_cache():
@@ -369,18 +403,19 @@ def test_workspace_write_and_stream_change_invalidate_cache():
 def test_inference_tensor_mismatches_still_miss():
     ns = _fresh()
     x = FakeTensor(inference=True)
-    codes, sums, scales = _cache(ns, x)
-    assert _hit(ns, x, x, 2, 32, codes, sums, scales) is True
+    qkv, gate = _layer_pair()
+    codes, sums, scales = _cache(ns, x, layer=qkv)
+    assert _hit(ns, x, x, 2, 32, codes, sums, scales, layer=gate) is True
     other = FakeTensor(inference=True, ptr=11)
     # Different Python identity and pointer must miss even without versions.
-    assert _hit(ns, other, other, 2, 32, codes, sums, scales) is False
+    assert _hit(ns, other, other, 2, 32, codes, sums, scales, layer=gate) is False
     bad_codes = FakeTensor(
         inference=True,
         shape=codes.shape,
         ptr=codes.data_ptr(),
         _shape_override=(999,),
     )
-    assert _hit(ns, x, x, 2, 32, bad_codes, sums, scales) is False
+    assert _hit(ns, x, x, 2, 32, bad_codes, sums, scales, layer=gate) is False
 
 
 def test_different_device_misses():
