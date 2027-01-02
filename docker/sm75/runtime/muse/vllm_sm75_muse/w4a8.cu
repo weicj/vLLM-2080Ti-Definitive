@@ -2278,6 +2278,7 @@ int w4a8_gemm_pipeline_impl(
     int local_dev, int peer_dev, cudaStream_t compute_stream,
     cudaStream_t copy_stream, bool fused) {
     if (m <= 0 || n <= 0 || k <= 0 || k % 256 != 0 || npad < n ||
+        npad % 16 != 0 ||
         chunk_rows <= 0 || buffer_slot < 0 || buffer_slot >= 8) {
         std::fprintf(stderr,
                      "w4a8_gemm_pipeline requires m,n,K,npad,nchunk valid "
@@ -2291,7 +2292,8 @@ int w4a8_gemm_pipeline_impl(
         return static_cast<int>(cudaErrorInvalidValue);
     }
     static constexpr int kMaxChunks = 16;
-    const int nchunks = (m + chunk_rows - 1) / chunk_rows;
+    // Avoid signed overflow in (m + chunk_rows - 1) for very large m.
+    const int nchunks = (m - 1) / chunk_rows + 1;
     if (nchunks > kMaxChunks) {
         std::fprintf(stderr,
                      "w4a8_gemm_pipeline chunk count %d exceeds %d\n",
@@ -2309,7 +2311,17 @@ int w4a8_gemm_pipeline_impl(
     static bool events_init = false;
     if (!events_init) {
         for (int i = 0; i < kEventPool; ++i) {
-            CUDA_CHECK(cudaEventCreateWithFlags(&events[i], cudaEventDisableTiming));
+            const cudaError_t event_err =
+                cudaEventCreateWithFlags(&events[i], cudaEventDisableTiming);
+            if (event_err != cudaSuccess) {
+                for (int j = 0; j < i; ++j) {
+                    cudaEventDestroy(events[j]);
+                }
+                std::fprintf(stderr,
+                             "%s:%d: cudaEventCreateWithFlags failed: %s\n",
+                             __FILE__, __LINE__, cudaGetErrorString(event_err));
+                return static_cast<int>(event_err);
+            }
         }
         events_init = true;
     }

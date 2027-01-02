@@ -184,6 +184,28 @@ def main() -> int:
         lib.muse_w4a8_gemm_pipeline(*too_many_chunks_args),
         "gemm_pipeline chunk limit guard",
     )
+    unaligned_npad_args = (
+        ptr, ptr, ptr, ptr, ptr, ptr,
+        1, 1, 256, 129,
+        ptr, ptr, ptr, ptr,
+        0, 128, 0, 0, 1,
+        stream, stream,
+    )
+    _assert_invalid(
+        lib.muse_w4a8_gemm_pipeline(*unaligned_npad_args),
+        "gemm_pipeline npad alignment guard",
+    )
+    overflow_chunks_args = (
+        ptr, ptr, ptr, ptr, ptr, ptr,
+        2147483647, 1, 256, 128,
+        ptr, ptr, ptr, ptr,
+        0, 128, 0, 0, 1,
+        stream, stream,
+    )
+    _assert_invalid(
+        lib.muse_w4a8_gemm_pipeline(*overflow_chunks_args),
+        "gemm_pipeline chunk overflow guard",
+    )
     print(
         f"W4A8 compiled guard checks passed using {lib_path} "
         "(aliases return cudaErrorInvalidValue; process stays alive)"
