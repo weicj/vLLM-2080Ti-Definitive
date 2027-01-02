@@ -62,8 +62,9 @@ benchmark 产物放在仓库外，并在 PR 中提供链接。
 
 ## 版本和发布
 
-`VERSION` 是稳定发布版本的来源。开发版本使用下一发布线和记录在案的单调递增 `-devN`
-集成序号。贡献 PR 不应顺带修改发布元数据。
+工作流根据 `main` 上的 `VERSION` 自动将补丁号加一，并更新
+[开发版本](docs/development/versioning.zh-CN.md)。`-devN` 统计 `main..dev` 的
+全部提交，包括自动回写提交。版本变更由工作流和发布维护者负责。
 
 发布时要同步更新 `VERSION`、`PROJECT_RELEASE.env`、两个 README 和 `CHANGELOG.md` 顶部条目。
 Git tag 和 GitHub Release 是两个独立动作。
