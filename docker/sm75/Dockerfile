@@ -137,6 +137,7 @@ RUN --mount=type=bind,source=docker/sm75/runtime/deepseek-v41,target=/deepseek-v
         "$site/vllm_gguf_plugin/deepseek_v41_checkpoint.py" "$site/vllm_gguf_plugin/deepseek_v41_loader.py" \
         "$site/vllm_gguf_plugin/quantization/sm75_gate_up.py"
 
+LABEL io.github.weicj.vllm.qwen4-thinking-history="1"
 # Qwen4 checkpoint registration from vllm/vllm-openai:qwen4 (f247de72).
 # qsa.py patch order: nvfp4-kv, then fp16-kv (if present), then
 # kv-scale-calibration, then compact-prefix-cache. kv-scale-calibration only
@@ -149,6 +150,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/qwen4,target=/qwen4-patches \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/checkpoint.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/engram-exact-pinned.patch; \
+    install -m 0644 /qwen4-runtime/thinking_history.py "$site/vllm/renderers/qwen4_thinking_history.py"; \
     install -m 0644 /qwen4-runtime/exact_pinned.py "$site/vllm/models/qwen4_exp/common/"; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/dflash2.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /qwen4-patches/kv-page-rebind.patch; \

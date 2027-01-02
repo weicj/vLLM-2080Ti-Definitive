@@ -1487,6 +1487,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   TEMPLATE_DIR
   REASONING_PARSER
   DEFAULT_CHAT_TEMPLATE_KWARGS
+  QWEN4_THINKING_HISTORY
   REASONING_MODE
   REASONING_BUDGET
   ENABLE_AUTO_TOOL_CHOICE
@@ -1584,6 +1585,7 @@ INSTANCE_PRESET_EXTRA_KEYS=(
   CHAT_TEMPLATE_PRESET
   REASONING_PARSER
   DEFAULT_CHAT_TEMPLATE_KWARGS
+  QWEN4_THINKING_HISTORY
   REASONING_MODE
   REASONING_BUDGET
   ENABLE_AUTO_TOOL_CHOICE
@@ -3028,7 +3030,7 @@ load_manager_state() {
   [[ -f "$STATE_FILE" ]] || return 0
   local key launcher_state_version=1
   local -A prefill_overrides=()
-  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL \
+  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL QWEN4_THINKING_HISTORY \
     MUSE_INT4_FLASHINFER_STAGING_MIB NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS \
     INKLING_PREFIX_TILE "${MODE_DERIVED_KEYS[@]}" \
     "${RUNTIME_POLICY_FIELDS[@]}" ALLOW_KV_OVERSUBSCRIPTION FORCE_SM75_FEATURES; do
@@ -3219,6 +3221,7 @@ save_manager_state() {
     printf 'ATTENTION_BACKEND=%q\n' "${ATTENTION_BACKEND:-}"
     printf 'REASONING_MODE=%q\n' "${REASONING_MODE:-}"
     printf 'REASONING_PARSER=%q\n' "${REASONING_PARSER:-}"
+    printf 'QWEN4_THINKING_HISTORY=%q\n' "${QWEN4_THINKING_HISTORY:-native}"
     printf 'DEFAULT_CHAT_TEMPLATE_KWARGS=%q\n' "${DEFAULT_CHAT_TEMPLATE_KWARGS:-}"
     printf 'ENABLE_AUTO_TOOL_CHOICE=%q\n' "${ENABLE_AUTO_TOOL_CHOICE:-0}"
     printf 'TOOL_CALL_PARSER=%q\n' "${TOOL_CALL_PARSER:-}"
@@ -3424,6 +3427,9 @@ current_reasoning_label() {
   fi
   if [[ -n "${REASONING_PARSER:-}" ]]; then
     label+=" / parser=$REASONING_PARSER"
+  fi
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
+    label+=" / history=${QWEN4_THINKING_HISTORY:-native}"
   fi
   printf '%s\n' "$label"
 }
@@ -5860,6 +5866,8 @@ Notes:
   - Tool-calling defaults are global launcher settings. Enable automatic tool
     choice only when a matching --tool-call-parser is selected. The launcher
     enables strict tool-output constraints for automatic tool choice.
+  - --qwen4-thinking-history native|off|last|adaptive controls prior assistant
+    reasoning on Qwen4 MoE. Default native. Adaptive is experimental.
   - thinking_token_budget is a per-request chat parameter in this vLLM runtime.
   - text+image requires a checkpoint that actually supports vision inputs.
   - text+image defaults to 64 images per prompt (4 for Qwen4 NVFP4 KV). Set
@@ -6481,8 +6489,11 @@ edit_reasoning_defaults_menu() {
     "thinking off"
     "custom kwargs"
     "reasoning parser"
-    "Return"
   )
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe ]]; then
+    choices+=("Thinking history")
+  fi
+  choices+=("Return")
   selected=$(menu_select "Reasoning defaults" "$(current_reasoning_label)" "${choices[@]}") || return 0
   case "$selected" in
     "template default")
@@ -6504,6 +6515,24 @@ edit_reasoning_defaults_menu() {
       DEFAULT_CHAT_TEMPLATE_KWARGS=$(prompt_optional "Default chat template kwargs JSON" "${DEFAULT_CHAT_TEMPLATE_KWARGS:-}") || return 0
       REASONING_MODE=custom
       save_manager_state
+      ;;
+    "Thinking history")
+      local -A labels=([native]=Native [off]=Disabled [last]="Keep Last" [adaptive]="Adaptive (experimental)")
+      local policy current=Native
+      for policy in "${!labels[@]}"; do
+        if [[ "${QWEN4_THINKING_HISTORY:-native}" == "$policy" ]]; then
+          current=${labels[$policy]}
+        fi
+      done
+      selected=$(menu_select "Qwen4 thinking history" "$current" \
+        "${labels[native]}" "${labels[off]}" "${labels[last]}" "${labels[adaptive]}" "Return") || return 0
+      for policy in "${!labels[@]}"; do
+        if [[ "$selected" == "${labels[$policy]}" ]]; then
+          QWEN4_THINKING_HISTORY=$policy
+          save_manager_state
+          break
+        fi
+      done
       ;;
     "reasoning parser")
       echo "Use off to disable the automatic parser default for diagnostics."
@@ -10864,6 +10893,15 @@ launch_server() {
     echo "ERROR: Docker runtime image $VLLM_DOCKER_IMAGE unavailable. Run $build_command first." >&2
     return 1
   }
+  if [[ "$MODEL_FAMILY" == qwen4_moe && "${QWEN4_THINKING_HISTORY:-native}" != native ]]; then
+    local history_support
+    history_support=$("$VLLM_DOCKER_COMMAND" image inspect \
+      --format '{{ index .Config.Labels "io.github.weicj.vllm.qwen4-thinking-history" }}' "$VLLM_DOCKER_IMAGE") || return 1
+    if [[ "$history_support" != 1 ]]; then
+      echo "ERROR: Rebuild $VLLM_DOCKER_IMAGE with ./build.sh for Qwen4 thinking history or select native." >&2
+      return 1
+    fi
+  fi
   warn_display_gpu_occupancy || true
 
   {
@@ -11658,6 +11696,13 @@ prepare_runtime_defaults() {
   fi
   validate_runtime_policy || { echo "ERROR: invalid runtime configuration (runtime policy)." >&2; exit 1; }
   validate_optimization_level || return 1
+  case "${QWEN4_THINKING_HISTORY:-native}" in
+    native|off|last|adaptive) ;;
+    *)
+      echo "ERROR: QWEN4_THINKING_HISTORY must be native, off, last, or adaptive." >&2
+      return 1
+      ;;
+  esac
   validate_spec_decode_metrics || return 1
   validate_dflash_prep_seq_lens || return 1
   validate_fastdecode_env_switches || return 1

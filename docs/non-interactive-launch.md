@@ -305,6 +305,36 @@ identical. This is an opt-in option, not a default profile setting. The
 launcher console exposes it under **Cache** as **SWA next-turn prefix
 retention** together with the retention interval.
 
+## Qwen4 thinking history
+
+For Qwen4 MoE (`MODEL_FAMILY=qwen4_moe`), add
+`--qwen4-thinking-history adaptive` or `--set QWEN4_THINKING_HISTORY=adaptive`
+to the launch command. Check `history=` in `--print-config`. Save the setting
+in an instance preset and restart the service to apply it. Keep it out of route
+profiles. Non-default policies require an image built with this fork's history
+filter. If the launcher rejects an older image, run `./build.sh` or select `native`.
+
+| Policy | What the native chat encoder receives |
+| --- | --- |
+| `native` (default) | The original history, with the checkpoint's usual `preserve_thinking` behavior. |
+| `off` (Disabled) | All previous assistant messages without their explicit thinking fields. |
+| `last` (Keep Last) | Only the latest nonempty assistant thought, even if it repeats. |
+| `adaptive` (experimental) | All thoughts except those dominated by short, exact loops. |
+
+The renderer filters only `reasoning` and `reasoning_content` on assistant
+messages. It keeps visible content (including literal `<think>` text), tool
+calls, arguments, IDs and results. The checkpoint can still discard older
+thoughts with `chat_template_kwargs.preserve_thinking=false`. On Qwen4-35B-A3B,
+that flag alone retains thinking from tool calls after the last user message.
+
+Adaptive checks each field of at least 512 characters at the start and quarter
+points. It looks for eight consecutive copies of a 1–64 character unit with
+a letter or digit. If non-overlapping copies of that eight-repeat block cover
+at least half the field, both thinking fields on that message are removed.
+It can miss near-repeats or drop legitimate repetitions. Check multi-step
+accuracy and prefix-cache reuse on your workload. These policies do not change
+`enable_thinking` or `reasoning_effort` and cannot stop a loop already generating.
+
 ## Looped Qwen4
 
 Select a Qwen4-35B-A3B loop profile and set the path to

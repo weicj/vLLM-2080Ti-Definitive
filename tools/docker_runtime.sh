@@ -443,6 +443,9 @@ docker_server_options() {
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == nemochonk && "${MESSAGE_TYPE:-}" == text+image ]]; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_MAX_IMAGE_PIXELS=262144)
   fi
+  if [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${QWEN4_THINKING_HISTORY:-native}" != native ]]; then
+    DOCKER_RUNTIME_OPTIONS+=(--env "QWEN4_THINKING_HISTORY=$QWEN4_THINKING_HISTORY")
+  fi
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
     DOCKER_RUNTIME_OPTIONS+=(
       --env VLLM_QWEN4_NVFP4_KV=1

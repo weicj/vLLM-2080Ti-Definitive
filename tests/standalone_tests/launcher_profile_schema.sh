@@ -1393,6 +1393,18 @@ ENV
   assert_eq 4 "$TP_SIZE" "Qwen4 DCP1 tensor parallelism"
   build_args 127.0.0.1
   assert_qsa_flags "Qwen4 FP8 DCP1"
+  (
+    if profile_key_is_allowed QWEN4_THINKING_HISTORY; then
+      echo "Route profiles must exclude QWEN4_THINKING_HISTORY" >&2
+      exit 1
+    fi
+    QWEN4_THINKING_HISTORY=native docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " != *" QWEN4_THINKING_HISTORY="* ]]
+    QWEN4_THINKING_HISTORY=adaptive docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " == *" QWEN4_THINKING_HISTORY=adaptive "* ]]
+    MODEL_FAMILY=qwen35 QWEN4_THINKING_HISTORY=off docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " != *" QWEN4_THINKING_HISTORY="* ]]
+  )
   docker_server_options
   opts=$(printf '%s
 ' "${DOCKER_RUNTIME_OPTIONS[@]}")

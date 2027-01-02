@@ -1770,6 +1770,34 @@ class ConsoleDataTests(unittest.TestCase):
             config = make_config()
             self.assertNotIn("QWEN4_QSA_INDEXER_DECODE_WMMA", config.values)
 
+    def test_qwen4_thinking_history_is_a_family_specific_service_setting(self) -> None:
+        key = "QWEN4_THINKING_HISTORY"
+        self.assertTrue(data.field_supported_for_family(key, "qwen4_moe"))
+        self.assertFalse(data.field_supported_for_family(key, "qwen4"))
+        self.assertFalse(data.field_supported_for_family(key, "qwen35"))
+        self.assertNotIn(key, data.PROFILE_KEYS)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "start-manager.state"
+            state.write_text("MODEL_FAMILY=qwen4_moe\n", encoding="utf-8")
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=root,
+                state_file=state,
+                profile_dir=root / "profiles",
+                template_dir=root / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            self.assertEqual(config.ui_effective(key), "native")
+            config.set(key, "adaptive")
+            store = data.PresetStore(root / "presets")
+            config.save_instance_preset(store, "history")
+            config.set(key, "off")
+            config.load_instance_preset(store, "history")
+            self.assertEqual(config.ui_effective(key), "adaptive")
+            args, _ = config.build_launch_command()
+            self.assertIn(f"{key}=adaptive", args)
+
     def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

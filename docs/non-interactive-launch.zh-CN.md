@@ -237,6 +237,32 @@ decode 输出逐 token 一致；多轮贪心输出在第 2 轮共享前 24–26 
 可选项，不是默认 Profile 设置；launcher console 在 **缓存** 分类中提供 **SWA
 下一轮前缀保留** 开关及保留检查间隔。
 
+## Qwen4 历史思考
+
+使用 Qwen4 MoE（`MODEL_FAMILY=qwen4_moe`）时，在启动命令中加入
+`--qwen4-thinking-history adaptive` 或 `--set QWEN4_THINKING_HISTORY=adaptive`，
+通过 `--print-config` 中的 `history=` 核对。设置可保存到实例预设，重启服务后生效，
+请勿写入路线 Profile。非默认选项要求镜像包含本仓库的历史过滤功能。
+如果启动器拒绝旧镜像，请执行 `./build.sh` 重建，或改回 `native`。
+
+| 策略 | 传给原生对话编码器的历史 |
+| --- | --- |
+| `native`（默认） | 保留原始历史，由模型原生的 `preserve_thinking` 规则处理。 |
+| `off`（Disabled） | 移除所有历史助手消息中的显式思考字段。 |
+| `last`（Keep Last） | 仅保留最近一次非空思考，即使它出现了复读。 |
+| `adaptive`（实验性） | 仅移除以短片段连续重复为主的思考。 |
+
+渲染器只过滤助手消息的 `reasoning` 和 `reasoning_content` 字段，保留正文（包括正文中的
+`<think>` 字样）、工具调用、参数、ID 和工具结果。模型仍可根据
+`chat_template_kwargs.preserve_thinking=false` 进一步清理旧思考。在 Qwen4-35B-A3B 上，
+仅设置这个参数仍会保留最后一条用户消息之后的工具调用思考。
+
+`adaptive` 对至少 512 个字符的思考字段，从开头和四分之一、二分之一、四分之三处
+查找连续 8 次完全相同的片段。片段长度为 1 至 64 个字符，须含字母、汉字或数字。
+若这种连续 8 次的重复块按不重叠方式累计覆盖至少一半字段，则移除该消息的两个思考字段。
+这种规则可能漏掉近似重复，也可能误删有意义的重复。请在实际任务中检查多步推理准确率和前缀缓存复用情况。
+这些策略不改变 `enable_thinking` 或 `reasoning_effort`，也不能中断当前正在生成的复读。
+
 ## Qwen4 循环模式
 
 选择 Qwen4-35B-A3B 循环 Profile，在 Launcher 的 **Edit current runtime

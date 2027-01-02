@@ -1281,6 +1281,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_chat_template_file": "Chat template file",
         "field_tool_parser_plugin": "Tool parser plugin",
         "field_reasoning_budget": "Reasoning budget",
+        "field_qwen4_thinking_history": "Qwen4 thinking history (adaptive is experimental)",
         "field_default_template_kwargs": "Default chat template kwargs",
         "field_cuda_order": "CUDA device order",
         "settings_cat_model": "Model-specific",
@@ -1716,6 +1717,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_chat_template_file": "对话模板文件",
         "field_tool_parser_plugin": "工具解析插件",
         "field_reasoning_budget": "推理预算",
+        "field_qwen4_thinking_history": "Qwen4 历史思考（adaptive 为实验选项）",
         "field_default_template_kwargs": "默认对话模板参数",
         "field_cuda_order": "CUDA 设备顺序",
         "settings_cat_model": "模型专属",
@@ -2821,6 +2823,7 @@ EXTRA_CONFIG_KEYS = (
     "TEMPLATE_DIR",
     "REASONING_PARSER",
     "DEFAULT_CHAT_TEMPLATE_KWARGS",
+    "QWEN4_THINKING_HISTORY",
     "REASONING_MODE",
     "REASONING_BUDGET",
     "ENABLE_AUTO_TOOL_CHOICE",
@@ -4375,6 +4378,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("CUSTOM_ALL_REDUCE_MODE", "field_custom_all_reduce", "parallel", "choice", ("", "auto", "off")),
     FieldSpec("CHAT_TEMPLATE_PRESET", "field_chat_template", "chat", "text"),
     FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "file"),
+    FieldSpec("QWEN4_THINKING_HISTORY", "field_qwen4_thinking_history", "chat", "choice", ("native", "off", "last", "adaptive")),
     FieldSpec("DEFAULT_CHAT_TEMPLATE_KWARGS", "field_default_template_kwargs", "chat", "text"),
     FieldSpec("REASONING_MODE", "field_reasoning_mode", "chat", "choice", ("template default", "on", "off", "custom")),
     FieldSpec("REASONING_PARSER", "field_reasoning_parser", "chat", "text"),
@@ -4603,6 +4607,7 @@ MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
     ("GGUF_", frozenset({"qwen4", "qwen4_moe", "deepseek_v41"})),
 )
 MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
+    "QWEN4_THINKING_HISTORY": frozenset({"qwen4_moe"}),
     "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
     "QWEN4_QSA_INDEXER_DECODE_WMMA": frozenset({"qwen4_moe"}),
     "VLLM_SM75_PREFER_HUMMING": frozenset({"qwen4_moe", "qwen35", "qwen35moe"}),
@@ -6329,6 +6334,8 @@ class LauncherConfig:
             pass
 
     def ui_effective(self, key: str) -> str:
+        if key == "QWEN4_THINKING_HISTORY":
+            return self.get(key) or "native"
         if key == "DISABLE_LOG_STATS":
             return "0" if self.values.get("LIVE_METRICS", "1") != "0" else "1"
         if key == "LIVE_METRICS":

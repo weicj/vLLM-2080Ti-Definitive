@@ -332,6 +332,10 @@ right pane already names the selected model family):
   options it explains that its model-only settings stay in their functional
   groups.
 
+For Qwen4 MoE, open **Settings → Chat** and choose
+[Qwen4 thinking history](non-interactive-launch.md#qwen4-thinking-history)
+to control which previous assistant thoughts reach the encoder.
+
 Model-only settings that belong to a functional group (for example
 `NEMO_KV_GPU_MIB` in **KV**, or `QWEN4_PARALLEL` / `MUSE_PARALLEL` in
 **Parallel**) stay in that group, are sorted to the head, and get the same

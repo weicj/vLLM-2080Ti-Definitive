@@ -353,9 +353,10 @@
 +        return request
 --- /dev/null
 +++ b/vllm/renderers/qwen4.py
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,171 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++import os
 +from typing import cast
 +
 +from transformers import PreTrainedTokenizerBase
@@ -376,6 +377,7 @@
 +from .inputs import DictPrompt
 +from .inputs.preprocess import parse_dec_only_prompt
 +from .params import ChatParams
++from .qwen4_thinking_history import filter_thinking_history
 +
 +
 +def _reorder_tool_results(
@@ -423,6 +425,7 @@
 +
 +    def __init__(self, config: VllmConfig, tokenizer: HfTokenizer | None) -> None:
 +        super().__init__(config, tokenizer)
++        self._thinking_history = os.environ.get("QWEN4_THINKING_HISTORY", "native")
 +        self._apply_chat_template_async = make_async(
 +            self._apply_chat_template, executor=self._executor
 +        )
@@ -479,6 +482,7 @@
 +        messages: list[ChatCompletionMessageParam],
 +        params: ChatParams,
 +    ) -> tuple[list[ConversationMessage], DictPrompt]:
++        messages = filter_thinking_history(messages, self._thinking_history)
 +        messages = _reorder_tool_results(messages)
 +        conversation, mm_data, mm_uuids = parse_chat_messages(
 +            messages,
@@ -502,6 +506,7 @@
 +        messages: list[ChatCompletionMessageParam],
 +        params: ChatParams,
 +    ) -> tuple[list[ConversationMessage], DictPrompt]:
++        messages = filter_thinking_history(messages, self._thinking_history)
 +        messages = _reorder_tool_results(messages)
 +        conversation, mm_data, mm_uuids = await parse_chat_messages_async(
 +            messages,
