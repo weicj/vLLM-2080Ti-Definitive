@@ -867,9 +867,9 @@ struct BufferRange {
 };
 
 bool check_fused_ranges(const char* fn, const BufferRange* ranges,
-                        int count, int optional_index = -1) {
+                        int count) {
     for (int i = 0; i < count; ++i) {
-        if (ranges[i].ptr == nullptr && i != optional_index) {
+        if (ranges[i].ptr == nullptr) {
             std::fprintf(stderr, "%s requires non-null %s\n", fn,
                          ranges[i].name);
             return false;
@@ -985,7 +985,7 @@ int fused_post_attn_norm_quant(
         {"scales", scales, static_cast<uint64_t>(m) * sizeof(float)},
     };
     if (!check_fused_ranges("fused_post_attn_norm_quant", ranges,
-                            sizeof(ranges) / sizeof(ranges[0]), 5)) {
+                            sizeof(ranges) / sizeof(ranges[0]))) {
         return static_cast<int>(cudaErrorInvalidValue);
     }
     norm_quant_post_attn_fused_kernel<<<m, 256, 0, stream>>>(
@@ -1020,7 +1020,7 @@ int fused_norm_residual(const __half* x_local, const __half* x_peer,
         {"y", y, row_bytes},
     };
     if (!check_fused_ranges("fused_norm_residual", ranges,
-                            sizeof(ranges) / sizeof(ranges[0]), 4)) {
+                            sizeof(ranges) / sizeof(ranges[0]))) {
         return static_cast<int>(cudaErrorInvalidValue);
     }
     norm_residual_fused_kernel<<<m, 256, 0, stream>>>(

@@ -17,8 +17,10 @@ available the script reports a skip (CPU-only source check still exists in
 from __future__ import annotations
 
 import ctypes as ct
+import importlib.metadata as metadata
 import os
 import sys
+import sysconfig
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +32,15 @@ def _find_library() -> Path | None:
     candidates = []
     if override:
         candidates.append(Path(override))
+    try:
+        dist = metadata.distribution("vllm")
+        candidates.append(Path(dist.locate_file("vllm_sm75_muse/libw4a8.so")))
+    except Exception:
+        pass
+    for key in ("platlib", "purelib"):
+        libdir = sysconfig.get_path(key)
+        if libdir:
+            candidates.append(Path(libdir) / "vllm_sm75_muse/libw4a8.so")
     candidates.append(
         ROOT
         / "docker/sm75/runtime/muse/vllm_sm75_muse/libw4a8.so"
@@ -266,6 +277,21 @@ def main() -> int:
             0, 1, 0x600000, 1, 1.0, stream,
         ),
         "fused_norm_residual overlapping range guard",
+    )
+    _assert_invalid(
+        lib.muse_w4a8_fused_post_attn_norm_quant(
+            0x100000, 0x200000, 0x300000, 0x400000, 0x500000, 0,
+            0, 1, 0x600000, 0x700000, 0x800000, 0x900000,
+            1, 1.0, 1.0, stream,
+        ),
+        "fused_post_attn_norm_quant null flag guard",
+    )
+    _assert_invalid(
+        lib.muse_w4a8_fused_norm_residual(
+            0x100000, 0x200000, 0x300000, 0x400000, 0,
+            0, 1, 0x600000, 1, 1.0, stream,
+        ),
+        "fused_norm_residual null flag guard",
     )
     print(
         f"W4A8 compiled guard checks passed using {lib_path} "
