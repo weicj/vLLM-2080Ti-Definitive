@@ -8,7 +8,7 @@ Language: English | [简体中文](README.zh-CN.md)
 The definitive vLLM inference runtime for dual RTX 2080 Ti and other SM75 GPUs, including Tesla T10/T40/T4, TITAN RTX, and Quadro RTX 6000/8000.
 This hardware-focused fork maintains the SM75 patches, launcher profiles, and validation evidence needed to reproduce these Turing inference stacks.
 
-Stable: [v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10) ([CHANGELOG](CHANGELOG.md)) | Dev: [v0.3.11-dev121](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+Stable: [v0.3.11](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.11) ([CHANGELOG](CHANGELOG.md)) | Dev: [v0.3.11](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 Current releases use Docker. Default image: official vLLM 0.34.0 base, CUDA 13.0 ([release metadata and digests](PROJECT_RELEASE.env)).
 
@@ -31,6 +31,19 @@ and 8.
 Detailed model cards and test methods are in the [Profile guide](profiles/README.md).
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
+
+Version **0.3.11** provides four quality tiers. On 2 × T10 with INT4 weights, the reference real-task body decode speeds are (2 × 350K FP8 KV, DFlash2 speculative decoding (n=7), FP16 draft KV, greedy single request, median of 3 runs):
+
+| Task | Quality | Normal | Fast | Aggressive |
+| --- | ---: | ---: | ---: | ---: |
+| Code | 171.73 tok/s | 190.61 tok/s | 201.45 tok/s | 222.09 tok/s |
+| Scientific computing | 174.14 tok/s | 193.66 tok/s | 204.80 tok/s | 211.93 tok/s |
+| English Sci-Fi | 72.96 tok/s | 80.88 tok/s | 85.54 tok/s | 92.38 tok/s |
+| Chinese Novel | 43.06 tok/s | 47.89 tok/s | 50.60 tok/s | 54.18 tok/s |
+| Step time | 38.34 ms | 34.50 ms | 32.63 ms | 30.83 ms |
+| Average speedup | 1.00× | 1.11× | 1.17× | 1.26× |
+
+See the [Muse-Glimmer 1.5 30B profile guide](profiles/muse15-30b/README.md) for details.
 
 <details>
 <summary>Preset configurations</summary>
@@ -113,7 +126,7 @@ budget and keeps outputs byte-identical. About +11–14% decode.
 
 · **INT8 kernels** · Default INT8 profiles use Humming; the `-wint8` profile variants select the self-developed SM75 W8A8 per-warp kernel (`VLLM_SM75_WINT8_LINEAR=force`). Both are W8A8 routes.
 
-· **Speculative decoding** · Every row uses DFlash2 (n=7) with FP16 draft KV. Real-task decode depends on draft acceptance.
+· **Speculative decoding** · Every row uses DFlash2 (n=7) with FP16 draft KV. Muse supports widths up to n=15 (`block_size: 16`), but the n=7 vs n=15 study found n=7 faster end to end with equivalent quality under official sampling settings, so shipped profiles keep n=7; see the [DFlash2 width comparison](docs/muse-glimmer-dflash2-width.md). Real-task decode depends on draft acceptance.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window. INT4 tier 4K/128 decode values come from the 2027-01-02 retest; 32K/512 and N-way values retain the earlier benchmark run.
 
@@ -402,8 +415,6 @@ image when using GHCR.
 
 See the [Profile guide](profiles/README.md) for layout and route fields.
 Multi-weight Qwen and Muse models use `profiles/<model>/<weight>/<hardware>/<topology>/`.
-
-Runtime policy uses explicit axes: `SAFETY_DIAGNOSTICS` (default off), `GRAPH_POLICY` (default `auto`), `LIVE_METRICS` (default on), plus Qwen4-family `QWEN4_SM75_TUNING`, `QWEN4_HC_SP` (HC-SP is validated only on PP1 Qwen4 routes; `QWEN4_HC_SP=1` on TP2×PP2/PP>1 fails fast because the runtime rejects `--enable-hc-sp` when PP!=1), and `QWEN4_SM75_DEFAULT_KV_SCALES` (default on; injects the bundled calibrated FP8 KV scale file matching the selected Qwen4/Qwen3.8-Flash-Next checkpoint; set `0` or `--set QWEN4_SM75_DEFAULT_KV_SCALES=0` to disable). Qwen4 MoE-only `QWEN4_QSA_INDEXER_DECODE_WMMA` (default `0`) exposes the opt-in SM75 WMMA decode indexer in the Qwen4 MoE Launcher menu; on a tuning-eligible route enabling it automatically sets `QWEN4_SM75_TUNING=1`, and setting `QWEN4_SM75_TUNING=0` automatically disables it. On an ineligible route the Launcher disables WMMA and keeps the Triton fallback rather than failing launch. The opt-in only takes effect when `QWEN4_SM75_TUNING` resolves on; on SM75 the Launcher forwards `VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1` unless explicitly overridden, and non-Qwen4-MoE models reject `QWEN4_QSA_INDEXER_DECODE_WMMA=1`. Legacy `MODE` (`normal`, `fast`, `aggressive`, `safe`) is a deprecated compatibility preset; explicit fields win. `--mode` still works as a compatibility preset. `VLLM_AGGRESSIVE_ALLOWLIST` was removed and is an error if present. Profiles select route parameters only; the launcher owns GPU selection, port, model paths, chat template and reasoning defaults.
 
 ## ❓ Q&A
 
