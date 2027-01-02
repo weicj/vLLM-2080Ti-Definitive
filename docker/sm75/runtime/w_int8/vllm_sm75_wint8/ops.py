@@ -451,8 +451,26 @@ _WORKSPACE_EPOCH = 0
 _DEFAULT_WORKSPACE_ROWS = 256
 
 
+def _workspace_key_for_stream(
+    device: torch.device,
+    kpad: int,
+    groups: int,
+    stream_id: int,
+) -> tuple[int, int, int, int]:
+    """Return the (device index, stream, kpad, groups) scratch key."""
+    if getattr(device, "type", None) != "cuda":
+        raise ValueError(f"scratch device must be CUDA, got {device}")
+    if device.index is None:
+        raise ValueError(
+            f"scratch device must have an explicit CUDA ordinal, got {device}"
+        )
+    return (int(device.index), int(stream_id), int(kpad), int(groups))
+
+
 def _workspace_key(
-    device: torch.device, kpad: int, groups: int
+    device: torch.device,
+    kpad: int,
+    groups: int,
 ) -> tuple[int, int, int, int]:
     """Return the (device index, current stream, kpad, groups) scratch key.
 
@@ -466,8 +484,7 @@ def _workspace_key(
         raise ValueError(
             f"scratch device must have an explicit CUDA ordinal, got {device}"
         )
-    stream = int(torch.cuda.current_stream(device).cuda_stream)
-    return (int(device.index), stream, int(kpad), int(groups))
+    return _workspace_key_for_stream(device, kpad, groups, _stream(device))
 
 
 def _private_workspace(
@@ -488,15 +505,30 @@ def _workspace_for(
     groups: int,
     *,
     return_workspace: bool = False,
+    return_stream: bool = False,
 ) -> tuple[torch.Tensor, ...]:
+    def result(codes, sums, scales, workspace, stream_id):
+        if return_workspace and return_stream:
+            return codes, sums, scales, workspace, stream_id
+        if return_workspace:
+            return codes, sums, scales, workspace
+        if return_stream:
+            return codes, sums, scales, stream_id
+        return codes, sums, scales
+
     if rows == 0:
         private = _private_workspace(device, rows, kpad, groups)
-        return (*private, None) if return_workspace else private
+        return result(*private, None, None)
+    stream_id = _stream(device) if return_stream else None
     capturing = bool(torch.cuda.is_current_stream_capturing())
     if capturing:
         private = _private_workspace(device, rows, kpad, groups)
-        return (*private, None) if return_workspace else private
-    key = _workspace_key(device, kpad, groups)
+        return result(*private, None, stream_id)
+    key = (
+        _workspace_key(device, kpad, groups)
+        if stream_id is None
+        else _workspace_key_for_stream(device, kpad, groups, stream_id)
+    )
     ws = _WORKSPACES.get(key)
     if ws is None or ws.cap < rows:
         cap = max(rows, _DEFAULT_WORKSPACE_ROWS)
@@ -508,9 +540,7 @@ def _workspace_for(
     codes = ws.codes[: code_mpad * kpad]
     sums = ws.sums[: groups * sum_stride]
     scales = ws.scales[:rows]
-    if return_workspace:
-        return codes, sums, scales, ws
-    return codes, sums, scales
+    return result(codes, sums, scales, ws, stream_id)
 
 
 def quantize_activations(
@@ -551,9 +581,15 @@ def quantize_activations(
     kp = padded_k(width)
     device = x.device
     workspace = None
+    stream = None
     if codes is None and sums is None and scales is None:
-        codes, sums, scales, workspace = _workspace_for(
-            device, rows, kp, groups, return_workspace=True
+        codes, sums, scales, workspace, stream = _workspace_for(
+            device,
+            rows,
+            kp,
+            groups,
+            return_workspace=True,
+            return_stream=True,
         )
     elif codes is None or sums is None or scales is None:
         raise ValueError("pass all of codes/sums/scales or none of them")
@@ -580,7 +616,8 @@ def quantize_activations(
             )
     if rows == 0:
         return ActQuant(codes, sums, scales, 0, width, kp, groups, gs, workspace)
-    stream = _stream(device)
+    if stream is None:
+        stream = _stream(device)
     rc = _LIB.sm75_wint8_quantize(
         x.data_ptr(),
         codes.data_ptr(),

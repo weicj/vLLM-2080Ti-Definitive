@@ -576,9 +576,13 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         if reused_ws is not None:
             codes, sums, scales = reused_ws
             reused = True
+            stream, capturing = _cache_environment(x)
         else:
-            codes, sums, scales = _muse_w4a8.get_workspace(inputs, rows, width)
+            codes, sums, scales, stream = _muse_w4a8.get_workspace(
+                inputs, rows, width, return_stream=True
+            )
             reused = False
+            capturing = bool(torch.cuda.is_current_stream_capturing())
         out = torch.empty((rows, n), dtype=torch.float16, device=inputs.device)
         reduce_row = bool(
             self._row_parallel
@@ -588,7 +592,6 @@ class MuseW4A8LinearMethod(HummingLinearMethod):
         if reduce_row:
             layer._w4a8_pending = None
         with torch.cuda.device(inputs.device):
-            stream, capturing = _cache_environment(x)
             if not reused:
                 _muse_w4a8.quantize_activations(
                     inputs, codes, sums, scales, rows, width, stream
