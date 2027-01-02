@@ -2989,6 +2989,75 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertFalse(manager.start_build())
             self.assertEqual(manager.image_state(), "unknown")
 
+    def test_runtime_image_manager_reuses_runtime_compatible_image(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "VERSION").write_text("0.3.9\n", encoding="utf-8")
+            (root / "PROJECT_RELEASE.env").write_text(
+                'FORK_RELEASE="0.3.9"\n'
+                'DOCKER_VLLM_VERSION="0.34.0"\n'
+                'DOCKER_BASE_IMAGE="docker.io/vllm/vllm-openai@sha256:abc"\n',
+                encoding="utf-8",
+            )
+            build_script = root / "build.sh"
+            build_script.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            build_script.chmod(0o755)
+            (root / "docker/sm75/patches").mkdir(parents=True)
+            (root / "docker/sm75/Dockerfile").write_text(
+                "FROM base\nARG RUNTIME_FINGERPRINT=unknown\n"
+                "LABEL io.github.weicj.vllm.runtime-fingerprint=\"${RUNTIME_FINGERPRINT}\"\n",
+                encoding="utf-8",
+            )
+            (root / "docker/sm75/patches/a.patch").write_text("patch\n", encoding="utf-8")
+            (root / "tools/flashqla_sm75_patches").mkdir(parents=True)
+            current = data.runtime_image_helper.runtime_fingerprint(
+                root, family="default"
+            )
+            (root / "tools/runtime_image_legacy.json").write_text(
+                json.dumps({"default:0.3.8": current}), encoding="utf-8"
+            )
+            fake_docker = root / "fake-docker.sh"
+            fake_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \"$1\" == image && \"$2\" == ls ]]; then\n"
+                "  printf 'vllm-2080ti\\t0.3.8-vllm0.34.0\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [[ \"$1\" == image && \"$2\" == inspect && \"$3\" == --format ]]; then\n"
+                "  printf '{\"org.opencontainers.image.version\":\"0.3.8\"}\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [[ \"$1\" == image && \"$2\" == inspect && \"$3\" == vllm-2080ti:0.3.8-vllm0.34.0 ]]; then\n"
+                "  exit 0\n"
+                "fi\n"
+                "echo \"Error response from daemon: No such image: $3\" >&2\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            fake_docker.chmod(0o755)
+            env = {
+                "VLLM_DOCKER_COMMAND": str(fake_docker),
+                "PATH": os.environ.get("PATH", ""),
+            }
+            manager = data.RuntimeImageManager(root, env=env)
+            self.assertEqual(
+                manager.image_name("qwen4_moe"),
+                "vllm-2080ti:0.3.9-vllm0.34.0",
+            )
+            self.assertEqual(manager.image_state("qwen4_moe"), "present")
+            self.assertEqual(
+                manager.image_name("qwen4_moe"),
+                "vllm-2080ti:0.3.8-vllm0.34.0",
+            )
+            self.assertEqual(
+                manager.build_target_name("qwen4_moe"),
+                "vllm-2080ti:0.3.9-vllm0.34.0",
+            )
+            self.assertEqual(
+                manager.build_env("qwen4_moe")["VLLM_DOCKER_IMAGE"],
+                "vllm-2080ti:0.3.9-vllm0.34.0",
+            )
+
     def test_jit_cache_manager_bind_reuse_delete_clear(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

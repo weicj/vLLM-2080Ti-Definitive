@@ -5649,11 +5649,11 @@ class ConsoleApp(RenderMixin):
 
     def runtime_image_state(self, *, force: bool = False) -> str:
         family = self.current_runtime_family()
-        image = self.image_manager.image_name(family)
         cached = self.cached_runtime_image_state()
         if not force and cached in {"present", "missing"}:
             return cached
         state = self.image_manager.image_state(family, force=force)
+        image = self.image_manager.image_name(family)
         self._set_runtime_image_state(image, state)
         return state
 
@@ -5680,7 +5680,7 @@ class ConsoleApp(RenderMixin):
             except Exception:  # noqa: BLE001
                 state = "unknown"
             try:
-                self._set_runtime_image_state(image, state)
+                self._set_runtime_image_state(self.image_manager.image_name(family), state)
             finally:
                 with self._image_lock:
                     self._image_checking = False
@@ -5731,7 +5731,7 @@ class ConsoleApp(RenderMixin):
             self.toast(self.tr("build_failed_toast"), "danger")
             return
         self._build_family = family
-        self._build_image = self.image_manager.image_name(family)
+        self._build_image = self.image_manager.build_target_name(family)
         self._build_handled = False
         with self._image_lock:
             self._image_prompted = True

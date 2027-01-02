@@ -37,10 +37,12 @@ try:  # pragma: no cover - import style depends on how the module is loaded
     from .launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
     from . import launcher_presets as presets
     from . import launcher_model_metadata as model_metadata
+    from . import runtime_image as runtime_image_helper
 except ImportError:  # pragma: no cover
     from launcher_ui import Line, Segment, Style, Theme, clip_text, display_width, st, wrap_segments, wrap_text
     import launcher_presets as presets
     import launcher_model_metadata as model_metadata
+    import runtime_image as runtime_image_helper
 
 PresetStore = presets.PresetStore
 PresetError = presets.PresetError
@@ -7246,6 +7248,7 @@ class RuntimeImageManager:
         self._state_lock = threading.Lock()
         self._cached_states: dict[tuple[str, str], tuple[str, float]] = {}
         self._cached_checking: set[tuple[str, str]] = set()
+        self._resolved_images: dict[str, str] = {}
         self.lines: deque[str] = deque(maxlen=900)
         self.running = False
         self.done = False
@@ -7278,8 +7281,12 @@ class RuntimeImageManager:
             expanded = updated
         return expanded
 
-    def image_name(self, family: str = "") -> str:
-        env = self._env()
+    @staticmethod
+    def _image_family_key(family: str) -> str:
+        return "nemochonk" if family.strip().lower() == "nemochonk" else "default"
+
+    def _base_image_name(self, family: str = "", env: dict[str, str] | None = None) -> str:
+        env = self._env() if env is None else env
         fork_release = self._expand(self.metadata.get("FORK_RELEASE", ""), env).strip()
         vllm_version = self._expand(self.metadata.get("DOCKER_VLLM_VERSION", ""), env).strip()
         fallback = ""
@@ -7297,21 +7304,30 @@ class RuntimeImageManager:
                 )
         return default_image
 
-    def image_key(self, family: str = "") -> tuple[str, str]:
-        env = self._env()
-        return self._docker_command(env), self.image_name(family)
+    def build_target_name(self, family: str = "") -> str:
+        """Return the tag a fresh build should produce (never a reused image)."""
+        return self._base_image_name(family)
 
-    def image_state(self, family: str = "", *, force: bool = False, timeout: float = 5.0) -> str:
-        """Return present, missing, or unknown for the active runtime image."""
-        if not self.script.is_file():
-            return "unknown"
-        env = self._env()
-        if env.get("VLLM_RUNTIME_BACKEND", "docker") != "docker":
-            return "unknown"
-        docker = self._docker_command(env)
-        image = self.image_name(family)
-        if not image:
-            return "unknown"
+    def image_name(self, family: str = "") -> str:
+        base = self._base_image_name(family)
+        with self._state_lock:
+            resolved = self._resolved_images.get(self._image_family_key(family))
+        return resolved or base
+
+    def _image_explicitly_requested(self, family: str, env: dict[str, str]) -> bool:
+        if family.strip().lower() == "nemochonk" and env.get("VLLM_NEMO_DOCKER_IMAGE", "").strip():
+            return True
+        return bool(env.get("VLLM_DOCKER_IMAGE", "").strip())
+
+    def _probe_image(
+        self,
+        docker: str,
+        env: dict[str, str],
+        image: str,
+        *,
+        force: bool = False,
+        timeout: float = 5.0,
+    ) -> str:
         key = (docker, image)
         now = time.monotonic()
         with self._state_lock:
@@ -7352,6 +7368,54 @@ class RuntimeImageManager:
             self._cached_states[key] = (state, time.monotonic())
         return state
 
+    def image_key(self, family: str = "") -> tuple[str, str]:
+        env = self._env()
+        return self._docker_command(env), self.image_name(family)
+
+    def image_state(self, family: str = "", *, force: bool = False, timeout: float = 5.0) -> str:
+        """Return present, missing, or unknown for the active runtime image."""
+        if not self.script.is_file():
+            return "unknown"
+        env = self._env()
+        if env.get("VLLM_RUNTIME_BACKEND", "docker") != "docker":
+            return "unknown"
+        docker = self._docker_command(env)
+        family_key = self._image_family_key(family)
+        base = self._base_image_name(family, env)
+        if not base:
+            return "unknown"
+        with self._state_lock:
+            resolved = self._resolved_images.get(family_key)
+        if resolved and not force:
+            if self._probe_image(docker, env, resolved, timeout=timeout) == "present":
+                return "present"
+            with self._state_lock:
+                self._resolved_images.pop(family_key, None)
+        base_state = self._probe_image(docker, env, base, force=force, timeout=timeout)
+        if base_state == "present":
+            with self._state_lock:
+                self._resolved_images.pop(family_key, None)
+            return "present"
+        if base_state == "missing" and not self._image_explicitly_requested(family, env):
+            candidate = runtime_image_helper.find_compatible_image(
+                self.root,
+                family=family_key,
+                docker=docker,
+                env=env,
+                expected_tag=base,
+            )
+            if candidate:
+                with self._state_lock:
+                    self._resolved_images[family_key] = candidate
+                    self._cached_states[(docker, candidate)] = (
+                        "present",
+                        time.monotonic(),
+                    )
+                return "present"
+        with self._state_lock:
+            self._resolved_images.pop(family_key, None)
+        return base_state
+
     def cached_state(self, family: str = "", *, max_age: float | None = None) -> str:
         key = self.image_key(family)
         with self._state_lock:
@@ -7363,13 +7427,21 @@ class RuntimeImageManager:
             return cached[0]
 
     def mark_present(self, family: str = "") -> None:
-        key = self.image_key(family)
+        env = self._env()
+        docker = self._docker_command(env)
+        base = self._base_image_name(family, env)
+        key = (docker, base)
         with self._state_lock:
+            self._resolved_images.pop(self._image_family_key(family), None)
             self._cached_states[key] = ("present", time.monotonic())
 
     def invalidate(self, family: str = "") -> None:
-        key = self.image_key(family)
+        env = self._env()
+        docker = self._docker_command(env)
+        base = self._base_image_name(family, env)
+        key = (docker, base)
         with self._state_lock:
+            self._resolved_images.pop(self._image_family_key(family), None)
             self._cached_states.pop(key, None)
 
     def check_async(self, family: str = "") -> bool:
@@ -7405,7 +7477,7 @@ class RuntimeImageManager:
     def build_env(self, family: str = "") -> dict[str, str]:
         env = self._env()
         env.setdefault("VLLM_DOCKER_COMMAND", self._docker_command(env))
-        image = self.image_name(family)
+        image = self.build_target_name(family)
         if image:
             if family.strip().lower() == "nemochonk":
                 env["VLLM_NEMO_DOCKER_IMAGE"] = image

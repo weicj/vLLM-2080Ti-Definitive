@@ -88,6 +88,14 @@ Optional NemoChonk image `vllm-2080ti:0.3.11-nemo-vllm0.36.0rc1.dev217`.
 
 ### Launcher and console
 
+- **Runtime image reuse by content fingerprint:** `build.sh` labels runtime
+  images with a fingerprint of the SM75 build context, base image and
+  upstream version. When the current version tag is missing, Launcher and
+  Console automatically reuse a local image with the same runtime
+  fingerprint instead of prompting for a rebuild; host-only version bumps no
+  longer require rebuilding. Images built before the label existed are
+  matched through a legacy version ledger, and explicit
+  `VLLM_DOCKER_IMAGE`/`VLLM_NEMO_DOCKER_IMAGE` overrides still win.
 - **Muse tool-call parser default:** with `ENABLE_AUTO_TOOL_CHOICE=1` and no
   explicit `TOOL_CALL_PARSER`, Muse Glimmer now defaults to `muse_glimmer`
   (Qwen4 keeps `qwen4`, other families keep `qwen3_xml`); the menu follows

@@ -4,13 +4,15 @@ USER root
 ARG UPSTREAM_VERSION
 ARG MAX_JOBS=2
 ARG FORK_RELEASE
+ARG RUNTIME_FINGERPRINT=unknown
 
 LABEL org.opencontainers.image.title="vLLM 2080 Ti Definitive Edition" \
       org.opencontainers.image.authors="github.com/weicj" \
       org.opencontainers.image.source="https://github.com/weicj/vLLM-2080Ti-Definitive" \
       org.opencontainers.image.licenses="Apache-2.0 AND MIT" \
       org.opencontainers.image.version="${FORK_RELEASE}" \
-      io.github.weicj.vllm.upstream-version="${UPSTREAM_VERSION}"
+      io.github.weicj.vllm.upstream-version="${UPSTREAM_VERSION}" \
+      io.github.weicj.vllm.runtime-fingerprint="${RUNTIME_FINGERPRINT}"
 
 COPY tools/flashqla_sm75_patches/ /tmp/flashqla-sm75/
 COPY docker/sm75/flashqla-LICENSE /usr/share/doc/vllm-sm75/flashqla-LICENSE

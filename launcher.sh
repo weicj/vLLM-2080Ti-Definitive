@@ -10870,14 +10870,41 @@ maybe_run_startup_performance_test() {
   run_startup_performance_test "$url_host" || true
 }
 
+resolve_compatible_runtime_image() {
+  local family=${1:-default}
+  local helper="$MANAGER_ROOT/tools/runtime_image.py"
+  [[ -f "$helper" ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 "$helper" resolve \
+    --root "$MANAGER_ROOT" --family "$family" \
+    --docker "${VLLM_DOCKER_COMMAND:-docker}" \
+    --image "${VLLM_DOCKER_IMAGE:-}" 2>/dev/null
+}
+
 select_model_runtime_image() {
   VLLM_DOCKER_IMAGE=$DEFAULT_VLLM_DOCKER_IMAGE
   DOCKER_RUNTIME_IDENTITY=$DEFAULT_DOCKER_RUNTIME_IDENTITY
   DOCKER_VLLM_VERSION=$DEFAULT_DOCKER_VLLM_VERSION
+  local allow_resolve=0
+  local runtime_family=default
   if [[ "${MODEL_FAMILY:-}" == nemochonk && -n "${NEMO_DOCKER_IMAGE:-}" ]]; then
     VLLM_DOCKER_IMAGE=${VLLM_NEMO_DOCKER_IMAGE:-${REQUESTED_VLLM_DOCKER_IMAGE:-$NEMO_DOCKER_IMAGE}}
     DOCKER_RUNTIME_IDENTITY=$NEMO_DOCKER_RUNTIME_IDENTITY
     DOCKER_VLLM_VERSION=$NEMO_DOCKER_VLLM_VERSION
+    runtime_family=nemochonk
+    if [[ -z "${VLLM_NEMO_DOCKER_IMAGE:-}" && -z "${REQUESTED_VLLM_DOCKER_IMAGE:-}" ]]; then
+      allow_resolve=1
+    fi
+  elif [[ -z "${REQUESTED_VLLM_DOCKER_IMAGE:-}" ]]; then
+    allow_resolve=1
+  fi
+  if (( allow_resolve )) && ! "${VLLM_DOCKER_COMMAND:-docker}" image inspect \
+      "$VLLM_DOCKER_IMAGE" >/dev/null 2>&1; then
+    local compatible=""
+    compatible=$(resolve_compatible_runtime_image "$runtime_family") || compatible=""
+    if [[ -n "$compatible" ]]; then
+      VLLM_DOCKER_IMAGE=$compatible
+    fi
   fi
 }
 

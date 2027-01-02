@@ -2673,4 +2673,43 @@ ENV
   }
 )
 
+(
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  fp=$(python3 "$ROOT/tools/runtime_image.py" fingerprint --root "$ROOT" --family default)
+  candidate="vllm-2080ti:0.3.11-dev999-vllm0.34.0"
+  fake="$tmp/docker"
+  cat >"$fake" <<SH
+#!/usr/bin/env bash
+if [[ "\$1" == image && "\$2" == ls ]]; then
+  printf 'vllm-2080ti\\t0.3.11-dev999-vllm0.34.0\\n'
+  exit 0
+fi
+if [[ "\$1" == image && "\$2" == inspect && "\$3" == --format ]]; then
+  if [[ "\$5" == "$candidate" ]]; then
+    printf '{"io.github.weicj.vllm.runtime-fingerprint":"$fp"}\\n'
+    exit 0
+  fi
+  exit 1
+fi
+if [[ "\$1" == image && "\$2" == inspect && "\$3" == "$candidate" ]]; then
+  exit 0
+fi
+echo "Error response from daemon: No such image: \${3:-unknown}" >&2
+exit 1
+SH
+  chmod +x "$fake"
+  VLLM_DOCKER_COMMAND=$fake
+  REQUESTED_VLLM_DOCKER_IMAGE=""
+  DEFAULT_VLLM_DOCKER_IMAGE="vllm-2080ti:0.3.11-dev156-vllm0.34.0"
+  MODEL_FAMILY=muse_glimmer
+  select_model_runtime_image
+  assert_eq "$candidate" "$VLLM_DOCKER_IMAGE" "runtime-compatible image reused when version tag is missing"
+
+  REQUESTED_VLLM_DOCKER_IMAGE="vllm-2080ti:explicit-missing"
+  DEFAULT_VLLM_DOCKER_IMAGE="$REQUESTED_VLLM_DOCKER_IMAGE"
+  select_model_runtime_image
+  assert_eq "$REQUESTED_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "explicit image override is not replaced"
+)
+
 echo "launcher_profile_schema_ok"

@@ -61,4 +61,8 @@ if printf '%s\n' "${changed[@]}" | grep -q '^profiles/'; then
   fi
 fi
 
+if printf '%s\n' "${changed[@]}" | grep -Eq '^(build\.sh|launcher\.sh|tools/runtime_image\.py|tools/launcher_console_data\.py|tools/launcher_console\.py|tests/standalone_tests/test_runtime_image_fingerprint\.py)$'; then
+  python3 tests/standalone_tests/test_runtime_image_fingerprint.py
+fi
+
 echo "Contribution checks passed."

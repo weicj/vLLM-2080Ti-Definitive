@@ -361,6 +361,11 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 如需通过 Docker Hub 镜像站拉取底座，在构建命令前加
 `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`。
 
+运行时镜像会记录内容指纹。当精确版本 tag 不存在时，Launcher 与 Console 会自动
+复用本地运行时指纹一致的镜像（按当前 SM75 构建上下文、底座镜像和上游版本计算），
+因此 Launcher、Console 或文档导致的版本号变化无需重新构建镜像。只有
+`docker/sm75`、`tools/flashqla_sm75_patches`、底座镜像或上游版本变化时才需要重新构建。
+
 ### 启动
 
 Launcher 选择镜像与路线，管理 GPU/DP/TP/PP 拓扑、健康检查、smoke 测试和

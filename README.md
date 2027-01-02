@@ -365,6 +365,13 @@ docker pull "$image" && export VLLM_DOCKER_IMAGE="$image"
 For a Docker Hub mirror of the base image, prefix the build with
 `VLLM_DOCKER_MIRROR=docker.m.daocloud.io`.
 
+Runtime images carry a runtime-content fingerprint. When the exact version
+tag is missing, Launcher and Console automatically reuse a local image whose
+runtime fingerprint matches the current SM75 build context, base image and
+upstream version, so version bumps from Launcher, Console or documentation
+changes do not require rebuilding. Build again only when `docker/sm75`,
+`tools/flashqla_sm75_patches`, the base image or the upstream version changes.
+
 ### Launch
 
 Launcher selects the image and route, manages GPU/DP/TP/PP topology, health

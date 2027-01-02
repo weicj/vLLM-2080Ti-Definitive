@@ -59,10 +59,16 @@ if [[ -n "${VLLM_DOCKER_MIRROR:-}" ]]; then
     fail "Could not pull the official image digest from $VLLM_DOCKER_MIRROR."
 fi
 build_target=default
+runtime_family=default
 if (( BUILD_NEMO )); then
   build_target=nemochonk
+  runtime_family=nemochonk
 fi
-printf '%s\n' "$PROJECT_NAME v$FORK_RELEASE" "Build target: $build_target" "Official base: $docker_base" "Runtime image: $fork_image"
+runtime_fingerprint=$(python3 "$ROOT/tools/runtime_image.py" fingerprint \
+  --root "$ROOT" --family "$runtime_family" \
+  --docker-base "$docker_base" --upstream-version "$upstream_version") ||
+  fail "Could not compute runtime image fingerprint."
+printf '%s\n' "$PROJECT_NAME v$FORK_RELEASE" "Build target: $build_target" "Official base: $docker_base" "Runtime image: $fork_image" "Runtime fingerprint: $runtime_fingerprint"
 docker_context=$(mktemp -d)
 trap 'rm -rf -- "$docker_context"' EXIT
 mkdir -p "$docker_context/docker" "$docker_context/tools"
@@ -73,5 +79,6 @@ cp LICENSE "$docker_context/"
   --platform linux/amd64 --file "$dockerfile" \
   --build-arg "BASE_IMAGE=$docker_base" --build-arg "UPSTREAM_VERSION=$upstream_version" \
   --build-arg "FORK_RELEASE=$FORK_RELEASE" --build-arg "MAX_JOBS=${MAX_JOBS:-2}" \
+  --build-arg "RUNTIME_FINGERPRINT=$runtime_fingerprint" \
   --tag "$fork_image" "$docker_context" || fail "Container build failed."
 printf '%s\n' "Build complete. Start with ./launcher.sh"
