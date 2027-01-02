@@ -142,6 +142,27 @@ tested on 4xT10.
 | [dflash2-fp8kv-2x350K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.15 | 2,269.87 / 257.39 | 441.99 |
 | [dflash2-fp8kv-3x220K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 255.71 | 2,296.76 / 258.66 | 452.96 |
 
+### Launcher real tasks
+
+Launcher Console real-task suite (Code, Scientific computing, English Sci-Fi, Chinese Novel): ~2K input, 16K output cap, `thinking=low`, greedy `temperature=0`, one request at a time, median of three runs after warmup. Baseline `2x400K` was measured on `vllm-2080ti:0.3.11-dev6-vllm0.34.0` without the #416 patches; the fastdecode rows were measured on `vllm-2080ti:pr416-test` with all three opt-in switches enabled. Both use 2 × T10 TP2, Prefix Cache disabled, `MAX_BATCHED_TOKENS=1024`, `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`.
+
+| Profile | Task | Prefill tok/s | Body decode tok/s | Thinking decode tok/s | Draft accept (rate / length) | Completion / reasoning tokens | Wall (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 × 400K (default) | Code | 2,579.43 | 170.98 | 81.27 | 61.0% / 5.27 | 770 / 176 | 7.33 |
+| 2 × 400K (default) | Scientific computing | 2,539.93 | 174.00 | 152.10 | 75.3% / 6.27 | 558 / 242 | 4.71 |
+| 2 × 400K (default) | English Sci-Fi | 2,563.77 | 72.77 | 95.38 | 27.3% / 2.91 | 631 / 80 | 9.98 |
+| 2 × 400K (default) | Chinese Novel | 2,566.93 | 43.01 | 67.08 | 11.7% / 1.82 | 578 / 120 | 13.96 |
+| fastdecode 2 × 350K | Code | 2,622.65 | 222.41 | 101.51 | 63.0% / 5.41 | 780 / 176 | 6.18 |
+| fastdecode 2 × 350K | Scientific computing | 2,575.71 | 212.05 | 193.13 | 75.3% / 6.27 | 558 / 242 | 4.04 |
+| fastdecode 2 × 350K | English Sci-Fi | 2,604.03 | 92.41 | 103.31 | 27.3% / 2.91 | 595 / 105 | 7.93 |
+| fastdecode 2 × 350K | Chinese Novel | 2,611.36 | 54.22 | 78.00 | 11.6% / 1.81 | 447 / 93 | 9.25 |
+| fastdecode 3 × 220K | Code | 2,632.48 | 222.61 | 101.57 | 63.0% / 5.41 | 780 / 176 | 6.13 |
+| fastdecode 3 × 220K | Scientific computing | 2,565.71 | 212.35 | 193.26 | 75.3% / 6.27 | 558 / 242 | 4.04 |
+| fastdecode 3 × 220K | English Sci-Fi | 2,597.74 | 92.54 | 103.48 | 27.3% / 2.91 | 595 / 105 | 7.93 |
+| fastdecode 3 × 220K | Chinese Novel | 2,612.81 | 54.29 | 78.10 | 11.6% / 1.81 | 447 / 93 | 9.26 |
+
+Across the four real tasks the fastdecode rows improve body decode by about **+22% to +30%**, thinking-chain decode by **+8% to +27%**, and total request wall time by **-14% to -34%**, while prefill stays in the same ~2,540–2,630 tok/s range. The two fastdecode profiles are nearly identical for single-request real tasks; choose 2 × 350K or 3 × 220K by desired concurrency and context split. All requests returned `status=ok` with `finish_reason=stop`, and all four fastdecode task outputs are identical between 2 × 350K and 3 × 220K. Quality review: `real_sci` matches the default path byte-for-byte (content and reasoning); `real_code` keeps the same reasoning and both outputs are raw Python that parse and pass an LRU API smoke test (the fastdecode code is a slightly different 780-token implementation); `real_scifi` and `real_wuxia` both follow the requested scene progression and stop naturally, though their greedy outputs are shorter than the default path (595 vs 631 and 447 vs 578 completion tokens) and are not token-identical. Real-task outputs are therefore validated for format, task compliance and basic correctness rather than token equality with the default path.
+
 ## Notes
 
 - T10 16G profiles were tested on 2026-12-31 with `vllm-2080ti:0.3.9-vllm0.34.0`, Launcher fast mode, Prefix Cache disabled and `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. Each helper invocation follows an untimed 4K/16 `--pre-warmup` request; 4K/128 is a three-run median, 32K/512 is one run, and the last column is N-way 128/8096 aggregate decode. Startup KV tokens are engine allocations. The INT8 Humming and `-wint8` rows were measured together on the same GPU groups.

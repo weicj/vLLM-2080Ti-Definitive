@@ -141,6 +141,27 @@ prefill/decode 提升约 4%/1%，TP4 的 prefill 提升约 6%，但 TP4 decode �
 | [dflash2-fp8kv-2x350K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.15 | 2,269.87 / 257.39 | 441.99 |
 | [dflash2-fp8kv-3x220K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 255.71 | 2,296.76 / 258.66 | 452.96 |
 
+### Launcher 真实任务
+
+Launcher Console 四个真实任务（代码、科学计算、英文科幻小说、中文武侠小说）：约 2K 输入、16K 输出上限、`thinking=low`、贪心 `temperature=0`、单路请求，预热后取三轮中位数。基线 `2x400K` 在未含 #416 补丁的 `vllm-2080ti:0.3.11-dev6-vllm0.34.0` 上测得；fastdecode 两行在启用三个 opt-in 开关的 `vllm-2080ti:pr416-test` 上测得。两者均为 2 × T10 TP2、关闭 Prefix Cache、`MAX_BATCHED_TOKENS=1024`、`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`。
+
+| Profile | 任务 | Prefill tok/s | 正文 decode tok/s | 思考链 decode tok/s | 草稿接受率 / 长度 | 输出 / 思考 tokens | 总耗时 (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 × 400K（默认） | 代码 | 2,579.43 | 170.98 | 81.27 | 61.0% / 5.27 | 770 / 176 | 7.33 |
+| 2 × 400K（默认） | 科学计算 | 2,539.93 | 174.00 | 152.10 | 75.3% / 6.27 | 558 / 242 | 4.71 |
+| 2 × 400K（默认） | 英文科幻 | 2,563.77 | 72.77 | 95.38 | 27.3% / 2.91 | 631 / 80 | 9.98 |
+| 2 × 400K（默认） | 中文武侠 | 2,566.93 | 43.01 | 67.08 | 11.7% / 1.82 | 578 / 120 | 13.96 |
+| fastdecode 2 × 350K | 代码 | 2,622.65 | 222.41 | 101.51 | 63.0% / 5.41 | 780 / 176 | 6.18 |
+| fastdecode 2 × 350K | 科学计算 | 2,575.71 | 212.05 | 193.13 | 75.3% / 6.27 | 558 / 242 | 4.04 |
+| fastdecode 2 × 350K | 英文科幻 | 2,604.03 | 92.41 | 103.31 | 27.3% / 2.91 | 595 / 105 | 7.93 |
+| fastdecode 2 × 350K | 中文武侠 | 2,611.36 | 54.22 | 78.00 | 11.6% / 1.81 | 447 / 93 | 9.25 |
+| fastdecode 3 × 220K | 代码 | 2,632.48 | 222.61 | 101.57 | 63.0% / 5.41 | 780 / 176 | 6.13 |
+| fastdecode 3 × 220K | 科学计算 | 2,565.71 | 212.35 | 193.26 | 75.3% / 6.27 | 558 / 242 | 4.04 |
+| fastdecode 3 × 220K | 英文科幻 | 2,597.74 | 92.54 | 103.48 | 27.3% / 2.91 | 595 / 105 | 7.93 |
+| fastdecode 3 × 220K | 中文武侠 | 2,612.81 | 54.29 | 78.10 | 11.6% / 1.81 | 447 / 93 | 9.26 |
+
+四个真实任务上，fastdecode 两档的正文 decode 提升约 **+22%～+30%**，思考链 decode 提升 **+8%～+27%**，请求总耗时下降 **-14%～-34%**；prefill 仍在约 2,540–2,630 tok/s 的同一水平。两档 fastdecode 在单路真实任务上几乎完全一致，按所需并发与上下文切分选择 2 × 350K 或 3 × 220K 即可。所有请求均返回 `status=ok`、`finish_reason=stop`，且 2 × 350K 与 3 × 220K 的四个任务输出逐字一致。质量复核：`real_sci` 与默认路径正文和思考链完全一致；`real_code` 思考链一致，双方均为可直接解析的纯 Python 代码并通过 LRU API smoke test（fastdecode 版是略有差异的 780-token 实现）；`real_scifi` 与 `real_wuxia` 都按题目要求完成情节推进并自然收尾，但贪心输出比默认路径短（595 vs 631、447 vs 578 completion tokens），并非逐 token 相同。因此真实任务质量按格式、任务要求和基本正确性验证，而不是与默认路径逐 token 相等。
+
 ## 说明
 
 - T10 16G Profile 于 2026-12-31 使用 `vllm-2080ti:0.3.9-vllm0.34.0`、Launcher fast 模式、关闭 Prefix Cache 并带 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1` 测试。每次 helper 调用前先发一次不计时的 4K/16 `--pre-warmup` 请求；4K/128 取三次中位数，32K/512 测一次，最后一列为 N 路 128/8096 合计 decode。启动 KV token 来自引擎分配。INT8 的 Humming 与 `-wint8` 行在同场、同一组 GPU 上复测。
