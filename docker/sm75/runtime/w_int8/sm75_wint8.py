@@ -36,6 +36,17 @@ from typing import Any, Optional
 import torch
 
 from vllm.logger import init_logger
+try:
+    from vllm.forward_context import (
+        get_forward_context,
+        is_forward_context_available,
+    )
+except ImportError:  # CPU/stub test harness without vllm.forward_context.
+    def is_forward_context_available() -> bool:
+        return False
+
+    def get_forward_context():
+        raise RuntimeError("vLLM forward context is unavailable")
 from vllm.model_executor.layers.linear import LinearBase, UnquantizedLinearMethod
 from vllm.model_executor.layers.quantization.base_config import (
     QuantizeMethodBase,
@@ -59,36 +70,155 @@ _SUPPORTED_GROUP_SIZES = (32, 64, 128, 256)
 
 # Reuse the quantized activation workspace when consecutive linear layers read
 # the exact same immutable tensor (for example Muse qkv_proj and
-# output_gate_proj).  The weakref and tensor version check keep the cache safe
-# across allocation reuse and in-place mutation.
+# output_gate_proj).  The weakref and version-key checks keep the cache safe
+# across allocation reuse and in-place mutation.  Inference tensors have no
+# version counter, so they are reused only within the current vLLM forward
+# context and only for the explicit qkv_proj/output_gate_proj sibling pair;
+# every other inference-tensor path misses without touching tensor._version.
 _LAST_ACT_QUANT: Any = None
+_LAST_FORWARD_CONTEXT_REF = None
+_FORWARD_GEN = 0
+
+
+def _is_inference_tensor(x: torch.Tensor) -> bool:
+    checker = getattr(x, "is_inference", None)
+    if callable(checker):
+        try:
+            return bool(checker())
+        except Exception:
+            return False
+    torch_module = globals().get("torch")
+    checker = getattr(torch_module, "is_inference", None)
+    if callable(checker):
+        try:
+            return bool(checker(x))
+        except Exception:
+            return False
+    return False
+
+
+def _inference_reuse_pair(cached_layer, layer) -> bool:
+    """Allow inference-tensor reuse only for the immutable qkv/gate pair."""
+    if cached_layer is None or layer is None or cached_layer is layer:
+        return False
+    p1 = getattr(cached_layer, "prefix", "")
+    p2 = getattr(layer, "prefix", "")
+    if not isinstance(p1, str) or not isinstance(p2, str):
+        return False
+    parent1, _, leaf1 = p1.rpartition(".")
+    parent2, _, leaf2 = p2.rpartition(".")
+    return bool(parent1) and parent1 == parent2 and {
+        leaf1, leaf2
+    } == {"qkv_proj", "output_gate_proj"}
 
 
 def _tensor_version(x: torch.Tensor):
-    # Inference tensors do not track a version counter.
+    """Return the autograd version counter, or None for inference tensors."""
+    if _is_inference_tensor(x):
+        return None
     try:
-        return x._version
+        return int(x._version)
     except Exception:
         return None
 
 
+def _forward_generation() -> int | None:
+    """Return a token scoped to the active vLLM forward context."""
+    global _LAST_FORWARD_CONTEXT_REF, _FORWARD_GEN
+    if not is_forward_context_available():
+        return None
+    context = get_forward_context()
+    last_ref = _LAST_FORWARD_CONTEXT_REF
+    if last_ref is None or last_ref() is not context:
+        _LAST_FORWARD_CONTEXT_REF = weakref.ref(context)
+        _FORWARD_GEN += 1
+    return _FORWARD_GEN
+
+
+def _tensor_version_key(x: torch.Tensor) -> tuple[str, int | None]:
+    """Cache key that avoids version-counter exceptions in inference mode.
+
+    Inference tensors are keyed by the active vLLM forward context token so
+    reuse cannot outlive one forward; actual reuse additionally requires the
+    explicit qkv_proj/output_gate_proj pair.  Outside a forward context they
+    are conservatively uncacheable.
+    """
+    if _is_inference_tensor(x):
+        token = _forward_generation()
+        if token is None:
+            return ("unknown", None)
+        return ("inference", token)
+    try:
+        return ("version", int(x._version))
+    except Exception:
+        return ("unknown", None)
+
+
+def _cache_environment(x: torch.Tensor) -> tuple[Any, int, bool]:
+    """Return ``(device, stream, capturing)`` for the current invocation."""
+    cuda = getattr(globals().get("torch"), "cuda", None)
+    if cuda is None:
+        return (x.device, 0, False)
+    capturing = bool(cuda.is_current_stream_capturing())
+    stream = int(cuda.current_stream(x.device).cuda_stream)
+    return (x.device, stream, capturing)
+
+
+def _workspace_generation(act) -> int:
+    getter = getattr(_wint8_ops, "workspace_generation", None)
+    return int(getter(act)) if callable(getter) else 0
+
+
+def _invalidate_activation_quant_cache() -> None:
+    global _LAST_ACT_QUANT
+    _LAST_ACT_QUANT = None
+
+
 def _quantize_activations_cached(
-    x: torch.Tensor, inputs: torch.Tensor, group_size: int
+    x: torch.Tensor,
+    inputs: torch.Tensor,
+    group_size: int,
+    *,
+    layer: torch.nn.Module | None = None,
 ):
     global _LAST_ACT_QUANT
     cache = _LAST_ACT_QUANT
-    version = _tensor_version(x)
+    version = _tensor_version_key(x)
     shape = (int(inputs.shape[0]), int(inputs.shape[1]))
+    device, stream, capturing = _cache_environment(x)
+    ws_gen = (
+        _workspace_generation(cache["act"]) if cache is not None else 0
+    )
+    cached_layer = (
+        cache["layer"]()
+        if cache is not None and cache.get("layer") is not None
+        else None
+    )
+    if version[0] == "inference":
+        layer_ok = _inference_reuse_pair(cached_layer, layer)
+    else:
+        layer_ok = layer is None or (
+            cached_layer is not None and cached_layer is not layer
+        )
     if (
         cache is not None
-        and cache[0]() is x
-        and cache[1] == version
-        and cache[2] == x.data_ptr()
-        and cache[3] == inputs.data_ptr()
-        and cache[4] == shape
-        and cache[5] == group_size
+        and cache["x"]() is x
+        and version[0] != "unknown"
+        and cache["version"] == version
+        and cache["x_ptr"] == x.data_ptr()
+        and cache["inputs_ptr"] == inputs.data_ptr()
+        and cache["x_shape"] == tuple(x.shape)
+        and cache["x_stride"] == tuple(x.stride())
+        and cache["x_dtype"] == x.dtype
+        and cache["device"] == device
+        and cache["stream"] == stream
+        and cache["capturing"] == capturing
+        and cache["ws_gen"] == ws_gen
+        and cache["shape"] == shape
+        and cache["group_size"] == group_size
+        and layer_ok
     ):
-        return cache[6]
+        return cache["act"]
     act = _wint8_ops.quantize_activations(
         inputs, group_size, round_scale_fp16=False
     )
@@ -96,15 +226,26 @@ def _quantize_activations_cached(
         ref = weakref.ref(x)
     except TypeError:
         ref = lambda: None
-    _LAST_ACT_QUANT = (
-        ref,
-        version,
-        x.data_ptr(),
-        inputs.data_ptr(),
-        shape,
-        group_size,
-        act,
-    )
+    if version[0] == "unknown":
+        _LAST_ACT_QUANT = None
+    else:
+        _LAST_ACT_QUANT = {
+            "x": ref,
+            "version": version,
+            "x_ptr": x.data_ptr(),
+            "inputs_ptr": inputs.data_ptr(),
+            "x_shape": tuple(x.shape),
+            "x_stride": tuple(x.stride()),
+            "x_dtype": x.dtype,
+            "device": device,
+            "stream": stream,
+            "capturing": capturing,
+            "ws_gen": _workspace_generation(act),
+            "layer": weakref.ref(layer) if layer is not None else None,
+            "shape": shape,
+            "group_size": group_size,
+            "act": act,
+        }
     return act
 
 
@@ -386,6 +527,7 @@ class Sm75Wint8LinearMethod(HummingLinearMethod):
 
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
         self.uses_sm75_wint8 = False
+        _invalidate_activation_quant_cache()
         if getattr(layer, "is_fallback", False):
             return super().process_weights_after_loading(layer)
         if self._try_prepare(layer):
@@ -420,11 +562,16 @@ class Sm75Wint8LinearMethod(HummingLinearMethod):
             is_w8=bool(layer._sm75_wint8_is_w8),
         )
         if inputs.data_ptr() == x.data_ptr():
-            act = _quantize_activations_cached(x, inputs, weight.group_size)
+            act = _quantize_activations_cached(
+                x, inputs, weight.group_size, layer=layer
+            )
         else:
             act = _wint8_ops.quantize_activations(
                 inputs, weight.group_size, round_scale_fp16=False
             )
+            # The uncached call overwrote the shared activation workspace.
+            global _LAST_ACT_QUANT
+            _LAST_ACT_QUANT = None
         if bias is not None and bias.numel() > 0:
             bias_arg = bias
         else:
@@ -440,6 +587,9 @@ class Sm75Wint8LinearMethod(HummingLinearMethod):
     ) -> torch.Tensor:
         if self.uses_sm75_wint8:
             return self._apply_sm75(layer, x, bias)
+        # A fallback/unquantized linear is not part of the cached activation
+        # pair; a later layer must not reuse an earlier quantized tensor.
+        _invalidate_activation_quant_cache()
         return super().apply(layer, x, bias)
 
 

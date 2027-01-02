@@ -149,6 +149,7 @@ def quantize_activations(
     k: int,
     stream: int,
 ) -> None:
+    global _WORKSPACE_WRITE_GEN
     rc = _lib.muse_w4a8_quantize(
         x.data_ptr(),
         codes.data_ptr(),
@@ -160,6 +161,7 @@ def quantize_activations(
     )
     if rc:
         raise RuntimeError(f"muse_w4a8_quantize failed: CUDA error {rc}")
+    _WORKSPACE_WRITE_GEN += 1
 
 
 def norm_quantize(
@@ -172,6 +174,7 @@ def norm_quantize(
     eps: float,
     stream: int,
 ) -> None:
+    global _WORKSPACE_WRITE_GEN
     rc = _lib.muse_w4a8_norm_quantize(
         x.data_ptr(),
         weight.data_ptr(),
@@ -184,6 +187,7 @@ def norm_quantize(
     )
     if rc:
         raise RuntimeError(f"muse_w4a8_norm_quantize failed: CUDA error {rc}")
+    _WORKSPACE_WRITE_GEN += 1
 
 
 def silu_quantize(
@@ -194,6 +198,7 @@ def silu_quantize(
     m: int,
     stream: int,
 ) -> None:
+    global _WORKSPACE_WRITE_GEN
     rc = _lib.muse_w4a8_silu_quantize(
         gate_up.data_ptr(),
         codes.data_ptr(),
@@ -204,6 +209,7 @@ def silu_quantize(
     )
     if rc:
         raise RuntimeError(f"muse_w4a8_silu_quantize failed: CUDA error {rc}")
+    _WORKSPACE_WRITE_GEN += 1
 
 
 def fused_post_attn_norm_quant(
@@ -224,6 +230,7 @@ def fused_post_attn_norm_quant(
     eps_preff: float,
     stream: int,
 ) -> None:
+    global _WORKSPACE_WRITE_GEN
     rc = _lib.muse_w4a8_fused_post_attn_norm_quant(
         x_local.data_ptr(),
         x_peer_ptr,
@@ -246,6 +253,7 @@ def fused_post_attn_norm_quant(
         raise RuntimeError(
             f"muse_w4a8_fused_post_attn_norm_quant failed: CUDA error {rc}"
         )
+    _WORKSPACE_WRITE_GEN += 1
 
 
 def fused_norm_residual(
@@ -329,6 +337,7 @@ class _Workspace:
 # stream.  Non-captured calls may grow a stream's workspace; graph capture
 # always gets private allocations so a captured pointer is never retired.
 _WORKSPACES: dict[tuple[int, int, int], _Workspace] = {}
+_WORKSPACE_WRITE_GEN = 0
 _DEFAULT_WORKSPACE_ROWS = 2048
 
 
@@ -406,7 +415,14 @@ def _private_workspace(x: torch.Tensor, rows: int, k: int):
 
 def clear_workspaces() -> None:
     """Drop cached activation workspaces (useful in tests)."""
+    global _WORKSPACE_WRITE_GEN
     _WORKSPACES.clear()
+    _WORKSPACE_WRITE_GEN += 1
+
+
+def workspace_generation() -> int:
+    """Return a counter bumped whenever shared scratch contents are written."""
+    return _WORKSPACE_WRITE_GEN
 
 
 def get_workspace(
