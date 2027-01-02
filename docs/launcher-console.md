@@ -38,7 +38,8 @@ plain SGR codes (no truecolor or 256-color escapes) for minimal terminals.
 Environment overrides: `LAUNCHER_UI_LANG=en|zh`,
 `LAUNCHER_UI_STATE=<json>`, `LAUNCHER_CONSOLE_PYTHON=<python>`,
 `LAUNCHER_CLASSIC=1`, `LAUNCHER_INSTANCE_FILE=<json>`,
-`LAUNCHER_JIT_CACHE_DIR=<dir>`, `LAUNCHER_JIT_META_FILE=<json>`.
+`LAUNCHER_JIT_CACHE_DIR=<dir>`, `LAUNCHER_JIT_META_FILE=<json>`,
+`LAUNCHER_CHAT_SAVE_DIR=<dir>`.
 Path choices made in System → Runtime & paths are remembered in the console
 UI state (`paths`) and restored on later launches; `LAUNCHER_JIT_CACHE_DIR`
 also sets the runtime cache root used by the Docker wrapper.
@@ -166,7 +167,7 @@ A read-only checkpoint browser replacing long path typing.
   can still be applied as a context reference.
 - Directory settings such as **Disk KV cache directory** (System → Runtime &
   paths, also editable under Settings → Cache) and the **Profile**,
-  **Template**, **Log** and **JIT cache** directories
+  **Template**, **Log**, **Chat export** and **JIT cache** directories
   (System → Runtime & paths) open the directory browser
   (`Select directory — <field>`): `Enter` opens the highlighted folder, `U` or
   `Use this folder` chooses the current folder, `M` opens the manual path
@@ -500,7 +501,8 @@ It has seven panels with the same category-focus navigation as Settings:
 
 - **Runtime & paths**: console/launcher runtime paths and tool directories.
   - **Profile directory**, **Template directory**, **Log directory**,
-    **Disk KV cache directory** and **JIT cache directory** are editable:
+    **Chat export directory**, **Disk KV cache directory** and **JIT cache
+    directory** are editable:
     `Enter` opens the directory browser (`U`
     chooses the current folder, `M` opens the manual path dialog and can create
     missing folders). Changes are saved under `paths` in the console UI state
@@ -512,6 +514,11 @@ It has seven panels with the same category-focus navigation as Settings:
     to `launcher.sh` as `LAUNCHER_JIT_CACHE_DIR`, so the Docker wrapper writes
     new `vllm-docker-*`, `vllm`, `torchinductor`, `triton` and `flashinfer`
     caches under that root. Existing cache bundles are not moved automatically.
+  - **Chat export directory** sets where the Chat `Save` button writes `.html`,
+    `.svg` and code files. It defaults to the active instance log directory
+    (`run-logs` for the main instance, matching the benchmark report save
+    directory); `LAUNCHER_CHAT_SAVE_DIR` supplies an environment fallback.
+    The saved value is used for new saves immediately and after restart.
   - **Runtime root**, **Tools directory** (`RUNTIME_ROOT/tools`), **State file**,
     **JIT metadata file**, **Console UI state** and **Instance registry** are
     shown read-only because they are managed by the runtime; activating a
@@ -703,9 +710,12 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   right-aligned `Copy` and `Save` buttons (also `Y` to copy and `S` to save,
   even while collapsed). `Copy` copies the full code/HTML content to the
   clipboard via terminal OSC 52, with local clipboard-tool fallback when
-  available; `Save` writes a local `.html`/`.svg`/language-appropriate file
-  under `~/Downloads` (or `~` when `Downloads` is absent, or
-  `$LAUNCHER_CHAT_SAVE_DIR` when set) and shows the saved path. Ordinary
+    available; `Save` writes a local `.html`/`.svg`/language-appropriate file
+    under the **Chat export directory** configured in System → Runtime & paths
+    (default: the active instance log directory, `run-logs` for the main
+    instance and the same directory as benchmark reports;
+    `$LAUNCHER_CHAT_SAVE_DIR` works as an environment fallback) and shows the
+    saved path. Ordinary
   Markdown (headings, lists, quotes, bold, inline code, links) renders with
   styled inline segments.
 - Speed numbers come from `/metrics` for the service and from streamed tokens

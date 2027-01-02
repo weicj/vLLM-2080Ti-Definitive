@@ -8726,6 +8726,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.select_system_category(app.system_categories().index("paths"))
             fields = app.system_fields()
             keys = [spec.key for spec in fields]
+            self.assertEqual(app.chat_save_dir(), app.log_dir)
             self.assertEqual(
                 keys,
                 [
@@ -8734,6 +8735,7 @@ class ConsoleAppTests(unittest.TestCase):
                     "__sys_runtime_root__",
                     "__sys_tools_dir__",
                     "__sys_log_dir__",
+                    "__sys_chat_save_dir__",
                     "__sys_state_file__",
                     "__sys_jit_cache_dir__",
                     "__sys_kv_disk_cache_dir__",
@@ -8852,6 +8854,7 @@ class ConsoleAppTests(unittest.TestCase):
                 "PROFILE_DIR",
                 "TEMPLATE_DIR",
                 "__sys_log_dir__",
+                "__sys_chat_save_dir__",
                 "__sys_jit_cache_dir__",
                 "__sys_kv_disk_cache_dir__",
             ):
@@ -8894,6 +8897,44 @@ class ConsoleAppTests(unittest.TestCase):
             lines = "\n".join(app.snapshot_lines(160, 40, "none"))
             self.assertIn(str(new_logs), lines)
             self.assertIn(str(new_state), lines)
+
+            # Chat export directory is editable, persisted and used by Save.
+            new_chat_save = tmp_path / "external-disk" / "chat-exports"
+            new_chat_save.mkdir(parents=True)
+            app.handle_action(("system_field", by_key["__sys_chat_save_dir__"]))
+            self.assertEqual(app.page, "models")
+            self.assertEqual(app.models_mode, "dir:__sys_chat_save_dir__")
+            picker_lines = "\n".join(app.snapshot_lines(118, 34, "none"))
+            self.assertIn("Chat export directory", picker_lines)
+            app.handle_text("m")
+            app.handle_key(ui.KeyEvent("ctrl-u"))
+            app.handle_text(str(new_chat_save))
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.page, "system")
+            self.assertEqual(
+                app.ui_state.path_overrides["CHAT_SAVE_DIR"],
+                str(new_chat_save.resolve()),
+            )
+            self.assertEqual(app.chat_save_dir(), new_chat_save.resolve())
+            app.switch_page("chat")
+            app.ensure_chat_slots()
+            chat_slot = app.chat_slots[0]
+            chat_slot.messages.append(
+                data.ChatMessage(
+                    role="assistant",
+                    created_at=time.time(),
+                    text="<html><body>exported</body></html>",
+                )
+            )
+            chat_slot.render_cache.clear()
+            chat_key = next(
+                key for key in chat_slot.all_block_keys() if ":html:" in key
+            )
+            self.assertTrue(app.save_chat_block(0, chat_key))
+            exported = list(new_chat_save.glob("chat-html-*.html"))
+            self.assertEqual(len(exported), 1)
+            self.assertIn("exported", exported[0].read_text(encoding="utf-8"))
+            app.switch_page("system")
 
             # JIT cache directory is editable, persisted, forwarded to runtime,
             # and scanned by the cache manager.
@@ -8985,6 +9026,8 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app2.template_dir, new_templates.resolve())
             self.assertEqual(app2.config.profile_dir, new_profiles.resolve())
             self.assertEqual(app2.config.template_dir, new_templates.resolve())
+            self.assertEqual(app2.ui_state.path_overrides["CHAT_SAVE_DIR"], str(new_chat_save.resolve()))
+            self.assertEqual(app2.chat_save_dir(), new_chat_save.resolve())
             self.assertEqual([entry.path for entry in app2._refresh_cache_entries(force=True)], [bundle])
             app2.close()
 

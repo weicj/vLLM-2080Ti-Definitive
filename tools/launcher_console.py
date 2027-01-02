@@ -64,6 +64,7 @@ SYSTEM_PATH_FIELD_SPECS: tuple[data.FieldSpec, ...] = (
     data.FieldSpec("__sys_runtime_root__", "sys_path_runtime_root", "system", "info"),
     data.FieldSpec("__sys_tools_dir__", "sys_path_tools", "system", "info"),
     data.FieldSpec("__sys_log_dir__", "sys_path_log_dir", "system", "dir"),
+    data.FieldSpec("__sys_chat_save_dir__", "sys_path_chat_save", "system", "dir"),
     data.FieldSpec("__sys_state_file__", "sys_path_state_file", "system", "info"),
     data.FieldSpec("__sys_jit_cache_dir__", "sys_path_jit_cache", "system", "dir"),
     data.FieldSpec("__sys_kv_disk_cache_dir__", "sys_path_kv_disk_cache", "system", "dir"),
@@ -1794,6 +1795,9 @@ class ConsoleApp(RenderMixin):
         resolved = str(target.resolve())
         if key == "__sys_log_dir__":
             self.apply_log_directory(resolved)
+        elif key == "__sys_chat_save_dir__":
+            self.ui_state.path_overrides["CHAT_SAVE_DIR"] = resolved
+            self.ui_state.save()
         elif key == "__sys_jit_cache_dir__":
             self.apply_jit_cache_directory(resolved)
         elif key == "__sys_kv_disk_cache_dir__":
@@ -3610,6 +3614,8 @@ class ConsoleApp(RenderMixin):
             return str(self.root / "tools")
         if key == "__sys_log_dir__":
             return str(self.base_log_dir)
+        if key == "__sys_chat_save_dir__":
+            return str(self.chat_save_dir())
         if key == "__sys_state_file__":
             return str(self.base_state_file)
         if key == "__sys_jit_cache_dir__":
@@ -3682,6 +3688,8 @@ class ConsoleApp(RenderMixin):
     def picker_current_path(self, key: str) -> str:
         if key == "__sys_log_dir__":
             return str(self.base_log_dir)
+        if key == "__sys_chat_save_dir__":
+            return str(self.chat_save_dir())
         if key == "__sys_jit_cache_dir__":
             return str(self.jit_cache.override_dir or (self.root / ".cache"))
         if key == "__sys_kv_disk_cache_dir__":
@@ -5153,16 +5161,13 @@ class ConsoleApp(RenderMixin):
         return self.copy_chat_block(idx, key)
 
     def chat_save_dir(self) -> Path:
+        stored = self.ui_state.path_overrides.get("CHAT_SAVE_DIR", "").strip()
+        if stored:
+            return Path(stored).expanduser()
         override = os.environ.get("LAUNCHER_CHAT_SAVE_DIR", "").strip()
         if override:
             return Path(override).expanduser()
-        try:
-            downloads = Path.home() / "Downloads"
-            if downloads.is_dir():
-                return downloads
-            return Path.home()
-        except RuntimeError:
-            return Path.cwd()
+        return self.log_dir
 
     def save_chat_block(self, index: int, key: str) -> bool:
         self.ensure_chat_slots()
