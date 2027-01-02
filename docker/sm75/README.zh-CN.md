@@ -61,11 +61,17 @@
     Apache-2.0）。`Dockerfile.nemo` 不包含这个默认镜像的 FlashInfer 层。
 15. 将 `patches/kv_cache/swa-next-turn-retention.patch` 应用到已安装的
     vLLM 源码。
-16. 同一 DFlash 补丁阶段还会在 `0001`/`0002` 之后应用
+16. 同一 DFlash 补丁阶段在 `0001`/`0002` 之后应用
     `patches/dflash/0003-plan-ahead.patch`；通过
     `VLLM_DFLASH_PREP_SEQ_LENS=1|2` 显式开启（默认 `0`）。详见
     `docs/non-interactive-launch.md`。
-17. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
+17. 同一 DFlash 补丁阶段还会应用
+    `patches/dflash/0004-triton-split-k-non-causal.patch`，允许 Triton 统一
+    attention 的 3D split-K 路径处理统一非因果的多 token 查询（例如 DFlash
+    验证），但需通过 `VLLM_TRITON_NONCAUSAL_SPLITK=1` 显式开启（默认 `0`）。
+    默认情况下其他非因果 Triton 调用方不受影响；split-K 合并可能改变与非
+    split 路径的低位 FP16 舍入结果。
+18. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
     源码。`Dockerfile.nemo` 不包含该补丁。
 
 ## SM75 通用 W4/W8 INT8 后端

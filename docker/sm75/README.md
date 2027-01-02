@@ -66,11 +66,17 @@ Patch files and runtime sources are kept separate: only `patches/` contains
     FlashInfer layer.
 15. Apply `patches/kv_cache/swa-next-turn-retention.patch` to the installed
     vLLM sources.
-16. The same DFlash patch stage also applies
-    `patches/dflash/0003-plan-ahead.patch` after `0001`/`0002`; it is opt-in
-    through `VLLM_DFLASH_PREP_SEQ_LENS=1|2` (default `0`). See
-    `docs/non-interactive-launch.md`.
-17. Apply `patches/sampling/sampler-list-limits.patch` to the installed vLLM
+16. The same DFlash patch stage applies `patches/dflash/0003-plan-ahead.patch`
+    after `0001`/`0002`; it is opt-in through `VLLM_DFLASH_PREP_SEQ_LENS=1|2`
+    (default `0`). See `docs/non-interactive-launch.md`.
+17. The same DFlash patch stage also applies
+    `patches/dflash/0004-triton-split-k-non-causal.patch`, allowing the
+    Triton unified-attention 3D split-K path for uniformly non-causal
+    multi-token queries (for example DFlash verification) when explicitly
+    enabled with `VLLM_TRITON_NONCAUSAL_SPLITK=1` (default `0`). Other
+    non-causal Triton callers are unchanged by default; the split-K merge can
+    change low-order FP16 rounding compared with the non-split path.
+18. Apply `patches/sampling/sampler-list-limits.patch` to the installed vLLM
     sources, as the last step. `Dockerfile.nemo` does not include it.
 
 ## SM75 generic W4/W8 INT8 backend
