@@ -175,6 +175,20 @@ JSON
     apply_family_tool_parser_default
     assert_eq qwen3_xml "$TOOL_CALL_PARSER" "explicit tool call parser at the start"
   )
+  (
+    CONFIG_OVERRIDE_SOURCE=()
+    CONFIG_OVERRIDE_UNSET=()
+    MODEL_FAMILY=qwen4_moe
+    TOOL_CALL_PARSER=qwen3_xml
+    apply_family_tool_parser_default
+    assert_eq qwen4 "$TOOL_CALL_PARSER" "Qwen4 default tool call parser"
+    TOOL_CALL_PARSER=custom_parser
+    apply_family_tool_parser_default
+    assert_eq custom_parser "$TOOL_CALL_PARSER" "saved custom tool call parser survives Qwen4 default"
+    set_config_override TOOL_CALL_PARSER qwen3_xml cli
+    apply_family_tool_parser_default
+    assert_eq qwen3_xml "$TOOL_CALL_PARSER" "explicit tool call parser overrides Qwen4 default"
+  )
 
   MODEL_FAMILY=qwen35
   MODEL_DIR=/models/qwen

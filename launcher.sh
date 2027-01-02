@@ -3479,7 +3479,7 @@ clear_stale_family_tool_parser() {
   fi
   case "${MODEL_FAMILY:-}:${TOOL_CALL_PARSER:-}" in
     # The default of a family selected before does not fit this one.
-    qwen4_moe:*|*:qwen3_xml|*:qwen4|*:muse_glimmer) TOOL_CALL_PARSER="" ;;
+    *:qwen3_xml|*:qwen4|*:muse_glimmer) TOOL_CALL_PARSER="" ;;
   esac
 }
 
