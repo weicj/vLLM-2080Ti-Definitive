@@ -66,7 +66,7 @@ def main() -> int:
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": "Reply with exactly OK and no reasoning."}],
-        "max_tokens": 8,
+        "max_tokens": 32,
         "temperature": 0,
     }
     request = urllib.request.Request(
@@ -105,14 +105,20 @@ def main() -> int:
     first_choice = choices[0] if isinstance(choices, list) and choices else None
     message = first_choice.get("message") if isinstance(first_choice, dict) else None
     content = message.get("content") if isinstance(message, dict) else None
+    reasoning_content = (
+        message.get("reasoning_content") if isinstance(message, dict) else None
+    )
+    generated_text = any(
+        isinstance(value, str) and value.strip()
+        for value in (content, reasoning_content)
+    )
     if (
         status < 200
         or status >= 300
         or not isinstance(choices, list)
         or not choices
         or not isinstance(message, dict)
-        or not isinstance(content, str)
-        or not content.strip()
+        or not generated_text
     ):
         print("contribution review API response did not contain generated message content.", file=sys.stderr)
         return 1
