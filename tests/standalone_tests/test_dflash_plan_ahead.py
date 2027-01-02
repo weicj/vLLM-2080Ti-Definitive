@@ -25,9 +25,11 @@ def main() -> None:
         if isinstance(cls, type) and "_pages_plan" in vars(cls)
     )
     calls = []
+    last_page_lens = []
 
-    def plan(_float, device, pinned, _qo, indptr, *_args):
+    def plan(_float, device, pinned, _qo, indptr, last_page_len, *_args):
         calls.append(int(indptr[1]))
+        last_page_lens.append(int(last_page_len[0]))
         pinned.view(torch.int32)[0] = int(indptr[1])
         device.copy_(pinned, non_blocking=True)
         return [1, 2, 3]
@@ -80,6 +82,12 @@ def main() -> None:
     assert builder._pages_plan(me, w, 8, 9) is None
     assert not w._pages_plans and 9 not in w._pages_plans
     assert len(w._pages_slots) == fi._PLAN_AHEAD_SLOTS - 1
+    # Failed plans must fall back after exhausting both slot collections
+    # instead of raising StopIteration, and hypothetical full pages must use
+    # a last-page length of one page.
+    for _ in range(fi._PLAN_AHEAD_SLOTS + 2):
+        assert builder._pages_plan(me, w, 8, 9) is None
+    assert all(0 < n <= me.page_size for n in last_page_lens)
 
     # Non-FULL builders do not have _decode_wrappers_cudagraph. Mode 0 must
     # return before touching it; modes 1/2 must also fail closed in eager or

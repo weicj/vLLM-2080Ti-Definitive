@@ -206,6 +206,9 @@ Enable it with `--vllm-dflash-prep-seq-lens 1` (or
 `--set VLLM_DFLASH_PREP_SEQ_LENS=2` for verification). The launcher rejects
 values other than `0`, `1`, or `2` and passes the exported variable to the
 container. `--print-config` reports it under `FlashInfer spec prefetch`.
+Plan-ahead applies to the default SM75 image; the NemoChonk image
+(`--with-nemochonk`) does not apply the DFlash patches and does not support
+this option.
 
 ## SWA next-turn prefix retention
 

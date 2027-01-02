@@ -153,7 +153,9 @@ SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
 
 使用 `--vllm-dflash-prep-seq-lens 1` 开启（或 `--set VLLM_DFLASH_PREP_SEQ_LENS=2`
 启用逐次校验）。launcher 会拒绝 `0`/`1`/`2` 以外的值，并把导出的变量传入容器。
-`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。
+`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。提前规划仅适用于
+默认 SM75 镜像；NemoChonk 镜像（`--with-nemochonk`）不应用 DFlash 补丁，不支持
+该选项。
 
 ## SWA 下一轮前缀保留
 

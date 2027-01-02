@@ -64,7 +64,7 @@
  trtllm_workspace_buffer = None
  
  
-@@ -1577,6 +1594,241 @@
+@@ -1577,6 +1594,257 @@
  
          return decode_wrapper
  
@@ -194,16 +194,28 @@
 +            shape = (_PLAN_AHEAD_SLOTS, _PLAN_AHEAD_BYTES)
 +            pinned = torch.zeros(shape, dtype=torch.uint8, pin_memory=True)
 +            device = torch.zeros(shape, dtype=torch.uint8, device=self.device)
-+            free = wrapper._pages_slots = list(zip(device, pinned))
-+        slot = free.pop() if free else cache.pop(next(iter(cache)))
-+        slot[1].zero_()
++            free = wrapper._pages_slots = [
++                (device[i], pinned[i], None) for i in range(_PLAN_AHEAD_SLOTS)
++            ]
++        if free:
++            slot = free.pop()
++        elif cache:
++            slot = cache.pop(next(iter(cache)))
++        else:
++            return None
++        slot_device, slot_pinned, slot_event = slot
++        if slot_event is not None and not slot_event.query():
++            # The previous non-blocking upload from this pinned buffer may
++            # still be in flight; wait before overwriting it.
++            slot_event.synchronize()
++        slot_pinned.zero_()
 +        info = wrapper._cached_module.plan(
 +            wrapper._float_workspace_buffer,
-+            slot[0],
-+            slot[1],
++            slot_device,
++            slot_pinned,
 +            torch.tensor([0, q_len], dtype=torch.int32),
 +            torch.tensor([0, pages], dtype=torch.int32),
-+            torch.tensor([pages * self.page_size], dtype=torch.int32),
++            torch.tensor([self.page_size], dtype=torch.int32),
 +            q_len,
 +            1,
 +            self.num_qo_heads,
@@ -220,11 +232,14 @@
 +            q_len,
 +            True,  # fixed_uniform_q_len
 +        )
++        event = torch.cuda.Event()
++        event.record()
 +        # The graph has these offsets baked in.
 +        if list(map(int, info)) != list(layout):
 +            logger.warning_once("Plan layout differs from the graph; planning in step.")
 +            # Drop the slot instead of recycling it while its async H2D upload
 +            # may still be in flight.
++            event.synchronize()
 +            return None
 +        if len(info) > 12:
 +            used = max(*info[2:4], *info[5:10], info[12]) + 1024
@@ -232,9 +247,10 @@
 +                logger.warning_once(
 +                    "Plan exceeds the plan-ahead workspace; planning in step."
 +                )
++                event.synchronize()
 +                return None
-+        cache[pages] = slot
-+        return slot[0]
++        cache[pages] = (slot_device, slot_pinned, event)
++        return slot_device
 +
 +    def _verify_plan_ahead(self, common, wrapper, q_len, low, high) -> None:
 +        """Mode 2: compare with a plan made from the real length."""
@@ -306,7 +322,7 @@
      def _compute_flashinfer_kv_metadata(
          self,
          num_blocks_np: np.ndarray,
-@@ -1730,6 +1982,13 @@
+@@ -1730,6 +1998,13 @@
              decode=None,
          )
  
