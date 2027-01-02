@@ -61,7 +61,7 @@ profiles/muse15-30b/
 | [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | — | — | — |
 | [dflash2-fp8kv-1x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,317,194 | 3,758.28 / 273.23 | 3,241.66 / 275.51 | — |
 
-1 × 1M FP8-KV 档在 v0.3.10 镜像上测得：每卡 260 W、NVLink 桥、`fast` 模式、开启前缀缓存，为 4 次启动的中位数。单个请求（1,047,239 个 prompt tokens、64 个输出 tokens）可完整运行，含 16 张 1,792 × 1,792 图片的请求也可完整运行。
+1 × 1M FP8-KV 档在 v0.3.10 镜像上测得：每卡 260 W、NVLink 桥、`fast` 模式、开启前缀缓存，为 4 次启动的中位数。单个请求（1,047,239 个 prompt tokens、64 个输出 tokens）可完整运行，含 16 张 1,792 × 1,792 图片的请求也可完整运行。请保持 `GPU_UTIL=0.90`：设为 0.94 时，首张该尺寸的图片就会使服务器显存不足。
 
 ## nvfp4_w4a16
 

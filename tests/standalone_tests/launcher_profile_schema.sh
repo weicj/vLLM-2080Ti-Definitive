@@ -1008,7 +1008,7 @@ for muse_quant in int4_w4a8 nvfp4_w4a16; do
   [[ $muse_quant != int4_w4a8 ]] || gpu_util=0.90
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  MODEL_DIR=$model_dir
+  MODEL_DIR=$muse_model_dir
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
