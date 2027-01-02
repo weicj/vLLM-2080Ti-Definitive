@@ -8,7 +8,7 @@
 面向双 RTX 2080 Ti 及其他 SM75 GPU 的 vLLM 专用推理运行时，包括 Tesla T10/T40/T4、TITAN RTX 和 Quadro RTX 6000/8000。
 本硬件定向 fork 维护复现上述 Turing 推理栈所需的 SM75 补丁、launcher profile 和验证资料。
 
-稳定版本：[v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10)（[版本记录](CHANGELOG.md)） | 开发版：[v0.3.11-dev108](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+稳定版本：[v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10)（[版本记录](CHANGELOG.md)） | 开发版：[v0.3.11-dev121](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 当前版本使用 Docker 部署。默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0（[发布元数据与 digest](PROJECT_RELEASE.env)）。
 
@@ -23,7 +23,6 @@
 - **单卡 24 GiB**（TITAN RTX、Quadro RTX 6000、24 GiB 版 Tesla T40），以及
   22 GiB 魔改 2080 Ti：双卡为 `2x22G`；四卡为 `4x22G`（TP4 跨两个 NVLink 岛，
   需要 BAR1 P2P 内核模块与 `NCCL_P2P_LEVEL=SYS`）。
-- 路线选择见 [Profile 指南](profiles/README.zh-CN.md)。
 
 ## 🧠 支持模型
 
@@ -33,13 +32,6 @@
 
 <details>
 <summary>预设配置</summary>
-
-Muse Profile 按下方的权重类型-质量档位分组，档位按速度从高到低排列：
-激进 → 快速 → 常规 → 质量。Profile 位于
-`profiles/muse15-30b/{aggressive,fast,normal,quality}/<量化类型>/`。
-`aggressive/`、`fast/`、`normal/` 目前只随仓提供已验证的 INT4 W4A8 路线；
-NVFP4 W4A16、INT8 W8A8 与 FP8 W8A16 随仓提供全关的 `quality/` 基线 Profile，
-其他档位可通过 `--set`/环境变量或本地 Profile 自行开启。
 
 #### INT4(W4A8)-激进档
 
@@ -76,15 +68,11 @@ W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 
 
 #### INT4(W4A8)-质量档
 
-INT4 W4A8 的全关基线参考档。
-
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,579 / 203 | 2,292 / 206 | 381 |
 
 #### NVFP4(W4A16)-质量档
-
-NVFP4 W4A16 的全关基线档。
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -101,8 +89,6 @@ NVFP4 W4A16 的全关基线档。
 
 #### FP8(W8A16)-质量档
 
-FP8 W8A16 的全关基线档。
-
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 4 × T10 | TP2 × PP2 | FP8 | **1M** | 1 | 1,512 / 111 | 1,697 / 112 | — |
@@ -110,8 +96,6 @@ FP8 W8A16 的全关基线档。
 | 4 × T10 | TP4 | FP8 | **1M** | 1 | 1,318 / 167 | 1,267 / 171 | — |
 
 #### INT8(W8A8)-质量档
-
-INT8 W8A8 的全关基线档。
 
 | Hardware | Topology | 线性 kernel | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -130,9 +114,11 @@ INT8 W8A8 的全关基线档。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。INT4 分级的 4K/128 decode 数值来自 2027-01-02 复测；32K/512 与 N 路数值沿用之前的基准测试。
 
-· **档位说明** · `normal/` 是默认 INT4 档；`fast/` 增加 W4A8 输出门控合并（每卡 +0.50 GiB，2 × 350K）；`aggressive/` 增加 split-K，可能改变贪心轨迹。开关、显存核算与受控真实任务消融详见 [Muse Profile 指南](profiles/muse15-30b/README.zh-CN.md)。
+· **档位说明** · `normal/` 是默认 INT4 档；`fast/` 增加 W4A8 输出门控合并（每卡 +0.50 GiB，2 × 350K）；`aggressive/` 增加 split-K，可能改变贪心轨迹。开关、显存核算与受控真实任务消融见下方模型 Profile 指南。
 
 · **2080Ti 22G** · 2 × 2080Ti 22G 3 × 1M INT4 Profile 已在 Profile 指南中提供；测速结果暂不展示。
+
+· **Profile 指南** · 完整模型卡、测试方法与启动配置见 [Muse-Glimmer 1.5 30B Profile 指南](profiles/muse15-30b/README.zh-CN.md)。
 
 </details>
 
@@ -162,6 +148,8 @@ INT8 W8A8 的全关基线档。
 · **投机解码** · MTP/3 使用三个投机 token，草稿 attention KV 为 FP16；AR 档为自回归解码。真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
+
+· **Profile 指南** · 完整模型卡、测试方法与启动配置见 [NemoChonk-Nano-95B-A7B-Preview Profile 指南](profiles/nemochonk-nano/README.zh-CN.md)。
 
 </details>
 
@@ -228,6 +216,8 @@ INT8 W8A8 的全关基线档。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
+· **Profile 指南** · 完整模型卡、测试方法与启动配置见 [Qwen4-35B-A3B Profile 指南](profiles/qwen4-35b-a3b/README.zh-CN.md)。
+
 </details>
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
@@ -262,6 +252,8 @@ INT8 W8A8 的全关基线档。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
 
+· **Profile 指南** · 完整模型卡、测试方法与启动配置见 [Qwen3.8-27B Profile 指南](profiles/qwen38-27b/README.zh-CN.md)。
+
 </details>
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
@@ -283,6 +275,8 @@ INT8 W8A8 的全关基线档。
 · **投机解码** · 测试使用 DFlash2 (n=7)。真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
+
+· **Profile 指南** · 完整模型卡、测试方法与启动配置见 [Qwen3.8-Flash-Next Profile 指南](profiles/qwen38-flash-next/README.zh-CN.md)。
 
 </details>
 
@@ -312,6 +306,8 @@ INT8 W8A8 的全关基线档。
 · **投机解码** · 测试使用 DFlash2 (n=7)。Profile 指南中的 DSpark 测试也使用高接受率续写。真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。
+
+· **Profile 指南** · 完整模型卡、测试方法与启动配置见 [Inkling 2 Mini Profile 指南](profiles/inkling-2-mini/README.zh-CN.md)。
 
 </details>
 
