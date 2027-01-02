@@ -3,6 +3,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -859,6 +860,44 @@ __global__ __launch_bounds__(256) void norm_residual_fused_kernel(
     }
 }
 
+struct BufferRange {
+    const char* name;
+    const void* ptr;
+    uint64_t bytes;
+};
+
+bool check_fused_ranges(const char* fn, const BufferRange* ranges,
+                        int count, int optional_index = -1) {
+    for (int i = 0; i < count; ++i) {
+        if (ranges[i].ptr == nullptr && i != optional_index) {
+            std::fprintf(stderr, "%s requires non-null %s\n", fn,
+                         ranges[i].name);
+            return false;
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        if (ranges[i].ptr == nullptr || ranges[i].bytes == 0) continue;
+        const std::uintptr_t a =
+            reinterpret_cast<std::uintptr_t>(ranges[i].ptr);
+        for (int j = i + 1; j < count; ++j) {
+            if (ranges[j].ptr == nullptr || ranges[j].bytes == 0) continue;
+            const std::uintptr_t b =
+                reinterpret_cast<std::uintptr_t>(ranges[j].ptr);
+            const bool overlap =
+                a <= b ? ranges[i].bytes > static_cast<uint64_t>(b - a)
+                       : ranges[j].bytes > static_cast<uint64_t>(a - b);
+            if (overlap) {
+                std::fprintf(stderr,
+                             "%s requires non-overlapping buffers "
+                             "(%s overlaps %s)\n",
+                             fn, ranges[i].name, ranges[j].name);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 int padded_n(int n) { return (n + kRows - 1) / kRows * kRows; }
@@ -920,24 +959,35 @@ int fused_post_attn_norm_quant(
     int base_seq, int chunk_rows, __half* residual_out, int8_t* codes,
     int32_t* sums, float* scales, int m, float eps_post, float eps_preff,
     cudaStream_t stream) {
-    if (m <= 0) return static_cast<int>(cudaSuccess);
-    // All kernel pointers below are declared __restrict__; aliasing any of
-    // them is undefined behaviour, so reject overlapping ranges outright.
-    const __half* ptrs[] = {x_local, x_peer, hidden, w_post, w_preff,
-                            residual_out};
-    for (int i = 0; i < 6; ++i) {
-        for (int j = i + 1; j < 6; ++j) {
-            if (ptrs[i] != nullptr && ptrs[i] == ptrs[j]) {
-                std::fprintf(stderr,
-                             "fused_post_attn_norm_quant requires distinct "
-                             "tensor buffers (input %d aliases %d)\n",
-                             i, j);
-                return static_cast<int>(cudaErrorInvalidValue);
-            }
-        }
+    if (chunk_rows <= 0) {
+        std::fprintf(stderr,
+                     "fused_post_attn_norm_quant requires chunk_rows > 0\n");
+        return static_cast<int>(cudaErrorInvalidValue);
     }
+    if (m <= 0) return static_cast<int>(cudaSuccess);
     const int code_mpad = (m + 63) & ~63;
     const int sum_stride = (m + 7) & ~7;
+    // All kernel pointers below are declared __restrict__; reject any
+    // overlapping ranges, not only identical base pointers.
+    const uint64_t row_bytes =
+        static_cast<uint64_t>(m) * 6656 * sizeof(__half);
+    const uint64_t weight_bytes = 6656 * sizeof(__half);
+    const BufferRange ranges[] = {
+        {"x_local", x_local, row_bytes},
+        {"x_peer", x_peer, row_bytes},
+        {"hidden", hidden, row_bytes},
+        {"w_post", w_post, weight_bytes},
+        {"w_preff", w_preff, weight_bytes},
+        {"flag", flag, 4096},
+        {"residual_out", residual_out, row_bytes},
+        {"codes", codes, static_cast<uint64_t>(code_mpad) * 6656},
+        {"sums", sums, static_cast<uint64_t>(26) * sum_stride * sizeof(int32_t)},
+        {"scales", scales, static_cast<uint64_t>(m) * sizeof(float)},
+    };
+    if (!check_fused_ranges("fused_post_attn_norm_quant", ranges,
+                            sizeof(ranges) / sizeof(ranges[0]), 5)) {
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
     norm_quant_post_attn_fused_kernel<<<m, 256, 0, stream>>>(
         reinterpret_cast<const half2*>(x_local),
         reinterpret_cast<const half2*>(x_peer),
@@ -954,18 +1004,24 @@ int fused_norm_residual(const __half* x_local, const __half* x_peer,
                         const __half* residual, const __half* w,
                         const int* flag, int base_seq, int chunk_rows,
                         __half* y, int m, float eps, cudaStream_t stream) {
+    if (chunk_rows <= 0) {
+        std::fprintf(stderr, "fused_norm_residual requires chunk_rows > 0\n");
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
     if (m <= 0) return static_cast<int>(cudaSuccess);
-    const __half* ptrs[] = {x_local, x_peer, residual, w, y};
-    for (int i = 0; i < 5; ++i) {
-        for (int j = i + 1; j < 5; ++j) {
-            if (ptrs[i] != nullptr && ptrs[i] == ptrs[j]) {
-                std::fprintf(stderr,
-                             "fused_norm_residual requires distinct tensor "
-                             "buffers (input %d aliases %d)\n",
-                             i, j);
-                return static_cast<int>(cudaErrorInvalidValue);
-            }
-        }
+    const uint64_t row_bytes =
+        static_cast<uint64_t>(m) * 6656 * sizeof(__half);
+    const BufferRange ranges[] = {
+        {"x_local", x_local, row_bytes},
+        {"x_peer", x_peer, row_bytes},
+        {"residual", residual, row_bytes},
+        {"w", w, 6656 * sizeof(__half)},
+        {"flag", flag, 4096},
+        {"y", y, row_bytes},
+    };
+    if (!check_fused_ranges("fused_norm_residual", ranges,
+                            sizeof(ranges) / sizeof(ranges[0]), 4)) {
+        return static_cast<int>(cudaErrorInvalidValue);
     }
     norm_residual_fused_kernel<<<m, 256, 0, stream>>>(
         reinterpret_cast<const half2*>(x_local),
@@ -2157,8 +2213,11 @@ int w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
               const int8_t* act_codes, const int32_t* group_sums,
               const float* token_scales, __half* out, int m, int n, int k,
               int npad, cudaStream_t stream) {
-    if (k % 256 != 0) {
-        std::fprintf(stderr, "w4a8_gemm requires K %% 256 == 0\n");
+    if (m <= 0 || n <= 0 || k <= 0 || k % 256 != 0 || npad < n ||
+        npad % 16 != 0) {
+        std::fprintf(stderr,
+                     "w4a8_gemm requires m,n,K,npad valid and K %% 256 == 0 "
+                     "(npad >= n, multiple of 16)\n");
         return static_cast<int>(cudaErrorInvalidValue);
     }
     if (m <= 64) {
@@ -2197,10 +2256,10 @@ int w4a8_gemm(const uint8_t* weight_codes, const uint32_t* params,
     return static_cast<int>(cudaSuccess);
 }
 
-// local may alias peer (out is the local buffer); out must not alias either
-// restrict input.  The kernel performs out = local + peer.
-__global__ void w4a8_reduce_add_kernel(const __half* __restrict__ local,
-                                      const __half* __restrict__ peer,
+// local may alias out (in-place reduce); peer must be a separate buffer.
+// No restrict qualifiers here because out and local intentionally alias.
+__global__ void w4a8_reduce_add_kernel(const __half* local,
+                                      const __half* peer,
                                       __half* out, int numel, int call_id,
                                       int* __restrict__ peer_flags,
                                       int* __restrict__ own_flags, int slot,

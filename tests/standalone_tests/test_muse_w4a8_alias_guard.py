@@ -143,6 +143,22 @@ def main() -> int:
         lib.muse_w4a8_gemm(0, 0, 0, 0, 0, 0, 1, 1, 1, 128, stream),
         "gemm K % 256 guard",
     )
+    _assert_invalid(
+        lib.muse_w4a8_gemm(0, 0, 0, 0, 0, 0, 0, 1, 256, 128, stream),
+        "gemm m positive guard",
+    )
+    _assert_invalid(
+        lib.muse_w4a8_gemm(0, 0, 0, 0, 0, 0, 1, 0, 256, 128, stream),
+        "gemm n positive guard",
+    )
+    _assert_invalid(
+        lib.muse_w4a8_gemm(0, 0, 0, 0, 0, 0, 1, 1, 256, 129, stream),
+        "gemm npad alignment guard",
+    )
+    _assert_invalid(
+        lib.muse_w4a8_gemm(0, 0, 0, 0, 0, 0, 1, 128, 256, 64, stream),
+        "gemm npad >= n guard",
+    )
     pipeline_args = (
         ptr, ptr, ptr, ptr, ptr, ptr,
         1, 1, 1, 128,
@@ -205,6 +221,51 @@ def main() -> int:
     _assert_invalid(
         lib.muse_w4a8_gemm_pipeline(*overflow_chunks_args),
         "gemm_pipeline chunk overflow guard",
+    )
+    zero_chunk_args = (
+        ptr, ptr, ptr, ptr, ptr, ptr,
+        1, 1, 256, 128,
+        ptr, ptr, ptr, ptr,
+        0, 0, 0, 0, 1,
+        stream, stream,
+    )
+    _assert_invalid(
+        lib.muse_w4a8_gemm_pipeline(*zero_chunk_args),
+        "gemm_pipeline chunk_rows positive guard",
+    )
+
+    # Fused kernels reject chunk_rows <= 0 before the kernel divides by it.
+    _assert_invalid(
+        lib.muse_w4a8_fused_post_attn_norm_quant(
+            ptr, other, ptr, other, ptr, other,
+            0, 0, ptr, other, ptr, other,
+            1, 1.0, 1.0, stream,
+        ),
+        "fused_post_attn_norm_quant chunk_rows guard",
+    )
+    _assert_invalid(
+        lib.muse_w4a8_fused_norm_residual(
+            ptr, other, ptr, other, ptr, 0, 0, other, 1, 1.0, stream,
+        ),
+        "fused_norm_residual chunk_rows guard",
+    )
+
+    # Differing base pointers whose byte ranges overlap must still fail.
+    overlap = ptr + 128
+    _assert_invalid(
+        lib.muse_w4a8_fused_post_attn_norm_quant(
+            ptr, overlap, 0x300000, 0x400000, 0x500000, 0x600000,
+            0, 1, 0x700000, 0x800000, 0x900000, 0xA00000,
+            1, 1.0, 1.0, stream,
+        ),
+        "fused_post_attn_norm_quant overlapping range guard",
+    )
+    _assert_invalid(
+        lib.muse_w4a8_fused_norm_residual(
+            ptr, overlap, 0x300000, 0x400000, 0x500000,
+            0, 1, 0x600000, 1, 1.0, stream,
+        ),
+        "fused_norm_residual overlapping range guard",
     )
     print(
         f"W4A8 compiled guard checks passed using {lib_path} "
