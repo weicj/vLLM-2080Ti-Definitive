@@ -1,0 +1,63 @@
+# Refuse requests whose lists the worker's sampler has no room for:
+# allowed_token_ids and logit_bias (1024 each), stop token ids with min_tokens
+# (128, the model's EOS tokens included) and the tokens of bad_words (1024).
+# The worker checks them while it adds the request, and an error there ends the
+# engine for every client. With this check the one request gets HTTP 400.
+# vLLM has the same problem open: vllm-project/vllm#55164 and #73013. Drop this
+# patch once the base image has one of them.
+--- a/vllm/sampling_params.py
++++ b/vllm/sampling_params.py
+@@ -1185,6 +1185,43 @@
+                 value=invalid_token_ids,
+             )
+ 
++    def verify_sampler_limits(self) -> None:
++        """Refuse lists the worker's sampler has no room for.
++
++        The worker raises for them while it adds the request, and that ends
++        the engine for every client. To be called when the parameters are
++        complete, after update_from_generation_config and
++        update_from_tokenizer.
++        """
++        # Importing the sampler here keeps CUDA out of the import of this file.
++        from vllm.v1.worker.gpu.sample.logit_bias import (
++            MAX_NUM_ALLOWED_TOKEN_IDS,
++            MAX_NUM_LOGIT_BIAS_TOKENS,
++            MAX_NUM_STOP_TOKEN_IDS,
++        )
++
++        stop_token_ids = self.all_stop_token_ids if self.min_tokens > 0 else ()
++        for name, entries, limit in (
++            ("allowed_token_ids", self.allowed_token_ids, MAX_NUM_ALLOWED_TOKEN_IDS),
++            ("logit_bias", self.logit_bias, MAX_NUM_LOGIT_BIAS_TOKENS),
++            ("stop_token_ids", stop_token_ids, MAX_NUM_STOP_TOKEN_IDS),
++        ):
++            if entries and len(entries) > limit:
++                raise VLLMValidationError(
++                    f"Too many entries in {name}: {len(entries)}. "
++                    f"The max size is {limit}.",
++                    parameter=name,
++                    value=len(entries),
++                )
++        num_bad_word_tokens = sum(map(len, self.bad_words_token_ids or ()))
++        if num_bad_word_tokens > envs.VLLM_MAX_BAD_WORDS_TOTAL_TOKENS:
++            raise VLLMValidationError(
++                f"Too many total bad word tokens: {num_bad_word_tokens}. "
++                f"The max is {envs.VLLM_MAX_BAD_WORDS_TOTAL_TOKENS}.",
++                parameter="bad_words",
++                value=num_bad_word_tokens,
++            )
++
+     def _validate_spec_decode(
+         self,
+         speculative_config: SpeculativeConfig | None,
+--- a/vllm/v1/engine/input_processor.py
++++ b/vllm/v1/engine/input_processor.py
+@@ -494,6 +494,7 @@
+             )
+             if self.tokenizer is not None:
+                 sampling_params.update_from_tokenizer(self.tokenizer)
++            sampling_params.verify_sampler_limits()
+             if sampling_params.trace_decode_token_ids:
+                 self._normalize_trace_replay_params(sampling_params, prompt_len)
+         else:

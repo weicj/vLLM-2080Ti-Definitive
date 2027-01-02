@@ -422,3 +422,16 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
         "$site/vllm/v1/worker/gpu/model_runner.py" \
         "$site/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py"; \
     python3 -c 'from vllm import envs; from vllm.v1.attention.backends.flashinfer import FlashInferBackend, DFLASH_PREP_SEQ_LENS; from vllm.v1.worker.gpu.model_runner import GPUModelRunner; from vllm.v1.worker.gpu.spec_decode import rejection_sampler_utils as rsu; assert envs.VLLM_DFLASH_PREP_SEQ_LENS == 0; assert DFLASH_PREP_SEQ_LENS == 0; assert hasattr(rsu, "_compute_max_and_sumexp_excluding_max")'
+
+# Check the lengths of allowed_token_ids, logit_bias, stop token ids and
+# bad_words in the API process. The worker raises for lists that are too long,
+# which ends the engine for every client; see vllm-project/vllm#55164 and
+# #73013. Python only, so the stages above stay cached.
+RUN --mount=type=bind,source=docker/sm75/patches/sampling/sampler-list-limits.patch,target=/sampler-list-limits.patch \
+    set -eux; \
+    site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /sampler-list-limits.patch; \
+    python3 -m compileall -q \
+        "$site/vllm/sampling_params.py" \
+        "$site/vllm/v1/engine/input_processor.py"; \
+    python3 -c 'from vllm import SamplingParams; from vllm.v1.engine.input_processor import InputProcessor; assert hasattr(SamplingParams, "verify_sampler_limits")'
