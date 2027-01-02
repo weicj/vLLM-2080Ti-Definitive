@@ -2457,10 +2457,11 @@ ENV
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
   MODEL_FAMILY=muse_glimmer
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x256K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env"
   assert_eq 1 "$VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE" "fastdecode merge gate profile key"
   assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "fastdecode DFlash prefetch profile key"
   assert_eq 1 "$VLLM_TRITON_NONCAUSAL_SPLITK" "fastdecode split-K profile key"
+  assert_eq 350000 "$MAX_MODEL_LEN" "fastdecode 350K context"
   validate_dflash_prep_seq_lens
   validate_fastdecode_env_switches
   apply_profile_overrides "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
@@ -2479,7 +2480,19 @@ ENV
   export VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1 VLLM_TRITON_NONCAUSAL_SPLITK=1 \
     VLLM_DFLASH_PREP_SEQ_LENS=1
   model_dir=$(mktemp -d)
-  trap 'rm -rf "$model_dir"' EXIT
+  state_dir=$(mktemp -d)
+  trap 'rm -rf "$model_dir" "$state_dir"' EXIT
+  LOG_DIR=$state_dir
+  STATE_FILE=$state_dir/start-manager.state
+  save_manager_state
+  unset VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_TRITON_NONCAUSAL_SPLITK \
+    VLLM_DFLASH_PREP_SEQ_LENS
+  load_manager_state
+  assert_eq 1 "${VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE:-}" "fastdecode merge gate persisted"
+  assert_eq 1 "${VLLM_TRITON_NONCAUSAL_SPLITK:-}" "fastdecode split-K persisted"
+  assert_eq 1 "${VLLM_DFLASH_PREP_SEQ_LENS:-}" "DFlash prefetch persisted"
+  validate_fastdecode_env_switches
+  validate_dflash_prep_seq_lens
   GPU_DEVICES=0,1
   TP_SIZE=2
   MODEL_DIR=$model_dir

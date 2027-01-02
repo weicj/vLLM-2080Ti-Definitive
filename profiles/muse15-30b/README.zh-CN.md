@@ -138,13 +138,13 @@ prefill/decode 提升约 4%/1%，TP4 的 prefill 提升约 6%，但 TP4 decode �
 
 | Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-2x256K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x256K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 256,000 | 701,111 | 2,244.77 / 254.77 | 2,287.34 / 257.55 | 442.36 |
-| [dflash2-fp8kv-4x128K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-4x128K-text-image.env) | FP8 | DFlash2/7 | text+image | 4 × 128,000 | 625,168 | 2,372.77 / 256.44 | 2,314.37 / 257.73 | 475.76 |
+| [dflash2-fp8kv-2x350K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.15 | 2,269.87 / 257.39 | 441.99 |
+| [dflash2-fp8kv-3x220K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 255.71 | 2,296.76 / 258.66 | 452.96 |
 
 ## 说明
 
 - T10 16G Profile 于 2026-12-31 使用 `vllm-2080ti:0.3.9-vllm0.34.0`、Launcher fast 模式、关闭 Prefix Cache 并带 `--long-prefill-token-threshold 512 --prefill-schedule-interval 1` 测试。每次 helper 调用前先发一次不计时的 4K/16 `--pre-warmup` 请求；4K/128 取三次中位数，32K/512 测一次，最后一列为 N 路 128/8096 合计 decode。启动 KV token 来自引擎分配。INT8 的 Humming 与 `-wint8` 行在同场、同一组 GPU 上复测。
-- `fastdecode/` 行于 2027-01-02 使用 `vllm-2080ti:pr416-test`、相同 Launcher fast 模式与参数测试，并开启三个 opt-in 开关。4K/128 取三次中位数，32K/512 取两次平均值，最后一列取三次 N 路 4K/128 的中位数（2 × 256K 为 2 路，4 × 128K 为 4 路）。这些 Profile 需要 #425/#426/#427 对应的运行时补丁；镜像不含补丁时开关会被忽略，按原路径运行。它们用上下文预算换取约 25% 的解码吞吐提升；常规与 `quality/` 路线保持开关关闭并保留原有上下文预算。
+- `fastdecode/` 行于 2027-01-02 使用 `vllm-2080ti:pr416-test`、相同 Launcher fast 模式与参数测试，并开启三个 opt-in 开关。4K/128 取三次中位数，32K/512 取两次平均值，最后一列取三次 N 路 4K/128 的中位数（2 × 350K 为 2 路，3 × 220K 为 3 路）。启动 KV 容量覆盖配置并发：2 × 350K 为 723,434 tokens（2.07×），3 × 220K 为 685,346 tokens（3.12×）。这些 Profile 需要 #425/#426/#427 对应的运行时补丁；镜像不含补丁时开关会被忽略，按原路径运行。它们用上下文预算换取约 25% 的解码吞吐提升；常规与 `quality/` 路线保持开关关闭并保留原有上下文预算。
 - FP8 TP2 × PP2 2 × 560K 档使用 `GPU_UTIL=0.91`；INT4 4 × 220K 档使用 `GPU_UTIL=0.875` 与 `MAX_BATCHED_TOKENS=1024`。
 - 2 × 2080Ti 22G 3 × 1M Profile 使用 `GPU_UTIL=0.88`；测速结果暂不展示。
 - 所有档均支持图文输入并使用自动 KV 分配；默认 INT8 档使用 Humming，`-wint8` 变体显式使用自研 SM75 W8A8 per-warp kernel；INT4 使用 Humming W4A8 与分页暂存 FlashInfer FA2 prefill。`quality/` 为质量优先路线，常规路线保留最大上下文，`fastdecode/` 路线用上下文换取更低解码延迟。

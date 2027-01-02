@@ -1278,6 +1278,35 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(saved.get("CUSTOM_ALL_REDUCE_MODE"), "off")
             self.assertNotIn("DISABLE_CUSTOM_ALL_REDUCE", saved)
 
+    def test_fastdecode_profile_not_auto_preferred_over_regular(self) -> None:
+        def profile(relative: str) -> data.ProfileInfo:
+            return data.ProfileInfo(
+                path=Path(relative),
+                relative=relative,
+                values={},
+                family="muse_glimmer",
+                variant="int4",
+                quant="fractional_q4",
+                kv_dtype="fp8",
+                max_model_len="256000",
+                max_num_seqs="2",
+                speculative="dflash",
+                message_type="text+image",
+                topology_hint="2x16G TP2",
+            )
+
+        regular = profile("muse15-30b/int4_w4a8/2x16G/tp2/regular.env")
+        fast = profile("muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/fast.env")
+        quality = profile("muse15-30b/quality/int4_w4a8/2x16G/tp2/quality.env")
+        ranked = data.ranked_profiles(
+            [fast, regular, quality], "muse_glimmer", "fractional_q4", 2
+        )
+        self.assertEqual(
+            [item.relative for item in ranked],
+            [quality.relative, regular.relative, fast.relative],
+        )
+        self.assertLess(ranked[2].score, ranked[1].score)
+
     def test_profile_scan_rank_and_save_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1838,8 +1867,18 @@ class ConsoleDataTests(unittest.TestCase):
             "OPTIMIZATION_LEVEL",
             "PREFIX_CACHE_RETENTION_INTERVAL",
             "PREFIX_CACHE_NEXT_TURN_RETENTION",
+            "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
+            "VLLM_TRITON_NONCAUSAL_SPLITK",
         }
         self.assertTrue(required <= set(data.FIELD_BY_KEY))
+        self.assertEqual(
+            data.FIELD_BY_KEY["VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE"].kind, "toggle"
+        )
+        self.assertEqual(
+            data.FIELD_BY_KEY["VLLM_TRITON_NONCAUSAL_SPLITK"].kind, "toggle"
+        )
+        self.assertIn("VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE", data.BOOLEAN_KEYS)
+        self.assertIn("VLLM_TRITON_NONCAUSAL_SPLITK", data.BOOLEAN_KEYS)
         self.assertEqual(data.FIELD_BY_KEY["OPTIMIZATION_LEVEL"].options, ("", "0", "1", "2", "3"))
         self.assertEqual(
             data.FIELD_BY_KEY["VLLM_DFLASH_PREP_SEQ_LENS"].options,
@@ -1870,7 +1909,10 @@ class ConsoleDataTests(unittest.TestCase):
                 "ACTIVATION_STEERING=1\nACTIVATION_STEERING_VECTORS=/vectors/steer.json\n"
                 "ACTIVATION_STEERING_CAPTURE=capture-1\nVLLM_KV_CACHE_LAYOUT=LBNHC\n"
                 "NCCL_P2P_LEVEL=SYS\nPREFIX_CACHE_RETENTION_INTERVAL=17920\n"
-                "PREFIX_CACHE_NEXT_TURN_RETENTION=1\n",
+                "PREFIX_CACHE_NEXT_TURN_RETENTION=1\n"
+                "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1\n"
+                "VLLM_DFLASH_PREP_SEQ_LENS=1\n"
+                "VLLM_TRITON_NONCAUSAL_SPLITK=1\n",
                 encoding="utf-8",
             )
             config = data.LauncherConfig(
@@ -1897,6 +1939,9 @@ class ConsoleDataTests(unittest.TestCase):
                 "NCCL_P2P_LEVEL=SYS",
                 "PREFIX_CACHE_RETENTION_INTERVAL=17920",
                 "PREFIX_CACHE_NEXT_TURN_RETENTION=1",
+                "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1",
+                "VLLM_DFLASH_PREP_SEQ_LENS=1",
+                "VLLM_TRITON_NONCAUSAL_SPLITK=1",
             ):
                 self.assertIn(item, args)
 
@@ -9385,6 +9430,7 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(
                 [spec.key for spec in app.settings_fields()],
                 [
+                    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
                     "SAFETY_DIAGNOSTICS",
                     "GRAPH_POLICY",
                     "OPTIMIZATION_LEVEL",

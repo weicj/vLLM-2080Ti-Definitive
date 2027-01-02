@@ -177,7 +177,8 @@ the fast-decode profiles enable the W4A8 output-gate merge
 (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`), Triton non-causal split-K
 (`VLLM_TRITON_NONCAUSAL_SPLITK=1`), and DFlash plan-ahead
 (`VLLM_DFLASH_PREP_SEQ_LENS=1`). These require the SM75 runtime image with the
-matching patches; the merge gate costs about 0.50 GiB/GPU.
+matching patches; without them, the profile runs with the original path and
+these switches are ignored. The merge gate costs about 0.50 GiB/GPU.
 
 The Launcher also resolves legacy hardware-first paths and historical profile
 filenames in saved state and scripts to the new layout, including the

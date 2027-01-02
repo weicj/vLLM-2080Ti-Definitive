@@ -3185,6 +3185,8 @@ save_manager_state() {
     printf 'VLLM_ENFORCE_STRICT_TOOL_CALLING=%q\n' "${VLLM_ENFORCE_STRICT_TOOL_CALLING:-}"
     printf 'VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=%q\n' "${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-}"
     printf 'VLLM_DFLASH_PREP_SEQ_LENS=%q\n' "${VLLM_DFLASH_PREP_SEQ_LENS:-}"
+    printf 'VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=%q\n' "${VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE:-}"
+    printf 'VLLM_TRITON_NONCAUSAL_SPLITK=%q\n' "${VLLM_TRITON_NONCAUSAL_SPLITK:-}"
     # Mode-derived values (ENFORCE_EAGER / DISABLE_LOG_STATS) are not saved:
     # they are recomputed by apply_mode from MODE on every run.
     printf 'ACTIVATION_STEERING=%q\n' "${ACTIVATION_STEERING:-}"

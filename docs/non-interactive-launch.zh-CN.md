@@ -158,13 +158,13 @@ SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
   0.50 GiB/GPU，因此默认关闭，并在 fastdecode 档中配合更小的上下文预算。
 - `VLLM_TRITON_NONCAUSAL_SPLITK=1` 为 DFlash 验证等统一非因果多 token 查询开启
   Triton split-K；split-K 合并可能改变低位 FP16 舍入和草稿输出。
-- `VLLM_DFLASH_PREP_SEQ_LENS=1` 开启 FlashInfer seq_lens 预取和单请求 DFlash
-  提前规划路径。
+- `VLLM_DFLASH_PREP_SEQ_LENS=1` 为符合条件的未变化 DFlash 解码批次开启
+  FlashInfer seq_lens 预取，并在单请求解码时提前规划。
 
 Launcher 允许在 route Profile 中直接设置这些字段，也可通过 `--set KEY=VALUE` 或
 环境变量设置；会校验 `0`/`1`（`VLLM_DFLASH_PREP_SEQ_LENS` 校验 `0`/`1`/`2`）并
 转发到容器。`--print-config` 会显示合并门控和 split-K 当前值。它们默认均为
-`0`，因此现有 Profile 保持原有行为和上下文容量。前两个开关需要带对应补丁的
+`0`，因此现有 Profile 保持原有行为和上下文容量。三个开关都需要带对应补丁的
 SM75 运行时镜像；未包含补丁时这些变量会被忽略。
 
 ## SWA 下一轮前缀保留

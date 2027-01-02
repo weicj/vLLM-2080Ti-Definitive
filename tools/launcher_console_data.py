@@ -1254,6 +1254,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_spec_disable_padded": "Disable padded drafter batch",
         "field_spec_local_argmax": "Draft local argmax reduction",
         "field_dflash_prep_seq_lens": "FlashInfer speculative seq_lens prefetch",
+        "field_muse_merge_gate": "Muse W4A8 output-gate merge",
+        "field_triton_splitk": "Triton non-causal split-K",
         "field_mamba_cache_mode": "Mamba cache mode",
         "field_custom_all_reduce": "Custom all-reduce mode",
         "field_disable_custom_all_reduce": "Disable custom all-reduce",
@@ -1687,6 +1689,8 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_spec_disable_padded": "禁用草稿 padding batch",
         "field_spec_local_argmax": "草稿本地 argmax 归约",
         "field_dflash_prep_seq_lens": "FlashInfer 投机 seq_lens 预取",
+        "field_muse_merge_gate": "Muse W4A8 输出门控合并",
+        "field_triton_splitk": "Triton 非因果 split-K",
         "field_mamba_cache_mode": "Mamba 缓存模式",
         "field_custom_all_reduce": "自定义 all-reduce 模式",
         "field_disable_custom_all_reduce": "禁用自定义 all-reduce",
@@ -2717,6 +2721,9 @@ PROFILE_KEYS: tuple[str, ...] = (
     "MM_PROCESSOR_KWARGS",
     "SKIP_MM_PROFILING",
     "VLLM_SM75_WINT8_LINEAR",
+    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
+    "VLLM_DFLASH_PREP_SEQ_LENS",
+    "VLLM_TRITON_NONCAUSAL_SPLITK",
 )
 
 PROFILE_RESET_KEYS = tuple(k for k in PROFILE_KEYS if k not in {"MODE", *RUNTIME_POLICY_KEYS})
@@ -2781,7 +2788,6 @@ EXTRA_CONFIG_KEYS = (
     "SERVED_NAME",
     "SPECULATIVE_MODEL",
     "PER_REQUEST_SPEC_DECODE_METRICS",
-    "VLLM_DFLASH_PREP_SEQ_LENS",
     "PREFILL_SCHEDULE_INTERVAL",
     "PROFILE_DIR",
     "PROFILE",
@@ -2883,6 +2889,8 @@ BOOLEAN_KEYS = {
     "SKIP_STARTUP_SMOKE",
     "VLLM_SM75_PREFER_HUMMING",
     "DEEPSEEK_MARLIN",
+    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
+    "VLLM_TRITON_NONCAUSAL_SPLITK",
     "SAFETY_DIAGNOSTICS",
     "LIVE_METRICS",
     "QWEN4_SM75_DEFAULT_KV_SCALES",
@@ -3362,6 +3370,8 @@ def score_profile(profile: ProfileInfo, family: str, quant: str, gpu_count: int)
         score += 2
     if "/quality/" in name:
         score += 30
+    if "/fastdecode/" in name:
+        score -= 10
     return score
 
 
@@ -4282,6 +4292,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("SPECULATIVE_DRAFT_TP_SIZE", "field_spec_draft_tp", "speculative", "int"),
     FieldSpec("SPECULATIVE_USE_LOCAL_ARGMAX_REDUCTION", "field_spec_local_argmax", "speculative", "toggle", arch_scope="sm75"),
     FieldSpec("VLLM_DFLASH_PREP_SEQ_LENS", "field_dflash_prep_seq_lens", "speculative", "choice", ("", "0", "1", "2"), arch_scope="sm75"),
+    FieldSpec("VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE", "field_muse_merge_gate", "runtime", "toggle", arch_scope="sm75"),
+    FieldSpec("VLLM_TRITON_NONCAUSAL_SPLITK", "field_triton_splitk", "speculative", "toggle", arch_scope="sm75"),
     FieldSpec("PER_REQUEST_SPEC_DECODE_METRICS", "field_spec_metrics", "speculative", "choice", ("none", "summary", "detailed")),
     FieldSpec("DECODE_CONTEXT_PARALLEL_SIZE", "field_decode_ctx_parallel", "parallel", "choice", ("", "2"), arch_scope="sm75"),
     FieldSpec("NCCL_P2P_LEVEL", "field_nccl_p2p_level", "parallel", "choice", (
@@ -4527,6 +4539,7 @@ MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
     "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
     "QWEN4_QSA_INDEXER_DECODE_WMMA": frozenset({"qwen4_moe"}),
     "VLLM_SM75_PREFER_HUMMING": frozenset({"qwen4_moe", "qwen35", "qwen35moe"}),
+    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE": frozenset({"muse_glimmer"}),
     "DEEPSEEK_MARLIN": frozenset({"deepseek_v41"}),
 }
 REASONING_PARSER_FAMILY_DEFAULTS: dict[str, str] = {

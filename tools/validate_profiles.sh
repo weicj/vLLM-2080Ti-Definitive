@@ -140,8 +140,8 @@ expected_profiles=(
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-1x1048K-text-image.env
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-2x500K-text-image.env
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-4x250K-text-image.env
-  muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x256K-text-image.env
-  muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-4x128K-text-image.env
+  muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env
+  muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env
   muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
   muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
   muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env
@@ -589,13 +589,19 @@ while IFS= read -r -d '' file; do
     *) profile_error "$rel" "unsupported VLLM_SM75_WINT8_LINEAR=$wint8_linear" ;;
   esac
 
-  for key in VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_TRITON_NONCAUSAL_SPLITK; do
-    value=$(read_profile_value "$file" "$key")
-    case "$value" in
-      ""|0|1) ;;
-      *) profile_error "$rel" "$key must be 0 or 1 when present" ;;
-    esac
-  done
+  muse_merge_gate=$(read_profile_value "$file" VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE)
+  case "$muse_merge_gate" in
+    ""|0|1) ;;
+    *) profile_error "$rel" "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE must be 0 or 1 when present" ;;
+  esac
+  if [[ -n "$muse_merge_gate" && "$(profile_family_hint "$file" "$path_rel")" != muse_glimmer ]]; then
+    profile_error "$rel" "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE requires a Muse-Glimmer profile"
+  fi
+  splitk=$(read_profile_value "$file" VLLM_TRITON_NONCAUSAL_SPLITK)
+  case "$splitk" in
+    ""|0|1) ;;
+    *) profile_error "$rel" "VLLM_TRITON_NONCAUSAL_SPLITK must be 0 or 1 when present" ;;
+  esac
   dflash_prep=$(read_profile_value "$file" VLLM_DFLASH_PREP_SEQ_LENS)
   case "$dflash_prep" in
     ""|0|1|2) ;;

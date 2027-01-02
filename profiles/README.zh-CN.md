@@ -145,7 +145,8 @@ profiles/
 （`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`）、Triton 非因果 split-K
 （`VLLM_TRITON_NONCAUSAL_SPLITK=1`）和 DFlash 提前规划
 （`VLLM_DFLASH_PREP_SEQ_LENS=1`）。这些开关需要带对应补丁的 SM75 运行时镜像；
-合并门控约增加 0.50 GiB/GPU 常驻显存。
+未包含补丁时 Profile 仍可启动，开关会被忽略并按原路径运行。合并门控约增加
+0.50 GiB/GPU 常驻显存。
 
 Launcher 也会把旧版按硬件优先的路径和历史 Profile 文件名（保存在状态文件或脚本中）解析到新目录结构（含各模型下的 `experimental/` 目录）。新脚本和状态应使用新路径。
 

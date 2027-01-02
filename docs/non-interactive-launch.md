@@ -211,15 +211,16 @@ runtime switches and use smaller contexts so the KV cache still fits:
 - `VLLM_TRITON_NONCAUSAL_SPLITK=1` enables the Triton split-K path for uniformly
   non-causal multi-token queries such as DFlash verification. Split-K merging
   can change low-order FP16 rounding and draft outputs.
-- `VLLM_DFLASH_PREP_SEQ_LENS=1` enables the FlashInfer seq_lens prefetch and the
-  single-request DFlash plan-ahead path.
+- `VLLM_DFLASH_PREP_SEQ_LENS=1` enables the FlashInfer seq_lens prefetch for
+  eligible unchanged DFlash decode batches and the single-request plan-ahead
+  path.
 
 The launcher accepts these as route-profile keys, or through `--set KEY=VALUE`
 or the environment, validates `0`/`1` (and `0`/`1`/`2` for
 `VLLM_DFLASH_PREP_SEQ_LENS`), and forwards them to the container.
 `--print-config` reports the merge gate and split-K values. They default to
 `0`, so existing profiles keep their original behavior and context capacity.
-The first two switches require the SM75 runtime image patches; without them
+All three switches require the SM75 runtime image patches; without them
 the variables are ignored.
 
 ## SWA next-turn prefix retention
