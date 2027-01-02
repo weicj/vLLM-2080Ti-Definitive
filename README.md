@@ -8,7 +8,7 @@ Language: English | [简体中文](README.zh-CN.md)
 The definitive vLLM inference runtime for dual RTX 2080 Ti and other SM75 GPUs, including Tesla T10/T40/T4, TITAN RTX, and Quadro RTX 6000/8000.
 This hardware-focused fork maintains the SM75 patches, launcher profiles, and validation evidence needed to reproduce these Turing inference stacks.
 
-Stable: [v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10) ([CHANGELOG](CHANGELOG.md)) | Dev: [v0.3.11-dev125](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+Stable: [v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10) ([CHANGELOG](CHANGELOG.md)) | Dev: [v0.3.11-dev136](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 Current releases use Docker. Default image: official vLLM 0.34.0 base, CUDA 13.0 ([release metadata and digests](PROJECT_RELEASE.env)).
 
