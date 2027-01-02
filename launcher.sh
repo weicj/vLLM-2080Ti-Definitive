@@ -11363,9 +11363,15 @@ prepare_runtime_defaults() {
     return 1
   fi
   if muse_int4_kv_selected; then
-    RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=${MUSE_INT4_FLASHINFER_STAGING_MIB:-32}
+    # An explicitly exported VLLM_* value wins in the runtime; validate and
+    # display that effective value instead of the interactive default.
+    if [[ -n "${VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB:-}" ]]; then
+      RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=$VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB
+    else
+      RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=${MUSE_INT4_FLASHINFER_STAGING_MIB:-32}
+    fi
     if [[ ! "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" =~ ^[1-9][0-9]*$ ]]; then
-      echo "ERROR: MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer." >&2
+      echo "ERROR: MUSE_INT4_FLASHINFER_STAGING_MIB / VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer." >&2
       return 1
     fi
   fi
