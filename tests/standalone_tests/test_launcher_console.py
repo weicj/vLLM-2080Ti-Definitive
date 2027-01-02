@@ -5818,17 +5818,38 @@ class ConsoleAppTests(unittest.TestCase):
             keys = slot.all_block_keys()
             html_key = next(key for key in keys if ":html:" in key)
             code_key = next(key for key in keys if ":code:" in key)
-            # Collapsed blocks do not expose copy actions.
+            copied: list[str] = []
+            app.copy_text_to_clipboard = lambda text: copied.append(text) or True
+            # Collapsed blocks expose copy actions without requiring expand.
             cv = app.build_canvas(118, 34)
-            self.assertFalse(
-                [
-                    hit
-                    for hit in cv.hits
-                    if isinstance(hit.action, tuple)
-                    and hit.action
-                    and hit.action[0] == "chat_copy"
-                ]
+            copy_hits = [
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_copy"
+            ]
+            self.assertEqual(
+                {hit.action[2] for hit in copy_hits},
+                {html_key, code_key},
             )
+            collapsed_code_hit = next(
+                hit
+                for hit in copy_hits
+                if hit.action == ("chat_copy", 0, code_key)
+            )
+            app.handle_mouse(
+                ui.MouseEvent(
+                    "press",
+                    collapsed_code_hit.x + 1,
+                    collapsed_code_hit.y,
+                    0,
+                )
+            )
+            self.assertEqual(len(copied), 1)
+            self.assertEqual(copied[0], code_body)
+            self.assertNotIn(code_key, slot.expanded_blocks)
+            self.assertEqual(app.toasts[-1]["text"], "Copied PYTHON")
             app.expand_all_chat()
             cv = app.build_canvas(118, 34)
             copy_hits = [
@@ -5842,8 +5863,6 @@ class ConsoleAppTests(unittest.TestCase):
                 {hit.action[2] for hit in copy_hits},
                 {html_key, code_key},
             )
-            copied: list[str] = []
-            app.copy_text_to_clipboard = lambda text: copied.append(text) or True
             html_hit = next(
                 hit
                 for hit in copy_hits
@@ -5852,15 +5871,15 @@ class ConsoleAppTests(unittest.TestCase):
             app.handle_mouse(
                 ui.MouseEvent("press", html_hit.x + 1, html_hit.y, 0)
             )
-            self.assertEqual(len(copied), 1)
-            self.assertIn("<h1>Hi</h1>", copied[0])
+            self.assertEqual(len(copied), 2)
+            self.assertIn("<h1>Hi</h1>", copied[1])
             self.assertEqual(app.toasts[-1]["text"], "Copied HTML")
             self.assertIn(html_key, slot.expanded_blocks)
             # The keyboard route copies the focused code block too.
             app.chat_block_cursors = {0: keys.index(code_key)}
             app.handle_text("y")
-            self.assertEqual(len(copied), 2)
-            self.assertIn("print('copied')", copied[1])
+            self.assertEqual(len(copied), 3)
+            self.assertIn("print('copied')", copied[2])
             self.assertEqual(app.toasts[-1]["text"], "Copied PYTHON")
             # OSC 52 writing path for a TTY.
             fake_stdout = mock.MagicMock()
@@ -5876,14 +5895,16 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(base64.b64decode(encoded).decode("utf-8"), "copy me")
             app.collapse_all_chat()
             cv = app.build_canvas(118, 34)
-            self.assertFalse(
-                [
-                    hit
-                    for hit in cv.hits
-                    if isinstance(hit.action, tuple)
-                    and hit.action
-                    and hit.action[0] == "chat_copy"
-                ]
+            copy_hits = [
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action
+                and hit.action[0] == "chat_copy"
+            ]
+            self.assertEqual(
+                {hit.action[2] for hit in copy_hits},
+                {html_key, code_key},
             )
             app.close()
 

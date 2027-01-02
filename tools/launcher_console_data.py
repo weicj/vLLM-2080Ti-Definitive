@@ -8429,7 +8429,7 @@ def render_message(
                     header_line,
                     bg,
                     action=block.key,
-                    copy_text=block.content if expanded_now else None,
+                    copy_text=block.content,
                 )
             )
             code_style = Style(fg=theme.ink_soft, bg=theme.panel_alt)
