@@ -10,7 +10,7 @@ echo '{"model_type":"qwen3","architectures":["DFlash2DraftModel"]}' >"$tmp/draft
 printf '#!/bin/sh\necho 7.5\necho 7.5\n' >"$tmp/bin/nvidia-smi"
 chmod +x "$tmp/bin/nvidia-smi"
 launch() {
-  env -i PATH="$tmp/bin:$PATH" HOME="$tmp" LOG_DIR="$tmp/logs" \
+  env -i PATH="$tmp/bin:$PATH" HOME="$tmp" LOG_DIR="$tmp/logs" STATE_FILE="$tmp/logs/start-manager.state" \
     LAUNCHER_INSTANCE_PRESET_DIR="$tmp/presets" bash "$root/launcher.sh" "$@"
 }
 route=(--model-dir "$tmp/model" --speculative-model "$tmp/draft" --gpu-devices 0,1
@@ -43,7 +43,7 @@ launch "${other[@]}" --print-config >"$tmp/config"
 grep -q 'history=native' "$tmp/config"
 launch "${other[@]}" --thinking-history last --print-config >"$tmp/config"
 grep -q 'history=last' "$tmp/config"
-printf 'QWEN4_THINKING_HISTORY=adaptive\n' >"$tmp/legacy.state"
-STATE_FILE="$tmp/legacy.state" launch "${route[@]}" --print-config >"$tmp/config"
-grep -q 'history=adaptive' "$tmp/config"
+mkdir -p "$tmp/logs"
+printf 'QWEN4_THINKING_HISTORY=adaptive\n' >"$tmp/logs/start-manager.state"
+env -i PATH="$tmp/bin:$PATH" HOME="$tmp" LOG_DIR="$tmp/logs" STATE_FILE="$tmp/logs/start-manager.state" bash -c 'source "$1"; MODEL_FAMILY=qwen4_moe; load_manager_state; test "$THINKING_HISTORY" = adaptive' _ "$root/launcher.sh"
 echo launcher_thinking_history_ok
