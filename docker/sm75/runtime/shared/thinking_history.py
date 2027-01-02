@@ -40,17 +40,17 @@ def _repetitive(text: str) -> bool:
     size = len(text)
     if size < 512:
         return False
-    # Probe four locations and at most 64 candidate periods. Each candidate
-    # performs one bounded scan only after two adjacent copies match.
+    # Find one period per bounded probe from a 128-character window, then
+    # extend that candidate once. This keeps long fields linear in their size.
     for start in (0, size // 4, size // 2, 3 * size // 4):
-        for width in range(1, min(64, size - start - 1) + 1):
-            unit = text[start : start + width]
-            if not any(c.isalnum() for c in unit):
+        window = text[start : start + 128]
+        for width in range(1, min(64, len(window) // 2) + 1):
+            if window[width:] != window[:-width]:
                 continue
-            if text[start + width : start + 2 * width] != unit:
-                continue
-            if _dominant_run(text, start, unit):
+            unit = window[:width]
+            if any(c.isalnum() for c in unit) and _dominant_run(text, start, unit):
                 return True
+            break
     return False
 
 def filter_thinking_history(messages: list[_Message], policy: str) -> list[_Message]:

@@ -1807,6 +1807,7 @@ class ConsoleDataTests(unittest.TestCase):
             # A legacy Qwen4-only key migrates when an instance is reopened.
             state.write_text("QWEN4_THINKING_HISTORY=last\n", encoding="utf-8")
             config.reload()
+            self.assertNotIn("QWEN4_THINKING_HISTORY", config.state_raw)
             config.values["MODEL_FAMILY"] = "qwen4_moe"
             self.assertEqual(config.get(key), "last")
             config.values["MODEL_FAMILY"] = "nemochonk"
