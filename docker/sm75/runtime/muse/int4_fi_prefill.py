@@ -71,7 +71,8 @@ class Int4FlashInferPrefill:
         self.num_kv_heads = num_kv_heads
         self.head_dim = head_dim
         self.scale = scale
-        staging_mib = int(os.getenv("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB", "32"))
+        raw_staging_mib = os.getenv("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB", "")
+        staging_mib = int(raw_staging_mib.strip() or "32")
         if staging_mib < 1:
             raise ValueError("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer")
         fp16_page_bytes = 2 * page_size * num_kv_heads * head_dim * torch.float16.itemsize

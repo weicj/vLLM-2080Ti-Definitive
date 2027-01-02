@@ -67,7 +67,9 @@ docker_runtime_options() {
 }
 
 is_exported_env() {
-  compgen -e -X "!$1" >/dev/null
+  # An exported empty value is treated as unset so a launcher-injected default
+  # can still replace it instead of forwarding e.g. VLLM_*= into int().
+  compgen -e -X "!$1" >/dev/null && [[ -n "${!1:-}" ]]
 }
 
 docker_runtime_mount() {
@@ -471,11 +473,13 @@ docker_server_options() {
       --env VLLM_USE_V2_MODEL_RUNNER=1
       --env VLLM_USE_FLASHINFER_SAMPLER=0
       --env VLLM_WORKER_MULTIPROC_METHOD=spawn
-      --env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32
       --env "VLLM_QWEN_AUDIT_COMPACT_KV=$compact_kv"
       --env "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:$expandable_segments"
       --env "VLLM_ENGINE_READY_TIMEOUT_S=${VLLM_ENGINE_READY_TIMEOUT_S:-${START_TIMEOUT:-900}}"
     )
+    if ! is_exported_env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB; then
+      DOCKER_RUNTIME_OPTIONS+=(--env VLLM_SPARSE_INDEXER_MAX_LOGITS_MB=32)
+    fi
     if [[ "$FLASH_NEXT_ROUTE" == gguf ]]; then
       DOCKER_RUNTIME_OPTIONS+=(--env VLLM_QWEN_AUDIT_COMPACT_Q2=1
         --env VLLM_QWEN_AUDIT_GROUPED_PREFILL=1
