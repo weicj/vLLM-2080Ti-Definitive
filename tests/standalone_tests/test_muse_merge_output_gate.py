@@ -53,6 +53,7 @@ def main() -> None:
     attn = SimpleNamespace(q_size=Q, kv_size=KV)
     merge = MuseGlimmerAttention._merge_output_gate
     attn.qkv_proj, attn.output_gate_proj = make_layer(Q + 2 * KV), make_layer(Q)
+    muse_glimmer._MUSE_W4A8_MERGE_OUTPUT_GATE = False
     assert not merge(attn) and attn.qkv_proj._w4a8_n == Q + 2 * KV
     muse_glimmer._MUSE_W4A8_MERGE_OUTPUT_GATE = True
     for _ in range(2):  # the second pass stands for reloaded weights
