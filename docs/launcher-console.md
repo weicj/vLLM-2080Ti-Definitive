@@ -332,9 +332,10 @@ right pane already names the selected model family):
   options it explains that its model-only settings stay in their functional
   groups.
 
-Open **Settings → Chat** and choose [Thinking history](non-interactive-launch.md#thinking-history)
+In the standard image, open **Settings → Chat** and choose [Thinking history](non-interactive-launch.md#thinking-history)
 to control which previous assistant thoughts reach the encoder. Qwen4 MoE and
 Muse-Glimmer default to `off`. Other standard-image routes default to `native`.
+NemoChonk uses its separate image and does not expose this control.
 With `off`, tool records remain available, the current response can still use
 reasoning and matching prefixes can still be cached. See the
 [continuous tool-call measurements](thinking-history-prefix-cache.md).

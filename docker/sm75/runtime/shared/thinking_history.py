@@ -20,25 +20,38 @@ def _text(value: object) -> str:
     return ""
 
 
+def _dominant_run(text: str, start: int, unit: str) -> bool:
+    """Check one bounded periodic run without repeated whole-field counting."""
+    width = len(unit)
+    if not width:
+        return False
+    left = right = start
+    # The start may be inside a cycle. Extend at most one field in each
+    # direction and compare against the phase of the candidate unit.
+    while left and text[left - 1] == unit[(left - 1 - start) % width]:
+        left -= 1
+    while right < len(text) and text[right] == unit[(right - start) % width]:
+        right += 1
+    return right - left >= (len(text) + 1) // 2
+
+
 def _repetitive(text: str) -> bool:
-    """Look for short loops dominating the field, even with a normal ending."""
+    """Detect short exact loops dominating an explicit reasoning field."""
     size = len(text)
     if size < 512:
         return False
-    # Fixed probes bound the work on large inputs. Count only non-overlapping
-    # blocks of eight exact copies, ignoring pure whitespace and separators.
+    # Probe four locations and at most 64 candidate periods. Each candidate
+    # performs one bounded scan only after two adjacent copies match.
     for start in (0, size // 4, size // 2, 3 * size // 4):
-        for width in range(1, min(64, (size - start) // 8) + 1):
+        for width in range(1, min(64, size - start - 1) + 1):
             unit = text[start : start + width]
-            block = unit * 8
-            if (
-                text.startswith(block, start)
-                and any(c.isalnum() for c in unit)
-                and text.count(block) * len(block) * 2 >= size
-            ):
+            if not any(c.isalnum() for c in unit):
+                continue
+            if text[start + width : start + 2 * width] != unit:
+                continue
+            if _dominant_run(text, start, unit):
                 return True
     return False
-
 
 def filter_thinking_history(messages: list[_Message], policy: str) -> list[_Message]:
     """Filter explicit assistant reasoning without mutating the caller's history."""

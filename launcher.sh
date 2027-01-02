@@ -3044,6 +3044,13 @@ load_manager_state() {
   while IFS= read -r -d '' key && IFS= read -r -d '' value; do
     saved["$key"]=$value
   done < <(sm75_read_state_pairs "$STATE_FILE")
+  # Migrate the short-lived Qwen4-only key from the first rollout. Keep an
+  # explicit new key authoritative when both are present.
+  if [[ -z "${saved[THINKING_HISTORY]+x}" &&
+        -n "${saved[QWEN4_THINKING_HISTORY]+x}" ]]; then
+    saved[THINKING_HISTORY]=${saved[QWEN4_THINKING_HISTORY]}
+  fi
+  unset 'saved[QWEN4_THINKING_HISTORY]'
   init_config_registry
   local extra_key allowed
   for key in "${!saved[@]}"; do

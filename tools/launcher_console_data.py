@@ -5542,6 +5542,10 @@ class LauncherConfig:
             except OSError:
                 text = ""
             self.state_raw = parse_shell_state(text)
+            # Migrate the first Qwen4-only history key to the shared setting.
+            if "THINKING_HISTORY" not in self.state_raw and "QWEN4_THINKING_HISTORY" in self.state_raw:
+                self.state_raw["THINKING_HISTORY"] = self.state_raw["QWEN4_THINKING_HISTORY"]
+            self.state_raw.pop("QWEN4_THINKING_HISTORY", None)
             self.state_order = [
                 line.split("=", 1)[0].strip()
                 for line in text.split("\n")

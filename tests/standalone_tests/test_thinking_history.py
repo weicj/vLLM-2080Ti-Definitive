@@ -84,6 +84,18 @@ class ThinkingHistoryTests(unittest.TestCase):
                 filter_thinking_history(msg, "adaptive"), [{"role": "assistant"}]
             )
 
+    def test_adaptive_unaligned_runs_and_bounded_scan(self):
+        unit = "alpha-42/"
+        repeated = unit * 90
+        for offset in (0, 1, 41, 127):
+            field = "prefix " * offset + repeated + " suffix"
+            msg = [{"role": "assistant", "reasoning": field}]
+            result = filter_thinking_history(msg, "adaptive")
+            self.assertEqual(result, [{"role": "assistant"}])
+        for text in [("alpha-42/" * 7) + "." * 100, "a" * 511]:
+            msg = [{"role": "assistant", "reasoning": text}]
+            self.assertEqual(filter_thinking_history(msg, "adaptive"), msg)
+
     def test_invalid_policy(self):
         with self.assertRaisesRegex(ValueError, "THINKING_HISTORY"):
             filter_thinking_history([], "unknown")

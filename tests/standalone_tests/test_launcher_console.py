@@ -1804,6 +1804,12 @@ class ConsoleDataTests(unittest.TestCase):
             args, _ = config.build_launch_command()
             self.assertIn(f"{key}=adaptive", args)
 
+            # A legacy Qwen4-only key migrates when an instance is reopened.
+            state.write_text("QWEN4_THINKING_HISTORY=last\n", encoding="utf-8")
+            config.reload()
+            config.values["MODEL_FAMILY"] = "qwen4_moe"
+            self.assertEqual(config.get(key), "last")
+
     def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

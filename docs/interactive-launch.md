@@ -26,10 +26,10 @@ The profile manager separates route fields from deployment settings. Profiles pr
 
 The profile manager can edit chat template, reasoning, tool calling, prefix caching, PLE placement, speculative decoding, GPU memory budget and advanced runtime variables. PLE placement accepts `auto`, `ram`, or `ssd`. Qwen4 defaults to `auto`. Qwen Flash Next defaults to `ssd`.
 
-Open **Reasoning defaults → Thinking history** to choose
+In the standard image, open **Reasoning defaults → Thinking history** to choose
 [which prior thoughts to keep](non-interactive-launch.md#thinking-history).
 Qwen4 MoE and Muse-Glimmer default to Disabled. Other standard-image routes
-default to Native.
+default to Native. NemoChonk uses a separate image without this control.
 Disabled (`off`) filters prior reasoning fields while preserving tool records.
 Current-turn reasoning and prefix caching remain available. See the
 [continuous tool-call measurements](thinking-history-prefix-cache.md).

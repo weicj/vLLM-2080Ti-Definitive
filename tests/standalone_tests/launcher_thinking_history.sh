@@ -43,4 +43,7 @@ launch "${other[@]}" --print-config >"$tmp/config"
 grep -q 'history=native' "$tmp/config"
 launch "${other[@]}" --thinking-history last --print-config >"$tmp/config"
 grep -q 'history=last' "$tmp/config"
+printf 'QWEN4_THINKING_HISTORY=adaptive\n' >"$tmp/legacy.state"
+STATE_FILE="$tmp/legacy.state" launch "${route[@]}" --print-config >"$tmp/config"
+grep -q 'history=adaptive' "$tmp/config"
 echo launcher_thinking_history_ok
