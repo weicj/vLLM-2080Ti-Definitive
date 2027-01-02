@@ -5151,7 +5151,11 @@ class ConsoleApp(RenderMixin):
         if not (0 <= index < len(self.chat_slots)):
             return False
         block = self.chat_slots[index].find_block(key)
-        if block is None or block.kind not in {"code", "html"}:
+        if (
+            block is None
+            or block.kind not in {"code", "html"}
+            or self.chat_slots[index].block_parent_partial(key)
+        ):
             return False
         label = "HTML" if block.kind == "html" else (block.lang or "CODE").upper()
         if not self.copy_text_to_clipboard(block.content):
@@ -5182,7 +5186,11 @@ class ConsoleApp(RenderMixin):
         if not (0 <= index < len(self.chat_slots)):
             return False
         block = self.chat_slots[index].find_block(key)
-        if block is None or block.kind not in {"code", "html"}:
+        if (
+            block is None
+            or block.kind not in {"code", "html"}
+            or self.chat_slots[index].block_parent_partial(key)
+        ):
             return False
         extension = data.chat_block_extension(block.kind, getattr(block, "lang", None))
         try:

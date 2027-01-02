@@ -5808,6 +5808,7 @@ class ConsoleAppTests(unittest.TestCase):
                 data.ChatMessage(
                     role="assistant",
                     created_at=time.time(),
+                    finished_at=time.time(),
                     text=(
                         f"{html_body}\n\n"
                         f"```python\n{code_body}\n```"
@@ -5820,6 +5821,27 @@ class ConsoleAppTests(unittest.TestCase):
             code_key = next(key for key in keys if ":code:" in key)
             copied: list[str] = []
             app.copy_text_to_clipboard = lambda text: copied.append(text) or True
+            # While the assistant message is still streaming, Copy/Save controls
+            # stay hidden and keyboard shortcuts do not export incomplete content.
+            slot.messages[-1].finished_at = None
+            cv = app.build_canvas(118, 34)
+            self.assertEqual(
+                [
+                    hit
+                    for hit in cv.hits
+                    if isinstance(hit.action, tuple)
+                    and hit.action
+                    and hit.action[0] in {"chat_copy", "chat_save"}
+                ],
+                [],
+            )
+            app.chat_block_cursors = {0: keys.index(code_key)}
+            app.handle_text("y")
+            self.assertEqual(copied, [])
+            self.assertFalse(app.copy_chat_block(0, code_key))
+            self.assertFalse(app.save_chat_block(0, code_key))
+            slot.messages[-1].finished_at = time.time()
+            slot.render_cache.clear()
             # Collapsed blocks expose copy actions without requiring expand.
             cv = app.build_canvas(118, 34)
             copy_hits = [
@@ -6277,6 +6299,7 @@ class ConsoleAppTests(unittest.TestCase):
                     data.ChatMessage(
                         role="assistant",
                         created_at=time.time(),
+                        finished_at=time.time(),
                         text=f"{html_body}\n\n```python\n{code_body}\n```",
                     )
                 )
@@ -8979,6 +9002,7 @@ class ConsoleAppTests(unittest.TestCase):
                 data.ChatMessage(
                     role="assistant",
                     created_at=time.time(),
+                    finished_at=time.time(),
                     text="<html><body>exported</body></html>",
                 )
             )

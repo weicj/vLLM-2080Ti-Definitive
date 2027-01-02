@@ -474,7 +474,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_launch": "Home: Q quit, C chat, M monitor, V live metrics (use buttons/Enter for start, stop, restart) · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
         "help_key_lists": "Lists: arrows/PgUp/PgDn move, Enter opens/applies, / focuses filter, M toggles matching profiles, [ ] scrolls profile preview · Chat: X stops generation, C clears",
         "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot/page · page buttons switch 8-window pages · Temp/Thinking buttons adjust sampling · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
-        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · Y or the right-side Copy button copies a Code/HTML block (even when collapsed); S or Save saves it as a local file · A / Z expand / collapse all · C clears the focused slot, while the top-bar Clear all clears every window",
+        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · once a response finishes generating, Y or the right-side Copy button copies a Code/HTML block (even when collapsed); S or Save saves it as a local file · A / Z expand / collapse all · C clears the focused slot, while the top-bar Clear all clears every window",
         "help_sources": "Data & behaviour",
         "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Launcher keeps live metrics (LIVE_METRICS=1) on by default.",
         "help_source_browser": "The model browser is read-only; it only inspects config.json and .gguf files. Launcher remains the single source of truth for startup validation.",
@@ -955,7 +955,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_launch": "首页：Q 退出、C 对话、M 监控、V 实时指标（启动、停止、重启用按钮或 Enter） · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
         "help_key_lists": "列表：方向键/PgUp/PgDn 移动、Enter 打开/应用、/ 聚焦筛选、M 仅看匹配配置、[ ] 滚动配置预览 · 对话：X 停止生成、C 清空",
         "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口/翻页 · 页码按钮切换每页 8 个窗口 · 温度/思考按钮调整采样参数 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
-        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · 代码/HTML 块标题右侧可点“复制”或按 Y 复制（折叠时也可用），点“保存”或按 S 保存为本地文件 · A / Z 全部展开/收起 · C 清空当前窗口，顶部条“全部清空”清空所有窗口",
+        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · 生成完成后，代码/HTML 块标题右侧可点“复制”或按 Y 复制（折叠时也可用），点“保存”或按 S 保存为本地文件 · A / Z 全部展开/收起 · C 清空当前窗口，顶部条“全部清空”清空所有窗口",
         "help_sources": "数据与行为",
         "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；Launcher 默认开启实时指标（LIVE_METRICS=1）。",
         "help_source_browser": "模型浏览器只读，仅检查 config.json 与 .gguf 文件；最终启动校验仍由 Launcher 负责。",
@@ -8391,7 +8391,7 @@ def render_message(
                     header_line,
                     bg,
                     action=block.key,
-                    copy_text=block.content,
+                    copy_text=None if message.partial else block.content,
                 )
             )
             code_style = Style(fg=theme.ink_soft, bg=theme.panel_alt)
@@ -8808,6 +8808,13 @@ class ChatSlot:
                 if block.key == key:
                     return block
         return None
+
+    def block_parent_partial(self, key: str) -> bool:
+        for msg_index, message in enumerate(self.messages):
+            for block in parse_message_blocks(message, msg_index):
+                if block.key == key:
+                    return message.partial
+        return False
 
     def reset_stats(self) -> None:
         self.started_at = None

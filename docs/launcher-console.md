@@ -708,8 +708,10 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   (`<html>`, `<div>`, `<script>`, …) collapse into a compact window showing the
   label, line count and size plus two preview lines (the latest two while the
   block is still streaming); click to expand. The block header shows
-  right-aligned `Copy` and `Save` buttons (also `Y` to copy and `S` to save,
-  even while collapsed). `Copy` copies the full code/HTML content to the
+  right-aligned `Copy` and `Save` buttons once the response has finished
+  generating (also `Y` to copy and `S` to save, even while collapsed; the
+  buttons are hidden while the response is still streaming). `Copy` copies the
+  full code/HTML content to the
   clipboard via terminal OSC 52, with local clipboard-tool fallback when
     available; `Save` writes a local `.html`/`.svg`/language-appropriate file
     under the **Chat export directory** configured in System → Runtime & paths
