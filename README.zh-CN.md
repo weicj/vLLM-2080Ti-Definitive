@@ -8,7 +8,7 @@
 面向双 RTX 2080 Ti 及其他 SM75 GPU 的 vLLM 专用推理运行时，包括 Tesla T10/T40/T4、TITAN RTX 和 Quadro RTX 6000/8000。
 本硬件定向 fork 维护复现上述 Turing 推理栈所需的 SM75 补丁、launcher profile 和验证资料。
 
-稳定版本：[v0.3.10](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.10)（[版本记录](CHANGELOG.md)） | 开发版：[v0.3.11-dev121](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
+稳定版本：[v0.3.11](https://github.com/weicj/vLLM-2080Ti-Definitive/releases/tag/v0.3.11)（[版本记录](CHANGELOG.md)） | 开发版：[v0.3.11](https://github.com/weicj/vLLM-2080Ti-Definitive/tree/dev)
 
 当前版本使用 Docker 部署。默认镜像：官方 vLLM 0.34.0 底座，CUDA 13.0（[发布元数据与 digest](PROJECT_RELEASE.env)）。
 
@@ -30,6 +30,19 @@
 
 ### <img src="docs/assets/meta-mark.png" width="20" height="20" alt="" /> Muse-Glimmer 1.5 30B
 
+**0.3.11** 版本提供四个质量档位。在 2 × T10 INT4 权重下，可参考的真实任务正文 decode 速度为（2 × 350K FP8 KV，DFlash2 投机解码（n=7），FP16 草稿 KV，单路贪心请求，3 次运行中位数）：
+
+| 任务类型 | 质量 | 常规 | 快速 | 激进 |
+| --- | ---: | ---: | ---: | ---: |
+| 代码 | 171.73 tok/s | 190.61 tok/s | 201.45 tok/s | 222.09 tok/s |
+| 科学计算 | 174.14 tok/s | 193.66 tok/s | 204.80 tok/s | 211.93 tok/s |
+| 英文科幻 | 72.96 tok/s | 80.88 tok/s | 85.54 tok/s | 92.38 tok/s |
+| 中文武侠 | 43.06 tok/s | 47.89 tok/s | 50.60 tok/s | 54.18 tok/s |
+| 单步耗时 | 38.34 ms | 34.50 ms | 32.63 ms | 30.83 ms |
+| 平均加速比 | 1.00× | 1.11× | 1.17× | 1.26× |
+
+具体说明请查看 [Muse-Glimmer 1.5 30B Profile 指南](profiles/muse15-30b/README.zh-CN.md)。
+
 <details>
 <summary>预设配置</summary>
 
@@ -39,7 +52,7 @@
 split-K），保留现有 2 × 350K / 3 × 220K 路线：解码约 +22%～30%；
 部分开放题的贪心轨迹可能变化。
 
-| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| 硬件 | 拓扑 | 目标 KV | 上下文 | 并发 | 4K/128 预填充 / 解码 | 32K/512 预填充 / 解码 | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | FP8 | **2 × 350K** | 2 | 2,132 / 256 | 2,270 / 257 | 442 |
 | 2 × T10 | TP2 | FP8 | **3 × 220K** | 3 | 2,306 / 257 | 2,297 / 259 | 453 |
@@ -49,7 +62,7 @@ split-K），保留现有 2 × 350K / 3 × 220K 路线：解码约 +22%～30%；
 W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 350K 预算：
 输出与基线逐字节一致；解码约 +17%～20%，每卡额外常驻 +0.50 GiB 显存。
 
-| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| 硬件 | 拓扑 | 目标 KV | 上下文 | 并发 | 4K/128 预填充 / 解码 | 32K/512 预填充 / 解码 | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | FP8 | **2 × 350K** | 2 | 2,288 / 240 | 2,269 / 243 | 428 |
 
@@ -58,7 +71,7 @@ W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 
 默认 INT4 档：仅开启 DFlash 提前规划；保留全部现有上下文预算，输出与基线
 逐字节一致。解码约 +11%～14%。
 
-| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| 硬件 | 拓扑 | 目标 KV | 上下文 | 并发 | 4K/128 预填充 / 解码 | 32K/512 预填充 / 解码 | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | INT4 group32 | **1M** | 1 | 2,549 / 227 | 2,293 / 186 | — |
 | 2 × T10 | TP2 | INT4 group32 | **2 × 500K** | 2 | 2,556 / 222 | 2,297 / 183 | 343 |
@@ -68,13 +81,13 @@ W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 
 
 #### INT4(W4A8)-质量档
 
-| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| 硬件 | 拓扑 | 目标 KV | 上下文 | 并发 | 4K/128 预填充 / 解码 | 32K/512 预填充 / 解码 | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,579 / 203 | 2,292 / 206 | 381 |
 
 #### NVFP4(W4A16)-质量档
 
-| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| 硬件 | 拓扑 | 目标 KV | 上下文 | 并发 | 4K/128 预填充 / 解码 | 32K/512 预填充 / 解码 | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | NVFP4 | **1M** | 1 | 1,396 / 198 | 1,262 / 200 | — |
 | 2 × T10 | TP2 | NVFP4 | **2 × 750K** | 2 | 1,330 / 198 | 1,186 / 199 | 374 |
@@ -89,7 +102,7 @@ W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 
 
 #### FP8(W8A16)-质量档
 
-| Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| 硬件 | 拓扑 | 目标 KV | 上下文 | 并发 | 4K/128 预填充 / 解码 | 32K/512 预填充 / 解码 | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 4 × T10 | TP2 × PP2 | FP8 | **1M** | 1 | 1,512 / 111 | 1,697 / 112 | — |
 | 4 × T10 | TP2 × PP2 | FP8 | **2 × 560K** | 2 | 1,513 / 113 | 1,708 / 114 | 206 |
@@ -97,7 +110,7 @@ W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 
 
 #### INT8(W8A8)-质量档
 
-| Hardware | Topology | 线性 kernel | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
+| 硬件 | 拓扑 | 线性内核 | 目标 KV | 上下文 | 并发 | 4K/128 预填充 / 解码 | 32K/512 预填充 / 解码 | N 路并发解码 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 4 × T10 | TP2 × PP2 | Humming（默认） | FP8 | **2 × 500K** | 2 | 2,058 / 111 | 2,252 / 112 | 205 |
 | 4 × T10 | TP2 × PP2 | SM75 W8A8 per-warp | FP8 | **2 × 500K** | 2 | 2,138 / 113 | 2,341 / 114 | 207 |
@@ -110,7 +123,7 @@ W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 
 
 · **INT8 kernel** · 默认 INT8 Profile 使用 Humming；`-wint8` Profile 变体显式使用自研 SM75 W8A8 per-warp kernel（`VLLM_SM75_WINT8_LINEAR=force`）。两者均为 W8A8 路线。
 
-· **投机解码** · 所有行使用 DFlash2 (n=7)，草稿 KV 为 FP16。真实任务的解码速度取决于草稿接受率。
+· **投机解码** · 所有行使用 DFlash2 (n=7)，草稿 KV 为 FP16。Muse 最高支持 n=15（`block_size: 16`），但 n=7 与 n=15 的真实任务对比显示，在官方采样设置下 n=7 的端到端速度更快、质量持平，因此仓库默认保持 n=7；详见 [DFlash2 投机宽度对比](docs/muse-glimmer-dflash2-width.zh-CN.md)。真实任务的解码速度取决于草稿接受率。
 
 · **吞吐统计** · 表中数值为 prefill / decode tok/s。测试采用高接受率（高草稿命中率）合成续写，decode 数值反映该高命中率场景；并发 decode 统计共同解码窗口内的总吞吐。INT4 分级的 4K/128 decode 数值来自 2027-01-02 复测；32K/512 与 N 路数值沿用之前的基准测试。
 
@@ -394,8 +407,6 @@ NemoChonk 时更新后执行 `./build.sh --with-nemochonk`；使用 GHCR 时重�
 
 目录结构和路线字段见 [Profile 指南](profiles/README.zh-CN.md)。多权重 Qwen 和
 Muse 模型使用 `profiles/<模型>/<权重>/<硬件>/<拓扑>/`。
-
-运行策略使用显式轴：`SAFETY_DIAGNOSTICS`（默认关闭）、`GRAPH_POLICY`（默认 `auto`）、`LIVE_METRICS`（默认开启），以及 Qwen4 家族（Qwen4 与 Qwen3.8-Flash-Next）的 `QWEN4_SM75_TUNING`、`QWEN4_HC_SP`（HC-SP 仅在 PP1 Qwen4 路线验证；TP2×PP2/PP>1 上强制 `QWEN4_HC_SP=1` 会快速失败，因为运行时拒绝 PP!=1 的 `--enable-hc-sp`）、`QWEN4_SM75_DEFAULT_KV_SCALES`（默认开启：按所选 Qwen4/Qwen3.8-Flash-Next checkpoint 自动注入镜像内置的校准 FP8 KV scale 文件；设为 `0` 或 `--set QWEN4_SM75_DEFAULT_KV_SCALES=0` 可关闭）。仅限 Qwen4 MoE 的 `QWEN4_QSA_INDEXER_DECODE_WMMA`（默认 `0`）在 Qwen4 MoE Launcher 菜单中暴露可选的 SM75 WMMA decode indexer；在符合 tuning 条件的路线上开启该开关会自动把 `QWEN4_SM75_TUNING` 置为 `1`，将 `QWEN4_SM75_TUNING` 设为 `0` 会自动关闭 WMMA；不符合条件的路线会关闭 WMMA 并保留 Triton 回退，而不会启动失败。该加速仅在 `QWEN4_SM75_TUNING` 解析为开启时生效；在 SM75 上 Launcher 会转发 `VLLM_SM75_QSA_INDEXER_DECODE_WMMA=1`（显式设置优先），非 Qwen4 MoE 模型会拒绝 `QWEN4_QSA_INDEXER_DECODE_WMMA=1`。旧 `MODE`（`normal`、`fast`、`aggressive`、`safe`）是已弃用的兼容预设，显式字段优先；`--mode` 仍作为兼容预设可用。`VLLM_AGGRESSIVE_ALLOWLIST` 已移除，出现即报错。Profile 只选择路线参数；GPU、端口、模型路径、chat template 和 reasoning 默认值由 launcher 管理。
 
 ## ❓ Q&A
 
