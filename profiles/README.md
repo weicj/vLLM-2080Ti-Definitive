@@ -4,7 +4,8 @@ Language: English | [简体中文](README.zh-CN.md)
 
 Profile files are organized by model, quantization, hardware capacity, and
 topology. Experimental routes add an `experimental/` level under each model,
-and fidelity-first routes add a `quality/` level:
+fidelity-first routes add a `quality/` level, and fast-decode routes add a
+`fastdecode/` level:
 
 ```text
 profiles/
@@ -68,6 +69,10 @@ profiles/
 │       └── 4x16G/
 │           └── tp4/
 ├── muse15-30b/
+│   ├── fastdecode/
+│   │   └── int4_w4a8/
+│   │       └── 2x16G/
+│   │           └── tp2/
 │   ├── int4_w4a8/
 │   │   └── 2x16G/
 │   │       └── tp2/
@@ -164,6 +169,16 @@ family, quantization, and GPU count, the Launcher Console auto-apply prefers it
 as the quality-first default. The validator enforces the allowed KV precision
 for each quality subtree.
 
+Fast-decode routes live under `profiles/<model>/fastdecode/`. They opt into
+speed-oriented runtime switches while trading some context capacity for lower
+decode latency; they are not auto-selected over regular routes. Regular routes
+keep their original switches off and preserve their context budgets. For Muse,
+the fast-decode profiles enable the W4A8 output-gate merge
+(`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`), Triton non-causal split-K
+(`VLLM_TRITON_NONCAUSAL_SPLITK=1`), and DFlash plan-ahead
+(`VLLM_DFLASH_PREP_SEQ_LENS=1`). These require the SM75 runtime image with the
+matching patches; the merge gate costs about 0.50 GiB/GPU.
+
 The Launcher also resolves legacy hardware-first paths and historical profile
 filenames in saved state and scripts to the new layout, including the
 per-model `experimental/` directory. New scripts and state should use the new
@@ -204,6 +219,10 @@ Use one `KEY=value` per line. Required fields are `KV_CACHE_DTYPE`,
 `SPECULATIVE_METHOD`, and `SPECULATIVE_TOKENS`. The legacy metadata keys
 `MODEL_FAMILY`, `MODEL_VARIANT`, and `QUANTIZATION` remain optional for local
 Profiles. [Example Profile](qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env)
+
+Muse fast-decode profiles may set `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE` and
+`VLLM_TRITON_NONCAUSAL_SPLITK` to `0` or `1`, and
+`VLLM_DFLASH_PREP_SEQ_LENS` to `0`, `1`, or `2`; all default to `0`.
 
 The launcher selects the KV page layout and displays it in `--print-config`.
 Existing `VLLM_KV_CACHE_LAYOUT` overrides still take precedence.

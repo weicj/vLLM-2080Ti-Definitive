@@ -2451,4 +2451,51 @@ ENV
   assert_eq qwen35 "$MODEL_FAMILY" "cross-family target family preserved"
 )
 
+(
+  unset VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_DFLASH_PREP_SEQ_LENS \
+    VLLM_TRITON_NONCAUSAL_SPLITK
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_FAMILY=muse_glimmer
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x256K-text-image.env"
+  assert_eq 1 "$VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE" "fastdecode merge gate profile key"
+  assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "fastdecode DFlash prefetch profile key"
+  assert_eq 1 "$VLLM_TRITON_NONCAUSAL_SPLITK" "fastdecode split-K profile key"
+  validate_dflash_prep_seq_lens
+  validate_fastdecode_env_switches
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+  assert_eq "" "${VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE:-}" "regular Muse profile clears merge gate"
+  assert_eq "" "${VLLM_DFLASH_PREP_SEQ_LENS:-}" "regular Muse profile clears DFlash prefetch"
+  assert_eq "" "${VLLM_TRITON_NONCAUSAL_SPLITK:-}" "regular Muse profile clears split-K"
+  assert_eq 400000 "$MAX_MODEL_LEN" "regular Muse profile keeps 400K context"
+  for key in VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_TRITON_NONCAUSAL_SPLITK; do
+    export "$key=2"
+    if validate_fastdecode_env_switches >/dev/null 2>&1; then
+      echo "invalid $key=2 unexpectedly accepted" >&2
+      exit 1
+    fi
+    unset "$key"
+  done
+  export VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1 VLLM_TRITON_NONCAUSAL_SPLITK=1 \
+    VLLM_DFLASH_PREP_SEQ_LENS=1
+  model_dir=$(mktemp -d)
+  trap 'rm -rf "$model_dir"' EXIT
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  MODEL_DIR=$model_dir
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  nvidia-smi() { printf 'GPU-test\n'; }
+  docker_runtime_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE' <<<"$opts" || {
+    echo "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE was not forwarded to docker" >&2
+    exit 1
+  }
+  grep -Fxq 'VLLM_TRITON_NONCAUSAL_SPLITK' <<<"$opts" || {
+    echo "VLLM_TRITON_NONCAUSAL_SPLITK was not forwarded to docker" >&2
+    exit 1
+  }
+)
+
 echo "launcher_profile_schema_ok"

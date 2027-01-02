@@ -6,7 +6,7 @@ Language: English | [简体中文](README.zh-CN.md)
 
 ## Layout
 
-The leaf directories in this tree hold the route `.env` files linked in the sections below. Formal routes and `experimental/` routes share the same model tree.
+The leaf directories in this tree hold the route `.env` files linked in the sections below. Formal routes, `fastdecode/` routes, and `experimental/` routes share the same model tree.
 
 ```text
 profiles/muse15-30b/
@@ -29,6 +29,10 @@ profiles/muse15-30b/
 │   └── 4x16G/
 │       ├── tp2pp2/
 │       └── tp4/
+├── fastdecode/
+│   └── int4_w4a8/
+│       └── 2x16G/
+│           └── tp2/
 └── quality/
     └── int4_w4a8/
         └── 2x16G/
@@ -129,12 +133,22 @@ tested on 4xT10.
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 | 877,872 | 2,579.40 / 200.68 | 2,291.98 / 206.43 | 381.27 |
 
+## fastdecode
+
+### 2x16G
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x256K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x256K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 256,000 | 701,111 | 2,244.77 / 254.77 | 2,287.34 / 257.55 | 442.36 |
+| [dflash2-fp8kv-4x128K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-4x128K-text-image.env) | FP8 | DFlash2/7 | text+image | 4 × 128,000 | 625,168 | 2,372.77 / 256.44 | 2,314.37 / 257.73 | 475.76 |
+
 ## Notes
 
 - T10 16G profiles were tested on 2026-12-31 with `vllm-2080ti:0.3.9-vllm0.34.0`, Launcher fast mode, Prefix Cache disabled and `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. Each helper invocation follows an untimed 4K/16 `--pre-warmup` request; 4K/128 is a three-run median, 32K/512 is one run, and the last column is N-way 128/8096 aggregate decode. Startup KV tokens are engine allocations. The INT8 Humming and `-wint8` rows were measured together on the same GPU groups.
+- The `fastdecode/` rows were tested on 2027-01-02 with `vllm-2080ti:pr416-test`, the same Launcher fast mode and flags, and the three opt-in switches enabled. 4K/128 is the median of three runs, 32K/512 is the mean of two runs, and the last column is the median of three N-way 4K/128 runs (2-way for 2 × 256K, 4-way for 4 × 128K). These profiles require the runtime patches behind #425/#426/#427; on an image without them the switches are ignored and the original path runs. They trade context budget for about 25% higher decode throughput; regular and `quality/` routes keep the switches off and preserve their original context budgets.
 - The FP8 TP2 × PP2 2 × 560K route uses `GPU_UTIL=0.91`; the INT4 4 × 220K route uses `GPU_UTIL=0.875` and `MAX_BATCHED_TOKENS=1024`.
 - The 2 × 2080Ti 22G 3 × 1M profile uses `GPU_UTIL=0.88`; benchmark results for this profile are not shown yet.
-- All profiles accept text+image and use automatic KV sizing. Default INT8 profiles use Humming, while the `-wint8` variants select the self-developed SM75 W8A8 per-warp kernel; INT4 uses Humming W4A8 with staged FlashInfer FA2 prefill. The `quality/` route is fidelity-first; regular routes remain the maximum-context/throughput choices.
+- All profiles accept text+image and use automatic KV sizing. Default INT8 profiles use Humming, while the `-wint8` variants select the self-developed SM75 W8A8 per-warp kernel; INT4 uses Humming W4A8 with staged FlashInfer FA2 prefill. The `quality/` route is fidelity-first, regular routes remain the maximum-context choices, and `fastdecode/` routes trade context for lower decode latency.
 
 ## Launch
 

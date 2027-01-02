@@ -199,6 +199,29 @@ Enable it with `--vllm-dflash-prep-seq-lens 1` (or
 values other than `0`, `1`, or `2` and passes the exported variable to the
 container. `--print-config` reports it under `FlashInfer spec prefetch`.
 
+## Muse fast-decode routes
+
+Default Muse routes keep the original decode path and context budgets. The
+profiles under `profiles/muse15-30b/fastdecode/` opt into the speed-oriented
+runtime switches and use smaller contexts so the KV cache still fits:
+
+- `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` merges the W4A8 output gate into q/k/v;
+  this costs about 0.50 GiB/GPU, so it is off by default and is paired with
+  smaller fast-decode context budgets.
+- `VLLM_TRITON_NONCAUSAL_SPLITK=1` enables the Triton split-K path for uniformly
+  non-causal multi-token queries such as DFlash verification. Split-K merging
+  can change low-order FP16 rounding and draft outputs.
+- `VLLM_DFLASH_PREP_SEQ_LENS=1` enables the FlashInfer seq_lens prefetch and the
+  single-request DFlash plan-ahead path.
+
+The launcher accepts these as route-profile keys, or through `--set KEY=VALUE`
+or the environment, validates `0`/`1` (and `0`/`1`/`2` for
+`VLLM_DFLASH_PREP_SEQ_LENS`), and forwards them to the container.
+`--print-config` reports the merge gate and split-K values. They default to
+`0`, so existing profiles keep their original behavior and context capacity.
+The first two switches require the SM75 runtime image patches; without them
+the variables are ignored.
+
 ## SWA next-turn prefix retention
 
 Prefix caching normally reuses only the full-attention KV blocks of a completed

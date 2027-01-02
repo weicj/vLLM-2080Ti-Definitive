@@ -223,4 +223,21 @@ SPECULATIVE_TOKENS=0
 ENV
 expect_valid "$case_dir"
 
+case_dir="$TEST_ROOT/fastdecode-profile-ok"
+mkdir -p "$case_dir/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x256K-text-image.env" \
+  "$case_dir/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/"
+expect_valid "$case_dir"
+sed -i 's/^VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=.*/VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=2/' \
+  "$case_dir/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x256K-text-image.env"
+expect_invalid "$case_dir" 'VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE must be 0 or 1 when present'
+
+case_dir="$TEST_ROOT/fastdecode-bad-dflash-prefetch"
+mkdir -p "$case_dir/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2"
+cp "$ROOT/profiles/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-4x128K-text-image.env" \
+  "$case_dir/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/"
+sed -i 's/^VLLM_DFLASH_PREP_SEQ_LENS=.*/VLLM_DFLASH_PREP_SEQ_LENS=3/' \
+  "$case_dir/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-4x128K-text-image.env"
+expect_invalid "$case_dir" 'VLLM_DFLASH_PREP_SEQ_LENS must be 0, 1, or 2 when present'
+
 echo "profile_validator_ok"

@@ -56,7 +56,7 @@ path_variant_hint() {
   local path_rel=$1 parts quant_dir
   IFS='/' read -r -a parts <<< "$path_rel"
   quant_dir=${parts[1]:-}
-  [[ "${parts[1]:-}" != experimental && "${parts[1]:-}" != quality ]] || quant_dir=${parts[2]:-}
+  [[ "${parts[1]:-}" != experimental && "${parts[1]:-}" != quality && "${parts[1]:-}" != fastdecode ]] || quant_dir=${parts[2]:-}
   case "${parts[0]}:${quant_dir}" in
     qwen4-35b-a3b:fp8_w8a16) echo fp8 ;;
     qwen4-35b-a3b:nvfp4_w4a16) echo nvfp4 ;;
@@ -101,7 +101,7 @@ allowed_key() {
     MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|MAX_MODEL_LEN|GPU_UTIL|\
 NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|VLLM_SM75_WINT8_LINEAR|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|QWEN4_SM75_TUNING|QWEN4_QSA_PREFILL|QWEN4_QSA_INDEXER_DECODE_WMMA|QWEN4_HC_SP)
+MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|QWEN4_SM75_TUNING|QWEN4_QSA_PREFILL|QWEN4_QSA_INDEXER_DECODE_WMMA|QWEN4_HC_SP|VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE|VLLM_DFLASH_PREP_SEQ_LENS|VLLM_TRITON_NONCAUSAL_SPLITK)
       return 0
       ;;
     *)
@@ -140,6 +140,8 @@ expected_profiles=(
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-1x1048K-text-image.env
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-2x500K-text-image.env
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-4x250K-text-image.env
+  muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x256K-text-image.env
+  muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-4x128K-text-image.env
   muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
   muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
   muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env
@@ -259,7 +261,7 @@ while IFS= read -r -d '' file; do
     profile_error "$rel" "fast/normal must be selected by the launcher, not profile directories"
   fi
 
-  # Official profiles follow [<model>/(experimental|quality)/]<quantization>/... layout.
+  # Official profiles follow [<model>/(experimental|quality|fastdecode)/]<quantization>/... layout.
   # Local and Console-saved user profiles are exempt from the official matrix.
   rel_experimental=0
   rel_quality=0
@@ -267,20 +269,20 @@ while IFS= read -r -d '' file; do
   if [[ "$rel" != local/* && "/$rel/" != */user/* ]]; then
     IFS='/' read -r -a rel_parts <<< "$rel"
     layout_ok=0
-    if (( ${#rel_parts[@]} == 6 )) && [[ "${rel_parts[1]}" == experimental || "${rel_parts[1]}" == quality ]]; then
+    if (( ${#rel_parts[@]} == 6 )) && [[ "${rel_parts[1]}" == experimental || "${rel_parts[1]}" == quality || "${rel_parts[1]}" == fastdecode ]]; then
       if [[ "${rel_parts[1]}" == experimental ]]; then
         rel_experimental=1
-      else
+      elif [[ "${rel_parts[1]}" == quality ]]; then
         rel_quality=1
       fi
       rel_parts=("${rel_parts[0]}" "${rel_parts[2]}" "${rel_parts[3]}" "${rel_parts[4]}" "${rel_parts[5]}")
       path_rel="${rel_parts[0]}/${rel_parts[1]}/${rel_parts[2]}/${rel_parts[3]}/${rel_parts[4]}"
       layout_ok=1
-    elif (( ${#rel_parts[@]} == 5 )) && [[ "${rel_parts[1]}" != experimental ]]; then
+    elif (( ${#rel_parts[@]} == 5 )) && [[ "${rel_parts[1]}" != experimental && "${rel_parts[1]}" != quality && "${rel_parts[1]}" != fastdecode ]]; then
       path_rel=$rel
       layout_ok=1
     else
-      profile_error "$rel" "profiles must use <model>/<quantization>/<hardware>/<topology>/<route>.env, <model>/experimental/<quantization>/<hardware>/<topology>/<route>.env, or <model>/quality/<quantization>/<hardware>/<topology>/<route>.env"
+      profile_error "$rel" "profiles must use <model>/<quantization>/<hardware>/<topology>/<route>.env, <model>/<experimental|quality|fastdecode>/<quantization>/<hardware>/<topology>/<route>.env"
     fi
     if (( layout_ok )); then
       rel_model=${rel_parts[0]}
@@ -585,6 +587,19 @@ while IFS= read -r -d '' file; do
   case "$wint8_linear" in
     ""|auto|force|off) ;;
     *) profile_error "$rel" "unsupported VLLM_SM75_WINT8_LINEAR=$wint8_linear" ;;
+  esac
+
+  for key in VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_TRITON_NONCAUSAL_SPLITK; do
+    value=$(read_profile_value "$file" "$key")
+    case "$value" in
+      ""|0|1) ;;
+      *) profile_error "$rel" "$key must be 0 or 1 when present" ;;
+    esac
+  done
+  dflash_prep=$(read_profile_value "$file" VLLM_DFLASH_PREP_SEQ_LENS)
+  case "$dflash_prep" in
+    ""|0|1|2) ;;
+    *) profile_error "$rel" "VLLM_DFLASH_PREP_SEQ_LENS must be 0, 1, or 2 when present" ;;
   esac
 
   gpu_util=$(read_profile_value "$file" GPU_UTIL)

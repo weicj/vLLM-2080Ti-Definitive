@@ -2,7 +2,7 @@
 
 语言：[English](README.md) | 简体中文
 
-Profile 文件按模型、量化、硬件容量和拓扑组织；实验性路线在各自模型目录下增加 `experimental/` 层级，质量优先路线增加 `quality/` 层级：
+Profile 文件按模型、量化、硬件容量和拓扑组织；实验性路线在各自模型目录下增加 `experimental/` 层级，质量优先路线增加 `quality/` 层级，快速解码路线增加 `fastdecode/` 层级：
 
 ```text
 profiles/
@@ -66,6 +66,10 @@ profiles/
 │       └── 4x16G/
 │           └── tp4/
 ├── muse15-30b/
+│   ├── fastdecode/
+│   │   └── int4_w4a8/
+│   │       └── 2x16G/
+│   │           └── tp2/
 │   ├── int4_w4a8/
 │   │   └── 2x16G/
 │   │       └── tp2/
@@ -137,6 +141,12 @@ profiles/
 
 质量优先路由放在 `profiles/<模型>/quality/` 下。它们沿用相同 Profile 格式，但用更低的吞吐和上下文容量换取更小的数值漂移（例如 Qwen4 使用 FP16 主 KV，Muse 使用 FP8 主 KV 加 FP16 草稿 KV）。常规路由保留给最大上下文与吞吐场景并仍可选择；当 quality 路由匹配模型家族、量化和 GPU 数量时，Launcher Console 的自动匹配会优先选用它作为质量优先默认。校验脚本会检查每个 quality 子树允许的 KV 精度。
 
+快速解码路由放在 `profiles/<模型>/fastdecode/` 下。它们开启偏重解码速度的运行时开关，用一部分上下文容量换取更低的解码延迟；不会优先于常规路由自动选中。常规路由保持原有开关关闭，并保住既有上下文容量。Muse 的 fastdecode 档开启 W4A8 输出门控合并
+（`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`）、Triton 非因果 split-K
+（`VLLM_TRITON_NONCAUSAL_SPLITK=1`）和 DFlash 提前规划
+（`VLLM_DFLASH_PREP_SEQ_LENS=1`）。这些开关需要带对应补丁的 SM75 运行时镜像；
+合并门控约增加 0.50 GiB/GPU 常驻显存。
+
 Launcher 也会把旧版按硬件优先的路径和历史 Profile 文件名（保存在状态文件或脚本中）解析到新目录结构（含各模型下的 `experimental/` 目录）。新脚本和状态应使用新路径。
 
 通过 `./launcher.sh` 选择模型、GPU 拓扑、端口、聊天模板、思考设置和模式，默认模式为
@@ -167,6 +177,10 @@ Profile 是路线的上下文与显存预算参考，不是模型元数据的硬
 `SPECULATIVE_TOKENS`。旧式元数据字段 `MODEL_FAMILY`、`MODEL_VARIANT`、
 `QUANTIZATION` 仍作为本地 Profile 的可选字段保留。
 [Profile 示例](qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env)
+
+Muse fastdecode Profile 可设置 `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE` 和
+`VLLM_TRITON_NONCAUSAL_SPLITK` 为 `0` 或 `1`，以及
+`VLLM_DFLASH_PREP_SEQ_LENS` 为 `0`、`1` 或 `2`；默认均为 `0`。
 
 Launcher 自动选择 KV 页布局，可用 `--print-config` 查看。已有的
 `VLLM_KV_CACHE_LAYOUT` 显式设置依然优先。双 RTX 2080 Ti 的 Inkling DSpark 档显式指定 `LBNHC`。

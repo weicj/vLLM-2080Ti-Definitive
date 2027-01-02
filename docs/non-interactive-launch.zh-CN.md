@@ -149,6 +149,24 @@ SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
 启用逐次校验）。launcher 会拒绝 `0`/`1`/`2` 以外的值，并把导出的变量传入容器。
 `--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。
 
+## Muse 快速解码路线
+
+默认 Muse 路线保持原有解码路径和上下文预算。`profiles/muse15-30b/fastdecode/`
+下的 Profile 开启偏重解码速度的运行时开关，并使用更小的上下文以容纳 KV cache：
+
+- `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` 把 W4A8 输出门控合并进 q/k/v；约增加
+  0.50 GiB/GPU，因此默认关闭，并在 fastdecode 档中配合更小的上下文预算。
+- `VLLM_TRITON_NONCAUSAL_SPLITK=1` 为 DFlash 验证等统一非因果多 token 查询开启
+  Triton split-K；split-K 合并可能改变低位 FP16 舍入和草稿输出。
+- `VLLM_DFLASH_PREP_SEQ_LENS=1` 开启 FlashInfer seq_lens 预取和单请求 DFlash
+  提前规划路径。
+
+Launcher 允许在 route Profile 中直接设置这些字段，也可通过 `--set KEY=VALUE` 或
+环境变量设置；会校验 `0`/`1`（`VLLM_DFLASH_PREP_SEQ_LENS` 校验 `0`/`1`/`2`）并
+转发到容器。`--print-config` 会显示合并门控和 split-K 当前值。它们默认均为
+`0`，因此现有 Profile 保持原有行为和上下文容量。前两个开关需要带对应补丁的
+SM75 运行时镜像；未包含补丁时这些变量会被忽略。
+
 ## SWA 下一轮前缀保留
 
 前缀缓存通常只复用已完成请求的全注意力 KV 块；滑动窗口 KV 块在请求结束时释放，

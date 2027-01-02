@@ -520,7 +520,7 @@ def profile_path_metadata_hints(relative: str) -> dict[str, str]:
     model = parts[0]
     family = _PROFILE_FAMILIES.get(model, "")
     quant_dir = ""
-    if len(parts) >= 3 and parts[1] in {"experimental", "quality"}:
+    if len(parts) >= 3 and parts[1] in {"experimental", "quality", "fastdecode"}:
         quant_dir = parts[2]
     elif len(parts) >= 2:
         quant_dir = parts[1]
