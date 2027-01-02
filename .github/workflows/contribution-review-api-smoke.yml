@@ -1,4 +1,4 @@
-name: AI review API smoke test
+name: Contribution format review API smoke test
 
 on:
   pull_request_target:
@@ -18,7 +18,7 @@ jobs:
     # code from the pull request head.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.label.name == 'ai-api-smoke-test'
+      github.event.label.name == 'contribution-review-api-smoke'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -28,7 +28,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
 
-      - name: Call configured AMD-compatible API
+      - name: Call configured configured chat-completions API
         env:
           AI_REVIEW_API_BASE: ${{ vars.AI_REVIEW_API_BASE }}
           AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
