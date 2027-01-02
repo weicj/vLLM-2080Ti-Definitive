@@ -5131,6 +5131,14 @@ class ConsoleApp(RenderMixin):
         slot.reset_stats()
         self.chat_buffers[index].clear()
 
+    def clear_all_chat(self) -> None:
+        self.ensure_chat_slots()
+        if any(slot.streaming for slot in self.chat_slots):
+            self.toast(self.tr("chat_stop_generating"), "warn")
+            return
+        for index in range(len(self.chat_slots)):
+            self.clear_chat(index)
+
     def toggle_chat_block(self, index: int, key: str) -> None:
         self.ensure_chat_slots()
         if 0 <= index < len(self.chat_slots):
@@ -7961,6 +7969,9 @@ class ConsoleApp(RenderMixin):
         if name == "chat_clear":
             if arguments:
                 self.clear_chat(int(arguments[0]))
+            return
+        if name == "chat_clear_all":
+            self.clear_all_chat()
             return
         if name == "chat_toggle":
             if len(arguments) >= 2:

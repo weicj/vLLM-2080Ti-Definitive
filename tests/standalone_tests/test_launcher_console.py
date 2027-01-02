@@ -6111,13 +6111,19 @@ class ConsoleAppTests(unittest.TestCase):
             slot.status = "done"
             slot.render_cache.clear()
             cv = app.build_canvas(118, 34)
+            top_clear_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_clear_all",)
+            )
             clear_hits = [
                 hit
                 for hit in cv.hits
                 if isinstance(hit.action, tuple)
                 and hit.action == ("chat_clear", 0)
             ]
-            self.assertGreaterEqual(len(clear_hits), 2)
+            self.assertEqual(len(clear_hits), 1)
             pane_clear = max(clear_hits, key=lambda hit: hit.y)
             send_hit = next(
                 hit
@@ -6125,6 +6131,7 @@ class ConsoleAppTests(unittest.TestCase):
                 if isinstance(hit.action, tuple)
                 and hit.action == ("chat_send", 0)
             )
+            self.assertLess(top_clear_hit.y, pane_clear.y)
             self.assertLess(pane_clear.y, send_hit.y)
             self.assertGreater(send_hit.x, pane_clear.x)
             slot.streaming = True
@@ -6174,6 +6181,55 @@ class ConsoleAppTests(unittest.TestCase):
                 and hit.action[0] == "chat_send"
             ]
             self.assertEqual(len(sends), 8)
+            app.close()
+
+    def test_chat_top_clear_all_clears_every_window(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="chat", lang="en")
+            app.config.values["MAX_NUM_SEQS"] = "3"
+            app.ensure_chat_slots()
+            for index, slot in enumerate(app.chat_slots[:3]):
+                slot.messages.append(
+                    data.ChatMessage(
+                        role="user", text=f"hello {index}", created_at=time.time()
+                    )
+                )
+                slot.messages.append(
+                    data.ChatMessage(
+                        role="assistant",
+                        text=f"world {index}",
+                        created_at=time.time(),
+                        finish_reason="stop",
+                    )
+                )
+                slot.status = "done"
+                app.chat_buffers[index].set_text(f"draft {index}")
+            cv = app.build_canvas(118, 34)
+            top_clear_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_clear_all",)
+            )
+            app.handle_mouse(
+                ui.MouseEvent("press", top_clear_hit.x + 1, top_clear_hit.y, 0)
+            )
+            for index, slot in enumerate(app.chat_slots[:3]):
+                self.assertEqual(slot.messages, [])
+                self.assertEqual(slot.status, "idle")
+                self.assertEqual(app.chat_buffers[index].text, "")
+            # An active stream blocks Clear all, so nothing is wiped mid-flight.
+            app.chat_slots[0].messages.append(
+                data.ChatMessage(role="user", text="keep", created_at=time.time())
+            )
+            app.chat_slots[1].streaming = True
+            app.chat_slots[1].messages.append(
+                data.ChatMessage(role="user", text="busy", created_at=time.time())
+            )
+            app.handle_action(("chat_clear_all",))
+            self.assertEqual(len(app.chat_slots[0].messages), 1)
+            self.assertEqual(len(app.chat_slots[1].messages), 1)
+            self.assertEqual(app.toasts[-1]["text"], "Stop generating")
             app.close()
 
     def test_chat_prompt_library_uses_html_benchmarks(self) -> None:

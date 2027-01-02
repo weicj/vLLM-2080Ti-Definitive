@@ -4300,11 +4300,11 @@ class RenderMixin:
                 bx -= 1
                 buttons_w += bw + 1
             if slots and iw >= 52:
-                clear_label = t("chat_clear")
+                clear_label = t("chat_clear_all")
                 bw = ui.display_width(f"[ {clear_label} ]")
                 if bx - bw >= ix + 12:
                     bx -= bw
-                    self._button(cv, bx, row_y, clear_label, ("chat_clear", self.chat_focus), bg_override=theme.panel, max_width=bw)
+                    self._button(cv, bx, row_y, clear_label, ("chat_clear_all",), bg_override=theme.panel, max_width=bw)
                     bx -= 1
                     buttons_w += bw + 1
             if self.ui_state.live_metrics:

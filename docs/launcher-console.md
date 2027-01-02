@@ -677,8 +677,9 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
 - **Each pane** shows its own phase (`Connecting`/`Prefilling`/`Streaming`/
   `Done`/`Cancelled`/`Error`), current decode tok/s, estimated prefill tok/s,
   TTFT, token count and a `Send`/`Stop` button at the right of the input row
-  (`Clear` sits at the pane's top-right; the top strip also has `Clear`,
-  `Expand all`, `Collapse all`).
+  (`Clear` sits at the pane's top-right; the top strip also has `Clear all`,
+  `Expand all`, `Collapse all`; `Clear all` clears every window and asks you
+  to stop active streams first).
 - **Empty windows** show up to 3 clickable short labels from 24 built-in
   frontend benchmark prompts (711 rainy-night store, sakura station, voxel
   pagoda, pelican on a bike, bottle sea, fishing harbour and more); each time
