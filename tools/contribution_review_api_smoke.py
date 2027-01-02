@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal smoke test for the external runtime-review API.
+"""Minimal smoke test for the external contribution-review API.
 
 The script sends no repository content. It only verifies that the configured
 OpenAI-compatible endpoint accepts the configured model and credentials.
@@ -66,7 +66,7 @@ def main() -> int:
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": "Reply with exactly OK and no reasoning."}],
-        "max_tokens": 8,
+        "max_tokens": 32,
         "temperature": 0,
     }
     request = urllib.request.Request(
@@ -86,35 +86,41 @@ def main() -> int:
             body = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
-        print(f"AI review API returned HTTP {exc.code}: {redact(body, token)}", file=sys.stderr)
+        print(f"contribution review API returned HTTP {exc.code}: {redact(body, token)}", file=sys.stderr)
         return 1
     except urllib.error.URLError as exc:
-        print(f"AI review API connection failed: {exc.reason}", file=sys.stderr)
+        print(f"contribution review API connection failed: {exc.reason}", file=sys.stderr)
         return 1
 
     try:
         result = json.loads(body)
     except json.JSONDecodeError:
-        print("AI review API returned a non-JSON response.", file=sys.stderr)
+        print("contribution review API returned a non-JSON response.", file=sys.stderr)
         return 1
     if not isinstance(result, dict):
-        print("AI review API returned a non-object JSON response.", file=sys.stderr)
+        print("contribution review API returned a non-object JSON response.", file=sys.stderr)
         return 1
 
     choices = result.get("choices")
     first_choice = choices[0] if isinstance(choices, list) and choices else None
     message = first_choice.get("message") if isinstance(first_choice, dict) else None
     content = message.get("content") if isinstance(message, dict) else None
+    reasoning_content = (
+        message.get("reasoning_content") if isinstance(message, dict) else None
+    )
+    generated_text = any(
+        isinstance(value, str) and value.strip()
+        for value in (content, reasoning_content)
+    )
     if (
         status < 200
         or status >= 300
         or not isinstance(choices, list)
         or not choices
         or not isinstance(message, dict)
-        or not isinstance(content, str)
-        or not content.strip()
+        or not generated_text
     ):
-        print("AI review API response did not contain generated message content.", file=sys.stderr)
+        print("contribution review API response did not contain generated message content.", file=sys.stderr)
         return 1
 
     print(json.dumps({
