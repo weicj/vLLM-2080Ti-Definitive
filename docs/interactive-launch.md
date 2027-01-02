@@ -30,6 +30,9 @@ Open **Reasoning defaults → Thinking history** to choose
 [which prior thoughts to keep](non-interactive-launch.md#thinking-history).
 Qwen4 MoE and Muse-Glimmer default to Disabled. Other standard-image routes
 default to Native.
+Disabled (`off`) filters prior reasoning fields while preserving tool records.
+Current-turn reasoning and prefix caching remain available. See the
+[continuous tool-call measurements](thinking-history-prefix-cache.md).
 
 NemoChonk uses the nightly image selected by `./build.sh --with-nemochonk`. The default image remains selected for other model families. Set `VLLM_NEMO_DOCKER_IMAGE` when testing a custom NemoChonk image.
 

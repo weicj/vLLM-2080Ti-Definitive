@@ -362,6 +362,10 @@ GPU/布局选择、实时监控、多并发对话、性能测试、更新/JIT �
 主题和内置帮助。数字经典菜单用 `./launcher.sh --classic`，脚本中强制控制台用
 `./launcher.sh --console`。详见 [Launcher 控制台指南](docs/launcher-console.zh-CN.md) · [经典交互说明](docs/interactive-launch.zh-CN.md) · [非交互启动说明](docs/non-interactive-launch.zh-CN.md)。
 
+在 **设置 → 对话 → 历史思考** 中选择模型能看到哪些历史思考。Qwen4 MoE 和 Muse-Glimmer
+默认使用 `off`，保留工具调用和结果，当前轮仍可思考，前缀缓存仍可复用。
+参见[启动参数](docs/non-interactive-launch.zh-CN.md#历史思考)和[连续 12 次工具调用的缓存实测](docs/thinking-history-prefix-cache.zh-CN.md)。
+
 ![Launcher 控制台首页工作区](docs/assets/launcher-console-home.zh-CN.png)
 
 **监控**工作区预览：4 路并发 Muse NVFP4 流：

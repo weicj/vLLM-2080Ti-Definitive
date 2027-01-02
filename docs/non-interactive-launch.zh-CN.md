@@ -242,6 +242,10 @@ decode 输出逐 token 一致；多轮贪心输出在第 2 轮共享前 24–26 
 启动器对 **Qwen4 MoE 和 Muse-Glimmer 默认使用 `off`**。这会移除历史助手消息的显式思考字段，
 包括同一轮用户请求中之前各次工具调用的思考。当前轮仍可正常思考。
 
+`off` 不改变前缀缓存开关。已开启缓存时，匹配的工具调用和结果仍可复用。
+使用 `last` 时，替换上一次保留的思考可能缩短可复用前缀。
+参见 [Qwen4 和 Muse 四种策略的 12 轮缓存与延迟实测](thinking-history-prefix-cache.zh-CN.md)。
+
 | 启动路线 | 默认值 | 其他可选项 |
 | --- | --- | --- |
 | Qwen4-35B-A3B、Muse-Glimmer | `off` | `native`、`last`、`adaptive` |

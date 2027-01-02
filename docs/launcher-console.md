@@ -335,6 +335,9 @@ right pane already names the selected model family):
 Open **Settings → Chat** and choose [Thinking history](non-interactive-launch.md#thinking-history)
 to control which previous assistant thoughts reach the encoder. Qwen4 MoE and
 Muse-Glimmer default to `off`. Other standard-image routes default to `native`.
+With `off`, tool records remain available, the current response can still use
+reasoning and matching prefixes can still be cached. See the
+[continuous tool-call measurements](thinking-history-prefix-cache.md).
 
 Model-only settings that belong to a functional group (for example
 `NEMO_KV_GPU_MIB` in **KV**, or `QWEN4_PARALLEL` / `MUSE_PARALLEL` in

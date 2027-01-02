@@ -367,6 +367,12 @@ workspace, update/JIT cache tools, settings, eleven themes and built-in help.
 Use `./launcher.sh --classic` for the numbered menu or `./launcher.sh --console`
 to force the console from scripts. See the [Launcher console guide](docs/launcher-console.md) · [classic guide](docs/interactive-launch.md) · [non-interactive launch](docs/non-interactive-launch.md).
 
+**Thinking history** in **Settings → Chat** controls which earlier assistant
+thoughts the model sees. Qwen4 MoE and Muse-Glimmer default to `off`, which
+keeps tool calls and results, current-turn reasoning and prefix caching.
+See [launcher options](docs/non-interactive-launch.md#thinking-history) and
+[cache reuse across 12 tool calls](docs/thinking-history-prefix-cache.md).
+
 ![Launcher Console home workspace](docs/assets/launcher-console-home.png)
 
 **Monitor** workspace preview: four concurrent Muse NVFP4 streams:

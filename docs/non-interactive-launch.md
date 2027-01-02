@@ -311,6 +311,11 @@ The launcher defaults to **`off` for Qwen4 MoE and Muse-Glimmer**. This
 removes explicit reasoning from previous assistant messages, including earlier
 tool steps in the same user turn. The current response can still use reasoning.
 
+`off` leaves prefix caching enabled if it was already on. Matching tool calls
+and results can still be reused. With `last`, replacing a previous thought
+can shorten the matching prefix. See the [12-turn cache and latency comparison](thinking-history-prefix-cache.md)
+for all four policies on Qwen4 and Muse.
+
 | Launcher routes | Default | Other choices |
 | --- | --- | --- |
 | Qwen4-35B-A3B, Muse-Glimmer | `off` | `native`, `last`, `adaptive` |
