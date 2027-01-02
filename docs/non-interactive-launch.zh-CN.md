@@ -195,7 +195,8 @@ Launcher 全局设置，不是路线 Profile 字段，适用于所有模型家�
   默认值 `1.05`。
 - `--repetition-penalty 1.1`（或 `REPETITION_PENALTY=1.1`）可自定义数值；
   接受的有限数值范围为 `(1.0, 2.0]`。
-- `--no-repetition-penalty`、`--set REPETITION_PENALTY=0` 或空值会关闭该功能。
+- `--no-repetition-penalty`、`--set REPETITION_PENALTY=0`、`1.0` 或空值会关闭该功能。
+  注意 `1` 启用默认值 `1.05`，而 `1.0` 关闭该设置。
 
 启用时 Launcher 会传入
 `--override-generation-config '{"repetition_penalty": <value>}'`，作为请求未显式

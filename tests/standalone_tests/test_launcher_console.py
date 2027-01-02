@@ -1886,8 +1886,8 @@ class ConsoleDataTests(unittest.TestCase):
         )
         self.assertIn("VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE", data.BOOLEAN_KEYS)
         self.assertIn("VLLM_TRITON_NONCAUSAL_SPLITK", data.BOOLEAN_KEYS)
-        self.assertIn("REPETITION_PENALTY", data.BOOLEAN_KEYS)
-        self.assertEqual(data.FIELD_BY_KEY["REPETITION_PENALTY"].kind, "toggle")
+        self.assertNotIn("REPETITION_PENALTY", data.BOOLEAN_KEYS)
+        self.assertEqual(data.FIELD_BY_KEY["REPETITION_PENALTY"].kind, "text")
         self.assertEqual(data.FIELD_BY_KEY["REPETITION_PENALTY"].category, "chat")
         self.assertEqual(data.FIELD_BY_KEY["OPTIMIZATION_LEVEL"].options, ("", "0", "1", "2", "3"))
         self.assertEqual(
@@ -5196,16 +5196,21 @@ class ConsoleAppTests(unittest.TestCase):
                 app.field_display_value(repetition_spec)[0],
                 app.tr("field_off"),
             )
-            app.toggle_setting(repetition_spec)
-            self.assertEqual(app.config.get("REPETITION_PENALTY"), "1")
-            self.assertEqual(
-                app.field_display_value(repetition_spec)[0],
-                app.tr("field_on"),
-            )
+            app.open_input_for_spec(repetition_spec)
+            validate = app.modal["validator"]
+            for token in ("", "off", "0", "1.0"):
+                self.assertEqual(validate(token), (True, "0"))
+            for token in ("nan", "inf", "0.5", "2.1", "invalid"):
+                self.assertFalse(validate(token)[0])
+            self.assertEqual(validate("1"), (True, "1"))
+            self.assertEqual(validate("1.0000000001"), (True, "1.0000000001"))
+            app.handle_text("1.1")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.field_display_value(repetition_spec)[0], "1.1")
             args, _env = app.config.build_launch_command()
-            self.assertIn("REPETITION_PENALTY=1", args)
-            app.toggle_setting(repetition_spec)
-            self.assertEqual(app.config.get("REPETITION_PENALTY"), "0")
+            self.assertIn("REPETITION_PENALTY=1.1", args)
+            app.config.set("REPETITION_PENALTY", "1")
+            self.assertEqual(app.field_display_value(repetition_spec)[0], "1.05")
             # Without a model, model-specific groups are filtered out and the
             # dedicated category explains how to unlock them.
             app.select_setting_category(categories.index("model"))

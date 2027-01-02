@@ -1738,6 +1738,12 @@ assert_eq summary "$PER_REQUEST_SPEC_DECODE_METRICS" "metrics override"
     exit 1
   }
 
+  REPETITION_PENALTY=1.0000000001
+  assert_eq "$REPETITION_PENALTY" "$(current_repetition_penalty_label)" "ignore stale resolved value"
+  validate_repetition_penalty
+  validate_repetition_penalty
+  assert_eq 1.0000000001 "$RESOLVED_REPETITION_PENALTY" "repeat validation keeps near-one value"
+
   for token in on true yes; do
     REPETITION_PENALTY=$token
     validate_repetition_penalty
@@ -1888,10 +1894,13 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   CONFIG_OVERRIDE_UNSET=()
   printf 'launcher_state_version=2\nLONG_PREFILL_TOKEN_THRESHOLD=512\nPREFILL_SCHEDULE_INTERVAL=4\n' > "$STATE_FILE"
 
+  printf 'REPETITION_PENALTY=0\n' >> "$STATE_FILE"
+  export REPETITION_PENALTY=1.1
   export PREFILL_SCHEDULE_INTERVAL=8
   parse_launcher_args --long-prefill-token-threshold 0
   register_env_config_overrides
   load_manager_state
+  assert_eq 1.1 "$(current_repetition_penalty_label)" "environment penalty survives saved state"
   assert_eq 0 "$LONG_PREFILL_TOKEN_THRESHOLD" "CLI prefill limit survives saved state"
   assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Environment prefill interval survives saved state"
   build_args 127.0.0.1
@@ -1906,6 +1915,7 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
   load_manager_state
+  assert_eq off "$(current_repetition_penalty_label)" "restored penalty without override"
   assert_eq 512 "$LONG_PREFILL_TOKEN_THRESHOLD" "Restored prefill limit without override"
   assert_eq 4 "$PREFILL_SCHEDULE_INTERVAL" "Restored prefill interval without override"
 )

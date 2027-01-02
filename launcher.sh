@@ -3038,7 +3038,7 @@ load_manager_state() {
   local -A prefill_overrides=()
   for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL \
     MUSE_INT4_FLASHINFER_STAGING_MIB NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS \
-    INKLING_PREFIX_TILE "${MODE_DERIVED_KEYS[@]}" \
+    INKLING_PREFIX_TILE REPETITION_PENALTY "${MODE_DERIVED_KEYS[@]}" \
     "${RUNTIME_POLICY_FIELDS[@]}" ALLOW_KV_OVERSUBSCRIPTION FORCE_SM75_FEATURES; do
     config_key_has_override "$key" || continue
     prefill_overrides["$key"]=${!key-}
@@ -3684,6 +3684,12 @@ current_prefix_cache_next_turn_label() {
 }
 
 current_repetition_penalty_label() {
+  # The classic menu renders before build_args, including after state restore.
+  local REPETITION_PENALTY=${REPETITION_PENALTY:-} RESOLVED_REPETITION_PENALTY
+  if ! validate_repetition_penalty 2>/dev/null; then
+    printf 'invalid\n'
+    return 0
+  fi
   if [[ -n "${RESOLVED_REPETITION_PENALTY:-}" ]]; then
     printf '%s\n' "$RESOLVED_REPETITION_PENALTY"
   else
@@ -5880,7 +5886,7 @@ Notes:
   - thinking_token_budget is a per-request chat parameter in this vLLM runtime.
   - Repetition penalty is off by default. Enable it with --repetition-penalty
     (default 1.05), --repetition-penalty 1.1 (any finite value in (1.0, 2.0]),
-    or REPETITION_PENALTY=1.1; --no-repetition-penalty disables it. It is
+    or REPETITION_PENALTY=1.1. Use --no-repetition-penalty or 1.0 to disable. It is
     forwarded as the server default via --override-generation-config, so a
     per-request repetition_penalty still wins.
   - text+image requires a checkpoint that actually supports vision inputs.
@@ -6540,7 +6546,7 @@ edit_reasoning_defaults_menu() {
 
 edit_repetition_penalty_menu() {
   local old=${REPETITION_PENALTY:-} value
-  echo "Use off/0 to disable, on/1 for the default ${DEFAULT_REPETITION_PENALTY}, or a number in (1.0, 2.0]."
+  echo "Use off/0/1.0 to disable, on/1 for the default ${DEFAULT_REPETITION_PENALTY}, or a number in (1.0, 2.0]."
   value=$(prompt_optional "Repetition penalty" "$old") || return 0
   REPETITION_PENALTY=$value
   if ! validate_repetition_penalty; then
@@ -9201,7 +9207,7 @@ if not math.isfinite(value):
 if value == 1.0:
     print("OFF")
 elif 1.0 < value <= 2.0:
-    print(format(value, ".10g"))
+    print(repr(value))
 else:
     raise SystemExit(1)
 PY

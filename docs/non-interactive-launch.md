@@ -255,8 +255,8 @@ setting, not a route-profile field, and works for all model families:
   default `1.05`.
 - `--repetition-penalty 1.1` (or `REPETITION_PENALTY=1.1`) sets a custom value;
   accepted finite values are in `(1.0, 2.0]`.
-- `--no-repetition-penalty`, `--set REPETITION_PENALTY=0`, or an empty value
-  disables it.
+- `--no-repetition-penalty`, `--set REPETITION_PENALTY=0`, `1.0`, or an empty
+  value disables it. The exact string `1` selects `1.05`, while `1.0` disables the override.
 
 When enabled, the launcher passes
 `--override-generation-config '{"repetition_penalty": <value>}'`, which acts as
