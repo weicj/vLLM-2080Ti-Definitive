@@ -1869,6 +1869,7 @@ class ConsoleDataTests(unittest.TestCase):
             "OPTIMIZATION_LEVEL",
             "PREFIX_CACHE_RETENTION_INTERVAL",
             "PREFIX_CACHE_NEXT_TURN_RETENTION",
+            "REPETITION_PENALTY",
             "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE",
             "VLLM_TRITON_NONCAUSAL_SPLITK",
         }
@@ -1885,6 +1886,9 @@ class ConsoleDataTests(unittest.TestCase):
         )
         self.assertIn("VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE", data.BOOLEAN_KEYS)
         self.assertIn("VLLM_TRITON_NONCAUSAL_SPLITK", data.BOOLEAN_KEYS)
+        self.assertNotIn("REPETITION_PENALTY", data.BOOLEAN_KEYS)
+        self.assertEqual(data.FIELD_BY_KEY["REPETITION_PENALTY"].kind, "text")
+        self.assertEqual(data.FIELD_BY_KEY["REPETITION_PENALTY"].category, "chat")
         self.assertEqual(data.FIELD_BY_KEY["OPTIMIZATION_LEVEL"].options, ("", "0", "1", "2", "3"))
         self.assertEqual(
             data.FIELD_BY_KEY["VLLM_DFLASH_PREP_SEQ_LENS"].options,
@@ -1916,6 +1920,7 @@ class ConsoleDataTests(unittest.TestCase):
                 "ACTIVATION_STEERING_CAPTURE=capture-1\nVLLM_KV_CACHE_LAYOUT=LBNHC\n"
                 "NCCL_P2P_LEVEL=SYS\nPREFIX_CACHE_RETENTION_INTERVAL=17920\n"
                 "PREFIX_CACHE_NEXT_TURN_RETENTION=1\n"
+                "REPETITION_PENALTY=1\n"
                 "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1\n"
                 "VLLM_DFLASH_PREP_SEQ_LENS=1\n"
                 "VLLM_TRITON_NONCAUSAL_SPLITK=1\n",
@@ -1945,6 +1950,7 @@ class ConsoleDataTests(unittest.TestCase):
                 "NCCL_P2P_LEVEL=SYS",
                 "PREFIX_CACHE_RETENTION_INTERVAL=17920",
                 "PREFIX_CACHE_NEXT_TURN_RETENTION=1",
+                "REPETITION_PENALTY=1",
                 "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1",
                 "VLLM_DFLASH_PREP_SEQ_LENS=1",
                 "VLLM_TRITON_NONCAUSAL_SPLITK=1",
@@ -5182,6 +5188,29 @@ class ConsoleAppTests(unittest.TestCase):
                 steering_keys,
                 {"ACTIVATION_STEERING", "ACTIVATION_STEERING_VECTORS", "ACTIVATION_STEERING_CAPTURE"},
             )
+            app.select_setting_category(categories.index("chat"))
+            chat_keys = {spec.key for spec in app.settings_fields()}
+            self.assertIn("REPETITION_PENALTY", chat_keys)
+            repetition_spec = data.FIELD_BY_KEY["REPETITION_PENALTY"]
+            self.assertEqual(
+                app.field_display_value(repetition_spec)[0],
+                app.tr("field_off"),
+            )
+            app.open_input_for_spec(repetition_spec)
+            validate = app.modal["validator"]
+            for token in ("", "off", "0", "1.0"):
+                self.assertEqual(validate(token), (True, "0"))
+            for token in ("nan", "inf", "0.5", "2.1", "invalid"):
+                self.assertFalse(validate(token)[0])
+            self.assertEqual(validate("1"), (True, "1"))
+            self.assertEqual(validate("1.0000000001"), (True, "1.0000000001"))
+            app.handle_text("1.1")
+            app.handle_key(ui.KeyEvent("enter"))
+            self.assertEqual(app.field_display_value(repetition_spec)[0], "1.1")
+            args, _env = app.config.build_launch_command()
+            self.assertIn("REPETITION_PENALTY=1.1", args)
+            app.config.set("REPETITION_PENALTY", "1")
+            self.assertEqual(app.field_display_value(repetition_spec)[0], "1.05")
             # Without a model, model-specific groups are filtered out and the
             # dedicated category explains how to unlock them.
             app.select_setting_category(categories.index("model"))

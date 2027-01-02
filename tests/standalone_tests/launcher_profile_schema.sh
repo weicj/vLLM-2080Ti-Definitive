@@ -1698,6 +1698,82 @@ apply_speculative_runtime_defaults
 validate_spec_decode_metrics
 assert_eq summary "$PER_REQUEST_SPEC_DECODE_METRICS" "metrics override"
 
+(
+  unset REPETITION_PENALTY RESOLVED_REPETITION_PENALTY
+  if profile_key_is_allowed REPETITION_PENALTY; then
+    echo "REPETITION_PENALTY must not be allowed in route profiles" >&2
+    exit 1
+  fi
+  VLLM_ARGS=()
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  assert_eq off "$(current_repetition_penalty_label)" "default repetition penalty label"
+  ! grep -Fxq -- '--override-generation-config' <<<"$args" || {
+    echo "default route must not set --override-generation-config" >&2
+    exit 1
+  }
+
+  REPETITION_PENALTY=1
+  VLLM_ARGS=()
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  assert_eq 1.05 "$RESOLVED_REPETITION_PENALTY" "bare repetition penalty resolves to default"
+  assert_eq 1 "$REPETITION_PENALTY" "bare repetition penalty canonical value"
+  assert_eq 1.05 "$(current_repetition_penalty_label)" "enabled repetition penalty label"
+  grep -A1 -Fx -- '--override-generation-config' <<<"$args" |
+    grep -Fxq '{"repetition_penalty":1.05}' || {
+    echo "bare repetition penalty was not forwarded correctly" >&2
+    exit 1
+  }
+
+  REPETITION_PENALTY=1.1
+  VLLM_ARGS=()
+  build_args 127.0.0.1
+  args=$(printf '%s\n' "${VLLM_ARGS[@]}")
+  assert_eq 1.1 "$RESOLVED_REPETITION_PENALTY" "custom repetition penalty value"
+  assert_eq 1.1 "$REPETITION_PENALTY" "custom repetition penalty canonical value"
+  grep -A1 -Fx -- '--override-generation-config' <<<"$args" |
+    grep -Fxq '{"repetition_penalty":1.1}' || {
+    echo "custom repetition penalty was not forwarded correctly" >&2
+    exit 1
+  }
+
+  REPETITION_PENALTY=1.0000000001
+  assert_eq "$REPETITION_PENALTY" "$(current_repetition_penalty_label)" "ignore stale resolved value"
+  validate_repetition_penalty
+  validate_repetition_penalty
+  assert_eq 1.0000000001 "$RESOLVED_REPETITION_PENALTY" "repeat validation keeps near-one value"
+
+  for token in on true yes; do
+    REPETITION_PENALTY=$token
+    validate_repetition_penalty
+    assert_eq 1.05 "$RESOLVED_REPETITION_PENALTY" "repetition penalty token $token"
+  done
+  for token in 0 off false no 1.0; do
+    REPETITION_PENALTY=$token
+    validate_repetition_penalty
+    assert_eq 0 "$REPETITION_PENALTY" "repetition penalty off token $token"
+    assert_eq "" "$RESOLVED_REPETITION_PENALTY" "repetition penalty off resolved $token"
+  done
+  for token in -1 0.5 2.1 nan inf not-a-number; do
+    REPETITION_PENALTY=$token
+    if validate_repetition_penalty >/dev/null 2>&1; then
+      echo "invalid REPETITION_PENALTY=$token unexpectedly accepted" >&2
+      exit 1
+    fi
+  done
+
+  unset REPETITION_PENALTY
+  parse_launcher_args --repetition-penalty
+  assert_eq 1 "$REPETITION_PENALTY" "--repetition-penalty bare flag"
+  parse_launcher_args --repetition-penalty 1.1
+  assert_eq 1.1 "$REPETITION_PENALTY" "--repetition-penalty custom value flag"
+  parse_launcher_args --no-repetition-penalty
+  assert_eq 0 "$REPETITION_PENALTY" "--no-repetition-penalty flag"
+  parse_launcher_args --set REPETITION_PENALTY=1.1
+  assert_eq 1.1 "$REPETITION_PENALTY" "--set REPETITION_PENALTY flag"
+)
+
 SPECULATIVE_METHOD=none
 SPECULATIVE_TOKENS=0
 MTP_K=0
@@ -1818,10 +1894,13 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   CONFIG_OVERRIDE_UNSET=()
   printf 'launcher_state_version=2\nLONG_PREFILL_TOKEN_THRESHOLD=512\nPREFILL_SCHEDULE_INTERVAL=4\n' > "$STATE_FILE"
 
+  printf 'REPETITION_PENALTY=0\n' >> "$STATE_FILE"
+  export REPETITION_PENALTY=1.1
   export PREFILL_SCHEDULE_INTERVAL=8
   parse_launcher_args --long-prefill-token-threshold 0
   register_env_config_overrides
   load_manager_state
+  assert_eq 1.1 "$(current_repetition_penalty_label)" "environment penalty survives saved state"
   assert_eq 0 "$LONG_PREFILL_TOKEN_THRESHOLD" "CLI prefill limit survives saved state"
   assert_eq 8 "$PREFILL_SCHEDULE_INTERVAL" "Environment prefill interval survives saved state"
   build_args 127.0.0.1
@@ -1836,6 +1915,7 @@ args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
   load_manager_state
+  assert_eq off "$(current_repetition_penalty_label)" "restored penalty without override"
   assert_eq 512 "$LONG_PREFILL_TOKEN_THRESHOLD" "Restored prefill limit without override"
   assert_eq 4 "$PREFILL_SCHEDULE_INTERVAL" "Restored prefill interval without override"
 )
@@ -2540,13 +2620,15 @@ ENV
   trap 'rm -rf "$model_dir" "$state_dir"' EXIT
   LOG_DIR=$state_dir
   STATE_FILE=$state_dir/start-manager.state
+  REPETITION_PENALTY=1.1
   save_manager_state
   unset VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_TRITON_NONCAUSAL_SPLITK \
-    VLLM_DFLASH_PREP_SEQ_LENS
+    VLLM_DFLASH_PREP_SEQ_LENS REPETITION_PENALTY
   load_manager_state
   assert_eq 1 "${VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE:-}" "fastdecode merge gate persisted"
   assert_eq 1 "${VLLM_TRITON_NONCAUSAL_SPLITK:-}" "fastdecode split-K persisted"
   assert_eq 1 "${VLLM_DFLASH_PREP_SEQ_LENS:-}" "DFlash prefetch persisted"
+  assert_eq 1.1 "${REPETITION_PENALTY:-}" "repetition penalty persisted"
   validate_fastdecode_env_switches
   validate_dflash_prep_seq_lens
   GPU_DEVICES=0,1

@@ -228,7 +228,8 @@ Profile、拓扑、运行参数）。
   `DISABLE_CUSTOM_ALL_REDUCE` 状态会自动迁移为 `CUSTOM_ALL_REDUCE_MODE=off`，
   不再显示冲突的第二个开关。
 - **对话**：chat template 预设/文件、默认模板参数、reasoning 模式/解析器、
-  自动工具选择、工具调用解析器/插件、严格工具调用、prompt token 明细。
+  重复惩罚（[`REPETITION_PENALTY`](non-interactive-launch.zh-CN.md#重复惩罚)，输入 `0` 关闭（默认）、`1` 启用 1.05，或自定义为 `1.1` 等）、自动工具选择、工具调用解析器/插件、
+  严格工具调用、prompt token 明细。
 - **多模态**：消息类型（`text-only`/`text+image`）、每条请求最多图片数
   （`MM_IMAGE_LIMIT`）、单图最大图像 token 数（即 `MM_PROCESSOR_KWARGS` 中的
   `images_kwargs.max_image_tokens`，Muse 系列显示）、多模态处理器参数 JSON 与

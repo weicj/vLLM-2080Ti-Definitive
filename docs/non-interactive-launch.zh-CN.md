@@ -186,6 +186,24 @@ Launcher 允许在 route Profile 中直接设置这些字段，也可通过 `--s
 `quality/` 则使用这些默认值。三个开关都需要带对应补丁的 SM75 运行时镜像；
 未包含补丁时这些变量会被忽略。
 
+## 重复惩罚
+
+Launcher 默认关闭重复惩罚，不设置时不改变模型自身的生成默认值。该选项是
+Launcher 全局设置，不是路线 Profile 字段，适用于所有模型家族：
+
+- `--repetition-penalty`（不带值）或 `REPETITION_PENALTY=1` 会启用 Launcher
+  默认值 `1.05`。
+- `--repetition-penalty 1.1`（或 `REPETITION_PENALTY=1.1`）可自定义数值；
+  接受的有限数值范围为 `(1.0, 2.0]`。
+- `--no-repetition-penalty`、`--set REPETITION_PENALTY=0`、`1.0` 或空值会关闭该功能。
+  注意 `1` 启用默认值 `1.05`，而 `1.0` 关闭该设置。
+
+启用时 Launcher 会传入
+`--override-generation-config '{"repetition_penalty": <value>}'`，作为请求未显式
+指定 `repetition_penalty` 时的服务端默认值；请求里显式设置的
+`repetition_penalty` 仍然优先。`--print-config` 会显示解析后的值（`off` 或具体
+数值）。
+
 ## SWA 下一轮前缀保留
 
 前缀缓存通常只复用已完成请求的全注意力 KV 块；滑动窗口 KV 块在请求结束时释放，

@@ -2823,6 +2823,7 @@ EXTRA_CONFIG_KEYS = (
     "DEFAULT_CHAT_TEMPLATE_KWARGS",
     "REASONING_MODE",
     "REASONING_BUDGET",
+    "REPETITION_PENALTY",
     "ENABLE_AUTO_TOOL_CHOICE",
     "TOOL_CALL_PARSER",
     "TOOL_PARSER_PLUGIN",
@@ -4291,6 +4292,19 @@ def recommend_topology(
 # ---------------------------------------------------------------------------
 
 
+def normalize_repetition_penalty(value: str) -> str:
+    """Keep the launcher's bare 1 shortcut distinct from numeric 1.0."""
+    text = value.strip().lower()
+    if text in {"", "0", "off", "false", "no"}:
+        return "0"
+    if text in {"1", "on", "true", "yes"}:
+        return "1"
+    number = float(text)
+    if not 1.0 <= number <= 2.0:
+        raise ValueError(value)
+    return "0" if number == 1.0 else repr(number)
+
+
 @dataclass(frozen=True)
 class FieldSpec:
     key: str
@@ -4377,6 +4391,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "file"),
     FieldSpec("DEFAULT_CHAT_TEMPLATE_KWARGS", "field_default_template_kwargs", "chat", "text"),
     FieldSpec("REASONING_MODE", "field_reasoning_mode", "chat", "choice", ("template default", "on", "off", "custom")),
+    FieldSpec("REPETITION_PENALTY", "field_repetition_penalty", "chat", "text"),
     FieldSpec("REASONING_PARSER", "field_reasoning_parser", "chat", "text"),
     FieldSpec("ENABLE_AUTO_TOOL_CHOICE", "field_auto_tool", "chat", "toggle"),
     FieldSpec("TOOL_CALL_PARSER", "field_tool_parser", "chat", "text"),
@@ -4775,6 +4790,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_mm_processor_kwargs": "Multimodal processor kwargs",
         "field_chat_template": "Chat template preset",
         "field_reasoning_mode": "Reasoning mode",
+        "field_repetition_penalty": "Repetition penalty (0 = off, 1 = 1.05, or >1 to 2)",
         "field_reasoning_parser": "Reasoning parser",
         "field_auto_tool": "Auto tool choice",
         "field_tool_parser": "Tool call parser",
@@ -4845,6 +4861,7 @@ EXTRA_LABELS: dict[str, dict[str, str]] = {
         "field_mm_processor_kwargs": "多模态处理器参数",
         "field_chat_template": "对话模板预设",
         "field_reasoning_mode": "推理模式",
+        "field_repetition_penalty": "重复惩罚（0 关闭，1 启用 1.05，或输入大于 1 且不超过 2 的值）",
         "field_reasoning_parser": "推理内容解析器",
         "field_auto_tool": "自动工具选择",
         "field_tool_parser": "工具调用解析器",
