@@ -76,15 +76,11 @@ W4A8 输出门控合并 + DFlash 提前规划（关闭 split-K），使用 2 × 
 
 #### INT4(W4A8)-质量档
 
-INT4 W4A8 的全关基线参考档。
-
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,579 / 203 | 2,292 / 206 | 381 |
 
 #### NVFP4(W4A16)-质量档
-
-NVFP4 W4A16 的全关基线档。
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -101,8 +97,6 @@ NVFP4 W4A16 的全关基线档。
 
 #### FP8(W8A16)-质量档
 
-FP8 W8A16 的全关基线档。
-
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 4 × T10 | TP2 × PP2 | FP8 | **1M** | 1 | 1,512 / 111 | 1,697 / 112 | — |
@@ -110,8 +104,6 @@ FP8 W8A16 的全关基线档。
 | 4 × T10 | TP4 | FP8 | **1M** | 1 | 1,318 / 167 | 1,267 / 171 | — |
 
 #### INT8(W8A8)-质量档
-
-INT8 W8A8 的全关基线档。
 
 | Hardware | Topology | 线性 kernel | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |

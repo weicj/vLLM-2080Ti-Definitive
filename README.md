@@ -80,15 +80,11 @@ budget and keeps outputs byte-identical. About +11–14% decode.
 
 #### INT4(W4A8)-Quality
 
-All-off baseline reference tier for INT4 W4A8.
-
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | FP8 | **2 × 400K** | 2 | 2,579 / 203 | 2,292 / 206 | 381 |
 
 #### NVFP4(W4A16)-Quality
-
-All-off baseline tier for NVFP4 W4A16.
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -105,8 +101,6 @@ All-off baseline tier for NVFP4 W4A16.
 
 #### FP8(W8A16)-Quality
 
-All-off baseline tier for FP8 W8A16.
-
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 4 × T10 | TP2 × PP2 | FP8 | **1M** | 1 | 1,512 / 111 | 1,697 / 112 | — |
@@ -114,8 +108,6 @@ All-off baseline tier for FP8 W8A16.
 | 4 × T10 | TP4 | FP8 | **1M** | 1 | 1,318 / 167 | 1,267 / 171 | — |
 
 #### INT8(W8A8)-Quality
-
-All-off baseline tier for INT8 W8A8.
 
 | Hardware | Topology | Linear kernel | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
