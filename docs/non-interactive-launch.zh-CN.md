@@ -145,9 +145,17 @@ SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
 新请求、完成或抢占请求、prefill 批次、流水线/数据并行、PCP 与自适应验证仍走
 原始同步路径。
 
+模式 `1` 和 `2` 在仅有一个请求解码时还会提前规划：为下一步可能出现的每种 KV 页数
+预先准备 FlashInfer 调度，由 GPU 选择正确的一份，CPU 无需等待当前步骤结束
+（`docker/sm75/patches/dflash/0003-plan-ahead.patch`）。模式 `2` 会把每次选中的调度
+与按真实长度生成的调度进行比对。该功能适用于启用 CUDA graph 的 FlashInfer `fa2`
+验证步骤，且草稿 token 数不超过一个 KV 页；其他步骤仍按原方式读取精确长度。
+
 使用 `--vllm-dflash-prep-seq-lens 1` 开启（或 `--set VLLM_DFLASH_PREP_SEQ_LENS=2`
 启用逐次校验）。launcher 会拒绝 `0`/`1`/`2` 以外的值，并把导出的变量传入容器。
-`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。
+`--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。提前规划仅适用于
+默认 SM75 镜像；NemoChonk 镜像（`--with-nemochonk`）不应用 DFlash 补丁，不支持
+该选项。
 
 ## SWA 下一轮前缀保留
 

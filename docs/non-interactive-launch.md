@@ -194,10 +194,21 @@ on a mismatch. New, finished or preempted requests, prefill batches, pipeline or
 data parallelism, PCP and adaptive verification keep the original synchronous
 path.
 
+Modes `1` and `2` also plan ahead while a single request is decoding: FlashInfer
+schedules are prepared for every KV page count the next step can have, and the
+GPU selects the right one, so the CPU does not wait for the running step
+(`docker/sm75/patches/dflash/0003-plan-ahead.patch`). Mode `2` compares each
+selected schedule with one made from the real length. It applies to FlashInfer
+`fa2` verification with CUDA graphs when the draft-token count is within one KV
+page; other steps read the exact lengths as before.
+
 Enable it with `--vllm-dflash-prep-seq-lens 1` (or
 `--set VLLM_DFLASH_PREP_SEQ_LENS=2` for verification). The launcher rejects
 values other than `0`, `1`, or `2` and passes the exported variable to the
 container. `--print-config` reports it under `FlashInfer spec prefetch`.
+Plan-ahead applies to the default SM75 image; the NemoChonk image
+(`--with-nemochonk`) does not apply the DFlash patches and does not support
+this option.
 
 ## SWA next-turn prefix retention
 

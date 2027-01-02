@@ -61,7 +61,11 @@
     Apache-2.0）。`Dockerfile.nemo` 不包含这个默认镜像的 FlashInfer 层。
 15. 将 `patches/kv_cache/swa-next-turn-retention.patch` 应用到已安装的
     vLLM 源码。
-16. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
+16. 同一 DFlash 补丁阶段还会在 `0001`/`0002` 之后应用
+    `patches/dflash/0003-plan-ahead.patch`；通过
+    `VLLM_DFLASH_PREP_SEQ_LENS=1|2` 显式开启（默认 `0`）。详见
+    `docs/non-interactive-launch.md`。
+17. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
     源码。`Dockerfile.nemo` 不包含该补丁。
 
 ## SM75 通用 W4/W8 INT8 后端

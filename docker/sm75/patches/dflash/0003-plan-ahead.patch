@@ -1,0 +1,372 @@
+--- a/vllm/v1/attention/backends/flashinfer.py
++++ b/vllm/v1/attention/backends/flashinfer.py
+@@ -2,6 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Attention layer with FlashInfer."""
+ 
++from collections.abc import Callable
+ from dataclasses import dataclass, replace
+ from enum import Enum
+ from functools import partial
+@@ -115,6 +116,8 @@
+ # (docker/sm75/lepoulet/02-preparation-avancee.patch, Apache-2.0).
+ # Modes: 0 = off (default), 1 = reuse exact prefetched lengths,
+ # 2 = reuse and verify them against the original GPU read every time.
++# Modes 1 and 2 also plan single-request verification steps without their length
++# (FlashInferMetadataBuilder._plan_ahead); mode 2 compares those plans as well.
+ DFLASH_PREP_SEQ_LENS = int(envs.VLLM_DFLASH_PREP_SEQ_LENS)
+ if DFLASH_PREP_SEQ_LENS not in (0, 1, 2):
+     raise ValueError("VLLM_DFLASH_PREP_SEQ_LENS must be 0, 1, or 2")
+@@ -126,22 +129,31 @@
+     _DFLASH_SEQ_LENS = None
+ 
+ 
+-def set_dflash_seq_lens(seq_lens_ptr: int, values: torch.Tensor) -> None:
++def set_dflash_seq_lens(
++    seq_lens_ptr: int, values: torch.Tensor | Callable[[], torch.Tensor]
++) -> None:
+     global _DFLASH_SEQ_LENS
+     if DFLASH_PREP_SEQ_LENS:
+         _DFLASH_SEQ_LENS = (seq_lens_ptr, values)
+ 
+ 
+ def _dflash_seq_lens(seq_lens: torch.Tensor) -> torch.Tensor:
++    global _DFLASH_SEQ_LENS
+     cached = _DFLASH_SEQ_LENS
+     if (
+         cached is None
+         or not DFLASH_PREP_SEQ_LENS
+         or cached[0] != seq_lens.data_ptr()
+-        or cached[1].shape[0] < seq_lens.shape[0]
+     ):
+         return seq_lens.cpu()
+-    values = cached[1][: seq_lens.shape[0]]
++    values = cached[1]
++    if callable(values):
++        # Waits for the running step, so resolve it only when a plan needs it.
++        values = values()
++        _DFLASH_SEQ_LENS = (cached[0], values)
++    if values.shape[0] < seq_lens.shape[0]:
++        return seq_lens.cpu()
++    values = values[: seq_lens.shape[0]]
+     if DFLASH_PREP_SEQ_LENS == 2:
+         actual = seq_lens.cpu()
+         if not torch.equal(actual, values.to(actual.dtype)):
+@@ -153,6 +165,11 @@
+     logger.info_once("DFlash exact seq_lens prefetch active")
+     return values.to(seq_lens.dtype)
+ 
++
++# Bytes of an FA2 verification schedule copied per step, and schedules kept per graph.
++_PLAN_AHEAD_BYTES = 1 << 16
++_PLAN_AHEAD_SLOTS = 32
++
+ trtllm_workspace_buffer = None
+ 
+ 
+@@ -1577,6 +1594,257 @@
+ 
+         return decode_wrapper
+ 
++    def _plan_ahead(self, common, attn_metadata) -> bool:
++        """Plan a single-request verification step without knowing its length.
++
++        The exact length depends on how many drafts the running step accepts, so
++        reading it stalls the CPU until that step ends and then leaves the GPU
++        idle during planning. The FA2 schedule only depends on the number of KV
++        pages, and the possible lengths span at most three page counts. Plan each
++        of them (cached) and let the GPU select. Returns False to plan as usual.
++        """
++        # Guard before touching _decode_wrappers_cudagraph: it exists only for
++        # FULL decode CUDA graphs, and mode 0 must not plan ahead either.
++        if DFLASH_PREP_SEQ_LENS == 0 or not self.enable_cuda_graph:
++            return False
++        q_len = attn_metadata.num_decode_tokens
++        wrappers = getattr(self, "_decode_wrappers_cudagraph", None)
++        if not wrappers:
++            return False
++        wrapper = wrappers.get((1, q_len))
++        spec = self._num_speculative_tokens
++        bound = common.seq_lens_cpu_upper_bound
++        cached = _DFLASH_SEQ_LENS
++        if (
++            # Set by the model runner only for steps it can prefetch (no PP, DP,
++            # prefill or batch change), which bounds the steps in flight.
++            cached is None
++            or cached[0] != common.seq_lens.data_ptr()
++            or bound is None
++            or wrapper is None
++            or getattr(wrapper, "vllm_first_call", True)
++            or wrapper._backend != "fa2"
++            or not self.enable_cuda_graph
++            or not self.use_fa2_native_decode
++            or self.use_trtllm_decode_attention
++            or self.use_dcp
++            or not 1 < q_len <= self._decode_cudagraph_max_bs
++            or not 0 < spec <= self.page_size
++        ):
++            return False
++        page = self.page_size
++        if page <= 0:
++            return False
++        high = int(bound[0])
++        if high < q_len:
++            return False
++        # Up to two steps may still have to drop their rejected drafts.
++        low = max(high - 2 * spec, q_len)
++        if low < 1:
++            return False
++        max_pages = -(-high // page)
++        counts = list(range(-(-low // page), max_pages + 1))
++        block_table = getattr(common, "block_table_tensor", None)
++        paged_indices = getattr(self, "paged_kv_indices", None)
++        paged_indptr = getattr(self, "paged_kv_indptr", None)
++        paged_last = getattr(self, "paged_kv_last_page_len", None)
++        workspace = getattr(wrapper, "_int_workspace_buffer", None)
++        plan_info = getattr(wrapper, "_plan_info", None)
++        if (
++            not counts
++            or counts[-1] != max_pages
++            or block_table is None
++            or block_table.ndim != 2
++            or block_table.shape[0] < 1
++            or block_table.shape[1] < max_pages
++            or paged_indices is None
++            or paged_indices.numel() < max_pages
++            or paged_indptr is None
++            or paged_indptr.gpu.numel() < 2
++            or paged_last is None
++            or paged_last.gpu.numel() < 1
++            or workspace is None
++            or workspace.numel() < _PLAN_AHEAD_BYTES
++            or plan_info is None
++            or len(plan_info) <= 12
++        ):
++            return False
++        try:
++            used = max(*plan_info[2:4], *plan_info[5:10], plan_info[12]) + 1024
++        except (TypeError, ValueError):
++            return False
++        if used > _PLAN_AHEAD_BYTES:
++            return False
++        plans = [self._pages_plan(wrapper, q_len, n) for n in counts]
++        if any(plan is None for plan in plans):
++            return False
++
++        seq_len = common.seq_lens[:1]
++        pages = torch.div(seq_len + (page - 1), page, rounding_mode="floor")
++        self.paged_kv_indptr.gpu[1:2].copy_(pages)
++        self.paged_kv_last_page_len.gpu[:1].copy_(seq_len - (pages - 1) * page)
++        # Entries past the real page count are never read by the schedule.
++        self.paged_kv_indices[: counts[-1]].copy_(
++            common.block_table_tensor[0, : counts[-1]]
++        )
++        target = wrapper._int_workspace_buffer[:_PLAN_AHEAD_BYTES]
++        target.copy_(plans[-1])
++        for n, plan in zip(counts[:-1], plans):
++            torch.where(pages == n, plan, target, out=target)
++        if DFLASH_PREP_SEQ_LENS == 2:
++            self._verify_plan_ahead(common, wrapper, q_len, low, high)
++        logger.info_once("DFlash plan-ahead active")
++        attn_metadata.decode = FIDecode(wrapper=wrapper)
++        return True
++
++    def _pages_plan(self, wrapper, q_len: int, pages: int) -> torch.Tensor | None:
++        """Schedule bytes on the GPU for one request with this many KV pages."""
++        layout = tuple(map(int, wrapper._plan_info))
++        if wrapper.__dict__.get("_pages_layout") != layout:
++            # A changed layout invalidates every cached plan and slot; old
++            # uploads may still be in flight, so do not reuse those slots.
++            wrapper.__dict__.pop("_pages_plans", None)
++            wrapper.__dict__.pop("_pages_slots", None)
++            wrapper._pages_layout = layout
++        cache = wrapper.__dict__.setdefault("_pages_plans", {})
++        slot = cache.pop(pages, None)
++        if slot is not None:
++            cache[pages] = slot  # now the most recently used
++            return slot[0]
++        # The planner uploads asynchronously from the pinned buffer. Reusing the
++        # least recently used slot keeps the other plans of this step intact, and
++        # its own upload finished long ago.
++        # All slots are allocated together: page-locking memory takes milliseconds.
++        free = wrapper.__dict__.get("_pages_slots")
++        if free is None:
++            shape = (_PLAN_AHEAD_SLOTS, _PLAN_AHEAD_BYTES)
++            pinned = torch.zeros(shape, dtype=torch.uint8, pin_memory=True)
++            device = torch.zeros(shape, dtype=torch.uint8, device=self.device)
++            free = wrapper._pages_slots = [
++                (device[i], pinned[i], None) for i in range(_PLAN_AHEAD_SLOTS)
++            ]
++        if free:
++            slot = free.pop()
++        elif cache:
++            slot = cache.pop(next(iter(cache)))
++        else:
++            return None
++        slot_device, slot_pinned, slot_event = slot
++        if slot_event is not None and not slot_event.query():
++            # The previous non-blocking upload from this pinned buffer may
++            # still be in flight; wait before overwriting it.
++            slot_event.synchronize()
++        slot_pinned.zero_()
++        info = wrapper._cached_module.plan(
++            wrapper._float_workspace_buffer,
++            slot_device,
++            slot_pinned,
++            torch.tensor([0, q_len], dtype=torch.int32),
++            torch.tensor([0, pages], dtype=torch.int32),
++            torch.tensor([self.page_size], dtype=torch.int32),
++            q_len,
++            1,
++            self.num_qo_heads,
++            self.num_kv_heads,
++            self.page_size,
++            True,  # graph mode
++            self.head_dim,
++            self.head_dim,
++            True,  # causal
++            self.window_left,
++            self.decode_fixed_split_size,
++            self.disable_split_kv,
++            0,  # num_colocated_ctas
++            q_len,
++            True,  # fixed_uniform_q_len
++        )
++        event = torch.cuda.Event()
++        event.record()
++        # The graph has these offsets baked in.
++        if list(map(int, info)) != list(layout):
++            logger.warning_once("Plan layout differs from the graph; planning in step.")
++            # Drop the slot instead of recycling it while its async H2D upload
++            # may still be in flight.
++            event.synchronize()
++            return None
++        if len(info) > 12:
++            used = max(*info[2:4], *info[5:10], info[12]) + 1024
++            if used > _PLAN_AHEAD_BYTES:
++                logger.warning_once(
++                    "Plan exceeds the plan-ahead workspace; planning in step."
++                )
++                event.synchronize()
++                return None
++        cache[pages] = (slot_device, slot_pinned, event)
++        return slot_device
++
++    def _verify_plan_ahead(self, common, wrapper, q_len, low, high) -> None:
++        """Mode 2: compare with a plan made from the real length."""
++        with gpu_sync_allowed():
++            seq = int(common.seq_lens[0])
++            pages = -(-seq // self.page_size)
++            last = seq - (pages - 1) * self.page_size
++            info = list(map(int, wrapper._plan_info))
++            if (
++                len(info) <= 12
++                or pages > self.paged_kv_indices.numel()
++                or pages > common.block_table_tensor.shape[1]
++            ):
++                raise RuntimeError(
++                    "VLLM_DFLASH_PREP_SEQ_LENS plan-ahead verify failed: "
++                    "plan info or page buffers are too small"
++                )
++            used = max(*info[2:4], *info[5:10], info[12]) + 1024
++            keep = wrapper._int_workspace_buffer.clone()
++            keep_info = wrapper._plan_info
++            keep_pin = wrapper._pin_memory_int_workspace_buffer.clone()
++            wrapper._pin_memory_int_workspace_buffer.zero_()
++            try:
++                fast_plan_decode(
++                    wrapper,
++                    indptr_cpu=torch.tensor([0, pages], dtype=torch.int32),
++                    indices=self.paged_kv_indices[:pages],
++                    last_page_len_cpu=torch.tensor([last], dtype=torch.int32),
++                    seq_lens_cpu=torch.tensor([seq], dtype=torch.int32),
++                    num_qo_heads=self.num_qo_heads,
++                    num_kv_heads=self.num_kv_heads,
++                    head_dim=self.head_dim,
++                    page_size=self.page_size,
++                    sm_scale=self.sm_scale,
++                    window_left=self.window_left,
++                    logits_soft_cap=self.logits_soft_cap,
++                    q_data_type=self.q_data_type_decode,
++                    kv_data_type=self.kv_cache_dtype,
++                    o_data_type=self.model_config.dtype,
++                    fixed_split_size=self.decode_fixed_split_size,
++                    disable_split_kv=self.disable_split_kv,
++                    q_len_per_req=q_len,
++                )
++                torch.cuda.synchronize()
++                same = (
++                    low <= seq <= high
++                    and used <= _PLAN_AHEAD_BYTES
++                    and torch.equal(
++                        wrapper._int_workspace_buffer[:used], keep[:used]
++                    )
++                    and self.paged_kv_indptr.gpu[:2].tolist() == [0, pages]
++                    and int(self.paged_kv_last_page_len.gpu[0]) == last
++                    and torch.equal(
++                        self.paged_kv_indices[:pages],
++                        common.block_table_tensor[0, :pages],
++                    )
++                )
++            finally:
++                wrapper._int_workspace_buffer.copy_(keep)
++                wrapper._plan_info = keep_info
++                wrapper._pin_memory_int_workspace_buffer.copy_(keep_pin)
++        if not same:
++            raise RuntimeError(
++                "VLLM_DFLASH_PREP_SEQ_LENS plan-ahead verify failed: "
++                f"length={seq} range=[{low}, {high}] window={self.window_left}"
++            )
++        logger.info_once("DFlash plan-ahead verified")
++
+     def _compute_flashinfer_kv_metadata(
+         self,
+         num_blocks_np: np.ndarray,
+@@ -1730,6 +1998,13 @@
+             decode=None,
+         )
+ 
++        if (
++            num_prefills == 0
++            and num_decodes == num_reqs == 1
++            and self._plan_ahead(common_attn_metadata, attn_metadata)
++        ):
++            return attn_metadata
++
+         # Guard access to seq_lens_cpu, which may not always be needed
+         # and can be expensive to retrieve in async mode.
+         # When all attention (both prefill and decode) uses TRTLLM,
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -1707,17 +1707,20 @@
+             and self.dp_size == 1
+             and self.is_last_pp_rank
+         ):
+-            lecture[1].synchronize()
+-            exact_np = np.zeros(num_reqs_padded, dtype=np.int32)
+-            np.add(
+-                lecture[0].numpy()[idx_mapping_np],
+-                num_scheduled_tokens_upper_bound,
+-                out=exact_np[:num_reqs],
+-                casting="unsafe",
+-            )
+-            self._dflash_fi.set_dflash_seq_lens(
+-                seq_lens.data_ptr(), torch.from_numpy(exact_np)
+-            )
++            # Wait for the running step only if a plan needs the exact lengths:
++            # FlashInfer plans ahead for a single request.
++            def exact_seq_lens():
++                lecture[1].synchronize()
++                exact_np = np.zeros(num_reqs_padded, dtype=np.int32)
++                np.add(
++                    lecture[0].numpy()[idx_mapping_np],
++                    num_scheduled_tokens_upper_bound,
++                    out=exact_np[:num_reqs],
++                    casting="unsafe",
++                )
++                return torch.from_numpy(exact_np)
++
++            self._dflash_fi.set_dflash_seq_lens(seq_lens.data_ptr(), exact_seq_lens)
+ 
+         prompt_lens = None
+         if self.model_config.rswa_window is not None:

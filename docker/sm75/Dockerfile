@@ -415,6 +415,7 @@ RUN --mount=type=bind,source=docker/sm75/patches/kv_cache/swa-next-turn-retentio
 # prefetched values against the original synchronous read.
 # Adapted from lepoulet1/VLLM-SM75-lepoulet 7851c990bcb4c087ba85b056b4084b5dc32e12e7
 # (docker/sm75/lepoulet/02-preparation-avancee.patch, Apache-2.0).
+# 0003 plans single-request verification steps before their length is known.
 RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
@@ -422,6 +423,8 @@ RUN --mount=type=bind,source=docker/sm75/patches/dflash,target=/dflash-patches \
         < /dflash-patches/0001-dflash-prep-seq-lens.patch; \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /dflash-patches/0002-rejection-sampling-residual-fp32.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /dflash-patches/0003-plan-ahead.patch; \
     python3 -m compileall -q \
         "$site/vllm/envs.py" \
         "$site/vllm/v1/attention/backends/flashinfer.py" \

@@ -8,7 +8,7 @@ Run from the repository root in the built vLLM environment:
 
 The checks cover the default-off fallback, mode 1 prefetched reuse, mode 2
 verification (matching and mismatching values), pointer/shape fallback, cache
-clearing and invalid environment values. They run on CPU torch and do not
+clearing, lazily resolved values and invalid environment values. They run on CPU torch and do not
 require a GPU.
 """
 
@@ -91,6 +91,16 @@ def _check_child(expected_mode: int) -> None:
         short = torch.tensor([5, 7], dtype=torch.int32)
         fi.set_dflash_seq_lens(seq_lens.data_ptr(), short)
         assert torch.equal(fi._dflash_seq_lens(seq_lens), seq_lens)
+
+    # A callable is resolved on first use only, and only once.
+    calls = []
+    fi.set_dflash_seq_lens(
+        seq_lens.data_ptr(), lambda: calls.append(1) or prefetched
+    )
+    assert not calls
+    assert torch.equal(fi._dflash_seq_lens(seq_lens), prefetched)
+    assert torch.equal(fi._dflash_seq_lens(seq_lens), prefetched)
+    assert len(calls) == 1
 
     fi.clear_dflash_seq_lens()
     assert torch.equal(fi._dflash_seq_lens(seq_lens), seq_lens)
