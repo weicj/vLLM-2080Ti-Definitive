@@ -26,16 +26,21 @@ RUN set -eux; \
     python3 -c 'from vllm_sm75_flashqla import _validate_extension; import flash_qla_legacy_gdn; _validate_extension(flash_qla_legacy_gdn)'; \
     rm -rf /tmp/flashqla-sm75
 
-RUN --mount=type=bind,source=docker/sm75/patches/shared,target=/vllm-sm75-patches \
+LABEL io.github.weicj.vllm.thinking-history="1"
+RUN --mount=type=bind,source=docker/sm75/patches/chat,target=/chat-patches \
+    --mount=type=bind,source=docker/sm75/patches/shared,target=/vllm-sm75-patches \
     --mount=type=bind,source=docker/sm75/runtime/shared,target=/vllm-sm75-runtime \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     for file in /vllm-sm75-patches/*.patch; do \
         patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < "$file"; \
     done; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 < /chat-patches/thinking-history.patch; \
+    install -m 0644 /vllm-sm75-runtime/thinking_history.py "$site/vllm/renderers/"; \
     install -m 0644 /vllm-sm75-runtime/prefix_cache_scope.py \
         "$site/vllm/v1/kv_offload/prefix_cache_scope.py"; \
     python3 -m compileall -q \
+        "$site/vllm/renderers/base.py" "$site/vllm/renderers/thinking_history.py" \
         "$site/vllm/config/vllm.py" \
         "$site/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py" \
         "$site/vllm/v1/kv_offload/prefix_cache_scope.py"

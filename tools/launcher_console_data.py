@@ -1281,6 +1281,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_chat_template_file": "Chat template file",
         "field_tool_parser_plugin": "Tool parser plugin",
         "field_reasoning_budget": "Reasoning budget",
+        "field_thinking_history": "Thinking history (adaptive is experimental)",
         "field_default_template_kwargs": "Default chat template kwargs",
         "field_cuda_order": "CUDA device order",
         "settings_cat_model": "Model-specific",
@@ -1716,6 +1717,7 @@ EXTRA_I18N: dict[str, dict[str, str]] = {
         "field_chat_template_file": "对话模板文件",
         "field_tool_parser_plugin": "工具解析插件",
         "field_reasoning_budget": "推理预算",
+        "field_thinking_history": "历史思考（adaptive 为实验选项）",
         "field_default_template_kwargs": "默认对话模板参数",
         "field_cuda_order": "CUDA 设备顺序",
         "settings_cat_model": "模型专属",
@@ -2821,6 +2823,7 @@ EXTRA_CONFIG_KEYS = (
     "TEMPLATE_DIR",
     "REASONING_PARSER",
     "DEFAULT_CHAT_TEMPLATE_KWARGS",
+    "THINKING_HISTORY",
     "REASONING_MODE",
     "REASONING_BUDGET",
     "REPETITION_PENALTY",
@@ -4389,6 +4392,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("CUSTOM_ALL_REDUCE_MODE", "field_custom_all_reduce", "parallel", "choice", ("", "auto", "off")),
     FieldSpec("CHAT_TEMPLATE_PRESET", "field_chat_template", "chat", "text"),
     FieldSpec("CHAT_TEMPLATE_FILE", "field_chat_template_file", "chat", "file"),
+    FieldSpec("THINKING_HISTORY", "field_thinking_history", "chat", "choice", ("native", "off", "last", "adaptive")),
     FieldSpec("DEFAULT_CHAT_TEMPLATE_KWARGS", "field_default_template_kwargs", "chat", "text"),
     FieldSpec("REASONING_MODE", "field_reasoning_mode", "chat", "choice", ("template default", "on", "off", "custom")),
     FieldSpec("REPETITION_PENALTY", "field_repetition_penalty", "chat", "text"),
@@ -4618,6 +4622,9 @@ MODEL_GATED_PREFIXES: tuple[tuple[str, frozenset[str]], ...] = (
     ("GGUF_", frozenset({"qwen4", "qwen4_moe", "deepseek_v41"})),
 )
 MODEL_GATED_KEYS: dict[str, frozenset[str]] = {
+    "THINKING_HISTORY": frozenset({
+        "qwen4_moe", "muse_glimmer", "qwen35", "qwen35moe", "qwen4", "inkling2", "deepseek_v41",
+    }),
     "DECODE_CONTEXT_PARALLEL_SIZE": frozenset({"qwen4_moe"}),
     "QWEN4_QSA_INDEXER_DECODE_WMMA": frozenset({"qwen4_moe"}),
     "VLLM_SM75_PREFER_HUMMING": frozenset({"qwen4_moe", "qwen35", "qwen35moe"}),
@@ -5552,6 +5559,10 @@ class LauncherConfig:
             except OSError:
                 text = ""
             self.state_raw = parse_shell_state(text)
+            # Migrate the first Qwen4-only history key to the shared setting.
+            if "THINKING_HISTORY" not in self.state_raw and "QWEN4_THINKING_HISTORY" in self.state_raw:
+                self.state_raw["THINKING_HISTORY"] = self.state_raw["QWEN4_THINKING_HISTORY"]
+            self.state_raw.pop("QWEN4_THINKING_HISTORY", None)
             self.state_order = [
                 line.split("=", 1)[0].strip()
                 for line in text.split("\n")
@@ -5698,6 +5709,9 @@ class LauncherConfig:
 
     def get(self, key: str, default: str = "") -> str:
         value = self.values.get(key)
+        if key == "THINKING_HISTORY" and not value:
+            # Display the family default without persisting an explicit override.
+            return "off" if self.effective_family() in {"qwen4_moe", "muse_glimmer"} else "native"
         if value is None:
             return default
         return str(value)

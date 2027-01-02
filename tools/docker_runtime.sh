@@ -402,6 +402,15 @@ docker_pcie_ipc_auto_eligible() {
     "${PP_SIZE:-1}" "${DP_SIZE:-1}" >/dev/null 2>&1
 }
 
+# Unset means follow the selected family, including after a profile switch.
+effective_thinking_history() {
+  case "${MODEL_FAMILY:-}" in
+    qwen4_moe|muse_glimmer) printf '%s\n' "${THINKING_HISTORY:-off}" ;;
+    qwen35|qwen35moe|qwen4|inkling2|deepseek_v41) printf '%s\n' "${THINKING_HISTORY:-native}" ;;
+    *) printf '\n' ;;
+  esac
+}
+
 docker_server_options() {
   local draft file cache_dir gpu_uuids gpu uuid layout
   local -a indices=() uuids=()
@@ -442,6 +451,11 @@ docker_server_options() {
   fi
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == nemochonk && "${MESSAGE_TYPE:-}" == text+image ]]; then
     DOCKER_RUNTIME_OPTIONS+=(--env VLLM_MAX_IMAGE_PIXELS=262144)
+  fi
+  local history_policy
+  history_policy=$(effective_thinking_history)
+  if [[ -n "$history_policy" && "$history_policy" != native ]]; then
+    DOCKER_RUNTIME_OPTIONS+=(--env "THINKING_HISTORY=$history_policy")
   fi
   if docker_sm75_features_enabled && [[ "${MODEL_FAMILY:-}" == qwen4_moe && "${KV_CACHE_DTYPE:-}" == nvfp4 ]]; then
     DOCKER_RUNTIME_OPTIONS+=(

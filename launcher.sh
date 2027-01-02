@@ -1488,6 +1488,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   TEMPLATE_DIR
   REASONING_PARSER
   DEFAULT_CHAT_TEMPLATE_KWARGS
+  THINKING_HISTORY
   REASONING_MODE
   REASONING_BUDGET
   REPETITION_PENALTY
@@ -1587,6 +1588,7 @@ INSTANCE_PRESET_EXTRA_KEYS=(
   CHAT_TEMPLATE_PRESET
   REASONING_PARSER
   DEFAULT_CHAT_TEMPLATE_KWARGS
+  THINKING_HISTORY
   REASONING_MODE
   REASONING_BUDGET
   REPETITION_PENALTY
@@ -3036,7 +3038,7 @@ load_manager_state() {
   [[ -f "$STATE_FILE" ]] || return 0
   local key launcher_state_version=1
   local -A prefill_overrides=()
-  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL \
+  for key in LONG_PREFILL_TOKEN_THRESHOLD PREFILL_SCHEDULE_INTERVAL THINKING_HISTORY \
     MUSE_INT4_FLASHINFER_STAGING_MIB NEMO_FLASHINFER_STAGING_MIB NEMO_INDEXER_PREFILL_MAX_TOKENS \
     INKLING_PREFIX_TILE REPETITION_PENALTY "${MODE_DERIVED_KEYS[@]}" \
     "${RUNTIME_POLICY_FIELDS[@]}" ALLOW_KV_OVERSUBSCRIPTION FORCE_SM75_FEATURES; do
@@ -3050,6 +3052,13 @@ load_manager_state() {
   while IFS= read -r -d '' key && IFS= read -r -d '' value; do
     saved["$key"]=$value
   done < <(sm75_read_state_pairs "$STATE_FILE")
+  # Migrate the short-lived Qwen4-only key from the first rollout. Keep an
+  # explicit new key authoritative when both are present.
+  if [[ -z "${saved[THINKING_HISTORY]+x}" &&
+        -n "${saved[QWEN4_THINKING_HISTORY]+x}" ]]; then
+    saved[THINKING_HISTORY]=${saved[QWEN4_THINKING_HISTORY]}
+  fi
+  unset 'saved[QWEN4_THINKING_HISTORY]'
   init_config_registry
   local extra_key allowed
   for key in "${!saved[@]}"; do
@@ -3227,6 +3236,7 @@ save_manager_state() {
     printf 'ATTENTION_BACKEND=%q\n' "${ATTENTION_BACKEND:-}"
     printf 'REASONING_MODE=%q\n' "${REASONING_MODE:-}"
     printf 'REASONING_PARSER=%q\n' "${REASONING_PARSER:-}"
+    printf 'THINKING_HISTORY=%q\n' "${THINKING_HISTORY:-}"
     printf 'DEFAULT_CHAT_TEMPLATE_KWARGS=%q\n' "${DEFAULT_CHAT_TEMPLATE_KWARGS:-}"
     printf 'REPETITION_PENALTY=%q\n' "${REPETITION_PENALTY:-}"
     printf 'ENABLE_AUTO_TOOL_CHOICE=%q\n' "${ENABLE_AUTO_TOOL_CHOICE:-0}"
@@ -3433,6 +3443,11 @@ current_reasoning_label() {
   fi
   if [[ -n "${REASONING_PARSER:-}" ]]; then
     label+=" / parser=$REASONING_PARSER"
+  fi
+  local history_policy
+  history_policy=$(effective_thinking_history)
+  if [[ -n "$history_policy" ]]; then
+    label+=" / history=$history_policy"
   fi
   printf '%s\n' "$label"
 }
@@ -5883,6 +5898,9 @@ Notes:
   - Tool-calling defaults are global launcher settings. Enable automatic tool
     choice only when a matching --tool-call-parser is selected. The launcher
     enables strict tool-output constraints for automatic tool choice.
+  - --thinking-history native|off|last|adaptive controls prior assistant
+    reasoning. Defaults to off for Qwen4 MoE and Muse, native for other
+    standard-image routes. Adaptive is experimental. Excludes NemoChonk.
   - thinking_token_budget is a per-request chat parameter in this vLLM runtime.
   - Repetition penalty is off by default. Enable it with --repetition-penalty
     (default 1.05), --repetition-penalty 1.1 (any finite value in (1.0, 2.0]),
@@ -6509,8 +6527,13 @@ edit_reasoning_defaults_menu() {
     "thinking off"
     "custom kwargs"
     "reasoning parser"
-    "Return"
   )
+  local history_policy
+  history_policy=$(effective_thinking_history)
+  if [[ -n "$history_policy" ]]; then
+    choices+=("Thinking history")
+  fi
+  choices+=("Return")
   selected=$(menu_select "Reasoning defaults" "$(current_reasoning_label)" "${choices[@]}") || return 0
   case "$selected" in
     "template default")
@@ -6532,6 +6555,19 @@ edit_reasoning_defaults_menu() {
       DEFAULT_CHAT_TEMPLATE_KWARGS=$(prompt_optional "Default chat template kwargs JSON" "${DEFAULT_CHAT_TEMPLATE_KWARGS:-}") || return 0
       REASONING_MODE=custom
       save_manager_state
+      ;;
+    "Thinking history")
+      local -A labels=([native]=Native [off]=Disabled [last]="Keep Last" [adaptive]="Adaptive (experimental)")
+      local policy
+      selected=$(menu_select "Thinking history" "${labels[$history_policy]:-Native}" \
+        "${labels[native]}" "${labels[off]}" "${labels[last]}" "${labels[adaptive]}" "Return") || return 0
+      for policy in "${!labels[@]}"; do
+        if [[ "$selected" == "${labels[$policy]}" ]]; then
+          THINKING_HISTORY=$policy
+          save_manager_state
+          break
+        fi
+      done
       ;;
     "reasoning parser")
       echo "Use off to disable the automatic parser default for diagnostics."
@@ -10960,6 +10996,17 @@ launch_server() {
     echo "ERROR: Docker runtime image $VLLM_DOCKER_IMAGE unavailable. Run $build_command first." >&2
     return 1
   }
+  local history_policy
+  history_policy=$(effective_thinking_history)
+  if [[ -n "$history_policy" && "$history_policy" != native ]]; then
+    local history_support
+    history_support=$("$VLLM_DOCKER_COMMAND" image inspect \
+      --format '{{ index .Config.Labels "io.github.weicj.vllm.thinking-history" }}' "$VLLM_DOCKER_IMAGE") || return 1
+    if [[ "$history_support" != 1 ]]; then
+      echo "ERROR: Rebuild $VLLM_DOCKER_IMAGE with ./build.sh for thinking history or select --thinking-history native." >&2
+      return 1
+    fi
+  fi
   warn_display_gpu_occupancy || true
 
   {
@@ -11754,6 +11801,13 @@ prepare_runtime_defaults() {
   fi
   validate_runtime_policy || { echo "ERROR: invalid runtime configuration (runtime policy)." >&2; exit 1; }
   validate_optimization_level || return 1
+  case "${THINKING_HISTORY:-native}" in
+    native|off|last|adaptive) ;;
+    *)
+      echo "ERROR: THINKING_HISTORY must be native, off, last, or adaptive." >&2
+      return 1
+      ;;
+  esac
   validate_spec_decode_metrics || return 1
   validate_dflash_prep_seq_lens || return 1
   validate_fastdecode_env_switches || return 1
@@ -12400,6 +12454,11 @@ run_preflight_checks() {
   )
   if [[ "${FORCE_SM75_FEATURES:-0}" == "1" ]]; then
     args+=(--force-sm75-features)
+  fi
+  local history_policy
+  history_policy=$(effective_thinking_history)
+  if [[ -n "$history_policy" && "$history_policy" != native ]]; then
+    args+=(--require-thinking-history)
   fi
   "$python_bin" "$PROJECT_ROOT/tools/launcher_preflight.py" "${args[@]}"
 }

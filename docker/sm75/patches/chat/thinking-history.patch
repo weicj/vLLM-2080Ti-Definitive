@@ -1,0 +1,28 @@
+--- a/vllm/renderers/base.py
++++ b/vllm/renderers/base.py
+@@ -3,2 +3,3 @@
+ import asyncio
++import os
+ import time
+@@ -66,2 +67,3 @@
+ from .params import ChatParams, TokenizeParams
++from .thinking_history import filter_thinking_history
+ 
+@@ -110,2 +112,3 @@
+         self.config = config
++        self._thinking_history = os.environ.get("THINKING_HISTORY", "native")
+         self.model_config = config.model_config
+@@ -1356,3 +1359,5 @@
+         rendered = [
+-            self.render_messages(conversation, chat_params)
++            self.render_messages(
++                filter_thinking_history(conversation, self._thinking_history), chat_params
++            )
+             for conversation in conversations
+@@ -1396,3 +1401,5 @@
+         rendered = [
+-            self.render_messages_async(conversation, chat_params)
++            self.render_messages_async(
++                filter_thinking_history(conversation, self._thinking_history), chat_params
++            )
+             for conversation in conversations

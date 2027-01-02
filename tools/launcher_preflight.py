@@ -279,7 +279,11 @@ def _check_port(checks: list[dict[str, Any]], port_text: str) -> None:
 
 
 def _check_docker(
-    checks: list[dict[str, Any]], docker_command: str, docker_image: str
+    checks: list[dict[str, Any]],
+    docker_command: str,
+    docker_image: str,
+    *,
+    require_thinking_history: bool = False,
 ) -> None:
     if not docker_image:
         _record(checks, "runtime.image", "fail", "runtime Docker image is empty")
@@ -302,9 +306,13 @@ def _check_docker(
         )
         return
     command[0] = executable
+    inspect = [*command, "image", "inspect"]
+    if require_thinking_history:
+        label = '{{ index .Config.Labels "io.github.weicj.vllm.thinking-history" }}'
+        inspect.extend(["--format", label])
     try:
         result = subprocess.run(
-            [*command, "image", "inspect", docker_image],
+            [*inspect, docker_image],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -324,6 +332,15 @@ def _check_docker(
             f"runtime image is unavailable: {docker_image} ({hint})",
             returncode=result.returncode,
             stderr=detail[-1] if detail else "",
+        )
+        return
+    if require_thinking_history and result.stdout.strip() != "1":
+        _record(
+            checks,
+            "runtime.image",
+            "fail",
+            f"Rebuild {docker_image} with ./build.sh for thinking history "
+            "or select --thinking-history native.",
         )
         return
     _record(
@@ -856,7 +873,12 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     if args.runtime_root:
         _check_directory(checks, "paths.runtime_root", args.runtime_root, label="runtime root")
     _check_port(checks, args.port)
-    _check_docker(checks, args.docker_command, args.docker_image)
+    _check_docker(
+        checks,
+        args.docker_command,
+        args.docker_image,
+        require_thinking_history=args.require_thinking_history,
+    )
     gpu_info = _check_gpus(
         checks,
         args.gpu_devices,
@@ -932,6 +954,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--runtime-root", default="")
     parser.add_argument("--docker-command", default="docker")
     parser.add_argument("--docker-image", default="")
+    parser.add_argument("--require-thinking-history", action="store_true")
     parser.add_argument("--kv-disk-cache-dir", default="")
     parser.add_argument("--kv-disk-cpu-bytes", default="")
     parser.add_argument("--checkpoint-fingerprint", default="")

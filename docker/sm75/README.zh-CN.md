@@ -11,6 +11,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `Dockerfile`、`Dockerfile.nemo` | 镜像阶段和显式补丁顺序。 |
+| `patches/chat/` | 思考历史渲染器补丁，在共享补丁之后、运行时模块之前应用。 |
 | `patches/shared/` | 按顺序应用到 site-packages 的共享 vLLM 补丁，文件名保留 `0001`–`0019` 顺序。 |
 | `patches/humming/` | Humming 内核补丁、默认镜像最后的 SM75 INT8 epilogue 修复，以及 `sm75-wint8.patch`（通用 SM75 W4/W8 INT8 线性层注册与分发）。 |
 | `patches/kv_cache/` | Prefix Cache 补丁；`swa-next-turn-retention.patch` 增加可选 SWA 下一轮 KV 保留（`VLLM_SWA_NEXT_TURN_RETENTION`，默认关闭）。 |

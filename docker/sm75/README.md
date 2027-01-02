@@ -12,6 +12,7 @@ which source tree, and in what order.
 | Path | Contents |
 | --- | --- |
 | `Dockerfile`, `Dockerfile.nemo` | Image stages and explicit patch order. |
+| `patches/chat/` | Thinking-history renderer patches applied after shared patches and before runtime modules. |
 | `patches/shared/` | Ordered shared vLLM patches applied to site-packages; the filenames keep the `0001`–`0019` order. |
 | `patches/humming/` | Humming kernel patches, the final SM75 INT8 epilogue fix, and `sm75-wint8.patch` (generic SM75 W4/W8 INT8 linear registration and dispatch). |
 | `patches/kv_cache/` | Prefix-cache patches; `swa-next-turn-retention.patch` adds opt-in SWA next-turn KV retention (`VLLM_SWA_NEXT_TURN_RETENTION`, off by default). |

@@ -1770,6 +1770,51 @@ class ConsoleDataTests(unittest.TestCase):
             config = make_config()
             self.assertNotIn("QWEN4_QSA_INDEXER_DECODE_WMMA", config.values)
 
+    def test_thinking_history_is_a_family_specific_service_setting(self) -> None:
+        key = "THINKING_HISTORY"
+        self.assertFalse(data.field_supported_for_family(key, "nemochonk"))
+        self.assertNotIn(key, data.PROFILE_KEYS)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "start-manager.state"
+            state.write_text("MODEL_FAMILY=qwen4_moe\n", encoding="utf-8")
+            config = data.LauncherConfig(
+                root=root,
+                log_dir=root,
+                state_file=state,
+                profile_dir=root / "profiles",
+                template_dir=root / "templates",
+                ui_state=data.UiState(lang="en"),
+            )
+            for family in data.REASONING_PARSER_FAMILY_DEFAULTS:
+                if family == "nemochonk":
+                    continue
+                self.assertTrue(data.field_supported_for_family(key, family))
+                config.values["MODEL_FAMILY"] = family
+                default = "off" if family in {"qwen4_moe", "muse_glimmer"} else "native"
+                self.assertEqual(config.get(key), default)
+                self.assertNotIn(key, config.values)
+            config.values["MODEL_FAMILY"] = "muse_glimmer"
+            config.set(key, "adaptive")
+            store = data.PresetStore(root / "presets")
+            config.save_instance_preset(store, "history")
+            config.set(key, "off")
+            config.load_instance_preset(store, "history")
+            self.assertEqual(config.ui_effective(key), "adaptive")
+            args, _ = config.build_launch_command()
+            self.assertIn(f"{key}=adaptive", args)
+
+            # A legacy Qwen4-only key migrates when an instance is reopened.
+            state.write_text("QWEN4_THINKING_HISTORY=last\n", encoding="utf-8")
+            config.reload()
+            self.assertNotIn("QWEN4_THINKING_HISTORY", config.state_raw)
+            config.values["MODEL_FAMILY"] = "qwen4_moe"
+            self.assertEqual(config.get(key), "last")
+            config.values["MODEL_FAMILY"] = "nemochonk"
+            config.apply_snapshot({"values": {"MODEL_FAMILY": "nemochonk", "THINKING_HISTORY": "adaptive"}}, save=False)
+            self.assertNotIn(key, config.values)
+            self.assertNotIn(key, config.state_raw)
+
     def test_profile_switch_clears_stale_reasoning_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

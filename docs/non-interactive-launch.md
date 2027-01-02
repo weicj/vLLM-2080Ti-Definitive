@@ -324,6 +324,53 @@ identical. This is an opt-in option, not a default profile setting. The
 launcher console exposes it under **Cache** as **SWA next-turn prefix
 retention** together with the retention interval.
 
+## Thinking history
+
+The launcher defaults to **`off` for Qwen4 MoE and Muse-Glimmer**. This
+removes explicit reasoning from previous assistant messages, including earlier
+tool steps in the same user turn. The current response can still use reasoning.
+
+`off` leaves prefix caching enabled if it was already on. Matching tool calls
+and results can still be reused. With `last`, replacing a previous thought
+can shorten the matching prefix. See the [12-turn cache and latency comparison](thinking-history-prefix-cache.md)
+for all four policies on Qwen4 and Muse.
+
+| Launcher routes | Default | Other choices |
+| --- | --- | --- |
+| Qwen4-35B-A3B, Muse-Glimmer | `off` | `native`, `last`, `adaptive` |
+| Qwen3.6, Qwen3.8, Flash Next, Inkling 2, DeepSeek V4.1 | `native` | `off`, `last`, `adaptive` |
+| NemoChonk (separate image) | Unchanged | History filter unavailable |
+
+Add `--thinking-history native` to restore the checkpoint's behavior. The
+equivalent setting is `--set THINKING_HISTORY=native`. Check `history=` in
+`--print-config`, then restart the service. Save explicit choices in an
+instance preset. Keep them out of route profiles. **Upgrading from an older
+image** requires `./build.sh` for all policies except `native`, including the
+new default on Qwen4 MoE and Muse. Preflight checks for image support.
+
+| Policy | What reaches the model's chat encoder |
+| --- | --- |
+| `native` | Original history, subject to the checkpoint's own template rules. |
+| `off` (Disabled) | All assistant messages without their explicit reasoning fields. |
+| `last` (Keep Last) | Only the latest nonempty assistant thought, even if repetitive. |
+| `adaptive` (experimental) | All thoughts except those dominated by short, exact loops. |
+
+The filter runs before model-specific chat rendering. It removes only
+`reasoning` and `reasoning_content` from assistant messages. It keeps visible
+content (including literal `<think>` text), tool calls, arguments, IDs and
+results. It has no effect if the client sends only visible text. The model's
+template can still drop thoughts. In Qwen4-35B-A3B, `preserve_thinking=false`
+alone keeps tool-step reasoning after the last user message. The Muse-Glimmer
+1.5 template reads explicit reasoning without consulting that flag.
+
+Adaptive checks fields of at least 512 characters at the start, 25%, 50% and
+75%. It looks for eight consecutive copies of a 1–64 character unit containing
+a letter or digit. If non-overlapping copies of that eight-repeat block cover
+at least half the field, both thinking fields on that message are removed.
+It can miss near-repeats or drop legitimate repetitions. Check multi-step
+accuracy and prefix-cache reuse on your workload. These policies do not change
+`enable_thinking` or `reasoning_effort` and cannot stop a loop already generating.
+
 ## Looped Qwen4
 
 Select a Qwen4-35B-A3B loop profile and set the path to

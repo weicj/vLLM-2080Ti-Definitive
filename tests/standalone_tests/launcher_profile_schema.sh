@@ -1393,6 +1393,30 @@ ENV
   assert_eq 4 "$TP_SIZE" "Qwen4 DCP1 tensor parallelism"
   build_args 127.0.0.1
   assert_qsa_flags "Qwen4 FP8 DCP1"
+  (
+    if profile_key_is_allowed THINKING_HISTORY; then
+      echo "Route profiles must exclude THINKING_HISTORY" >&2
+      exit 1
+    fi
+    unset THINKING_HISTORY
+    for family in qwen4_moe muse_glimmer; do
+      assert_eq off "$(MODEL_FAMILY=$family effective_thinking_history)" "$family history default"
+    done
+    for family in qwen35 qwen35moe qwen4 inkling2 deepseek_v41; do
+      assert_eq native "$(MODEL_FAMILY=$family effective_thinking_history)" "$family history default"
+    done
+    assert_eq "" "$(MODEL_FAMILY=nemochonk THINKING_HISTORY=off effective_thinking_history)" "Nemo image"
+    docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " == *" THINKING_HISTORY=off "* ]]
+    THINKING_HISTORY=native docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " != *" THINKING_HISTORY="* ]]
+    THINKING_HISTORY=adaptive docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " == *" THINKING_HISTORY=adaptive "* ]]
+    MODEL_FAMILY=qwen35 docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " != *" THINKING_HISTORY="* ]]
+    MODEL_FAMILY=qwen35 THINKING_HISTORY=last docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " == *" THINKING_HISTORY=last "* ]]
+  )
   docker_server_options
   opts=$(printf '%s
 ' "${DOCKER_RUNTIME_OPTIONS[@]}")
