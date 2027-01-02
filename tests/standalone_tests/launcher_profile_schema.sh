@@ -159,12 +159,47 @@ JSON
   assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" "Muse INT4 default image"
   apply_family_reasoning_defaults
   assert_eq muse_glimmer "$REASONING_PARSER" "Muse default reasoning parser"
+  TOOL_CALL_PARSER=qwen3_xml
+  apply_family_tool_parser_default
+  assert_eq muse_glimmer "$TOOL_CALL_PARSER" "Muse default tool call parser"
+  (
+    menu_select() { printf 'auto tool choice\n'; }
+    prompt_default() { printf '%s\n' "$2"; }
+    save_manager_state() { :; }
+    TOOL_CALL_PARSER=qwen3_xml
+    edit_tool_calling_menu
+    assert_eq muse_glimmer "$TOOL_CALL_PARSER" "parser the menu offers for Muse after Qwen"
+    set_config_override TOOL_CALL_PARSER qwen3_xml test
+    edit_tool_calling_menu
+    assert_eq qwen3_xml "$TOOL_CALL_PARSER" "explicit tool call parser in the menu"
+    apply_family_tool_parser_default
+    assert_eq qwen3_xml "$TOOL_CALL_PARSER" "explicit tool call parser at the start"
+  )
+  (
+    CONFIG_OVERRIDE_SOURCE=()
+    CONFIG_OVERRIDE_UNSET=()
+    MODEL_FAMILY=qwen4_moe
+    TOOL_CALL_PARSER=qwen3_xml
+    apply_family_tool_parser_default
+    assert_eq qwen4 "$TOOL_CALL_PARSER" "Qwen4 default tool call parser"
+    TOOL_CALL_PARSER=custom_parser
+    apply_family_tool_parser_default
+    assert_eq custom_parser "$TOOL_CALL_PARSER" "saved custom tool call parser survives Qwen4 default"
+    set_config_override TOOL_CALL_PARSER qwen3_xml cli
+    apply_family_tool_parser_default
+    assert_eq qwen3_xml "$TOOL_CALL_PARSER" "explicit tool call parser overrides Qwen4 default"
+  )
 
   MODEL_FAMILY=qwen35
   MODEL_DIR=/models/qwen
   SERVED_NAME=qwen
   apply_family_reasoning_defaults
   assert_eq qwen3 "$REASONING_PARSER" "reasoning parser after switching to Qwen"
+  apply_family_tool_parser_default
+  assert_eq qwen3_xml "$TOOL_CALL_PARSER" "tool call parser after switching to Qwen"
+  MODEL_FAMILY=qwen4_moe
+  apply_family_tool_parser_default
+  assert_eq qwen4 "$TOOL_CALL_PARSER" "tool call parser after switching to Qwen4"
 
   MODEL_FAMILY=nemochonk
   REASONING_PARSER=off
