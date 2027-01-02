@@ -1,30 +1,42 @@
 # Development versioning
 
-`VERSION` is the release source of truth. A development version uses the next
-release line and a development distance:
+On `dev`, the version is the next patch after `main:VERSION` followed by
+`-devN`. Both `0.3.10` and `0.3.10-post1` lead to `0.3.11-devN`.
+After a stable `0.3.11` release the next line is `0.3.12-devN`.
 
-```text
-<next-release>-dev<N>
-```
+`N` counts every commit reachable from dev but absent from main, including
+merge commits and the version update itself. A squash followed by a version
+commit normally adds two. If dev starts at the main tip, the first version
+commit gives `dev1`. A release or a branch reset can reduce the count.
 
-`N` is the exact number of commits reachable from `dev` that are not reachable
-from `main`:
+## Automatic updates
+
+The **Sync development version** workflow runs on pushes to dev. A main
+update also requests a run on dev. Contributors leave version metadata alone.
+The workflow waits briefly to group consecutive merges and updates `VERSION`
+and the two README dev links in one commit. It verifies the count before
+publishing and discards the candidate if dev has moved. An already aligned
+checkout produces no commit.
+
+Only the dev job uses the `dev-version` environment and its
+`DEV_VERSION_SSH_KEY` for publishing. Keep that environment restricted to
+the dev branch. The dev ruleset exception applies to **all writable deploy
+keys** in the repository. Review this before adding any more keys.
+
+To recover after an interrupted run, dispatch the workflow on dev. To check
+the remote version from a full clone, run
 
 ```bash
-git rev-list --count main..dev
+git fetch origin main dev
+git rev-list --count origin/main..origin/dev
+git show origin/dev:VERSION
 ```
 
-This makes the development version traceable to the branch graph. Maintainers
-update `VERSION` after integrating work into `dev`, and the value must match
-that count. Ordinary contributor pull requests should not edit release
-metadata as a side effect. If `main` advances for a release or hotfix, the
-maintainer synchronizes `dev` and recalculates the distance before the next
-development integration.
+From a clean, up-to-date dev checkout, run `bash tools/validate_dev_version.sh`
+to verify both the release line and distance locally.
 
-The repository provides `tools/validate_dev_version.sh` and a push workflow for
-this check. The workflow is a consistency signal after integration. Release
-promotion still requires maintainer review and the runtime evidence gate.
+## Stable releases
 
-Stable releases update `VERSION`, `PROJECT_RELEASE.env`, both README files, and
-the top `CHANGELOG.md` entry together. The release tag and GitHub Release are
-created separately.
+Maintainers set the stable version on main and align `PROJECT_RELEASE.env`,
+both READMEs and the top `CHANGELOG.md` entry. Create the release tag and
+GitHub Release separately. The sync workflow only writes to dev.
