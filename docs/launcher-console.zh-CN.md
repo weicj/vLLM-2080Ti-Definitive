@@ -245,8 +245,8 @@ Profile、拓扑、运行参数）。
   未选模型时只显示“请先选择模型”提示；所选架构没有独立专属项时提示其模型专属设置仍
   保留在对应功能组中。
 
-使用 Qwen4 MoE 时，在 **设置 → 对话** 中通过
-[Qwen4 历史思考](non-interactive-launch.zh-CN.md#qwen4-历史思考) 选择传给编码器的历史思考。
+在 **设置 → 对话** 中通过[历史思考](non-interactive-launch.zh-CN.md#历史思考)选择传给编码器的历史思考。
+Qwen4 MoE 和 Muse-Glimmer 默认使用 `off`，其他标准镜像路线默认使用 `native`。
 
 属于 KV、并行等功能组的模型专属设置（例如 KV 中的 `NEMO_KV_GPU_MIB`、并行中的
 `QWEN4_PARALLEL`/`MUSE_PARALLEL`）留在原分类中，排序到最前，并使用相同的专属底色、

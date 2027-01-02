@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CPU-only tests for Qwen4 native chat history handling."""
+"""CPU-only tests for shared chat history handling."""
 
 import sys
 import unittest
@@ -7,7 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "docker/sm75/runtime/qwen4"))
+sys.path.insert(0, str(ROOT / "docker/sm75/runtime/shared"))
 from thinking_history import filter_thinking_history
 
 LOOP = "Hmm — hmm, hmm. " * 43 + "Search the next section."
@@ -85,7 +85,7 @@ class ThinkingHistoryTests(unittest.TestCase):
             )
 
     def test_invalid_policy(self):
-        with self.assertRaisesRegex(ValueError, "QWEN4_THINKING_HISTORY"):
+        with self.assertRaisesRegex(ValueError, "THINKING_HISTORY"):
             filter_thinking_history([], "unknown")
 
 

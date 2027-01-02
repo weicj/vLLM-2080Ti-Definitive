@@ -237,25 +237,35 @@ decode 输出逐 token 一致；多轮贪心输出在第 2 轮共享前 24–26 
 可选项，不是默认 Profile 设置；launcher console 在 **缓存** 分类中提供 **SWA
 下一轮前缀保留** 开关及保留检查间隔。
 
-## Qwen4 历史思考
+## 历史思考
 
-使用 Qwen4 MoE（`MODEL_FAMILY=qwen4_moe`）时，在启动命令中加入
-`--qwen4-thinking-history adaptive` 或 `--set QWEN4_THINKING_HISTORY=adaptive`，
-通过 `--print-config` 中的 `history=` 核对。设置可保存到实例预设，重启服务后生效，
-请勿写入路线 Profile。非默认选项要求镜像包含本仓库的历史过滤功能。
-如果启动器拒绝旧镜像，请执行 `./build.sh` 重建，或改回 `native`。
+启动器对 **Qwen4 MoE 和 Muse-Glimmer 默认使用 `off`**。这会移除历史助手消息的显式思考字段，
+包括同一轮用户请求中之前各次工具调用的思考。当前轮仍可正常思考。
 
-| 策略 | 传给原生对话编码器的历史 |
+| 启动路线 | 默认值 | 其他可选项 |
+| --- | --- | --- |
+| Qwen4-35B-A3B、Muse-Glimmer | `off` | `native`、`last`、`adaptive` |
+| Qwen3.6、Qwen3.8、Flash Next、Inkling 2、DeepSeek V4.1 | `native` | `off`、`last`、`adaptive` |
+| NemoChonk（独立镜像） | 维持原行为 | 无此选项 |
+
+在启动命令中加入 `--thinking-history native` 或等价的 `--set THINKING_HISTORY=native`
+可恢复模型原生行为。通过 `--print-config` 中的 `history=` 核对，重启服务后生效。
+显式设置可保存到实例预设，请勿写入路线 Profile。**从旧镜像升级时**，除 `native` 外的
+所有策略都需要执行 `./build.sh` 重建镜像，包括 Qwen4 MoE 和 Muse 的新默认值。
+启动前检查会确认镜像是否支持该功能。
+
+| 策略 | 传给模型对话编码器的历史 |
 | --- | --- |
-| `native`（默认） | 保留原始历史，由模型原生的 `preserve_thinking` 规则处理。 |
+| `native` | 保留原始历史，由模型原生模板处理。 |
 | `off`（Disabled） | 移除所有历史助手消息中的显式思考字段。 |
 | `last`（Keep Last） | 仅保留最近一次非空思考，即使它出现了复读。 |
 | `adaptive`（实验性） | 仅移除以短片段连续重复为主的思考。 |
 
-渲染器只过滤助手消息的 `reasoning` 和 `reasoning_content` 字段，保留正文（包括正文中的
-`<think>` 字样）、工具调用、参数、ID 和工具结果。模型仍可根据
-`chat_template_kwargs.preserve_thinking=false` 进一步清理旧思考。在 Qwen4-35B-A3B 上，
-仅设置这个参数仍会保留最后一条用户消息之后的工具调用思考。
+过滤发生在各模型渲染对话之前，只处理助手消息的 `reasoning` 和 `reasoning_content` 字段，
+保留正文（包括正文中的 `<think>` 字样）、工具调用、参数、ID 和工具结果。
+客户端只发送正文时，过滤不会产生影响。模型模板仍可进一步清理思考。
+在 Qwen4-35B-A3B 上，仅设置 `preserve_thinking=false` 仍会保留最后一条用户消息之后的工具调用思考。
+Muse-Glimmer 1.5 的模板直接读取显式思考字段，不检查这个开关。
 
 `adaptive` 对至少 512 个字符的思考字段，从开头和四分之一、二分之一、四分之三处
 查找连续 8 次完全相同的片段。片段长度为 1 至 64 个字符，须含字母、汉字或数字。

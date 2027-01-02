@@ -1394,16 +1394,28 @@ ENV
   build_args 127.0.0.1
   assert_qsa_flags "Qwen4 FP8 DCP1"
   (
-    if profile_key_is_allowed QWEN4_THINKING_HISTORY; then
-      echo "Route profiles must exclude QWEN4_THINKING_HISTORY" >&2
+    if profile_key_is_allowed THINKING_HISTORY; then
+      echo "Route profiles must exclude THINKING_HISTORY" >&2
       exit 1
     fi
-    QWEN4_THINKING_HISTORY=native docker_server_options
-    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " != *" QWEN4_THINKING_HISTORY="* ]]
-    QWEN4_THINKING_HISTORY=adaptive docker_server_options
-    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " == *" QWEN4_THINKING_HISTORY=adaptive "* ]]
-    MODEL_FAMILY=qwen35 QWEN4_THINKING_HISTORY=off docker_server_options
-    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " != *" QWEN4_THINKING_HISTORY="* ]]
+    unset THINKING_HISTORY
+    for family in qwen4_moe muse_glimmer; do
+      assert_eq off "$(MODEL_FAMILY=$family effective_thinking_history)" "$family history default"
+    done
+    for family in qwen35 qwen35moe qwen4 inkling2 deepseek_v41; do
+      assert_eq native "$(MODEL_FAMILY=$family effective_thinking_history)" "$family history default"
+    done
+    assert_eq "" "$(MODEL_FAMILY=nemochonk THINKING_HISTORY=off effective_thinking_history)" "Nemo image"
+    docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " == *" THINKING_HISTORY=off "* ]]
+    THINKING_HISTORY=native docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " != *" THINKING_HISTORY="* ]]
+    THINKING_HISTORY=adaptive docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " == *" THINKING_HISTORY=adaptive "* ]]
+    MODEL_FAMILY=qwen35 docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " != *" THINKING_HISTORY="* ]]
+    MODEL_FAMILY=qwen35 THINKING_HISTORY=last docker_server_options
+    [[ " ${DOCKER_RUNTIME_OPTIONS[*]} " == *" THINKING_HISTORY=last "* ]]
   )
   docker_server_options
   opts=$(printf '%s

@@ -23,7 +23,12 @@ fixture_dir=$(mktemp -d)
 trap 'rm -rf -- "$fixture_dir"' EXIT
 mkdir -p "$fixture_dir/model" "$fixture_dir/logs" "$fixture_dir/runtime" "$fixture_dir/bin"
 printf '{}\n' > "$fixture_dir/model/config.json"
-printf '#!/bin/sh\nexit 0\n' > "$fixture_dir/bin/docker"
+cat > "$fixture_dir/bin/docker" <<'SH'
+#!/bin/sh
+if [ "$3" = --format ]; then
+  echo "${HISTORY_SUPPORT:-1}"
+fi
+SH
 cat > "$fixture_dir/bin/nvidia-smi" <<'SH'
 #!/bin/sh
 printf '0, GPU-aaaa, Tesla T10, 7.5, 16384, 16000, 0, 0\n'
@@ -68,6 +73,13 @@ assert checks["runtime.image"]["status"] == "pass", checks["runtime.image"]
 assert checks["gpu.devices"]["status"] == "pass", checks["gpu.devices"]
 assert checks["disk_kv.config"]["status"] == "pass", checks["disk_kv.config"]
 PY
+
+if old_report=$(HISTORY_SUPPORT=0 ./launcher.sh --preflight-json "${common_args[@]}"); then
+  echo "Muse should reject a runtime missing the default history filter" >&2
+  exit 1
+fi
+grep -q -- '--thinking-history native' <<<"$old_report"
+HISTORY_SUPPORT=0 ./launcher.sh --preflight-json "${common_args[@]}" --thinking-history native >/dev/null
 
 text_report=$(./launcher.sh --preflight "${common_args[@]}")
 grep -q 'Launch summary:' <<<"$text_report"

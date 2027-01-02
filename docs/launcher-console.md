@@ -332,9 +332,9 @@ right pane already names the selected model family):
   options it explains that its model-only settings stay in their functional
   groups.
 
-For Qwen4 MoE, open **Settings → Chat** and choose
-[Qwen4 thinking history](non-interactive-launch.md#qwen4-thinking-history)
-to control which previous assistant thoughts reach the encoder.
+Open **Settings → Chat** and choose [Thinking history](non-interactive-launch.md#thinking-history)
+to control which previous assistant thoughts reach the encoder. Qwen4 MoE and
+Muse-Glimmer default to `off`. Other standard-image routes default to `native`.
 
 Model-only settings that belong to a functional group (for example
 `NEMO_KV_GPU_MIB` in **KV**, or `QWEN4_PARALLEL` / `MUSE_PARALLEL` in

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Optional history filtering for the fork's native Qwen4 chat renderer."""
+"""Filter explicit assistant reasoning before model-specific chat rendering."""
 
 from collections.abc import Mapping
 from typing import TypeVar, cast
@@ -45,7 +45,7 @@ def filter_thinking_history(messages: list[_Message], policy: str) -> list[_Mess
     if policy == "native":
         return messages
     if policy not in ("off", "last", "adaptive"):
-        raise ValueError(f"Invalid QWEN4_THINKING_HISTORY: {policy!r}")
+        raise ValueError(f"Invalid THINKING_HISTORY: {policy!r}")
 
     result = messages.copy()
     kept_last = False

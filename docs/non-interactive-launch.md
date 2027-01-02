@@ -305,30 +305,42 @@ identical. This is an opt-in option, not a default profile setting. The
 launcher console exposes it under **Cache** as **SWA next-turn prefix
 retention** together with the retention interval.
 
-## Qwen4 thinking history
+## Thinking history
 
-For Qwen4 MoE (`MODEL_FAMILY=qwen4_moe`), add
-`--qwen4-thinking-history adaptive` or `--set QWEN4_THINKING_HISTORY=adaptive`
-to the launch command. Check `history=` in `--print-config`. Save the setting
-in an instance preset and restart the service to apply it. Keep it out of route
-profiles. Non-default policies require an image built with this fork's history
-filter. If the launcher rejects an older image, run `./build.sh` or select `native`.
+The launcher defaults to **`off` for Qwen4 MoE and Muse-Glimmer**. This
+removes explicit reasoning from previous assistant messages, including earlier
+tool steps in the same user turn. The current response can still use reasoning.
 
-| Policy | What the native chat encoder receives |
+| Launcher routes | Default | Other choices |
+| --- | --- | --- |
+| Qwen4-35B-A3B, Muse-Glimmer | `off` | `native`, `last`, `adaptive` |
+| Qwen3.6, Qwen3.8, Flash Next, Inkling 2, DeepSeek V4.1 | `native` | `off`, `last`, `adaptive` |
+| NemoChonk (separate image) | Unchanged | History filter unavailable |
+
+Add `--thinking-history native` to restore the checkpoint's behavior. The
+equivalent setting is `--set THINKING_HISTORY=native`. Check `history=` in
+`--print-config`, then restart the service. Save explicit choices in an
+instance preset. Keep them out of route profiles. **Upgrading from an older
+image** requires `./build.sh` for all policies except `native`, including the
+new default on Qwen4 MoE and Muse. Preflight checks for image support.
+
+| Policy | What reaches the model's chat encoder |
 | --- | --- |
-| `native` (default) | The original history, with the checkpoint's usual `preserve_thinking` behavior. |
-| `off` (Disabled) | All previous assistant messages without their explicit thinking fields. |
-| `last` (Keep Last) | Only the latest nonempty assistant thought, even if it repeats. |
+| `native` | Original history, subject to the checkpoint's own template rules. |
+| `off` (Disabled) | All assistant messages without their explicit reasoning fields. |
+| `last` (Keep Last) | Only the latest nonempty assistant thought, even if repetitive. |
 | `adaptive` (experimental) | All thoughts except those dominated by short, exact loops. |
 
-The renderer filters only `reasoning` and `reasoning_content` on assistant
-messages. It keeps visible content (including literal `<think>` text), tool
-calls, arguments, IDs and results. The checkpoint can still discard older
-thoughts with `chat_template_kwargs.preserve_thinking=false`. On Qwen4-35B-A3B,
-that flag alone retains thinking from tool calls after the last user message.
+The filter runs before model-specific chat rendering. It removes only
+`reasoning` and `reasoning_content` from assistant messages. It keeps visible
+content (including literal `<think>` text), tool calls, arguments, IDs and
+results. It has no effect if the client sends only visible text. The model's
+template can still drop thoughts. In Qwen4-35B-A3B, `preserve_thinking=false`
+alone keeps tool-step reasoning after the last user message. The Muse-Glimmer
+1.5 template reads explicit reasoning without consulting that flag.
 
-Adaptive checks each field of at least 512 characters at the start and quarter
-points. It looks for eight consecutive copies of a 1–64 character unit with
+Adaptive checks fields of at least 512 characters at the start, 25%, 50% and
+75%. It looks for eight consecutive copies of a 1–64 character unit containing
 a letter or digit. If non-overlapping copies of that eight-repeat block cover
 at least half the field, both thinking fields on that message are removed.
 It can miss near-repeats or drop legitimate repetitions. Check multi-step
