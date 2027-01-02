@@ -78,17 +78,20 @@ def _refused_by_worker(params):
 def main():
     for name, (limit, given) in CASES.items():
         for count in (limit, limit + 1):
+            params_refused = False
             try:
                 params = _params(**given(count))
             except VLLMValidationError as error:
                 # vLLM 0.36 already checks bad_words totals in
                 # update_from_tokenizer; it is still refused before the engine.
+                params_refused = True
                 early, worker = str(error), None
             else:
                 early, worker = _refused_early(params), _refused_by_worker(params)
             print(f"{name} {count}: early={early!r} worker={worker!r}")
             assert (early is not None) == (count > limit), name
-            if worker is not None or count <= limit:
+            assert count > limit or not params_refused, name
+            if not params_refused:
                 assert (worker is not None) == (count > limit), name
             assert early is None or name in early, name
     # Without min_tokens the sampler never sees the stop tokens.
