@@ -1,6 +1,29 @@
 --- a/vllm/model_executor/models/muse_glimmer.py
 +++ b/vllm/model_executor/models/muse_glimmer.py
-@@ -1021,17 +1021,66 @@
+@@ -31,6 +31,7 @@
+ adapter/projection stack.
+ """
+ 
++import os
+ import math
+ from collections.abc import Iterable, Mapping, Sequence
+ from itertools import islice
+@@ -119,6 +120,14 @@
+ 
+ logger = init_logger(__name__)
+ 
++# Opt-in: merging q/k/v and the output gate on first forward creates new packed
++# weight buffers while other weights keep old allocator segments alive, which
++# can reduce the KV-cache budget on 16 GiB T10 profiles. Keep it off by default
++# until load-time weight layout packing replaces the forward-time torch.cat.
++_MUSE_W4A8_MERGE_OUTPUT_GATE = os.getenv(
++    "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE", "0"
++).strip().lower() in {"1", "true", "yes"}
++
+ 
+ def _text_config(config):
+     """MuseGlimmer checkpoints may nest the text config under ``text_config``
+@@ -1021,17 +1030,69 @@
              prefix=f"{prefix}.attn",
          )
  
@@ -12,6 +35,8 @@
 +        68. Packed weights are stored per 16-row tile, so the gate's tiles are
 +        appended to q/k/v's and every output row is computed as before.
 +        """
++        if not _MUSE_W4A8_MERGE_OUTPUT_GATE:
++            return False
 +        qkv, gate = self.qkv_proj, self.output_gate_proj
 +        qkv_rows = self.q_size + 2 * self.kv_size
 +        # Loading weights again resets the row count, and both layers merge again.
@@ -42,6 +67,7 @@
 +        )
 +        qkv._w4a8_codes, qkv._w4a8_params = codes, params
 +        qkv._w4a8_n = qkv._w4a8_npad = qkv_rows + self.q_size
++        gate._w4a8_n = gate._w4a8_npad = 0
 +        gate._w4a8_codes = codes.new_empty(0)
 +        gate._w4a8_params = params.new_empty(0)
 +        logger.info_once("Muse W4A8: output gate merged into q/k/v")
@@ -68,7 +94,7 @@
  
          # QK-norm over head_dim, fp32, applied BEFORE RoPE; then pre-scale q.
          q = q.reshape(-1, self.head_dim)
-@@ -1046,6 +1095,11 @@
+@@ -1046,6 +1107,11 @@
  
          attn_output = self.attn(q, k, v)
  

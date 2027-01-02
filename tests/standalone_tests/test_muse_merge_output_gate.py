@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import torch
 from vllm_sm75_muse import w4a8
 
+import vllm.model_executor.models.muse_glimmer as muse_glimmer
 from vllm.model_executor.models.muse_glimmer import MuseGlimmerAttention
 
 DEV = torch.device("cuda")
@@ -51,6 +52,9 @@ def main() -> None:
     torch.manual_seed(0)
     attn = SimpleNamespace(q_size=Q, kv_size=KV)
     merge = MuseGlimmerAttention._merge_output_gate
+    attn.qkv_proj, attn.output_gate_proj = make_layer(Q + 2 * KV), make_layer(Q)
+    assert not merge(attn) and attn.qkv_proj._w4a8_n == Q + 2 * KV
+    muse_glimmer._MUSE_W4A8_MERGE_OUTPUT_GATE = True
     for _ in range(2):  # the second pass stands for reloaded weights
         attn.qkv_proj, attn.output_gate_proj = make_layer(Q + 2 * KV), make_layer(Q)
         before = SimpleNamespace(**vars(attn.qkv_proj)), SimpleNamespace(
@@ -58,6 +62,8 @@ def main() -> None:
         )
         assert merge(attn) and merge(attn)
         assert attn.qkv_proj._w4a8_n == 2 * (Q + KV)
+        assert attn.output_gate_proj._w4a8_n == 0
+        assert attn.output_gate_proj._w4a8_npad == 0
         assert attn.output_gate_proj._w4a8_codes.numel() == 0
         stream = torch.cuda.current_stream(DEV).cuda_stream
         for m in (1, 2, 7, 8, 9, 16, 24, 32, 33, 64, 65, 128, 129, 500, 1024, 2048):

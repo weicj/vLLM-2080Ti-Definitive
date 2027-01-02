@@ -70,7 +70,12 @@
     验证），但需通过 `VLLM_TRITON_NONCAUSAL_SPLITK=1` 显式开启（默认 `0`）。
     默认情况下其他非因果 Triton 调用方不受影响；split-K 合并可能改变与非
     split 路径的低位 FP16 舍入结果。
-18. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
+18. 默认镜像还会应用 `patches/muse/w4a8-merge-output-gate.patch`。合并逻辑
+    需通过 `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` 显式开启（默认 `0`）：首次
+    forward 的 `torch.cat` 在其他权重仍占用旧分配器段时会留下碎片，并减少
+    16 GiB T10 档位的 KV cache 预算。在改为加载期直接打包权重布局之前保持
+    关闭。
+19. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
     源码。`Dockerfile.nemo` 不包含该补丁。
 
 ## SM75 通用 W4/W8 INT8 后端
