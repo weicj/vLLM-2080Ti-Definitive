@@ -15,7 +15,7 @@ which source tree, and in what order.
 | `patches/shared/` | Ordered shared vLLM patches applied to site-packages; the filenames keep the `0001`–`0019` order. |
 | `patches/humming/` | Humming kernel patches, the final SM75 INT8 epilogue fix, and `sm75-wint8.patch` (generic SM75 W4/W8 INT8 linear registration and dispatch). |
 | `patches/kv_cache/` | Prefix-cache patches; `swa-next-turn-retention.patch` adds opt-in SWA next-turn KV retention (`VLLM_SWA_NEXT_TURN_RETENTION`, off by default). |
-| `patches/sampling/` | `sampler-list-limits.patch` refuses requests with more token ids than the worker's sampler has room for, instead of letting them end the engine; `trace-replay-max-len.patch` rejects trace replay token lists longer than the model's maximum context length. |
+| `patches/sampling/` | `sampler-list-limits.patch` refuses requests with more token ids than the worker's sampler has room for, instead of letting them end the engine; `sampler-list-limits-nemo.patch` refuses sampler token lists larger than the vLLM 0.36 Nemo worker's fixed buffers; `trace-replay-max-len.patch` rejects trace replay token lists longer than the model's maximum context length. |
 | `patches/<model>/` | Model-specific patches for `muse`, `qwen4`, `qwen-flash`, `nemo`, `deepseek-v41`, `inkling`, `marlin` and `steering`. Variant subdirectories (`qwen4/dspine2`, `qwen-flash/gguf`, `nemo/overrides`) preserve their own groups. |
 | `runtime/<model>/` | Build-time sources, CUDA files, Python modules and build scripts copied into the image. `runtime/w_int8/` is the model-agnostic SM75 W4/W8 x INT8 linear operator (`vllm_sm75_wint8` package plus `sm75_wint8.py` vLLM glue). |
 | `flashqla-LICENSE` | Upstream license for the FlashQLA sources. |
