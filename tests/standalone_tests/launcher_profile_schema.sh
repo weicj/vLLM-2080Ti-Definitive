@@ -162,6 +162,19 @@ JSON
   TOOL_CALL_PARSER=qwen3_xml
   apply_family_tool_parser_default
   assert_eq muse_glimmer "$TOOL_CALL_PARSER" "Muse default tool call parser"
+  (
+    menu_select() { printf 'auto tool choice\n'; }
+    prompt_default() { printf '%s\n' "$2"; }
+    save_manager_state() { :; }
+    TOOL_CALL_PARSER=qwen3_xml
+    edit_tool_calling_menu
+    assert_eq muse_glimmer "$TOOL_CALL_PARSER" "parser the menu offers for Muse after Qwen"
+    set_config_override TOOL_CALL_PARSER qwen3_xml test
+    edit_tool_calling_menu
+    assert_eq qwen3_xml "$TOOL_CALL_PARSER" "explicit tool call parser in the menu"
+    apply_family_tool_parser_default
+    assert_eq qwen3_xml "$TOOL_CALL_PARSER" "explicit tool call parser at the start"
+  )
 
   MODEL_FAMILY=qwen35
   MODEL_DIR=/models/qwen

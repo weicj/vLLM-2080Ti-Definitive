@@ -3472,14 +3472,22 @@ family_tool_call_parser() {
   esac
 }
 
-apply_family_tool_parser_default() {
-  if config_key_has_explicit_value TOOL_CALL_PARSER; then
+clear_stale_family_tool_parser() {
+  if config_key_has_explicit_value TOOL_CALL_PARSER ||
+    [[ "${TOOL_CALL_PARSER:-}" == "$(family_tool_call_parser)" ]]; then
     return 0
   fi
   case "${MODEL_FAMILY:-}:${TOOL_CALL_PARSER:-}" in
     # The default of a family selected before does not fit this one.
     qwen4_moe:*|*:qwen3_xml|*:qwen4|*:muse_glimmer) TOOL_CALL_PARSER="" ;;
   esac
+}
+
+apply_family_tool_parser_default() {
+  if config_key_has_explicit_value TOOL_CALL_PARSER; then
+    return 0
+  fi
+  clear_stale_family_tool_parser
   TOOL_CALL_PARSER=${TOOL_CALL_PARSER:-$(family_tool_call_parser)}
 }
 
@@ -6525,6 +6533,7 @@ edit_tool_calling_menu() {
       ;;
     "auto tool choice")
       ENABLE_AUTO_TOOL_CHOICE=1
+      clear_stale_family_tool_parser
       if [[ -z "${TOOL_CALL_PARSER:-}" ]]; then
         TOOL_CALL_PARSER=$(prompt_default "Tool call parser" "$(family_tool_call_parser)") || return 0
       fi
