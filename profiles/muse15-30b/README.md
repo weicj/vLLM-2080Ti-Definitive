@@ -12,9 +12,11 @@ Muse profiles are organized first by quality tier and then by quantization: `mus
 profiles/muse15-30b/
 ├── quality/
 │   ├── int4_w4a8/
-│   │   └── 2x16G/tp2/
+│   │   ├── 2x16G/tp2/
+│   │   └── 2x22G/tp2/
 │   ├── nvfp4_w4a16/
 │   │   ├── 2x16G/tp2/
+│   │   ├── 2x22G/tp2/
 │   │   └── 4x16G/
 │   │       ├── tp2pp2/
 │   │       └── tp4/
@@ -44,7 +46,7 @@ The table below summarizes the validated INT4 W4A8 tiers. The same tier names ar
 
 | Tier | Tuning switches | Context profiles | Output vs baseline | Decode gain | Extra GPU memory |
 | --- | --- | --- | --- | --- | --- |
-| `quality/` | all off | 2 × 400K FP8 KV | baseline reference | — | — |
+| `quality/` | all off | 2 × 400K and 2x22G 1 × 1M FP8 KV | baseline reference | — | — |
 | `normal/` | plan-ahead only (`VLLM_DFLASH_PREP_SEQ_LENS=1`) | existing 2 × 400K, 2 × 500K, 1 × 1M, 4 × 220K and 2x22G 3 × 1M profiles | bit-identical | about +11–14% | lazy ~2 MiB GPU + 2 MiB pinned host per active wrapper |
 | `fast/` | merge gate + plan-ahead (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`) | 2 × 350K FP8 KV | bit-identical | about +17–20% | +0.50 GiB/GPU consumed; 723,434 tokens at 2 × 350K (−16.7% vs 868,308 at the same 2 × 350K context; −17.6% vs 877,872 at 2 × 400K) |
 | `aggressive/` | all three, adding `VLLM_TRITON_NONCAUSAL_SPLITK=1` | existing 2 × 350K and 3 × 220K FP8 KV profiles | may diverge on open-ended greedy tasks | about +22–30% | same +0.50 GiB/GPU as `fast/` |
@@ -72,6 +74,16 @@ Weights [Muse-Glimmer-1.5-30B-INT4](https://huggingface.co/meta-models/Muse-Glim
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 | 877,872 | 2,579.40 / 203.04 | 2,291.98 / 206.43 | 381.27 |
 
+#### 2x22G
+
+tested on 2x2080Ti 22 GiB.
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](quality/int4_w4a8/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,317,194 | 3,758.28 / 273.23 | 3,241.66 / 275.51 | — |
+
+The 1 × 1M FP8-KV profile was measured on the v0.3.10 image at 260 W per card with an NVLink bridge, in launcher mode `fast` with prefix caching on: medians of four server starts. A single request with 1,047,239 prompt tokens and 64 output tokens completed, and so did one with 16 images of 1,792 × 1,792 pixels. Keep `GPU_UTIL=0.90`: at 0.94 the server ran out of memory at the first image of that size.
+
 ### nvfp4_w4a16
 
 Weights [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
@@ -87,6 +99,16 @@ tested on 2xT10.
 | [dflash2-nvfp4kv-4x375K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 375,000 | 1,619,061 | 1,328.19 / 199.40 | 1,176.79 / 199.92 | 592.04 |
 | [dflash2-nvfp4kv-8x170K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,392,617 | 1,331.11 / 198.51 | 1,185.07 / 194.73 | 796.79 |
 | [dflash2-fp8kv-1x900K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 900,000 | 1,011,828 | 1,394.86 / 196.48 | 1,305.04 / 197.85 | — |
+
+#### 2x22G
+
+tested on 2x2080Ti 22 GiB.
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](quality/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,514,138 | 1,605.94 / 258.80 | 1,490.32 / 266.74 | — |
+
+The 1 × 1M FP8-KV profile was measured on the v0.3.10 image at 260 W per card with an NVLink bridge, in launcher mode `fast` with prefix caching on: medians of four server starts. A single request with 1,047,239 prompt tokens and 64 output tokens completed, and so did one with 16 images of 1,792 × 1,792 pixels, all with the profile's `GPU_UTIL=0.94`. These numbers are from the checkpoint [Muse-Glimmer-1.5-30B-NVFP4-Uncensored](https://huggingface.co/Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored), an edited version of the official weights with the same configuration. The official checkpoint was not benchmarked.
 
 #### 4x16G
 

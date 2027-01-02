@@ -158,6 +158,7 @@ expected_profiles=(
   muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env
   muse15-30b/quality/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env
   muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env
+  muse15-30b/quality/int4_w4a8/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env
   muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env
   muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env
   muse15-30b/quality/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env
@@ -167,6 +168,7 @@ expected_profiles=(
   muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env
   muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env
   muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env
+  muse15-30b/quality/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env
   muse15-30b/quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-4x1M-text-image.env
   muse15-30b/quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env
   muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-2x1M-text-image.env

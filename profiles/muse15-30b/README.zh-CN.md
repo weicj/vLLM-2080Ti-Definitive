@@ -12,9 +12,11 @@ Muse Profile 先按质量档位、再按权重类型组织：`muse15-30b/{qualit
 profiles/muse15-30b/
 ├── quality/
 │   ├── int4_w4a8/
-│   │   └── 2x16G/tp2/
+│   │   ├── 2x16G/tp2/
+│   │   └── 2x22G/tp2/
 │   ├── nvfp4_w4a16/
 │   │   ├── 2x16G/tp2/
+│   │   ├── 2x22G/tp2/
 │   │   └── 4x16G/
 │   │       ├── tp2pp2/
 │   │       └── tp4/
@@ -44,7 +46,7 @@ profiles/muse15-30b/
 
 | 档位 | 调优开关 | 上下文 Profile | 相对基线的输出 | 解码收益 | 额外显存 |
 | --- | --- | --- | --- | --- | --- |
-| `quality/` | 全关 | 2 × 400K FP8 KV | 基线参考 | — | — |
+| `quality/` | 全关 | 2 × 400K 与 2x22G 1 × 1M FP8 KV | 基线参考 | — | — |
 | `normal/` | 仅提前规划（`VLLM_DFLASH_PREP_SEQ_LENS=1`） | 保留现有 2 × 400K、2 × 500K、1 × 1M、4 × 220K 与 2x22G 3 × 1M 档 | 逐字节一致 | 约 +11%～14% | 每个活跃 wrapper 懒分配约 2 MiB GPU + 2 MiB pinned host |
 | `fast/` | 合并门控 + 提前规划（`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`、`VLLM_DFLASH_PREP_SEQ_LENS=1`） | 2 × 350K FP8 KV | 逐字节一致 | 约 +17%～20% | 每卡多 +0.50 GiB 常驻显存；2 × 350K 下为 723,434 tokens（较同上下文 868,308 下降 16.7%；较 2 × 400K 的 877,872 下降 17.6%） |
 | `aggressive/` | 三项全开，新增 `VLLM_TRITON_NONCAUSAL_SPLITK=1` | 保留现有 2 × 350K 与 3 × 220K FP8 KV 档 | 部分开放题贪心轨迹可能分叉 | 约 +22%～30% | 与 `fast/` 相同的 +0.50 GiB/GPU |
@@ -66,6 +68,16 @@ profiles/muse15-30b/
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 | 877,872 | 2,579.40 / 203.04 | 2,291.98 / 206.43 | 381.27 |
 
+#### 2x22G
+
+在 2x2080Ti 22 GiB 上测试。
+
+| Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](quality/int4_w4a8/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,317,194 | 3,758.28 / 273.23 | 3,241.66 / 275.51 | — |
+
+1 × 1M FP8-KV 档在 v0.3.10 镜像上测得：每卡 260 W、NVLink 桥、启动器 `fast` 模式、开启前缀缓存，为 4 次启动的中位数。单个请求（1,047,239 个 prompt tokens、64 个输出 tokens）可完整运行，含 16 张 1,792 × 1,792 图片的请求也可完整运行。请保持 `GPU_UTIL=0.90`：设为 0.94 时，首张该尺寸的图片就会使服务器显存不足。
+
 ### nvfp4_w4a16
 
 权重 [Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) · DFlash2 草稿 [Muse-Glimmer-1.5-30B-NVFP4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant)
@@ -81,6 +93,16 @@ profiles/muse15-30b/
 | [dflash2-nvfp4kv-4x375K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-4x375K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 375,000 | 1,619,061 | 1,328.19 / 199.40 | 1,176.79 / 199.92 | 592.04 |
 | [dflash2-nvfp4kv-8x170K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,392,617 | 1,331.11 / 198.51 | 1,185.07 / 194.73 | 796.79 |
 | [dflash2-fp8kv-1x900K-text-image.env](quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 900,000 | 1,011,828 | 1,394.86 / 196.48 | 1,305.04 / 197.85 | — |
+
+#### 2x22G
+
+在 2x2080Ti 22 GiB 上测试。
+
+| Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-1x1M-text-image.env](quality/nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,514,138 | 1,605.94 / 258.80 | 1,490.32 / 266.74 | — |
+
+1 × 1M FP8-KV 档在 v0.3.10 镜像上测得：每卡 260 W、NVLink 桥、启动器 `fast` 模式、开启前缀缓存，为 4 次启动的中位数。单个请求（1,047,239 个 prompt tokens、64 个输出 tokens）可完整运行，含 16 张 1,792 × 1,792 图片的请求也可完整运行，均使用该 Profile 的 `GPU_UTIL=0.94`。数据使用 [Muse-Glimmer-1.5-30B-NVFP4-Uncensored](https://huggingface.co/Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored) 权重，即官方权重的修改版，配置相同。未对官方权重做基准测试。
 
 #### 4x16G
 
