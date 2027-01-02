@@ -4908,10 +4908,7 @@ class ConsoleApp(RenderMixin):
         if cached is not None and cached[0] == wanted:
             self.chat_prompt_current = cached[1]
             return
-        pool = [
-            f"chat_suggestion_{index}"
-            for index in range(1, data.CHAT_SUGGESTION_COUNT + 1)
-        ]
+        pool = [entry.id for entry in data.CHAT_PROMPT_SUGGESTIONS]
         random.shuffle(pool)
         per_window = data.CHAT_SUGGESTIONS_PER_WINDOW
         assignments: dict[int, list[str]] = {}
@@ -4922,11 +4919,25 @@ class ConsoleApp(RenderMixin):
         self.chat_prompt_pages[page_key] = (wanted, assignments)
         self.chat_prompt_current = assignments
 
-    def chat_prompt_suggestions(self, slot_idx: int) -> list[str]:
-        return [
-            self.tr(key)
-            for key in self.chat_prompt_current.get(slot_idx, [])
-        ]
+    def chat_prompt_suggestion(self, suggestion_id: str) -> data.ChatPromptSuggestion | None:
+        for entry in data.CHAT_PROMPT_SUGGESTIONS:
+            if entry.id == suggestion_id:
+                return entry
+        return None
+
+    def chat_prompt_candidates(self, slot_idx: int) -> list[data.ChatPromptSuggestion]:
+        entries: list[data.ChatPromptSuggestion] = []
+        for suggestion_id in self.chat_prompt_current.get(slot_idx, []):
+            entry = self.chat_prompt_suggestion(suggestion_id)
+            if entry is not None:
+                entries.append(entry)
+        return entries
+
+    def chat_prompt_text(self, suggestion_id: str) -> str:
+        entry = self.chat_prompt_suggestion(suggestion_id)
+        if entry is None:
+            return ""
+        return entry.prompt(self.lang)
 
     def ensure_chat_slots(self) -> None:
         wanted = self.max_concurrent_slots()
@@ -5140,6 +5151,52 @@ class ConsoleApp(RenderMixin):
             return False
         key = keys[self.chat_block_cursors.get(idx, 0) % len(keys)]
         return self.copy_chat_block(idx, key)
+
+    def chat_save_dir(self) -> Path:
+        override = os.environ.get("LAUNCHER_CHAT_SAVE_DIR", "").strip()
+        if override:
+            return Path(override).expanduser()
+        try:
+            downloads = Path.home() / "Downloads"
+            if downloads.is_dir():
+                return downloads
+            return Path.home()
+        except RuntimeError:
+            return Path.cwd()
+
+    def save_chat_block(self, index: int, key: str) -> bool:
+        self.ensure_chat_slots()
+        if not (0 <= index < len(self.chat_slots)):
+            return False
+        block = self.chat_slots[index].find_block(key)
+        if block is None or block.kind not in {"code", "html"}:
+            return False
+        extension = data.chat_block_extension(block.kind, getattr(block, "lang", None))
+        try:
+            directory = self.chat_save_dir()
+            directory.mkdir(parents=True, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            prefix = "chat-html" if extension == "html" else f"chat-{extension}"
+            base = f"{prefix}-{stamp}"
+            path = directory / f"{base}.{extension}"
+            counter = 2
+            while path.exists():
+                path = directory / f"{base}-{counter}.{extension}"
+                counter += 1
+            path.write_text(block.content, encoding="utf-8")
+        except OSError as exc:
+            self.toast(self.tr("chat_save_failed", error=str(exc)), "warn", ttl=6.0)
+            return False
+        self.toast(self.tr("chat_saved", path=str(path)), "ok", ttl=6.0)
+        return True
+
+    def save_focused_chat_block(self) -> bool:
+        idx = self.chat_focus
+        keys = self.chat_block_keys(idx)
+        if not keys:
+            return False
+        key = keys[self.chat_block_cursors.get(idx, 0) % len(keys)]
+        return self.save_chat_block(idx, key)
 
     def copy_text_to_clipboard(self, text: str) -> bool:
         try:
@@ -6877,6 +6934,9 @@ class ConsoleApp(RenderMixin):
         if ch in {"y", "Y"}:
             self.copy_focused_chat_block()
             return True
+        if ch in {"s", "S"}:
+            self.save_focused_chat_block()
+            return True
         return False
 
     def _handle_monitor_char(self, ch: str) -> bool:
@@ -7904,8 +7964,15 @@ class ConsoleApp(RenderMixin):
         if name == "chat_suggest":
             if len(arguments) >= 2:
                 idx = int(arguments[0])
-                self._focus_chat_input(idx)
-                self.chat_buffers[idx].set_text(str(arguments[1]))
+                self.ensure_chat_slots()
+                if 0 <= idx < len(self.chat_slots):
+                    prompt = self.chat_prompt_text(str(arguments[1]))
+                    if not prompt:
+                        prompt = str(arguments[1])
+                    self.chat_focus = idx
+                    self.chat_editing = False
+                    self.chat_buffers[idx].set_text(prompt)
+                    self.send_chat(idx)
             return
         if name == "chat_expand_all":
             self.expand_all_chat()
@@ -7916,6 +7983,10 @@ class ConsoleApp(RenderMixin):
         if name == "chat_copy":
             if len(arguments) >= 2:
                 self.copy_chat_block(int(arguments[0]), str(arguments[1]))
+            return
+        if name == "chat_save":
+            if len(arguments) >= 2:
+                self.save_chat_block(int(arguments[0]), str(arguments[1]))
             return
         if name == "chat_temperature":
             if arguments:

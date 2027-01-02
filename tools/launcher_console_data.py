@@ -419,30 +419,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_no_service_btn": "Go to launch page",
         "chat_empty_title": "Start a conversation",
         "chat_empty_hint": "Type below and press Enter. Each slot keeps its own history and live speed.",
-        "chat_suggestion_1": "Explain this model's throughput in one sentence",
-        "chat_suggestion_2": "Write a Python HTTP health check",
-        "chat_suggestion_3": "Summarize the current launch setup",
-        "chat_suggestion_4": "Explain how KV cache capacity is calculated",
-        "chat_suggestion_5": "Draft a benchmark plan for concurrent chat",
-        "chat_suggestion_6": "Compare FP8 and NVFP4 KV cache tradeoffs",
-        "chat_suggestion_7": "Suggest a safe GPU utilization and context size",
-        "chat_suggestion_8": "Help troubleshoot a slow model startup",
-        "chat_suggestion_9": "Explain prefill and decode latency in simple terms",
-        "chat_suggestion_10": "Write a curl request for the chat completions API",
-        "chat_suggestion_11": "Compare FP8 and BF16 model weights for 2080 Ti",
-        "chat_suggestion_12": "List common causes of CUDA out of memory",
-        "chat_suggestion_13": "Recommend a context length for a 22 GB card",
-        "chat_suggestion_14": "Explain speculative decoding in one paragraph",
-        "chat_suggestion_15": "Draft a checklist for validating a new profile",
-        "chat_suggestion_16": "Explain how prefix caching affects throughput",
-        "chat_suggestion_17": "Write a Python script to stream chat completions",
-        "chat_suggestion_18": "Compare tensor parallel and pipeline parallel tradeoffs",
-        "chat_suggestion_19": "Suggest a prompt to test long-context retrieval",
-        "chat_suggestion_20": "Explain what TTFT means for interactive chat",
-        "chat_suggestion_21": "Outline a smoke test for a newly launched model",
-        "chat_suggestion_22": "Explain quantization tradeoffs for local inference",
-        "chat_suggestion_23": "Recommend benchmark metrics for serving quality",
-        "chat_suggestion_24": "Help debug a chat request returning an error",
         "chat_placeholder": "Message slot {index}… (Enter send · Ctrl+J newline · Esc leave input)",
         "chat_placeholder_unfocused": "Click or press Tab to focus slot {index} input",
         "chat_send": "Send",
@@ -485,6 +461,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_copy": "Copy",
         "chat_copied": "Copied {label}",
         "chat_copy_failed": "Copy failed",
+        "chat_save": "Save",
+        "chat_saved": "Saved {path}",
+        "chat_save_failed": "Save failed: {error}",
         "help_title": "Launcher console help",
         "help_keys": "Keyboard & mouse",
         "help_key_nav": "Every mouse action has a keyboard route: pages and tabs use 1-9/Tab, lists use arrows/Enter, buttons use their letter shortcuts or focus + Enter, dialogs use arrows/Enter/Esc, and mouse clicks/wheel remain available. Esc always goes up one menu level (input → content → category → sidebar), so ←/→ stay available for text editing inside inputs. Monitor and Chat have a top-right fullscreen toggle (also Ctrl+F; Esc exits fullscreen). Double-click a model to use it, a folder to open it, or a profile to apply it.",
@@ -494,7 +473,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_launch": "Home: Q quit, C chat, M monitor, V live metrics (use buttons/Enter for start, stop, restart) · GPU: D DP, P TP/PP, O recommendation, R refresh, M manual GPUs, [ ] focus GPU, G toggle GPU · Models: D target/draft, U/Enter use, B parent, H home, G root, R recent, M manual path, C clear draft, / filter",
         "help_key_lists": "Lists: arrows/PgUp/PgDn move, Enter opens/applies, / focuses filter, M toggles matching profiles, [ ] scrolls profile preview · Chat: X stops generation, C clears",
         "help_key_chat": "Chat: Enter edit/send · ←→ move cursor while editing · Ctrl+J newline · Tab switch slot/page · page buttons switch 8-window pages · Temp/Thinking buttons adjust sampling · PgUp/PgDn/↑↓ scroll · Esc leave input, again to parent menu · X stop · C clear",
-        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · Y or the right-side Copy button on expanded Code/HTML headers copies the block · A / Z expand / collapse all · C clears the focused slot",
+        "help_key_fold": "Chat blocks: click a Thinking / Code / HTML header, or use [ ] to focus a block and Space/E to toggle it · Y or the right-side Copy button copies a Code/HTML block (even when collapsed); S or Save saves it as a local file · A / Z expand / collapse all · C clears the focused slot",
         "help_sources": "Data & behaviour",
         "help_source_monitor": "Monitor/chat speed uses vLLM /metrics (and falls back to vLLM log statistics). Launcher keeps live metrics (LIVE_METRICS=1) on by default.",
         "help_source_browser": "The model browser is read-only; it only inspects config.json and .gguf files. Launcher remains the single source of truth for startup validation.",
@@ -920,30 +899,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_no_service_btn": "前往启动页",
         "chat_empty_title": "开始对话",
         "chat_empty_hint": "在下方输入并按 Enter 发送。每个窗口拥有独立历史和实时速度。",
-        "chat_suggestion_1": "用一句话解释当前模型的吞吐表现",
-        "chat_suggestion_2": "写一个 Python HTTP 健康检查",
-        "chat_suggestion_3": "总结当前启动配置",
-        "chat_suggestion_4": "解释 KV cache 容量是如何计算的",
-        "chat_suggestion_5": "设计一份并发对话性能测试计划",
-        "chat_suggestion_6": "对比 FP8 与 NVFP4 KV cache 的取舍",
-        "chat_suggestion_7": "给出保守的 GPU 利用率和上下文长度起点",
-        "chat_suggestion_8": "帮我排查模型启动慢的原因",
-        "chat_suggestion_9": "用简单的话解释预填充和解码延迟",
-        "chat_suggestion_10": "写一个 chat completions API 的 curl 请求",
-        "chat_suggestion_11": "对比 2080 Ti 上 FP8 与 BF16 权重的差异",
-        "chat_suggestion_12": "列出常见的 CUDA 显存不足原因",
-        "chat_suggestion_13": "为 22 GB 显存推荐上下文长度",
-        "chat_suggestion_14": "用一段话解释投机解码",
-        "chat_suggestion_15": "整理一份新 Profile 的验证清单",
-        "chat_suggestion_16": "解释前缀缓存如何影响吞吐",
-        "chat_suggestion_17": "写一个流式调用 chat completions 的 Python 脚本",
-        "chat_suggestion_18": "对比张量并行与流水线并行的取舍",
-        "chat_suggestion_19": "设计一个测试长上下文检索的提示词",
-        "chat_suggestion_20": "解释 TTFT 对交互式对话意味着什么",
-        "chat_suggestion_21": "列出新启动模型的冒烟测试步骤",
-        "chat_suggestion_22": "解释本地推理中的量化取舍",
-        "chat_suggestion_23": "推荐衡量服务质量的基准指标",
-        "chat_suggestion_24": "帮我排查 Chat 请求返回错误的原因",
         "chat_placeholder": "给窗口 {index} 发消息…（Enter 发送 · Ctrl+J 换行 · Esc 退出输入）",
         "chat_placeholder_unfocused": "点击或按 Tab 聚焦窗口 {index} 输入框",
         "chat_send": "发送",
@@ -986,6 +941,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "chat_copy": "复制",
         "chat_copied": "已复制 {label}",
         "chat_copy_failed": "复制失败",
+        "chat_save": "保存",
+        "chat_saved": "已保存到 {path}",
+        "chat_save_failed": "保存失败：{error}",
         "help_title": "启动器控制台帮助",
         "help_keys": "键盘与鼠标",
         "help_key_nav": "鼠标上的每个操作都有纯键盘路径：页面/标签用 1-9/Tab，列表用方向键/Enter，按钮用字母快捷键或焦点+Enter，弹窗用方向键/Enter/Esc；鼠标点击与滚轮仍然可用。Esc 始终返回上一级菜单（输入 → 内容 → 分类 → 侧栏），输入框内的 ←/→ 始终留给文本编辑。监控页与对话页右上角都有全屏切换（也可按 Ctrl+F，Esc 退出全屏）。双击模型直接使用、双击目录进入、双击配置应用。",
@@ -995,7 +953,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "help_key_launch": "首页：Q 退出、C 对话、M 监控、V 实时指标（启动、停止、重启用按钮或 Enter） · GPU 页：D DP、P TP/PP、O 推荐、R 刷新、M 手动 GPU、[ ] 移动 GPU 焦点、G 切换 GPU · 模型页：D 目标/草稿、U/Enter 使用、B 上级、H 主目录、G 根目录、R 最近、M 手动路径、C 清除草稿、/ 筛选",
         "help_key_lists": "列表：方向键/PgUp/PgDn 移动、Enter 打开/应用、/ 聚焦筛选、M 仅看匹配配置、[ ] 滚动配置预览 · 对话：X 停止生成、C 清空",
         "help_key_chat": "对话：Enter 编辑/发送 · 编辑中 ←→ 移动光标 · Ctrl+J 换行 · Tab 切换窗口/翻页 · 页码按钮切换每页 8 个窗口 · 温度/思考按钮调整采样参数 · PgUp/PgDn/↑↓ 滚动 · Esc 退出输入，再按回上一级菜单 · X 停止 · C 清空",
-        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · 已展开的代码/HTML 标题右侧可点“复制”，或按 Y 复制焦点块 · A / Z 全部展开/收起 · C 清空当前窗口",
+        "help_key_fold": "对话块：点击“思考过程 / 代码 / HTML”标题，或用 [ ] 移动块焦点后按 Space/E 展开或折叠 · 代码/HTML 块标题右侧可点“复制”或按 Y 复制（折叠时也可用），点“保存”或按 S 保存为本地文件 · A / Z 全部展开/收起 · C 清空当前窗口",
         "help_sources": "数据与行为",
         "help_source_monitor": "监控与对话速度来自 vLLM /metrics，并在不可用时回退到日志统计；Launcher 默认开启实时指标（LIVE_METRICS=1）。",
         "help_source_browser": "模型浏览器只读，仅检查 config.json 与 .gguf 文件；最终启动校验仍由 Launcher 负责。",
@@ -8469,10 +8427,329 @@ def render_message(
     return lines
 
 
+@dataclass(frozen=True)
+class ChatPromptSuggestion:
+    id: str
+    label_en: str
+    label_zh: str
+    prompt_en: str
+    prompt_zh: str
+
+    def label(self, lang: str) -> str:
+        return self.label_zh if str(lang).lower().startswith("zh") else self.label_en
+
+    def prompt(self, lang: str) -> str:
+        return self.prompt_zh if str(lang).lower().startswith("zh") else self.prompt_en
+
+
+_CHAT_HTML_SUFFIX_ZH = (
+    "只输出一个完整、可直接在浏览器打开的单文件 HTML（CSS/JS 内联，"
+    "可按需通过 CDN 引入 Three.js），不要解释或输出额外文字。"
+)
+_CHAT_HTML_SUFFIX_EN = (
+    "Output only one complete, self-contained single-file HTML that opens "
+    "directly in a browser (inline CSS/JS; CDN Three.js allowed where needed), "
+    "with no explanation or extra text."
+)
+
+
+def _chat_prompt(
+    id: str,
+    label_zh: str,
+    label_en: str,
+    prompt_zh: str,
+    prompt_en: str,
+) -> ChatPromptSuggestion:
+    return ChatPromptSuggestion(
+        id=id,
+        label_en=label_en,
+        label_zh=label_zh,
+        prompt_en=f"{prompt_en} {_CHAT_HTML_SUFFIX_EN}",
+        prompt_zh=f"{prompt_zh}{_CHAT_HTML_SUFFIX_ZH}",
+    )
+
+
+CHAT_PROMPT_SUGGESTIONS: tuple[ChatPromptSuggestion, ...] = (
+    _chat_prompt(
+        "rain_711",
+        "711 雨夜便利店",
+        "Rainy 711 store",
+        "制作一个雨夜日式便利店街角微缩三维场景：第三视角，可拖拽、旋转、缩放，"
+        "三渲二动画氛围，暖光玻璃橱窗、自动贩卖机、湿路面与积水反射、雨丝和丰富的街角细节，"
+        "不要任何 UI。",
+        "Create a miniature 3D diorama of a Japanese convenience-store corner on "
+        "a rainy night: third-person view with drag/rotate/zoom, anime-style cel "
+        "shading, warm glowing windows, vending machine, wet pavement reflections, "
+        "rain and rich street details, with no UI.",
+    ),
+    _chat_prompt(
+        "sakura_station",
+        "樱花站",
+        "Sakura station",
+        "制作一个春日樱花电车街角的微缩三维场景：盛开的樱花树、复古电车与道口、"
+        "日式坡道街角、飘落花瓣和柔和日光，可拖拽、旋转、缩放，不要任何 UI。",
+        "Create a miniature 3D scene of a Japanese cherry-blossom tram corner: "
+        "blooming sakura trees, a retro tram and crossing, a sloped street, falling "
+        "petals and soft spring light, with drag/rotate/zoom and no UI.",
+    ),
+    _chat_prompt(
+        "voxel_pagoda",
+        "体素宝塔",
+        "Voxel pagoda",
+        "设计并制作一个精致丰富的体素艺术场景：带樱花树的花园中矗立一座彩色宝塔，"
+        "几何层次和细节要丰富，可拖拽、旋转、缩放。",
+        "Design and create an intricate voxel-art scene of a colorful pagoda in a "
+        "garden with cherry blossoms, with rich geometry and details and "
+        "drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "pelican_bike",
+        "鹈鹕骑车",
+        "Pelican on a bike",
+        "在网页中用内联 SVG 绘制一只骑自行车的鹈鹕，构图完整、造型清晰可辨、线条干净。",
+        "Draw an SVG of a pelican riding a bicycle inline in the page, with a "
+        "complete composition, recognizable shapes and clean lines.",
+    ),
+    _chat_prompt(
+        "bottle_sea",
+        "瓶中沧海",
+        "Bottle sea",
+        "制作一个用 Three.js 实现的「瓶中沧海」：镜头像无人机航拍一样飞越海面，"
+        "最后揭示整片海洋其实装在一个窗台玻璃瓶里，包含帆船、灯塔、鲸鱼和真实感海面。",
+        "Build \"bottle sea\" with Three.js: fly through the ocean like drone "
+        "footage, then reveal that the whole sea is inside a glass bottle on a "
+        "windowsill, with a sailboat, lighthouse and whale.",
+    ),
+    _chat_prompt(
+        "fishing_harbor",
+        "渔港",
+        "Fishing harbour",
+        "制作一个像素风等距微缩渔港（类似 Polgrain Pier）：漂浮小岛、码头小屋、灯塔、"
+        "栈桥、渔船、动态水面和可交互的钓鱼/昼夜天气效果。",
+        "Create a pixel-art isometric fishing-harbour diorama (Polgrain Pier): "
+        "floating island, dock huts, lighthouse, pier, boats, animated water and "
+        "interactive fishing/day-night weather.",
+    ),
+    _chat_prompt(
+        "resin_harbor",
+        "树脂港湾",
+        "Resin harbour",
+        "制作一块透明树脂中封存的地中海海湾小村：暖色石屋、瓦顶、礁石海岸、木码头与渔船，"
+        "透明侧壁能看见水色和厚度，可拖拽、旋转、缩放。",
+        "Create a Mediterranean harbour village sealed in a block of transparent "
+        "resin: warm stone houses, tiled roofs, rocky coast, wooden pier and boats, "
+        "with visible resin thickness and water colour, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "hakurei_shrine",
+        "博丽神社",
+        "Hakurei shrine",
+        "制作一个博丽神社微缩庭院：红白本殿立在石砌台地，穿过鸟居和石板参道进入前院，"
+        "配石灯笼、树木和像素风扫地巫女，可拖拽、旋转、缩放。",
+        "Create a miniature Hakurei shrine courtyard: red-and-white hall on a stone "
+        "terrace, torii gate and stone path, lanterns, trees and a pixel-art "
+        "sweeping shrine maiden, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "fuji_lake",
+        "富士山小湖",
+        "Fuji lake",
+        "制作一个富士山前小湖的微缩沙盒：雪顶富士山、沿岸樱花、栈桥和清晰湖面倒影，"
+        "可拖拽、旋转、缩放。",
+        "Create a miniature sandbox with a snow-capped Mount Fuji behind a small "
+        "lake, cherry blossoms along the shore, a wooden pier and clear reflections, "
+        "drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "guangzhou_arcade",
+        "广州骑楼",
+        "Guangzhou arcade",
+        "制作黄昏雨后广州骑楼老街微缩场景：三层骑楼、拱廊、暖黄灯箱、湿石板路和积水反光、"
+        "复古路灯与自行车，带轻微音乐律动，不要多余 UI。",
+        "Create a dusk-after-rain miniature Guangzhou arcade street: three-storey "
+        "arcade buildings, warm lightboxes, wet stone pavement reflections, a retro "
+        "streetlamp and bicycle with subtle music reactivity, no extra UI.",
+    ),
+    _chat_prompt(
+        "night_market",
+        "拾光夜市",
+        "Night market",
+        "制作一个「拾光夜市」微缩街景：十台餐车在灯笼串下排成夜市街，有霓虹招牌、蒸汽、"
+        "摊点小游戏和可拖拽旋转的视角。",
+        "Create a \"Night Market\" miniature street: ten food trucks under strings of "
+        "lanterns, neon signs, steam, a small ordering game and drag/rotate view.",
+    ),
+    _chat_prompt(
+        "shenzhen_voxel",
+        "体素夜市",
+        "Voxel night market",
+        "制作一个深圳雨后体素夜市沙盘：体素楼房与霓虹招牌、湿路水洼倒影、烟火摊档、"
+        "外卖电动车和行人，带 30 秒循环电影运镜。",
+        "Create a Shenzhen post-rain voxel night-market diorama: voxel buildings and "
+        "neon signs, wet puddle reflections, food stalls, delivery scooters and "
+        "pedestrians with a looping 30-second camera move.",
+    ),
+    _chat_prompt(
+        "container_port",
+        "集装箱港口",
+        "Container port",
+        "制作一个透明树脂断面的集装箱港口：岸桥吊机、彩色集装箱、货船、码头灯和水下航道光斑，"
+        "可拖拽、旋转、缩放。",
+        "Create a cross-section of a resin container port: gantry cranes, colorful "
+        "containers, cargo ship, dock lights and underwater channel light patterns, "
+        "drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "torii_tide",
+        "潮汐鸟居",
+        "Tidal torii",
+        "制作一个透明水块中的潮汐神社岛：海水随潮位升降，鸟居柱脚逐渐没入水中又露出，"
+        "配礁石和柔和光影，可拖拽、旋转、缩放。",
+        "Create a tidal shrine island inside a transparent block of water: the tide "
+        "rises and falls, torii pillars submerge and resurface, with rocks and soft "
+        "lighting, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "snowy_onsen",
+        "雪夜温泉",
+        "Snowy onsen",
+        "制作一个雪夜日式温泉旅馆微缩场景：木屋、露天风吕、蒸汽、飘雪和暖色灯笼，"
+        "营造安静温暖的冬夜氛围，可拖拽、旋转、缩放。",
+        "Create a snowy Japanese onsen inn miniature: wooden buildings, open-air "
+        "bath, steam, falling snow and warm lanterns in a quiet winter night, "
+        "drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "cloud_airship",
+        "云端温室",
+        "Cloud greenhouse",
+        "制作一个漂浮云海中的蒸汽朋克飞艇温室：穹顶玻璃温室、飞艇、悬空平台、植被与云雾光影，"
+        "可拖拽、旋转、缩放。",
+        "Create a steampunk airship greenhouse floating above a sea of clouds: glass "
+        "dome, airship, suspended platforms, plants and misty light, "
+        "drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "deep_sea_dome",
+        "深海穹顶",
+        "Deep-sea dome",
+        "制作一个透明深海水块中的圆形玻璃穹顶科研基地：海底地形、珊瑚、鱼群、舱室灯光和"
+        "水下光束，可拖拽、旋转、缩放。",
+        "Create a circular glass research dome in a deep-sea water block: seabed "
+        "terrain, coral, fish, cabin lights and underwater light beams, "
+        "drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "moon_lake",
+        "月球湖泊",
+        "Moon lake",
+        "制作一个封在岩层剖面中的月球湖泊微缩场景：环形山、月面湖泊、岩层切面和微弱星空，"
+        "可拖拽、旋转、缩放。",
+        "Create a lunar lake sealed in a geological cross-section: craters, moon "
+        "lake, rock strata and faint stars, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "volcano_island",
+        "火山岛",
+        "Volcano island",
+        "制作一个火山岛造陆模拟微缩场景：熔岩流入海中冷却结壳、新陆地逐渐生长、蒸汽和火光"
+        "动态变化，可拖拽、旋转、缩放。",
+        "Create a volcanic-island land-growth simulation diorama: lava flows into "
+        "the sea and crusts over, new land grows, with steam and firelight, "
+        "drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "autumn_bookstore",
+        "树顶书店",
+        "Treetop bookstore",
+        "制作一个秋日树顶书店微缩场景：巨大金黄秋树穿过两层街角书店，暖光窗户、书架、楼梯"
+        "和飘落树叶，可拖拽、旋转、缩放。",
+        "Create an autumn treetop bookstore miniature: a giant golden autumn tree "
+        "grows through a two-storey corner bookstore, warm windows, shelves, stairs "
+        "and falling leaves, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "changqing_apartment",
+        "常青公寓",
+        "Evergreen apartment",
+        "制作一个「常青公寓」微缩街角：老榕树穿过三层公寓废墟，气根沿断墙垂下，"
+        "街面裂缝中的积水像鱼群游动，可拖拽、旋转、缩放。",
+        "Create an \"Evergreen Apartment\" corner diorama: an old banyan tree grows "
+        "through a ruined three-storey apartment, aerial roots hang down broken "
+        "walls and puddles in street cracks ripple like fish, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "mist_clocktower",
+        "雾港钟楼",
+        "Mist clocktower",
+        "制作一个蒸汽朋克雾港钟楼微缩场景：钟楼机械结构、雾中港口、齿轮与灯光，"
+        "钟面显示当前本地时间，可拖拽、旋转、缩放。",
+        "Create a steampunk misty-harbour clocktower miniature: visible gears and "
+        "mechanical structure, foggy port, warm lights, and a clock face showing "
+        "local time, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "movement_svg",
+        "机芯爆炸图",
+        "Watch movement SVG",
+        "用内联 SVG 绘制一张精密的手动上链机芯爆炸图：零件沿装配轴线展开，带清晰引线和"
+        "中文标注，布局整洁。",
+        "Draw a precise inline SVG exploded diagram of a hand-wound watch movement: "
+        "components spread along an assembly axis with clean leader lines and labels, "
+        "tidy layout.",
+    ),
+    _chat_prompt(
+        "railway_world",
+        "铁道万象",
+        "Railway world",
+        "制作一个木桌上的 HO 比例铁路沙盘：主线环路、调车场、机车库、工业区、港口和小镇"
+        "彼此连通，有运行列车和可拖拽旋转视角。",
+        "Create an HO-scale model railway diorama on a wooden table: main loop, yard, "
+        "engine shed, industrial zone, harbour and town all connected, with running "
+        "trains and drag/rotate view.",
+    ),
+)
+
 CHAT_WINDOWS_PER_PAGE = 8
 CHAT_MAX_WINDOWS = 32
-CHAT_SUGGESTION_COUNT = 24
+CHAT_SUGGESTION_COUNT = len(CHAT_PROMPT_SUGGESTIONS)
 CHAT_SUGGESTIONS_PER_WINDOW = 3
+
+
+def chat_block_extension(kind: str, lang: str | None = None) -> str:
+    """Pick a convenient local file extension for a chat code/HTML block."""
+    if kind == "html":
+        return "html"
+    language = (lang or "").strip().lower()
+    return {
+        "html": "html",
+        "htm": "html",
+        "svg": "svg",
+        "xml": "xml",
+        "json": "json",
+        "javascript": "js",
+        "js": "js",
+        "typescript": "ts",
+        "ts": "ts",
+        "css": "css",
+        "python": "py",
+        "py": "py",
+        "bash": "sh",
+        "shell": "sh",
+        "sh": "sh",
+        "c": "c",
+        "cpp": "cpp",
+        "c++": "cpp",
+        "csharp": "cs",
+        "java": "java",
+        "go": "go",
+        "rust": "rs",
+        "sql": "sql",
+        "yaml": "yaml",
+        "yml": "yaml",
+        "markdown": "md",
+        "md": "md",
+    }.get(language, "txt")
 
 
 @dataclass

@@ -6038,8 +6038,7 @@ class ConsoleAppTests(unittest.TestCase):
             app.ensure_chat_slots()
             app.chat_editing = False
             pool = [
-                data.translate("en", f"chat_suggestion_{idx}")
-                for idx in range(1, data.CHAT_SUGGESTION_COUNT + 1)
+                entry.id for entry in data.CHAT_PROMPT_SUGGESTIONS
             ]
             cv = app.build_canvas(118, 34)
             suggestions = [
@@ -6073,15 +6072,28 @@ class ConsoleAppTests(unittest.TestCase):
                 and hit.action
                 and hit.action[0] == "chat_suggest"
             )
-            app.handle_mouse(
-                ui.MouseEvent(
-                    "press", suggestion_hit.x + 1, suggestion_hit.y, 0
+            expected_entry = next(
+                entry
+                for entry in data.CHAT_PROMPT_SUGGESTIONS
+                if entry.id == suggestion_hit.action[2]
+            )
+            sent_prompts: list[tuple[int, str]] = []
+
+            def fake_send_chat(index: int | None = None) -> None:
+                slot_index = app.chat_focus if index is None else index
+                sent_prompts.append(
+                    (slot_index, app.chat_buffers[slot_index].text)
                 )
-            )
-            self.assertEqual(
-                app.chat_buffers[0].text, suggestion_hit.action[2]
-            )
-            self.assertTrue(app.chat_editing)
+
+            with mock.patch.object(app, "send_chat", side_effect=fake_send_chat):
+                app.handle_mouse(
+                    ui.MouseEvent(
+                        "press", suggestion_hit.x + 1, suggestion_hit.y, 0
+                    )
+                )
+            self.assertEqual(sent_prompts, [(0, expected_entry.prompt("en"))])
+            self.assertFalse(app.chat_editing)
+            self.assertEqual(app.chat_focus, 0)
             # With messages, Clear is at the pane top-right and Send stays at
             # the right of the input field.
             slot = app.chat_slots[0]
@@ -6163,6 +6175,102 @@ class ConsoleAppTests(unittest.TestCase):
             ]
             self.assertEqual(len(sends), 8)
             app.close()
+
+    def test_chat_prompt_library_uses_html_benchmarks(self) -> None:
+        entries = data.CHAT_PROMPT_SUGGESTIONS
+        self.assertEqual(len(entries), 24)
+        self.assertEqual(len(entries), data.CHAT_SUGGESTION_COUNT)
+        self.assertEqual(len({entry.id for entry in entries}), 24)
+        self.assertEqual(len({entry.label_en for entry in entries}), 24)
+        self.assertEqual(len({entry.label_zh for entry in entries}), 24)
+        for entry in entries:
+            self.assertIn("单文件 HTML", entry.prompt_zh)
+            self.assertIn("single-file HTML", entry.prompt_en)
+            self.assertLessEqual(len(entry.label_zh), 12)
+
+    def test_chat_code_save_button_writes_local_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "exports"
+            with mock.patch.dict(
+                os.environ, {"LAUNCHER_CHAT_SAVE_DIR": str(out_dir)}
+            ):
+                app = self.make_app(Path(tmp), page="home", lang="en")
+                route = SimpleNamespace(
+                    name="demo",
+                    display_name="demo-model",
+                    status="live",
+                    port=8000,
+                    api_root="http://127.0.0.1:8000",
+                    prefill=0.0,
+                    decode=0.0,
+                    running=0.0,
+                    waiting=0.0,
+                    kv=0.0,
+                    prefix=0.0,
+                    req_rate=0.0,
+                    ttft_ms=None,
+                )
+                app.chat_route = lambda: route
+                app.switch_page("chat")
+                app.ensure_chat_slots()
+                app.chat_editing = False
+                slot = app.chat_slots[0]
+                html_body = "<html>\n<body>\n  <h1>Hi</h1>\n</body>\n</html>"
+                code_body = "print('hi')\nprint('saved')"
+                slot.messages.append(
+                    data.ChatMessage(
+                        role="assistant",
+                        created_at=time.time(),
+                        text=f"{html_body}\n\n```python\n{code_body}\n```",
+                    )
+                )
+                slot.render_cache.clear()
+                keys = slot.all_block_keys()
+                html_key = next(key for key in keys if ":html:" in key)
+                code_key = next(key for key in keys if ":code:" in key)
+                cv = app.build_canvas(118, 34)
+                save_hits = [
+                    hit
+                    for hit in cv.hits
+                    if isinstance(hit.action, tuple)
+                    and hit.action
+                    and hit.action[0] == "chat_save"
+                ]
+                self.assertEqual(
+                    {hit.action[2] for hit in save_hits},
+                    {html_key, code_key},
+                )
+                html_hit = next(
+                    hit
+                    for hit in save_hits
+                    if hit.action == ("chat_save", 0, html_key)
+                )
+                app.handle_mouse(
+                    ui.MouseEvent("press", html_hit.x + 1, html_hit.y, 0)
+                )
+                html_files = list(out_dir.glob("chat-html-*.html"))
+                self.assertEqual(len(html_files), 1)
+                self.assertEqual(html_files[0].read_text(encoding="utf-8"), html_body)
+                self.assertIn(str(html_files[0]), app.toasts[-1]["text"])
+                self.assertNotIn(html_key, slot.expanded_blocks)
+                cv = app.build_canvas(118, 34)
+                code_hit = next(
+                    hit
+                    for hit in cv.hits
+                    if isinstance(hit.action, tuple)
+                    and hit.action == ("chat_save", 0, code_key)
+                )
+                app.handle_mouse(
+                    ui.MouseEvent("press", code_hit.x + 1, code_hit.y, 0)
+                )
+                py_files = list(out_dir.glob("chat-py-*.py"))
+                self.assertEqual(len(py_files), 1)
+                self.assertEqual(py_files[0].read_text(encoding="utf-8"), code_body)
+                self.assertNotIn(code_key, slot.expanded_blocks)
+                app.chat_block_cursors = {0: keys.index(html_key)}
+                app.handle_text("s")
+                self.assertEqual(len(list(out_dir.glob("chat-html-*.html"))), 2)
+                app.close()
 
     def test_chat_prompt_suggestions_randomize_on_chat_entry(self) -> None:
         def suggestions_by_slot(app: lc.ConsoleApp) -> dict[int, list[str]]:

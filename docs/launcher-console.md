@@ -672,9 +672,12 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   TTFT, token count and a `Send`/`Stop` button at the right of the input row
   (`Clear` sits at the pane's top-right; the top strip also has `Clear`,
   `Expand all`, `Collapse all`).
-- **Empty windows** show up to 3 clickable preset prompts (from 24 built-in
-  suggestions); each time you switch to Chat the prompts are randomly drawn
-  and distributed across the visible windows without repeats.
+- **Empty windows** show up to 3 clickable short labels from 24 built-in
+  frontend benchmark prompts (711 rainy-night store, sakura station, voxel
+  pagoda, pelican on a bike, bottle sea, fishing harbour and more); each time
+  you switch to Chat the prompts are randomly drawn and distributed across the
+  visible windows without repeats. Clicking a candidate sends its complete
+  single-file HTML prompt immediately (no extra confirmation or manual Send).
 - Requests use the OpenAI-compatible `POST /v1/chat/completions` streaming API
   (`stream: true`, `stream_options.include_usage=true`, vLLM extension
   `return_token_ids=true`). Per-window decode speed counts the actual generated
@@ -696,10 +699,13 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
 - **Code and HTML**: fenced code blocks (```lang) and raw multi-line HTML
   (`<html>`, `<div>`, `<script>`, …) collapse into a compact window showing the
   label, line count and size plus two preview lines (the latest two while the
-  block is still streaming); click to expand. When expanded, the block header
-  shows a right-aligned `Copy` button (or focus the block and press `Y`) that
-  copies the full code/HTML content to the clipboard via terminal OSC 52, with
-  local clipboard-tool fallback when available. Ordinary
+  block is still streaming); click to expand. The block header shows
+  right-aligned `Copy` and `Save` buttons (also `Y` to copy and `S` to save,
+  even while collapsed). `Copy` copies the full code/HTML content to the
+  clipboard via terminal OSC 52, with local clipboard-tool fallback when
+  available; `Save` writes a local `.html`/`.svg`/language-appropriate file
+  under `~/Downloads` (or `~` when `Downloads` is absent, or
+  `$LAUNCHER_CHAT_SAVE_DIR` when set) and shows the saved path. Ordinary
   Markdown (headings, lists, quotes, bold, inline code, links) renders with
   styled inline segments.
 - Speed numbers come from `/metrics` for the service and from streamed tokens

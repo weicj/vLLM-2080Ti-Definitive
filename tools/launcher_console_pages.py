@@ -4673,7 +4673,7 @@ class RenderMixin:
             header_rows = 1 if show_title else 0
             if hint_lines:
                 header_rows += 1 + len(hint_lines) + 1
-            suggestions = self.chat_prompt_suggestions(slot_idx)[
+            suggestions = self.chat_prompt_candidates(slot_idx)[
                 : min(
                     data.CHAT_SUGGESTIONS_PER_WINDOW,
                     max(0, vp_h - header_rows),
@@ -4712,9 +4712,13 @@ class RenderMixin:
                 if cur_y >= vp_y + vp_h:
                     break
                 marker = "▸ " if self.glyphs.unicode else "> "
-                text = ui.clip_text(marker + suggestion, iw - 1, ellipsis=self.glyphs.ellipsis)
+                text = ui.clip_text(
+                    marker + suggestion.label(self.lang),
+                    iw - 1,
+                    ellipsis=self.glyphs.ellipsis,
+                )
                 cv.put_text(ix + 1, cur_y, text, fg=theme.info, bg=theme.panel, max_width=iw - 2)
-                cv.add_hit(ix + 1, cur_y, iw - 2, 1, ("chat_suggest", slot_idx, suggestion))
+                cv.add_hit(ix + 1, cur_y, iw - 2, 1, ("chat_suggest", slot_idx, suggestion.id))
                 cur_y += 1
         else:
             spinner_token = self.spinner if any(m.partial for m in slot.messages) else ""
@@ -4735,16 +4739,40 @@ class RenderMixin:
                 if row < len(visible):
                     rline = visible[row]
                     bg = rline.bg or theme.panel
-                    copy_label = ""
-                    copy_w = 0
                     line_w = content_w
-                    if rline.copy_text is not None:
-                        candidate = f"[ {t('chat_copy')} ]"
-                        candidate_w = ui.display_width(candidate)
-                        if content_w >= candidate_w + 6:
-                            copy_label = candidate
-                            copy_w = candidate_w
-                            line_w = max(1, content_w - copy_w - 1)
+                    block_buttons: list[tuple[str, str]] = []
+                    if rline.copy_text is not None and rline.action:
+                        labels = [
+                            ("chat_copy", t("chat_copy")),
+                            ("chat_save", t("chat_save")),
+                        ]
+                        full_buttons = [
+                            (action_name, f"[ {label} ]")
+                            for action_name, label in labels
+                        ]
+                        compact_buttons = list(labels)
+                        full_w = sum(
+                            ui.display_width(label) for _, label in full_buttons
+                        ) + len(full_buttons) - 1
+                        compact_w = sum(
+                            ui.display_width(label) for _, label in compact_buttons
+                        ) + len(compact_buttons) - 1
+                        if content_w >= full_w + 4:
+                            block_buttons = full_buttons
+                        elif content_w >= compact_w + 4:
+                            block_buttons = compact_buttons
+                        elif content_w >= ui.display_width(f"[ {t('chat_save')} ]") + 4:
+                            block_buttons = [("chat_save", f"[ {t('chat_save')} ]")]
+                        elif content_w >= ui.display_width(t("chat_save")) + 4:
+                            block_buttons = [("chat_save", t("chat_save"))]
+                    buttons_w = (
+                        sum(ui.display_width(label) for _, label in block_buttons)
+                        + len(block_buttons) - 1
+                        if block_buttons
+                        else 0
+                    )
+                    if block_buttons:
+                        line_w = max(1, content_w - buttons_w - 1)
                     block_focused = bool(rline.action and focus_key and rline.action == focus_key)
                     if block_focused:
                         bg = ui.mix_hex(bg, theme.info, 0.22)
@@ -4760,24 +4788,27 @@ class RenderMixin:
                         cv.put_text(ix + line_w - 1, yrow, "▸" if self.glyphs.unicode else ">", fg=theme.info, bg=bg, bold=True, max_width=1)
                     if rline.action:
                         cv.add_hit(ix, yrow, line_w, 1, ("chat_toggle", slot_idx, rline.action))
-                    if copy_label:
-                        copy_x = ix + content_w - copy_w
+                    button_x = ix + content_w
+                    for action_name, button_label in reversed(block_buttons):
+                        button_w = ui.display_width(button_label)
+                        button_x -= button_w
                         cv.put_text(
-                            copy_x,
+                            button_x,
                             yrow,
-                            copy_label,
+                            button_label,
                             fg=theme.info,
                             bg=bg,
                             bold=True,
-                            max_width=copy_w,
+                            max_width=button_w,
                         )
                         cv.add_hit(
-                            copy_x,
+                            button_x,
                             yrow,
-                            copy_w,
+                            button_w,
                             1,
-                            ("chat_copy", slot_idx, rline.action or ""),
+                            (action_name, slot_idx, rline.action or ""),
                         )
+                        button_x -= 1
                 else:
                     cv.fill(ix, yrow, content_w, 1, bg=theme.panel)
             self._scrollbar(
