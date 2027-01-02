@@ -311,12 +311,65 @@ def test_inference_tensor_rejects_unpaired_layers_and_fallback_clears():
     first = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
     # Different parent layer: not the explicit pair.
     assert ns["_quantize_activations_cached"](x, x, 32, layer=other_gate) is not first
-    ns["_invalidate_activation_quant_cache"]()
-    assert ns["_LAST_ACT_QUANT"] is None
-    # Re-populate and verify the exact pair still works with no version reads.
-    first = ns["_quantize_activations_cached"](x, x, 32, layer=qkv)
-    assert ns["_quantize_activations_cached"](x, x, 32, layer=gate) is first
+    # Exercise the real fallback method rather than only the invalidation
+    # helper: a regression dropping the caller must fail this test.
+    fallback_ns = _load_fallback_apply()
+    fx = FakeTensor(inference=True)
+    fqkv, fgate = _layer_pair()
+    cached = fallback_ns["_quantize_activations_cached"](fx, fx, 32, layer=fqkv)
+    assert fallback_ns["_LAST_ACT_QUANT"] is not None
+    method = fallback_ns["FakeMethod"]()
+    method.uses_sm75_wint8 = False
+    assert method.apply(None, fx) == "fallback"
+    assert fallback_ns["_LAST_ACT_QUANT"] is None
+    assert fallback_ns["_quantize_activations_cached"](
+        fx, fx, 32, layer=fgate
+    ) is not cached
     assert x.version_attempts == 0
+
+
+def _load_fallback_apply():
+    """Compile the real Sm75Wint8LinearMethod.apply against a fake base."""
+    tree = ast.parse(WINT8_SOURCE.read_text(encoding="utf-8"), str(WINT8_SOURCE))
+    cls = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "Sm75Wint8LinearMethod"
+    )
+    apply_node = next(
+        node
+        for node in cls.body
+        if isinstance(node, ast.FunctionDef) and node.name == "apply"
+    )
+    wrapper = ast.ClassDef(
+        name="FakeMethod",
+        bases=[ast.Name(id="FakeBase", ctx=ast.Load())],
+        keywords=[],
+        body=[apply_node],
+        decorator_list=[],
+    )
+    module = ast.fix_missing_locations(
+        ast.Module(
+            body=[
+                ast.ImportFrom(
+                    module="__future__",
+                    names=[ast.alias(name="annotations")],
+                    level=0,
+                ),
+                wrapper,
+            ],
+            type_ignores=[],
+        )
+    )
+    ns = _fresh()
+
+    class FakeBase:
+        def apply(self, layer, x, bias=None):
+            return "fallback"
+
+    ns["FakeBase"] = FakeBase
+    exec(compile(module, str(WINT8_SOURCE), "exec"), ns)
+    return ns
 
 
 def test_capture_transition_and_capture_reuse():

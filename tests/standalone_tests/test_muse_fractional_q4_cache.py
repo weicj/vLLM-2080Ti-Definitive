@@ -388,6 +388,29 @@ def test_inference_tensor_stale_reuse_requires_explicit_pair():
     assert ns["_LAST_QUANT"] is None
 
 
+def test_non_custom_fallback_calls_invalidation():
+    tree = ast.parse(FRACTIONAL_Q4.read_text(encoding="utf-8"), str(FRACTIONAL_Q4))
+    cls = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and node.name == "MuseW4A8LinearMethod"
+    )
+    apply_node = next(
+        node
+        for node in cls.body
+        if isinstance(node, ast.FunctionDef) and node.name == "apply"
+    )
+    calls = [
+        node
+        for node in ast.walk(apply_node)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_invalidate_quant_cache"
+    ]
+    assert calls, "MuseW4A8LinearMethod.apply must invalidate on fallback"
+
+
 def test_workspace_write_and_stream_change_invalidate_cache():
     ns = _fresh()
     x = FakeTensor()
