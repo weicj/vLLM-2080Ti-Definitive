@@ -5,41 +5,39 @@
 # merged.
 --- a/vllm/models/qwen4_exp/nvidia/qsa.py
 +++ b/vllm/models/qwen4_exp/nvidia/qsa.py
-@@ -242,6 +242,16 @@
+@@ -227,6 +227,15 @@
+             or head_size != 256
+         ):
+             raise NotImplementedError("Qwen4 NVFP4 KV requires SM75, DCP1 and 256-wide heads")
++        self._record_kv_calibration = None
++        if (
++            not self.nvfp4
++            and kv_cache_dtype in ("fp8", "fp8_e4m3")
++            and os.environ.get("VLLM_SM75_KV_CALIBRATE_OUT")
++        ):
++            from .qsa_kv_scale import record_kv_calibration
++
++            self._record_kv_calibration = record_kv_calibration
+ 
+     def do_kv_cache_update(
+         self,
+@@ -242,6 +251,15 @@
  
              store_nvfp4(key, value, kv_cache, slot_mapping)
              return
 +        # Opt-in FP8 KV amax calibration (VLLM_SM75_KV_CALIBRATE_OUT): collect
 +        # the final prepared K/V before they are quantized into the cache.
-+        from .qsa_kv_scale import record_kv_calibration
-+
-+        record_kv_calibration(
-+            getattr(layer, "layer_name", "?"),
-+            key,
-+            value,
-+            self.kv_cache_dtype,
-+        )
++        if self._record_kv_calibration is not None:
++            self._record_kv_calibration(
++                getattr(layer, "layer_name", "?"),
++                key,
++                value,
++                self.kv_cache_dtype,
++            )
          key_cache, value_cache = kv_cache.transpose(1, 2).split(self.head_size, dim=-1)
          ops.reshape_and_cache_flash(
              key,
-@@ -290,8 +300,14 @@
-                 value_cache = value_cache.view(torch.float8_e4m3fn)
-             # Host-side per-tensor dequant scales (Python floats), as used by
-             # other host-scale backends; folded into the kernel's scales.
--            k_scale = layer._k_scale_float
--            v_scale = layer._v_scale_float
-+            # Validate finite/positive on every call so a corrupted scale can
-+            # never inject NaN/Inf into softmax.
-+            from .qsa_kv_scale import validate_scale_for_prefill
-+
-+            k_scale, v_scale = validate_scale_for_prefill(
-+                self.kv_cache_dtype, getattr(layer, "layer_name", "?"),
-+                layer._k_scale_float, layer._v_scale_float,
-+            )
-         if query.dtype not in (torch.bfloat16, torch.float16) or key_cache.dtype not in (
-             query.dtype,
-             torch.float8_e4m3fn,
-@@ -338,7 +354,7 @@
+@@ -338,7 +356,7 @@
                  query[:num_tokens], key_cache, value_cache, logical_indices,
                  attn_metadata.block_table, prefill_max_seq_len, k_scale, v_scale,
                  output=output[:num_tokens], output_gate=output_gate[:num_tokens],
@@ -48,7 +46,7 @@
              )
              logger.info_once("SM75 local short QSA prefill, %d rows.", num_tokens)
              return output
-@@ -664,6 +680,7 @@
+@@ -664,6 +682,7 @@
          self.kv_sharing_target_layer_name = None
          self.kv_cache = torch.tensor([])
          set_default_quant_scales(self, register_buffer=True)
@@ -56,7 +54,20 @@
  
          self.attn_backend = Qwen4ExpQSABackend
          self.impl: Qwen4ExpQSAImpl = Qwen4ExpQSAImpl(  # type: ignore[assignment]
-@@ -744,9 +761,59 @@
+@@ -717,6 +736,12 @@
+                 or current_platform.has_device_capability(89)
+             )
+         )
++        if self._kv_calibrate:
++            from .qsa_kv_scale import validate_calibration_prepare_path
++
++            validate_calibration_prepare_path(
++                self.layer_name, self.kv_cache_dtype, self.use_fused_qsa_prepare,
++            )
+         # Without a quant config here (BF16, or ModelOpt FP4, which keeps
+         # attention in BF16) the fused layer is unquantized. Otherwise the
+         # indexer shares the q/k/v GEMM only if it uses the same quant method.
+@@ -744,9 +769,68 @@
              raise ValueError(f"Duplicate layer name: {self.layer_name}")
          static_context[self.layer_name] = self
  
@@ -67,7 +78,8 @@
 +        from .qsa_kv_scale import resolve_fp8_kv_scales
 +        from .qsa_kv_scale import validate_calibration_topology
 +
-+        if os.environ.get("VLLM_SM75_KV_CALIBRATE_OUT"):
++        self._kv_calibrate = bool(os.environ.get("VLLM_SM75_KV_CALIBRATE_OUT"))
++        if self._kv_calibrate:
 +            from vllm.distributed.parallel_state import get_pp_group
 +
 +            dp_world = 1
@@ -106,11 +118,19 @@
      def process_weights_after_loading(self) -> None:
 -        self._k_scale_float = self._k_scale.item()
 -        self._v_scale_float = self._v_scale.item()
-+        self._k_scale_float = float(self._k_scale.item())
-+        self._v_scale_float = float(self._v_scale.item())
++        k_scale = float(self._k_scale.item())
++        v_scale = float(self._v_scale.item())
++        if self.kv_cache_dtype in ("fp8", "fp8_e4m3"):
++            from .qsa_kv_scale import validate_scale_for_prefill
++
++            k_scale, v_scale = validate_scale_for_prefill(
++                self.kv_cache_dtype, self.layer_name, k_scale, v_scale,
++            )
++        self._k_scale_float = k_scale
++        self._v_scale_float = v_scale
 +        for attr, value in (
-+            ("_k_scale_cpu", self._k_scale_float),
-+            ("_v_scale_cpu", self._v_scale_float),
++            ("_k_scale_cpu", k_scale),
++            ("_v_scale_cpu", v_scale),
 +        ):
 +            buf = getattr(self, attr, None)
 +            if buf is not None:
@@ -118,16 +138,3 @@
  
      def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
          mapper = None
-@@ -819,6 +886,12 @@
-             )
-             output.zero_()
-             return
-+        if os.environ.get("VLLM_SM75_KV_CALIBRATE_OUT"):
-+            from .qsa_kv_scale import validate_calibration_prepare_path
-+
-+            validate_calibration_prepare_path(
-+                self.layer_name, self.kv_cache_dtype, self.use_fused_qsa_prepare,
-+            )
-         main_metadata = cast(Qwen4ExpQSAMetadata, metadata[self.layer_name])
-         if self.kv_cache.numel() == 0:
-             raise RuntimeError("QSA main K/V cache is not bound")

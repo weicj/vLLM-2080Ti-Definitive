@@ -134,7 +134,9 @@ def load_scale_file(
             return _FILE_CACHE["data"]
     try:
         with open(path, encoding="utf-8") as handle:
-            raw = json.load(handle)
+            raw = json.load(handle, object_pairs_hook=_unique_json_object)
+    except KVScaleError:
+        raise
     except FileNotFoundError as exc:
         raise KVScaleError(
             f"{SCALE_FILE_ENV}={path!r} does not exist"
@@ -197,6 +199,16 @@ def load_scale_file(
         _FILE_CACHE["key"] = cache_key
         _FILE_CACHE["data"] = parsed
     return parsed
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject duplicate JSON object keys, including duplicate layer names."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise KVScaleError(f"KV scale file contains duplicate JSON key {key!r}")
+        result[key] = value
+    return result
 
 
 def resolve_expect_layers() -> int | None:
@@ -642,7 +654,7 @@ def record_kv_calibration(
 
 
 def decode_scale_factors(
-    k_scale: float, v_scale: float, dim: int
+    k_scale: float, v_scale: float, dim: int, *, validate: bool = True
 ) -> tuple[float, float]:
     """Local score/output factors for E4M3 bytes pre-scaled by 2**-8.
 
@@ -651,8 +663,14 @@ def decode_scale_factors(
     1 and ``scale`` is the exact dequant scale (calibrated FP8 convention:
     cache stores ``x / scale``, softmax/output uses ``scale``).
     """
-    k = _validate_scale(k_scale, "k_scale")
-    v = _validate_scale(v_scale, "v_scale")
+    if validate:
+        k = _validate_scale(k_scale, "k_scale")
+        v = _validate_scale(v_scale, "v_scale")
+    else:
+        # Internal fast path for callers that already validated the pair with
+        # validate_scale_for_prefill() in the same call.
+        k = float(k_scale)
+        v = float(v_scale)
     if not isinstance(dim, int) or dim <= 0:
         raise KVScaleError(f"head dim must be a positive integer, got {dim!r}")
     log2_scale = k * E4M3_HALF_RESCALE * (1.0 / math.sqrt(dim)) * math.log2(math.e)
