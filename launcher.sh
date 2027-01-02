@@ -2697,6 +2697,15 @@ translate_legacy_profile_relative() {
     esac
   fi
 
+  if [[ "$model" == muse15-30b && "$quant" == int4_w4a8 ]]; then
+    for tier in normal quality fast aggressive; do
+      if [[ -f "$PROFILE_DIR/$model/$quant/$tier/$hw/$topo/$fname" ]]; then
+        printf '%s\n' "$model/$quant/$tier/$hw/$topo/$fname"
+        return 0
+      fi
+    done
+  fi
+
   newrel="$model/$quant/$hw/$topo/$fname"
   [[ "$newrel" != "$rel" ]] || return 1
   if [[ ! -f "$PROFILE_DIR/$newrel" && -f "$PROFILE_DIR/$model/experimental/$quant/$hw/$topo/$fname" ]]; then
@@ -2739,6 +2748,15 @@ resolve_profile_file() {
   if [[ -z "${PROFILE_FILE:-}" && -z "${PROFILE:-}" ]]; then
     return 1
   fi
+  case "$file" in
+    "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/*.env|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x22G/tp2/*.env)
+      relative=${file#"$PROFILE_DIR"/muse15-30b/int4_w4a8/}
+      if [[ -f "$PROFILE_DIR/muse15-30b/int4_w4a8/normal/$relative" ]]; then
+        printf '%s\n' "$PROFILE_DIR/muse15-30b/int4_w4a8/normal/$relative"
+        return 0
+      fi
+      ;;
+  esac
   if local legacy; legacy=$(translate_legacy_profile_path "$file" 2>/dev/null) && [[ -f "$legacy" ]]; then
     printf '%s\n' "$legacy"
     return 0
@@ -2758,7 +2776,7 @@ resolve_profile_file() {
       renamed="${file%/*}/dflash2-int4kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image)
-      renamed="${file%/*}/dflash2-fp8kv-2x400K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
       ;;
     "$PROFILE_DIR"/2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-1x900K-text-image.env"
@@ -2839,10 +2857,19 @@ resolve_profile_file() {
       renamed="$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image)
-      renamed="${file%/*}/dflash2-int4kv-2x500K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x250K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x240K-text-image|"$PROFILE_DIR"/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x230K-text-image)
-      renamed="${file%/*}/dflash2-int4kv-4x220K-text-image.env"
+      renamed="$PROFILE_DIR/muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image)
+      renamed="$PROFILE_DIR/muse15-30b/int4_w4a8/quality/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image)
+      renamed="$PROFILE_DIR/muse15-30b/int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env"
+      ;;
+    "$PROFILE_DIR"/muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image)
+      renamed="$PROFILE_DIR/muse15-30b/int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env"
       ;;
     "$PROFILE_DIR"/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image)
       renamed="${file%/*}/dflash2-fp8kv-2x500K-text-image.env"

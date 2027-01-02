@@ -4,8 +4,9 @@ Language: English | [简体中文](README.zh-CN.md)
 
 Profile files are organized by model, quantization, hardware capacity, and
 topology. Experimental routes add an `experimental/` level under each model,
-fidelity-first routes add a `quality/` level, and fast-decode routes add a
-`fastdecode/` level:
+fidelity-first routes add a `quality/` level, and Muse INT4 W4A8 routes group
+their `quality/`, `normal/`, `fast/`, and `aggressive/` tiers under
+`int4_w4a8/`:
 
 ```text
 profiles/
@@ -69,13 +70,16 @@ profiles/
 │       └── 4x16G/
 │           └── tp4/
 ├── muse15-30b/
-│   ├── fastdecode/
-│   │   └── int4_w4a8/
-│   │       └── 2x16G/
-│   │           └── tp2/
 │   ├── int4_w4a8/
-│   │   └── 2x16G/
-│   │       └── tp2/
+│   │   ├── quality/
+│   │   │   └── 2x16G/tp2/
+│   │   ├── normal/
+│   │   │   ├── 2x16G/tp2/
+│   │   │   └── 2x22G/tp2/
+│   │   ├── fast/
+│   │   │   └── 2x16G/tp2/
+│   │   └── aggressive/
+│   │       └── 2x16G/tp2/
 │   ├── nvfp4_w4a16/
 │   │   ├── 2x16G/
 │   │   │   └── tp2/
@@ -169,16 +173,18 @@ family, quantization, and GPU count, the Launcher Console auto-apply prefers it
 as the quality-first default. The validator enforces the allowed KV precision
 for each quality subtree.
 
-Fast-decode routes live under `profiles/<model>/fastdecode/`. They opt into
-speed-oriented runtime switches while trading some context capacity for lower
-decode latency; they are not auto-selected over regular routes. Regular routes
-keep their original switches off and preserve their context budgets. For Muse,
-the fast-decode profiles enable the W4A8 output-gate merge
-(`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`), Triton non-causal split-K
-(`VLLM_TRITON_NONCAUSAL_SPLITK=1`), and DFlash plan-ahead
-(`VLLM_DFLASH_PREP_SEQ_LENS=1`). These require the SM75 runtime image with the
+Muse INT4 W4A8 routes are grouped under
+`profiles/muse15-30b/int4_w4a8/{quality,normal,fast,aggressive}/`. The
+`quality/` tier keeps all tuning switches off as the baseline reference;
+`normal/` is the default tier and enables only DFlash plan-ahead
+(`VLLM_DFLASH_PREP_SEQ_LENS=1`), preserving the original context budgets with
+bit-exact outputs; `fast/` enables the W4A8 output-gate merge and plan-ahead
+(about +0.50 GiB/GPU, paired with a smaller context budget); `aggressive/`
+enables all three switches including Triton non-causal split-K. Split-K can
+change low-order FP16 rounding and therefore greedy trajectories on some
+open-ended tasks. These switches require the SM75 runtime image with the
 matching patches; without them, the profile runs with the original path and
-these switches are ignored. The merge gate costs about 0.50 GiB/GPU.
+the switches are ignored.
 
 The Launcher also resolves legacy hardware-first paths and historical profile
 filenames in saved state and scripts to the new layout, including the
@@ -221,9 +227,11 @@ Use one `KEY=value` per line. Required fields are `KV_CACHE_DTYPE`,
 `MODEL_FAMILY`, `MODEL_VARIANT`, and `QUANTIZATION` remain optional for local
 Profiles. [Example Profile](qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env)
 
-Muse fast-decode profiles may set `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE` and
+Muse INT4 profiles may set `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE` and
 `VLLM_TRITON_NONCAUSAL_SPLITK` to `0` or `1`, and
-`VLLM_DFLASH_PREP_SEQ_LENS` to `0`, `1`, or `2`; all default to `0`.
+`VLLM_DFLASH_PREP_SEQ_LENS` to `0`, `1`, or `2`; the environment defaults are
+`0`, while the shipped `normal/` profiles set plan-ahead to `1`, `fast/` sets
+merge gate and plan-ahead, and `aggressive/` sets all three.
 
 The launcher selects the KV page layout and displays it in `--print-config`.
 Existing `VLLM_KV_CACHE_LAYOUT` overrides still take precedence.

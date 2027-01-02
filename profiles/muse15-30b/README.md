@@ -6,15 +6,20 @@ Language: English | [简体中文](README.zh-CN.md)
 
 ## Layout
 
-The leaf directories in this tree hold the route `.env` files linked in the sections below. Formal routes, `fastdecode/` routes, and `experimental/` routes share the same model tree.
+The leaf directories in this tree hold the route `.env` files linked in the sections below. Muse INT4 W4A8 routes are grouped under `int4_w4a8/{quality,normal,fast,aggressive}/`; other quantizations keep their existing layout.
 
 ```text
 profiles/muse15-30b/
 ├── int4_w4a8/
-│   ├── 2x16G/
-│   │   └── tp2/
-│   └── 2x22G/
-│       └── tp2/
+│   ├── quality/
+│   │   └── 2x16G/tp2/
+│   ├── normal/
+│   │   ├── 2x16G/tp2/
+│   │   └── 2x22G/tp2/
+│   ├── fast/
+│   │   └── 2x16G/tp2/
+│   └── aggressive/
+│       └── 2x16G/tp2/
 ├── nvfp4_w4a16/
 │   ├── 2x16G/
 │   │   └── tp2/
@@ -25,42 +30,124 @@ profiles/muse15-30b/
 │   └── 4x16G/
 │       ├── tp2pp2/
 │       └── tp4/
-├── fp8_w8a16/
-│   └── 4x16G/
-│       ├── tp2pp2/
-│       └── tp4/
-├── fastdecode/
-│   └── int4_w4a8/
-│       └── 2x16G/
-│           └── tp2/
-└── quality/
-    └── int4_w4a8/
-        └── 2x16G/
-            └── tp2/
+└── fp8_w8a16/
+    └── 4x16G/
+        ├── tp2pp2/
+        └── tp4/
 ```
 
 ## int4_w4a8
 
 Weights [Muse-Glimmer-1.5-30B-INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4) · DFlash2 assistant [Muse-Glimmer-1.5-30B-INT4-assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant)
 
-### 2x16G
+### Tier overview
 
-tested on 2xT10.
+| Tier | Tuning switches | Context profiles | Output vs baseline | Decode gain | Extra GPU memory |
+| --- | --- | --- | --- | --- | --- |
+| `quality/` | all off | 2 × 400K FP8 KV | baseline reference | — | — |
+| `normal/` | plan-ahead only (`VLLM_DFLASH_PREP_SEQ_LENS=1`) | existing 2 × 400K, 2 × 500K, 1 × 1M, 4 × 220K and 2x22G 3 × 1M profiles | bit-identical | about +11–14% | lazy ~2 MiB GPU + 2 MiB pinned host per active wrapper |
+| `fast/` | merge gate + plan-ahead (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`) | 2 × 350K FP8 KV | bit-identical | about +17–20% | +0.50 GiB/GPU consumed; KV capacity −16.7% (723,434 tokens at 2 × 350K) |
+| `aggressive/` | all three, adding `VLLM_TRITON_NONCAUSAL_SPLITK=1` | existing 2 × 350K and 3 × 220K FP8 KV profiles | may diverge on open-ended greedy tasks | about +22–30% | same +0.50 GiB/GPU as `fast/` |
+
+`normal/` is the default tier: it enables only DFlash plan-ahead, preserves
+every existing INT4 context budget and keeps outputs byte-identical. `fast/`
+adds the W4A8 output-gate merge and pairs it with a smaller 2 × 350K context
+budget; `aggressive/` keeps the previous fastdecode profiles with split-K
+enabled for maximum decode speed. All three switches require the SM75 runtime
+patches behind #425/#426/#427; without them the profile runs the original
+path and the switches are ignored.
+
+### quality
+
+#### 2x16G
+
+| Profile | Target KV | Draft KV | Speculative | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x400K-text-image.env](int4_w4a8/quality/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 | 877,872 | 2,579.40 / 203.04 | 2,291.98 / 206.43 | 381.27 |
+
+### normal
+
+Default INT4 tier: plan-ahead only, original contexts preserved.
+
+#### 2x16G
 
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-int4kv-1x1M-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,510,918 | 2,549.43 / 176.20 | 2,293.08 / 185.94 | — |
-| [dflash2-int4kv-2x500K-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 2 × 500,000 | 1,227,355 | 2,555.54 / 177.68 | 2,297.40 / 183.43 | 342.84 |
-| [dflash2-int4kv-4x220K-text-image.env](int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 4 × 220,000 | 899,243 | 2,551.11 / 179.47 | 2,287.99 / 179.48 | 458.64 |
-| [dflash2-fp8kv-2x400K-text-image.env](int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 400,000 | 877,872 | 2,583.92 / 201.32 | 2,293.37 / 205.06 | 376.68 |
+| [dflash2-int4kv-1x1M-text-image.env](int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 1 × 1,048,576 | 1,510,918 | 2,549.43 / 227.25 | 2,293.08 / 185.94 | — |
+| [dflash2-int4kv-2x500K-text-image.env](int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 2 × 500,000 | 1,227,355 | 2,555.54 / 222.39 | 2,297.40 / 183.43 | 342.84 |
+| [dflash2-int4kv-4x220K-text-image.env](int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 4 × 220,000 | 899,243 | 2,551.11 / 227.62 | 2,287.99 / 179.48 | 458.64 |
+| [dflash2-fp8kv-2x400K-text-image.env](int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 400,000 | 877,872 | 2,583.92 / 231.08 | 2,293.37 / 205.06 | 376.68 |
 
-### 2x22G
+#### 2x22G
 
-2x2080Ti 22 GiB profile; benchmark results are not shown yet.
+2x2080Ti 22 GiB profile; needs 22 GiB hardware for validation.
 
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | — | — | — |
+| [dflash2-int4kv-3x1M-text-image.env](int4_w4a8/normal/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env) | INT4 group32 | DFlash2/7 | text+image | 3 × 1,000,000 | 3,462,470 | — | — | — |
+
+### fast
+
+Merge gate + plan-ahead with split-K off; outputs are byte-identical to the
+default route while the merge gate costs +0.50 GiB/GPU and shrinks KV capacity.
+
+#### 2x16G
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x350K-text-image.env](int4_w4a8/fast/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,288.00 / 240.11 | 2,269.00 / 242.55 | 428.49 |
+
+### aggressive
+
+All three tuning switches, including Triton non-causal split-K. These preserve
+the previous fastdecode profiles; split-K can change low-order FP16 rounding
+and greedy trajectories on some open-ended tasks.
+
+#### 2x16G
+
+| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [dflash2-fp8kv-2x350K-text-image.env](int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.69 | 2,269.87 / 257.39 | 441.99 |
+| [dflash2-fp8kv-3x220K-text-image.env](int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 256.63 | 2,296.76 / 258.66 | 452.96 |
+
+### Launcher real tasks
+
+Launcher Console real-task suite (Code, Scientific computing, English Sci-Fi,
+Chinese Novel): ~2K input, 16K output cap, `thinking=low`, greedy
+`temperature=0`, one request at a time, median of three runs after warmup on
+2 × T10 TP2 with Prefix Cache disabled, `MAX_BATCHED_TOKENS=1024`,
+`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. The
+controlled ablation rows below use the 2 × 350K FP8-KV route for all four
+switch combinations so only the three tuning switches differ.
+
+| Configuration | Task | Prefill tok/s | Body decode tok/s | Thinking decode tok/s | Draft accept (rate / length) | Completion / reasoning tokens | Wall (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| quality (all off) | Code | 2,550.4 | 171.73 | 81.65 | 61.0% / 5.27 | 770 / 176 | 7.32 |
+| quality (all off) | Scientific computing | 2,513.8 | 174.14 | 152.14 | 75.3% / 6.27 | 558 / 242 | 4.73 |
+| quality (all off) | English Sci-Fi | 2,534.7 | 72.96 | 95.34 | 27.3% / 2.91 | 631 / 80 | 9.98 |
+| quality (all off) | Chinese Novel | 2,537.0 | 43.06 | 67.09 | 11.7% / 1.82 | 578 / 120 | 13.98 |
+| normal (plan-ahead only) | Code | 2,573.8 | 190.61 | 90.48 | 61.0% / 5.27 | 770 / 176 | 6.76 |
+| normal (plan-ahead only) | Scientific computing | 2,544.5 | 193.66 | 169.21 | 75.3% / 6.27 | 558 / 242 | 4.37 |
+| normal (plan-ahead only) | English Sci-Fi | 2,555.0 | 80.88 | 105.93 | 27.3% / 2.91 | 631 / 80 | 9.17 |
+| normal (plan-ahead only) | Chinese Novel | 2,564.4 | 47.89 | 74.59 | 11.7% / 1.82 | 578 / 120 | 12.73 |
+| fast (merge + plan-ahead) | Code | 2,596.2 | 201.45 | 95.63 | 61.0% / 5.27 | 770 / 176 | 6.46 |
+| fast (merge + plan-ahead) | Scientific computing | 2,558.4 | 204.80 | 178.96 | 75.3% / 6.27 | 558 / 242 | 4.19 |
+| fast (merge + plan-ahead) | English Sci-Fi | 2,580.7 | 85.54 | 111.99 | 27.3% / 2.91 | 631 / 80 | 8.76 |
+| fast (merge + plan-ahead) | Chinese Novel | 2,574.5 | 50.60 | 78.81 | 11.7% / 1.82 | 578 / 120 | 12.12 |
+| aggressive (all three) | Code | 2,607.8 | 222.09 | 101.35 | 63.0% / 5.41 | 780 / 176 | 6.14 |
+| aggressive (all three) | Scientific computing | 2,562.2 | 211.93 | 192.89 | 75.3% / 6.27 | 558 / 242 | 4.05 |
+| aggressive (all three) | English Sci-Fi | 2,582.0 | 92.38 | 103.25 | 27.3% / 2.91 | 595 / 105 | 7.95 |
+| aggressive (all three) | Chinese Novel | 2,605.4 | 54.18 | 77.95 | 11.6% / 1.81 | 447 / 93 | 9.28 |
+
+`quality`, `normal`, and `fast` outputs are byte-identical on all four tasks;
+`normal` adds about +11% body decode, `fast` about +17%, and `aggressive`
+about +22–29% body decode. The trajectory change in `aggressive` was isolated
+to `VLLM_TRITON_NONCAUSAL_SPLITK=1`: split-K merges partial attention outputs
+and can change low-order FP16 rounding; once a near-tie greedy token flips,
+the continuation and length change (Code 770→780 tokens, English Sci-Fi
+631→595, Chinese Novel 578→447). `real_sci` stayed byte-identical under all
+four combinations. If exact token equality with the default route is
+required, use `quality/`, `normal/`, or `fast/`, not `aggressive/`.
 
 ## nvfp4_w4a16
 
@@ -125,51 +212,15 @@ tested on 4xT10.
 | [dflash2-fp8kv-2x560K-text-image.env](fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env) | FP8 | DFlash2/7 | TP2 × PP2 | text+image | 2 × 560,000 | 1,206,997 | 1,513.43 / 112.80 | 1,708.29 / 113.64 | 205.51 |
 | [dflash2-fp8kv-1x1M-text-image.env](fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | TP4 | text+image | 1 × 1,048,576 | 1,067,528 | 1,317.64 / 166.85 | 1,266.52 / 171.00 | — |
 
-## quality
-
-### 2x16G
-
-| Profile | Target KV | Draft KV | Speculative | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-2x400K-text-image.env](quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env) | FP8 | FP16 | DFlash2/7 | 2 × 400,000 | 877,872 | 2,579.40 / 200.68 | 2,291.98 / 206.43 | 381.27 |
-
-## fastdecode
-
-### 2x16G
-
-| Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [dflash2-fp8kv-2x350K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.15 | 2,269.87 / 257.39 | 441.99 |
-| [dflash2-fp8kv-3x220K-text-image.env](fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 255.71 | 2,296.76 / 258.66 | 452.96 |
-
-### Launcher real tasks
-
-Launcher Console real-task suite (Code, Scientific computing, English Sci-Fi, Chinese Novel): ~2K input, 16K output cap, `thinking=low`, greedy `temperature=0`, one request at a time, median of three runs after warmup. Baseline `2x400K` was measured on `vllm-2080ti:0.3.11-dev6-vllm0.34.0` without the #416 patches; the fastdecode rows were measured on `vllm-2080ti:pr416-test` with all three opt-in switches enabled. Both use 2 × T10 TP2, Prefix Cache disabled, `MAX_BATCHED_TOKENS=1024`, `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`.
-
-| Profile | Task | Prefill tok/s | Body decode tok/s | Thinking decode tok/s | Draft accept (rate / length) | Completion / reasoning tokens | Wall (s) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2 × 400K (default) | Code | 2,579.43 | 170.98 | 81.27 | 61.0% / 5.27 | 770 / 176 | 7.33 |
-| 2 × 400K (default) | Scientific computing | 2,539.93 | 174.00 | 152.10 | 75.3% / 6.27 | 558 / 242 | 4.71 |
-| 2 × 400K (default) | English Sci-Fi | 2,563.77 | 72.77 | 95.38 | 27.3% / 2.91 | 631 / 80 | 9.98 |
-| 2 × 400K (default) | Chinese Novel | 2,566.93 | 43.01 | 67.08 | 11.7% / 1.82 | 578 / 120 | 13.96 |
-| fastdecode 2 × 350K | Code | 2,622.65 | 222.41 | 101.51 | 63.0% / 5.41 | 780 / 176 | 6.18 |
-| fastdecode 2 × 350K | Scientific computing | 2,575.71 | 212.05 | 193.13 | 75.3% / 6.27 | 558 / 242 | 4.04 |
-| fastdecode 2 × 350K | English Sci-Fi | 2,604.03 | 92.41 | 103.31 | 27.3% / 2.91 | 595 / 105 | 7.93 |
-| fastdecode 2 × 350K | Chinese Novel | 2,611.36 | 54.22 | 78.00 | 11.6% / 1.81 | 447 / 93 | 9.25 |
-| fastdecode 3 × 220K | Code | 2,632.48 | 222.61 | 101.57 | 63.0% / 5.41 | 780 / 176 | 6.13 |
-| fastdecode 3 × 220K | Scientific computing | 2,565.71 | 212.35 | 193.26 | 75.3% / 6.27 | 558 / 242 | 4.04 |
-| fastdecode 3 × 220K | English Sci-Fi | 2,597.74 | 92.54 | 103.48 | 27.3% / 2.91 | 595 / 105 | 7.93 |
-| fastdecode 3 × 220K | Chinese Novel | 2,612.81 | 54.29 | 78.10 | 11.6% / 1.81 | 447 / 93 | 9.26 |
-
-Across the four real tasks the fastdecode rows improve body decode by about **+22% to +30%**, thinking-chain decode by **+8% to +27%**, and total request wall time by **-14% to -34%**, while prefill stays in the same ~2,540–2,630 tok/s range. The two fastdecode profiles are nearly identical for single-request real tasks; choose 2 × 350K or 3 × 220K by desired concurrency and context split. All requests returned `status=ok` with `finish_reason=stop`, and all four fastdecode task outputs are identical between 2 × 350K and 3 × 220K. Quality review: `real_sci` matches the default path byte-for-byte (content and reasoning); `real_code` keeps the same reasoning and both outputs are raw Python that parse and pass an LRU API smoke test (the fastdecode code is a slightly different 780-token implementation); `real_scifi` and `real_wuxia` both follow the requested scene progression and stop naturally, though their greedy outputs are shorter than the default path (595 vs 631 and 447 vs 578 completion tokens) and are not token-identical. Real-task outputs are therefore validated for format, task compliance and basic correctness rather than token equality with the default path.
-
 ## Notes
 
-- T10 16G profiles were tested on 2026-12-31 with `vllm-2080ti:0.3.9-vllm0.34.0`, Launcher fast mode, Prefix Cache disabled and `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. Each helper invocation follows an untimed 4K/16 `--pre-warmup` request; 4K/128 is a three-run median, 32K/512 is one run, and the last column is N-way 128/8096 aggregate decode. Startup KV tokens are engine allocations. The INT8 Humming and `-wint8` rows were measured together on the same GPU groups.
-- The `fastdecode/` rows were tested on 2027-01-02 with `vllm-2080ti:pr416-test`, the same Launcher fast mode and flags, and the three opt-in switches enabled. 4K/128 is the median of three runs, 32K/512 is the mean of two runs, and the last column is the median of three N-way 4K/128 runs (2-way for 2 × 350K, 3-way for 3 × 220K). Startup KV capacity covers the configured concurrency: 723,434 tokens (2.07×) for 2 × 350K and 685,346 tokens (3.12×) for 3 × 220K. These profiles require the runtime patches behind #425/#426/#427; on an image without them the switches are ignored and the original path runs. They trade context budget for about 25% higher decode throughput; regular and `quality/` routes keep the switches off and preserve their original context budgets.
+- T10 16G INT4 profiles were validated on 2027-01-02 with Launcher fast mode, Prefix Cache disabled, and `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`. Startup KV tokens are engine allocations. The `quality`/`normal`/`fast`/`aggressive` tier retest used `vllm-2080ti:pr416-test` with the #425/#426/#427 opt-in behavior; the shipped profiles set the switches directly. The 2x22G 3 × 1M profile requires 22 GiB hardware and was not retested on 16 GiB T10 cards.
+- Tier measurements: the 4K/128 decode column is from the post-migration retest of each profile (one 4K/128 request after startup); the 4K prefill values, 32K/512 and N-way columns are from the earlier benchmark runs (for `normal/`, those columns predate plan-ahead becoming the tier default, so they understate the new decode rate). The retest confirmed startup KV budgets: `quality`/`normal` 2 × 400K 877,872 tokens, `normal` 2 × 500K 1,227,355, `normal` 1 × 1M 1,510,918, `normal` 4 × 220K 899,243, `fast`/`aggressive` 2 × 350K 723,434, and `aggressive` 3 × 220K 685,346. Consumed memory stayed 10.77 GiB/GPU for `quality`/`normal` and 11.27 GiB/GPU for `fast`/`aggressive`.
+- `fast/` uses `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` and `VLLM_DFLASH_PREP_SEQ_LENS=1` with split-K off; its 2 × 350K context starts with 723,434 KV tokens (2.07×). The merge gate costs about +0.50 GiB/GPU consumed and reduces KV capacity by about 16.7%; it is emitted only for W4A8 layers, and outputs remain byte-identical to the default route.
+- `aggressive/` keeps the two previous fastdecode profiles (2 × 350K and 3 × 220K) with all three switches on. Startup KV is 723,434 tokens (2.07×) and 685,346 tokens (3.12×). The split-K switch can change low-order FP16 rounding and greedy trajectories on some open-ended tasks; it does not change the semantics of the model or make outputs invalid, but it is not bit-exact to the default route.
+- `quality/` retains the existing all-off reference profile. `VLLM_DFLASH_PREP_SEQ_LENS` defaults to `0` in the runtime environment so other model families (for example Qwen3.8, where it regressed decode by about 5–6%) are unaffected; Muse INT4 profiles opt in explicitly. The other two switches default to `0` as well.
 - The FP8 TP2 × PP2 2 × 560K route uses `GPU_UTIL=0.91`; the INT4 4 × 220K route uses `GPU_UTIL=0.875` and `MAX_BATCHED_TOKENS=1024`.
-- The 2 × 2080Ti 22G 3 × 1M profile uses `GPU_UTIL=0.88`; benchmark results for this profile are not shown yet.
-- All profiles accept text+image and use automatic KV sizing. Default INT8 profiles use Humming, while the `-wint8` variants select the self-developed SM75 W8A8 per-warp kernel; INT4 uses Humming W4A8 with staged FlashInfer FA2 prefill. The `quality/` route is fidelity-first, regular routes remain the maximum-context choices, and `fastdecode/` routes trade context for lower decode latency.
+- All profiles accept text+image and use automatic KV sizing. Default INT8 profiles use Humming, while the `-wint8` variants select the self-developed SM75 W8A8 per-warp kernel; INT4 uses Humming W4A8 with staged FlashInfer FA2 prefill. Merge-gate tuning only applies to Muse INT4 W4A8; NVFP4, INT8, and FP8 Muse routes leave it as a no-op.
 
 ## Launch
 

@@ -57,7 +57,7 @@ Q4_PROFILE="qwen4-35b-a3b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x208K-text-imag
 Q4_INT4_PROFILE="qwen4-35b-a3b/int4_w4a16/2x16G/tp2/dflash2-fp8kv-1x420K-text-image.env"
 Q4_FP8_TP2PP2_PROFILE="qwen4-35b-a3b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
 Q4_QUALITY_PROFILE="qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env"
-MUSE_PROFILE="muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
+MUSE_PROFILE="muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
 
 fail() {
   echo "FAIL: $*" >&2

@@ -3084,7 +3084,23 @@ def read_env_profile(path: Path) -> dict[str, str]:
 # state. Keep this in sync with launcher.sh's legacy profile translation.
 LEGACY_PROFILE_ALIASES: dict[str, str] = {
     "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env":
-        "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env":
+        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env":
+        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env":
+        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env",
+    "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env":
+        "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env",
+    "muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env":
+        "muse15-30b/int4_w4a8/normal/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env",
+    "muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env":
+        "muse15-30b/int4_w4a8/quality/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env",
+    "muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env":
+        "muse15-30b/int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env",
+    "muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env":
+        "muse15-30b/int4_w4a8/aggressive/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env",
 }
 
 
@@ -3370,6 +3386,12 @@ def score_profile(profile: ProfileInfo, family: str, quant: str, gpu_count: int)
         score += 2
     if "/quality/" in name:
         score += 30
+    if "/normal/" in name:
+        score += 30
+    if "/fast/" in name:
+        score -= 5
+    if "/aggressive/" in name:
+        score -= 15
     if "/fastdecode/" in name:
         score -= 10
     return score

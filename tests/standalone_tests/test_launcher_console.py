@@ -1278,7 +1278,7 @@ class ConsoleDataTests(unittest.TestCase):
             self.assertEqual(saved.get("CUSTOM_ALL_REDUCE_MODE"), "off")
             self.assertNotIn("DISABLE_CUSTOM_ALL_REDUCE", saved)
 
-    def test_fastdecode_profile_not_auto_preferred_over_regular(self) -> None:
+    def test_muse_profile_tiers_rank_normal_over_fast_and_aggressive(self) -> None:
         def profile(relative: str) -> data.ProfileInfo:
             return data.ProfileInfo(
                 path=Path(relative),
@@ -1295,17 +1295,19 @@ class ConsoleDataTests(unittest.TestCase):
                 topology_hint="2x16G TP2",
             )
 
-        regular = profile("muse15-30b/int4_w4a8/2x16G/tp2/regular.env")
-        fast = profile("muse15-30b/fastdecode/int4_w4a8/2x16G/tp2/fast.env")
-        quality = profile("muse15-30b/quality/int4_w4a8/2x16G/tp2/quality.env")
+        normal = profile("muse15-30b/int4_w4a8/normal/2x16G/tp2/normal.env")
+        quality = profile("muse15-30b/int4_w4a8/quality/2x16G/tp2/quality.env")
+        fast = profile("muse15-30b/int4_w4a8/fast/2x16G/tp2/fast.env")
+        aggressive = profile("muse15-30b/int4_w4a8/aggressive/2x16G/tp2/aggressive.env")
         ranked = data.ranked_profiles(
-            [fast, regular, quality], "muse_glimmer", "fractional_q4", 2
+            [fast, aggressive, quality, normal], "muse_glimmer", "fractional_q4", 2
         )
         self.assertEqual(
             [item.relative for item in ranked],
-            [quality.relative, regular.relative, fast.relative],
+            [normal.relative, quality.relative, fast.relative, aggressive.relative],
         )
-        self.assertLess(ranked[2].score, ranked[1].score)
+        self.assertGreater(ranked[0].score, ranked[2].score)
+        self.assertGreater(ranked[2].score, ranked[3].score)
 
     def test_profile_scan_rank_and_save_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -9695,7 +9697,7 @@ class ConsoleAppTests(unittest.TestCase):
 
     def test_saved_legacy_fp8kv_profile_resolves_to_400k(self) -> None:
         old = "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env"
-        new = "muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+        new = "muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
         profile_body = (
             "MODEL_FAMILY=muse_glimmer\n"
             "MODEL_VARIANT=int4\n"

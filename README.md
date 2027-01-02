@@ -46,6 +46,14 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 | 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
 | 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | — | — | — |
 
+Muse INT4 W4A8 profiles are tiered under
+`profiles/muse15-30b/int4_w4a8/{quality,normal,fast,aggressive}/`. `normal/`
+is the default tier (plan-ahead only; keeps every context budget and outputs,
+about +11–14% decode), `fast/` adds the W4A8 output-gate merge on a 2 × 350K
+budget (about +17–20%, +0.50 GiB/GPU), and `aggressive/` adds split-K on the
+existing 2 × 350K / 3 × 220K routes (about +22–30%, greedy trajectories may
+differ). See the [Muse profile guide](profiles/muse15-30b/README.md).
+
 #### NVFP4 (W4A16)
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |

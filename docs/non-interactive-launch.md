@@ -72,7 +72,7 @@ stay private to the user and are never shipped or committed. Set
 # Save the resolved configuration (model path, endpoint, GPUs, profile, chat defaults)
 ./launcher.sh \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
-  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
+  --profile muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --served-name muse-500k --port 8000 --service-scope lan \
   --gpu-devices 0,1 --mode fast \
@@ -199,29 +199,34 @@ Enable it with `--vllm-dflash-prep-seq-lens 1` (or
 values other than `0`, `1`, or `2` and passes the exported variable to the
 container. `--print-config` reports it under `FlashInfer spec prefetch`.
 
-## Muse fast-decode routes
+## Muse INT4 profile tiers
 
-Default Muse routes keep the original decode path and context budgets. The
-profiles under `profiles/muse15-30b/fastdecode/` opt into the speed-oriented
-runtime switches and use smaller contexts so the KV cache still fits:
+Muse INT4 W4A8 profiles are grouped under
+`profiles/muse15-30b/int4_w4a8/{quality,normal,fast,aggressive}/`:
 
-- `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` merges the W4A8 output gate into q/k/v;
-  this costs about 0.50 GiB/GPU, so it is off by default and is paired with
-  smaller fast-decode context budgets.
-- `VLLM_TRITON_NONCAUSAL_SPLITK=1` enables the Triton split-K path for uniformly
-  non-causal multi-token queries such as DFlash verification. Split-K merging
-  can change low-order FP16 rounding and draft outputs.
-- `VLLM_DFLASH_PREP_SEQ_LENS=1` enables the FlashInfer seq_lens prefetch for
-  eligible unchanged DFlash decode batches and the single-request plan-ahead
-  path.
+- `quality/` keeps all three tuning switches off as the baseline reference
+  (2×400K, FP8 KV).
+- `normal/` is the default 0.3.11 tier. It enables only DFlash plan-ahead
+  (`VLLM_DFLASH_PREP_SEQ_LENS=1`), keeps the existing context budgets, has
+  bit-exact outputs, and adds about 11–14% decode throughput. Its lazy
+  plan-ahead buffers cost about 2 MiB GPU + 2 MiB pinned host per active
+  wrapper at runtime.
+- `fast/` enables the W4A8 output-gate merge
+  (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`) and plan-ahead with split-K off; it
+  costs about 0.50 GiB/GPU, uses a smaller 2×350K context budget, and keeps
+  outputs bit-exact while adding about 17–20% decode throughput.
+- `aggressive/` enables all three switches, including Triton non-causal
+  split-K (`VLLM_TRITON_NONCAUSAL_SPLITK=1`). Split-K can change low-order
+  FP16 rounding and greedy trajectories on some open-ended tasks; these
+  profiles are opt-in for maximum decode speed.
 
 The launcher accepts these as route-profile keys, or through `--set KEY=VALUE`
 or the environment, validates `0`/`1` (and `0`/`1`/`2` for
 `VLLM_DFLASH_PREP_SEQ_LENS`), and forwards them to the container.
-`--print-config` reports the merge gate and split-K values. They default to
-`0`, so existing profiles keep their original behavior and context capacity.
-All three switches require the SM75 runtime image patches; without them
-the variables are ignored.
+`--print-config` reports the merge gate and split-K values. The environment
+defaults are `0`; the shipped tiers set the switches explicitly. All three
+switches require the SM75 runtime image patches; without them the variables
+are ignored.
 
 ## SWA next-turn prefix retention
 
@@ -252,7 +257,7 @@ disabled and rejects a non-numeric interval.
 
 ```bash
 ./launcher.sh \
-  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
+  --profile muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --gpu-devices 6,7 --tp-size 2 --mode fast \

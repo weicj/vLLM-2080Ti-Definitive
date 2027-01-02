@@ -522,6 +522,8 @@ def profile_path_metadata_hints(relative: str) -> dict[str, str]:
     quant_dir = ""
     if len(parts) >= 3 and parts[1] in {"experimental", "quality", "fastdecode"}:
         quant_dir = parts[2]
+    elif len(parts) >= 4 and parts[2] in {"quality", "normal", "fast", "aggressive"}:
+        quant_dir = parts[1]
     elif len(parts) >= 2:
         quant_dir = parts[1]
     variant = ""

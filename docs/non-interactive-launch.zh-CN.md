@@ -47,7 +47,7 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 # 保存已解析的完整配置（模型路径、端点、GPU、Profile、对话默认设置）
 ./launcher.sh \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
-  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
+  --profile muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --served-name muse-500k --port 8000 --service-scope lan \
   --gpu-devices 0,1 --mode fast \
@@ -149,23 +149,29 @@ SM75 镜像包含一个可选的 FlashInfer 元数据预取补丁，移植自
 启用逐次校验）。launcher 会拒绝 `0`/`1`/`2` 以外的值，并把导出的变量传入容器。
 `--print-config` 在 `FlashInfer spec prefetch` 一行显示当前值。
 
-## Muse 快速解码路线
+## Muse INT4 Profile 分级
 
-默认 Muse 路线保持原有解码路径和上下文预算。`profiles/muse15-30b/fastdecode/`
-下的 Profile 开启偏重解码速度的运行时开关，并使用更小的上下文以容纳 KV cache：
+Muse INT4 W4A8 Profile 放在
+`profiles/muse15-30b/int4_w4a8/{quality,normal,fast,aggressive}/` 下：
 
-- `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` 把 W4A8 输出门控合并进 q/k/v；约增加
-  0.50 GiB/GPU，因此默认关闭，并在 fastdecode 档中配合更小的上下文预算。
-- `VLLM_TRITON_NONCAUSAL_SPLITK=1` 为 DFlash 验证等统一非因果多 token 查询开启
-  Triton split-K；split-K 合并可能改变低位 FP16 舍入和草稿输出。
-- `VLLM_DFLASH_PREP_SEQ_LENS=1` 为符合条件的未变化 DFlash 解码批次开启
-  FlashInfer seq_lens 预取，并在单请求解码时提前规划。
+- `quality/`：三个调优开关全关，作为基线参考（2×400K，FP8 KV）。
+- `normal/`：0.3.11 默认档，只开启 DFlash 提前规划
+  （`VLLM_DFLASH_PREP_SEQ_LENS=1`），保住既有上下文预算，输出逐字节一致，
+  解码吞吐提升约 11%～14%。提前规划缓冲在运行时按活跃 wrapper 懒分配，约
+  2 MiB GPU + 2 MiB pinned host。
+- `fast/`：开启 W4A8 输出门控合并
+  （`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`）和提前规划，关闭 split-K；约增加
+  0.50 GiB/GPU，使用较小的 2×350K 上下文预算，输出逐字节一致，解码吞吐提升
+  约 17%～20%。
+- `aggressive/`：三个开关全开，包含 Triton 非因果 split-K
+  （`VLLM_TRITON_NONCAUSAL_SPLITK=1`）。split-K 可能改变低位 FP16 舍入，并在
+  部分开放题上改变贪心轨迹；该档作为最高解码速度的显式选项。
 
 Launcher 允许在 route Profile 中直接设置这些字段，也可通过 `--set KEY=VALUE` 或
 环境变量设置；会校验 `0`/`1`（`VLLM_DFLASH_PREP_SEQ_LENS` 校验 `0`/`1`/`2`）并
-转发到容器。`--print-config` 会显示合并门控和 split-K 当前值。它们默认均为
-`0`，因此现有 Profile 保持原有行为和上下文容量。三个开关都需要带对应补丁的
-SM75 运行时镜像；未包含补丁时这些变量会被忽略。
+转发到容器。`--print-config` 会显示合并门控和 split-K 当前值。环境变量默认均为
+`0`，随仓发布的各档显式设置对应开关。三个开关都需要带对应补丁的 SM75 运行时
+镜像；未包含补丁时这些变量会被忽略。
 
 ## SWA 下一轮前缀保留
 
@@ -191,7 +197,7 @@ block size 倍数，`0` 表示保留语义检查点。关闭前缀缓存时开�
 
 ```bash
 ./launcher.sh \
-  --profile muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
+  --profile muse15-30b/int4_w4a8/normal/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env \
   --model-dir /path/to/Muse-Glimmer-1.5-30B-INT4 \
   --speculative-model /path/to/Muse-Glimmer-1.5-30B-INT4-assistant \
   --gpu-devices 6,7 --tp-size 2 --mode fast \

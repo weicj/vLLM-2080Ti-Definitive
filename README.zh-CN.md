@@ -44,6 +44,13 @@
 | 2 × T10 | TP2 | INT4 group32 | **4 × 220K** | 4 | 2,551 / 179 | 2,288 / 179 | 459 |
 | 2 × 2080Ti 22G | TP2 | INT4 group32 | **3 × 1M** | 3 | — | — | — |
 
+Muse INT4 W4A8 Profile 在
+`profiles/muse15-30b/int4_w4a8/{quality,normal,fast,aggressive}/` 下分级：
+`normal/` 是默认档（仅提前规划；保住全部上下文预算与输出，解码约 +11%～14%），
+`fast/` 增加 W4A8 输出门控合并并使用 2 × 350K 上下文预算（约 +17%～20%，
+每卡 +0.50 GiB），`aggressive/` 在现有 2 × 350K / 3 × 220K 档上再开启 split-K
+（约 +22%～30%，贪心轨迹可能变化）。详见 [Muse Profile 指南](profiles/muse15-30b/README.zh-CN.md)。
+
 #### NVFP4 (W4A16)
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发解码 |
