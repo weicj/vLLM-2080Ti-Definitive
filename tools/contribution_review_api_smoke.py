@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal smoke test for the external runtime-review API.
+"""Minimal smoke test for the external contribution-review API.
 
 The script sends no repository content. It only verifies that the configured
 OpenAI-compatible endpoint accepts the configured model and credentials.
@@ -86,19 +86,19 @@ def main() -> int:
             body = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
-        print(f"AI review API returned HTTP {exc.code}: {redact(body, token)}", file=sys.stderr)
+        print(f"contribution review API returned HTTP {exc.code}: {redact(body, token)}", file=sys.stderr)
         return 1
     except urllib.error.URLError as exc:
-        print(f"AI review API connection failed: {exc.reason}", file=sys.stderr)
+        print(f"contribution review API connection failed: {exc.reason}", file=sys.stderr)
         return 1
 
     try:
         result = json.loads(body)
     except json.JSONDecodeError:
-        print("AI review API returned a non-JSON response.", file=sys.stderr)
+        print("contribution review API returned a non-JSON response.", file=sys.stderr)
         return 1
     if not isinstance(result, dict):
-        print("AI review API returned a non-object JSON response.", file=sys.stderr)
+        print("contribution review API returned a non-object JSON response.", file=sys.stderr)
         return 1
 
     choices = result.get("choices")
@@ -114,7 +114,7 @@ def main() -> int:
         or not isinstance(content, str)
         or not content.strip()
     ):
-        print("AI review API response did not contain generated message content.", file=sys.stderr)
+        print("contribution review API response did not contain generated message content.", file=sys.stderr)
         return 1
 
     print(json.dumps({
