@@ -21,4 +21,11 @@ EOF
 
 out=$(PROFILE_DIR="$tmp/profiles" bash "$ROOT/tools/validate_profiles.sh")
 grep -Fq "profile_validation_ok" <<<"$out"
+
+sed -i 's/^GRAPH_POLICY=.*/GRAPH_POLICY=bogus/' "$target"
+if bad_out=$(PROFILE_DIR="$tmp/profiles" bash "$ROOT/tools/validate_profiles.sh" 2>&1); then
+  echo "invalid GRAPH_POLICY was accepted" >&2
+  exit 1
+fi
+grep -Fq "GRAPH_POLICY must be" <<<"$bad_out"
 echo "saved_profile_schema_ok"

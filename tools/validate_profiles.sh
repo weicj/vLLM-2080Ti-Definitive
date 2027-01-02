@@ -713,6 +713,31 @@ while IFS= read -r -d '' file; do
   if [[ -n "$yarn" && "$yarn" != 0 && "$yarn" != 1 ]]; then
     profile_error "$rel" "ENABLE_YARN must be 0 or 1 when present"
   fi
+  safety_diag=$(read_profile_value "$file" SAFETY_DIAGNOSTICS)
+  case "$safety_diag" in
+    ""|0|1) ;;
+    *) profile_error "$rel" "SAFETY_DIAGNOSTICS must be 0 or 1 when present" ;;
+  esac
+  graph_policy=$(read_profile_value "$file" GRAPH_POLICY)
+  case "$graph_policy" in
+    ""|eager|default|auto|piecewise|full_decode_only|full_and_piecewise) ;;
+    *) profile_error "$rel" "GRAPH_POLICY must be eager, default, auto, piecewise, full_decode_only, or full_and_piecewise" ;;
+  esac
+  live_metrics=$(read_profile_value "$file" LIVE_METRICS)
+  case "$live_metrics" in
+    ""|0|1) ;;
+    *) profile_error "$rel" "LIVE_METRICS must be 0 or 1 when present" ;;
+  esac
+  default_kv_scales=$(read_profile_value "$file" QWEN4_SM75_DEFAULT_KV_SCALES)
+  case "$default_kv_scales" in
+    ""|0|1) ;;
+    *) profile_error "$rel" "QWEN4_SM75_DEFAULT_KV_SCALES must be 0 or 1 when present" ;;
+  esac
+  memory_profiler=$(read_profile_value "$file" VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS)
+  case "$memory_profiler" in
+    ""|0|1|true|false) ;;
+    *) profile_error "$rel" "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS must be 0, 1, true, or false when present" ;;
+  esac
   case "${rel##*/}" in
     yarn-*)
       [[ "$yarn" == 1 ]] || profile_error "$rel" "YaRN profile filename requires ENABLE_YARN=1"
