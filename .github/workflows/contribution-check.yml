@@ -23,7 +23,7 @@ jobs:
       - name: Checkout pull request merge commit
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
           fetch-depth: 0
           persist-credentials: false
       - name: Validate contribution
@@ -43,7 +43,7 @@ jobs:
       - name: Checkout pull request merge commit
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
           fetch-depth: 0
           persist-credentials: false
       - name: Validate runtime evidence
