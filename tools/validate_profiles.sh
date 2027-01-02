@@ -609,12 +609,16 @@ while IFS= read -r -d '' file; do
   case "$loop" in
     ""|0) ;;
     1)
-      case "$path_rel" in
-        qwen4-35b-a3b/int4_w4a16/2x16G/tp2/*|qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/*|\
-        qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/*)
-          ;;
-        *) profile_error "$rel" "Looped Qwen4 requires a T10 INT4, NVFP4 or FP8 route" ;;
-      esac
+      # Official profiles must point at a supported looped route. Saved user
+      # profiles live under <family>/user/ and are validated by value instead.
+      if [[ "$rel" != local/* && "/$rel/" != */user/* ]]; then
+        case "$path_rel" in
+          qwen4-35b-a3b/int4_w4a16/2x16G/tp2/*|qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/*|\
+          qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/*)
+            ;;
+          *) profile_error "$rel" "Looped Qwen4 requires a T10 INT4, NVFP4 or FP8 route" ;;
+        esac
+      fi
       if [[ "$(profile_family_hint "$file" "$path_rel")" != qwen4_moe ||
             "$(read_profile_value "$file" KV_CACHE_DTYPE)" != fp8 ||
             "$message_type" != text+image ||
