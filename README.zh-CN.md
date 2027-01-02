@@ -23,6 +23,7 @@
 - **单卡 24 GiB**（TITAN RTX、Quadro RTX 6000、24 GiB 版 Tesla T40），以及
   22 GiB 魔改 2080 Ti：双卡为 `2x22G`；四卡为 `4x22G`（TP4 跨两个 NVLink 岛，
   需要 BAR1 P2P 内核模块与 `NCCL_P2P_LEVEL=SYS`）。
+
 ## 🧠 支持模型
 
 详细测试模型卡与测试方法见 [Profile 指南](profiles/README.zh-CN.md)。
