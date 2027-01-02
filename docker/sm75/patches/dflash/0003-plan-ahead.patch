@@ -64,7 +64,7 @@
  trtllm_workspace_buffer = None
  
  
-@@ -1577,6 +1594,164 @@
+@@ -1577,6 +1594,241 @@
  
          return decode_wrapper
  
@@ -77,10 +77,17 @@
 +        pages, and the possible lengths span at most three page counts. Plan each
 +        of them (cached) and let the GPU select. Returns False to plan as usual.
 +        """
++        # Guard before touching _decode_wrappers_cudagraph: it exists only for
++        # FULL decode CUDA graphs, and mode 0 must not plan ahead either.
++        if DFLASH_PREP_SEQ_LENS == 0 or not self.enable_cuda_graph:
++            return False
 +        q_len = attn_metadata.num_decode_tokens
-+        bound = common.seq_lens_cpu_upper_bound
-+        wrapper = self._decode_wrappers_cudagraph.get((1, q_len))
++        wrappers = getattr(self, "_decode_wrappers_cudagraph", None)
++        if not wrappers:
++            return False
++        wrapper = wrappers.get((1, q_len))
 +        spec = self._num_speculative_tokens
++        bound = common.seq_lens_cpu_upper_bound
 +        cached = _DFLASH_SEQ_LENS
 +        if (
 +            # Set by the model runner only for steps it can prefetch (no PP, DP,
@@ -100,10 +107,48 @@
 +        ):
 +            return False
 +        page = self.page_size
++        if page <= 0:
++            return False
 +        high = int(bound[0])
++        if high < q_len:
++            return False
 +        # Up to two steps may still have to drop their rejected drafts.
 +        low = max(high - 2 * spec, q_len)
-+        counts = range(-(-low // page), -(-high // page) + 1)
++        if low < 1:
++            return False
++        max_pages = -(-high // page)
++        counts = list(range(-(-low // page), max_pages + 1))
++        block_table = getattr(common, "block_table_tensor", None)
++        paged_indices = getattr(self, "paged_kv_indices", None)
++        paged_indptr = getattr(self, "paged_kv_indptr", None)
++        paged_last = getattr(self, "paged_kv_last_page_len", None)
++        workspace = getattr(wrapper, "_int_workspace_buffer", None)
++        plan_info = getattr(wrapper, "_plan_info", None)
++        if (
++            not counts
++            or counts[-1] != max_pages
++            or block_table is None
++            or block_table.ndim != 2
++            or block_table.shape[0] < 1
++            or block_table.shape[1] < max_pages
++            or paged_indices is None
++            or paged_indices.numel() < max_pages
++            or paged_indptr is None
++            or paged_indptr.gpu.numel() < 2
++            or paged_last is None
++            or paged_last.gpu.numel() < 1
++            or workspace is None
++            or workspace.numel() < _PLAN_AHEAD_BYTES
++            or plan_info is None
++            or len(plan_info) <= 12
++        ):
++            return False
++        try:
++            used = max(*plan_info[2:4], *plan_info[5:10], plan_info[12]) + 1024
++        except (TypeError, ValueError):
++            return False
++        if used > _PLAN_AHEAD_BYTES:
++            return False
 +        plans = [self._pages_plan(wrapper, q_len, n) for n in counts]
 +        if any(plan is None for plan in plans):
 +            return False
@@ -128,6 +173,13 @@
 +
 +    def _pages_plan(self, wrapper, q_len: int, pages: int) -> torch.Tensor | None:
 +        """Schedule bytes on the GPU for one request with this many KV pages."""
++        layout = tuple(map(int, wrapper._plan_info))
++        if wrapper.__dict__.get("_pages_layout") != layout:
++            # A changed layout invalidates every cached plan and slot; old
++            # uploads may still be in flight, so do not reuse those slots.
++            wrapper.__dict__.pop("_pages_plans", None)
++            wrapper.__dict__.pop("_pages_slots", None)
++            wrapper._pages_layout = layout
 +        cache = wrapper.__dict__.setdefault("_pages_plans", {})
 +        slot = cache.pop(pages, None)
 +        if slot is not None:
@@ -169,10 +221,18 @@
 +            True,  # fixed_uniform_q_len
 +        )
 +        # The graph has these offsets baked in.
-+        if list(map(int, info)) != list(map(int, wrapper._plan_info)):
++        if list(map(int, info)) != list(layout):
 +            logger.warning_once("Plan layout differs from the graph; planning in step.")
-+            free.append(slot)
++            # Drop the slot instead of recycling it while its async H2D upload
++            # may still be in flight.
 +            return None
++        if len(info) > 12:
++            used = max(*info[2:4], *info[5:10], info[12]) + 1024
++            if used > _PLAN_AHEAD_BYTES:
++                logger.warning_once(
++                    "Plan exceeds the plan-ahead workspace; planning in step."
++                )
++                return None
 +        cache[pages] = slot
 +        return slot[0]
 +
@@ -183,42 +243,59 @@
 +            pages = -(-seq // self.page_size)
 +            last = seq - (pages - 1) * self.page_size
 +            info = list(map(int, wrapper._plan_info))
++            if (
++                len(info) <= 12
++                or pages > self.paged_kv_indices.numel()
++                or pages > common.block_table_tensor.shape[1]
++            ):
++                raise RuntimeError(
++                    "VLLM_DFLASH_PREP_SEQ_LENS plan-ahead verify failed: "
++                    "plan info or page buffers are too small"
++                )
 +            used = max(*info[2:4], *info[5:10], info[12]) + 1024
 +            keep = wrapper._int_workspace_buffer.clone()
++            keep_info = wrapper._plan_info
++            keep_pin = wrapper._pin_memory_int_workspace_buffer.clone()
 +            wrapper._pin_memory_int_workspace_buffer.zero_()
-+            fast_plan_decode(
-+                wrapper,
-+                indptr_cpu=torch.tensor([0, pages], dtype=torch.int32),
-+                indices=self.paged_kv_indices[:pages],
-+                last_page_len_cpu=torch.tensor([last], dtype=torch.int32),
-+                seq_lens_cpu=torch.tensor([seq], dtype=torch.int32),
-+                num_qo_heads=self.num_qo_heads,
-+                num_kv_heads=self.num_kv_heads,
-+                head_dim=self.head_dim,
-+                page_size=self.page_size,
-+                sm_scale=self.sm_scale,
-+                window_left=self.window_left,
-+                logits_soft_cap=self.logits_soft_cap,
-+                q_data_type=self.q_data_type_decode,
-+                kv_data_type=self.kv_cache_dtype,
-+                o_data_type=self.model_config.dtype,
-+                fixed_split_size=self.decode_fixed_split_size,
-+                disable_split_kv=self.disable_split_kv,
-+                q_len_per_req=q_len,
-+            )
-+            torch.cuda.synchronize()
-+            same = (
-+                low <= seq <= high
-+                and used <= _PLAN_AHEAD_BYTES
-+                and torch.equal(wrapper._int_workspace_buffer[:used], keep[:used])
-+                and self.paged_kv_indptr.gpu[:2].tolist() == [0, pages]
-+                and int(self.paged_kv_last_page_len.gpu[0]) == last
-+                and torch.equal(
-+                    self.paged_kv_indices[:pages],
-+                    common.block_table_tensor[0, :pages],
++            try:
++                fast_plan_decode(
++                    wrapper,
++                    indptr_cpu=torch.tensor([0, pages], dtype=torch.int32),
++                    indices=self.paged_kv_indices[:pages],
++                    last_page_len_cpu=torch.tensor([last], dtype=torch.int32),
++                    seq_lens_cpu=torch.tensor([seq], dtype=torch.int32),
++                    num_qo_heads=self.num_qo_heads,
++                    num_kv_heads=self.num_kv_heads,
++                    head_dim=self.head_dim,
++                    page_size=self.page_size,
++                    sm_scale=self.sm_scale,
++                    window_left=self.window_left,
++                    logits_soft_cap=self.logits_soft_cap,
++                    q_data_type=self.q_data_type_decode,
++                    kv_data_type=self.kv_cache_dtype,
++                    o_data_type=self.model_config.dtype,
++                    fixed_split_size=self.decode_fixed_split_size,
++                    disable_split_kv=self.disable_split_kv,
++                    q_len_per_req=q_len,
 +                )
-+            )
-+            wrapper._int_workspace_buffer.copy_(keep)
++                torch.cuda.synchronize()
++                same = (
++                    low <= seq <= high
++                    and used <= _PLAN_AHEAD_BYTES
++                    and torch.equal(
++                        wrapper._int_workspace_buffer[:used], keep[:used]
++                    )
++                    and self.paged_kv_indptr.gpu[:2].tolist() == [0, pages]
++                    and int(self.paged_kv_last_page_len.gpu[0]) == last
++                    and torch.equal(
++                        self.paged_kv_indices[:pages],
++                        common.block_table_tensor[0, :pages],
++                    )
++                )
++            finally:
++                wrapper._int_workspace_buffer.copy_(keep)
++                wrapper._plan_info = keep_info
++                wrapper._pin_memory_int_workspace_buffer.copy_(keep_pin)
 +        if not same:
 +            raise RuntimeError(
 +                "VLLM_DFLASH_PREP_SEQ_LENS plan-ahead verify failed: "
@@ -229,7 +306,7 @@
      def _compute_flashinfer_kv_metadata(
          self,
          num_blocks_np: np.ndarray,
-@@ -1730,6 +1905,13 @@
+@@ -1730,6 +1982,13 @@
              decode=None,
          )
  

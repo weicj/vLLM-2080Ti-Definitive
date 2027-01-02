@@ -77,9 +77,36 @@ def main() -> None:
     step(w, [7, 8])
     assert calls == [7, 8]
     w._plan_info = [9, 9, 9]
-    free = len(w._pages_slots)
     assert builder._pages_plan(me, w, 8, 9) is None
-    assert len(w._pages_slots) == free and 9 not in w._pages_plans
+    assert not w._pages_plans and 9 not in w._pages_plans
+    assert len(w._pages_slots) == fi._PLAN_AHEAD_SLOTS - 1
+
+    # Non-FULL builders do not have _decode_wrappers_cudagraph. Mode 0 must
+    # return before touching it; modes 1/2 must also fail closed in eager or
+    # incomplete builders without raising AttributeError.
+    old_mode = fi.DFLASH_PREP_SEQ_LENS
+    old_cached = fi._DFLASH_SEQ_LENS
+    try:
+        for mode in (0, 1, 2):
+            fi.DFLASH_PREP_SEQ_LENS = mode
+            fi._DFLASH_SEQ_LENS = None
+            for q_len in (1, 8):
+                attn = SimpleNamespace(num_decode_tokens=q_len)
+                common = SimpleNamespace(
+                    seq_lens=SimpleNamespace(data_ptr=lambda: 1),
+                    seq_lens_cpu_upper_bound=None,
+                )
+                eager = SimpleNamespace(enable_cuda_graph=False)
+                assert not builder._plan_ahead(eager, common, attn)
+                missing = SimpleNamespace(enable_cuda_graph=True)
+                assert not builder._plan_ahead(missing, common, attn)
+                empty = SimpleNamespace(
+                    enable_cuda_graph=True, _decode_wrappers_cudagraph={}
+                )
+                assert not builder._plan_ahead(empty, common, attn)
+    finally:
+        fi.DFLASH_PREP_SEQ_LENS = old_mode
+        fi._DFLASH_SEQ_LENS = old_cached
     print("DFlash plan-ahead standalone checks passed")
 
 

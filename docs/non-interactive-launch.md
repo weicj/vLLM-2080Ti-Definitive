@@ -199,8 +199,8 @@ schedules are prepared for every KV page count the next step can have, and the
 GPU selects the right one, so the CPU does not wait for the running step
 (`docker/sm75/patches/dflash/0003-plan-ahead.patch`). Mode `2` compares each
 selected schedule with one made from the real length. It applies to FlashInfer
-`fa2` verification with CUDA graphs and up to 16 draft tokens; other steps read
-the exact lengths as before.
+`fa2` verification with CUDA graphs when the draft-token count is within one KV
+page; other steps read the exact lengths as before.
 
 Enable it with `--vllm-dflash-prep-seq-lens 1` (or
 `--set VLLM_DFLASH_PREP_SEQ_LENS=2` for verification). The launcher rejects
