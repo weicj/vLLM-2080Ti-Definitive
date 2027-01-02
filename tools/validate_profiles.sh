@@ -101,7 +101,8 @@ allowed_key() {
     MODE|EXPERIMENTAL|MODEL_FAMILY|MODEL_VARIANT|QUANTIZATION|KV_CACHE_DTYPE|KV_CACHE_MIB|MUSE_PARALLEL|MUSE_PP_LAYER_PARTITION|QWEN4_PARALLEL|QWEN4_PP_LAYER_PARTITION|NEMO_KV_GPU_MIB|NEMO_PARALLEL|NEMO_PP_LAYER_PARTITION|VLLM_KV_CACHE_LAYOUT|DECODE_CONTEXT_PARALLEL_SIZE|NCCL_P2P_LEVEL|MAX_MODEL_LEN|GPU_UTIL|\
 NEMO_FLASHINFER_STAGING_MIB|NEMO_INDEXER_PREFILL_MAX_TOKENS|INKLING_PREFIX_TILE|VLLM_SM75_WINT8_LINEAR|\
 MAX_BATCHED_TOKENS|MAX_NUM_SEQS|LONG_PREFILL_TOKEN_THRESHOLD|NO_ASYNC_SCHEDULING|\
-MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|QWEN4_SM75_TUNING|QWEN4_QSA_PREFILL|QWEN4_QSA_INDEXER_DECODE_WMMA|QWEN4_HC_SP)
+MESSAGE_TYPE|MM_PROCESSOR_KWARGS|SKIP_MM_PROFILING|SPECULATIVE_METHOD|SPECULATIVE_MODEL|SPECULATIVE_TOKENS|SPECULATIVE_DRAFT_SAMPLE_METHOD|ENABLE_YARN|QWEN4_LOOP|QWEN4_MOE_TOP_K|QWEN4_MOE_NORM_CALIBRATION|QWEN4_SM75_TUNING|QWEN4_QSA_PREFILL|QWEN4_QSA_INDEXER_DECODE_WMMA|QWEN4_HC_SP|\
+SAFETY_DIAGNOSTICS|GRAPH_POLICY|LIVE_METRICS|QWEN4_SM75_DEFAULT_KV_SCALES|VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS)
       return 0
       ;;
     *)
@@ -608,12 +609,16 @@ while IFS= read -r -d '' file; do
   case "$loop" in
     ""|0) ;;
     1)
-      case "$path_rel" in
-        qwen4-35b-a3b/int4_w4a16/2x16G/tp2/*|qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/*|\
-        qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/*)
-          ;;
-        *) profile_error "$rel" "Looped Qwen4 requires a T10 INT4, NVFP4 or FP8 route" ;;
-      esac
+      # Official profiles must point at a supported looped route. Saved user
+      # profiles live under <family>/user/ and are validated by value instead.
+      if [[ "$rel" != local/* && "/$rel/" != */user/* ]]; then
+        case "$path_rel" in
+          qwen4-35b-a3b/int4_w4a16/2x16G/tp2/*|qwen4-35b-a3b/nvfp4_w4a16/4x16G/tp4/*|\
+          qwen4-35b-a3b/fp8_w8a16/4x16G/tp4/*)
+            ;;
+          *) profile_error "$rel" "Looped Qwen4 requires a T10 INT4, NVFP4 or FP8 route" ;;
+        esac
+      fi
       if [[ "$(profile_family_hint "$file" "$path_rel")" != qwen4_moe ||
             "$(read_profile_value "$file" KV_CACHE_DTYPE)" != fp8 ||
             "$message_type" != text+image ||
@@ -712,6 +717,31 @@ while IFS= read -r -d '' file; do
   if [[ -n "$yarn" && "$yarn" != 0 && "$yarn" != 1 ]]; then
     profile_error "$rel" "ENABLE_YARN must be 0 or 1 when present"
   fi
+  safety_diag=$(read_profile_value "$file" SAFETY_DIAGNOSTICS)
+  case "$safety_diag" in
+    ""|0|1) ;;
+    *) profile_error "$rel" "SAFETY_DIAGNOSTICS must be 0 or 1 when present" ;;
+  esac
+  graph_policy=$(read_profile_value "$file" GRAPH_POLICY)
+  case "$graph_policy" in
+    ""|eager|default|auto|piecewise|full_decode_only|full_and_piecewise) ;;
+    *) profile_error "$rel" "GRAPH_POLICY must be eager, default, auto, piecewise, full_decode_only, or full_and_piecewise" ;;
+  esac
+  live_metrics=$(read_profile_value "$file" LIVE_METRICS)
+  case "$live_metrics" in
+    ""|0|1) ;;
+    *) profile_error "$rel" "LIVE_METRICS must be 0 or 1 when present" ;;
+  esac
+  default_kv_scales=$(read_profile_value "$file" QWEN4_SM75_DEFAULT_KV_SCALES)
+  case "$default_kv_scales" in
+    ""|0|1) ;;
+    *) profile_error "$rel" "QWEN4_SM75_DEFAULT_KV_SCALES must be 0 or 1 when present" ;;
+  esac
+  memory_profiler=$(read_profile_value "$file" VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS)
+  case "$memory_profiler" in
+    ""|0|1|true|false) ;;
+    *) profile_error "$rel" "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS must be 0, 1, true, or false when present" ;;
+  esac
   case "${rel##*/}" in
     yarn-*)
       [[ "$yarn" == 1 ]] || profile_error "$rel" "YaRN profile filename requires ENABLE_YARN=1"
