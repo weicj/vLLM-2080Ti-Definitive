@@ -4,7 +4,9 @@ Language: English | [简体中文](README.zh-CN.md)
 
 Profile files are organized by model, quantization, hardware capacity, and
 topology. Experimental routes add an `experimental/` level under each model,
-and fidelity-first routes add a `quality/` level:
+fidelity-first routes such as Qwen4 add a `quality/` level, and Muse routes
+are grouped first by tier (`quality/`, `normal/`, `fast/`, `aggressive/`) and
+then by quantization (`<model>/<tier>/<quantization>/...`):
 
 ```text
 profiles/
@@ -68,23 +70,30 @@ profiles/
 │       └── 4x16G/
 │           └── tp4/
 ├── muse15-30b/
-│   ├── int4_w4a8/
-│   │   └── 2x16G/
-│   │       └── tp2/
-│   ├── nvfp4_w4a16/
-│   │   ├── 2x16G/
-│   │   │   └── tp2/
-│   │   └── 4x16G/
-│   │       ├── tp2pp2/
-│   │       └── tp4/
-│   ├── int8_w8a8/
-│   │   └── 4x16G/
-│   │       ├── tp2pp2/
-│   │       └── tp4/
-│   └── fp8_w8a16/
-│       └── 4x16G/
-│           ├── tp2pp2/
-│           └── tp4/
+│   ├── quality/
+│   │   ├── int4_w4a8/
+│   │   │   └── 2x16G/tp2/
+│   │   ├── nvfp4_w4a16/
+│   │   │   ├── 2x16G/tp2/
+│   │   │   └── 4x16G/
+│   │   │       ├── tp2pp2/
+│   │   │       └── tp4/
+│   │   ├── int8_w8a8/
+│   │   │   └── 4x16G/
+│   │   │       ├── tp2pp2/
+│   │   │       └── tp4/
+│   │   └── fp8_w8a16/
+│   │       └── 4x16G/
+│   │           ├── tp2pp2/
+│   │           └── tp4/
+│   ├── normal/
+│   │   └── int4_w4a8/
+│   │       ├── 2x16G/tp2/
+│   │       └── 2x22G/tp2/
+│   ├── fast/
+│   │   └── int4_w4a8/2x16G/tp2/
+│   └── aggressive/
+│       └── int4_w4a8/2x16G/tp2/
 ├── nemochonk-nano/
 │   ├── mxfp8_mxfp4/
 │   │   └── 4x16G/
@@ -155,14 +164,30 @@ sections and routes as experimental. In the classic Launcher, open
 **Profile preset → Experimental profiles**; the Launcher Console shows them in
 the model hierarchy.
 
-Quality-first routes live under `profiles/<model>/quality/`. They keep the
-same profile format but trade throughput and context capacity for lower
-numerical drift (for example FP16 target KV on Qwen4, or FP8 target KV with
-FP16 draft KV on Muse). Regular routes remain the default for maximum context
-and throughput and stay selectable; when a quality route matches the model
-family, quantization, and GPU count, the Launcher Console auto-apply prefers it
-as the quality-first default. The validator enforces the allowed KV precision
-for each quality subtree.
+Fidelity-first routes such as Qwen4 live under `profiles/<model>/quality/`.
+They keep the same profile format but trade throughput and context capacity for
+lower numerical drift (for example FP16 target KV on Qwen4). Regular routes
+remain the default for maximum context and throughput and stay selectable; when
+a quality route matches the model family, quantization, and GPU count, the
+Launcher Console auto-apply prefers it as the quality-first default. The
+validator enforces the allowed KV precision for the Qwen4 quality subtree.
+
+Muse routes use tier-first paths,
+`profiles/muse15-30b/{quality,normal,fast,aggressive}/<quantization>/`.
+`quality/` is the all-off baseline tier for every Muse quantization (INT4
+W4A8, NVFP4 W4A16, INT8 W8A8, and FP8 W8A16) and includes the 2×400K INT4
+reference profile. Only INT4 W4A8 ships validated `normal/`, `fast/`, and
+`aggressive/` profiles: `normal/` enables only DFlash plan-ahead
+(`VLLM_DFLASH_PREP_SEQ_LENS=1`), preserving the original context budgets with
+bit-exact outputs; `fast/` enables the W4A8 output-gate merge and plan-ahead
+(about +0.50 GiB/GPU, paired with a smaller context budget); `aggressive/`
+enables all three switches including Triton non-causal split-K. Split-K can
+change low-order FP16 rounding and therefore greedy trajectories on some
+open-ended tasks. For NVFP4, INT8, and FP8 Muse routes only the `quality/`
+baseline is shipped; users can opt in to these switches with `--set`/exported
+environment variables or a local profile under the desired tier. These
+switches require the SM75 runtime image with the matching patches; without
+them, the profile runs with the original path and the switches are ignored.
 
 The Launcher also resolves legacy hardware-first paths and historical profile
 filenames in saved state and scripts to the new layout, including the
@@ -204,6 +229,13 @@ Use one `KEY=value` per line. Required fields are `KV_CACHE_DTYPE`,
 `SPECULATIVE_METHOD`, and `SPECULATIVE_TOKENS`. The legacy metadata keys
 `MODEL_FAMILY`, `MODEL_VARIANT`, and `QUANTIZATION` remain optional for local
 Profiles. [Example Profile](qwen38-27b/int4_w4a16/2x16G/tp2/mtp3-fp8kv-1x262K-text-only.env)
+
+Muse profiles may set `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE` and
+`VLLM_TRITON_NONCAUSAL_SPLITK` to `0` or `1`, and
+`VLLM_DFLASH_PREP_SEQ_LENS` to `0`, `1`, or `2`; the environment defaults are
+`0`, while the shipped `normal/` profiles set plan-ahead to `1`, `fast/` sets
+merge gate and plan-ahead, and `aggressive/` sets all three. Non-INT4 Muse
+profiles ship only the `quality/` baseline with switches off.
 
 The launcher selects the KV page layout and displays it in `--print-config`.
 Existing `VLLM_KV_CACHE_LAYOUT` overrides still take precedence.

@@ -63,7 +63,7 @@ for check in "${checks[@]}"; do
 done
 
 if ((profile == 1)); then
-  profile_models=$(printf '%s\n' "${changed[@]}" | awk -F/ '/^profiles\// {print $2}' | sort -u)
+  profile_models=$(printf '%s\n' "${changed[@]}" | awk -F/ '$1 == "profiles" && $2 != "templates" && NF >= 3 {print $2}' | sort -u)
   for model in $profile_models; do
     if ! printf '%s\n' "${changed[@]}" | grep -Fxq "profiles/$model/README.md" || \
        ! printf '%s\n' "${changed[@]}" | grep -Fxq "profiles/$model/README.zh-CN.md"; then

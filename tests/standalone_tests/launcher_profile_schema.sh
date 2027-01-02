@@ -270,7 +270,7 @@ unset MODEL_FAMILY KV_CACHE_DTYPE
   LOG_DIR=$state_dir
   STATE_FILE=$state_dir/start-manager.state
   PROFILE="muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
-  PROFILE_FILE="$PROFILE_DIR/$PROFILE"
+  PROFILE_FILE=""
   cat > "$STATE_FILE" <<STATE
 launcher_state_version=2
 PROFILE=$PROFILE
@@ -283,6 +283,9 @@ GPU_UTIL=0.875
 MAX_NUM_SEQS=4
 STATE
   load_manager_state
+  PROFILE_FILE=$(resolve_profile_file)
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+    "$PROFILE_FILE" "legacy saved Muse profile resolves to normal tier"
   apply_profile_overrides "$PROFILE_FILE"
   assert_eq "" "${KV_CACHE_MIB:-}" "loading Muse profile drops stale saved KV_CACHE_MIB"
   assert_eq 12,13 "$GPU_DEVICES" "loading profile keeps instance GPU devices"
@@ -814,61 +817,61 @@ done
 (
   unset PROFILE_FILE
   PROFILE=2xT10/muse15-30b/int4/dflash7-int4kv-2x477K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse INT4 profile name'
   PROFILE=2xT10/muse15-30b/int4/dflash2-int4kv-1x900K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse INT4 profile name'
   PROFILE=2xT10/muse15-30b/int4/dflash2-int4kv-2x360K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse INT4 dual profile name'
   PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x650K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env" \
     "$(resolve_profile_file)" 'Superseded Muse INT4 dual profile name'
   PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x262K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
     "$(resolve_profile_file)" 'Superseded Muse INT4 four-stream profile name'
   PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x250K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
     "$(resolve_profile_file)" 'Transitional Muse INT4 4x250K profile name'
   PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x240K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
     "$(resolve_profile_file)" 'Transitional Muse INT4 4x240K profile name'
   PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x230K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env" \
     "$(resolve_profile_file)" 'Transitional Muse INT4 4x230K profile name'
   PROFILE=muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x750K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env" \
     "$(resolve_profile_file)" 'Superseded Muse INT8 pipeline profile name'
   PROFILE=qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x200K-text-image.env
   assert_eq "$PROFILE_DIR/qwen4-35b-a3b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-fp16kv-2x262K-text-image.env" \
     "$(resolve_profile_file)" 'Transitional Qwen4 quality profile name'
   PROFILE=muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env" \
     "$(resolve_profile_file)" 'Renamed Muse INT4 FP8-KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-fp8kv-1x320K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash7-nvfp4kv-2x260K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-2x750K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse NVFP4 KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x320K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse NVFP4 FP8 KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-1x600K-text-image.env
-  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env" \
     "$(resolve_profile_file)" 'Archived Muse NVFP4 KV profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-fp8kv-1x1M-text-only.env
-  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-fp8kv-1x900K-text-image.env" \
     "$(resolve_profile_file)" 'Superseded Muse text-only profile name'
   PROFILE=2xT10/muse15-30b/nvfp4/dflash2-nvfp4kv-8x256K-text-only.env
-  assert_eq "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env" \
     "$(resolve_profile_file)" 'Superseded Muse 8-stream text-only profile name'
 )
 
 (
   PROFILE_FILE="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x262K-text-image.env"
-  assert_eq "$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env" \
+  assert_eq "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env" \
     "$(resolve_profile_file)" 'Saved Muse INT4 FP8-KV absolute profile path'
 )
 
@@ -879,7 +882,7 @@ done
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
-  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
+  muse_profile="$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env"
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
   assert_eq 32 "$RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB" "Muse INT4 profile staging budget"
@@ -939,7 +942,7 @@ ENV
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
-  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
+  muse_profile="$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-4x220K-text-image.env"
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
   assert_eq 220000 "$MAX_MODEL_LEN" "Muse INT4 four-stream context"
@@ -964,7 +967,7 @@ ENV
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
-  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+  muse_profile="$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
   assert_eq 400000 "$MAX_MODEL_LEN" "Muse INT4 FP8-KV dual-stream context"
@@ -988,7 +991,7 @@ ENV
   GPU_DEVICES=0,1
   TP_SIZE=2
   PP_SIZE=1
-  muse_profile="$PROFILE_DIR/muse15-30b/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env"
+  muse_profile="$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x22G/tp2/dflash2-int4kv-3x1M-text-image.env"
   apply_profile_overrides "$muse_profile"
   prepare_runtime_defaults
   assert_eq 1000000 "$MAX_MODEL_LEN" "Muse INT4 3x1M context"
@@ -1009,7 +1012,7 @@ ENV
   MODEL_DIR=$muse_model_dir
   GPU_DEVICES=10,11,12,13
   MODE=fast
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env"
   prepare_runtime_defaults
   assert_eq 2 "$TP_SIZE" "Muse pipeline tensor parallelism"
   assert_eq 2 "$PP_SIZE" "Muse pipeline stage count"
@@ -1021,14 +1024,14 @@ ENV
   grep -Fxq 'VLLM_PP_LAYER_PARTITION=29,23' <<<"$opts"
 
   DISABLE_PREFIX_CACHING=1
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-2x560K-text-image.env"
   prepare_runtime_defaults
   assert_eq disabled "$(current_prefix_cache_label)" "Muse pipeline keeps global Prefix Cache off when switching profiles"
   assert_eq 560000 "$MAX_MODEL_LEN" "Muse pipeline dual-stream context"
   assert_eq 2 "$MAX_NUM_SEQS" "Muse pipeline dual-stream concurrency"
   assert_eq "" "${KV_CACHE_MIB:-}" "Muse pipeline uses automatic KV memory"
 
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/fp8_w8a16/4x16G/tp4/dflash2-fp8kv-1x1M-text-image.env"
   assert_eq "" "${MUSE_PARALLEL:-}" "Muse pipeline preset does not carry over"
   assert_eq "" "${MUSE_PP_LAYER_PARTITION:-}" "Muse pipeline partition does not carry over"
   unset TP_SIZE PP_SIZE ENABLE_PREFIX_CACHING DISABLE_PREFIX_CACHING
@@ -1043,7 +1046,7 @@ ENV
 (
   CONFIG_OVERRIDE_SOURCE=()
   CONFIG_OVERRIDE_UNSET=()
-  PROFILE=muse15-30b/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
+  PROFILE=muse15-30b/quality/fp8_w8a16/4x16G/tp2pp2/dflash2-fp8kv-1x1M-text-image.env
   PROFILE_FILE="$PROFILE_DIR/$PROFILE"
   apply_profile_overrides "$PROFILE_FILE"
   select_model_path() {
@@ -1067,7 +1070,7 @@ ENV
 )
 
 (
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/2x16G/tp2/dflash2-nvfp4kv-1x1M-text-image.env"
   TP_SIZE=2
   PP_SIZE=1
   build_args 127.0.0.1
@@ -1095,7 +1098,7 @@ ENV
   args=$(printf '%s\n' "${VLLM_ARGS[@]}")
   grep -A1 -Fx -- '--max-num-batched-tokens' <<<"$args" | grep -Fxq 1024
 
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/4x16G/tp4/dflash2-nvfp4kv-4x512K-text-image.env"
   TP_SIZE=4
   select_model_runtime_image
   assert_eq "$DEFAULT_VLLM_DOCKER_IMAGE" "$VLLM_DOCKER_IMAGE" 'Muse TP4 standard image'
@@ -1107,7 +1110,7 @@ ENV
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
 
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/nvfp4_w4a16/4x16G/tp2pp2/dflash2-nvfp4kv-8x512K-text-image.env"
   TP_SIZE=2
   PP_SIZE=2
   muse_runtime_options
@@ -1123,7 +1126,7 @@ ENV
   grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"nvfp4_w4a16":"humming","nvfp4_w4a4":"humming"}}'
 
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image.env"
   TP_SIZE=4
   PP_SIZE=1
   build_args 127.0.0.1
@@ -1132,7 +1135,7 @@ ENV
   ! grep -A1 -Fx -- '--kernel-config' <<<"$args" |
     grep -Fxq '{"linear_backend_per_quant":{"int8_w8a8":"humming"}}'
 
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image.env"
   TP_SIZE=2
   PP_SIZE=2
   build_args 127.0.0.1
@@ -1146,7 +1149,7 @@ ENV
   assert_eq "" "${KV_CACHE_MIB:-}" "Muse INT8 pipeline uses automatic KV memory"
   assert_eq 0.91 "$GPU_UTIL" "Muse INT8 pipeline GPU utilization"
 
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/int8_w8a8/4x16G/tp4/dflash2-fp8kv-1x262K-text-image-wint8.env"
   TP_SIZE=4
   PP_SIZE=1
   build_args 127.0.0.1
@@ -1154,7 +1157,7 @@ ENV
   grep -A1 -Fx -- '--quantization' <<<"$args" | grep -Fxq humming
   assert_eq force "$VLLM_SM75_WINT8_LINEAR" "Muse INT8 per-warp kernel route"
 
-  apply_profile_overrides "$PROFILE_DIR/muse15-30b/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/int8_w8a8/4x16G/tp2pp2/dflash2-fp8kv-2x500K-text-image-wint8.env"
   TP_SIZE=2
   PP_SIZE=2
   build_args 127.0.0.1
@@ -2449,6 +2452,84 @@ ENV
   assert_eq 131072 "$MAX_MODEL_LEN" "cross-family shared route context applied"
   prepare_runtime_defaults
   assert_eq qwen35 "$MODEL_FAMILY" "cross-family target family preserved"
+)
+
+(
+  unset VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_DFLASH_PREP_SEQ_LENS \
+    VLLM_TRITON_NONCAUSAL_SPLITK
+  CONFIG_OVERRIDE_SOURCE=()
+  CONFIG_OVERRIDE_UNSET=()
+  MODEL_FAMILY=muse_glimmer
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env"
+  assert_eq 1 "$VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE" "aggressive merge gate profile key"
+  assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "aggressive DFlash prefetch profile key"
+  assert_eq 1 "$VLLM_TRITON_NONCAUSAL_SPLITK" "aggressive split-K profile key"
+  assert_eq 350000 "$MAX_MODEL_LEN" "aggressive 350K context"
+  validate_dflash_prep_seq_lens
+  validate_fastdecode_env_switches
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env"
+  assert_eq 1 "$VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE" "aggressive 3x220K merge gate profile key"
+  assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "aggressive 3x220K DFlash prefetch profile key"
+  assert_eq 1 "$VLLM_TRITON_NONCAUSAL_SPLITK" "aggressive 3x220K split-K profile key"
+  assert_eq 220000 "$MAX_MODEL_LEN" "aggressive 3x220K context"
+  assert_eq 3 "$MAX_NUM_SEQS" "aggressive 3x220K concurrency"
+  validate_dflash_prep_seq_lens
+  validate_fastdecode_env_switches
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env"
+  assert_eq 1 "$VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE" "fast merge gate profile key"
+  assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "fast DFlash prefetch profile key"
+  assert_eq 0 "$VLLM_TRITON_NONCAUSAL_SPLITK" "fast split-K profile key"
+  assert_eq 350000 "$MAX_MODEL_LEN" "fast 350K context"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+  assert_eq 0 "$VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE" "normal Muse profile disables merge gate"
+  assert_eq 1 "$VLLM_DFLASH_PREP_SEQ_LENS" "normal Muse profile enables DFlash prefetch"
+  assert_eq 0 "$VLLM_TRITON_NONCAUSAL_SPLITK" "normal Muse profile disables split-K"
+  assert_eq 400000 "$MAX_MODEL_LEN" "normal Muse profile keeps 400K context"
+  apply_profile_overrides "$PROFILE_DIR/muse15-30b/quality/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env"
+  assert_eq "" "${VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE:-}" "quality Muse profile clears merge gate"
+  assert_eq "" "${VLLM_DFLASH_PREP_SEQ_LENS:-}" "quality Muse profile clears DFlash prefetch"
+  assert_eq "" "${VLLM_TRITON_NONCAUSAL_SPLITK:-}" "quality Muse profile clears split-K"
+  assert_eq 400000 "$MAX_MODEL_LEN" "quality Muse profile keeps 400K context"
+  for key in VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_TRITON_NONCAUSAL_SPLITK; do
+    export "$key=2"
+    if validate_fastdecode_env_switches >/dev/null 2>&1; then
+      echo "invalid $key=2 unexpectedly accepted" >&2
+      exit 1
+    fi
+    unset "$key"
+  done
+  export VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1 VLLM_TRITON_NONCAUSAL_SPLITK=1 \
+    VLLM_DFLASH_PREP_SEQ_LENS=1
+  model_dir=$(mktemp -d)
+  state_dir=$(mktemp -d)
+  trap 'rm -rf "$model_dir" "$state_dir"' EXIT
+  LOG_DIR=$state_dir
+  STATE_FILE=$state_dir/start-manager.state
+  save_manager_state
+  unset VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE VLLM_TRITON_NONCAUSAL_SPLITK \
+    VLLM_DFLASH_PREP_SEQ_LENS
+  load_manager_state
+  assert_eq 1 "${VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE:-}" "fastdecode merge gate persisted"
+  assert_eq 1 "${VLLM_TRITON_NONCAUSAL_SPLITK:-}" "fastdecode split-K persisted"
+  assert_eq 1 "${VLLM_DFLASH_PREP_SEQ_LENS:-}" "DFlash prefetch persisted"
+  validate_fastdecode_env_switches
+  validate_dflash_prep_seq_lens
+  GPU_DEVICES=0,1
+  TP_SIZE=2
+  MODEL_DIR=$model_dir
+  HF_HOME=$model_dir
+  HF_HUB_CACHE=$model_dir
+  nvidia-smi() { printf 'GPU-test\n'; }
+  docker_runtime_options
+  opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+  grep -Fxq 'VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE' <<<"$opts" || {
+    echo "VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE was not forwarded to docker" >&2
+    exit 1
+  }
+  grep -Fxq 'VLLM_TRITON_NONCAUSAL_SPLITK' <<<"$opts" || {
+    echo "VLLM_TRITON_NONCAUSAL_SPLITK was not forwarded to docker" >&2
+    exit 1
+  }
 )
 
 echo "launcher_profile_schema_ok"
