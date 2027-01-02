@@ -430,7 +430,8 @@ RUN --mount=type=bind,source=docker/sm75/patches/sampling/trace-replay-max-len.p
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /trace-replay-max-len.patch; \
-    python3 -m compileall -q "$site/vllm/sampling_params.py"
+    python3 -m compileall -q "$site/vllm/sampling_params.py" \
+        "$site/vllm/v1/worker/gpu/sample/trace_replay.py"
 
 # Check the lengths of allowed_token_ids, logit_bias, stop token ids and
 # bad_words in the API process. The worker raises for lists that are too long,
