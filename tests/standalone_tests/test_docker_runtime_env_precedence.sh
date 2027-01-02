@@ -85,6 +85,16 @@ MODEL_FAMILY=muse_glimmer KV_CACHE_DTYPE=int4_group32_swa_fp16 \
   muse_runtime_options
 muse_opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]:-}")
 assert_has "VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=32" "$muse_opts"
+DOCKER_RUNTIME_OPTIONS=()
+docker_runtime_options
+opts=$(printf '%s\n' "${DOCKER_RUNTIME_OPTIONS[@]}")
+assert_lacks "VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB" "$opts"
+MODEL_FAMILY=muse_glimmer KV_CACHE_DTYPE=int4_group32_swa_fp16 \
+  RESOLVED_MUSE_INT4_FLASHINFER_STAGING_MIB=32 \
+  muse_runtime_options
+muse_opts=$(printf '%s\n' "${MUSE_RUNTIME_OPTIONS[@]:-}")
+assert_has_line "VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=32" "$muse_opts"
+assert_count "VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB=32" 1 "$muse_opts"
 unset VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB
 
 # A set-but-unexported shell variable is not forwarded; the resolved default

@@ -44,6 +44,9 @@ docker_runtime_options() {
   done
   # Pass exported vLLM settings by name so credentials are not printed in argv.
   while IFS= read -r var; do
+    # Empty exported values are treated as unset by is_exported_env() and
+    # skipped here so they cannot shadow a launcher-injected default.
+    [[ -n "${!var:-}" ]] || continue
     if ! docker_sm75_features_enabled; then
       case "$var" in
         VLLM_SM75_*|VLLM_QWEN4_*|VLLM_MUSE_*|VLLM_NEMO_*|VLLM_INKLING_*|\
