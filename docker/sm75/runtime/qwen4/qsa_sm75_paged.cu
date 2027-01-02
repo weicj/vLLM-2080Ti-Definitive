@@ -520,6 +520,7 @@ void qsa_attn_wmma_launch(
                     token_to_req.stride(0) == 1 && output.stride(2) == 1 &&
                     output_gate.stride(2) == 1,
                 "innermost dims must be contiguous");
+    if (rows == 0) return;
     TORCH_CHECK(k_cache.data_ptr() != nullptr &&
                     v_cache.data_ptr() != nullptr &&
                     reinterpret_cast<std::uintptr_t>(k_cache.data_ptr()) % 16 == 0 &&
@@ -534,8 +535,6 @@ void qsa_attn_wmma_launch(
         TORCH_CHECK(kstride % 16 == 0 && vstride % 16 == 0,
                     "cache strides must be 16-byte multiples for the WMMA gather");
     }
-
-    if (rows == 0) return;
 
     const int64_t sel_width = indices.size(1) - 1;
     const int num_tiles = static_cast<int>((sel_width + QSA_BLOCK_N - 1) / QSA_BLOCK_N);
