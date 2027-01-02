@@ -67,8 +67,9 @@
 17. 同一 DFlash 补丁阶段还会应用
     `patches/dflash/0004-triton-split-k-non-causal.patch`，允许 Triton 统一
     attention 的 3D split-K 路径处理统一非因果的多 token 查询（例如 DFlash
-    验证）。该改动作用于整个 Triton 后端而非仅 DFlash；split-K 合并可能改变
-    与非 split 路径的低位 FP16 舍入结果。
+    验证），但需通过 `VLLM_TRITON_NONCAUSAL_SPLITK=1` 显式开启（默认 `0`）。
+    默认情况下其他非因果 Triton 调用方不受影响；split-K 合并可能改变与非
+    split 路径的低位 FP16 舍入结果。
 18. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
     源码。`Dockerfile.nemo` 不包含该补丁。
 

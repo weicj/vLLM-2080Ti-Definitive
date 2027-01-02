@@ -71,8 +71,9 @@ Patch files and runtime sources are kept separate: only `patches/` contains
 17. The same DFlash patch stage also applies
     `patches/dflash/0004-triton-split-k-non-causal.patch`, allowing the
     Triton unified-attention 3D split-K path for uniformly non-causal
-    multi-token queries (for example DFlash verification). The change is
-    global to the Triton backend, not DFlash-only, and the split-K merge can
+    multi-token queries (for example DFlash verification) when explicitly
+    enabled with `VLLM_TRITON_NONCAUSAL_SPLITK=1` (default `0`). Other
+    non-causal Triton callers are unchanged by default; the split-K merge can
     change low-order FP16 rounding compared with the non-split path.
 18. Apply `patches/sampling/sampler-list-limits.patch` to the installed vLLM
     sources, as the last step. `Dockerfile.nemo` does not include it.
