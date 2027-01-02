@@ -57,6 +57,8 @@ correctness evidence.
 
 Select `--service-scope lan` (local + LAN) to serve browser clients on the local network. Cross-origin requests and Private Network Access preflights are allowed by default in LAN mode. Under **Advanced options**, API allowed origins can be left empty to use the scope default, set to a JSON array of allowed origins, or set to `[]` to disable cross-origin access. For LLM Speed Chat, a restricted example is `--api-allowed-origins '["https://weicj.github.io"]'`. Each origin uses the scheme, host and optional port, without a URL path. Local-only mode defaults to `[]`. If the browser prompts for Local Network Access, grant it to the client site.
 
+For repeated reasoning without a tool result, see [Qwen4 request limits and diagnostics](qwen4-repetition.md).
+
 ## Instance presets
 
 Route profiles under `profiles/` ship with the repository and only carry route

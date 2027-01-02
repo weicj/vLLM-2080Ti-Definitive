@@ -39,6 +39,8 @@ Profile 库是验证矩阵，不代表每个文件在每台机器上都能运行
 
 选择 `--service-scope lan`（local + LAN）即可向局域网浏览器提供服务。LAN 模式默认允许跨域请求和 Private Network Access 预检。在 **Advanced options** 中，API allowed origins 留空会使用服务范围的默认值，也可以填入允许的来源 JSON 数组，或填 `[]` 禁止跨域访问。比如只允许 LLM Speed Chat 时，可使用 `--api-allowed-origins '["https://weicj.github.io"]'`。每个来源填写协议、主机和可选端口，省略 URL 路径。Local-only 模式默认使用 `[]`。浏览器提示访问本地网络时，请允许该网页访问。
 
+遇到思考复读且没有工具调用结果时，参阅 [Qwen4 请求限制和排查方法](qwen4-repetition.zh-CN.md)。
+
 ## 实例预设
 
 `profiles/` 下的路线 Profile 随仓库发布，只包含路线字段。**实例预设**是用户自有的完整服务配置快照，包含模型与草稿路径、对外模型名、端口/范围/CORS 端点、GPU 拓扑、路线/Profile 字段，以及全局对话/工具/思考/前缀缓存默认设置。预设默认保存在仓库之外的 `${XDG_CONFIG_HOME:-~/.config}/vllm-2080ti/instance-presets`，不随仓库发布也不会被提交；可通过 `LAUNCHER_INSTANCE_PRESET_DIR` 改到其他目录。
