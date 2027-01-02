@@ -115,8 +115,8 @@ Optional NemoChonk image `vllm-2080ti:0.3.11-nemo-vllm0.36.0rc1.dev217`.
   System → Runtime & paths (defaults to the active instance log directory,
   `run-logs` for the main instance, matching benchmark reports;
   `LAUNCHER_CHAT_SAVE_DIR` as an environment fallback). The Chat top bar now
-  offers Clear all, and monitor sampling/polling is smoother with single
-  failure tolerance.
+  offers Change prompts and Clear all, and monitor sampling/polling is smoother
+  with single failure tolerance.
 - **Opt-in repetition penalty:** adds `REPETITION_PENALTY` /
   `--repetition-penalty` (default off; the bare flag enables `1.05`, custom
   values are accepted) forwarded to vLLM as an `--override-generation-config`

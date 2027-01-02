@@ -6254,6 +6254,52 @@ class ConsoleAppTests(unittest.TestCase):
             self.assertEqual(app.toasts[-1]["text"], "Stop generating")
             app.close()
 
+    def test_chat_top_change_prompts_button_reshuffles_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self.make_app(Path(tmp), page="chat", lang="zh")
+            app.config.values["MAX_NUM_SEQS"] = "4"
+            app.ensure_chat_slots()
+            app.chat_focus = 0
+            app.chat_editing = False
+            cv = app.build_canvas(118, 34)
+            before = {
+                slot_idx: tuple(
+                    entry.id for entry in app.chat_prompt_candidates(slot_idx)
+                )
+                for slot_idx in range(4)
+            }
+            change_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_reshuffle_prompts",)
+            )
+            clear_hit = next(
+                hit
+                for hit in cv.hits
+                if isinstance(hit.action, tuple)
+                and hit.action == ("chat_clear_all",)
+            )
+            self.assertLess(change_hit.x, clear_hit.x)
+            self.assertIn("更换提示词", "\n".join(app.snapshot_lines(118, 34, "none")))
+            app.handle_mouse(
+                ui.MouseEvent("press", change_hit.x + 1, change_hit.y, 0)
+            )
+            after = {
+                slot_idx: tuple(
+                    entry.id for entry in app.chat_prompt_candidates(slot_idx)
+                )
+                for slot_idx in range(4)
+            }
+            self.assertNotEqual(after, before)
+            ids = [entry_id for values in after.values() for entry_id in values]
+            self.assertEqual(len(ids), 12)
+            self.assertEqual(len(set(ids)), 12)
+            self.assertTrue(
+                set(ids) <= {entry.id for entry in data.CHAT_PROMPT_SUGGESTIONS}
+            )
+            app.close()
+
     def test_chat_prompt_library_uses_html_benchmarks(self) -> None:
         entries = data.CHAT_PROMPT_SUGGESTIONS
         self.assertEqual(len(entries), 24)

@@ -4947,6 +4947,54 @@ class ConsoleApp(RenderMixin):
             return ""
         return entry.prompt(self.lang)
 
+    def chat_visible_slot_indices(self) -> list[int]:
+        self.ensure_chat_slots()
+        page_size = data.CHAT_WINDOWS_PER_PAGE
+        count = len(self.chat_slots)
+        page_count = max(1, (count + page_size - 1) // page_size)
+        page = min(self.chat_focus // page_size, page_count - 1)
+        start = page * page_size
+        end = min(count, start + page_size)
+        return list(range(start, end))
+
+    def reshuffle_chat_prompts(self) -> None:
+        visible = self.chat_visible_slot_indices()
+        if not visible:
+            return
+        pool = [entry.id for entry in data.CHAT_PROMPT_SUGGESTIONS]
+        per_window = data.CHAT_SUGGESTIONS_PER_WINDOW
+        old = {
+            slot_idx: tuple(self.chat_prompt_current.get(slot_idx, ()))
+            for slot_idx in visible
+        }
+
+        def assign(pool_items: list[str]) -> dict[int, list[str]]:
+            return {
+                slot_idx: pool_items[
+                    position * per_window : (position + 1) * per_window
+                ]
+                for position, slot_idx in enumerate(visible)
+            }
+
+        assignments: dict[int, list[str]] = {}
+        for _ in range(8):
+            random.shuffle(pool)
+            assignments = assign(pool)
+            if {k: tuple(v) for k, v in assignments.items()} != old:
+                break
+        if (
+            old
+            and any(old.values())
+            and {k: tuple(v) for k, v in assignments.items()} == old
+            and len(pool) > 1
+        ):
+            rotated = pool[1:] + pool[:1]
+            assignments = assign(rotated)
+        page_key = visible[0] // data.CHAT_WINDOWS_PER_PAGE
+        self.chat_prompt_pages.clear()
+        self.chat_prompt_pages[page_key] = (tuple(visible), assignments)
+        self.chat_prompt_current = assignments
+
     def ensure_chat_slots(self) -> None:
         wanted = self.max_concurrent_slots()
         active_max = 0
@@ -7980,6 +8028,9 @@ class ConsoleApp(RenderMixin):
             return
         if name == "chat_clear_all":
             self.clear_all_chat()
+            return
+        if name == "chat_reshuffle_prompts":
+            self.reshuffle_chat_prompts()
             return
         if name == "chat_toggle":
             if len(arguments) >= 2:

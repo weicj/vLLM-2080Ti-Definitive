@@ -4285,6 +4285,8 @@ class RenderMixin:
             row_y = iy + 2
             buttons_w = 0
             btns = [
+                ("chat_reshuffle_prompts", t("chat_reshuffle_prompts")),
+                ("chat_clear_all", t("chat_clear_all")),
                 ("chat_expand_all", t("chat_expand_all")),
                 ("chat_collapse_all", t("chat_collapse_all")),
             ]
@@ -4299,14 +4301,6 @@ class RenderMixin:
                 self._button(cv, bx, row_y, label, (action_name,), bg_override=theme.panel, max_width=bw)
                 bx -= 1
                 buttons_w += bw + 1
-            if slots and iw >= 52:
-                clear_label = t("chat_clear_all")
-                bw = ui.display_width(f"[ {clear_label} ]")
-                if bx - bw >= ix + 12:
-                    bx -= bw
-                    self._button(cv, bx, row_y, clear_label, ("chat_clear_all",), bg_override=theme.panel, max_width=bw)
-                    bx -= 1
-                    buttons_w += bw + 1
             if self.ui_state.live_metrics:
                 live_text = f"{'✓' if self.glyphs.unicode else '+'} {t('chat_live_on')}  ·  {t('chat_concurrency', max=max_slots)}"
                 live_color = theme.ok
