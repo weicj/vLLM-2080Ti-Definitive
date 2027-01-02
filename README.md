@@ -25,8 +25,6 @@ and 8.
   modded 2080 Ti cards: dual 2080 Ti is `2x22G`; quad 2080 Ti is `4x22G` (TP4
   across two NVLink islands, requiring BAR1 P2P kernel modules and
   `NCCL_P2P_LEVEL=SYS`).
-- Pick a tested route in the [Profile guide](profiles/README.md).
-
 ## 🧠 Supported Models
 
 Detailed model cards and test methods are in the [Profile guide](profiles/README.md).
