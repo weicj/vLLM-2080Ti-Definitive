@@ -4,13 +4,16 @@
 
 `main` is a maintainer-only release branch. Contributors send ordinary work to
 `dev`. Maintainers merge release, hotfix, and backport pull requests into
-`main` after the required checks and review are complete.
+`main` after the required checks and review are complete. `main` cannot be
+deleted or force-updated.
 
 ## Development branch
 
-`dev` is the integration branch for ordinary contributions. It accepts pull
-requests from contributor branches. Direct pushes, force pushes, and branch
-deletions are disabled by repository rulesets.
+`dev` is the integration branch for ordinary contributions. Contributors send
+pull requests from their topic branches. The ruleset requires a pull request,
+maintainer approval, CODEOWNERS approval, and the quality checks for contributor
+changes. Maintainers may delete or force-update `dev` when resetting or
+rebuilding the integration branch.
 
 ## Promotion
 
