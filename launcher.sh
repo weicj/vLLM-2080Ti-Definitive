@@ -41,6 +41,7 @@ MTP_K=${MTP_K:-0}
 MENU_DIGIT_TIMEOUT=${LAUNCHER_MENU_DIGIT_TIMEOUT:-0.8}
 DEFAULT_LONG_PREFILL_TOKEN_THRESHOLD=128
 DEFAULT_PREFILL_SCHEDULE_INTERVAL=4
+DEFAULT_REPETITION_PENALTY=1.05
 HF_OFFICIAL_ENDPOINT=${HF_OFFICIAL_ENDPOINT:-https://huggingface.co}
 HF_MIRROR_ENDPOINT=${HF_MIRROR_ENDPOINT:-https://hf-mirror.com}
 HF_ROUTE_PROBE_MODEL=${HF_ROUTE_PROBE_MODEL:-openai-community/gpt2}
@@ -1489,6 +1490,7 @@ NON_INTERACTIVE_CONFIG_KEYS=(
   DEFAULT_CHAT_TEMPLATE_KWARGS
   REASONING_MODE
   REASONING_BUDGET
+  REPETITION_PENALTY
   ENABLE_AUTO_TOOL_CHOICE
   TOOL_CALL_PARSER
   TOOL_PARSER_PLUGIN
@@ -1531,6 +1533,7 @@ NON_INTERACTIVE_BOOLEAN_KEYS=(
   ENABLE_AUTO_TOOL_CHOICE
   ENABLE_PREFIX_CACHING
   PREFIX_CACHE_NEXT_TURN_RETENTION
+  REPETITION_PENALTY
   ENABLE_YARN
   ENABLE_PROMPT_TOKENS_DETAILS
   DISABLE_PREFIX_CACHING
@@ -1586,6 +1589,7 @@ INSTANCE_PRESET_EXTRA_KEYS=(
   DEFAULT_CHAT_TEMPLATE_KWARGS
   REASONING_MODE
   REASONING_BUDGET
+  REPETITION_PENALTY
   ENABLE_AUTO_TOOL_CHOICE
   TOOL_CALL_PARSER
   TOOL_PARSER_PLUGIN
@@ -2067,6 +2071,10 @@ parse_launcher_args() {
         ;;
       --no-live-metrics)
         set_config_override LIVE_METRICS 0 cli
+        NON_INTERACTIVE=1
+        ;;
+      --no-repetition-penalty)
+        set_config_override REPETITION_PENALTY 0 cli
         NON_INTERACTIVE=1
         ;;
       --force-sm75-features)
@@ -3220,6 +3228,7 @@ save_manager_state() {
     printf 'REASONING_MODE=%q\n' "${REASONING_MODE:-}"
     printf 'REASONING_PARSER=%q\n' "${REASONING_PARSER:-}"
     printf 'DEFAULT_CHAT_TEMPLATE_KWARGS=%q\n' "${DEFAULT_CHAT_TEMPLATE_KWARGS:-}"
+    printf 'REPETITION_PENALTY=%q\n' "${REPETITION_PENALTY:-}"
     printf 'ENABLE_AUTO_TOOL_CHOICE=%q\n' "${ENABLE_AUTO_TOOL_CHOICE:-0}"
     printf 'TOOL_CALL_PARSER=%q\n' "${TOOL_CALL_PARSER:-}"
     printf 'TOOL_PARSER_PLUGIN=%q\n' "${TOOL_PARSER_PLUGIN:-}"
@@ -3671,6 +3680,14 @@ current_prefix_cache_next_turn_label() {
     printf 'on'
   else
     printf 'off'
+  fi
+}
+
+current_repetition_penalty_label() {
+  if [[ -n "${RESOLVED_REPETITION_PENALTY:-}" ]]; then
+    printf '%s\n' "$RESOLVED_REPETITION_PENALTY"
+  else
+    printf 'off\n'
   fi
 }
 
@@ -5861,6 +5878,11 @@ Notes:
     choice only when a matching --tool-call-parser is selected. The launcher
     enables strict tool-output constraints for automatic tool choice.
   - thinking_token_budget is a per-request chat parameter in this vLLM runtime.
+  - Repetition penalty is off by default. Enable it with --repetition-penalty
+    (default 1.05), --repetition-penalty 1.1 (any finite value in (1.0, 2.0]),
+    or REPETITION_PENALTY=1.1; --no-repetition-penalty disables it. It is
+    forwarded as the server default via --override-generation-config, so a
+    per-request repetition_penalty still wins.
   - text+image requires a checkpoint that actually supports vision inputs.
   - text+image defaults to 64 images per prompt (4 for Qwen4 NVFP4 KV). Set
     MM_IMAGE_LIMIT to change the bound. MM_LIMIT_JSON is the advanced override.
@@ -6516,6 +6538,19 @@ edit_reasoning_defaults_menu() {
   esac
 }
 
+edit_repetition_penalty_menu() {
+  local old=${REPETITION_PENALTY:-} value
+  echo "Use off/0 to disable, on/1 for the default ${DEFAULT_REPETITION_PENALTY}, or a number in (1.0, 2.0]."
+  value=$(prompt_optional "Repetition penalty" "$old") || return 0
+  REPETITION_PENALTY=$value
+  if ! validate_repetition_penalty; then
+    REPETITION_PENALTY=$old
+    pause_enter
+    return 0
+  fi
+  save_manager_state
+}
+
 edit_tool_calling_menu() {
   local selected choices=()
   choices=(
@@ -6572,6 +6607,7 @@ select_profile_preset() {
     printf '  Template dir:        %s\n' "${TEMPLATE_DIR:-$PROFILE_DIR/templates}"
     printf '  Chat template:       %s\n' "$(current_template_label)"
     printf '  Reasoning default:   %s\n' "$(current_reasoning_label)"
+    printf '  Repetition penalty:  %s\n' "$(current_repetition_penalty_label)"
     printf '  Tool calling:        %s\n' "$(current_tool_calling_label)"
     echo
 
@@ -6579,6 +6615,7 @@ select_profile_preset() {
       "Apply profile preset"
       "Chat template preset"
       "Reasoning defaults"
+      "Repetition penalty"
       "Tool calling defaults"
       "Edit current runtime parameters"
       "Save current profile"
@@ -6597,6 +6634,9 @@ select_profile_preset() {
         ;;
       "Reasoning defaults")
         edit_reasoning_defaults_menu
+        ;;
+      "Repetition penalty")
+        edit_repetition_penalty_menu
         ;;
       "Tool calling defaults")
         edit_tool_calling_menu
@@ -9132,6 +9172,52 @@ validate_fastdecode_env_switches() {
   done
 }
 
+validate_repetition_penalty() {
+  local raw=${REPETITION_PENALTY:-} trimmed lower resolved
+  trimmed=$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  lower=${trimmed,,}
+  case "$lower" in
+    ""|0|off|false|no)
+      RESOLVED_REPETITION_PENALTY=""
+      [[ -n "$trimmed" ]] && REPETITION_PENALTY=0
+      return 0
+      ;;
+    1|on|true|yes)
+      REPETITION_PENALTY=1
+      RESOLVED_REPETITION_PENALTY=$DEFAULT_REPETITION_PENALTY
+      return 0
+      ;;
+  esac
+  if ! resolved=$(python3 - "$trimmed" <<'PY'
+import math
+import sys
+
+try:
+    value = float(sys.argv[1])
+except ValueError:
+    raise SystemExit(1)
+if not math.isfinite(value):
+    raise SystemExit(1)
+if value == 1.0:
+    print("OFF")
+elif 1.0 < value <= 2.0:
+    print(format(value, ".10g"))
+else:
+    raise SystemExit(1)
+PY
+  ); then
+    echo "ERROR: REPETITION_PENALTY must be off/0, on/1, or a number in (1.0, 2.0] (bare on uses ${DEFAULT_REPETITION_PENALTY}); got '${raw}'." >&2
+    return 1
+  fi
+  if [[ "$resolved" == OFF ]]; then
+    REPETITION_PENALTY=0
+    RESOLVED_REPETITION_PENALTY=""
+  else
+    REPETITION_PENALTY=$resolved
+    RESOLVED_REPETITION_PENALTY=$resolved
+  fi
+}
+
 graph_policy_normalize() {
   case "${1:-}" in
     auto|eager|default|piecewise|full_decode_only|full_and_piecewise) printf '%s\n' "$1" ;;
@@ -9553,6 +9639,7 @@ build_args() {
   local host_arg=$1
   local custom_all_reduce_mode dtype=half
   local mm_processor_kwargs=${MM_PROCESSOR_KWARGS:-}
+  validate_repetition_penalty || return 1
   sm75_compat_route_guard || return 1
   if ! sm75_features_enabled; then
     # Non-SM75 mainline compatibility: do not force the fork's FP16 dtype.
@@ -9577,6 +9664,9 @@ build_args() {
   )
   if [[ "${DP_SIZE:-1}" != "1" ]]; then
     VLLM_ARGS+=(--data-parallel-size "$DP_SIZE")
+  fi
+  if [[ -n "${RESOLVED_REPETITION_PENALTY:-}" ]]; then
+    VLLM_ARGS+=(--override-generation-config "{\"repetition_penalty\":${RESOLVED_REPETITION_PENALTY}}")
   fi
 
   if [[ "$MODEL_FAMILY" == nemochonk ]]; then
@@ -11661,6 +11751,7 @@ prepare_runtime_defaults() {
   validate_spec_decode_metrics || return 1
   validate_dflash_prep_seq_lens || return 1
   validate_fastdecode_env_switches || return 1
+  validate_repetition_penalty || return 1
   validate_speculative_route || return 1
   validate_dspine2_route || return 1
   local speculative_method
@@ -11815,6 +11906,7 @@ Launch summary:
   Message type:         $message_type
   Chat template:        $(current_template_label)
   Reasoning default:    $(current_reasoning_label)
+  Repetition penalty:   $(current_repetition_penalty_label)
   Tool calling:         $(current_tool_calling_label)
   Prompt details:       ${ENABLE_PROMPT_TOKENS_DETAILS:-1}
   Safety diagnostics:   ${SAFETY_DIAGNOSTICS:-0} (source: ${SAFETY_DIAGNOSTICS_SOURCE:-default})

@@ -245,6 +245,25 @@ switches explicitly, while `quality/` relies on those defaults. All three
 switches require the SM75 runtime image patches; without them the variables
 are ignored.
 
+## Repetition penalty
+
+The launcher leaves repetition penalty off by default, so model generation
+defaults are unchanged unless explicitly enabled. This is a global launcher
+setting, not a route-profile field, and works for all model families:
+
+- `--repetition-penalty` (bare) or `REPETITION_PENALTY=1` enables the launcher
+  default `1.05`.
+- `--repetition-penalty 1.1` (or `REPETITION_PENALTY=1.1`) sets a custom value;
+  accepted finite values are in `(1.0, 2.0]`.
+- `--no-repetition-penalty`, `--set REPETITION_PENALTY=0`, or an empty value
+  disables it.
+
+When enabled, the launcher passes
+`--override-generation-config '{"repetition_penalty": <value>}'`, which acts as
+the server default for requests that omit `repetition_penalty`; an explicit
+per-request `repetition_penalty` still wins. `--print-config` shows the
+resolved value (`off` or the number).
+
 ## SWA next-turn prefix retention
 
 Prefix caching normally reuses only the full-attention KV blocks of a completed

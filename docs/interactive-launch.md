@@ -24,7 +24,7 @@ The profile manager separates route fields from deployment settings. Profiles pr
 
 ## Runtime parameters
 
-The profile manager can edit chat template, reasoning, tool calling, prefix caching, PLE placement, speculative decoding, GPU memory budget and advanced runtime variables. PLE placement accepts `auto`, `ram`, or `ssd`. Qwen4 defaults to `auto`. Qwen Flash Next defaults to `ssd`.
+The profile manager can edit chat template, reasoning, repetition penalty (off by default), tool calling, prefix caching, PLE placement, speculative decoding, GPU memory budget and advanced runtime variables. PLE placement accepts `auto`, `ram`, or `ssd`. Qwen4 defaults to `auto`. Qwen Flash Next defaults to `ssd`.
 
 NemoChonk uses the nightly image selected by `./build.sh --with-nemochonk`. The default image remains selected for other model families. Set `VLLM_NEMO_DOCKER_IMAGE` when testing a custom NemoChonk image.
 
