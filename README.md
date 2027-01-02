@@ -36,14 +36,6 @@ Detailed model cards and test methods are in the [Profile guide](profiles/README
 <details>
 <summary>Preset configurations</summary>
 
-Muse profiles are grouped by weight type and quality tier, ordered from fastest
-to most conservative: aggressive → fast → normal → quality. Profiles live under
-`profiles/muse15-30b/{aggressive,fast,normal,quality}/<quantization>/`.
-`aggressive/`, `fast/`, and `normal/` currently ship only the validated INT4
-W4A8 routes; NVFP4 W4A16, INT8 W8A8, and FP8 W8A16 ship the all-off `quality/`
-baseline profiles, and users can opt in to the other tier switches via
-`--set`/environment variables or local profiles.
-
 #### INT4(W4A8)-Aggressive
 
 All three tuning switches (W4A8 output-gate merge, DFlash plan-ahead, and
@@ -126,9 +118,11 @@ budget and keeps outputs byte-identical. About +11–14% decode.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window. INT4 tier 4K/128 decode values come from the 2027-01-02 retest; 32K/512 and N-way values retain the earlier benchmark run.
 
-· **Tier notes** · `normal/` is the default INT4 tier; `fast/` adds the W4A8 output-gate merge (+0.50 GiB/GPU, 2 × 350K); `aggressive/` adds split-K and may change greedy trajectories. See the [Muse profile guide](profiles/muse15-30b/README.md) for switches, memory accounting and the controlled real-task ablation.
+· **Tier notes** · `normal/` is the default INT4 tier; `fast/` adds the W4A8 output-gate merge (+0.50 GiB/GPU, 2 × 350K); `aggressive/` adds split-K and may change greedy trajectories. Switches, memory accounting and the controlled real-task ablation are covered in the model profile guide below.
 
 · **2080Ti 22G** · The 2 × 2080Ti 22G 3 × 1M INT4 profile is available in the profile guide; benchmark results are not shown yet.
+
+· **Profile guide** · Full model card, benchmark method and launch profiles: [Muse-Glimmer 1.5 30B profile guide](profiles/muse15-30b/README.md).
 
 </details>
 
@@ -158,6 +152,8 @@ budget and keeps outputs byte-identical. About +11–14% decode.
 · **Speculative decoding** · MTP/3 uses three speculative tokens with FP16 draft attention KV; AR rows are autoregressive. Real-task decode depends on draft acceptance.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
+
+· **Profile guide** · Full model card, benchmark method and launch profiles: [NemoChonk-Nano-95B-A7B-Preview profile guide](profiles/nemochonk-nano/README.md).
 
 </details>
 
@@ -224,6 +220,8 @@ budget and keeps outputs byte-identical. About +11–14% decode.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
 
+· **Profile guide** · Full model card, benchmark method and launch profiles: [Qwen4-35B-A3B profile guide](profiles/qwen4-35b-a3b/README.md).
+
 </details>
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-27B
@@ -258,6 +256,8 @@ budget and keeps outputs byte-identical. About +11–14% decode.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
 
+· **Profile guide** · Full model card, benchmark method and launch profiles: [Qwen3.8-27B profile guide](profiles/qwen38-27b/README.md).
+
 </details>
 
 ### <img src="docs/assets/qwen-mark.png" width="20" height="20" alt="" /> Qwen3.8-Flash-Next
@@ -279,6 +279,8 @@ budget and keeps outputs byte-identical. About +11–14% decode.
 · **Speculative decoding** · Tests use DFlash2 (n=7). Real-task decode depends on draft acceptance.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
+
+· **Profile guide** · Full model card, benchmark method and launch profiles: [Qwen3.8-Flash-Next profile guide](profiles/qwen38-flash-next/README.md).
 
 </details>
 
@@ -308,6 +310,8 @@ budget and keeps outputs byte-identical. About +11–14% decode.
 · **Speculative decoding** · Tests use DFlash2 (n=7). DSpark tests in the profile guides also use high-acceptance continuation. Real-task decode depends on draft acceptance.
 
 · **Throughput** · Values are prefill / decode tok/s. Tests use high-acceptance synthetic continuation (high draft-token hit rate), so decode figures reflect that high-hit-rate scenario; concurrent decode reports aggregate throughput over the shared decode window.
+
+· **Profile guide** · Full model card, benchmark method and launch profiles: [Inkling 2 Mini profile guide](profiles/inkling-2-mini/README.md).
 
 </details>
 
