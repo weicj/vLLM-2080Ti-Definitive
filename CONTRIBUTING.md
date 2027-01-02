@@ -78,10 +78,10 @@ the repository and link them from the pull request.
 
 ## Versioning and releases
 
-`VERSION` is the stable release source of truth. Development versions use the
-next release line and a monotonic `-devN` integration number derived from the
-recorded development base. Contributors must not change release metadata as a
-side effect of an unrelated pull request.
+The workflow derives the next patch from `main:VERSION` and updates the
+[development version](docs/development/versioning.md) on dev automatically.
+The `-devN` suffix counts every commit in `main..dev`, including the sync
+commit. Leave version changes to the workflow and release maintainers.
 
 A release updates `VERSION`, `PROJECT_RELEASE.env`, both READMEs, and the top
 `CHANGELOG.md` entry together. A Git tag and a GitHub Release are separate
