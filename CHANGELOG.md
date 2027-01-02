@@ -2,6 +2,150 @@
 
 This changelog tracks releases of vLLM 2080 Ti Definitive Edition separately from upstream vLLM releases.
 
+## v0.3.11
+
+2027-01-02
+
+Release image `vllm-2080ti:0.3.11-vllm0.34.0`, integrating PRs #412, #413,
+#414, #415, #417, #418, #419, #420, #422, #423, #424, #425, #426, #427,
+#428, #429, #431, #433, #434, #436, #437, #438, #439, #440, #441, #442,
+#443, #444, #445, #446, #447, #448, #449, #450, #452, #453, #454, #455,
+#456, #457, #460 and #461.
+Optional NemoChonk image `vllm-2080ti:0.3.11-nemo-vllm0.36.0rc1.dev217`.
+
+### Muse-Glimmer 1.5 30B
+
+- **Tiered INT4 W4A8 profiles:** reorganizes all Muse profiles first by quality
+  tier and then by quantization under
+  `profiles/muse15-30b/{quality,normal,fast,aggressive}/`, without removing any
+  existing profile. `quality/` holds the all-off baselines for INT4 W4A8,
+  NVFP4 W4A16, INT8 W8A8 and FP8 W8A16; `normal/` is the default INT4 tier
+  with DFlash plan-ahead only: on the validated 2 × 16G profiles (2 × 400K,
+  2 × 500K, 1 × 1M and 4 × 220K) it has bit-identical output and about
+  +11–14% decode, while the 2x22G 3 × 1M profile uses the same tier and switch
+  set but still needs 22 GiB hardware validation; `fast/` adds the W4A8
+  output-gate merge on a 2 × 350K
+  budget (bit-identical output, about +17–20% decode, +0.50 GiB/GPU, 723,434
+  startup KV tokens); `aggressive/` enables all three switches on the existing
+  2 × 350K and 3 × 220K routes (about +22–30% decode, trajectory changes
+  possible on some open-ended tasks). Legacy flat profile paths still resolve,
+  and profile validation, launcher metadata and console ranking/docs were
+  updated.
+- **DFlash plan-ahead:** adds opt-in single-request FlashInfer `fa2`
+  verification schedule planning via `VLLM_DFLASH_PREP_SEQ_LENS=1`, with mode
+  `2` verifying reused plans against exact lengths. It applies to CUDA-graph
+  steps where draft tokens fit within one KV page, keeps outputs
+  bit-identical and adds fail-closed bounds, slot-upload event tracking,
+  layout invalidation and non-CUDA-graph fallback handling; measured decode
+  gain is about +11–14%, with lazy ~2 MiB GPU + 2 MiB pinned host per active
+  wrapper. The environment default remains `0`. (PR #426, split from #416)
+- **Opt-in W4A8 output-gate merge:** adds
+  `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` (default off) to merge the W4A8 output
+  gate into `qkv_proj`. The default stays off because the first-forward
+  `torch.cat` costs ~0.50 GiB/GPU in allocator fragments and reduces FP8 KV
+  capacity by about 16.7% on 2 × T10; merged gate metadata is cleared after
+  merging. (PR #425, split from #416)
+- **Opt-in Triton non-causal split-K:** adds
+  `VLLM_TRITON_NONCAUSAL_SPLITK=1` (default off) for the Triton
+  unified-attention 3D split-K path on uniformly non-causal multi-token
+  queries; split-K merging can change low-order FP16 rounding and greedy
+  trajectories on some open-ended tasks. (PR #427, split from #416)
+- **W4A8 runtime hardening and staged prefill pool:** retains a bounded
+  high-water staged FlashInfer prefill wrapper pool across batch sizes;
+  W4A8 fused guards now return `cudaErrorInvalidValue` instead of aborting,
+  reject overlapping buffers and null flags, validate GEMM shapes, and pass
+  explicit stream IDs through quantize/GEMM paths. (PRs #414, #418)
+- **Inference-mode quant cache:** `fractional_q4` and SM75 WINT8 activation
+  caches handle inference tensors without per-call `_version` exceptions,
+  reuse only explicit `qkv_proj`/`output_gate_proj` pairs within the same
+  forward context with per-workspace generation/stream keys, and clear on
+  fallback/prequant paths. (PR #413)
+
+### Qwen4
+
+- **QSA paged kernel validation:** validates output shape, page size, cache
+  alignment/strides and base-pointer alignment in the SM75 QSA paged kernel;
+  zero-row calls return before cache checks. (PR #422)
+- **QSA hot-path guards:** caches SM75/platform/env capability checks and
+  deterministic top-k fallback failures, and logs decode capture/eager routes
+  once. (PR #415)
+- **KV calibration validation:** caches KV calibration hooks, validates loaded
+  scales and checks the calibration prepare path once per layer. (PR #417)
+- **Environment precedence:** explicit Qwen4/Muse environment overrides win
+  over launcher-injected defaults; empty exported values are treated as unset
+  and not forwarded; Flash Next keeps explicit
+  `VLLM_SPARSE_INDEXER_MAX_LOGITS_MB`; Muse staging uses the effective
+  resolved value. (PR #420)
+
+### Sampling and runtime safety
+
+- **Sampler list limits:** rejects overly long `allowed_token_ids`,
+  `logit_bias`, `stop_token_ids` and related sampler lists with HTTP 400 before
+  they can terminate the engine, on both default and Nemo sampling paths.
+  (PRs #412, #423)
+- **Trace replay limits:** rejects oversized trace replay token lists before
+  request processing. (PR #419)
+
+### Launcher and console
+
+- **Muse tool-call parser default:** with `ENABLE_AUTO_TOOL_CHOICE=1` and no
+  explicit `TOOL_CALL_PARSER`, Muse Glimmer now defaults to `muse_glimmer`
+  (Qwen4 keeps `qwen4`, other families keep `qwen3_xml`); the menu follows
+  the family, stale defaults are replaced without overwriting a saved custom
+  parser, and explicit overrides still win. (PR #429, contributed by
+  @cebeh0)
+- **Saved profile schema:** accepts saved runtime-policy keys
+  (`SAFETY_DIAGNOSTICS`, `GRAPH_POLICY`, `LIVE_METRICS`,
+  `QWEN4_SM75_DEFAULT_KV_SCALES`,
+  `VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS`) and `QWEN4_LOOP=1` user
+  profiles, with matching validation and schema tests. (PR #424)
+- **Console improvements:** shows three randomized chat prompts per window,
+  paginates expanded chat windows, adds chat code/HTML block copy and Chat
+  temperature/model-aware thinking controls, improves chat presets, monitor
+  cadence and instance ports, shows DP replica notices and instance
+  management labels, drops stale profile state on load, and shows objective
+  host-memory availability.
+- **Chat HTML benchmark prompts and local export:** replaces the simple Chat
+  suggestions with 24 popular frontend HTML benchmark prompts (711 rainy-night
+  store, sakura station, voxel pagoda, pelican bike, bottle sea, fishing
+  harbour and more) shown as short labels; clicking a candidate sends the
+  complete single-file HTML prompt immediately. Code/HTML blocks expose Copy
+  and Save (also `Y`/`S`, even when collapsed); Save writes local
+  `.html`/`.svg`/language-appropriate files to the Chat export directory in
+  System → Runtime & paths (defaults to the active instance log directory,
+  `run-logs` for the main instance, matching benchmark reports;
+  `LAUNCHER_CHAT_SAVE_DIR` as an environment fallback). The Chat top bar now
+  offers Clear all, and monitor sampling/polling is smoother with single
+  failure tolerance.
+- **Opt-in repetition penalty:** adds `REPETITION_PENALTY` /
+  `--repetition-penalty` (default off; the bare flag enables `1.05`, custom
+  values are accepted) forwarded to vLLM as an `--override-generation-config`
+  default while explicit per-request sampling still wins. (PR #460)
+- **Thinking history controls:** shares thinking-history policy controls
+  between Console and Launcher and defaults thinking history off for Qwen4 MoE
+  and Muse through the runtime `thinking-history.patch`. (PR #461)
+- **Documentation:** root READMEs organize Muse presets by weight type and
+  quality tier, show the 0.3.11 four-tier real-task result table above the
+  profile tables, and link each model's card to its own profile guide; channel
+  links were simplified. (PRs #454, #455, #456, #457)
+
+### Other changes
+
+- **Repository and CI governance:** enforces contributor PR target branches,
+  validates pull-request merge refs, requires runtime-quality evidence for
+  runtime/profile changes, adds automatic development-version sync, and
+  cleans up integrated topic branches after 24 hours.
+- Adds standalone tests covering sampler list limits, W4A8 alias/shape/flag
+  guards, activation-cache reuse, DFlash plan-ahead fallbacks, Muse profile
+  tiers and legacy aliases, saved profile schema, and console behavior.
+
+### Credits
+
+- Thanks to @cebeh0 for the default-image sampler list-limits guard
+  (PR #412) and the Muse Glimmer tool-call parser fix (PR #429), and to
+  @coolio986 for the original Muse INT4 DFlash2 decode work (PR #416), split
+  into PRs #425, #426 and #427.
+
 ## v0.3.10
 
 2027-01-01
