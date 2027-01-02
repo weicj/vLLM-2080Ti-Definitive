@@ -16,7 +16,8 @@ runtime=0
 profile=0
 for path in "${changed[@]}"; do
   case "$path" in
-    vllm/*|csrc/*|docker/sm75/*|launcher.sh|build.sh|tools/*|tests/*) runtime=1 ;;
+    vllm/*|csrc/*|docker/sm75/*|launcher.sh|build.sh|profiles/*|\
+    tools/profile_request.py|tools/validate_profiles.sh|tools/benchmark_*) runtime=1 ;;
     profiles/*) runtime=1; profile=1 ;;
   esac
 done
