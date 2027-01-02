@@ -25,10 +25,10 @@ jobs:
       - name: Checkout trusted base branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
-      - name: Call configured configured chat-completions API
+      - name: Call configured chat-completions API
         env:
           AI_REVIEW_API_BASE: ${{ vars.AI_REVIEW_API_BASE }}
           AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
