@@ -306,8 +306,10 @@ right pane already names the selected model family):
   in the UI; a legacy `DISABLE_CUSTOM_ALL_REDUCE` state value is migrated to
   `CUSTOM_ALL_REDUCE_MODE=off` instead of being exposed as a conflicting
   second toggle.
-- **Chat**: chat template preset/file, reasoning mode/parser, auto tool choice,
-  tool call parser/plugin, strict tool calling and prompt token details.
+- **Chat**: chat template preset/file, reasoning mode/parser, repetition
+  penalty ([`REPETITION_PENALTY`](non-interactive-launch.md#repetition-penalty),
+  enter `0` for off (default), `1` for 1.05 or a custom value such as `1.1`), auto tool choice, tool call
+  parser/plugin, strict tool calling and prompt token details.
 - **Multimodal**: message type (`text-only`/`text+image`), max images per
   request (`MM_IMAGE_LIMIT`), max image tokens per image (the
   `images_kwargs.max_image_tokens` value inside `MM_PROCESSOR_KWARGS`, shown for

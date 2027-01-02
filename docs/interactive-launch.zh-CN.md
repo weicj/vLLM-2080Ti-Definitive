@@ -23,7 +23,7 @@ Profile manager 将路线参数和部署参数分开。Profile 负责模型类�
 
 ## 运行参数
 
-Profile manager 可以编辑 chat template、reasoning、tool calling、prefix cache、PLE 放置、投机解码、显存 KV 预算和高级运行时变量。PLE 放置支持 `auto`、`ram` 和 `ssd`。Qwen4 默认使用 `auto`，Qwen Flash Next 默认使用 `ssd`。
+Profile manager 可以编辑 chat template、reasoning、重复惩罚（默认关闭）、tool calling、prefix cache、PLE 放置、投机解码、显存 KV 预算和高级运行时变量。PLE 放置支持 `auto`、`ram` 和 `ssd`。Qwen4 默认使用 `auto`，Qwen Flash Next 默认使用 `ssd`。
 
 在标准镜像中，在 **Reasoning defaults → Thinking history** 中选择
 [保留哪些历史思考](non-interactive-launch.zh-CN.md#历史思考)。Qwen4 MoE 和 Muse-Glimmer

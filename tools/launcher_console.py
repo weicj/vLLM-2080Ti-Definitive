@@ -3742,6 +3742,14 @@ class ConsoleApp(RenderMixin):
                 value=value,
                 fallback=fallback,
             ), "disabled"
+        if key == "REPETITION_PENALTY":
+            try:
+                penalty = data.normalize_repetition_penalty(value)
+            except ValueError:
+                return value, "normal"
+            if penalty == "0":
+                return self.tr("field_off"), "off"
+            return ("1.05" if penalty == "1" else penalty), "normal"
         if key in {"VLLM_SM75_PREFER_HUMMING", "DEEPSEEK_MARLIN"}:
             if value == "":
                 return self.tr("settings_empty_hint"), "empty"
@@ -4208,6 +4216,13 @@ class ConsoleApp(RenderMixin):
                 return True, ",".join(str(int(part)) for part in parts)
 
             validator = _val_partition
+        elif key == "REPETITION_PENALTY":
+            def _val_penalty(value: str) -> tuple[bool, Any]:
+                try:
+                    return True, data.normalize_repetition_penalty(value)
+                except ValueError:
+                    return False, self.tr("field_repetition_penalty")
+            validator = _val_penalty
         elif spec.kind == "float":
             def _val_float(value: str) -> tuple[bool, Any]:
                 text = value.strip()
