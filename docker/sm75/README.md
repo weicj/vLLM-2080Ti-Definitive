@@ -76,7 +76,13 @@ Patch files and runtime sources are kept separate: only `patches/` contains
     enabled with `VLLM_TRITON_NONCAUSAL_SPLITK=1` (default `0`). Other
     non-causal Triton callers are unchanged by default; the split-K merge can
     change low-order FP16 rounding compared with the non-split path.
-18. Apply `patches/sampling/sampler-list-limits.patch` to the installed vLLM
+18. The default image also applies `patches/muse/w4a8-merge-output-gate.patch`.
+    Merging is opt-in through `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` (default
+    `0`): the first-forward `torch.cat` can leave allocator fragments while
+    other weights pin old segments and reduce the KV-cache budget on 16 GiB
+    T10 profiles. Keep it off until load-time weight layout packing replaces
+    the forward-time merge.
+19. Apply `patches/sampling/sampler-list-limits.patch` to the installed vLLM
     sources, as the last step. `Dockerfile.nemo` does not include it.
 
 ## SM75 generic W4/W8 INT8 backend
