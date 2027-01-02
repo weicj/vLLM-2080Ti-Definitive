@@ -757,7 +757,12 @@ class RouteView:
 
 
 class RouteState:
-    def __init__(self, ref: ServiceRef, state: dict[str, str]):
+    def __init__(
+        self,
+        ref: ServiceRef,
+        state: dict[str, str],
+        sample_interval: float = 0.5,
+    ):
         self.ref = ref
         self.name = ref.name
         self.pid = ref.pid
@@ -792,9 +797,13 @@ class RouteState:
         self.avg_prompt: float | None = None
         self.avg_gen: float | None = None
         self.completed: float | None = None
+        self.sample_interval = max(0.1, float(sample_interval or 0.5))
+        # Keep the display moving between polls instead of snapping most of
+        # the way to a new target and then sitting still until the next one.
+        self.smoothing_tau = max(0.25, min(2.0, self.sample_interval * 0.8))
         self.rate_tracker = RateTracker(window=1.0)
-        self.history: deque[HistoryPoint] = deque(maxlen=90)
-        self.recent: deque[SpeedSample] = deque(maxlen=48)
+        self.history: deque[HistoryPoint] = deque(maxlen=240)
+        self.recent: deque[SpeedSample] = deque(maxlen=96)
         self.requests: deque[RequestRecord] = deque(maxlen=240)
         self.request_totals: RequestTotals | None = None
         self._prev_counters: dict[str, float] | None = None
@@ -962,7 +971,7 @@ class RouteState:
                 self.targets["kv"] = last.kv
             if last.prefix is not None:
                 self.targets["prefix"] = last.prefix
-            self._update_target_peaks()
+            self._update_target_peaks(now_wall)
 
     def update_log(self, now_mono: float, now_wall: float) -> None:
         if self.log_file is None:
@@ -1035,14 +1044,22 @@ class RouteState:
             self.targets["kv"] = sample.kv
         if sample.prefix is not None:
             self.targets["prefix"] = sample.prefix
-        self._update_target_peaks()
+        self._update_target_peaks(now_wall)
 
     # -- live metrics -----------------------------------------------------
     def reset_rates(self) -> None:
         self.rate_tracker.reset()
 
-    def _update_target_peaks(self) -> None:
-        recent_history = list(self.history)[-60:]
+    def _update_target_peaks(self, now_wall: float | None = None) -> None:
+        recent_history = list(self.history)
+        if now_wall is not None:
+            windowed = [
+                point
+                for point in recent_history
+                if point.when >= now_wall - 60.0
+            ]
+            if windowed:
+                recent_history = windowed
         if recent_history:
             self.targets["peak_prefill"] = max(
                 point.prefill for point in recent_history
@@ -1503,14 +1520,15 @@ class RouteState:
         kv: float,
         prefix: float | None,
     ) -> None:
-        if now_mono - self.last_history_mono >= 0.9:
+        sample_gap = max(0.1, self.sample_interval * 0.8)
+        if now_mono - self.last_history_mono >= sample_gap:
             self.history.append(
                 HistoryPoint(now_wall, prefill, decode, prefill + decode)
             )
             self.last_history_mono = now_mono
-            self._update_target_peaks()
+            self._update_target_peaks(now_wall)
         active = prefill + decode > 0.01 or req_rate > 0.0001
-        if active and now_mono - self.last_recent_mono >= 0.9:
+        if active and now_mono - self.last_recent_mono >= sample_gap:
             self.recent.append(
                 SpeedSample(
                     when=now_wall,
@@ -1528,8 +1546,9 @@ class RouteState:
             self.last_recent_mono = now_mono
 
     # -- animation and snapshots -----------------------------------------
-    def ease(self, dt: float) -> None:
-        factor = 1.0 - math.exp(-8.0 * max(0.0, dt))
+    def ease(self, dt: float, tau: float | None = None) -> None:
+        tau = self.smoothing_tau if tau is None else max(0.05, tau)
+        factor = 1.0 - math.exp(-max(0.0, dt) / tau)
         for key in TARGET_KEYS:
             current = self.disp.get(key, 0.0)
             target = self.targets.get(key, 0.0)
@@ -1639,6 +1658,7 @@ class MonitorController:
         self.log_dir = log_dir
         self.state_file = state_file
         self.interval = max(0.1, interval)
+        self.fetch_timeout = max(0.5, min(1.5, self.interval))
         self.lock = threading.RLock()
         self._poll_lock = threading.Lock()
         self.routes: dict[str, RouteState] = {}
@@ -1666,7 +1686,9 @@ class MonitorController:
                     previous.log_file = ref.log_file
                 new_routes[ref.name] = previous
             else:
-                new_routes[ref.name] = RouteState(ref, state)
+                new_routes[ref.name] = RouteState(
+                    ref, state, sample_interval=self.interval
+                )
         self.routes = new_routes
         self.stale_pid_files = stale
 
@@ -1698,6 +1720,11 @@ class MonitorController:
             return
         route.fail_count += 1
         route.error = error or "metrics request failed"
+        # A single scrape timeout should not clear the rolling rates or flip a
+        # live route into log-fallback mode; tolerate one missed poll so the
+        # animation keeps its cadence, and only fall back on repeated errors.
+        if route.status == "live" and route.fail_count < 2:
+            return
         if route.status == "live":
             route.reset_rates()
         if route.log_stream_seen:
@@ -1727,20 +1754,30 @@ class MonitorController:
                 ]
             results: dict[str, tuple[MetricsData | None, str | None]] = {}
             if targets:
-                workers = min(4, len(targets))
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    futures = {
-                        pool.submit(fetch_metrics_text, root): name
-                        for name, root in targets
-                    }
-                    for future in as_completed(futures):
-                        name = futures[future]
-                        try:
-                            text = future.result()
-                        except Exception as exc:  # noqa: BLE001 - shown on screen
-                            results[name] = (None, _short_error(exc))
-                        else:
-                            results[name] = (parse_prometheus(text), None)
+                timeout = self.fetch_timeout
+                if len(targets) == 1:
+                    name, root = targets[0]
+                    try:
+                        text = fetch_metrics_text(root, timeout=timeout)
+                    except Exception as exc:  # noqa: BLE001 - shown on screen
+                        results[name] = (None, _short_error(exc))
+                    else:
+                        results[name] = (parse_prometheus(text), None)
+                else:
+                    workers = min(4, len(targets))
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        futures = {
+                            pool.submit(fetch_metrics_text, root, timeout): name
+                            for name, root in targets
+                        }
+                        for future in as_completed(futures):
+                            name = futures[future]
+                            try:
+                                text = future.result()
+                            except Exception as exc:  # noqa: BLE001 - shown on screen
+                                results[name] = (None, _short_error(exc))
+                            else:
+                                results[name] = (parse_prometheus(text), None)
             with self.lock:
                 for name, route in self.routes.items():
                     if name in results:
@@ -1765,7 +1802,12 @@ class MonitorController:
             except Exception as exc:  # noqa: BLE001 - keep the UI alive
                 self.last_error = _short_error(exc)
             elapsed = time.monotonic() - started
-            self._refresh.wait(max(0.05, self.interval - elapsed))
+            wait = self.interval - elapsed
+            if wait < 0.05:
+                # A slow scrape missed its slot; skip the missed tick instead
+                # of immediately polling again and producing a backlog burst.
+                wait = self.interval
+            self._refresh.wait(wait)
             self._refresh.clear()
 
     def start(self) -> None:

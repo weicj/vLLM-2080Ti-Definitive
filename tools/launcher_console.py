@@ -8768,7 +8768,7 @@ class ConsoleApp(RenderMixin):
                 previous_size: tuple[int, int] | None = None
                 while not self.should_quit:
                     now = time.monotonic()
-                    dt = min(0.12, max(0.0, now - last))
+                    dt = min(0.25, max(0.0, now - last))
                     last = now
                     self.tick(dt)
                     width, height = terminal.size()

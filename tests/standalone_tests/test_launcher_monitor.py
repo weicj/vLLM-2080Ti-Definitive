@@ -333,6 +333,70 @@ class RouteStateTests(unittest.TestCase):
         self.assertAlmostEqual(view.decode, 20.0)
         self.assertEqual(view.recent[0].prefill, 100.0)
 
+    def test_live_sampling_follows_poll_interval(self):
+        route = self.make_route()
+        route.sample_interval = 0.5
+        for index in range(4):
+            data = lm.parse_prometheus(
+                metric_text(
+                    1000 + index * 100,
+                    200 + index * 20,
+                    10 + index,
+                )
+            )
+            route.apply_metrics(
+                data,
+                100.0 + index * 0.5,
+                1000.0 + index * 0.5,
+            )
+        # The first poll only seeds the rate tracker; every later 0.5s poll
+        # contributes a history point and a recent sample.
+        self.assertEqual(len(route.history), 3)
+        self.assertEqual(len(route.recent), 3)
+        self.assertAlmostEqual(route.history[-1].decode, 40.0)
+
+    def test_ease_spans_poll_interval_instead_of_snapping(self):
+        route = self.make_route()
+        route.sample_interval = 0.5
+        route.targets["decode"] = 100.0
+        route.disp["decode"] = 0.0
+        route.ease(0.1)
+        first = route.disp["decode"]
+        route.ease(0.1)
+        second = route.disp["decode"]
+        route.ease(0.3)
+        third = route.disp["decode"]
+        self.assertLess(0.0, first)
+        self.assertLess(first, second)
+        self.assertLess(second, third)
+        self.assertGreater(third, 50.0)
+        self.assertLess(third, 95.0)
+
+    def test_transient_metrics_failure_keeps_live_state_until_repeated(self):
+        route = self.make_route()
+        controller = lm.MonitorController(
+            Path("/tmp"), Path("/tmp/start-manager.state"), interval=0.5
+        )
+        first = lm.parse_prometheus(metric_text(1000, 200, 10))
+        second = lm.parse_prometheus(metric_text(1100, 220, 12))
+        controller._apply_fetch_locked(route, first, None, 100.0, 1000.0)
+        controller._apply_fetch_locked(route, second, None, 100.5, 1000.5)
+        self.assertEqual(route.status, "live")
+        before_samples = len(route.rate_tracker.samples)
+        before_decode = route.targets["decode"]
+        controller._apply_fetch_locked(route, None, "timed out", 101.0, 1001.0)
+        self.assertEqual(route.status, "live")
+        self.assertEqual(route.fail_count, 1)
+        self.assertEqual(len(route.rate_tracker.samples), before_samples)
+        self.assertEqual(route.targets["decode"], before_decode)
+        # A second consecutive failure falls back to the log stream and only
+        # then clears the rolling-rate history.
+        route.log_stream_seen = True
+        controller._apply_fetch_locked(route, None, "timed out", 101.5, 1001.5)
+        self.assertEqual(route.status, "log")
+        self.assertEqual(route.fail_count, 2)
+        self.assertEqual(len(route.rate_tracker.samples), 0)
+
     def test_live_prefill_uses_computed_token_counter_before_prompt_total_jumps(self):
         route = self.make_route()
         first = lm.parse_prometheus(

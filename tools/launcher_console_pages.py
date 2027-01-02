@@ -3603,6 +3603,14 @@ class RenderMixin:
         theme = self.theme
         t = self.tr
         history = list(getattr(route, "history", []) or [])
+        if history:
+            cutoff = time.time() - 61.0
+            windowed = [
+                point
+                for point in history
+                if float(getattr(point, "when", 0.0) or 0.0) >= cutoff
+            ]
+            history = windowed if windowed else history[-60:]
         decode_vals = self._monitor_wave_values(
             [float(point.decode or 0.0) for point in history],
             max(1, w - 4),
@@ -3694,8 +3702,8 @@ class RenderMixin:
 
     @staticmethod
     def _monitor_wave_values(values: Sequence[float], width: int) -> list[float]:
-        """Resize the last 60 samples so the chart always fills its width."""
-        trimmed = [max(0.0, float(value)) for value in list(values)[-60:]]
+        """Resize the supplied samples so the chart always fills its width."""
+        trimmed = [max(0.0, float(value)) for value in list(values)]
         if not trimmed or width <= 0:
             return trimmed
         if len(trimmed) > width:
