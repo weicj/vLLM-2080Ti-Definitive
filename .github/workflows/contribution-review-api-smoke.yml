@@ -34,4 +34,4 @@ jobs:
           AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
           AI_REVIEW_API_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
           AI_REVIEW_AUTH_SCHEME: ${{ vars.AI_REVIEW_AUTH_SCHEME || 'Bearer' }}
-        run: python3 tools/ai_review_api_smoke.py
+        run: python3 tools/contribution_review_api_smoke.py
