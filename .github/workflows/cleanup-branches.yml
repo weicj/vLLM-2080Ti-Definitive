@@ -1,0 +1,40 @@
+name: Clean up integrated branches
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview eligible branches without deleting them
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: cleanup-integrated-branches
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.repository == 'weicj/vLLM-2080Ti-Definitive' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Check branches against dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
+          BRANCH_CLEANUP_KEEP: ${{ vars.BRANCH_CLEANUP_KEEP }}
+        run: |
+          args=()
+          if [[ "$APPLY" == true ]]; then
+            args+=(--apply)
+          fi
+          python3 -I tools/cleanup_branches.py "${args[@]}"
