@@ -183,6 +183,9 @@ JSON
   assert_eq qwen3 "$REASONING_PARSER" "reasoning parser after switching to Qwen"
   apply_family_tool_parser_default
   assert_eq qwen3_xml "$TOOL_CALL_PARSER" "tool call parser after switching to Qwen"
+  MODEL_FAMILY=qwen4_moe
+  apply_family_tool_parser_default
+  assert_eq qwen4 "$TOOL_CALL_PARSER" "tool call parser after switching to Qwen4"
 
   MODEL_FAMILY=nemochonk
   REASONING_PARSER=off
