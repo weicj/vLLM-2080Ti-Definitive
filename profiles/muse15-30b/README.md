@@ -6,7 +6,7 @@ Language: English | [简体中文](README.zh-CN.md)
 
 ## Layout
 
-Muse profiles are organized first by quality tier and then by quantization: `muse15-30b/{quality,normal,fast,aggressive}/<quantization>/<hardware>/<topology>/<route>.env`. `quality/` holds the all-off baseline profiles for every Muse quantization (INT4 W4A8, NVFP4 W4A16, INT8 W8A8, and FP8 W8A16). `normal/`, `fast/`, and `aggressive/` currently ship only the validated INT4 W4A8 profiles; for other quantizations, use the baseline under `quality/` and opt in via `--set`/exported env or a local profile if desired.
+Muse profiles are organized first by quality tier and then by quantization: `muse15-30b/{quality,normal,fast,aggressive}/<quantization>/<hardware>/<topology>/<route>.env`. `quality/` holds the all-off baseline profiles for every Muse quantization (INT4 W4A8, NVFP4 W4A16, INT8 W8A8, and FP8 W8A16). `normal/`, `fast/`, and `aggressive/` currently ship only the validated INT4 W4A8 profiles; for other quantizations, use the baseline under `quality/` and opt in via `--set`/exported env or a local profile if desired. `normal/` is the default INT4 tier. The v0.3.11 image includes the SM75 runtime patches behind #425/#426/#427 required by all three tuning switches; without those patches the profiles run the original path and the switches are ignored.
 
 ```text
 profiles/muse15-30b/
@@ -38,28 +38,9 @@ profiles/muse15-30b/
         └── 2x16G/tp2/
 ```
 
-## Muse tiers
-
-The table below summarizes the validated INT4 W4A8 tiers. The same tier names are the top-level directories for every Muse profile; `quality/` also contains the baseline profiles for NVFP4, INT8, and FP8.
-
-| Tier | Tuning switches | Context profiles | Output vs baseline | Decode gain | Extra GPU memory |
-| --- | --- | --- | --- | --- | --- |
-| `quality/` | all off | 2 × 400K FP8 KV | baseline reference | — | — |
-| `normal/` | plan-ahead only (`VLLM_DFLASH_PREP_SEQ_LENS=1`) | existing 2 × 400K, 2 × 500K, 1 × 1M, 4 × 220K and 2x22G 3 × 1M profiles | bit-identical | about +11–14% | lazy ~2 MiB GPU + 2 MiB pinned host per active wrapper |
-| `fast/` | merge gate + plan-ahead (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`) | 2 × 350K FP8 KV | bit-identical | about +17–20% | +0.50 GiB/GPU consumed; 723,434 tokens at 2 × 350K (−16.7% vs 868,308 at the same 2 × 350K context; −17.6% vs 877,872 at 2 × 400K) |
-| `aggressive/` | all three, adding `VLLM_TRITON_NONCAUSAL_SPLITK=1` | existing 2 × 350K and 3 × 220K FP8 KV profiles | may diverge on open-ended greedy tasks | about +22–30% | same +0.50 GiB/GPU as `fast/` |
-
-`normal/` is the default tier: it enables only DFlash plan-ahead, preserves
-every existing INT4 context budget and keeps outputs byte-identical. `fast/`
-adds the W4A8 output-gate merge and pairs it with a smaller 2 × 350K context
-budget; `aggressive/` keeps the previous fastdecode profiles with split-K
-enabled for maximum decode speed. All three switches require the SM75 runtime
-patches behind #425/#426/#427; without them the profile runs the original
-path and the switches are ignored.
-
 ## quality
 
-`quality/` is the all-off baseline tier for every Muse quantization: INT4 W4A8, NVFP4 W4A16, INT8 W8A8, and FP8 W8A16. Keep all three tuning switches off here. Other quantizations ship only this baseline tier; users can opt in to `normal/`, `fast/`, or `aggressive/` switches themselves via `--set`/environment variables or a local profile.
+`quality/` is the all-off baseline tier for every Muse quantization: INT4 W4A8, NVFP4 W4A16, INT8 W8A8, and FP8 W8A16. All tuning switches are off; the INT4 W4A8 context profile is 2 × 400K FP8 KV, serving as the output baseline reference and decode-speed reference with no extra tuning memory. Other quantizations ship only this baseline tier; users can opt in to `normal/`, `fast/`, or `aggressive/` switches themselves via `--set`/environment variables or a local profile.
 
 ### int4_w4a8
 
@@ -137,7 +118,7 @@ tested on 4xT10.
 
 ## normal
 
-Default INT4 tier: plan-ahead only, original contexts preserved.
+Default INT4 tier. Enables only plan-ahead (`VLLM_DFLASH_PREP_SEQ_LENS=1`), preserving the existing 2 × 400K, 2 × 500K, 1 × 1M, 4 × 220K and 2x22G 3 × 1M context profiles. Output is bit-identical to baseline, decode gain is about +11–14%, and extra memory is a lazy ~2 MiB GPU + 2 MiB pinned host per active wrapper.
 
 ### 2x16G
 
@@ -158,8 +139,7 @@ Default INT4 tier: plan-ahead only, original contexts preserved.
 
 ## fast
 
-Merge gate + plan-ahead with split-K off; outputs are byte-identical to the
-default route while the merge gate costs +0.50 GiB/GPU and shrinks KV capacity.
+Merge gate + plan-ahead with split-K off (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`); the context profile is 2 × 350K FP8 KV. Output is bit-identical to baseline with about +17–20% decode gain. Extra memory is +0.50 GiB/GPU consumed; 2 × 350K provides 723,434 tokens (−16.7% vs 868,308 at the same 2 × 350K context; −17.6% vs 877,872 at 2 × 400K).
 
 ### 2x16G
 
@@ -169,9 +149,7 @@ default route while the merge gate costs +0.50 GiB/GPU and shrinks KV capacity.
 
 ## aggressive
 
-All three tuning switches, including Triton non-causal split-K. These preserve
-the previous fastdecode profiles; split-K can change low-order FP16 rounding
-and greedy trajectories on some open-ended tasks.
+The aggressive tier enables all three tuning switches (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`, `VLLM_TRITON_NONCAUSAL_SPLITK=1`) and preserves the existing 2 × 350K and 3 × 220K FP8 KV profiles. Output may diverge on open-ended greedy tasks (split-K can change low-order FP16 rounding), decode gain is about +22–30%, and extra memory is the same +0.50 GiB/GPU as `fast/`.
 
 ### 2x16G
 
