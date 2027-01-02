@@ -297,13 +297,17 @@ RUN --mount=type=bind,source=docker/sm75/patches/muse,target=/muse-patches \
 
 FROM muse-runtime AS default-runtime
 
-# General per-request activation steering for Muse-Glimmer and Qwen4Exp.
-# Applied after the model patches so the hunks see the final runtime sources.
+# General per-request activation steering for Muse-Glimmer and Qwen4Exp, plus
+# the trace-replay max-model-len guard. Applied after the model patches so the
+# hunks see the final runtime sources.
 RUN --mount=type=bind,source=docker/sm75/patches/steering,target=/steering \
+    --mount=type=bind,source=docker/sm75/patches/sampling/trace-replay-max-len.patch,target=/trace-replay-max-len.patch \
     set -eux; \
     site=$(python3 -c 'import importlib.metadata as m; print(m.distribution("vllm").locate_file(""))'); \
     patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
         < /steering/activation-steering.patch; \
+    patch --directory="$site" --strip=1 --batch --forward --fuzz=0 \
+        < /trace-replay-max-len.patch; \
     python3 -m compileall -q \
         "$site/vllm/activation_steering.py" \
         "$site/vllm/envs.py" \
@@ -316,7 +320,9 @@ RUN --mount=type=bind,source=docker/sm75/patches/steering,target=/steering \
         "$site/vllm/v1/worker/gpu/input_batch.py" \
         "$site/vllm/v1/worker/gpu/model_runner.py" \
         "$site/vllm/v1/worker/gpu/states.py" \
+        "$site/vllm/v1/worker/gpu/sample/trace_replay.py" \
         "$site/vllm/model_executor/models/muse_glimmer.py" \
+        "$site/vllm/sampling_params.py" \
         "$site/vllm/models/qwen4_exp/nvidia/model.py"; \
     python3 -c 'from vllm.activation_steering import ActivationSteeringRegistry, parse_activation_steering_xargs'
 

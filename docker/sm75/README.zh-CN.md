@@ -14,7 +14,7 @@
 | `patches/shared/` | 按顺序应用到 site-packages 的共享 vLLM 补丁，文件名保留 `0001`–`0019` 顺序。 |
 | `patches/humming/` | Humming 内核补丁、默认镜像最后的 SM75 INT8 epilogue 修复，以及 `sm75-wint8.patch`（通用 SM75 W4/W8 INT8 线性层注册与分发）。 |
 | `patches/kv_cache/` | Prefix Cache 补丁；`swa-next-turn-retention.patch` 增加可选 SWA 下一轮 KV 保留（`VLLM_SWA_NEXT_TURN_RETENTION`，默认关闭）。 |
-| `patches/sampling/` | `sampler-list-limits.patch`：当请求中的 token id 数量超出 worker 采样器的容量时拒绝该请求，而不是让引擎退出。 |
+| `patches/sampling/` | `sampler-list-limits.patch`：当请求中的 token id 数量超出 worker 采样器的容量时拒绝该请求，而不是让引擎退出；`trace-replay-max-len.patch` 拒绝长度超过模型最大上下文长度的 trace replay token 列表。 |
 | `patches/<model>/` | 各模型补丁：`muse`、`qwen4`、`qwen-flash`、`nemo`、`deepseek-v41`、`inkling`、`marlin` 和 `steering`。`qwen4/dspine2`、`qwen-flash/gguf`、`nemo/overrides` 保留各自子目录分组。 |
 | `runtime/<model>/` | 构建时拷入镜像的源码、CUDA 文件、Python 模块和构建脚本。`runtime/w_int8/` 是与模型无关的 SM75 W4/W8 × INT8 线性算子（`vllm_sm75_wint8` 包和 `sm75_wint8.py` vLLM 适配层）。 |
 | `flashqla-LICENSE` | FlashQLA 源码的上游许可证。 |
@@ -44,7 +44,8 @@
    第 14 步单独应用。
 10. 应用 Muse 运行时补丁（`fast-runtime`、`dflash-pipeline`、
     `int4-g32-gqa-mma`、`w4a8-runtime`）并运行 `runtime/muse/build.sh`。
-11. 应用 `patches/steering/activation-steering.patch`。
+11. 应用 `patches/steering/activation-steering.patch` 和
+    `patches/sampling/trace-replay-max-len.patch`。
 12. 应用 `patches/humming/humming-int8-epilogue-scale.patch`。
 13. 应用 `patches/humming/sm75-wint8.patch` 并运行 `runtime/w_int8/build.sh`，
     向默认镜像安装 `vllm_sm75_wint8`（含 `libsm75_wint8.so`）和
@@ -114,3 +115,9 @@ Triton 或选中页回退路径。
 和分组查询批次，不再使用单行批次。独立测试
 `tests/standalone_tests/nemo_segmented_prefill.py` 覆盖 LSE 合并辅助函数以及
 FP16、FP8 和 NVFP4 KV 的分段 prefill 一致性。
+
+## 采样校验
+
+`patches/sampling/trace-replay-max-len.patch` 拒绝长度超过模型最大上下文长度的
+trace replay token 列表。默认镜像在 steering 阶段（第 11 步）应用该补丁；
+`Dockerfile.nemo` 也在最终阶段应用同一补丁，使 NemoChonk 采样同样具备该保护。

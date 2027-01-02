@@ -15,7 +15,7 @@ which source tree, and in what order.
 | `patches/shared/` | Ordered shared vLLM patches applied to site-packages; the filenames keep the `0001`–`0019` order. |
 | `patches/humming/` | Humming kernel patches, the final SM75 INT8 epilogue fix, and `sm75-wint8.patch` (generic SM75 W4/W8 INT8 linear registration and dispatch). |
 | `patches/kv_cache/` | Prefix-cache patches; `swa-next-turn-retention.patch` adds opt-in SWA next-turn KV retention (`VLLM_SWA_NEXT_TURN_RETENTION`, off by default). |
-| `patches/sampling/` | `sampler-list-limits.patch` refuses requests with more token ids than the worker's sampler has room for, instead of letting them end the engine. |
+| `patches/sampling/` | `sampler-list-limits.patch` refuses requests with more token ids than the worker's sampler has room for, instead of letting them end the engine; `trace-replay-max-len.patch` rejects trace replay token lists longer than the model's maximum context length. |
 | `patches/<model>/` | Model-specific patches for `muse`, `qwen4`, `qwen-flash`, `nemo`, `deepseek-v41`, `inkling`, `marlin` and `steering`. Variant subdirectories (`qwen4/dspine2`, `qwen-flash/gguf`, `nemo/overrides`) preserve their own groups. |
 | `runtime/<model>/` | Build-time sources, CUDA files, Python modules and build scripts copied into the image. `runtime/w_int8/` is the model-agnostic SM75 W4/W8 x INT8 linear operator (`vllm_sm75_wint8` package plus `sm75_wint8.py` vLLM glue). |
 | `flashqla-LICENSE` | Upstream license for the FlashQLA sources. |
@@ -47,7 +47,8 @@ Patch files and runtime sources are kept separate: only `patches/` contains
    patch in the same directory is applied separately in step 14.
 10. Apply the Muse runtime patches (`fast-runtime`, `dflash-pipeline`,
     `int4-g32-gqa-mma`, `w4a8-runtime`) and run `runtime/muse/build.sh`.
-11. Apply `patches/steering/activation-steering.patch`.
+11. Apply `patches/steering/activation-steering.patch` and
+    `patches/sampling/trace-replay-max-len.patch`.
 12. Apply `patches/humming/humming-int8-epilogue-scale.patch`.
 13. Apply `patches/humming/sm75-wint8.patch` and run
     `runtime/w_int8/build.sh`, installing `vllm_sm75_wint8` (with
@@ -128,3 +129,10 @@ stream exact top-k over 131,072-token score tiles with a bounded 4 MiB score
 workspace and grouped query batches instead of single-row batches. The
 standalone `tests/standalone_tests/nemo_segmented_prefill.py` exercises the
 LSE merge helper and segmented prefill parity for FP16, FP8 and NVFP4 KV.
+
+## Sampling validation
+
+`patches/sampling/trace-replay-max-len.patch` rejects trace replay token lists
+longer than the model's maximum context length. The default image applies it
+in the steering stage (step 11); `Dockerfile.nemo` applies the same patch in
+its final stage so NemoChonk sampling has the guard too.
