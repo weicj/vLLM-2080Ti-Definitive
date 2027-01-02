@@ -44,7 +44,8 @@
    第 14 步单独应用。
 10. 应用 Muse 运行时补丁（`fast-runtime`、`dflash-pipeline`、
     `int4-g32-gqa-mma`、`w4a8-runtime`）并运行 `runtime/muse/build.sh`。
-11. 应用 `patches/steering/activation-steering.patch`。
+11. 应用 `patches/steering/activation-steering.patch` 和
+    `patches/sampling/trace-replay-max-len.patch`。
 12. 应用 `patches/humming/humming-int8-epilogue-scale.patch`。
 13. 应用 `patches/humming/sm75-wint8.patch` 并运行 `runtime/w_int8/build.sh`，
     向默认镜像安装 `vllm_sm75_wint8`（含 `libsm75_wint8.so`）和
@@ -60,10 +61,7 @@
     Apache-2.0）。`Dockerfile.nemo` 不包含这个默认镜像的 FlashInfer 层。
 15. 将 `patches/kv_cache/swa-next-turn-retention.patch` 应用到已安装的
     vLLM 源码。
-16. 将 `patches/sampling/trace-replay-max-len.patch` 应用到已安装的
-    vLLM 源码。`Dockerfile.nemo` 最终阶段也应用同一补丁，使 NemoChonk
-    采样同样具备 trace replay 长度保护。
-17. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
+16. 最后将 `patches/sampling/sampler-list-limits.patch` 应用到已安装的 vLLM
     源码。`Dockerfile.nemo` 不包含该补丁。
 
 ## SM75 通用 W4/W8 INT8 后端
@@ -117,3 +115,9 @@ Triton 或选中页回退路径。
 和分组查询批次，不再使用单行批次。独立测试
 `tests/standalone_tests/nemo_segmented_prefill.py` 覆盖 LSE 合并辅助函数以及
 FP16、FP8 和 NVFP4 KV 的分段 prefill 一致性。
+
+## 采样校验
+
+`patches/sampling/trace-replay-max-len.patch` 拒绝长度超过模型最大上下文长度的
+trace replay token 列表。默认镜像在 steering 阶段（第 11 步）应用该补丁；
+`Dockerfile.nemo` 也在最终阶段应用同一补丁，使 NemoChonk 采样同样具备该保护。

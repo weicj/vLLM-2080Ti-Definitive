@@ -47,7 +47,8 @@ Patch files and runtime sources are kept separate: only `patches/` contains
    patch in the same directory is applied separately in step 14.
 10. Apply the Muse runtime patches (`fast-runtime`, `dflash-pipeline`,
     `int4-g32-gqa-mma`, `w4a8-runtime`) and run `runtime/muse/build.sh`.
-11. Apply `patches/steering/activation-steering.patch`.
+11. Apply `patches/steering/activation-steering.patch` and
+    `patches/sampling/trace-replay-max-len.patch`.
 12. Apply `patches/humming/humming-int8-epilogue-scale.patch`.
 13. Apply `patches/humming/sm75-wint8.patch` and run
     `runtime/w_int8/build.sh`, installing `vllm_sm75_wint8` (with
@@ -65,11 +66,7 @@ Patch files and runtime sources are kept separate: only `patches/` contains
     FlashInfer layer.
 15. Apply `patches/kv_cache/swa-next-turn-retention.patch` to the installed
     vLLM sources.
-16. Apply `patches/sampling/trace-replay-max-len.patch` to the installed vLLM
-16. Apply `patches/sampling/trace-replay-max-len.patch` to the installed vLLM
-    sources. The final `Dockerfile.nemo` stage applies the same patch so
-    NemoChonk sampling has the trace-replay guard too.
-17. Apply `patches/sampling/sampler-list-limits.patch` to the installed vLLM
+16. Apply `patches/sampling/sampler-list-limits.patch` to the installed vLLM
     sources, as the last step. `Dockerfile.nemo` does not include it.
 
 ## SM75 generic W4/W8 INT8 backend
@@ -132,3 +129,10 @@ stream exact top-k over 131,072-token score tiles with a bounded 4 MiB score
 workspace and grouped query batches instead of single-row batches. The
 standalone `tests/standalone_tests/nemo_segmented_prefill.py` exercises the
 LSE merge helper and segmented prefill parity for FP16, FP8 and NVFP4 KV.
+
+## Sampling validation
+
+`patches/sampling/trace-replay-max-len.patch` rejects trace replay token lists
+longer than the model's maximum context length. The default image applies it
+in the steering stage (step 11); `Dockerfile.nemo` applies the same patch in
+its final stage so NemoChonk sampling has the guard too.
