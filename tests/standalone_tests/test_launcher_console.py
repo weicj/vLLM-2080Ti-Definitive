@@ -6302,11 +6302,11 @@ class ConsoleAppTests(unittest.TestCase):
 
     def test_chat_prompt_library_uses_html_benchmarks(self) -> None:
         entries = data.CHAT_PROMPT_SUGGESTIONS
-        self.assertEqual(len(entries), 24)
+        self.assertEqual(len(entries), 48)
         self.assertEqual(len(entries), data.CHAT_SUGGESTION_COUNT)
-        self.assertEqual(len({entry.id for entry in entries}), 24)
-        self.assertEqual(len({entry.label_en for entry in entries}), 24)
-        self.assertEqual(len({entry.label_zh for entry in entries}), 24)
+        self.assertEqual(len({entry.id for entry in entries}), 48)
+        self.assertEqual(len({entry.label_en for entry in entries}), 48)
+        self.assertEqual(len({entry.label_zh for entry in entries}), 48)
         for entry in entries:
             self.assertIn("单文件 HTML", entry.prompt_zh)
             self.assertIn("single-file HTML", entry.prompt_en)

@@ -106,9 +106,10 @@ Optional NemoChonk image `vllm-2080ti:0.3.11-nemo-vllm0.36.0rc1.dev217`.
   management labels, drops stale profile state on load, and shows objective
   host-memory availability.
 - **Chat HTML benchmark prompts and local export:** replaces the simple Chat
-  suggestions with 24 popular frontend HTML benchmark prompts (711 rainy-night
+  suggestions with 48 popular frontend HTML benchmark prompts (711 rainy-night
   store, sakura station, voxel pagoda, pelican bike, bottle sea, fishing
-  harbour and more) shown as short labels; clicking a candidate sends the
+  harbour, floating train station, cloud railway bridge, glass peacock, snow
+  globe, undersea city and more) shown as short labels; clicking a candidate sends the
   complete single-file HTML prompt immediately. Code/HTML blocks expose Copy
   and Save (also `Y`/`S`, even when collapsed); Save writes local
   `.html`/`.svg`/language-appropriate files to the Chat export directory in

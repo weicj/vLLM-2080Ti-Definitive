@@ -682,9 +682,11 @@ A multi-window chatbot designed for the Launcher's concurrency setting.
   visible windows' empty-state prompt candidates in one click without
   switching pages; `Clear all` clears every window and asks you to stop active
   streams first).
-- **Empty windows** show up to 3 clickable short labels from 24 built-in
+- **Empty windows** show up to 3 clickable short labels from 48 built-in
   frontend benchmark prompts (711 rainy-night store, sakura station, voxel
-  pagoda, pelican on a bike, bottle sea, fishing harbour and more); each time
+  pagoda, pelican on a bike, bottle sea, fishing harbour, floating train
+  station, cloud railway bridge, glass peacock, snow globe, undersea city and
+  more); each time
   you switch to Chat the prompts are randomly drawn and distributed across the
   visible windows without repeats. Clicking a candidate sends its complete
   single-file HTML prompt immediately (no extra confirmation or manual Send).

@@ -8714,6 +8714,246 @@ CHAT_PROMPT_SUGGESTIONS: tuple[ChatPromptSuggestion, ...] = (
         "engine shed, industrial zone, harbour and town all connected, with running "
         "trains and drag/rotate view.",
     ),
+    _chat_prompt(
+        "harukaze_station",
+        "春風駅",
+        "Harukaze station",
+        "制作一个低多边形乡村车站微缩场景：漂浮地块上的「春風駅」小站、双节复古列车约每 32 秒"
+        "穿过一次，带昼夜切换、樱花与田野、信号灯和可拖拽旋转视角。",
+        "Create a low-poly floating-island rural train station diorama called Harukaze "
+        "Station, with a two-car retro train passing about every 32 seconds, day/night "
+        "switching, cherry blossoms and fields, signals and drag/rotate view.",
+    ),
+    _chat_prompt(
+        "endless_street",
+        "无尽街景",
+        "Endless street",
+        "制作一条无尽延伸的像素风微缩街道：配送自行车穿过小店和路口，压过水坑时溅起涟漪与"
+        "水花，镜头随街道缓慢推进并带循环动画。",
+        "Create an endlessly extending pixel-art miniature street: a delivery bicycle "
+        "rides past shops and crossings, splashing ripples when crossing puddles, with "
+        "the camera slowly advancing and looping.",
+    ),
+    _chat_prompt(
+        "island_lighthouse",
+        "海岛灯塔",
+        "Island lighthouse",
+        "制作一个封在透明海水块中的红白灯塔礁石岛：浪花拍打礁石、光束旋转扫过海面，"
+        "透过水块能看见水下礁石层次，可拖拽旋转缩放。",
+        "Create a red-and-white lighthouse on a rocky island sealed in a block of "
+        "transparent seawater: waves splash the rocks and a rotating beam sweeps the "
+        "sea, with underwater rock layers visible through the water, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "amalfi_suitcase",
+        "行李箱小镇",
+        "Suitcase Amalfi",
+        "制作一个打开的复古棕色皮革旅行箱，箱内是一座地中海阿马尔菲海岸小镇：奶油色石屋、"
+        "橙红陶瓦、彩色遮阳伞、沙滩、蓝色海湾和小船，带午后暖阳。",
+        "Create an open vintage brown leather suitcase holding a miniature Amalfi Coast "
+        "town: cream stone houses, terracotta roofs, colorful umbrellas, beach, blue bay "
+        "and a small boat in warm afternoon light.",
+    ),
+    _chat_prompt(
+        "cloud_rail_bridge",
+        "云端铁路桥",
+        "Cloud railway bridge",
+        "制作一座云雾与瀑布间的三拱石砖蒸汽铁路桥：蒸汽火车拖出白烟驶过桥面，云海翻涌、"
+        "瀑布落入深渊，可拖拽旋转缩放。",
+        "Create a three-arch stone steam railway bridge among clouds and waterfalls: a "
+        "steam train crosses trailing white smoke, a sea of clouds rolls and waterfalls "
+        "plunge into the abyss, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "giant_treehouse",
+        "巨树树屋",
+        "Giant treehouse",
+        "制作一棵巨树的剖面树屋：树干内分布多层木屋、螺旋楼梯、书房、厨房和吊桥，"
+        "暖光从窗户透出，树冠枝叶与藤蔓细节丰富，可拖拽旋转缩放。",
+        "Create a cutaway giant-tree treehouse: multi-level wooden rooms, spiral stairs, "
+        "study, kitchen and rope bridges inside the trunk, warm light through windows, "
+        "rich canopy and vines, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "magic_book",
+        "打开的魔法书",
+        "Open magic book",
+        "制作一本打开的古老魔法书，立起的书页上弹出立体纸艺世界：树屋、灯塔、瀑布、"
+        "河流与小船，纸页纹理和柔和魔法光点细节丰富，可拖拽旋转。",
+        "Create an open ancient magic book with a pop-up paper world rising from its "
+        "pages: treehouse, lighthouse, waterfall, river and boat, rich paper textures "
+        "and soft magical lights, drag/rotate.",
+    ),
+    _chat_prompt(
+        "polar_station",
+        "极地科研站",
+        "Polar station",
+        "制作一个极地冰山科研站剖面微缩场景：海面上是红白科考小屋、雷达和停机坪，"
+        "海面下是冰山剖面、潜航器与海底研究舱，夜空有流动极光，可拖拽旋转缩放。",
+        "Create a cutaway polar iceberg research station diorama: red-and-white huts, "
+        "radar and helipad above the sea, iceberg cross-section, submersible and under-ice "
+        "lab below, with flowing aurora above, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "mountain_city",
+        "山城街区",
+        "Hillside city",
+        "制作一个立体山城街区：陡坡上层层叠叠的住宅、茶馆、石梯和商铺，轻轨从剖面站台"
+        "穿过，雾气与暖色灯火点亮立体街巷，可拖拽旋转缩放。",
+        "Create a 3D hillside city block: stacked homes, teahouses, stone steps and shops "
+        "on a steep slope, a light-rail train passing a cutaway platform, mist and warm "
+        "lights across the stacked streets, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "clocktower_tram",
+        "钟楼电车站",
+        "Clocktower tram",
+        "制作一个复古钟楼电车站街角：绿色尖塔钟楼显示当前本地时间，弯轨上有复古电车驶过，"
+        "石砖广场、路灯与花坛细节精致，可拖拽旋转缩放。",
+        "Create a retro clocktower tram-stop corner: a green-spired clocktower showing "
+        "local time, a vintage tram on curved tracks, detailed cobblestone plaza, lamps "
+        "and flower beds, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "attic_studio",
+        "阁楼音乐室",
+        "Attic studio",
+        "制作一个斜顶阁楼的剖面音乐工作室：暖橙色夕阳光线、录音台、合成器、吉他、书架、"
+        "地毯和窗外雨景，带轻微音量律动和可拖拽旋转视角。",
+        "Create a cutaway attic music studio: warm orange sunset light, mixing desk, "
+        "synths, guitars, bookshelves, rug and rainy window, with subtle audio-level "
+        "motion and drag/rotate view.",
+    ),
+    _chat_prompt(
+        "canal_restaurant",
+        "运河餐馆",
+        "Canal restaurant",
+        "制作一个运河边的日式餐馆微缩场景：垂柳、石拱桥、透明运河与木造餐馆，屋檐灯笼"
+        "亮起，鱼群在水中游动，可拖拽旋转缩放。",
+        "Create a Japanese restaurant beside a canal: willow trees, stone arch bridge, "
+        "clear canal and wooden restaurant, lanterns glowing under the eaves and fish "
+        "swimming in the water, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "north_atlantic",
+        "风暴灯塔",
+        "Storm lighthouse",
+        "制作北大西洋黄昏风暴中的灯塔场景：30 米拖网船在巨浪中随浪升沉、俯仰和横摇，"
+        "灯塔光束定时扫过海面，雨雾、浪花与船灯细节丰富，可拖拽旋转。",
+        "Create a North Atlantic storm lighthouse scene at dusk: a 30-metre trawler "
+        "heaves, pitches and rolls on huge waves, the lighthouse beam sweeps at "
+        "intervals, with rain, spray and ship lights, drag/rotate.",
+    ),
+    _chat_prompt(
+        "last_carriage",
+        "最后一节车厢",
+        "Last carriage",
+        "制作午夜的万圣节主题微缩铁路：一列发光列车载着南瓜灯与幽灵车厢，约每 12 秒绕"
+        "环形轨道一圈，穿过枯树、墓园和小站，可拖拽旋转缩放。",
+        "Create a midnight Halloween miniature railway: a glowing train with pumpkins and "
+        "ghost carriages circles an oval track about every 12 seconds past dead trees, a "
+        "graveyard and a tiny station, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "paper_city",
+        "纸上都市",
+        "Paper city",
+        "制作一座立体纸艺小城：拖动珊瑚色纸环时，纸墙、屋顶、遮阳篷、树冠和带猫咪的窗扇"
+        "随拉环展开或合上，使用柔和纸纹与折页阴影。",
+        "Create a pop-up paper city: dragging a coral paper pull-ring unfolds or folds "
+        "paper walls, roofs, awnings, tree crowns and cat windows, with soft paper "
+        "textures and fold shadows.",
+    ),
+    _chat_prompt(
+        "glass_peacock",
+        "琉璃孔雀",
+        "Glass peacock",
+        "制作一只琉璃机械孔雀：开场时 55 根彩色玻璃尾羽依次展开并形成炫彩羽屏，"
+        "羽片内可见机械骨架、齿轮和精细反光，可拖拽旋转缩放。",
+        "Create a glass mechanical peacock: all 55 colorful glass tail feathers unfold "
+        "in sequence into a glowing fan, with a mechanical frame and gears visible inside "
+        "the feathers and fine reflections, drag/rotate/zoom.",
+    ),
+    _chat_prompt(
+        "penguin_island",
+        "企鹅岛沙盘",
+        "Penguin island",
+        "制作一个 3D 企鹅岛数字沙盘：可切换空中俯瞰/岛屿漫游视角，企鹅化身在岛上行走，"
+        "能观察人车流动、水面和降雨天气变化，细节丰富可交互。",
+        "Create a 3D digital penguin-island sandbox: switch between aerial and island-walk "
+        "views, guide a penguin avatar, and watch people, cars, water and rain weather "
+        "systems interact in a detailed scene.",
+    ),
+    _chat_prompt(
+        "crescent_lagoon",
+        "月栖海湾",
+        "Crescent lagoon",
+        "制作一个热带石灰岩海湾「月栖」：镜头推进时海水逐渐注入海湾，颜色由浅绿渐变为"
+        "深蓝，海湾、悬崖、白沙和棕榈细节逼真，可自由观察。",
+        "Create a tropical limestone cove called Crescent Lagoon: as the camera pushes in, "
+        "seawater gradually fills the bay, shifting from turquoise to deep blue, with "
+        "detailed cliffs, white sand and palms to explore.",
+    ),
+    _chat_prompt(
+        "snow_globe",
+        "雪景球",
+        "Snow globe",
+        "制作一个可以摇晃的 3D 雪景球玩具：玻璃球里是温暖的小木屋、松树、雪人和飘雪，"
+        "点击或拖动让雪花纷纷落下并慢慢沉定，黄铜底座上可留下祝福语。",
+        "Create a shakeable 3D snow-globe toy: a warm cabin, pines, snowman and snow "
+        "inside glass; click or drag to let the snow swirl and settle, with a greeting "
+        "on the brass base.",
+    ),
+    _chat_prompt(
+        "flower_meadow",
+        "3D花庭",
+        "3D flower garden",
+        "制作一个可玩的 3D 活体花庭：低多边形草地、摇曳花丛、蝴蝶和风向影响，滑杆可调"
+        "风力和时间，点击花朵有粒子反馈，还能把当前花园保存为截图。",
+        "Create a playable living 3D flower meadow: low-poly grass, swaying flowers, "
+        "butterflies and wind; sliders adjust wind and time, clicking flowers triggers "
+        "particles, and the current garden can be saved as a snapshot.",
+    ),
+    _chat_prompt(
+        "deep_city",
+        "海底城市",
+        "Undersea city",
+        "制作一个可玩的深海立体微缩城市：在海底建造玻璃穹顶、驾驶黄色小潜艇、使用声纳"
+        "扫描并修复泄漏，管理资源达成建成 12 座穹顶的目标，带水流和光斑。",
+        "Create a playable deep-sea miniature city: build glass domes, drive a yellow "
+        "submarine, use sonar and repair leaks, manage resources to reach the goal of 12 "
+        "domes, with currents and light caustics.",
+    ),
+    _chat_prompt(
+        "island_flight",
+        "低多边形飞行",
+        "Island flight",
+        "制作一个即开即玩的三维低多边形岛屿飞行小游戏：驾驶小飞机穿过环形航点、收集星星"
+        "并躲避山峰，带柔和光照、云层、计分和重新开始按钮。",
+        "Create an instant-play low-poly 3D island flight game: pilot a small plane "
+        "through ring checkpoints, collect stars and avoid peaks, with soft lighting, "
+        "clouds, scoring and a restart button.",
+    ),
+    _chat_prompt(
+        "solar_system",
+        "太阳系仪",
+        "Solar system",
+        "制作一个可交互的 3D 太阳系仪：行星按真实相对周期绕太阳公转，带轨道线、土星环、"
+        "地球月球和星空背景，可调时间流速、点击行星查看小知识。",
+        "Create an interactive 3D orrery: planets orbit the Sun at relative periods with "
+        "orbit paths, Saturn's rings, Earth's Moon and a starfield; adjust time speed and "
+        "click planets for facts.",
+    ),
+    _chat_prompt(
+        "music_visualizer",
+        "音乐可视化",
+        "Music visualizer",
+        "制作一个音乐可视化玩具：内置一段可播放的合成器旋律与鼓点，随 Web Audio 频谱"
+        "驱动粒子/波形律动，可切换风格、调节速度和音量，无需外部音频文件。",
+        "Create a music visualizer toy: a built-in synthesized melody and beat drive "
+        "particles/waveforms from Web Audio spectrum data, with style switching, speed and "
+        "volume controls and no external audio files.",
+    ),
 )
 
 CHAT_WINDOWS_PER_PAGE = 8
