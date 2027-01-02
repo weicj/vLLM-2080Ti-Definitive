@@ -87,7 +87,7 @@ profiles/muse15-30b/
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-1x1M-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,514,138 | 1,605.94 / 258.80 | 1,490.32 / 266.74 | — |
 
-1 × 1M FP8-KV 档在 v0.3.10 镜像上测得：每卡 260 W、NVLink 桥、`fast` 模式、开启前缀缓存，为 4 次启动的中位数。单个请求（1,047,239 个 prompt tokens、64 个输出 tokens）可完整运行，含 16 张 1,792 × 1,792 图片的请求也可完整运行。数据使用 [Muse-Glimmer-1.5-30B-NVFP4-Uncensored](https://huggingface.co/Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored) 权重，格式与官方权重相同。
+1 × 1M FP8-KV 档在 v0.3.10 镜像上测得：每卡 260 W、NVLink 桥、`fast` 模式、开启前缀缓存，为 4 次启动的中位数。单个请求（1,047,239 个 prompt tokens、64 个输出 tokens）可完整运行，含 16 张 1,792 × 1,792 图片的请求也可完整运行。数据使用 [Muse-Glimmer-1.5-30B-NVFP4-Uncensored](https://huggingface.co/Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored) 权重，即官方权重的修改版，配置相同。未对官方权重做基准测试。
 
 ### 4x16G
 

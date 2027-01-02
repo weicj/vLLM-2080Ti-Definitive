@@ -87,7 +87,7 @@ tested on 2x2080Ti 22 GiB.
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-1x1M-text-image.env](nvfp4_w4a16/2x22G/tp2/dflash2-fp8kv-1x1M-text-image.env) | FP8 | DFlash2/7 | text+image | 1 × 1,048,576 | 2,514,138 | 1,605.94 / 258.80 | 1,490.32 / 266.74 | — |
 
-The 1 × 1M FP8-KV profile was measured on the v0.3.10 image at 260 W per card with an NVLink bridge, in `fast` with prefix caching on: medians of four server starts. A single request with 1,047,239 prompt tokens and 64 output tokens completed, and so did one with 16 images of 1,792 × 1,792 pixels. These numbers are from the checkpoint [Muse-Glimmer-1.5-30B-NVFP4-Uncensored](https://huggingface.co/Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored), which has the same format as the official one.
+The 1 × 1M FP8-KV profile was measured on the v0.3.10 image at 260 W per card with an NVLink bridge, in `fast` with prefix caching on: medians of four server starts. A single request with 1,047,239 prompt tokens and 64 output tokens completed, and so did one with 16 images of 1,792 × 1,792 pixels. These numbers are from the checkpoint [Muse-Glimmer-1.5-30B-NVFP4-Uncensored](https://huggingface.co/Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored), an edited version of the official weights with the same configuration. The official checkpoint was not benchmarked.
 
 ### 4x16G
 
