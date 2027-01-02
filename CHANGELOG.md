@@ -28,7 +28,9 @@ Optional NemoChonk image `vllm-2080ti:0.3.11-nemo-vllm0.36.0rc1.dev217`.
   budget (bit-identical output, about +17–20% decode, +0.50 GiB/GPU, 723,434
   startup KV tokens); `aggressive/` enables all three switches on the existing
   2 × 350K and 3 × 220K routes (about +22–30% decode, trajectory changes
-  possible on some open-ended tasks). Legacy flat profile paths still resolve,
+  possible on some open-ended tasks). Both `fast/` and `aggressive/` also add
+  4 × 350K (4-way) and 8 × 170K (8-way) NVFP4-KV profiles for higher
+  concurrency. Legacy flat profile paths still resolve,
   and profile validation, launcher metadata and console ranking/docs were
   updated.
 - **DFlash plan-ahead:** adds opt-in single-request FlashInfer `fa2`

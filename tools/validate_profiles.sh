@@ -148,7 +148,11 @@ expected_profiles=(
   inkling-2-mini/inkling2/4x16G/tp4/dspark7-fp8kv-4x250K-text-image.env
   muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env
   muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env
+  muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-4x350K-text-image.env
+  muse15-30b/aggressive/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env
   muse15-30b/fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env
+  muse15-30b/fast/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-4x350K-text-image.env
+  muse15-30b/fast/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env
   muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x400K-text-image.env
   muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-1x1M-text-image.env
   muse15-30b/normal/int4_w4a8/2x16G/tp2/dflash2-int4kv-2x500K-text-image.env

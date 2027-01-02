@@ -51,23 +51,30 @@ See the [Muse-Glimmer 1.5 30B profile guide](profiles/muse15-30b/README.md) for 
 #### INT4(W4A8)-Aggressive
 
 All three tuning switches (W4A8 output-gate merge, DFlash plan-ahead, and
-Triton non-causal split-K) on the existing 2 × 350K / 3 × 220K routes: about
-+22–30% decode; greedy trajectories may differ on open-ended tasks.
+Triton non-causal split-K) on the existing 2 × 350K / 3 × 220K FP8-KV routes,
+plus 4 × 350K / 8 × 170K NVFP4-KV variants for higher concurrency: about
++22–30% decode; greedy trajectories may differ on open-ended tasks, and
+NVFP4 KV trades KV precision and prefill throughput for concurrency.
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | FP8 | **2 × 350K** | 2 | 2,132 / 256 | 2,270 / 257 | 442 |
 | 2 × T10 | TP2 | FP8 | **3 × 220K** | 3 | 2,306 / 257 | 2,297 / 259 | 453 |
+| 2 × T10 | TP2 | NVFP4 | **4 × 350K** | 4 | 1,171 / 225 | 568 / 162 | 563 |
+| 2 × T10 | TP2 | NVFP4 | **8 × 170K** | 8 | 1,160 / 225 | 571 / 161 | 875 |
 
 #### INT4(W4A8)-Fast
 
-W4A8 output-gate merge + DFlash plan-ahead (split-K off) on a 2 × 350K budget:
-outputs are byte-identical to baseline; about +17–20% decode and +0.50 GiB/GPU
-extra consumed memory.
+W4A8 output-gate merge + DFlash plan-ahead (split-K off): the 2 × 350K FP8-KV
+profile keeps outputs byte-identical to baseline with about +17–20% decode;
+4 × 350K / 8 × 170K NVFP4-KV variants support higher concurrency and trade KV
+precision and prefill throughput. Extra consumed memory is +0.50 GiB/GPU.
 
 | Hardware | Topology | Target KV | Context | Conc. | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 2 × T10 | TP2 | FP8 | **2 × 350K** | 2 | 2,288 / 240 | 2,269 / 243 | 428 |
+| 2 × T10 | TP2 | NVFP4 | **4 × 350K** | 4 | 1,197 / 214 | 571 / 156 | 550 |
+| 2 × T10 | TP2 | NVFP4 | **8 × 170K** | 8 | 1,154 / 214 | 570 / 156 | 859 |
 
 #### INT4(W4A8)-Normal
 

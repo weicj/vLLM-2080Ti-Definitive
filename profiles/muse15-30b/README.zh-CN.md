@@ -138,17 +138,19 @@ prefill/decode 提升约 4%/1%，TP4 的 prefill 提升约 6%，但 TP4 decode �
 
 ## fast
 
-合并门控 + 提前规划，关闭 split-K（`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`、`VLLM_DFLASH_PREP_SEQ_LENS=1`）；上下文 Profile 为 2 × 350K FP8 KV。输出与基线逐字节一致，解码约 +17%～20%；每卡多 +0.50 GiB 常驻显存，2 × 350K 下为 723,434 tokens（较同上下文 868,308 下降 16.7%；较 2 × 400K 的 877,872 下降 17.6%）。
+合并门控 + 提前规划，关闭 split-K（`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`、`VLLM_DFLASH_PREP_SEQ_LENS=1`）。FP8 KV 上下文 Profile 为 2 × 350K，输出与基线逐字节一致，解码约 +17%～20%。NVFP4 KV 变体使用 4 × 350K 或 8 × 170K，以较低 KV 精度换取更高并发（`GPU_UTIL=0.94`、`MAX_BATCHED_TOKENS=512`）；其输出不与 FP8 KV 基线逐字节一致，NVFP4 KV 的 prefill 吞吐也更低。每卡多 +0.50 GiB 常驻显存，2 × 350K 下为 723,434 tokens（较同上下文 868,308 下降 16.7%；较 2 × 400K 的 877,872 下降 17.6%）。
 
 ### 2x16G
 
 | Profile | 目标 KV | 投机解码 | 输入 | 并发 × 每路上下文 | 启动 KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N 路并发 decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-2x350K-text-image.env](fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,288.00 / 240.11 | 2,269.00 / 242.55 | 428.49 |
+| [dflash2-nvfp4kv-4x350K-text-image.env](fast/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-4x350K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 350,000 | 1,488,082 | 1,197.10 / 213.93 | 571.20 / 156.39 | 550.38 |
+| [dflash2-nvfp4kv-8x170K-text-image.env](fast/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,387,153 | 1,154.12 / 213.93 | 569.54 / 155.95 | 859.31 |
 
 ## aggressive
 
-三项全开（`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`、`VLLM_DFLASH_PREP_SEQ_LENS=1`、`VLLM_TRITON_NONCAUSAL_SPLITK=1`），保留现有 2 × 350K 与 3 × 220K FP8 KV Profile。相对基线，部分开放题的贪心轨迹可能分叉（split-K 会改变低位 FP16 舍入）；解码约 +22%～30%；额外显存与 `fast/` 相同，为 +0.50 GiB/GPU。
+三项全开（`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`、`VLLM_DFLASH_PREP_SEQ_LENS=1`、`VLLM_TRITON_NONCAUSAL_SPLITK=1`），保留现有 2 × 350K 与 3 × 220K FP8 KV Profile，并新增 4 × 350K 与 8 × 170K NVFP4 KV 变体（`GPU_UTIL=0.94`、`MAX_BATCHED_TOKENS=512`）。相对基线，部分开放题的贪心轨迹可能分叉（split-K 会改变低位 FP16 舍入）；解码约 +22%～30%；额外显存与 `fast/` 相同，为 +0.50 GiB/GPU。NVFP4 KV 变体以 KV 精度和 prefill 吞吐换取更高并发。
 
 ### 2x16G
 
@@ -156,6 +158,8 @@ prefill/decode 提升约 4%/1%，TP4 的 prefill 提升约 6%，但 TP4 decode �
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-2x350K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.69 | 2,269.87 / 257.39 | 441.99 |
 | [dflash2-fp8kv-3x220K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 256.63 | 2,296.76 / 258.66 | 452.96 |
+| [dflash2-nvfp4kv-4x350K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-4x350K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 350,000 | 1,488,082 | 1,170.99 / 225.13 | 568.47 / 161.55 | 563.15 |
+| [dflash2-nvfp4kv-8x170K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,387,153 | 1,159.52 / 225.17 | 571.37 / 160.90 | 874.80 |
 
 ## Launcher 真实任务
 
@@ -189,6 +193,7 @@ Launcher Console 四个真实任务（代码、科学计算、英文科幻小说
 - 分级测速口径：4K/128 decode 列来自迁移后各 Profile 的复测（启动后单次 4K/128 请求）；4K prefill、32K/512 与 N 路列来自之前的基准测试（`normal/` 的这些列在提前规划成为该档默认前测得，因此会低估当前 decode 速度）。复测确认启动 KV 预算：`quality`/`normal` 2 × 400K 为 877,872 tokens，`normal` 2 × 500K 为 1,227,355，`normal` 1 × 1M 为 1,510,918，`normal` 4 × 220K 为 899,243，`fast`/`aggressive` 2 × 350K 为 723,434，`aggressive` 3 × 220K 为 685,346。`quality`/`normal` 的常驻 consumed 显存保持 10.77 GiB/GPU，`fast`/`aggressive` 为 11.27 GiB/GPU。
 - `fast/` 开启 `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` 与 `VLLM_DFLASH_PREP_SEQ_LENS=1`，关闭 split-K；2 × 350K 启动 KV 为 723,434 tokens（为配置总量 700,000 的 1.03×；单路 350K 上下文为 2.07×）。合并门控每卡多约 +0.50 GiB 常驻显存；同上下文下 KV 容量下降约 16.7%（2 × 350K 基线 868,308 → 723,434；2 × 400K 基线 877,872 → 731,403），改用 2 × 350K 相对 2 × 400K 基线下降约 17.6%；它只作用于 W4A8 层，输出与默认路线逐字节一致。
 - `aggressive/` 保留之前的两个 fastdecode Profile（2 × 350K 与 3 × 220K）并开启三个开关，启动 KV 分别为 723,434 tokens（配置总量 700,000 的 1.03×；单路 2.07×）与 685,346 tokens（配置总量 660,000 的 1.04×；单路 3.12×）。split-K 可能改变低位 FP16 舍入，在部分开放题上改变贪心轨迹；它不改变模型语义或使输出失效，但不是默认路线的逐 token 副本。
+- `fast/` 与 `aggressive/` 的 4 × 350K、8 × 170K NVFP4 KV Profile 于 2027-01-02 使用 `vllm-2080ti:0.3.11-dev138-vllm0.34.0` 在 2 × T10 TP2 上测量（关闭 Prefix Cache，`--long-prefill-token-threshold 512 --prefill-schedule-interval 1`）：四个 Profile 启动后每卡 consumed 11.24 GiB、峰值激活 0.36 GiB、可用 KV 3.04 GiB；4 × 350K 启动 KV 为 1,488,082 tokens，8 × 170K 为 1,387,153 tokens。N 路列使用 1,024-token 输入与 512 输出（4 × 350K 为 4 路，8 × 170K 为 8 路），所有测量请求 `repeat_text_matches=true`。这些 NVFP4 KV 变体不替代完整质量评估：其 KV 精度与 FP8 KV 不同，输出不与 FP8 KV 基线逐字节一致，且 32K prefill 吞吐约 570 tok/s，而 FP8 KV 约 2,300 tok/s。
 - `quality/` 保留现有全关参考 Profile。`VLLM_DFLASH_PREP_SEQ_LENS` 在运行时环境变量中默认 `0`，避免影响其他模型家族（例如 Qwen3.8 上会回退约 5%～6%）；Muse INT4 Profile 显式开启。另外两个开关的环境变量默认值也是 `0`。
 - FP8 TP2 × PP2 2 × 560K 档使用 `GPU_UTIL=0.91`；INT4 4 × 220K 档使用 `GPU_UTIL=0.875` 与 `MAX_BATCHED_TOKENS=1024`。
 - 所有档均支持图文输入并使用自动 KV 分配；默认 INT8 档使用 Humming，`-wint8` 变体显式使用自研 SM75 W8A8 per-warp kernel；INT4 使用 Humming W4A8 与分页暂存 FlashInfer FA2 prefill。合并门控调优只对 Muse INT4 W4A8 生效；NVFP4、INT8、FP8 Muse 路线中为空操作。

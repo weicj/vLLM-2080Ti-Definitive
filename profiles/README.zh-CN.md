@@ -144,7 +144,7 @@ profiles/
 
 Qwen4 等质量优先路由放在 `profiles/<模型>/quality/` 下。它们沿用相同 Profile 格式，但用更低的吞吐和上下文容量换取更小的数值漂移（例如 Qwen4 使用 FP16 主 KV）。常规路由保留给最大上下文与吞吐场景并仍可选择；当 quality 路由匹配模型家族、量化和 GPU 数量时，Launcher Console 的自动匹配会优先选用它作为质量优先默认。校验脚本会检查 Qwen4 quality 子树允许的 KV 精度。
 
-Muse 路由采用档位优先路径 `profiles/muse15-30b/{quality,normal,fast,aggressive}/<量化类型>/`。`quality/` 是所有 Muse 量化（INT4 W4A8、NVFP4 W4A16、INT8 W8A8、FP8 W8A16）的全关基线档，并包含 INT4 2×400K 参考 Profile。只有 INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` Profile：`normal/` 只开启 DFlash 提前规划（`VLLM_DFLASH_PREP_SEQ_LENS=1`），保住原有上下文预算且输出逐字节一致；`fast/` 开启 W4A8 输出门控合并和提前规划（约增加 0.50 GiB/GPU，配合更小的上下文预算）；`aggressive/` 三个开关全开，包含 Triton 非因果 split-K，split-K 可能改变低位 FP16 舍入，从而在部分开放题上改变贪心轨迹。NVFP4、INT8、FP8 等 Muse 量化目前只随仓提供 `quality/` 基线档；需要时可通过 `--set`/环境变量或所需档位下的本地 Profile 自行开启这些开关。这些开关需要带对应补丁的 SM75 运行时镜像；未包含补丁时 Profile 仍可启动，开关会被忽略并按原路径运行。
+Muse 路由采用档位优先路径 `profiles/muse15-30b/{quality,normal,fast,aggressive}/<量化类型>/`。`quality/` 是所有 Muse 量化（INT4 W4A8、NVFP4 W4A16、INT8 W8A8、FP8 W8A16）的全关基线档，并包含 INT4 2×400K 参考 Profile。只有 INT4 W4A8 随仓提供已验证的 `normal/`、`fast/`、`aggressive/` Profile：`normal/` 只开启 DFlash 提前规划（`VLLM_DFLASH_PREP_SEQ_LENS=1`），保住原有上下文预算且输出逐字节一致；`fast/` 开启 W4A8 输出门控合并和提前规划（约增加 0.50 GiB/GPU，配合更小的上下文预算）；`aggressive/` 三个开关全开，包含 Triton 非因果 split-K，split-K 可能改变低位 FP16 舍入，从而在部分开放题上改变贪心轨迹。`fast/` 与 `aggressive/` 还提供 4×350K 和 8×170K NVFP4 KV 变体，以较低 KV 精度与 prefill 吞吐换取更高并发。NVFP4、INT8、FP8 等 Muse 量化目前只随仓提供 `quality/` 基线档；需要时可通过 `--set`/环境变量或所需档位下的本地 Profile 自行开启这些开关。这些开关需要带对应补丁的 SM75 运行时镜像；未包含补丁时 Profile 仍可启动，开关会被忽略并按原路径运行。
 
 Launcher 也会把旧版按硬件优先的路径和历史 Profile 文件名（保存在状态文件或脚本中）解析到新目录结构（含各模型下的 `experimental/` 目录）。新脚本和状态应使用新路径。
 

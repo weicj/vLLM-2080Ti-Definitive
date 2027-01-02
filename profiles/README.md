@@ -181,9 +181,11 @@ reference profile. Only INT4 W4A8 ships validated `normal/`, `fast/`, and
 (`VLLM_DFLASH_PREP_SEQ_LENS=1`), preserving the original context budgets with
 bit-exact outputs; `fast/` enables the W4A8 output-gate merge and plan-ahead
 (about +0.50 GiB/GPU, paired with a smaller context budget); `aggressive/`
-enables all three switches including Triton non-causal split-K. Split-K can
-change low-order FP16 rounding and therefore greedy trajectories on some
-open-ended tasks. For NVFP4, INT8, and FP8 Muse routes only the `quality/`
+enables all three switches including Triton non-causal split-K. Both `fast/`
+and `aggressive/` also ship 4×350K and 8×170K NVFP4-KV variants for higher
+concurrency at lower KV precision and prefill throughput. Split-K can change
+low-order FP16 rounding and therefore greedy trajectories on some open-ended
+tasks. For NVFP4, INT8, and FP8 Muse routes only the `quality/`
 baseline is shipped; users can opt in to these switches with `--set`/exported
 environment variables or a local profile under the desired tier. These
 switches require the SM75 runtime image with the matching patches; without

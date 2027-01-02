@@ -15,7 +15,8 @@ Build the default image with `./build.sh` or the NemoChonk image with `./build.s
 
 `--mode` is optional and defaults to `fast`. A profile without `MODE` keeps
 the launcher selection; an explicit profile `MODE=normal` or `MODE=fast` may
-override it. There are no `fast/` or `normal/` profile directories.
+override it. The `--mode` presets are separate from the Muse quality-tier
+directories (`profiles/muse15-30b/{quality,normal,fast,aggressive}/`).
 
 Useful options include `--model-dir`, `--speculative-model`, `--profile`,
 `--mode`, `--gpu-devices`, `--dp-size`, `--tp-size`, `--pp-size`, `--port`,
@@ -228,13 +229,15 @@ Muse profiles are grouped first by tier and then by quantization under
 - `fast/` enables the W4A8 output-gate merge
   (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`) and plan-ahead with split-K off; it
   costs about 0.50 GiB/GPU, uses a smaller 2×350K context budget, and keeps
-  outputs bit-exact while adding about 17–20% decode throughput. Currently
-  shipped only for INT4 W4A8.
+  outputs bit-exact while adding about 17–20% decode throughput. The
+  NVFP4-KV variants use 4×350K or 8×170K for higher concurrency at lower KV
+  precision and prefill throughput. Currently shipped only for INT4 W4A8.
 - `aggressive/` enables all three switches, including Triton non-causal
   split-K (`VLLM_TRITON_NONCAUSAL_SPLITK=1`). Split-K can change low-order
   FP16 rounding and greedy trajectories on some open-ended tasks; these
-  profiles are opt-in for maximum decode speed. Currently shipped only for
-  INT4 W4A8 (2×350K and 3×220K).
+  profiles are opt-in for maximum decode speed. The NVFP4-KV variants use
+  4×350K or 8×170K for higher concurrency. Currently shipped only for
+  INT4 W4A8 (2×350K and 3×220K FP8 KV, plus 4×350K and 8×170K NVFP4 KV).
 
 The launcher accepts these as route-profile keys, or through `--set KEY=VALUE`
 or the environment, validates `0`/`1` (and `0`/`1`/`2` for

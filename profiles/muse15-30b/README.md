@@ -139,17 +139,19 @@ Default INT4 tier. Enables only plan-ahead (`VLLM_DFLASH_PREP_SEQ_LENS=1`), pres
 
 ## fast
 
-Merge gate + plan-ahead with split-K off (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`); the context profile is 2 × 350K FP8 KV. Output is bit-identical to baseline with about +17–20% decode gain. Extra memory is +0.50 GiB/GPU consumed; 2 × 350K provides 723,434 tokens (−16.7% vs 868,308 at the same 2 × 350K context; −17.6% vs 877,872 at 2 × 400K).
+Merge gate + plan-ahead with split-K off (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`). The FP8-KV context profile is 2 × 350K and its output is bit-identical to baseline with about +17–20% decode gain. The NVFP4-KV variants use 4 × 350K or 8 × 170K for higher concurrency at lower KV precision (`GPU_UTIL=0.94`, `MAX_BATCHED_TOKENS=512`); their outputs are not byte-identical to the FP8-KV baseline, and NVFP4 KV has lower prefill throughput. Extra memory is +0.50 GiB/GPU consumed; 2 × 350K provides 723,434 tokens (−16.7% vs 868,308 at the same 2 × 350K context; −17.6% vs 877,872 at 2 × 400K).
 
 ### 2x16G
 
 | Profile | Target KV | Speculative | Input | Concurrency × context per request | Startup KV tokens | 4K/128 prefill / decode | 32K/512 prefill / decode | N-way concurrent decode |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-2x350K-text-image.env](fast/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,288.00 / 240.11 | 2,269.00 / 242.55 | 428.49 |
+| [dflash2-nvfp4kv-4x350K-text-image.env](fast/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-4x350K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 350,000 | 1,488,082 | 1,197.10 / 213.93 | 571.20 / 156.39 | 550.38 |
+| [dflash2-nvfp4kv-8x170K-text-image.env](fast/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,387,153 | 1,154.12 / 213.93 | 569.54 / 155.95 | 859.31 |
 
 ## aggressive
 
-The aggressive tier enables all three tuning switches (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`, `VLLM_TRITON_NONCAUSAL_SPLITK=1`) and preserves the existing 2 × 350K and 3 × 220K FP8 KV profiles. Output may diverge on open-ended greedy tasks (split-K can change low-order FP16 rounding), decode gain is about +22–30%, and extra memory is the same +0.50 GiB/GPU as `fast/`.
+The aggressive tier enables all three tuning switches (`VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1`, `VLLM_DFLASH_PREP_SEQ_LENS=1`, `VLLM_TRITON_NONCAUSAL_SPLITK=1`) and preserves the existing 2 × 350K and 3 × 220K FP8 KV profiles. It also ships 4 × 350K and 8 × 170K NVFP4-KV variants (`GPU_UTIL=0.94`, `MAX_BATCHED_TOKENS=512`). Output may diverge on open-ended greedy tasks (split-K can change low-order FP16 rounding), decode gain is about +22–30%, and extra memory is the same +0.50 GiB/GPU as `fast/`. The NVFP4-KV variants trade KV precision and prefill throughput for higher concurrency.
 
 ### 2x16G
 
@@ -157,6 +159,8 @@ The aggressive tier enables all three tuning switches (`VLLM_MUSE_W4A8_MERGE_OUT
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [dflash2-fp8kv-2x350K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-2x350K-text-image.env) | FP8 | DFlash2/7 | text+image | 2 × 350,000 | 723,434 | 2,131.71 / 255.69 | 2,269.87 / 257.39 | 441.99 |
 | [dflash2-fp8kv-3x220K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-fp8kv-3x220K-text-image.env) | FP8 | DFlash2/7 | text+image | 3 × 220,000 | 685,346 | 2,306.46 / 256.63 | 2,296.76 / 258.66 | 452.96 |
+| [dflash2-nvfp4kv-4x350K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-4x350K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 4 × 350,000 | 1,488,082 | 1,170.99 / 225.13 | 568.47 / 161.55 | 563.15 |
+| [dflash2-nvfp4kv-8x170K-text-image.env](aggressive/int4_w4a8/2x16G/tp2/dflash2-nvfp4kv-8x170K-text-image.env) | NVFP4 | DFlash2/7 | text+image | 8 × 170,000 | 1,387,153 | 1,159.52 / 225.17 | 571.37 / 160.90 | 874.80 |
 
 ## Launcher real tasks
 
@@ -204,6 +208,7 @@ required, use `quality/`, `normal/`, or `fast/`, not `aggressive/`.
 - Tier measurements: the 4K/128 decode column is from the post-migration retest of each profile (one 4K/128 request after startup); the 4K prefill values, 32K/512 and N-way columns are from the earlier benchmark runs (for `normal/`, those columns predate plan-ahead becoming the tier default, so they understate the new decode rate). The retest confirmed startup KV budgets: `quality`/`normal` 2 × 400K 877,872 tokens, `normal` 2 × 500K 1,227,355, `normal` 1 × 1M 1,510,918, `normal` 4 × 220K 899,243, `fast`/`aggressive` 2 × 350K 723,434, and `aggressive` 3 × 220K 685,346. Consumed memory stayed 10.77 GiB/GPU for `quality`/`normal` and 11.27 GiB/GPU for `fast`/`aggressive`.
 - `fast/` uses `VLLM_MUSE_W4A8_MERGE_OUTPUT_GATE=1` and `VLLM_DFLASH_PREP_SEQ_LENS=1` with split-K off; its 2 × 350K context starts with 723,434 KV tokens (1.03× the 700,000 configured total; 2.07× a single 350K request context). The merge gate costs about +0.50 GiB/GPU consumed and reduces KV capacity by about 16.7% at the same context (868,308 → 723,434 at 2 × 350K; 877,872 → 731,403 at 2 × 400K), or 17.6% versus the 2 × 400K baseline when shrinking the context to 2 × 350K; it is emitted only for W4A8 layers, and outputs remain byte-identical to the default route.
 - `aggressive/` keeps the two previous fastdecode profiles (2 × 350K and 3 × 220K) with all three switches on. Startup KV is 723,434 tokens (1.03× the 700,000 configured total; 2.07× a single request context) and 685,346 tokens (1.04× the 660,000 configured total; 3.12× a single request context). The split-K switch can change low-order FP16 rounding and greedy trajectories on some open-ended tasks; it does not change the semantics of the model or make outputs invalid, but it is not bit-exact to the default route.
+- The 4 × 350K and 8 × 170K NVFP4-KV profiles in `fast/` and `aggressive/` were measured on 2027-01-02 with `vllm-2080ti:0.3.11-dev138-vllm0.34.0` on 2 × T10 TP2 (Prefix Cache disabled, `--long-prefill-token-threshold 512 --prefill-schedule-interval 1`): all four start with 11.24 GiB/GPU consumed, 0.36 GiB peak activation, and 3.04 GiB available KV memory; startup KV is 1,488,082 tokens for 4 × 350K and 1,387,153 tokens for 8 × 170K. The N-way column uses 1,024-token prompts with 512 generated tokens (4-way for 4 × 350K, 8-way for 8 × 170K) and `repeat_text_matches=true` on every measured request. These NVFP4-KV variants are not a full quality-eval replacement: their KV precision differs from FP8 KV, so outputs are not byte-identical to the FP8-KV baseline, and their 32K prefill throughput is roughly 570 tok/s versus about 2,300 tok/s with FP8 KV.
 - `quality/` retains the existing all-off reference profile. `VLLM_DFLASH_PREP_SEQ_LENS` defaults to `0` in the runtime environment so other model families (for example Qwen3.8, where it regressed decode by about 5–6%) are unaffected; Muse INT4 profiles opt in explicitly. The other two switches default to `0` as well.
 - The FP8 TP2 × PP2 2 × 560K route uses `GPU_UTIL=0.91`; the INT4 4 × 220K route uses `GPU_UTIL=0.875` and `MAX_BATCHED_TOKENS=1024`.
 - All profiles accept text+image and use automatic KV sizing. Default INT8 profiles use Humming, while the `-wint8` variants select the self-developed SM75 W8A8 per-warp kernel; INT4 uses Humming W4A8 with staged FlashInfer FA2 prefill. Merge-gate tuning only applies to Muse INT4 W4A8; NVFP4, INT8, and FP8 Muse routes leave it as a no-op.
