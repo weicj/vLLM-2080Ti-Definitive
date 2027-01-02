@@ -40,6 +40,7 @@
 //   output_gate variants) and NUM_SPLITS>1 (partials for the Triton merge).
 //
 #include <torch/extension.h>
+#include <cstdint>
 #include <c10/cuda/CUDAException.h>
 #include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAStream.h>
@@ -476,6 +477,7 @@ void qsa_attn_wmma_launch(
     TORCH_CHECK(k_cache.dim() == 4 && v_cache.dim() == 4 &&
                     k_cache.sizes() == v_cache.sizes(),
                 "k_cache/v_cache must be 4-D with equal shapes");
+    TORCH_CHECK(k_cache.size(1) > 0, "cache page size must be positive");
     const int64_t rows = q.size(0);
     const int64_t heads = q.size(1);
     const int64_t kv_heads = k_cache.size(2);
@@ -501,6 +503,8 @@ void qsa_attn_wmma_launch(
     TORCH_CHECK(output_gate.scalar_type() == at::kHalf &&
                     output_gate.sizes() == q.sizes(),
                 "output_gate must be fp16 with q's shape");
+    TORCH_CHECK(output.dim() == 3 && output.sizes() == q.sizes(),
+                "output must be 3-D with q's shape");
     TORCH_CHECK(return_lse ? output.scalar_type() == at::kFloat
                            : output.scalar_type() == at::kHalf,
                 "output dtype must be fp32 with return_lse else fp16");
@@ -516,6 +520,11 @@ void qsa_attn_wmma_launch(
                     token_to_req.stride(0) == 1 && output.stride(2) == 1 &&
                     output_gate.stride(2) == 1,
                 "innermost dims must be contiguous");
+    TORCH_CHECK(k_cache.data_ptr() != nullptr &&
+                    v_cache.data_ptr() != nullptr &&
+                    reinterpret_cast<std::uintptr_t>(k_cache.data_ptr()) % 16 == 0 &&
+                    reinterpret_cast<std::uintptr_t>(v_cache.data_ptr()) % 16 == 0,
+                "cache base pointers must be 16-byte aligned for the WMMA gather");
     // Vectorized gather needs 16-B-aligned cache strides (elements * itemsize).
     for (int dim_idx = 0; dim_idx < 3; ++dim_idx) {
         const auto kstride = k_cache.stride(dim_idx) *
